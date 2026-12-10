@@ -67,14 +67,9 @@ class SlackHandler(HandlerBase):
     return_to_result = True
 
     def page_copy(self, context: Mapping[str, Any]) -> PageCopy:
-        return PageCopy(
-            title="Join DataTalks.Club Slack",
-            lede=(
-                "Tell us about yourself to request access. Ask a Slack member to vouch for you "
-                "or submit a post from your verified LinkedIn profile for review."
-            ),
-            submit="Request access",
-        )
+        from slack_access.forms import PROFILE_STEP_LEDE, PROFILE_STEP_TITLE
+
+        return PageCopy(title=PROFILE_STEP_TITLE, lede=PROFILE_STEP_LEDE, submit="Request access")
 
     def validate(self, context: Mapping[str, Any]) -> dict[str, Any]:
         invite = context.get("invite")
@@ -85,21 +80,43 @@ class SlackHandler(HandlerBase):
         return {"invite": invite}
 
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
+        from slack_access import request_details
         from slack_access import services as slack_services
+        from slack_access.existing_member import current_member
         from slack_access.models import Application
 
         url = reverse("slack-access:application")
-        answers = _saved_answers(user)
-        if answers is None:
-            return CompletionResult(url=url, message=MESSAGES["closed"])
+        sponsor = _sponsor((intent.context or {}).get("invite"), user)
+        profile = {
+            name: value
+            for name, value in (intent.answers or {}).items()
+            if name in request_details.PROFILE_FIELDS
+        }
         try:
-            application = slack_services.apply_in_transaction(
-                user,
-                who=answers.who,
-                work=answers.work_answer,
-                what=answers.what,
-                sponsor=_sponsor((intent.context or {}).get("invite"), user),
-            )
+            if profile.get("about_me"):
+                # The profile-completion step (intake 2955fb98). A signed-out
+                # start for an address that already has an account only fills
+                # empty profile fields: anyone can type an address.
+                application = request_details.submit(
+                    user, profile, sponsor=sponsor, fill_only=intent.user_id is None
+                )
+            else:
+                # An intent started before the profile step keeps its answers.
+                answers = _saved_answers(user)
+                if answers is None:
+                    if current_member(user) is not None:
+                        return CompletionResult(url=url, message=MESSAGES["joined"], followup=False)
+                    return CompletionResult(url=url, message=MESSAGES["closed"])
+                application = slack_services.apply_in_transaction(
+                    user,
+                    who=answers.who,
+                    work=answers.work_answer,
+                    what=answers.what,
+                    sponsor=sponsor,
+                )
+        except slack_services.AlreadyInSlack:
+            # Workspace access, not a request: nothing is written or sent.
+            return CompletionResult(url=url, message=MESSAGES["joined"], followup=False)
         except (PermissionDenied, ValueError):
             return CompletionResult(url=url, message=MESSAGES["closed"])
         state = application.state

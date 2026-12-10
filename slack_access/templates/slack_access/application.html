@@ -1,7 +1,6 @@
 {% extends "public/text_page.html" %}
 {% block title %}Join DataTalks.Club Slack{% endblock %}
 {% block content %}
-{% if not application %}<p>Tell us about yourself to request access. Ask a Slack member to vouch for you or submit a post from your verified LinkedIn profile for review.</p>{% endif %}
 <p>Your newsletter subscription is managed separately in account settings.</p>
 {% if error %}
   <section class="a11y-error-summary" role="alert" aria-labelledby="slack-access-error-title" tabindex="-1" data-focus-error-summary>
@@ -65,16 +64,10 @@
   {% else %}
     <p>Your application was declined. <a href="mailto:{{ contact_email }}">Contact the community team</a> for help.</p>
   {% endif %}
+{% elif suspended %}
+  <p>Your Slack website access has been revoked. <a href="mailto:{{ contact_email }}">Contact the community team</a> for help.</p>
 {% else %}
-  <form method="post" class="cmp-form" novalidate>
-    {% csrf_token %}
-    {% include "accessibility/error_summary.html" with form=form %}
-    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
-    <div class="cmp-form-fields">
-      {% for field in form %}{% include "slack_access/_field.html" with field=field %}{% endfor %}
-    </div>
-    <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Request access</button></div>
-  </form>
+  <p>We could not open a Slack request for this account. <a href="mailto:{{ contact_email }}">Contact the community team</a> for help.</p>
 {% endif %}
 {% if not suspended %}<p><a href="{% url 'slack-access:invite' %}">Already a Slack member? Invite someone you know</a></p>{% endif %}
 {% endblock %}

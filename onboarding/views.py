@@ -68,6 +68,21 @@ def _owned(request: HttpRequest, public_id: Any) -> PendingIntent:
     return intent
 
 
+def _in_slack(user: Any) -> bool:
+    """A current member of the community Slack, by the trusted roster (read-only)."""
+
+    from slack_access.existing_member import current_member
+
+    return user is not None and current_member(user) is not None
+
+
+def _private_redirect(target: str) -> HttpResponse:
+    response = redirect(target)
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    response["Referrer-Policy"] = "same-origin"
+    return response
+
+
 def _handler_or_404(action: str) -> ActionHandler:
     handler = get_handler(action)
     if handler is None:
@@ -173,12 +188,14 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             else cleaned.get("newsletter") is True
         )
         try:
+            entrance = None if reuse else services.entrance_payload(cleaned)
+            action_answers = dict((carry or {}).get("answers") or {})
             result = services.start_intent(
                 action=handler.kind,
                 email=cleaned.get("email", ""),
                 user=user,
-                entrance=None if reuse else services.entrance_payload(cleaned),
-                answers=dict((carry or {}).get("answers") or {}),
+                entrance=entrance,
+                answers=action_answers,
                 context={**carried_context, **start_context},
                 newsletter=newsletter,
             )
@@ -233,6 +250,26 @@ _INTENT_ERRORS = {
     ),
     "expired": "This request has expired. Start again and we will send a new link.",
 }
+
+
+#: The Slack profile step's answers as the confirm page lists them.
+_SLACK_PROFILE_LABELS = (
+    ("about_me", "Short bio"),
+    ("linkedin_url", "LinkedIn"),
+    ("x_url", "X"),
+    ("personal_website_url", "Website"),
+)
+
+
+def _slack_profile_answers(intent: PendingIntent | None) -> list[tuple[str, str]]:
+    """The Slack request's profile answers awaiting confirmation, labelled."""
+
+    if intent is None or intent.action != "slack":
+        return []
+    answers = intent.answers or {}
+    if not answers.get("about_me"):
+        return []
+    return [(label, str(answers[key])) for key, label in _SLACK_PROFILE_LABELS if answers.get(key)]
 
 
 def _login_url(next_path: str) -> str:
@@ -328,6 +365,7 @@ def _confirm_page(
             and intent is not None
             and services.address_has_account(intent),
             "outcome": outcome,
+            "slack_profile_answers": _slack_profile_answers(intent),
             "resend_status": resend_status,
             "error_message": _INTENT_ERRORS.get(outcome, ""),
         },
@@ -357,12 +395,13 @@ def done(request: HttpRequest, public_id: Any) -> HttpResponse:
 
 
 def slack_entry(request: HttpRequest) -> HttpResponse:
-    """``/community/slack/``: anyone without a request starts on the questionnaire.
+    """``/community/slack/``: anyone without a request goes to the Join Slack form.
 
     A visitor (anonymous) and a member with no Slack request yet go to the
-    onboarding questionnaire, carrying a member invitation (``?invite=``) or
-    partner code (``?partner=``, or ``?code=``).  Everything else -- a member with a request,
-    and every POST -- is the Slack request page itself.
+    private join state of the public landing (``/slack?join=1#join``),
+    carrying a member invitation (``?invite=``) or partner code
+    (``?partner=``, or ``?code=``).  Everything else -- a current Slack member,
+    a member with a request, and every POST -- is the Slack request page itself.
     """
 
     from slack_access.models import Application
@@ -371,7 +410,9 @@ def slack_entry(request: HttpRequest) -> HttpResponse:
     if request.method in {"GET", "HEAD"}:
         user = _signed_in(request)
         starts_onboarding = user is None or not (
-            Application.objects.filter(user=user).exists()
+            # A current Slack member sees workspace access (intake 2955fb98).
+            _in_slack(user)
+            or Application.objects.filter(user=user).exists()
             # A completed Slack onboarding that could not open a request
             # (a revoked account) shows the request page's own explanation.
             or PendingIntent.objects.filter(
@@ -379,18 +420,10 @@ def slack_entry(request: HttpRequest) -> HttpResponse:
             ).exists()
         )
         if starts_onboarding:
-            target = reverse("onboarding:start", args=["slack"])
-            # Carry the link's own parameters as they came (the partner link
-            # uses ?partner=); the questionnaire resolves them.
-            query = {}
-            for key in ("invite", "partner", "code"):
-                value = request.GET.get(key)
-                if not value:
-                    continue
-                if key == "invite" or clean_partner_code(value):
-                    query[key] = value
-            response = redirect(f"{target}?{urlencode(query)}" if query else target)
-            response["Cache-Control"] = "private, no-store, max-age=0"
-            response["Referrer-Policy"] = "same-origin"
-            return response
+            # The form lives on the public landing's private join state
+            # (intake 2955fb98, ac_revision 3), carrying the link's own
+            # invitation or partner code as it came.
+            from .slack_join import carried_query, join_url
+
+            return _private_redirect(join_url(carried_query(request.GET)))
     return application(request)

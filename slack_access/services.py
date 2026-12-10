@@ -200,8 +200,12 @@ def _record_approval(application, actor, *, source):
     return application
 
 
+class AlreadyInSlack(PermissionDenied):
+    """The account is already a current member of the workspace (intake 2955fb98)."""
+
+
 @transaction.atomic
-def apply(user, *, who, work, what, sponsor=None):
+def apply(user, *, what, who="", work="", sponsor=None):
     """Create or resume the account's one application; it always starts pending.
 
     Nothing here approves: course enrollment, registrations, events, downloads,
@@ -210,18 +214,27 @@ def apply(user, *, who, work, what, sponsor=None):
     return apply_in_transaction(user, who=who, work=work, what=what, sponsor=sponsor)
 
 
-def apply_in_transaction(user, *, who, work, what, sponsor=None):
+def apply_in_transaction(user, *, what, who="", work="", sponsor=None):
     """Apply inside the caller's transaction, including the graph lock.
+
+    ``what`` is the applicant's short bio and the only required answer; ``who``
+    and ``work`` come from what the account already saved (entrance answers,
+    name, company) and may be blank: the Slack step never asks them again
+    (intake 2955fb98). A current Slack member is refused with ``AlreadyInSlack``.
 
     Policy errors occur before the application, decision and evidence writes.
     Database errors must abort the caller's transaction.
     """
+    from .existing_member import current_member
+
     if not transaction.get_connection().in_atomic_block:
         raise transaction.TransactionManagementError("Slack application requires a transaction.")
     _lock()
     _verified_unbanned(user)
-    if any(not isinstance(v, str) or not v.strip() for v in (who, work, what)):
-        raise ValueError("All questionnaire answers are required.")
+    if not isinstance(what, str) or not what.strip():
+        raise ValueError("A short bio is required.")
+    if not isinstance(who, str) or not isinstance(work, str):
+        raise ValueError("Questionnaire answers must be text.")
     if len(who) > 500 or len(work) > 500 or len(what) > 2000:
         raise ValueError("Questionnaire answer too long.")
     if sponsor is not None:
@@ -237,6 +250,10 @@ def apply_in_transaction(user, *, who, work, what, sponsor=None):
     # read-then-insert cannot race and needs no savepoint pair.
     application = Application.objects.filter(user=user).first()
     if application is None:
+        # A current member never enters the queue: no request, decision,
+        # evidence, invite or email (read-only roster check, intake 2955fb98).
+        if current_member(user) is not None:
+            raise AlreadyInSlack("You are already in DataTalks.Club Slack.")
         application = Application.objects.create(
             user=user,
             who=who.strip(),

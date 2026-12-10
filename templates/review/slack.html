@@ -115,8 +115,25 @@
     gap: var(--space-4) var(--space-6);
     padding: var(--space-6);
   }
-  .slack-close-panel p { color: var(--body-text); margin-top: var(--space-2); }
-  .slack-close-panel .cta { justify-self: start; }
+  .slack-close-panel p,
+  .slack-join-copy p { color: var(--body-text); margin-top: var(--space-2); }
+  .slack-close-panel .cta,
+  .slack-join-body .cta { justify-self: start; }
+
+  /* --- join: the private join state's one panel (intake 2955fb98). */
+  .slack-join { scroll-margin-top: var(--space-6); }
+  .slack-join-panel {
+    display: grid;
+    gap: var(--space-5) var(--space-6);
+    padding: var(--space-6);
+  }
+  .slack-join-body { align-self: start; display: grid; gap: var(--space-3); }
+  @media (min-width: 48rem) {
+    .slack-join-panel { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  }
+  @media (max-width: 35.99rem) {
+    .slack-join-panel { padding: var(--space-4); }
+  }
 
   @media (min-width: 36rem) {
     .slack-benefits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -133,7 +150,8 @@
   @media (max-width: 35.99rem) {
     .slack-hero-actions .cta,
     .slack-who-actions .cta,
-    .slack-close-panel .cta { justify-content: center; width: 100%; }
+    .slack-close-panel .cta,
+    .slack-join-body .cta { justify-content: center; width: 100%; }
   }
 {% endblock %}
 
@@ -142,13 +160,12 @@
 {% endblock %}
 
 {% block page_header %}
-  {% url 'slack-access:application' as join_url %}
   <div class="slack-hero-inner landing-hero-inner">
     <div>
       <h1>{{ slack.title }}</h1>
       <p class="slack-lede landing-lede">{{ slack.lead }}</p>
       <div class="slack-hero-actions landing-hero-actions">
-        <a class="cta cta-primary interactive-lift" href="{{ join_url }}">Join Slack</a>
+        {% include "slack_access/_join_cta.html" %}
       </div>
       <p class="cta-hint slack-proof">{{ slack.proof }}</p>
     </div>
@@ -159,7 +176,11 @@
 {% endblock %}
 
 {% block page_content %}
-  {% url 'slack-access:application' as join_url %}
+  {% if join_panel %}
+    <section class="slack-chapter page-chapter slack-join" id="join" aria-labelledby="slack-join-heading">
+      {% include "slack_access/_join_panel.html" with panel=join_panel %}
+    </section>
+  {% endif %}
 
   <section class="slack-chapter page-chapter" aria-labelledby="slack-benefits-heading">
     <div class="band-head">
@@ -201,7 +222,7 @@
       </div>
       {% include "core/_community_stats.html" with tour_content=tour_content tiles_variant="stat-tiles-row" only %}
       <div class="slack-who-actions">
-        <a class="cta cta-primary interactive-lift" href="{{ join_url }}">Join Slack</a>
+        {% include "slack_access/_join_cta.html" %}
         <a class="band-link" href="{% url 'public-article' slug='datatalks-club-community-demographics' %}">read the full survey →</a>
       </div>
     </section>
@@ -227,7 +248,7 @@
     {% endcomment %}
     <p class="slack-start slack-invite-help">
       If your invitation has expired or doesn't work,
-      <a class="band-link" href="{{ join_url }}">check the options on your request page →</a>
+      <a class="band-link" href="{% url 'slack-access:application' %}">check the options on your request page →</a>
     </p>
   </section>
 
@@ -254,7 +275,7 @@
         <h3>A Slack member vouches for you</h3>
         <p>
           Open your
-          <a href="{{ join_url }}">Slack request</a>
+          <a href="{% url 'slack-access:application' %}">Slack request</a>
           and copy your personal vouch link. Send it to a Slack member or share it in a social post. Your application answers stay private.
         </p>
         <p>A member who hasn't met you can check your public profile before deciding. When an eligible member vouches for you, we email you a single-use invitation valid for 24 hours.</p>
@@ -268,7 +289,7 @@
         <h3>You prove you own a verified LinkedIn profile</h3>
         <p>
           Post from a LinkedIn profile that shows the identity verification badge. Copy the post template from your
-          <a href="{{ join_url }}">Slack request</a>
+          <a href="{% url 'slack-access:application' %}">Slack request</a>
           and set the audience to
           <strong>Anyone</strong>.
         </p>
@@ -290,7 +311,9 @@
         <h2 id="slack-close-heading">{{ slack.close_title }}</h2>
         <p>{{ slack.close_text }}</p>
       </div>
-      <a class="cta cta-primary interactive-lift" href="{{ join_url }}">Join Slack</a>
+      <div class="slack-close-actions">
+        {% include "slack_access/_join_cta.html" %}
+      </div>
     </div>
   </section>
 {% endblock %}

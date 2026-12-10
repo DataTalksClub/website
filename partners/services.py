@@ -274,6 +274,10 @@ def _retire_duplicate_intent(code: PartnerCode, ref: str) -> None:
             )
 
 
+#: Destinations that mean "join the Slack": the request page and the landing.
+SLACK_JOIN_PATHS = frozenset({"/community/slack/", "/slack"})
+
+
 def destination_url(code: PartnerCode) -> str:
     """The campaign destination with ``?partner=<CODE>`` merged into its query."""
 
@@ -284,7 +288,13 @@ def destination_url(code: PartnerCode) -> str:
         if key != QUERY_PARAMETER
     ]
     query.append((QUERY_PARAMETER, code.code))
-    return urlunsplit(("", "", parts.path, urlencode(query), parts.fragment))
+    path, fragment = parts.path, parts.fragment
+    if path in SLACK_JOIN_PATHS:
+        # A Slack campaign opens the Join Slack section of the /slack page,
+        # which carries the code through sign-in (intake 2955fb98).
+        query = [("join", "1"), *((key, value) for key, value in query if key != "join")]
+        path, fragment = "/slack", "join"
+    return urlunsplit(("", "", path, urlencode(query), fragment))
 
 
 def remember(request: Any, code: PartnerCode) -> None:

@@ -43,6 +43,8 @@ ANSWERS = {
     "what": "I study synthetic data",
     "work": "Synthetic University",
 }
+#: The Slack step asks a profile bio, not the entrance questions (intake 2955fb98).
+SLACK_PROFILE = {"about_me": "I study synthetic data"}
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 EVENT_CONFIRMED = "event-registration-confirmed"
 COURSE_REGISTERED = "course-registered"
@@ -83,6 +85,21 @@ def _ready_member(email: str, *, answers: bool = True, confirmed: bool = True) -
     if confirmed:
         EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
     return user
+
+
+def _slack_join(client: Client, email: str, **extra: str) -> Any:
+    """Start a Slack request the only way there is now (AC revisions 4-5).
+
+    Signed in on an account whose address is not verified yet, posting the
+    Join Slack form on ``/slack?join=1``: the confirmation link goes to it.
+    """
+
+    user = User.objects.filter(email=email).first()
+    if user is None:
+        user = User.objects.create_user(username=email, email=email)
+        EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
+    client.force_login(user)
+    return client.post("/slack?join=1", {**SLACK_PROFILE, **extra})
 
 
 def _ready_member_for(user: User) -> User:
@@ -515,7 +532,7 @@ class FollowUpCopyTests(TestCase):
     """PM follow-ups carried from W2a."""
 
     def _slack_start(self, email: str) -> None:
-        self.client.post("/onboarding/slack/", {"email": email, **ANSWERS})
+        _slack_join(self.client, email)
 
     def test_slack_follow_up_has_the_button_as_its_only_call_to_action(self):
         email = _address("slack-followup")
@@ -527,19 +544,21 @@ class FollowUpCopyTests(TestCase):
         self.assertTrue(followup.context_data["slack_request"])
 
     def test_saved_answers_line_only_for_an_existing_account(self):
+        # The line belongs to an intent carrying entrance answers; the Slack
+        # profile step carries none (intake 2955fb98), so start one directly.
         new = _address("confirm-new")
-        self._slack_start(new)
+        services.start_intent(action="slack", email=new, entrance=ANSWERS)
         self.assertNotContains(self.client.get(_confirm_path(new)), "we keep those")
         existing = _address("confirm-existing")
         _ready_member(existing, answers=False)
-        self._slack_start(existing)
+        services.start_intent(action="slack", email=existing, entrance=ANSWERS)
         self.assertContains(self.client.get(_confirm_path(existing)), "we keep those")
 
 
 class AddressConfirmationTests(TestCase):
     def test_the_onboarding_click_confirms_the_address_for_every_first_touch(self):
         email = _address("first-touch")
-        self.client.post("/onboarding/slack/", {"email": email, **ANSWERS})
+        _slack_join(self.client, email)
         self.assertFalse(email_verification.is_confirmed(email))
         self.client.post(_confirm_path(email))
         self.assertTrue(email_verification.is_confirmed(email))
@@ -776,7 +795,7 @@ class RelayOptOutWinsTests(RegistrantMailTestCase):
             Client().post(_confirm_path(email))
 
     def _slack(self, email: str) -> None:
-        self.client.post("/onboarding/slack/", {"email": email, "newsletter": "on", **ANSWERS})
+        _slack_join(self.client, email, newsletter="on")
         self._confirm(email)
 
     def _event(self, email: str) -> None:

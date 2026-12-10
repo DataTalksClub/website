@@ -860,3 +860,7 @@ def _note_new_account(user: Any) -> None:
     from courses.models.learner_profile import LearnerProfile
 
     LearnerProfile.user.field.remote_field.set_cached_value(user, None)
+    # Nor entrance answers, unless the engine just saved them (and cached them).
+    answers = EntranceAnswers.user.field.remote_field
+    if not answers.is_cached(user):
+        answers.set_cached_value(user, None)

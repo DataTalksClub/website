@@ -52,6 +52,13 @@ def begin(
     answer, which the questionnaire does not ask again.
     """
 
+    if action == "slack":
+        # Slack joins only on /slack (intake 2955fb98); nothing to carry.
+        from .slack_join import join_url
+
+        response = HttpResponseRedirect(join_url())
+        response["Cache-Control"] = "private, no-store, max-age=0"
+        return response
     carry = dict(request.session.get(SESSION_CARRY) or {})
     carry[action] = {
         "context": dict(context),

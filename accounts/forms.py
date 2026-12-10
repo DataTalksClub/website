@@ -4,6 +4,7 @@ from django.conf import settings
 
 from accounts.development_owner import is_exact_development_owner
 from accounts.models import User
+from accounts.profile_links import clean_x_url
 from accounts.services.timezones import build_timezone_options, is_valid_timezone
 from core.countries import country_combobox_widget, ordered_countries, region_for_country
 
@@ -143,6 +144,9 @@ REGISTRATION_ROLE_CHOICES = [("", "Select role"), *CourseRegistration.Role.choic
 GITHUB_URL_WIDGET = forms.TextInput(attrs={"class": "form-control"})
 LINKEDIN_URL_WIDGET = forms.TextInput(attrs={"class": "form-control"})
 PERSONAL_WEBSITE_URL_WIDGET = forms.TextInput(attrs={"class": "form-control"})
+X_URL_WIDGET = forms.TextInput(
+    attrs={"class": "form-control", "placeholder": "https://x.com/your_handle"}
+)
 ABOUT_ME_WIDGET = forms.Textarea(
     attrs={
         "class": "form-control",
@@ -167,6 +171,7 @@ PROFILE_FORM_FIELDS = (
     "github_url",
     "linkedin_url",
     "personal_website_url",
+    "x_url",
     "about_me",
     "dark_mode",
 )
@@ -239,6 +244,12 @@ class AccountSettingsForm(forms.ModelForm):
         required=False,
         label="Website URL",
         widget=PERSONAL_WEBSITE_URL_WIDGET,
+    )
+    x_url = forms.CharField(
+        required=False,
+        max_length=200,
+        label="X profile URL",
+        widget=X_URL_WIDGET,
     )
     about_me = forms.CharField(
         required=False,
@@ -314,6 +325,16 @@ class AccountSettingsForm(forms.ModelForm):
             return country
         raise forms.ValidationError("Select a valid country.")
 
+    def clean_x_url(self):
+        value = (self.cleaned_data.get("x_url") or "").strip()
+        if not value or value == (self.fields["x_url"].initial or ""):
+            # An unchanged stored value never blocks saving the rest.
+            return value
+        try:
+            return clean_x_url(value)
+        except ValueError as error:
+            raise forms.ValidationError(str(error)) from None
+
     def clean_preferred_timezone(self):
         timezone_name = self.cleaned_data.get("preferred_timezone", "")
         if timezone_name and not is_valid_timezone(timezone_name):
@@ -324,6 +345,9 @@ class AccountSettingsForm(forms.ModelForm):
         user = super().save(commit=commit)
         profile = ensure_learner_profile(user)
         for field_name in PROFILE_FORM_FIELDS:
+            if field_name == "x_url" and field_name not in self.data:
+                # A post from an older page without the X field keeps it.
+                continue
             setattr(profile, field_name, self.cleaned_data.get(field_name))
         # Region is derived from the country, as onboarding and registration do.
         if "country" in self.changed_data:

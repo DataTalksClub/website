@@ -7,9 +7,12 @@ the Slack specification asks for as its own checkbox.
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from django import forms
+
+from slack_access.forms import SlackProfileForm
 
 NEWSLETTER_LABEL = "Send me the weekly DataTalks.Club newsletter. I can unsubscribe at any time."
 NEWSLETTER_REQUIRED_ERROR = "Tick the box to subscribe to the newsletter."
@@ -88,3 +91,23 @@ class EntranceForm(forms.Form):
         ):
             self.add_error("work", WORK_REQUIRED_ERROR)
         return cleaned
+
+
+class SlackEntranceForm(SlackProfileForm):
+    """The Slack questionnaire: a profile-completion step (intake 2955fb98).
+
+    Email (visitors only), the profile's bio and links
+    (``slack_access.forms.SlackProfileForm``) and the separate newsletter box.
+    Never the entrance questions (who, what, work): the Slack request reuses
+    what the account already saved instead.
+    """
+
+    def __init__(self, *args: Any, ask_email: bool, ask_newsletter: bool, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        fields = {}
+        if ask_email:
+            fields["email"] = copy.deepcopy(EntranceForm.base_fields["email"])
+        fields.update(self.fields)
+        if ask_newsletter:
+            fields["newsletter"] = copy.deepcopy(EntranceForm.base_fields["newsletter"])
+        self.fields = fields

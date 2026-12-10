@@ -54,6 +54,9 @@ from onboarding.views import OUTCOME_ENVIRON_KEY
 from slack_access.models import Application, MonitorState
 
 ANSWERS = {"who": "A synthetic learner", "what": "Synthetic data", "work": "Synthetic Uni"}
+#: The Join Slack form on /slack (AC revisions 4-5) asks only the profile.
+SLACK_PROFILE = {"about_me": "Synthetic data"}
+SLACK_JOIN = "/slack?join=1"
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
 #: AC1: a confirming course request at most 24 on the primary; Slack 20.
@@ -220,7 +223,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         email = _address("slack-member")
         client = Client()
         client.force_login(self.member(email))
-        response, routed = self.routed(client, "/onboarding/slack/", dict(ANSWERS))
+        response, routed = self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
         primary = _real(routed.primary)
@@ -354,7 +357,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         email = _address("slack-member-confirm")
         client = Client()
         client.force_login(self.member(email, verified=False))
-        self.routed(client, "/onboarding/slack/", dict(ANSWERS))
+        self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
         response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
@@ -364,10 +367,20 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertEqual(Application.objects.filter(user__email=email).count(), 1)
         self.assert_lock_not_held_across_mail(primary)
 
-    def test_slack_visitor_confirm(self) -> None:
+    def test_slack_signed_out_start_confirm(self) -> None:
+        """The engine's signed-out Slack start: the click creates the account.
+
+        No page offers a signed-out Slack form any more (AC revisions 4-5);
+        the engine still completes such an intent, within the same budget.
+        """
+
         email = _address("slack-confirm")
         client = Client()
-        self.routed(client, "/onboarding/slack/", {"email": email, **ANSWERS})
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            services.start_intent(action="slack", email=email, answers=dict(SLACK_PROFILE))
         response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
@@ -376,10 +389,8 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertIsNotNone(intent.completed_at)
         self.assertEqual(Application.objects.filter(user__email=email).count(), 1)
         self.assertTrue(EmailAddress.objects.filter(user=intent.user, verified=True).exists())
-        self.assertEqual(EntranceAnswers.objects.get(user=intent.user).who, ANSWERS["who"])
+        self.assertFalse(EntranceAnswers.objects.filter(user=intent.user).exists())
         self.assert_lock_not_held_across_mail(primary)
-
-    # -- AC3: the standby, and a token it has not replayed yet ---------------
 
     def test_a_token_the_standby_has_not_replayed_is_found_on_the_primary(self) -> None:
         email = _address("lagging")
@@ -439,9 +450,11 @@ class ReplicaRouteNameTests(TestCase):
 
     def test_onboarding_routes_read_the_standby_until_they_write(self) -> None:
         factory = RequestFactory()
-        for url in ("/onboarding/slack/", "/onboarding/course/", "/onboarding/confirm/abc/"):
+        for url in ("/onboarding/newsletter/", "/onboarding/course/", "/onboarding/confirm/abc/"):
             with self.subTest(url=url):
                 self.assertTrue(_reads_replica_until_write(factory.post(url)))
+        # /onboarding/slack/ is retired (AC revision 5): no route, no standby.
+        self.assertFalse(_reads_replica_until_write(factory.post("/onboarding/slack/")))
 
     def test_another_apps_confirm_route_is_not_affected(self) -> None:
         factory = RequestFactory()

@@ -236,6 +236,9 @@
               {% if public_profile.personal_website_url %}
                 <a class="pill-button interactive-lift" href="{{ public_profile.personal_website_url }}" target="_blank" rel="noopener noreferrer">Website</a>
               {% endif %}
+              {% if public_profile.x_url %}
+                <a class="pill-button interactive-lift" href="{{ public_profile.x_url }}" target="_blank" rel="noopener noreferrer">X</a>
+              {% endif %}
             </div>
           {% endif %}
           <div class="stat-tiles record-total">

@@ -479,6 +479,19 @@
                   {% endif %}
                 </div>
                 <div class="field">
+                  <label class="field-label" for="{{ form.x_url.id_for_label }}">
+                    X profile URL
+                    <span class="settings-optional">(optional)</span>
+                  </label>
+                  {% accessible_widget form.x_url %}
+                  {% if form.x_url.errors %}
+                    <div class="settings-error" id="{{ form.x_url.id_for_label }}-error">
+                      <span class="sr-only">Error:</span>
+                      {{ form.x_url.errors|join:" " }}
+                    </div>
+                  {% endif %}
+                </div>
+                <div class="field">
                   <label class="field-label" for="{{ form.about_me.id_for_label }}">
                     About me
                     <span class="settings-optional">(optional)</span>

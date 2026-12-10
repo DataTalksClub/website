@@ -101,9 +101,19 @@ class SlackPageTests(TestCase):
     def test_one_join_action_repeats_at_hero_middle_and_close(self) -> None:
         """One goal: the same primary button, same label and destination, three times."""
 
+        # Signed out (the shared page): sign in to join, with account creation
+        # as the secondary link, both returning to the join section
+        # (intake 2955fb98, ac_revision 4).
         joins = re.findall(
-            r'<a class="cta cta-primary interactive-lift" href="/community/slack/">Join Slack</a>',
+            r'<a class="cta cta-primary interactive-lift" '
+            r'href="/accounts/login/\?next=%2Fslack%3Fjoin%3D1%23join">Sign in to join Slack</a>',
             self.body,
+        )
+        self.assertEqual(
+            self.body.count(
+                'href="/accounts/signup/?next=%2Fslack%3Fjoin%3D1%23join">Create a free account</a>'
+            ),
+            len(joins),
         )
         # Hero and close always; the middle one sits under "Who's there",
         # which draws only when the survey record is published.
