@@ -1442,7 +1442,9 @@ QUERY_READ_KEYS: dict[str, frozenset[str]] = {
     "content.review_views.docs_page": frozenset(),
     "content.review_views.faq_home": frozenset(),
     "content.review_views.faq_course": frozenset(),
-    "content.review_views.slack": frozenset(),
+    # ``?join=1`` renders the private Join Slack panel (intake 2955fb98): the
+    # view reads it, so it must bypass the shared page and never be dropped.
+    "content.review_views.slack": frozenset({"join"}),
     "courses.views.course_list.course_list": frozenset(),
     # ``?ref=`` (``courses.services.invite_links.INVITE_QUERY_PARAM``; listed
     # as ``invite`` until fa3ac061, so an anonymous invite visit was served

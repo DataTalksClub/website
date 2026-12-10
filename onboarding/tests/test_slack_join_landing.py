@@ -220,3 +220,21 @@ class SlackLandingJoinTests(TestCase):
                 self.client.post(JOIN, {"about_me": "Partner bio", "partner": "SYNTH-JOIN"})
                 intent = PendingIntent.objects.get(user=user, action="slack")
                 self.assertEqual(intent.context.get("partner_code"), "SYNTH-JOIN")
+
+
+class JoinStateBypassesSharedPageCacheTests(TestCase):
+    """The shared anonymous page cache must never serve the plain landing for ?join=1."""
+
+    VIEW = "content.review_views.slack"
+
+    def test_join_query_addresses_no_stored_page(self):
+        from core.page_cache import addressed_query
+
+        self.assertIsNone(addressed_query(self.VIEW, "join=1"))
+        self.assertIsNone(addressed_query(self.VIEW, "join=1&partner=SYNTH&utm_source=x"))
+
+    def test_tracking_only_query_still_serves_the_canonical_landing(self):
+        from core.page_cache import addressed_query
+
+        self.assertEqual(addressed_query(self.VIEW, "utm_source=x"), "")
+        self.assertEqual(addressed_query(self.VIEW, ""), "")
