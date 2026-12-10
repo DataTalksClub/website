@@ -71,6 +71,33 @@ SHAREABLE_CACHE_CLASSES = frozenset(
 #: entry: their class carries the redirect query contract (ordinary keys are
 #: preserved by the redirect itself, credential-shaped keys are refused
 #: upstream by the sensitive-query veto).
+#: The project gallery's facet filter parameters; equal to
+#: ``courses.services.project_gallery_facets.FACET_PARAMS`` (a test pins it).
+GALLERY_FACET_PARAMS = (
+    "cloud",
+    "deployment",
+    "domain",
+    "app_type",
+    "practice",
+    "orchestrator",
+    "warehouse",
+    "bi_tool",
+    "ml_task",
+    "ml_framework",
+    "serving",
+    "experiment_tracking",
+    "monitoring",
+    "vector_store",
+    "retrieval",
+    "llm_provider",
+    "llm_evaluation",
+    "ai_tools",
+    "web_stack",
+    "agent_config",
+    "languages",
+    "asset_class",
+    "sma_task",
+)
 QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     "content.public_views.collection_hub": frozenset({"page"}),
     # `filter=past` is the events hub's single registered selector; the view
@@ -83,12 +110,23 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     # stays uncacheable (the canonical path is the whole contract otherwise).
     "content.public_views.podcast_detail": frozenset({"t"}),
     "content.public_views.podcast_transcript": frozenset({"t"}),
-    # The site-wide project gallery shares its pagination only; course,
-    # cohort, assignment and sort filters stay private (spec 02: arbitrary
-    # filters are not cached).
-    "courses.views.site_project_gallery.site_project_gallery_view": frozenset({"page"}),
-    "courses.views.site_project_gallery.family_projects_view": frozenset({"page"}),
-    "courses.views.site_project_gallery.cohort_projects_view": frozenset({"page"}),
+    # The project gallery shares its pagination and its bounded filters
+    # (intake 949f18e6): ``course`` (a visible course, else 404), ``cohort``
+    # (one of its visible cohorts, else 404), ``project`` (one of that
+    # cohort's projects) and ``sort`` (four values).  A value the view does not accept
+    # as-is makes the response private (``site_project_gallery.
+    # _keep_unbounded_filters_private``), so an unknown value never becomes a
+    # stored page and the key space stays bounded by the catalogue.
+    # Facet filters (project-facets-v1) are bounded by the vocabulary in
+    # ``courses.services.project_facets``; an unknown or out-of-scope value
+    # makes the response private (``site_project_gallery._facet_selection``).
+    "courses.views.site_project_gallery.site_project_gallery_view": frozenset(
+        {"page", "course", "cohort", "project", "sort", "repos", *GALLERY_FACET_PARAMS}
+    ),
+    # One assignment's submission list pages (intake 8885c3d4): the origin's
+    # anonymous page cache only; the route stays private at the edge.  An
+    # out-of-range or malformed page makes the response private.
+    "courses.views.site_project_gallery.project_gallery_view": frozenset({"page"}),
 }
 
 #: Every resolved Django view, classified.  Views join the registry at review
@@ -98,17 +136,42 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
 ROUTE_CACHE_CLASSES: dict[str, str] = {
     "slack_access.studio_views.review": PRIVATE_DYNAMIC,
     "slack_access.studio_views.review_action": PRIVATE_DYNAMIC,
+    "slack_access.studio_views.linkedin_review_action": PRIVATE_DYNAMIC,
     "slack_access.studio_views.moderation": PRIVATE_DYNAMIC,
     "slack_access.studio_views.moderation_action": PRIVATE_DYNAMIC,
     "slack_access.studio_views.report": PRIVATE_DYNAMIC,
+    "slack_access.studio_views.destination": PRIVATE_DYNAMIC,
+    "slack_access.studio_views.destination_rotate": PRIVATE_DYNAMIC,
     "slack_access.admin_api.application_list": PRIVATE_DYNAMIC,
     "slack_access.admin_api.application_review": PRIVATE_DYNAMIC,
+    "slack_access.admin_api.linkedin_review": PRIVATE_DYNAMIC,
     "slack_access.admin_api.join_report": PRIVATE_DYNAMIC,
-    "management_api.urls.slack_member_ban": PRIVATE_DYNAMIC,
+    "management_api.urls.slack_destination": PRIVATE_DYNAMIC,
+    "slack_access.admin_api.branch_preview": PRIVATE_DYNAMIC,
+    "slack_access.admin_api.branch_suspend": PRIVATE_DYNAMIC,
+    "slack_access.admin_api.slack_status": PRIVATE_DYNAMIC,
+    "slack_access.studio_views.member_status": PRIVATE_DYNAMIC,
+    "slack_access.join_studio_views.report": PRIVATE_DYNAMIC,
+    "slack_access.join_studio_views.outcome": PRIVATE_DYNAMIC,
+    "slack_access.join_studio_views.mode": PRIVATE_DYNAMIC,
+    "slack_access.join_admin_api.member_join_report": PRIVATE_DYNAMIC,
+    "slack_access.join_admin_api.member_join_outcome": PRIVATE_DYNAMIC,
+    "slack_access.join_admin_api.member_join_mode": PRIVATE_DYNAMIC,
+    "slack_access.join_views.member_joined": PRIVATE_DYNAMIC,
+    "slack_access.join_admin_api.appeal_list": PRIVATE_DYNAMIC,
+    "slack_access.join_admin_api.appeal_decide": PRIVATE_DYNAMIC,
+    "slack_access.appeal_views.appeals": PRIVATE_DYNAMIC,
+    "slack_access.appeal_views.decide": PRIVATE_DYNAMIC,
+    "slack_access.views.appeal": PRIVATE_DYNAMIC,
     "slack_access.views.application": PRIVATE_DYNAMIC,
     "slack_access.views.vouch": PRIVATE_DYNAMIC,
     "slack_access.views.member_invite": PRIVATE_DYNAMIC,
     "slack_access.views.redeem": PRIVATE_DYNAMIC,
+    "onboarding.views.slack_entry": PRIVATE_DYNAMIC,
+    "onboarding.views.start": PRIVATE_DYNAMIC,
+    "onboarding.views.sent": PRIVATE_DYNAMIC,
+    "onboarding.views.confirm": PRIVATE_DYNAMIC,
+    "onboarding.views.done": PRIVATE_DYNAMIC,
     "surveys.views.take": PRIVATE_DYNAMIC,
     "surveys.views.thanks": PRIVATE_DYNAMIC,
     "surveys.views.edit": PRIVATE_DYNAMIC,
@@ -121,6 +184,11 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.studio_views.survey_detail": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_preview": PRIVATE_DYNAMIC,
     "surveys.studio_views.survey_action": PRIVATE_DYNAMIC,
+    # The partner link writes the visitor's session; Studio pages are staff-only.
+    "partners.views.partner_link": PRIVATE_DYNAMIC,
+    "partners.studio_views.code_list": PRIVATE_DYNAMIC,
+    "partners.studio_views.code_detail": PRIVATE_DYNAMIC,
+    "partners.studio_views.code_disable": PRIVATE_DYNAMIC,
     # Academy: the pages are editorial and indexable.  The view itself marks
     # its two ``noindex`` pages private (the confirmation page carries its
     # token in the query), and any query string -- campaign parameters, the QR
@@ -159,6 +227,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # cache); the bare ``<subject>/social`` is a short-cached 302 to it.
     "content.social_images.views.social_image": STABLE_RELEASE_ASSET,
     # -- Public: editorial detail (canonical path, no query).
+    # A printable worksheet PDF: the same bytes for everyone, no query.
+    "content.download_views.worksheet_pdf": EDITORIAL_DETAIL,
     "content.legal_views.impressum": EDITORIAL_DETAIL,
     "content.legal_views.privacy": EDITORIAL_DETAIL,
     "content.legal_views.terms": EDITORIAL_DETAIL,
@@ -189,6 +259,15 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.sponsors": EDITORIAL_DETAIL,
     "core.views.tour": EDITORIAL_DETAIL,
     "courses.views.course.course_family_view": EDITORIAL_DETAIL,
+    # The Resources catalogue and a resource page: public and sitemap-listed; the
+    # form carries no CSRF token and every POST reply marks itself private.
+    "accounts.views.downloads.downloads_index": EDITORIAL_DETAIL,
+    "accounts.views.downloads.download_detail": EDITORIAL_DETAIL,
+    # The gated PDF behind a one-time token in the query.
+    "accounts.views.downloads.download_file": PRIVATE_DYNAMIC,
+    # The registration section's provider buttons: the provider list and the
+    # campaign's page, no CSRF token or viewer state (intake 59a84e14).
+    "courses.views.registration.registration_providers_fragment_view": PUBLIC_CATALOG_DETAIL,
     # -- Public: hubs, feeds, sitemaps (registered selectors only, via
     # QUERY_ALLOWLISTS).
     "content.feeds.site_feed": PUBLIC_HUB_FEED,
@@ -197,6 +276,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.event_detail": PUBLIC_HUB_FEED,
     "content.public_views.event_detail_without_slug": PUBLIC_HUB_FEED,
     "content.public_views.event_registration_count": PUBLIC_HUB_FEED,
+    "content.public_views.event_series_detail": PUBLIC_HUB_FEED,
     "content.public_views.events": PUBLIC_HUB_FEED,
     "content.public_views.events_past": PUBLIC_HUB_FEED,
     "content.public_views.podcast_episode_picture": PUBLIC_HUB_FEED,
@@ -218,7 +298,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.sitemap": PUBLIC_HUB_FEED,
     # -- Public: anonymous-stable catalogue/detail surfaces (cohort-specific
     # paths stay private: shared lessons are canonical at the cohort-free
-    # path and `?cohort=` context is a private variant).
+    # path, and a session/enrollment context makes the response private).
     "courses.views.course.course_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.course_list.course_list": PUBLIC_CATALOG_DETAIL,
     # `/courses/projects` and its `?page=N` pages: identical for every
@@ -226,14 +306,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # bypasses every shared cache). The assignment-scoped gallery routes
     # (`project_gallery_view`) carry viewer state and stay private below.
     "courses.views.site_project_gallery.site_project_gallery_view": PUBLIC_CATALOG_DETAIL,
-    # The course and cohort galleries (`/courses/<course>/projects`,
-    # `/courses/<course>/<cohort>/projects`) are the same page one level down
-    # and share the same `?page=N` grammar; a flat ?course=/?cohort= request
-    # 301s to them and is outside the allowlist, so it is never shared.
-    "courses.views.site_project_gallery.family_projects_view": PUBLIC_CATALOG_DETAIL,
-    "courses.views.site_project_gallery.cohort_projects_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_lesson_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.shared_course.shared_module_view": PUBLIC_CATALOG_DETAIL,
+    "courses.views.module_homework.module_homework_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.wrapped.wrapped_view": PUBLIC_CATALOG_DETAIL,
     # -- Public: code-owned permanent redirects (query follows the redirect
     # contract).
@@ -241,7 +316,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.editorial_detail_alias_redirect": PERMANENT_REDIRECT,
     # The retired Astro build's Open Graph and QR images, moved to /images/academy/.
     "academy.views.legacy_image": PERMANENT_REDIRECT,
+    # The slashless spelling of a published Academy page, one hop to its canonical.
+    "academy.views.page_slash_redirect": PERMANENT_REDIRECT,
     "content.public_views.legacy_events_redirect": PERMANENT_REDIRECT,
+    "content.public_views.event_series_slash_redirect": PERMANENT_REDIRECT,
     "content.public_views.permanent_public_redirect": PERMANENT_REDIRECT,
     "content.public_views.podcast_episode_short_redirect": PERMANENT_REDIRECT,
     "content.public_views.podcast_legacy_redirect": PERMANENT_REDIRECT,
@@ -249,6 +327,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.management_slash_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.legacy_course_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.legacy_cmp_redirect": PERMANENT_REDIRECT,
+    # The old ``/register/<campaign>`` links: a clean one is a shared 301 to
+    # the course page; a tracked (``?src``/``?ref``) one is private.
+    "courses.views.registration.legacy_registration_view": PERMANENT_REDIRECT,
     # Trailing-slash spellings of rendered detail pages: each resolves the record the
     # canonical serves and 301s to that canonical once, so the Location carries only the
     # stable public path plus the raw (credential-free) query.
@@ -256,10 +337,11 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.public_views.wiki_slash_alias": PERMANENT_REDIRECT,
     "courses.views.course_aliases.course_page_slash_redirect": PERMANENT_REDIRECT,
     "courses.views.course_aliases.shared_lesson_slash_redirect": PERMANENT_REDIRECT,
-    # The family gallery's old "projects/all" path: a GET/HEAD one-hop 301 to
-    # /courses/<course>/projects that resolves only a visible course and emits
-    # stable slug/query values, so the Location carries no viewer state.
-    "courses.views.site_project_gallery.family_projects_all_redirect": PERMANENT_REDIRECT,
+    # A course's old gallery paths (/courses/<course>/projects and
+    # .../projects/all): a GET/HEAD one-hop 301 to /courses/projects?course=
+    # that resolves only a visible course and emits stable slug/query values,
+    # so the Location carries no viewer state.
+    "courses.views.site_project_gallery.family_projects_redirect": PERMANENT_REDIRECT,
     "django.views.generic.base.RedirectView": PERMANENT_REDIRECT,
     # -- Operational: health, webhooks, jobs/mail ingress, token trackers.
     "api.openapi.spec.openapi_json_view": OPERATIONAL,
@@ -280,6 +362,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "accounts.views.account_toggles.toggle_dark_mode": PRIVATE_DYNAMIC,
     "accounts.views.account_toggles.update_account_toggle": PRIVATE_DYNAMIC,
     "accounts.views.continuity.explicit_reauthentication": PRIVATE_DYNAMIC,
+    "accounts.views.course_interest.course_interest_confirm": PRIVATE_DYNAMIC,
+    "accounts.views.course_interest.course_interest_subscribe": PRIVATE_DYNAMIC,
     "accounts.views.disabled.disabled": PRIVATE_DYNAMIC,
     "accounts.views.email_preferences.account_email_preferences": PRIVATE_DYNAMIC,
     "accounts.views.home_dismissals.dismiss_home_item": PRIVATE_DYNAMIC,
@@ -293,6 +377,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "accounts.views.welcome.welcome": PRIVATE_DYNAMIC,
     "accounts.views.welcome.profile_review": PRIVATE_DYNAMIC,
     "accounts.views.newsletter.newsletter_confirm": PRIVATE_DYNAMIC,
+    # A queued newsletter signup's Relay outcome for its own signed token.
+    "core.views.newsletter_status": PRIVATE_DYNAMIC,
     "allauth.account.views.AccountInactiveView": PRIVATE_DYNAMIC,
     "allauth.account.views.ConfirmEmailView": PRIVATE_DYNAMIC,
     "allauth.account.views.ConfirmLoginCodeView": PRIVATE_DYNAMIC,
@@ -315,6 +401,13 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "allauth.socialaccount.views.LoginErrorView": PRIVATE_DYNAMIC,
     "allauth.socialaccount.views.SignupView": PRIVATE_DYNAMIC,
     "api.views.course_exports.course_criteria_yaml_view": PRIVATE_DYNAMIC,
+    # Staff writes and reads for the project gallery and repository status.
+    "api.views.project_gallery_admin.project_gallery_titles_view": PRIVATE_DYNAMIC,
+    "api.views.project_gallery_admin.project_submission_link_view": PRIVATE_DYNAMIC,
+    "management_api.project_repo_views.project_repo_list": PRIVATE_DYNAMIC,
+    "management_api.project_repo_views.project_repo_update": PRIVATE_DYNAMIC,
+    "api.views.course_package_mail.course_package_mail_preview_view": PRIVATE_DYNAMIC,
+    "api.views.course_package_mail.course_package_mail_test_send_view": PRIVATE_DYNAMIC,
     "api.views.courses.course_detail_view": PRIVATE_DYNAMIC,
     "api.views.courses.courses_list_view": PRIVATE_DYNAMIC,
     "api.views.enrollment_certificates.bulk_update_enrollment_certificates_view": PRIVATE_DYNAMIC,
@@ -372,8 +465,12 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.course_leaderboard.leaderboard_complaint_view": PRIVATE_DYNAMIC,
     "courses.views.course_leaderboard.leaderboard_score_breakdown_view": PRIVATE_DYNAMIC,
     "courses.views.course_leaderboard.leaderboard_view": PRIVATE_DYNAMIC,
+    "courses.views.referrals.referral_page_view": PRIVATE_DYNAMIC,
+    "courses.views.referrals.referral_leaderboard_view": PRIVATE_DYNAMIC,
+    "courses.views.referrals.referral_reward_download_view": PRIVATE_DYNAMIC,
     "courses.views.dashboard.dashboard_view": PRIVATE_DYNAMIC,
     "courses.views.homework.homework_view": PRIVATE_DYNAMIC,
+    "courses.views.module_homework.save_embedded_answer": PRIVATE_DYNAMIC,
     "courses.views.homework_solution.homework_solution": PRIVATE_DYNAMIC,
     "courses.views.homework_statistics.homework_statistics": PRIVATE_DYNAMIC,
     "courses.views.homework_submissions.homework_submissions": PRIVATE_DYNAMIC,
@@ -392,7 +489,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.registration.registration_campaign_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_csrf_token_view": PRIVATE_DYNAMIC,
     "courses.views.registration.registration_pending_confirm_view": PRIVATE_DYNAMIC,
-    "courses.views.registration.registration_providers_fragment_view": PRIVATE_DYNAMIC,
+    "courses.views.self_paced.self_paced_stay_view": PRIVATE_DYNAMIC,
+    "courses.views.self_paced.self_paced_rollover_view": PRIVATE_DYNAMIC,
+    "courses.views.self_paced.continue_self_paced_view": PRIVATE_DYNAMIC,
     "courses.views.registration_confirmation.registration_confirm_view": (PRIVATE_DYNAMIC),
     "courses.views.registration_confirmation."
     "registration_confirmation_resend_view": PRIVATE_DYNAMIC,
@@ -434,9 +533,14 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "event_qna.views.qna_question": PRIVATE_DYNAMIC,
     "content.public_views.event_register": PRIVATE_DYNAMIC,
     "content.public_views.event_register_resend": PRIVATE_DYNAMIC,
+    "events.series_registration_views.register": PRIVATE_DYNAMIC,
+    "events.series_registration_views.cancel": PRIVATE_DYNAMIC,
+    "events.series_registration_views.skip": PRIVATE_DYNAMIC,
     "content.public_views.event_quick_account": PRIVATE_DYNAMIC,
     "content.public_views.event_registration_verify": PRIVATE_DYNAMIC,
     "content.public_views.event_sign_in_dialog": PRIVATE_DYNAMIC,
+    # This browser's own registration card (intake 7e1c92f6).
+    "content.public_views.event_registration_card": PRIVATE_DYNAMIC,
     "event_qna.views.qna_questions": PRIVATE_DYNAMIC,
     "event_qna.views.qna_vote": PRIVATE_DYNAMIC,
     "loginas.views.user_login": PRIVATE_DYNAMIC,
@@ -444,18 +548,43 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "management_api.event_views.event_attendance": PRIVATE_DYNAMIC,
     "management_api.event_views.event_banner": PRIVATE_DYNAMIC,
     "management_api.event_views.event_pictures": PRIVATE_DYNAMIC,
+    "management_api.event_views.event_picture_download": PRIVATE_DYNAMIC,
     "management_api.event_views.event_cancel": PRIVATE_DYNAMIC,
     "management_api.event_views.event_complete": PRIVATE_DYNAMIC,
     "management_api.event_views.event_message": PRIVATE_DYNAMIC,
     "management_api.event_views.event_publish": PRIVATE_DYNAMIC,
     "management_api.event_views.event_registrants": PRIVATE_DYNAMIC,
     "management_api.event_views.event_reminders": PRIVATE_DYNAMIC,
+    "management_api.event_views.series_attach": PRIVATE_DYNAMIC,
+    "management_api.event_views.series_detach": PRIVATE_DYNAMIC,
+    "management_api.event_views.speaker_update": PRIVATE_DYNAMIC,
     "management_api.peer_review_views.course_peer_review_assignments": PRIVATE_DYNAMIC,
     "management_api.peer_review_views.course_peer_reviews": PRIVATE_DYNAMIC,
+    "management_api.course_sponsor_views.course_sponsors": PRIVATE_DYNAMIC,
+    "management_api.course_sponsor_views.course_sponsors_set": PRIVATE_DYNAMIC,
+    "management_api.project_enrichment_views.project_enrichment": PRIVATE_DYNAMIC,
+    "management_api.project_enrichment_views.project_enrichment_set": PRIVATE_DYNAMIC,
+    "management_api.project_enrichment_views.project_enrichment_import": PRIVATE_DYNAMIC,
+    "management_api.project_enrichment_views.project_enrichment_missing": PRIVATE_DYNAMIC,
+    "management_api.project_enrichment_views.project_facets_import": PRIVATE_DYNAMIC,
+    "management_api.project_enrichment_views.project_facets_vocabulary": PRIVATE_DYNAMIC,
+    "management_api.project_enrichment_views.project_facets_queue": PRIVATE_DYNAMIC,
+    "management_api.urls.project_facets_item": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_enrichment": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_enrichment_set": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_enrichment_import": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_enrichment_missing": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_facets_import": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_facets_vocabulary": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_facets_queue": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_facets": PRIVATE_DYNAMIC,
+    "studio.project_enrichment_views.project_facets_set": PRIVATE_DYNAMIC,
     "management_api.urls.course_certificate_template": PRIVATE_DYNAMIC,
     "management_api.urls.credential_collection": PRIVATE_DYNAMIC,
     "management_api.urls.event_item": PRIVATE_DYNAMIC,
     "management_api.urls.event_qna_collection": PRIVATE_DYNAMIC,
+    "management_api.urls.event_series_collection": PRIVATE_DYNAMIC,
+    "management_api.urls.event_series_item": PRIVATE_DYNAMIC,
     "management_api.urls.events_collection": PRIVATE_DYNAMIC,
     "management_api.urls.operational_settings_collection": PRIVATE_DYNAMIC,
     "management_api.urls.site_navigation_collection": PRIVATE_DYNAMIC,
@@ -480,6 +609,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.event_views.event_attendance": PRIVATE_DYNAMIC,
     "studio.event_views.event_banner": PRIVATE_DYNAMIC,
     "studio.event_views.event_pictures": PRIVATE_DYNAMIC,
+    "studio.event_views.event_picture_download": PRIVATE_DYNAMIC,
     "studio.event_views.event_cancel": PRIVATE_DYNAMIC,
     "studio.event_views.event_complete": PRIVATE_DYNAMIC,
     "studio.event_views.event_create": PRIVATE_DYNAMIC,
@@ -492,6 +622,13 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.event_views.event_update": PRIVATE_DYNAMIC,
     "studio.event_views.speaker_create": PRIVATE_DYNAMIC,
     "studio.event_views.speaker_list": PRIVATE_DYNAMIC,
+    "studio.event_views.speaker_update": PRIVATE_DYNAMIC,
+    "studio.event_views.series_attach": PRIVATE_DYNAMIC,
+    "studio.event_views.series_create": PRIVATE_DYNAMIC,
+    "studio.event_views.series_detail": PRIVATE_DYNAMIC,
+    "studio.event_views.series_detach": PRIVATE_DYNAMIC,
+    "studio.event_views.series_list": PRIVATE_DYNAMIC,
+    "studio.event_views.series_update": PRIVATE_DYNAMIC,
     "studio.certificate_views.course_certificate_template": PRIVATE_DYNAMIC,
     "studio.certificate_views.course_certificate_template_write": PRIVATE_DYNAMIC,
     "management_api.urls.certificate_list": PRIVATE_DYNAMIC,
@@ -502,6 +639,24 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.certificate_views.cohort_certificate_issue": PRIVATE_DYNAMIC,
     "studio.peer_review_views.course_peer_review_assignments": PRIVATE_DYNAMIC,
     "studio.peer_review_views.course_peer_reviews": PRIVATE_DYNAMIC,
+    "studio.course_sponsor_views.course_sponsors": PRIVATE_DYNAMIC,
+    "studio.course_sponsor_views.course_sponsors_set": PRIVATE_DYNAMIC,
+    "management_api.urls.course_catalog": PRIVATE_DYNAMIC,
+    "management_api.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,
+    "management_api.resource_views.resource_detail": PRIVATE_DYNAMIC,
+    "management_api.resource_views.resource_list": PRIVATE_DYNAMIC,
+    "studio.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,
+    "studio.catalog_views.course_catalog": PRIVATE_DYNAMIC,
+    "studio.catalog_views.course_catalog_update": PRIVATE_DYNAMIC,
+    "management_api.urls.cohort_project": PRIVATE_DYNAMIC,
+    "studio.catalog_views.cohort_project": PRIVATE_DYNAMIC,
+    "studio.catalog_views.cohort_project_update": PRIVATE_DYNAMIC,
+    "management_api.urls.course_instructors": PRIVATE_DYNAMIC,
+    "studio.instructor_views.course_instructors": PRIVATE_DYNAMIC,
+    "studio.instructor_views.course_instructors_set": PRIVATE_DYNAMIC,
+    "management_api.urls.course_self_paced": PRIVATE_DYNAMIC,
+    "studio.self_paced_views.course_self_paced": PRIVATE_DYNAMIC,
+    "studio.self_paced_views.course_self_paced_open": PRIVATE_DYNAMIC,
     "studio.views.audit_detail": PRIVATE_DYNAMIC,
     "studio.views.audit_export": PRIVATE_DYNAMIC,
     "studio.views.audit_list": PRIVATE_DYNAMIC,
@@ -545,11 +700,42 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio_courses.views.projects.project_score": PRIVATE_DYNAMIC,
     "studio_courses.views.projects.project_submission_edit": PRIVATE_DYNAMIC,
     "studio_courses.views.projects.project_submissions": PRIVATE_DYNAMIC,
+    "studio_courses.views.signup_events.signup_events": PRIVATE_DYNAMIC,
     "unfold.admin.changelist_view": PRIVATE_DYNAMIC,
     "unfold.sites.index": PRIVATE_DYNAMIC,
     "unfold.sites.password_change": PRIVATE_DYNAMIC,
     "unfold.sites.search": PRIVATE_DYNAMIC,
 }
+
+#: Package announcement views.  The package mounts them only when the site
+#: configures ``SERVICE_ANNOUNCEMENT_ADAPTER``, so the registry classifies
+#: them under exactly the same condition: an entry for a route that does not
+#: resolve fails the stale-entry guard, a missing entry for one that does
+#: fails the completeness guard.
+ANNOUNCEMENT_ROUTE_CLASSES: dict[str, str] = {
+    "community_base.mail.announcement_views.announcement_list": PRIVATE_DYNAMIC,
+    "community_base.mail.announcement_views.announcement_compose": PRIVATE_DYNAMIC,
+    "community_base.mail.announcement_views.announcement_detail": PRIVATE_DYNAMIC,
+}
+
+
+def announcement_route_classes(*, adapter_configured: bool) -> dict[str, str]:
+    """The announcement route classes that apply to this site's configuration."""
+
+    return dict(ANNOUNCEMENT_ROUTE_CLASSES) if adapter_configured else {}
+
+
+def _announcement_adapter_configured() -> bool:
+    from django.conf import settings
+
+    return bool(
+        (getattr(settings, "COMMUNITY_BASE", None) or {}).get("SERVICE_ANNOUNCEMENT_ADAPTER")
+    )
+
+
+ROUTE_CACHE_CLASSES.update(
+    announcement_route_classes(adapter_configured=_announcement_adapter_configured())
+)
 
 #: View paths registered by reviewed development-only URLconfs
 #: (``core.tests.seo_fixture_urls``).  The registry-completeness test allows

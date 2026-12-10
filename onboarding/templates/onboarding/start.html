@@ -1,0 +1,58 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  The entrance questionnaire (issue #670).  Primary goal: the one submit
+  button for the action the visitor came for (Request access, Subscribe,
+  Register, Apply, Get the worksheet: the handler's ``page_copy``).
+  A visitor gives an email and the three questions; a signed-in member with
+  answers and a verified email sees them back and confirms in one click.
+{% endcomment %}
+{% block document_title %}<title>{{ copy.title }} · DataTalks.Club</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}{{ copy.title }}{% endblock %}
+{% block lede %}{{ copy.lede }}{% endblock %}
+{% block content %}
+{% if already_subscribed %}
+  <p>You're already subscribed to the weekly newsletter with this account. You can change it in <a href="{% url 'account_settings' %}">your account settings</a>.</p>
+  <p><a class="cta cta-primary interactive-lift" href="{% url 'slack-access:application' %}">Join DataTalks.Club Slack</a></p>
+{% else %}
+  <form method="post" class="cmp-form" novalidate data-onboarding-form="{{ handler.kind }}">
+    {% csrf_token %}
+    {% include "accessibility/error_summary.html" with form=form %}
+    {% for name, value in start_context.items %}
+      <input type="hidden" name="{% if name == 'partner_code' %}partner{% else %}{{ name }}{% endif %}" value="{{ value }}">
+    {% endfor %}
+    {% if partner_code %}
+      <p class="fineprint" data-onboarding-partner>Partner code: <strong>{{ partner_code.code }}</strong></p>
+    {% endif %}
+    {% if reuse %}
+      <p>We'll use the answers you gave us before. Is this still correct?</p>
+      <ul>
+        <li><strong>Who are you?</strong> {{ answers.who }}</li>
+        <li><strong>What do you do?</strong> {{ answers.what }}</li>
+        <li><strong>Where do you work or study?</strong> {% if answers.not_working %}Not currently working or studying{% if answers.work %} ({{ answers.work }}){% endif %}{% else %}{{ answers.work }}{% endif %}</li>
+      </ul>
+      <p><a href="?edit=1">Edit your answers</a></p>
+    {% else %}
+      {% if request.GET.edit == "1" or request.POST.edit == "1" %}<input type="hidden" name="edit" value="1">{% endif %}
+      {% if needs_verification %}
+        <p>We'll send a link to <strong>{{ user.email }}</strong> first to confirm your email.</p>
+      {% endif %}
+      <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+    {% endif %}
+    {% if form.fields %}
+      <div class="cmp-form-fields">
+        {% for field in form %}{% include "onboarding/_field.html" with field=field %}{% endfor %}
+      </div>
+    {% endif %}
+    {% if handler.kind != "newsletter" and "newsletter" in form.fields %}
+      <p class="fineprint">The newsletter is separate{% if handler.kind == "slack" %} from Slack{% endif %} and optional.</p>
+    {% endif %}
+    <div class="cmp-form-actions">
+      <button type="submit" class="cta cta-primary interactive-lift">{{ copy.submit }}</button>
+    </div>
+  </form>
+  {% if not user.is_authenticated %}
+    <p>Already have an account? <a href="{{ login_url }}">Sign in</a></p>
+  {% endif %}
+{% endif %}
+{% endblock %}

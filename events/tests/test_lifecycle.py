@@ -241,7 +241,8 @@ class ReadersUseTheDerivedStatusTests(TestCase):
         )
 
         def listed(**params: str) -> set[int]:
-            resp = self._get("/api/v1/admin/events", **params)
+            # Every matching row, not the default page of 20 (intake cc786590).
+            resp = self._get("/api/v1/admin/events", limit="200", **params)
             self.assertEqual(resp.status_code, 200, resp.content)
             return {item["public_id"] for item in resp.json()["items"]}
 
@@ -311,10 +312,9 @@ class ReadersUseTheDerivedStatusTests(TestCase):
             data={"email": "dev+future@dtcdev.click", "newsletter_consent": "on"},
         )
         self.assertEqual(opened.status_code, 302)
-        # An email registration waits for its confirmation link, so the page
-        # it returns to carries no "registered" outcome at all.
-        self.assertEqual(opened["Location"], f"/events/{future.public_id}/{future.slug}")
-        self.assertNotIn("registered=", opened["Location"])
+        # An open event's email form continues to the onboarding questionnaire
+        # (issue #670); the seat waits for its confirmation link.
+        self.assertEqual(opened["Location"], "/onboarding/event/")
 
     def test_the_public_listing_splits_on_the_schedule_not_the_stored_status(self) -> None:
         stale = self._stale_past_event()
@@ -367,6 +367,13 @@ class NoReaderComparesTheStoredTimeStatusTests(SimpleTestCase):
         {
             # core.IdempotencyRecord: its in_progress/completed replay state.
             ("core/models.py", 'status="completed",'),
+            # courses.course_state.FamilyCourseState: a course family's derived
+            # state, not an event's stored time status.
+            (
+                "courses/course_state.py",
+                "if dated and course_state.is_upcoming"
+                " and course_state.published and cohort.start_date:",
+            ),
         }
     )
 

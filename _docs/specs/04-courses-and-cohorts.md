@@ -219,6 +219,26 @@ shared graph (above) is referenced, never duplicated, by a duplicate cohort.
     **required** for an undecided member per the 2026-09-02 owner ruling
     (`signed-in-home.md` §8.4); this contradicts "never required" below and is one switch
     (`UNDECIDED_REGISTRATION_CONSENT_REQUIRED`).
+- **Self-paced between cohorts (owner decision 2026-12-09, `courses.services.self_paced`).**
+  While a campaign promotes no cohort, the same form asks one box, checked by default: "Do you
+  want to be enrolled in the next cohort?" ("Tell me if a live cohort is announced" when the
+  family's newest edition is self-paced). The registration is stored on the campaign with no
+  cohort and `rollover` from the box. Its hidden `intent` (`self_paced`, the default when the
+  family has a self-paced edition, or `notify`; a submit button named `intent` overrides it)
+  decides whether it also enrolls the learner in the family's self-paced cohort, so the course
+  is in "Your courses" and the content can be read at once; the done state and the
+  `course-registered-self-paced` email offer "Start module 1". Registering again on a campaign
+  that promotes no cohort reopens the person's past-cohort row (cohort cleared) instead of
+  failing on the unique pair. Opening a cohort attaches the waiting rows with `rollover` on
+  (`registration_attach`, as before; a row that said no keeps waiting) and stamps the confirmed
+  ones `rolled_over_at`; one job enrolls them in the new cohort (an application campaign keeps a
+  pending application instead) and sends `course-cohort-announced` with a signed "Stay
+  self-paced" link, which removes that enrollment (never one holding submitted work) and turns
+  rollover off; "Your courses" carries the same toggle. Unconfirmed rows are never enrolled or
+  emailed, and Production AI Agents for Generative Media is excluded from the rollover job.
+  A self-paced learner never submits graded work: homework and project pages show "Practice
+  mode. Graded submissions open when the next cohort starts." instead of the form (with the
+  date once announced), and save no submission. Certificates stay live-cohort only.
 - The course-specific step identifies the course/cohort/campaign, reuses shared profile values
   without asking again, and collects only an optional course goal/comment of at most 1,000
   characters, a versioned course-registration privacy acknowledgement, and a separate optional
@@ -277,7 +297,7 @@ the visitor's next registration on the same campaign records `referred_by` = the
 inviter's registration. Other campaigns, unknown codes and self-invites are ignored and
 never fail a registration; an existing `referred_by` (a cross-sell) is never replaced.
 The visitor is shown nothing about the inviter. The link appears in the cohort page's
-"Get set up" section (`courses/_invite_link.html`) and as one line per course on the
+"Your first steps" card (`courses/_invite_link.html`) and as one line per course on the
 member home, never on the registration done screen. Studio's campaign registrations page
 lists invite counts per inviter (same-campaign referrals only). This generalises CMP's
 GenMedia referral program; its existing referrals are carried over by

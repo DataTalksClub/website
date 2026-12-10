@@ -1,0 +1,371 @@
+"""Registration POST on the primary: 20 statements down to 6 (intake 921b7eb3).
+
+Production (9 Dec 2026, VictoriaLogs ``registration_phases``) logged 20
+statements, all on the primary, for a signed-in member registering for a
+course.  Captured before the change in this module's harness (autocommit as
+production, the read-replica router recording where each statement goes):
+session, user and registrations read on the primary; the address claim as
+INSERT-or-nothing plus a locked read; the registration INSERT; the profile
+as SELECT, savepoint, INSERT of the defaults, release and UPDATE; the job
+intent as savepoint, SELECT, savepoint, INSERT and two releases; the session
+UPDATE -- 18, plus ``pg_current_wal_lsn()`` in production.
+
+Now: the three reads go to the standby until the first write
+(``DB_REPLICA_UNTIL_WRITE_URL_NAMES``), the claim is one upsert, the profile
+of a member without a row is one upsert, the intent is one insert-or-nothing.
+"""
+
+from __future__ import annotations
+
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
+from threading import Barrier
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import patch
+
+from allauth.account.models import EmailAddress
+from community_base.jobs.models import JobIntent
+from django.conf import settings
+from django.core.cache import cache
+from django.db import close_old_connections, connection, connections, transaction
+from django.test import Client, TransactionTestCase, override_settings
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import User
+from accounts.tests.test_signin_phases import routed_statements
+from course_management.observability.events import event_schema_version
+from courses.email_validation import clear_mx_cache
+from courses.models import Cohort, Course, CourseRegistration, LearnerProfile, RegistrationCampaign
+from courses.models.email_verification import EmailVerification
+from courses.services import email_verification
+from courses.services.registration_flow import (
+    REGISTRATION_CREATED_HANDLER,
+    insert_job_intent_once,
+)
+from onboarding.tests.helpers import answered_member
+
+#: AC2 of intake 921b7eb3 is 8 primary statements in production, which adds
+#: ``SELECT pg_current_wal_lsn()`` for the read-your-own-writes cookie; this
+#: harness never runs it.  SQLite also shows the transaction's ``BEGIN`` as a
+#: statement, which PostgreSQL's driver opens implicitly.
+PRIMARY_BUDGET = 8 - 1
+
+
+def _real(statements: list[str]) -> list[str]:
+    return [sql for sql in statements if sql.strip().upper() != "BEGIN"]
+
+
+def _relay_settings() -> dict[str, Any]:
+    return {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+
+
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+class RegistrationPostPrimaryStatementTests(TransactionTestCase):
+    def setUp(self) -> None:
+        clear_mx_cache()
+        self.addCleanup(clear_mx_cache)
+        mx = patch(
+            "courses.email_validation._mx_records_for_domain",
+            return_value=[SimpleNamespace(exchange="mx.example.net.", preference=10)],
+        )
+        mx.start()
+        self.addCleanup(mx.stop)
+        family = Course.objects.create(slug="prim-zoomcamp", title="Prim Zoomcamp")
+        cohort = Cohort.objects.create(
+            course=family,
+            slug="prim-zoomcamp-2027",
+            title="Prim Zoomcamp 2027",
+            description="x",
+            year=2027,
+            start_date=timezone.localdate() + timedelta(days=40),
+        )
+        campaign = RegistrationCampaign.objects.create(
+            slug="prim-zoomcamp", title="Prim Zoomcamp", current_course=cohort, is_active=True
+        )
+        self.page = reverse("course_family", args=[family.slug])
+        self.action = reverse("registration_campaign", args=[campaign.slug])
+
+    def _member(self, email: str) -> User:
+        account = User.objects.create_user(
+            username=email, email=email, password="pw", newsletter_subscribed=True
+        )
+        EmailAddress.objects.create(user=account, email=email, verified=True, primary=True)
+        LearnerProfile.objects.create(
+            user=account,
+            certificate_name="Prim Member",
+            country="Canada",
+            region="North America",
+            registration_role=CourseRegistration.Role.DATA_SCIENTIST,
+            profile_confirmed_at=timezone.now() - timedelta(days=1),
+        )
+        return account
+
+    def _bare_member(self, email: str):
+        account = self._member(email=email)
+        LearnerProfile.objects.filter(user=account).delete()
+        return account
+
+    def _data(self) -> dict[str, str]:
+        return {
+            "page": self.page,
+            "name": "Bare Member",
+            "country": "Germany",
+            "role": CourseRegistration.Role.DATA_ENGINEER,
+        }
+
+    def _post(self, client: Client, data: dict[str, str]):
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            # The harness has no standby connection to ask for positions
+            # (production's one extra statement is in the budget's comment).
+            patch("core.db_router.primary_wal_lsn", return_value=None),
+            routed_statements() as routed,
+        ):
+            response = client.post(self.action, data)
+        return response, routed
+
+    def _warm(self) -> None:
+        """A first POST fills the per-process campaign and settings caches."""
+
+        cache.clear()
+        client = Client()
+        client.force_login(answered_member(self._member(email="warm-921b@example.com")))
+        response, _routed = self._post(client, self._data())
+        self.assertEqual(response.status_code, 302)
+        event_schema_version()
+        JobIntent.objects.all().delete()
+
+    def test_member_without_a_profile_row_registers_within_the_primary_budget(self) -> None:
+        self._warm()
+        account = self._bare_member("bare-921b@example.com")
+        client = Client()
+        client.force_login(answered_member(account))
+        response, routed = self._post(client, self._data())
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        self.assertLessEqual(len(primary), PRIMARY_BUDGET, routed.describe())
+        # The reads before the first write are the standby's; every write is
+        # one statement: no savepoints, no locked read, no follow-up UPDATE.
+        self.assertFalse([sql for sql in primary if sql.upper().startswith("SELECT")])
+        self.assertFalse([sql for sql in primary if "SAVEPOINT" in sql.upper()])
+        self.assertEqual(
+            [sql.split('"')[1] for sql in primary if sql.startswith("INSERT")],
+            [
+                "courses_emailverification",
+                "courses_courseregistration",
+                "courses_learnerprofile",
+                "cb_jobs_jobintent",
+            ],
+            routed.describe(),
+        )
+        registration = CourseRegistration.objects.get(user=account)
+        self.assertFalse(registration.email_confirmed)
+        self.assertTrue(registration.email_confirmation_token)
+        profile = LearnerProfile.objects.get(user=account)
+        self.assertEqual(profile.certificate_name, "Bare Member")
+        self.assertEqual(profile.country, "Germany")
+        self.assertEqual(profile.registration_role, CourseRegistration.Role.DATA_ENGINEER)
+        # The "is this still correct?" stamp rides in the same INSERT.
+        self.assertIsNotNone(profile.profile_confirmed_at)
+        intent = JobIntent.objects.get(
+            handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
+        )
+        self.assertEqual(
+            intent.payload, {"registration_id": registration.pk, "kind": "confirmation"}
+        )
+        address = EmailVerification.objects.get(email_normalized="bare-921b@example.com")
+        self.assertIsNotNone(address.requested_at)
+
+    def test_duplicate_submit_returns_the_first_registration(self) -> None:
+        self._warm()
+        account = self._bare_member("dup-921b@example.com")
+        client = Client()
+        client.force_login(answered_member(account))
+        first, _ = self._post(client, self._data())
+        second, routed = self._post(client, self._data())
+        self.assertEqual((first.status_code, second.status_code), (302, 302))
+        self.assertEqual(second["Location"], first["Location"])
+        self.assertEqual(CourseRegistration.objects.filter(user=account).count(), 1)
+        registration = CourseRegistration.objects.get(user=account)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
+            ).count(),
+            1,
+        )
+        self.assertFalse([sql for sql in routed.primary if sql.startswith("INSERT")])
+
+    def test_duplicate_that_slips_past_a_lagging_read_is_still_one_row(self) -> None:
+        """The standby missed the first row: the unique pair answers instead."""
+
+        self._warm()
+        account = self._bare_member("lag-921b@example.com")
+        client = Client()
+        client.force_login(answered_member(account))
+        first, _ = self._post(client, self._data())
+        with patch("courses.services.registration_flow.existing_registration") as lagging:
+            existing = CourseRegistration.objects.get(user=account)
+            lagging.side_effect = [None, existing]
+            second, _ = self._post(client, self._data())
+        self.assertEqual((first.status_code, second.status_code), (302, 302))
+        self.assertEqual(CourseRegistration.objects.filter(user=account).count(), 1)
+        registration = CourseRegistration.objects.get(user=account)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
+            ).count(),
+            1,
+        )
+
+    def test_profile_written_meanwhile_gets_the_registration_values(self) -> None:
+        """The joined read saw no row, another tab created one: no unique failure."""
+
+        self._warm()
+        account = self._bare_member("tab-921b@example.com")
+        client = Client()
+        client.force_login(answered_member(account))
+        real = LearnerProfile.objects.bulk_create
+
+        def created_meanwhile(objs, **kwargs):
+            LearnerProfile.objects.create(user=account, certificate_name="Old Name")
+            return real(objs, **kwargs)
+
+        with patch.object(LearnerProfile.objects, "bulk_create", side_effect=created_meanwhile):
+            response, _ = self._post(client, self._data())
+        self.assertEqual(response.status_code, 302)
+        profile = LearnerProfile.objects.get(user=account)
+        self.assertEqual(profile.certificate_name, "Bare Member")
+        self.assertEqual(profile.country, "Germany")
+        self.assertIsNotNone(profile.profile_confirmed_at)
+
+
+class JobIntentInsertTests(TransactionTestCase):
+    def setUp(self) -> None:
+        relay = patch("community_base.jobs.backends.relay.submit_async", return_value=True)
+        relay.start()
+        self.addCleanup(relay.stop)
+        backend = override_settings(COMMUNITY_BASE=_relay_settings())
+        backend.enable()
+        self.addCleanup(backend.disable)
+
+    def test_one_statement_and_a_repeated_key_keeps_the_first_intent(self) -> None:
+        from django.test.utils import CaptureQueriesContext
+
+        payload = {"registration_id": 1, "kind": "confirmation"}
+        with transaction.atomic():
+            with CaptureQueriesContext(connection) as queries:
+                created = insert_job_intent_once(
+                    REGISTRATION_CREATED_HANDLER, "registration-created:1", payload, max_attempts=10
+                )
+            self.assertTrue(created)
+            self.assertEqual(len(queries), 1, [q["sql"] for q in queries.captured_queries])
+            again = insert_job_intent_once(
+                REGISTRATION_CREATED_HANDLER, "registration-created:1", payload, max_attempts=10
+            )
+            self.assertFalse(again)
+        intent = JobIntent.objects.get()
+        self.assertEqual(intent.payload, payload)
+        self.assertEqual(intent.max_attempts, 10)
+        self.assertEqual(intent.status, JobIntent.Status.PENDING)
+
+    def test_conflicting_key_and_bad_input_raise_as_the_stock_dispatch_does(self) -> None:
+        from community_base.jobs.dispatch import DispatchConflict, DispatchError
+
+        payload = {"registration_id": 2, "kind": "confirmation"}
+        with self.assertRaises(DispatchError):
+            insert_job_intent_once(
+                REGISTRATION_CREATED_HANDLER, "registration-created:2", payload, max_attempts=10
+            )
+        with transaction.atomic():
+            insert_job_intent_once(
+                REGISTRATION_CREATED_HANDLER, "registration-created:2", payload, max_attempts=10
+            )
+            with self.assertRaises(DispatchConflict):
+                insert_job_intent_once(
+                    REGISTRATION_CREATED_HANDLER,
+                    "registration-created:2",
+                    {"registration_id": 3, "kind": "confirmation"},
+                    max_attempts=10,
+                )
+            with self.assertRaises(DispatchError):
+                insert_job_intent_once(
+                    REGISTRATION_CREATED_HANDLER, "bad key!", payload, max_attempts=10
+                )
+            with self.assertRaises(DispatchError):
+                insert_job_intent_once(
+                    REGISTRATION_CREATED_HANDLER, "registration-created:9", payload, max_attempts=0
+                )
+        self.assertEqual(JobIntent.objects.count(), 1)
+
+    def test_submit_runs_after_commit_only_for_a_new_intent(self) -> None:
+        payload = {"registration_id": 4, "kind": "confirmation"}
+        with patch("community_base.jobs.dispatch._best_effort_submit") as submit:
+            with transaction.atomic():
+                for _attempt in range(2):
+                    insert_job_intent_once(
+                        REGISTRATION_CREATED_HANDLER,
+                        "registration-created:4",
+                        payload,
+                        max_attempts=10,
+                    )
+                submit.assert_not_called()
+        submit.assert_called_once_with(JobIntent.objects.get().id)
+
+
+def _run_together(callbacks):
+    barrier = Barrier(len(callbacks))
+
+    def run(callback):
+        close_old_connections()
+        try:
+            barrier.wait(timeout=10)
+            try:
+                return callback()
+            except Exception as error:  # surfaced in the assertion message
+                return error
+        finally:
+            connections["default"].close()
+
+    with ThreadPoolExecutor(max_workers=len(callbacks)) as pool:
+        return list(pool.map(run, callbacks))
+
+
+@unittest.skipUnless(connection.vendor == "postgresql", "needs PostgreSQL row locks")
+class SimultaneousClaimTests(TransactionTestCase):
+    """Two registrations for one address at the same instant: one email."""
+
+    def test_only_one_simultaneous_claim_asks_for_the_email(self) -> None:
+        from functools import partial
+
+        now = timezone.now()
+
+        def claim_and_hold(offset: int):
+            # Each request has its own clock reading.
+            moment = now + timedelta(microseconds=offset)
+            with transaction.atomic():
+                _row, decision = email_verification.claim("race-921b@example.com", moment)
+                # Hold the lock a moment, as the registration INSERT does.
+                connection.cursor().execute("SELECT pg_sleep(0.2)")
+                return decision
+
+        for previous in (None, "stale"):
+            with self.subTest(previous=previous):
+                EmailVerification.objects.all().delete()
+                if previous == "stale":
+                    EmailVerification.objects.create(
+                        email_normalized="race-921b@example.com",
+                        requested_at=now - email_verification.REQUEST_WINDOW * 2,
+                    )
+                decisions = _run_together([partial(claim_and_hold, i) for i in range(4)])
+                self.assertEqual(
+                    sorted(decisions, key=str),
+                    sorted(
+                        [email_verification.AWAITING] * 3 + [email_verification.REQUEST], key=str
+                    ),
+                    decisions,
+                )
+                self.assertEqual(EmailVerification.objects.count(), 1)

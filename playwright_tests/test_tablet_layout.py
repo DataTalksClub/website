@@ -10,7 +10,7 @@ never drawn larger than it is on a desktop (_docs/design/design-system.md,
 from __future__ import annotations
 
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Page, expect
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
@@ -64,6 +64,30 @@ def test_homepage_phone_keeps_full_width_actions(page: Page, live_server) -> Non
     content = page.evaluate("document.querySelector('.hero .shell').clientWidth")
     actions = _boxes(page, ".hero-actions .cta")
     assert all(box["width"] > PHONE["width"] * 0.8 for box in actions), (actions, content)
+
+
+@pytest.mark.parametrize(
+    ("path", "selector", "width", "stacked"),
+    (
+        ("/", '[aria-labelledby="newsletter-heading"]', 320, True),
+        ("/", '[aria-labelledby="newsletter-heading"]', 768, True),
+        # The shared signup form (owner, 2026-12-09): the button sits under
+        # its field at every width, as on the course registration form.
+        ("/", '[aria-labelledby="newsletter-heading"]', 1366, True),
+        ("/newsletter", ".newsletter-close-panel", 360, True),
+    ),
+)
+def test_newsletter_row_fits_its_available_column(
+    page: Page, live_server, path: str, selector: str, width: int, stacked: bool
+) -> None:
+    _open(page, live_server.url + path, {"width": width, "height": 900})
+    panel = page.locator(selector)
+    field = panel.get_by_label("Email")
+    expect(field).to_be_visible()
+    field_box = field.bounding_box()
+    button_box = panel.get_by_role("button", name="Subscribe").bounding_box()
+    assert field_box is not None and button_box is not None
+    assert (button_box["y"] >= field_box["y"] + field_box["height"]) is stacked
 
 
 def test_three_up_card_grid_shows_two_a_row_on_a_tablet(page: Page, live_server) -> None:

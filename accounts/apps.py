@@ -9,3 +9,38 @@ class AccountsConfig(AppConfig):
         import accounts.checks  # noqa: F401  (registers the sign-in provider check)
         import accounts.newsletter_jobs  # noqa: F401  (Relay newsletter push handlers)
         import accounts.signals  # noqa: F401
+
+        _install_signin_shortcuts()
+
+
+def _install_signin_shortcuts() -> None:
+    """Sign-in callback statement savings (intake f4482c77); see ``accounts.auth``."""
+
+    from allauth.socialaccount.models import SocialApp
+    from django.contrib.auth.signals import user_logged_in
+    from django.db.models.signals import m2m_changed
+
+    from accounts.auth import (
+        install_social_login_lookup,
+        invalidate_social_app_cache,
+        update_last_login,
+    )
+
+    install_social_login_lookup()
+    # Same dispatch_uid as django.contrib.auth's receiver: whichever app is
+    # ready first, only the hourly-for-social version stays connected.
+    user_logged_in.disconnect(dispatch_uid="update_last_login")
+    user_logged_in.connect(update_last_login, dispatch_uid="update_last_login", weak=False)
+    # django-loginas suppresses the receiver around an impersonation and then
+    # reconnects the function it imported, Django's stock one, under the same
+    # dispatch_uid: after the first "log in as" every sign-in in that process
+    # wrote last_login again.  Point it at ours so it restores what it removed.
+    import loginas.utils
+
+    loginas.utils.update_last_login = update_last_login
+    m2m_changed.connect(
+        invalidate_social_app_cache,
+        sender=SocialApp.sites.through,
+        dispatch_uid="accounts.auth.invalidate_social_app_cache",
+        weak=False,
+    )

@@ -5,6 +5,7 @@ import json
 import threading
 from typing import Any
 
+from django.conf import settings
 from django.core.cache import cache
 from django.http import (
     FileResponse,
@@ -26,11 +27,11 @@ from core.runtime_config import get_str_setting
 from core.ttl_cache import MonotonicTTLCache
 
 from . import catalogue
-from .article_faq import render_article_faq_answer
 from .docs_presentation import (
     docs_body_without_primary_heading,
     docs_curriculum,
     docs_guide_sequence,
+    docs_home_intro,
     docs_hub,
     docs_meta_description,
     docs_meta_title,
@@ -61,6 +62,7 @@ from .faq_data import (
 from .faq_data import (
     faq_course as faq_course_data,
 )
+from .legacy_redirects import docs_retired_target
 from .topic_reading import articles_citing, topic_reading
 from .tour_content import tour_page
 
@@ -120,6 +122,7 @@ def docs_home(request: HttpRequest) -> HttpResponse:
         "docs_heading_id": heading_id,
         "docs_heading_title": headings[0]["title"] if headings else document["title"],
         "docs_html": rendered_body,
+        "docs_intro": docs_home_intro(rendered_body),
         "docs_headings": headings,
         "docs_total_pages": len(navigation.documents),
         "docs_query": query,
@@ -206,6 +209,9 @@ def docs_page(request: HttpRequest, doc_path: str) -> HttpResponse:
         public_path += "/"
     document = published_docs_page(public_path)
     if document is None:
+        retired = docs_retired_target(doc_path)
+        if retired is not None:
+            return HttpResponsePermanentRedirect(retired)
         raise Http404("Documentation page is unavailable.")
     rendered, headings = _stored_html(document)
     _heading_id, rendered_body = docs_body_without_primary_heading(rendered)
@@ -314,8 +320,16 @@ def _faq_detail_cache_key(
     course_slug: str,
     canonical_origin: str,
 ) -> str:
-    digest = hashlib.sha256(f"{stamp[0]}:{stamp[1]}:{canonical_origin}".encode()).hexdigest()[:16]
-    return f"faq:detail-body:v1:{course_slug}:{digest}"
+    # The body is rendered HTML, so it is only as fresh as the templates that
+    # drew it: the release is part of the key, and a deploy that changes the
+    # FAQ markup (core/_faq.html) never serves yesterday's body for a day.
+    release = settings.RUNTIME_IDENTITY.source_sha or settings.RUNTIME_IDENTITY.version
+    digest = hashlib.sha256(
+        f"{stamp[0]}:{stamp[1]}:{canonical_origin}:{release}".encode()
+    ).hexdigest()[:16]
+    # The key names the sync stamp, not the renderer, so a change to how answers
+    # render (v2: core.markdown_fences) bumps the version to retire stored bodies.
+    return f"faq:detail-body:v2:{course_slug}:{digest}"
 
 
 def _faq_detail_payload(
@@ -480,10 +494,9 @@ def slack(request: HttpRequest) -> HttpResponse:
     if record is None:
         raise Http404("The Slack page is unavailable.")
     # The page's own shape is the row's own shape: the parser stores exactly
-    # the fields this page renders, in the record the catalogue reads.  The
-    # FAQ answers are Markdown, rendered and sanitized the way an article's
-    # FAQ answers are.  "Who's there" draws the community survey figures from
-    # the About page's record, so the numbers live in one place.
+    # the fields this page renders, in the record the catalogue reads.
+    # "Who's there" draws the community survey figures from the About page's
+    # record, so the numbers live in one place.
     lead = str(record.get("lead") or "")
     title = str(record.get("title") or "")
     page: dict[str, Any] = {
@@ -491,13 +504,6 @@ def slack(request: HttpRequest) -> HttpResponse:
         "public_path": str(record.get("public_path") or SLACK_PUBLIC_PATH),
         "title": title,
         "lead": lead,
-        "faq": tuple(
-            {
-                "question": entry["question"],
-                "answer_html": render_article_faq_answer(entry["answer"]),
-            }
-            for entry in record.get("faq") or ()
-        ),
     }
     return _render(
         request,

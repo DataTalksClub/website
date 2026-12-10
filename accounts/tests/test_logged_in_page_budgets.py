@@ -47,3 +47,37 @@ class LoggedInPageQueryBudgetTests(TestCase):
                     budget,
                     f"{path} spent {len(captured)} queries warm (budget {budget})",
                 )
+
+
+class SessionUserJoinTests(TestCase):
+    """Intake df83d0ef: the session user arrives with its one-to-one rows."""
+
+    def test_identity_and_learner_profile_ride_on_the_user_query(self) -> None:
+        from courses.models.learner_profile import LearnerProfile
+
+        member = get_user_model().objects.create_user(
+            username="budget-join@example.invalid",
+            email="budget-join@example.invalid",
+        )
+        LearnerProfile.objects.update_or_create(user=member, defaults={"dark_mode": True})
+        self.client.force_login(member)
+        self.client.get("/accounts/welcome/")
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get("/accounts/welcome/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["DARK_MODE"])
+        sql = " ".join(query["sql"] for query in captured.captured_queries)
+        self.assertNotIn('FROM "accounts_ext_identitystate"', sql)
+        self.assertNotIn('FROM "courses_learnerprofile"', sql)
+
+    def test_inactive_session_user_is_signed_out(self) -> None:
+        member = get_user_model().objects.create_user(
+            username="budget-inactive@example.invalid",
+            email="budget-inactive@example.invalid",
+        )
+        self.client.force_login(member)
+        get_user_model().objects.filter(pk=member.pk).update(is_active=False)
+
+        response = self.client.get("/accounts/settings/")
+        self.assertEqual(response.status_code, 302)

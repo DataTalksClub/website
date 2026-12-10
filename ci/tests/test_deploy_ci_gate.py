@@ -112,8 +112,169 @@ def test_coolify_staging_runs_parallel_core_gates_before_certifying_digest() -> 
     assert "deploy/prod" not in deploy_run
 
     prod_promote = workflow("deploy-coolify-prod.yml")
-    assert "Deploy Website Coolify (Contabo)" in (prod_promote["on"]["workflow_run"]["workflows"])
+    # Production promotes on its 30-minute schedule, not after every certified
+    # push (intake 0f5c8c4d); see the batched release tests below.
+    assert "workflow_run" not in prod_promote["on"]
     assert "deploy.coolify_promote promote-prod" in runs(prod_promote["jobs"]["promote"])
+
+
+# ---------------------------------------------------------------------------
+# Batched production releases and quiet staging (intake 0f5c8c4d)
+# ---------------------------------------------------------------------------
+
+
+def _cron_minutes(expression: str) -> list[int]:
+    minute, hour, day, month, weekday = expression.split()
+    assert (hour, day, month, weekday) == ("*", "*", "*", "*")
+    return sorted(int(part) for part in minute.split(","))
+
+
+def test_production_promotes_on_a_30_minute_schedule_in_one_rollout() -> None:
+    prod = workflow("deploy-coolify-prod.yml")
+    on = prod["on"]
+    # Every certified push used to promote on its own (about 6 rollouts and
+    # 20-26 gunicorn boots an hour, 9 Dec 2026).
+    assert set(on) == {"schedule", "workflow_dispatch"}
+    (schedule,) = on["schedule"]
+    minutes = _cron_minutes(schedule["cron"])
+    assert len(minutes) == 2 and minutes[1] - minutes[0] == 30
+
+    promote = prod["jobs"]["promote"]
+    assert "github.event_name == 'schedule'" in promote["if"]
+    assert "github.event_name == 'workflow_dispatch'" in promote["if"]
+    # One rollout at a time; a queued promotion never cancels a running one.
+    assert promote["concurrency"]["cancel-in-progress"] == "false"
+    script = runs(promote)
+    # Without a target version the newest certified release is promoted.
+    assert 'extra_args+=(--target-version "$TARGET_VERSION")' in script
+    assert 'if [[ -n "${TARGET_VERSION:-}" ]]' in script
+
+
+def test_a_manual_dispatch_still_releases_immediately() -> None:
+    prod = workflow("deploy-coolify-prod.yml")
+    inputs = prod["on"]["workflow_dispatch"]["inputs"]
+    assert inputs["target_version"]["required"] == "false"
+    assert inputs["target_version"]["default"] == ""
+    assert set(inputs) == {"target_version", "ignore_pin", "scheduled"}
+    # The release timer's flag only adds the lag guard; it never selects a release.
+    assert inputs["scheduled"]["default"] == "false"
+    assert "inputs.scheduled" not in runs(prod["jobs"]["promote"])
+    promote = prod["jobs"]["promote"]
+    # A dispatch never waits on the schedule or on the lag guard.
+    assert "needs" not in promote
+    assert "github.event_name == 'workflow_dispatch' ||" in promote["if"]
+
+
+def test_the_release_lag_check_does_not_alert_before_45_minutes() -> None:
+    prod = workflow("deploy-coolify-prod.yml")
+    guard = prod["jobs"]["lag-guard"]
+    assert "--max-lag-minutes 45" in runs(guard)
+    assert "45m" in guard["name"]
+    # It checks after the scheduled promotion finished, so it reports a
+    # promotion that failed to catch up, never one that is about to run.
+    assert guard["needs"] == "promote"
+    assert guard["if"] == "always() && (github.event_name == 'schedule' || inputs.scheduled)"
+
+    from deploy.coolify_promote import DEFAULT_MAX_LAG_MINUTES
+
+    assert DEFAULT_MAX_LAG_MINUTES == 45.0
+
+
+def test_the_edge_refresh_follows_scheduled_promotions() -> None:
+    prod = workflow("deploy-coolify-prod.yml")
+    refresh = prod["jobs"]["edge-refresh"]
+    assert "workflow_run" not in json.dumps(refresh)
+    assert "(github.event_name == 'schedule' || inputs.scheduled)" in refresh["if"]
+    assert "needs.promote.outputs.selected_source_sha" in refresh["with"]["expect_source_sha"]
+    promote = prod["jobs"]["promote"]
+    assert promote["outputs"]["selected_source_sha"] == (
+        "${{ steps.promote.outputs.selected_source_sha }}"
+    )
+    assert '--selected-output "$selected"' in runs(promote)
+
+
+def test_release_docs_say_fixes_reach_production_within_30_minutes() -> None:
+    for doc in ("AGENTS.md", "_docs/runbooks/coolify-production-deployments.md"):
+        text = (ROOT / doc).read_text(encoding="utf-8")
+        assert "within 30 minutes" in text, doc
+        assert "gh workflow run deploy-coolify-prod.yml --ref main" in text, doc
+    runbook = (ROOT / "_docs/runbooks/coolify-production-deployments.md").read_text(
+        encoding="utf-8"
+    )
+    # GitHub's cron fired about twice a day for this workflow; the timer is the schedule.
+    assert "dtc-website-promote.timer" in runbook
+    assert "scheduled=true" in runbook
+
+
+def test_release_docs_reserve_manual_dispatch_for_urgent_releases() -> None:
+    # Manual promotions by sessions verifying ordinary fixes added 4 gunicorn
+    # boots each (16 and 12 boots in 23Z/00Z on 9-10 Dec 2026 against a cap of
+    # 8, intake 0f5c8c4d). The docs tell agents to wait for the next tick.
+    agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert "Do not dispatch a promotion just to verify your own fix" in agents
+    assert "minutes 07 and 37 UTC" in agents
+    assert "only for an urgent fix, a rollback or an owner request" in agents
+    runbook = " ".join(
+        (ROOT / "_docs/runbooks/coolify-production-deployments.md")
+        .read_text(encoding="utf-8")
+        .split()
+    )
+    assert "### Release immediately" in runbook
+    assert "Release at once only for an urgent fix, a rollback or an owner request" in runbook
+    assert "wait for the next tick (minutes 07 and 37 UTC)" in runbook
+
+
+def test_a_superseded_staging_run_builds_and_deploys_nothing() -> None:
+    coolify = workflow("deploy-coolify.yml")
+    deploy = coolify["jobs"]["deploy"]
+    steps = [step for step in deploy["steps"] if isinstance(step, dict)]
+    names = [step.get("name") or step.get("uses", "") for step in steps]
+    head_index = names.index("Skip a commit that is no longer the head of main")
+    head = steps[head_index]
+    assert head["id"] == "head"
+    assert "deploy.coolify_promote superseded-check" in head["run"]
+    assert '--sha "$GITHUB_SHA"' in head["run"]
+    assert deploy["permissions"].get("actions") == "read"
+    # Only the clock and the checkout run before the check; every later step
+    # (build, push, staging rollout) is skipped for a superseded commit.
+    assert head_index <= 2
+    for step in steps[head_index + 1 :]:
+        assert step.get("if") == "steps.head.outputs.superseded != 'true'", step.get("name")
+    assert "superseded_on_main" in deploy["outputs"]["dev_status"]
+
+    certify = coolify["jobs"]["certify-release"]
+    writes = [
+        run_step(certify, name)
+        for name in (
+            "Require image booted on dev unless superseded by a newer main commit",
+            "Write certified green release record",
+            "Upload certified release artifact",
+        )
+    ]
+    for step in writes:
+        assert step["if"] == "needs.deploy.outputs.superseded != 'true'"
+    reconcile = run_step(
+        certify, "Reconcile dev back to newest green if a parallel core gate failed"
+    )
+    assert "needs.deploy.outputs.superseded != 'true'" in reconcile["if"]
+    # A failing core gate still fails the run, superseded or not.
+    fail_closed = run_step(certify, "Fail closed if build/deploy or any core gate did not succeed")
+    assert "superseded" not in fail_closed["if"]
+
+
+def test_staging_web_is_cpu_capped_and_never_warms_or_refreshes_the_page_cache() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.coolify.yaml").read_text(encoding="utf-8"))
+    web = compose["services"]["web"]
+    assert web["cpus"] == "1.5"
+    assert web["cpu_shares"] == 256
+    assert web["environment"]["PAGE_CACHE_WARM_ON_BOOT"] == "false"
+    assert web["environment"]["PAGE_CACHE_REFRESH"] == "false"
+    # The worker keeps its own settings.
+    worker = compose["services"]["worker"]
+    assert worker["cpus"] == "1.0"
+    assert "PAGE_CACHE_WARM_ON_BOOT" not in worker.get("environment", {})
+    # Production runs the refresher in the worker by default; staging none.
+    assert worker["environment"]["PAGE_CACHE_REFRESH"] == "false"
 
 
 def test_retired_aws_prod_workflow_stays_disabled_and_keeps_its_ci_gate() -> None:

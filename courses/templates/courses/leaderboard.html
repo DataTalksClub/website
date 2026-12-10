@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo %}
+{% load breadcrumbs custom_filters seo %}
 
 {% block document_title %}Leaderboard — {{ course.title }} — DataTalks.Club{% endblock %}
 
@@ -238,15 +238,21 @@
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url %}
         <div class="leaderboard-hero-inner">
           <h1 id="leaderboard-heading">Leaderboard</h1>
-          <p class="leaderboard-lede">
-            Scores, positions, and public student profiles for this course.
-          </p>
+          {% if leaderboard_started %}
+            <p class="leaderboard-lede">
+              {{ course.title }} · {{ total_enrollments|thousands }} {{ total_enrollments|pluralize:"person,people" }} · equal scores share a position
+            </p>
+          {% else %}
+            <p class="leaderboard-lede">{{ course.title }}</p>
+          {% endif %}
           {% if current_student_enrollment %}
             <aside class="panel panel-mint panel-outlined leaderboard-you" aria-labelledby="your-record-heading">
-              <h2 id="your-record-heading">Your Record</h2>
+              <h2 id="your-record-heading">Your record</h2>
               <p class="leaderboard-you-score">
                 <a class="band-link" href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=current_student_enrollment.id %}">Your total score: {{ current_student_enrollment.total_score }}</a>
-                <span class="status-pill">Position: {{ current_student_enrollment.position_on_leaderboard }}</span>
+                {% if current_student_position %}
+                  <span class="status-pill">Position: {{ current_student_position|thousands }}</span>
+                {% endif %}
               </p>
               <p class="leaderboard-note">
                 Display name: {{ current_student_enrollment.display_name }}
@@ -282,14 +288,16 @@
           <div class="band-head">
             <div>
               <h2 id="standings-heading">Standings</h2>
-              <p>
-                Open a student to see how their score is made up. Each ★ marks a
-                passed project, and its color is the same for that project in
-                every row.
-              </p>
+              {% if leaderboard_started %}
+                <p>
+                  Open a student to see how their score is made up. Each ★ marks a
+                  passed project, and its color is the same for that project in
+                  every row.
+                </p>
+              {% endif %}
             </div>
           </div>
-          {% if enrollments %}
+          {% if enrollments and leaderboard_started %}
             <div class="row-list">
               <div
                 class="list-row leaderboard-head"
@@ -316,7 +324,7 @@
                 {% endif %}
                   <p class="leaderboard-rank">
                     <span class="sr-only">Position</span>
-                    {{ enrollment.position_on_leaderboard }}
+                    {{ enrollment.position_on_leaderboard|thousands }}
                   </p>
                   <p class="leaderboard-name">
                     <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id %}" rel="nofollow">{{ enrollment.display_name }}</a>
@@ -345,8 +353,12 @@
               system's one pagination control instead of a bespoke row.
             {% endcomment %}
             {% include 'include/pagination.html' with pagination_page=page_obj pagination_range=page_range pagination_label='Leaderboard pagination' %}
+          {% elif enrollments %}
+            <div class="panel panel-lavender panel-outlined leaderboard-empty" role="status">
+              <p>The leaderboard starts after the first homework is scored.</p>
+            </div>
           {% else %}
-            <div class="panel panel-lavender panel-outlined leaderboard-empty" role="alert">
+            <div class="panel panel-lavender panel-outlined leaderboard-empty" role="status">
               <p>No students are on this leaderboard yet.</p>
             </div>
           {% endif %}

@@ -80,6 +80,110 @@ def _start_indexnow_boot_ping() -> None:
     threading.Thread(target=_run, name="indexnow-boot-ping", daemon=True).start()
 
 
+def _page_cache_warm_command() -> list[str] | None:
+    """The one-shot page-cache warm command for this boot, or ``None``.
+
+    Production only (``website.settings.production``) and unless
+    ``PAGE_CACHE_WARM_ON_BOOT`` disables it.  The command itself also no-ops
+    when the anonymous page cache is off, and replicas booting the same
+    release share one run through a claim in the shared cache.
+    """
+
+    settings_module = os.getenv("DJANGO_SETTINGS_MODULE", "")
+    enabled = os.getenv("PAGE_CACHE_WARM_ON_BOOT", "true").strip().lower() not in {
+        "0",
+        "false",
+        "no",
+        "off",
+    }
+    if settings_module != "website.settings.production" or not enabled:
+        return None
+    return [
+        sys.executable,
+        "manage.py",
+        "warm_anonymous_page_cache",
+        # Let the workers finish their own warmup first, then render at a
+        # lower CPU priority than live requests.
+        "--delay",
+        "20",
+        "--nice",
+        "10",
+    ]
+
+
+def _start_page_cache_warm() -> None:
+    """Spawn the release's anonymous page-cache warm in a reaped child process.
+
+    Every deploy changes the release segment of the page-cache key, so the
+    long-tail anonymous pages (lessons, podcast episodes and transcripts)
+    otherwise miss and render cold on their first visitor of each release.
+    """
+
+    command = _page_cache_warm_command()
+    if command is None:
+        return
+
+    def _run() -> None:
+        logger = logging.getLogger("gunicorn.error")
+        try:
+            completed = subprocess.run(command, check=False, timeout=30 * 60)
+            if completed.returncode != 0:
+                logger.warning("page_cache_warm_exited returncode=%s", completed.returncode)
+        except Exception as error:
+            logger.warning("page_cache_warm_failed exception_type=%s", type(error).__name__)
+
+    threading.Thread(target=_run, name="page-cache-warm", daemon=True).start()
+
+
+def _public_page_refresh_command() -> list[str] | None:
+    """The family-page refresher for this web boot, or ``None``.
+
+    Only when ``PAGE_CACHE_REFRESH=web``: by default the production worker
+    container runs the site's one refresher (core/page_refresh_process.py,
+    intakes 8b1768de and e232976d).
+    """
+
+    from core.page_refresh_process import refresh_command
+
+    return refresh_command("web")
+
+
+def _start_public_page_refresh() -> None:
+    """Run the refresher in a child process, restarting it if it ever exits."""
+
+    from core.page_refresh_process import start
+
+    start("web", logger=logging.getLogger("gunicorn.error"))
+
+
+def on_starting(server) -> None:  # noqa: ARG001
+    """Compute the render fingerprint once, for every worker and the warm process.
+
+    Content-only pages in the anonymous page cache are keyed by it
+    (core/render_fingerprint.py, intake a76a3764); hashing the templates and
+    the static manifest here keeps that work off every worker's first request.
+    """
+
+    try:
+        from core.render_fingerprint import ENVIRONMENT_VARIABLE, compute
+
+        os.environ.setdefault(ENVIRONMENT_VARIABLE, compute())
+    except Exception as error:  # Workers fall back to computing it themselves.
+        logging.getLogger("gunicorn.error").warning(
+            "render_fingerprint_failed exception_type=%s", type(error).__name__
+        )
+        return
+    try:
+        # How this release renders, for the worker's page refresher.
+        from core.page_refresh_process import publish_web_environment
+
+        publish_web_environment(os.environ.get(ENVIRONMENT_VARIABLE, ""))
+    except Exception as error:
+        logging.getLogger("gunicorn.error").warning(
+            "page_refresh_web_env_publish_failed exception_type=%s", type(error).__name__
+        )
+
+
 def when_ready(server) -> None:
     """Start the dedicated health server off the worker request pool."""
     global _health_server
@@ -87,6 +191,8 @@ def when_ready(server) -> None:
 
     _health_server = start_for_gunicorn(server)
     _start_indexnow_boot_ping()
+    _start_page_cache_warm()
+    _start_public_page_refresh()
 
 
 def on_exit(server) -> None:  # noqa: ARG001
@@ -105,9 +211,13 @@ WARMUP_TEMPLATES = (
     "account/welcome.html",
     "courses/course_list.html",
     "courses/course_family.html",
+    "courses/_family_public_body.html",
     "courses/course.html",
     "courses/shared_module.html",
     "courses/shared_lesson.html",
+    # The landing page of every sign-up's confirmation email (intake 8fe34533):
+    # its first render after a rollout compiled the page and its base.
+    "courses/registration_confirm.html",
     "public/podcast_hub.html",
     "public/podcast_detail.html",
     "public/podcast_transcript.html",
@@ -147,6 +257,9 @@ def _warm_worker() -> None:
 
         get_resolver()._populate()
         build_timezone_options()
+        from core.views import warm_not_found
+
+        warm_not_found()
         for template_name in WARMUP_TEMPLATES:
             get_template(template_name)
 
@@ -216,14 +329,61 @@ def _warm_worker() -> None:
             faq_data.faq_courses()
             docs_reader.docs_page(docs_reader.DOCS_ROOT_PATH)
             tour_content.tour_page()
+            # The wiki hub's search index is per process: /wiki/search went
+            # from p50 54 ms to 300-434 ms while each restarted worker rebuilt
+            # it on its first search (intake cc786590).
+            try:
+                from content import wiki_hub
+
+                wiki_hub.warm_index()
+            except Exception:
+                pass
         finally:
             reset_request_memo(token)
+        # /courses/<slug> was the slowest signed-in route: a fresh worker's
+        # first course page cost 585 ms after the warmup above (intake
+        # f74583be).  Each family gets its own request memo inside the helper.
+        from courses.views.course_page_context import warm_course_family_pages
+
+        warm_course_family_pages()
     except Exception as error:
         logging.getLogger("gunicorn.error").warning(
             "gunicorn_warmup_failed exception_type=%s",
             type(error).__name__,
         )
         return
+
+
+def _install_request_phase_timing(worker) -> None:
+    """Time the wait for a free gthread thread (``queue_ms`` in the access log)."""
+
+    if worker is None:
+        return
+    try:
+        from core.request_phases import install_gthread_queue_timing
+
+        install_gthread_queue_timing(worker)
+    except Exception as error:
+        logging.getLogger("gunicorn.error").warning(
+            "request_phase_timing_install_failed exception_type=%s",
+            type(error).__name__,
+        )
+
+
+def _start_provider_keepwarm(worker) -> None:
+    """Keep this worker's sign-in provider connections warm (intake f4482c77)."""
+
+    if worker is None:
+        return
+    try:
+        from accounts.auth import start_provider_keepwarm
+
+        start_provider_keepwarm()
+    except Exception as error:
+        logging.getLogger("gunicorn.error").warning(
+            "provider_keepwarm_start_failed exception_type=%s",
+            type(error).__name__,
+        )
 
 
 def post_worker_init(worker) -> None:
@@ -237,6 +397,8 @@ def post_worker_init(worker) -> None:
     database does not prevent the app from starting.
     """
 
+    _install_request_phase_timing(worker)
+    _start_provider_keepwarm(worker)
     async_warmup = worker is not None and os.getenv(
         "GUNICORN_ASYNC_WARMUP", ""
     ).strip().lower() in {"1", "true", "yes", "on"}

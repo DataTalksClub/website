@@ -9,6 +9,7 @@ from courses.registration_questions import (
 )
 from courses.views.registration_profile import (
     update_user_profile_from_registration,
+    write_learner_profile,
 )
 
 ACCEPTED_NEWSLETTER_WIDGET = forms.CheckboxInput(attrs={"class": "h-4 w-4"})
@@ -306,10 +307,35 @@ def normalized_registration_email(email):
 
 
 def registration_email_taken(campaign, email_normalized):
-    return CourseRegistration.objects.filter(
+    rows = CourseRegistration.objects.filter(
         campaign=campaign,
         email_normalized=email_normalized,
-    ).exists()
+    )
+    if campaign is not None and campaign.current_course_id is None:
+        # A past cohort's row is reopened for the next cohort, not "taken"
+        # (``courses.services.self_paced.is_stale_registration``).
+        rows = rows.filter(course__isnull=True)
+    return rows.exists()
+
+
+def configure_next_cohort_fields(form, campaign=None):
+    """The "next cohort" box and the hidden intent, only while no cohort is open.
+
+    Owner decision 2026-12-09 (``courses.services.self_paced``): one box,
+    checked by default.  ``intent`` says whether the registration starts
+    self-paced or only asks to be told; a submit button named ``intent``
+    (the family page's "Notify me") overrides the hidden default.
+    """
+
+    from courses.services import self_paced
+
+    if not self_paced.offers_next_cohort_choice(campaign):
+        form.fields.pop("rollover", None)
+        form.fields.pop("intent", None)
+        return
+    form.fields["rollover"].label = self_paced.rollover_label(campaign)
+    form.fields["rollover"].initial = True
+    form.fields["intent"].initial = self_paced.default_intent(campaign)
 
 
 def save_registration_user_profile(user, registration, *, confirmed=False):
@@ -332,8 +358,7 @@ def save_registration_user_profile(user, registration, *, confirmed=False):
     if confirmed:
         mark_profile_confirmed(profile)
         update_fields.append("profile_confirmed_at")
-    if update_fields:
-        profile.save(update_fields=update_fields)
+    write_learner_profile(user, profile, update_fields)
 
 
 class CourseRegistrationForm(forms.ModelForm):
@@ -401,6 +426,17 @@ class CourseRegistrationForm(forms.ModelForm):
         widget=ACCEPTED_NEWSLETTER_WIDGET,
         help_text="Required for application-review courses.",
     )
+    rollover = forms.BooleanField(
+        label="Do you want to be enrolled in the next cohort?",
+        required=False,
+        initial=True,
+        widget=forms.CheckboxInput(attrs={"class": "h-4 w-4"}),
+    )
+    intent = forms.ChoiceField(
+        required=False,
+        choices=[("self_paced", "Start self-paced"), ("notify", "Notify me about the next cohort")],
+        widget=forms.HiddenInput,
+    )
     ukraine_region = forms.ChoiceField(
         label="Which part of Ukraine do you live in?",
         required=False,
@@ -429,6 +465,7 @@ class CourseRegistrationForm(forms.ModelForm):
             "comment",
             "accepted_newsletter",
             "accepted_nebius_sharing",
+            "rollover",
         ]
         widgets = {
             "email": EMAIL_WIDGET,
@@ -449,6 +486,7 @@ class CourseRegistrationForm(forms.ModelForm):
         self.profile_review = bool(kwargs.pop("profile_review", False))
         super().__init__(*args, **kwargs)
         configure_registration_form_fields(self, self.campaign)
+        configure_next_cohort_fields(self, self.campaign)
         if not self.campaign or self.campaign.slug != CAMPAIGN_SLUG:
             self.fields.pop("ukraine_region", None)
         configure_authenticated_registration_user(self, self.user)
@@ -460,7 +498,24 @@ class CourseRegistrationForm(forms.ModelForm):
             email = self.cleaned_data["email"]
 
         email_normalized = normalized_registration_email(email)
-        if registration_email_taken(self.campaign, email_normalized):
+        if has_authenticated_registration_user(self.user) and self.campaign is not None:
+            # The account's own address: the request already read every row
+            # owned by the account or its address (``viewer_registrations``,
+            # memoized), so no second primary round trip (intake 86f46b12).
+            # The (campaign, email_normalized) constraint still catches races.
+            from courses.services.viewer_state import viewer_registrations
+
+            from courses.services.self_paced import is_stale_registration
+
+            taken = any(
+                row.campaign_id == self.campaign.pk
+                and row.email_normalized == email_normalized
+                and not is_stale_registration(row, self.campaign)
+                for row in viewer_registrations(self.user)
+            )
+        else:
+            taken = registration_email_taken(self.campaign, email_normalized)
+        if taken:
             raise forms.ValidationError("You have already registered for this course.")
         if has_authenticated_registration_user(self.user):
             # The account's own address: never re-checked for typos or MX.
@@ -522,7 +577,13 @@ class CourseRegistrationForm(forms.ModelForm):
             raise forms.ValidationError("This field is required.")
         return bool(accepted_nebius_sharing)
 
-    def save(self, commit=True):
+    def save(self, commit=True, *, before_insert=None):
+        """Save the registration and copy its answers to the member's profile.
+
+        ``before_insert`` is called with the unsaved row right before its
+        ``INSERT`` (the member flow stamps the confirmation token there).
+        """
+
         registration = super().save(commit=False)
         registration.campaign = self.campaign
         registration.course = self.campaign.current_course
@@ -550,6 +611,8 @@ class CourseRegistrationForm(forms.ModelForm):
             if raw_email:
                 registration.email = raw_email
         if commit:
+            if before_insert is not None:
+                before_insert(registration)
             registration.save()
             save_registration_user_profile(self.user, registration, confirmed=self.profile_review)
         return registration

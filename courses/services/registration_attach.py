@@ -40,6 +40,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 
 from django.db import transaction
+from django.db.models import Case, F, Value, When
+from django.utils import timezone
 
 from courses.models.cohort import Cohort, CourseRegistration, RegistrationCampaign
 
@@ -82,7 +84,9 @@ def attach_unlinked_registrations(
     campaign_rows = CourseRegistration.objects.using(using).filter(campaign_id=campaign.pk)
     campaign_total = campaign_rows.count()
     cohort_count_before = campaign_rows.filter(course_id=cohort.pk).count()
-    unlinked = campaign_rows.filter(course__isnull=True)
+    # A learner who unticked "enroll me in the next cohort" (or chose "Stay
+    # self-paced") keeps waiting with no cohort (courses.services.self_paced).
+    unlinked = campaign_rows.filter(course__isnull=True, rollover=True)
 
     if not apply:
         unlinked_count = unlinked.count()
@@ -97,15 +101,21 @@ def attach_unlinked_registrations(
             cohort_count_after=cohort_count_before,
         )
 
+    now = timezone.now()
     with transaction.atomic(using=using):
         ids = list(unlinked.select_for_update().order_by("pk").values_list("pk", flat=True))
         attached = 0
         for start in range(0, len(ids), DB_UPDATE_BATCH_SIZE):
             batch = ids[start : start + DB_UPDATE_BATCH_SIZE]
-            attached += (
-                CourseRegistration.objects.using(using)
-                .filter(pk__in=batch, course__isnull=True)
-                .update(course_id=cohort.pk)
+            rows = CourseRegistration.objects.using(using).filter(pk__in=batch, course__isnull=True)
+            # A confirmed row is rolled over: the self-paced rollover job
+            # enrolls it and sends "the cohort is announced" (only these).
+            attached += rows.update(
+                course_id=cohort.pk,
+                rolled_over_at=Case(
+                    When(email_confirmed=True, then=Value(now)),
+                    default=F("rolled_over_at"),
+                ),
             )
         cohort_count_after = campaign_rows.filter(course_id=cohort.pk).count()
 

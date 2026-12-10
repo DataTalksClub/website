@@ -121,7 +121,7 @@ class ResponseTimeFieldsTests(TestCase):
         line = self._line_for(self.client.get("/sponsors"))
         self.assertIn("status=200 duration_ms=1234 ", line)
         self.assertIn('route="/sponsors', line)
-        self.assertTrue(line.endswith(" authenticated=false"), line)
+        self.assertIn(" authenticated=false ", line)
 
     def test_logged_in_line(self) -> None:
         user = get_user_model().objects.create_user(
@@ -129,12 +129,22 @@ class ResponseTimeFieldsTests(TestCase):
         )
         self.client.force_login(user)
         line = self._line_for(self.client.get("/sponsors"))
-        self.assertTrue(line.endswith(" authenticated=true"), line)
+        self.assertIn(" authenticated=true ", line)
         self.assertNotIn("fields@example.invalid", line)
 
     def test_server_error_line_keeps_status(self) -> None:
         line = self._line_for(self.client.get("/sponsors"), status="500 Internal Server Error")
         self.assertIn("status=500 duration_ms=1234 ", line)
+
+    def test_onboarding_confirm_token_is_redacted_but_outcome_is_logged(self) -> None:
+        line = _render(
+            {"dtc.onboarding": "confirmed"},
+            status="302 Found",
+            path="/onboarding/confirm/synthetic-token/",
+        )
+        self.assertIn("onboarding=confirmed", line)
+        self.assertIn("/onboarding/confirm/[token]/", line)
+        self.assertNotIn("synthetic-token", line)
 
     def test_homepage_route_is_labelled_root_not_unmatched(self) -> None:
         response = self.client.get("/")
@@ -158,5 +168,90 @@ class ResponseTimeFieldsTests(TestCase):
         anon = _render({}, path="/static/app.css")
         self.assertIn('route="/static/*" authenticated=false', anon)
         with_cookie = _render({"HTTP_COOKIE": "sessionid=secret-canary"}, path="/static/app.css")
-        self.assertTrue(with_cookie.endswith("authenticated=true"), with_cookie)
+        self.assertIn(" authenticated=true ", with_cookie)
         self.assertNotIn("secret-canary", with_cookie)
+
+
+class CrawlerLabelTests(TestCase):
+    """Crawler family, edge partition and query presence (intake a76a3764)."""
+
+    GOOGLEBOT = (
+        "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36 "
+        "(compatible; Googlebot/2.1; +http://www.google.com/bot.html)"
+    )
+
+    def test_family_partition_and_query_flag_reach_the_line_without_raw_values(self) -> None:
+        response = self.client.get(
+            "/sponsors?secret-query-canary=1",
+            HTTP_USER_AGENT=self.GOOGLEBOT,
+            HTTP_X_DTC_CACHE_PARTITION="private-request-id-canary",
+        )
+        meta = response.wsgi_request.META
+        self.assertEqual(meta["dtc.ua"], "googlebot")
+        self.assertEqual(meta["dtc.edge"], "private")
+        self.assertEqual(meta["dtc.qs"], "1")
+        line = _render({k: v for k, v in meta.items() if k.startswith("dtc.")}, path="/sponsors")
+        self.assertIn(" ua=googlebot edge=private qs=1 ", line)
+        for raw in ("Googlebot/2.1", "Nexus", "request-id-canary", "secret-query-canary"):
+            self.assertNotIn(raw, line)
+
+    def test_labels_for_other_clients(self) -> None:
+        for agent, partition, expected in (
+            (
+                "Mozilla/5.0 (compatible; DotBot/1.2; +https://opensiteexplorer.org/dotbot)",
+                "public-v1",
+                ("dotbot", "public"),
+            ),
+            (
+                "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+                "",
+                ("chrome", "none"),
+            ),
+            ("", "", ("unknown", "none")),
+        ):
+            with self.subTest(agent=agent):
+                headers = {"user-agent": agent}
+                if partition:
+                    headers["x-dtc-cache-partition"] = partition
+                meta = self.client.get("/sponsors", headers=headers).wsgi_request.META
+                self.assertEqual((meta["dtc.ua"], meta["dtc.edge"]), expected)
+                self.assertEqual(meta["dtc.qs"], "0")
+
+    def test_requests_answered_before_django_log_dashes(self) -> None:
+        line = _render({}, path="/static/app.css")
+        self.assertIn(" ua=- edge=- qs=- ", line)
+
+
+class QueryNamesLabelTests(TestCase):
+    """qk= names the query parameters, never their values (intake 9da950e8)."""
+
+    def test_names_are_sorted_and_values_never_logged(self) -> None:
+        from core.access_log_context import QUERY_NAMES_ENVIRON_KEY
+
+        response = self.client.get(
+            "/sponsors?utm_source=newsletter-canary&cohort=2025&fbclid=secret-canary"
+        )
+        label = response.wsgi_request.META[QUERY_NAMES_ENVIRON_KEY]
+        self.assertEqual(label, "cohort,fbclid,utm_source")
+        line = _render({QUERY_NAMES_ENVIRON_KEY: label}, path="/sponsors")
+        self.assertIn(" qk=cohort,fbclid,utm_source", line)
+        self.assertNotIn("canary", line)
+
+    def test_no_query_logs_a_dash(self) -> None:
+        from core.access_log_context import QUERY_NAMES_ENVIRON_KEY
+
+        response = self.client.get("/sponsors")
+        self.assertEqual(response.wsgi_request.META[QUERY_NAMES_ENVIRON_KEY], "-")
+        self.assertIn(" qk=-", _render({}, path="/sponsors"))
+
+    def test_names_that_could_carry_data_are_masked_and_long_lists_capped(self) -> None:
+        from core.access_log_context import query_names
+
+        self.assertEqual(query_names("a1b2c3d4e5=1&page=2"), "?,page")
+        self.assertEqual(query_names("x" * 40 + "=1"), "?")
+        self.assertEqual(query_names("bare-token-canary"), "?")
+        self.assertEqual(query_names("plain"), "?")
+        self.assertEqual(query_names("user%40example.invalid=1"), "?")
+        many = "&".join(f"p{letter}=1" for letter in "abcdefghij")
+        self.assertEqual(query_names(many), "pa,pb,pc,pd,pe,pf,pg,ph,+")

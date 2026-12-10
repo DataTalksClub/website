@@ -2,6 +2,7 @@ import base64
 import json
 import uuid
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
 from courses.homework_answer_checks import is_answer_correct
@@ -192,6 +193,12 @@ class HomeworkPageWithoutAnswerKeyTests(TestCase):
             ),
         )
         self.url = "/courses/llm-zoomcamp/2026/homework/homework-01"
+        # Correct answers are login-only, so the verdict is read signed in.
+        self.client.force_login(
+            get_user_model().objects.create_user(
+                username="answer-key-reader", email="answer-key-reader@example.invalid"
+            )
+        )
 
     @override_settings(COURSE_HOMEWORK_ANSWER_KEYRING="")
     def test_a_missing_keyring_renders_the_page_with_answers_unavailable(self):

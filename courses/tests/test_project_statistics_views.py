@@ -15,6 +15,15 @@ from courses.models import (
     User,
 )
 
+
+def patch_anonymous_statistics():
+    """These requests are anonymous: their statistics come from the read-only
+    reader behind the shared cache, never ``calculate_project_statistics``
+    (intake 14588913)."""
+
+    return patch("courses.views.project_statistics.stored_or_preview_project_statistics")
+
+
 credentials = dict(
     username="test@test.com",
     email="test@test.com",
@@ -118,7 +127,7 @@ class ProjectStatisticsViewTestCase(TestCase):
         """Test successful project statistics view"""
         self.create_project_statistics_submission()
 
-        with patch("courses.views.project_statistics.calculate_project_statistics") as mock_calc:
+        with patch_anonymous_statistics() as mock_calc:
             self.mock_project_statistics(mock_calc)
             statistics_url = self.project_statistics_url()
             response = self.client.get(statistics_url)
@@ -186,7 +195,7 @@ class ProjectStatisticsViewTestCase(TestCase):
         """Test that the template renders correctly"""
         self.create_project_statistics_submission()
 
-        with patch("courses.views.project_statistics.calculate_project_statistics") as mock_calc:
+        with patch_anonymous_statistics() as mock_calc:
             self.mock_project_statistics(mock_calc)
             statistics_url = self.project_statistics_url()
             response = self.client.get(statistics_url)
@@ -199,7 +208,7 @@ class ProjectStatisticsViewTestCase(TestCase):
             self.assertContains(response, "Project details")
 
     def test_project_statistics_render_empty_measures_without_blank_values(self):
-        with patch("courses.views.project_statistics.calculate_project_statistics") as mock_calc:
+        with patch_anonymous_statistics() as mock_calc:
             self.mock_project_statistics(mock_calc)
             response = self.client.get(self.project_statistics_url())
 

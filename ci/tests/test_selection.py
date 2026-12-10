@@ -37,7 +37,7 @@ def test_every_reviewed_application_closure_is_exact(root: str, labels: tuple[st
         head=HEAD,
     )
 
-    if root in {"slack_access", "surveys"}:
+    if root in {"onboarding", "slack_access", "surveys", "partners"}:
         assert result["profile"] == "full"
         assert result["reason"] == "shared_application"
         return
@@ -280,6 +280,10 @@ def test_focused_runner_uses_parallel_noninteractive_command_and_only_validated_
             "event_qna",
             "event_registrants",
             "events",
+            # Resource management API and device login read resources content
+            # (76815c02).
+            "management_api",
+            "management_auth",
         ],
         check=True,
     )

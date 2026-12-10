@@ -1,5 +1,5 @@
 {% extends 'projects/_base.html' %}
-{% load breadcrumbs %}
+{% load breadcrumbs custom_filters %}
 {% comment %}
   The peer evaluations a learner owes for one project, on the design system
   (issue #179).
@@ -48,10 +48,8 @@
 
 {% block page_head %}
   <div class="project-head">
-    <h1>Peer Evaluations</h1>
-    <p class="project-lede">
-      Complete the required reviews for this project.
-    </p>
+    <h1>{{ project.title }} peer reviews</h1>
+    <p class="project-lede">{{ course_family.title }} · {{ course.identifier }}</p>
     <div class="project-toolbar">
       {% if user.is_staff %}
     <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_project_submissions' course.course.slug course.identifier project.slug %}">
@@ -80,7 +78,7 @@
     </p>
   {% elif not is_authenticated %}
     <p class="notice info">
-      Please <a href="{% url 'login' %}">log in</a> to see the projects you need to evaluate.
+      Please <a href="{% login_next_url %}">log in</a> to see the projects you need to evaluate.
     </p>
   {% elif eval_closed and not has_submission %}
     <p class="notice warning">

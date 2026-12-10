@@ -4,7 +4,7 @@ One hero partial (courses/_course_hero.html), one section partial
 (courses/_course_sections.html) over one section shape, built from the campaign
 copy where it has it and from the family and cohort records otherwise.  The
 spec strip, the About chapter, the Tools chapter, the mono syllabus card and
-the closing panel are gone; instructors are person chips.
+the closing panel are gone; instructors are the events' people block.
 """
 
 from datetime import date, timedelta
@@ -14,83 +14,123 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.course_page_content import FamilySyllabusRow, family_course_sections
+from courses.course_page_content import (
+    FamilyProjectAttempt,
+    FamilySyllabusRow,
+    ProgramUnit,
+    family_course_sections,
+)
 from courses.models import Course, RegistrationCampaign, SharedCurriculum, SharedModule
-from courses.views.course_page_context import _family_instructor_chips
+from courses.views.course_page_context import _family_instructors
 from courses.views.registration_marketing import registration_marketing
 from test_support.course_catalog import make_cohort
 
 
-class FamilyInstructorChipsTests(SimpleTestCase):
-    def test_portraits_come_from_published_people_matched_by_name(self):
+class FamilyInstructorsTests(SimpleTestCase):
+    def test_instructors_become_event_speakers_from_their_profiles(self):
         from unittest import mock
 
         family = SimpleNamespace(
             instructors=[
                 {"name": "Ada Lovelace", "url": "https://example.com/ada"},
-                {"name": "No Profile", "url": ""},
+                {"name": "No Profile", "url": "https://example.com/none"},
             ]
         )
-        by_name = {
-            "ada lovelace": {
-                "slug": "ada-lovelace",
-                "title": "Ada Lovelace",
-                "public_path": "/people/ada-lovelace/",
-                "image_path": "/images/people/ada.jpg",
-                "media_available": True,
-            }
+        ada = {
+            "slug": "ada-lovelace",
+            "title": "Ada Lovelace",
+            "public_path": "/people/ada-lovelace/",
+            "image_path": "/images/people/ada.jpg",
+            "media_available": True,
+            "summary": "Ada is a mathematician at the Analytical Engine.",
+            "blocks": [{"kind": "paragraph", "text": "Ada wrote the first program."}],
+            "links": [{"label": "LinkedIn", "url": "https://linkedin.com/in/ada"}],
         }
-        with mock.patch("content.catalogue.raw_people_indexes", return_value=({}, {}, by_name)):
-            chips = _family_instructor_chips(family)
+        with (
+            mock.patch("content.catalogue.chip_people_by_slug", return_value={"ada-lovelace": ada}),
+            mock.patch(
+                "content.catalogue.chip_people_by_path",
+                return_value={"/people/ada-lovelace/": ada},
+            ),
+        ):
+            instructors = _family_instructors(family)
 
-        self.assertEqual(len(chips), 2)
-        self.assertEqual(chips[0].name, "Ada Lovelace")
-        self.assertEqual(chips[0].public_path, "https://example.com/ada")
-        self.assertEqual(chips[0].image_path, "/images/people/ada.jpg")
-        self.assertTrue(chips[0].media_available)
-        self.assertEqual(chips[1].name, "No Profile")
-        self.assertFalse(chips[1].media_available)
+        self.assertEqual(len(instructors), 2)
+        ada_record, none_record = instructors
+        self.assertEqual(ada_record["key"], "ada-lovelace")
+        self.assertEqual(ada_record["public_path"], "/people/ada-lovelace/")
+        self.assertEqual(ada_record["role"], "Mathematician at the Analytical Engine")
+        # The role already distils the bio's first sentence: nothing more.
+        self.assertEqual(ada_record["line"], "")
+        self.assertNotIn("bio_blocks", ada_record)
+        self.assertNotIn("profile_links", ada_record)
+        # No profile: the name, unlinked, no line.
+        self.assertEqual(none_record["name"], "No Profile")
+        self.assertEqual(none_record["public_path"], "")
+        self.assertEqual(none_record["line"], "")
+
+    def test_line_is_one_short_opening_sentence_only_without_a_role(self):
+        from courses.views.course_page_context import _instructor_line
+
+        def record(text, role=""):
+            return {"role": role, "bio_blocks": ({"kind": "paragraph", "text": text},)}
+
+        self.assertEqual(
+            _instructor_line(record("Builds data tools. Also teaches.")), "Builds data tools."
+        )
+        self.assertEqual(_instructor_line(record("Builds data tools.", role="Engineer")), "")
+        self.assertEqual(_instructor_line(record("A" * 200 + ". Short.")), "")
+        self.assertEqual(_instructor_line({"role": "", "bio_blocks": ()}), "")
 
 
 class FamilyCourseSectionsTests(SimpleTestCase):
-    def test_records_fill_the_intro_dates_and_program(self):
+    def test_records_fill_the_intro_and_the_one_program_and_schedule(self):
         cohort = SimpleNamespace(
             identifier="2027", start_date=date(2027, 1, 18), end_date=date(2027, 4, 12)
         )
-        rows = (
-            FamilySyllabusRow(index="01", title="Docker", summary="Containers.", url="/m/1"),
-            FamilySyllabusRow(
-                index="",
-                title="Project",
-                is_project=True,
-                brief_url="https://example.com/brief.md",
-                summary="Build a pipeline.",
+        project = FamilySyllabusRow(
+            index="",
+            title="Project",
+            is_project=True,
+            attempts=(
+                FamilyProjectAttempt(
+                    title="Project",
+                    url="/p/1",
+                    submission_due=date(2027, 3, 22),
+                    peer_review_due=date(2027, 3, 29),
+                ),
             ),
         )
 
         built = family_course_sections(
             overview="A <b>free</b> course.\n\nTen weeks.",
             schedule_cohort=cohort,
-            schedule_items=[("Homework 1", date(2027, 1, 25))],
-            syllabus_rows=rows,
+            today=date(2027, 1, 1),
+            modules=(ProgramUnit("Docker", "Containers.", "/m/1", date(2027, 1, 25)),),
+            projects=(project,),
             tools=("Docker", "dbt"),
         )
 
         self.assertIn("<p>A &lt;b&gt;free&lt;/b&gt; course.</p>", str(built.intro_html))
-        dates, program = built.sections
-        self.assertEqual(dates.heading, "Dates (2027 cohort)")
+        (program,) = built.sections
         self.assertEqual(
-            [(row.label, row.value) for row in dates.rows],
+            (program.heading, program.slug, program.kind),
+            ("Program and schedule", "course-program", "program_schedule"),
+        )
+        self.assertEqual(program.subline, "2027 cohort · 18 Jan 2027 – 12 Apr 2027 · Docker, dbt")
+        self.assertEqual(
+            [(row.kind, row.title, row.number) for row in program.rows],
             [
-                ("Course starts", "Mon 18 Jan 2027"),
-                ("Homework 1", "Mon 25 Jan 2027"),
-                ("Course ends", "Mon 12 Apr 2027"),
+                ("milestone", "Course starts", ""),
+                ("module", "Docker", "1"),
+                ("project", "Project", ""),
+                ("milestone", "Course ends", ""),
             ],
         )
-        self.assertEqual((program.heading, program.kind), ("Program", "features"))
-        self.assertEqual(program.subline, "Docker, dbt")
-        # Projects are not program steps: they have their own block (t4339u).
-        self.assertEqual([row.label for row in program.rows], ["Docker"])
+        module = program.rows[1]
+        self.assertEqual((module.url, module.summary), ("/m/1", "Containers."))
+        self.assertEqual((module.when.label, module.when.text), ("Homework due", "Mon 25 Jan"))
+        self.assertEqual(program.rows[2].url, "/p/1")
 
     def test_campaign_copy_supplies_only_the_intro(self):
         marketing = registration_marketing(
@@ -111,10 +151,10 @@ class FamilyCourseSectionsTests(SimpleTestCase):
         self.assertIn("Intro from the campaign.", str(built.intro_html))
         self.assertNotIn("Family overview", str(built.intro_html))
         # ONE timeline from records (t4333u): the campaign's Dates copy is
-        # never preferred -- only the cohort's own start/end renders, under
-        # its own heading. Its "who this is for" prose is the family page's
+        # never preferred -- only the cohort's own start/end renders, in the
+        # one program-and-schedule list. Its "who this is for" prose is the family page's
         # own chapter, never repeated.
-        self.assertEqual([section.heading for section in built.sections], ["Dates (2026 cohort)"])
+        self.assertEqual([section.heading for section in built.sections], ["Program and schedule"])
 
     def test_nothing_to_say_is_nothing_drawn(self):
         self.assertFalse(family_course_sections())
@@ -154,7 +194,6 @@ class FamilyPageStructureTests(TestCase):
             'id="family-heading"',
             'class="course-hero-state"',
             'id="registration-about-heading"',
-            'id="course-dates"',
             'id="course-program"',
             'id="audience-heading"',
             'id="instructors-heading"',
@@ -163,8 +202,23 @@ class FamilyPageStructureTests(TestCase):
         ]
         positions = [body.index(marker) for marker in order]
         self.assertEqual(positions, sorted(positions))
-        self.assertContains(response, '<span class="chip">', count=1)
+        # The action names the cohort: the state-driven hero draws no pill.
+        self.assertNotContains(response, '<span class="chip">')
         self.assertContains(response, "Docker, Spark")
+
+    def test_the_intro_carries_a_facts_card_from_the_records(self):
+        response = self.client.get(self.url)
+        body = response.content.decode()
+        start = body.index('<dl class="card course-facts">')
+        card = body[start : body.index("</dl>", start)]
+
+        self.assertLess(body.index('id="registration-about-heading"'), start)
+        for label in ("Format", "Modules"):
+            self.assertIn(f"<dt>{label}</dt>", card)
+        # The hero's one line says the length, the hours and the price.
+        for label in ("Length", "Time"):
+            self.assertNotIn(f"<dt>{label}</dt>", card)
+        self.assertIn("<dd>1</dd>", card)
 
     def test_dropped_chapters_are_gone(self):
         response = self.client.get(self.url)
@@ -179,11 +233,22 @@ class FamilyPageStructureTests(TestCase):
         ):
             self.assertNotContains(response, gone)
 
-    def test_instructors_are_person_chips(self):
+    def test_instructors_are_the_compact_shared_people_block_in_a_grid(self):
         response = self.client.get(self.url)
+        body = response.content.decode()
+        section = body[body.index('class="family-chapter family-instructors"') :]
+        section = section[: section.index("</section>")]
 
-        self.assertContains(response, 'class="person-chip"', count=2)
-        self.assertContains(response, 'href="https://example.com/ada" target="_blank"')
-        self.assertContains(
-            response, '<span class="person-chip-name">Alan Turing</span>', html=True
+        # The shared people block (public/_person_about.html) events and
+        # podcast guests use, compact: no bio, topics or outside links.
+        self.assertIn(
+            '<div class="card-grid card-grid-3 person-about-list family-instructor-grid">', section
         )
+        self.assertEqual(section.count('<article class="person-about">'), 2)
+        self.assertEqual(section.count('class="person-chip-lead person-about-credit"'), 2)
+        self.assertNotIn("person-about-links", section)
+        # Without a published profile: initials disc, plain name, no outside link.
+        self.assertIn('<span class="person-chip-name">Ada Lovelace</span>', section)
+        self.assertIn('<span class="person-chip-name">Alan Turing</span>', section)
+        self.assertIn('person-chip-initials" aria-hidden="true">AT</span>', section)
+        self.assertNotIn("https://example.com/ada", section)

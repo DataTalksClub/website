@@ -21,6 +21,7 @@ from courses.models.cohort import (
     LeaderboardComplaint,
     RegistrationCampaign,
 )
+from courses.models.course_sponsor import CourseSponsor
 from courses.models.curriculum import CurriculumFlowItem, Module, Unit
 from courses.models.homework import Homework, Question
 from courses.models.project import (
@@ -298,8 +299,17 @@ def _copyable_fields(instance, *, excluded):
     return fields
 
 
+class CourseSponsorInline(TabularInline):
+    """The family's sponsors from the sponsor directory, in ``position`` order."""
+
+    model = CourseSponsor
+    fields = ["sponsor", "position", "note"]
+    extra = 0
+
+
 @admin.register(Course)
 class CourseFamilyAdmin(ModelAdmin):
+    inlines = [CourseSponsorInline]
     list_display = ["title", "slug", "visible"]
     search_fields = ["title", "slug"]
     fields = [

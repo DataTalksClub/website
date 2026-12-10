@@ -24,6 +24,12 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   dtc whoami                         # verify active token & server health
   dtc logout                         # remove ~/.config/dtc/credentials.json
   ```
+  Device login is the shared `community_base.device_login` loop (DataTalksClub/auth
+  `dtc_device_login`, the same as `asl`, `dataops` and `dapier`): it prints
+  `Confirm this code:` and `Open in a browser:`, retries dropped connections and
+  5xx answers, and fails with the server's concrete reason (for example an
+  approver without event or launch read access). `dtc-cli` declares
+  `community-base` as a dependency and needs Python 3.13.
   Environment overrides: `DTC_URL`, `DTC_TOKEN`, `DTC_PROFILE_PATH`. Existing
   profiles save their own origin. Run `dtc login --url https://datatalks.club`
   to move a profile still pointing at the old host.
@@ -56,17 +62,27 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   `principal_id`, `credential_id`, `expires_at` and `scopes`. The token belongs to
   the service principal `service:orin-events-publisher` and carries only
   `studio.home.read` plus the `events.manage.{list,detail,create,update,publish,banner}`
-  and `events.manage.speakers.{list,create}` scopes. Registrant export,
+  and `events.manage.speakers.{list,create,update}` scopes. Registrant export,
   attendance import, messaging, cancel and complete are outside its scope and
   return `permission_denied`. It expires after 89 days (see `expires_at`); rotate
   it before then and replace the secret.
 
-- **Event commands** (`<event>` accepts numeric `public_id` e.g. `448`, `slug`, or UUID):
-  - **List:** `dtc events list [--status draft|upcoming|in_progress|past|cancelled|archived] [--upcoming] [--past] [--format json|table]`
+  To update an existing speaker's headline, send
+  `PATCH /api/v1/admin/events/speakers/<short>` with `{"title": "Engineer at Example"}`.
+  This writes only the headline, which is shown on event and podcast detail pages.
+
+- **Event commands** (`<event>` accepts numeric `public_id` e.g. `448`, `slug`, or UUID; the
+  API routes `/api/v1/admin/events/<event>/...` accept the same three, so the CLI sends the
+  reference as it is, with no lookup call first):
+  - **List:** `dtc events list [--status draft|upcoming|in_progress|past|cancelled|archived] [--upcoming] [--past] [--limit N] [--format json|table]`
+    Returns 20 rows unless `--limit` (1-200) says otherwise: newest first, soonest first with
+    `--upcoming`. The JSON carries `limit` and `has_more` (more rows matched than were returned).
     `draft`, `cancelled` and `archived` are stored editorial states; `upcoming` (start now or later),
     `in_progress` (started, not yet ended) and `past` (ended; no stored end means one hour after the
     start) are derived from the schedule and are what `status` reports in every response.
   - **Get:** `dtc events get <event>` (returns `public_url`, `public_id`, `id` UUID, `speakers`, `banner_url`, `reminder_intervals`, `registration_counts`, etc.)
+  - **Download artwork:** `dtc events pictures download <event> --format meetup|youtube [--output FILE]`.
+    See [automatic event picture](#3-automatic-event-picture) for permissions and formats.
   - **Create** (published by default; pass `--no-publish` for `draft`). Supply the description
     and verified speakers. The CLI automatically renders and uploads the standard picture in
     the same command. Omit `--banner` for routine events. The CLI finds the renderer via
@@ -90,9 +106,14 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     - `--description` / `--description-file` (Markdown)
     - `--type` (`podcast`, `webinar`, `workshop`, `conference`, `meetup`, `office-hours`, `project-of-the-week`)
     - `--kind` (`standard`, `workshop`, `meetup`, `q_and_a`)
-    - `--platform` (`zoom`, `custom`, `in_person`)
+    - `--platform` (`zoom`, `custom`, `in_person`; default `custom`)
     - `--start-datetime`, `--end-datetime` (ISO 8601), `--timezone` (default `Europe/Berlin`)
-    - `--location` (public stream URL or venue)
+    - `--location` (public stream URL or venue). Omit it to stream on the DataTalks.Club YouTube
+      channel: an event created without a location gets the site setting
+      `events.default_stream_url` (default `https://www.youtube.com/@DataTalksClub/`), and an
+      event page whose location is empty shows that URL. An explicit location (a venue, one
+      video's URL, any other URL) wins. In-person events get no default. A Zoom event's page
+      keeps its "Online on Zoom" row and the `--join-url` stays private to confirmed registrants.
     - `--join-url` (protected join link)
     - `--recording-url`
     - `--speakers` (comma-separated person `short` keys)
@@ -106,6 +127,7 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     - `--sponsor` (sponsored event: comma-separated sponsor directory keys, section 6a)
     - `--cohort` (course cohort as `<course-slug>/<cohort-identifier>`, `''` unlinks, section 6b)
     - `--cohort-qna-host` / `--no-cohort-qna-host` (this event's Q&A is the cohort's shared room, section 6b)
+    - `--registration-rule`, `--referral-campaign`, `--referral-cohort`, `--referral-threshold` (who may register, section 6c)
     - `--publish` / `--no-publish` (on `update`, `--no-publish` on a published event is the takedown:
       it archives the event, even a past one with no picture or description, sends no email and
       cannot be combined with other edits; archived events are exempt from the completeness rule)
@@ -160,8 +182,21 @@ what DataOps posts to Meetup, YouTube and the podcast platforms.
 style (banner-generator's deployed renderer, `BANNER_GENERATOR_URL` +
 `BANNER_GENERATOR_TOKEN`):
 
-- Studio: the event identity page (`/studio/events/identities/<uuid>/`),
-  "Off-site picture" → **Generate picture** (stores the card as the `og:image`).
+- Studio: open **Off-site picture** on the event identity page
+  (`/studio/events/identities/<uuid>/`). Any staff member who can view the event identity page
+  (`events.identity.detail` / `core.access_studio`) can download **Download Meetup PNG**
+  (1000 × 1000) or **Download YouTube PNG** (1280 × 720) for a published event without changing
+  it. **Generate picture** (`events.manage.pictures` / `manage_events`) updates the event’s
+  stored `og:image` separately.
+- CLI: uses the read-only download route (`GET /api/v1/admin/events/<event>/pictures/download?format=meetup|youtube`)
+  under the existing event-read profile (`events.manage.detail` and `view_event_admin`).
+  The downloads use the current published event record and leave its publication and
+  stored picture as they were.
+  ```bash
+  dtc events pictures download 471 --format meetup
+  dtc events pictures download 471 --format youtube --output ./event-471-youtube.png
+  ```
+  The default filename is `event-<public_id>-<format>.png`. Existing files are preserved.
 - Admin API (scope `events.manage.pictures`, permission `manage_events`):
   ```bash
   curl -X POST https://datatalks.club/api/v1/admin/events/<uuid>/pictures \
@@ -304,6 +339,33 @@ a link in a description.
 
 ---
 
+## 6c. Registration unlocked by course invites
+
+- By default anyone can register (`--registration-rule open`). To let a member
+  register only after people they invited confirm a course registration:
+  ```bash
+  dtc events update <event> --registration-rule course_referrals \
+    --referral-campaign de-zoomcamp --referral-threshold 3
+  ```
+  The campaign is the registration form the invites go through (its slug, as in
+  Studio's registration campaigns, e.g. `de-zoomcamp`). A campaign spans
+  editions, so the rule also stores the cohort whose registrations count: it
+  defaults to the edition the campaign promotes when you set the rule, or pass
+  `--referral-cohort <cohort-slug>`. The threshold is any positive number.
+  `--registration-rule open` removes the rule.
+- The title, description and art stay public. The Registration card states the
+  rule; a signed-out visitor gets **Log in to register** (no email form); a
+  signed-in member sees their confirmed invites (e.g. "2 of 3 confirmed") with
+  their personal invite link for that course, or a link to register for the
+  course when they have none; at the threshold the ordinary **Register** button
+  appears. Registrations already made, and cancellations, are kept as they are.
+- What counts: registrations on that campaign and cohort made through the member's invite
+  link, with a confirmed email, not rejected, not a cross-sell and not the member
+  themselves. The member's invite link shows the same number.
+- The event registers people only through its own page: course signups never
+  auto-register anyone for it, and the emailed link of a pending email
+  registration does not confirm it.
+
 ## 7. Newsletter consent sync to Relay
 
 - `newsletter_consent` is stored on each `EventRegistration` row and pushed to Relay
@@ -343,7 +405,7 @@ a link in a description.
 | Podcast episode pages | `DataTalksClub/content` (`podcasts/<slug>.yaml`, synced via `dtc-content` webhook) |
 | Podcast transcripts | `DataTalksClub/content` (`podcasts/transcripts/<slug>.yaml`, synced via `dtc-content` webhook) |
 | Speaker profiles (`/people/<short>.html`) | Interim: `DataTalksClub/datatalksclub.github.io` (`_people/<short>.md`, synced by the Content Sync workflow, source `dtc-main-site`) + `dtc events speakers create` |
-| `_data/events.yaml` + Luma scraping (no longer edited; the old file is frozen at 2026-11-25) | Website database via `dtc events list --upcoming --format json` (update `week_sources.py` / `week_sources.rb` to read this instead of `_data/events.yaml`) |
+| `_data/events.yaml` + Luma scraping (no longer edited; the old file is frozen at 2026-11-25) | Website database via `dtc events list --upcoming --limit 200 --format json` (update `week_sources.py` / `week_sources.rb` to read this instead of `_data/events.yaml`) |
 
 ---
 
@@ -377,3 +439,55 @@ linked to the correct current event.
   - Only confirmed holds/episodes (`hold.status == "approved"` / `recordingEventStatus == "approved"` -> `timeStatus == "confirmed"`) are eligible for newsletter event inclusion. Never treat all `proposed` events as `confirmed`.
   - A `reschedule` transition in DataOps returns a hold and `recordingEventStatus` to `proposed` until `approve` (or calendar-accept auto-approval) completes.
   - When a future event is already published on `datatalks.club` (`upcoming`) and `announced` on its DataOps Card while its DataOps hold/episode remains `proposed` (for example due to a pending/deferred `reschedule` operation), **DataOps** owns reconciling/approving that hold/episode.
+
+## 8. Course catalogue fields and cohort project links
+
+Course facts are database-owned; change them with `dtc`, never in code. The
+`/courses` card line under the title is the family's `outcome` (the same value
+`course.yaml` `outcome` carries); the facts line is level, `duration_weeks` and format.
+
+```bash
+dtc courses catalog [--missing-outcome] [--format json|table]   # every family
+dtc courses show <family-slug>
+dtc courses update <family-slug> --outcome "..." [--description "..."] \
+    [--level beginner|experienced] [--duration-weeks N|none] [--tools "a,b"] \
+    [--topic ...] [--hours-per-week ...] [--project "..."] [--fits "a,b"]
+dtc courses project-show <family-slug> <cohort-identifier|slug> <project-slug>
+dtc courses project-update <family-slug> <cohort> <project-slug> \
+    --instructions-url https://github.com/... [--summary "..."]
+```
+
+`update` changes only the flags you pass. Scopes: `courses.catalog.{list,read,update}`
+and `courses.project.{read,update}` (Django `courses.view_course`/`change_course`,
+`view_project`/`change_project`); device login grants them to an approver holding
+those permissions.
+## Project gallery descriptions and tags
+
+`dtc projects enrichment get|set|import|missing` reads and writes a submitted
+repository's gallery description and tags, with no model calls. Usage,
+validation and the protected-row rule: `project-enrichment.md` section 0a.
+`dtc projects facets queue|show|import|vocab` manages the filterable facets
+(section 0c there).
+
+## Resource landing pages and delivery
+
+Install or refresh the CLI from the website repository, then use a device credential
+with resource read and update access.
+
+```bash
+uv tool install --reinstall "git+https://github.com/DataTalksClub/website#subdirectory=dtc_cli"
+dtc resources list
+dtc resources show data-engineering-roadmap-tracker
+dtc resources update data-engineering-roadmap-tracker \
+  --description "Check the skills you have and decide what to learn next." \
+  --inside "Practice using NYC taxi data." \
+  --target-url "https://example.org/tracker.pdf" --dry-run
+```
+
+Omit `--dry-run` to apply the edit. Pass `--from-json settings.json` or pipe JSON
+into `--from-json -` to edit several fields. Use `null` to restore a field's
+source default. Give `--course-slug ""` to remove the optional course offer,
+or `--target-url ""` to use the site's printable PDF. A custom destination can be a
+website path beginning with `/` or an HTTP(S) URL. The delivery link still
+requires a confirmed address. The CLI writes website settings independently
+of the printable content, so they persist when the worksheet is synced.

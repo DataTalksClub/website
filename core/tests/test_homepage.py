@@ -4,7 +4,6 @@ from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
-from community_base.events.models import Event
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.storage import staticfiles_storage
 from django.db import OperationalError, connection
@@ -251,7 +250,7 @@ class MainHomepageRoutingTests(TestCase):
         self.assertContains(response, "DataTalks.Club")
         self.assertContains(
             response,
-            "Learn the fundamentals. Build real projects. Share your work.",
+            "Free courses and a community for learning data and AI",
         )
         self.assertContains(response, "Explore free courses")
         self.assertContains(response, "Create free account")
@@ -273,10 +272,10 @@ class MainHomepageRoutingTests(TestCase):
         )
         self.assertNotContains(response, "and join our Slack")
         self.assertNotContains(response, "data-academy-cta")
-        self.assertContains(response, "From following tutorials to building your own projects.")
-        self.assertContains(response, "Where do I go from here?")
-        self.assertContains(response, "I’m building, with help")
-        self.assertContains(response, "I built this. What’s next?")
+        self.assertContains(response, "Three stages of a course")
+        self.assertContains(response, "Pick an area to learn")
+        self.assertContains(response, "Practice each lesson with help from the community")
+        self.assertContains(response, "Finish with a working project")
         self.assertContains(response, "Courses")
         self.assertContains(response, "AI Dev Tools Zoomcamp")
         self.assertContains(response, "Starts August 31")
@@ -353,11 +352,10 @@ class MainHomepageRoutingTests(TestCase):
         """
 
         with (
-            mock.patch.object(
-                Event.objects,
-                "order_by",
+            mock.patch(
+                "events.queries._combined_stamps",
                 side_effect=OperationalError("unable to open database file"),
-            ),
+            ) as event_stamp,
             mock.patch(
                 "courses.services.public_course_catalog.visible_course_list_queryset",
                 side_effect=OperationalError("unable to open database file"),
@@ -371,14 +369,17 @@ class MainHomepageRoutingTests(TestCase):
             response = self.client.get(reverse("home"))
             unified = self.client.get("/unified/")
 
+        self.assertEqual(event_stamp.call_count, 2)
         for rendered in (response, unified):
             self.assertEqual(rendered.status_code, 200)
+            self.assertIn("no-store", rendered.headers["Cache-Control"])
+            self.assertContains(rendered, "No upcoming events.")
             # The testimonial band is a database read too, so it drops out whole
             # rather than leaving an empty band behind.
             self.assertNotContains(rendered, 'id="stories-heading"')
             self.assertContains(
                 rendered,
-                "Learn the fundamentals. Build real projects. Share your work.",
+                "Free courses and a community for learning data and AI",
             )
             self.assertContains(rendered, "No free courses right now.")
             self.assertNotContains(rendered, "data-featured-course")
@@ -476,7 +477,7 @@ class MainHomepageRoutingTests(TestCase):
                 if template.origin is not None
             },
         )
-        self.assertContains(response, "Learn data skills. For free. Together.")
+        self.assertContains(response, "Free data and AI courses")
         self.assertContains(response, "No active courses right now.")
         self.assertNotContains(response, "Data Engineering Zoomcamp 2026")
         self.assertRegex(
@@ -649,7 +650,7 @@ class MainHomepageRoutingTests(TestCase):
         response = self.client.get(reverse("course_list"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Learn data skills. For free. Together.")
+        self.assertContains(response, "Free data and AI courses")
         self.assertNotContains(response, "AI Dev Tools Zoomcamp")
 
     def test_database_backed_course_family_and_cohort_paths_remain_intact(self) -> None:
@@ -772,6 +773,59 @@ class MemberStoriesCarouselTests(TestCase):
         # The controls reuse the exact same button/arrow markup the catalogue
         # scroller already uses, rather than a second bespoke control.
         self.assertIn('data-scroll-target="catalog-scroller"', body)
+
+    def test_story_controls_sit_below_the_cards_end_aligned(self) -> None:
+        """The stories arrows mirror the Free courses footer placement.
+
+        The pair sits in a footer immediately under #stories-scroller,
+        end-aligned, never in the band head beside the heading.
+        """
+
+        body = self.client.get(reverse("home")).content.decode()
+        heading_index = body.index('id="stories-heading"')
+        section = body[heading_index : body.index("</section>", heading_index)]
+
+        scroller_index = section.index('id="stories-scroller"')
+        head = section[:scroller_index]
+        self.assertNotIn('data-scroll-target="stories-scroller"', head)
+        footer_index = section.index("stories-footer")
+        self.assertLess(scroller_index, footer_index)
+        footer = section[footer_index:]
+        self.assertIn('data-scroll-target="stories-scroller"', footer)
+        # End-aligned like the catalogue footer: the footer pushes its
+        # controls to the inline end rather than floating them beside a link.
+        self.assertIn(".stories-footer", body)
+        self.assertIn("justify-content: flex-end", body)
+
+    def test_homepage_stories_widen_without_touching_family_density(self) -> None:
+        """Homepage cards go wide (phone peek, two-up from tablet).
+
+        The widening is scoped to #stories-scroller so the course family
+        page keeps its own one-up/three-up graduate-stories density and its
+        heading-side controls.
+        """
+
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("#stories-scroller", body)
+        self.assertIn("grid-auto-columns: 90%", body)
+        self.assertIn("calc((100% - var(--space-grid)) / 2)", body)
+        self.assertIn("scroller.id === 'stories-scroller'", body)
+
+        # The family landing's stories band lives in its public chapters
+        # partial (intake 912defc0).
+        family_template = (
+            Path(__file__).resolve().parents[2]
+            / "courses"
+            / "templates"
+            / "courses"
+            / "_family_public_body.html"
+        ).read_text(encoding="utf-8")
+        self.assertIn('id="family-stories-scroller"', family_template)
+        self.assertNotIn("stories-footer", family_template)
+        # The family band keeps its heading-side controls; only the homepage
+        # moves its pair under the cards.
+        family_head = family_template.split('id="family-stories-scroller"')[0]
+        self.assertIn('data-scroll-target="family-stories-scroller"', family_head)
 
     def test_a_story_without_a_photo_falls_back_to_the_initials_disc(self) -> None:
         Testimonial.objects.filter(placement=TestimonialPlacement.HOMEPAGE).delete()
@@ -1028,6 +1082,13 @@ class WikiHubGraphTests(TestCase):
             self.assertNotIn(f'href="{topic.public_path}"', section.group(0))
         self.assertIn(f'href="{reverse("wiki-home")}"', section.group(0))
         self.assertIn("topics A–Z →", section.group(0))
+        # Owner copy 2026-12-06: the count stays computed, the tail sentence is gone.
+        intro = " ".join(section.group(0).split())
+        self.assertRegex(
+            intro,
+            r"<p> \d+ topics created from our podcast episodes and community knowledge\. </p>",
+        )
+        self.assertNotIn("linked to each other", intro)
 
 
 class HomeQueryBudgetTests(TestCase):
@@ -1105,8 +1166,8 @@ class HomeQueryBudgetTests(TestCase):
     def test_home_course_states_cost_the_same_however_many_families_exist(self) -> None:
         """The band's state and facts lines add no query per course family.
 
-        Every family's campaigns are one read and every family's published
-        modules another, so six more families cost what none do.
+        Every family's campaigns are one read and every cohort's last deadline
+        another, so six more families cost what none do.
         """
 
         from test_support.course_catalog import make_cohort, make_family
@@ -1123,7 +1184,7 @@ class HomeQueryBudgetTests(TestCase):
         large = self._home_queries()
 
         self.assertEqual(len(large), len(small))
-        for table in ("courses_registrationcampaign", "courses_sharedmodule"):
+        for table in ("courses_registrationcampaign",):
             with self.subTest(table=table):
                 self.assertEqual(len([sql for sql in large if f'"{table}"' in sql]), 1)
 
@@ -1377,12 +1438,16 @@ class HomepageDesignReviewTests(TestCase):
         self.assertIn("-webkit-line-clamp: 3;", clamp)
         self.assertIn("line-clamp: 3;", clamp)
 
-    def test_a_phone_shows_three_event_tiles(self) -> None:
-        self.assertRegex(
-            self.home,
-            r"@media \(max-width: 35\.99rem\) \{\s*"
-            r"\.home-event:nth-child\(n \+ 4\) \{\s*display: none;",
-        )
+    def test_events_carousel_controls_sit_below_cards_and_keep_all_cards_reachable(self) -> None:
+        self.assertIn("#events-scroller", self.home)
+        self.assertIn("grid-auto-columns: 90%;", self.home)
+        self.assertIn("calc((100% - var(--space-grid)) / 2);", self.home)
+        self.assertIn("calc((100% - 2 * var(--space-grid)) / 3);", self.home)
+        self.assertIn("scroller.id === 'events-scroller'", self.home)
+        self.assertNotIn(".home-event:nth-child(n + 4)", self.home)
+
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn('id="events-heading"', body)
 
     def test_dark_sponsor_tiles_sit_on_the_light_cream_with_an_edge(self) -> None:
         tile = self.rule(self.home, "body.dark-mode .sponsor-card")

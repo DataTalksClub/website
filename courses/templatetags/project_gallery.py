@@ -7,13 +7,13 @@ register = template.Library()
 
 @register.simple_tag
 def cohort_projects_url(cohort) -> str:
-    """The cohort's canonical gallery path, /courses/<course>/<cohort>/projects."""
+    """The gallery filtered to one cohort: /courses/projects?course=<course>&cohort=<id>."""
 
     return gallery_path(cohort=cohort)
 
 
 @register.simple_tag
 def family_projects_url(family) -> str:
-    """The course's canonical gallery path, /courses/<course>/projects."""
+    """The gallery filtered to one course: /courses/projects?course=<course>."""
 
     return gallery_path(family)

@@ -33,17 +33,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from functools import partial
-from uuid import UUID
 
-from community_base.jobs import dispatch_after_commit
+import requests
 from community_base.jobs.models import JobIntent
 from community_base.kernel.conf import get
-from community_base.mail.relay_contacts import RelayContactsClient
+from community_base.mail.relay_contacts import RelayContactsClient, RelayContactsError
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from core.operator_alerts import notify_operator_alert
+from core.operator_alerts import notify_operator_alert, safe_error_fields
 
 logger = logging.getLogger(__name__)
 
@@ -63,6 +62,9 @@ OPT_OUT_REASON = "account_settings"
 FAILURE_EVENT = "newsletter_contacts_failed"
 
 CONSENT_HANDLER = "accounts.newsletter_consent_contacts"
+#: A consent the onboarding engine recorded (issue #670): pushed only while
+#: Relay holds no opt-out, like every form-collected consent.
+CHECKED_CONSENT_HANDLER = "accounts.newsletter_consent_checked_contacts"
 OPT_OUT_HANDLER = "accounts.newsletter_opt_out_contacts"
 
 
@@ -119,8 +121,6 @@ def relay_opt_out_reason(email: str) -> str | None:
     the unsubscribe flags is treated as unknown (retryable), never as "no".
     """
 
-    from community_base.mail.relay_contacts import RelayContactsError
-
     client = newsletter_contacts_client()
     document = client._request(
         "GET",
@@ -128,6 +128,10 @@ def relay_opt_out_reason(email: str) -> str | None:
         expected={200},
         params={"email": email.strip().lower(), "audience": RELAY_AUDIENCE, "client": RELAY_CLIENT},
     )
+    return _opt_out_reason(document)
+
+
+def _opt_out_reason(document: dict) -> str | None:
     flags = {key: document.get(key) for key in ("audience_unsubscribed", "client_unsubscribed")}
     reasons = document.get("suppression_reasons")
     if (
@@ -147,6 +151,81 @@ def relay_opt_out_reason(email: str) -> str | None:
     if "complaint" in reasons:
         return "complaint"
     return None
+
+
+class _BatchRateLimited(RelayContactsError):
+    def __init__(self, retry_after: str):
+        super().__init__("relay_batch_rate_limited", retryable=True, status=429)
+        # Relay documents Retry-After in seconds for this endpoint.
+        self.retry_after = (
+            int(retry_after) if retry_after.isascii() and retry_after.isdecimal() else 0
+        )
+
+
+def relay_batch_opt_out_reasons(emails: list[str]) -> list[str | None]:
+    """Read an ordered batch of normalized addresses under the newsletter key."""
+
+    client = newsletter_contacts_client()
+    try:
+        response = client.transport.request(
+            "POST",
+            f"{client.base_url}/api/contacts/preferences/batch",
+            headers={"Authorization": f"Bearer {client.api_key}", "Accept": "application/json"},
+            json={
+                "audience": RELAY_AUDIENCE,
+                "client": RELAY_CLIENT,
+                "emails": emails,
+                "category_tags": ["newsletter"],
+            },
+            timeout=client.timeout_seconds,
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        # This POST is read-only and can be retried after a transport failure.
+        raise RelayContactsError("relay_batch_unavailable", retryable=True) from None
+    try:
+        status = response.status_code
+        if status == 429:
+            raise _BatchRateLimited(response.headers.get("Retry-After", ""))
+        if status != 200:
+            raise RelayContactsError(
+                "relay_batch_http_error", status=status, retryable=status >= 500
+            )
+        try:
+            document = response.json()
+        except ValueError:
+            raise RelayContactsError("relay_batch_state_unknown") from None
+    finally:
+        response.close()
+
+    results = document.get("results") if isinstance(document, dict) else None
+    if not isinstance(results, list) or len(results) != len(emails):
+        raise RelayContactsError("relay_batch_state_unknown")
+    reasons = []
+    for email, row in zip(emails, results, strict=True):
+        if (
+            not isinstance(row, dict)
+            or row.get("email") != email.casefold()
+            or row.get("audience") != RELAY_AUDIENCE
+            or row.get("client") != RELAY_CLIENT
+        ):
+            raise RelayContactsError("relay_batch_state_unknown")
+        categories = row.get("categories")
+        if (
+            not isinstance(categories, list)
+            or len(categories) != 1
+            or not isinstance(categories[0], dict)
+            or categories[0].get("tag") != "newsletter"
+            or not isinstance(categories[0].get("enabled"), bool)
+        ):
+            raise RelayContactsError("relay_batch_state_unknown")
+        reason = _opt_out_reason(row)
+        if reason is None and row.get("suppressed") is not False:
+            raise RelayContactsError("relay_batch_state_unknown")
+        reasons.append(
+            reason or (None if categories[0]["enabled"] else "newsletter_category_opt_out")
+        )
+    return reasons
 
 
 def push_consent_unless_opted_out(email: str, tags: list[str]) -> str:
@@ -182,12 +261,24 @@ def push_opt_out(email: str) -> None:
     )
 
 
-def report_failure(identifiers: Mapping[str, int | str]) -> None:
-    logger.error(FAILURE_EVENT, extra=dict(identifiers))
+def report_failure(
+    identifiers: Mapping[str, int | str], error: BaseException | None = None
+) -> None:
+    """Log the failure with its class and safe code, then alert ops (deduplicated)."""
+
+    reason = (
+        safe_error_fields(error)
+        if error is not None
+        else {"error_type": "none", "reason": "submission_pending"}
+    )
+    logger.error(FAILURE_EVENT, extra={**identifiers, **reason})
     try:
         notify_operator_alert(FAILURE_EVENT, identifiers)
-    except Exception:
-        logger.error("newsletter_contacts_alert_failed", extra=dict(identifiers))
+    except Exception as alert_error:
+        logger.error(
+            "newsletter_contacts_alert_failed",
+            extra={**identifiers, **safe_error_fields(alert_error)},
+        )
 
 
 def queue_contacts_job(
@@ -199,24 +290,31 @@ def queue_contacts_job(
     pushed.  The key makes a replay of the same decision a no-op.
     """
 
+    from community_base.jobs.dispatch import hash_key
+
+    from courses.services.registration_flow import insert_job_intent_once
+
     try:
         with transaction.atomic():
-            intent, created = dispatch_after_commit(
-                handler, key, payload, max_attempts=MAX_ATTEMPTS
-            )
+            # One INSERT ... ON CONFLICT DO NOTHING instead of a read, a
+            # savepoint, the INSERT and a release (intake 3ce11420); the same
+            # row, key and replay answer.
+            created = insert_job_intent_once(handler, key, payload, max_attempts=MAX_ATTEMPTS)
             if created and get("JOBS_BACKEND") == "relay" and not get("RELAY_SUBMIT_ASYNC"):
                 # In synchronous submit mode, the package swallows scheduler
                 # submission errors and leaves a pending intent for its sweeper;
                 # surface that outcome too. In async mode, failures are logged
                 # and stamped by core.relay_diagnostics off the request thread.
-                transaction.on_commit(partial(_check_submission, intent.pk, identifiers))
-    except Exception:
-        report_failure(identifiers)
+                transaction.on_commit(partial(_check_submission, hash_key(key), identifiers))
+    except Exception as error:
+        report_failure(identifiers, error)
 
 
-def _check_submission(intent_id: UUID, identifiers: Mapping[str, int | str]) -> None:
+def _check_submission(key_hash: str, identifiers: Mapping[str, int | str]) -> None:
     try:
-        if not JobIntent.objects.filter(pk=intent_id, status=JobIntent.Status.PENDING).exists():
+        if not JobIntent.objects.filter(
+            key_hash=key_hash, status=JobIntent.Status.PENDING
+        ).exists():
             return
     except Exception:
         pass
@@ -237,6 +335,29 @@ def queue_account_consent(user) -> None:
         partial(
             queue_contacts_job,
             CONSENT_HANDLER,
+            key,
+            {"user_id": user.pk},
+            {"user_id": user.pk},
+        )
+    )
+
+
+def queue_account_consent_checked(user) -> None:
+    """After commit: push a form-collected account consent unless Relay holds an opt-out.
+
+    The onboarding engine's consents (an event, course or Slack signup's
+    explicit newsletter box) go here, never through :func:`queue_account_consent`:
+    a box ticked on a signup form must not override an unsubscribe, a bounce
+    or a complaint Relay already holds (``email-audience-merge.md`` rule 3).
+    """
+
+    if not user.newsletter_subscribed or user.newsletter_consented_at is None:
+        return
+    key = f"newsletter-consent-checked:{user.pk}:{_stamp(user.newsletter_consented_at)}"
+    transaction.on_commit(
+        partial(
+            queue_contacts_job,
+            CHECKED_CONSENT_HANDLER,
             key,
             {"user_id": user.pk},
             {"user_id": user.pk},
@@ -269,6 +390,21 @@ def sync_account_consent(user_id: int) -> str:
     push_consent(user.email, consent_tags(user.newsletter_consent_source or ""))
     logger.info("newsletter_consent_synced", extra={"user_id": user_id})
     return "synced"
+
+
+def sync_account_consent_checked(user_id: int) -> str:
+    """The job half of :func:`queue_account_consent_checked`; returns the outcome."""
+
+    from accounts.models import User
+
+    user = User.objects.filter(pk=user_id).first()
+    if user is None or not user.newsletter_subscribed or not (user.email or "").strip():
+        return "skipped"
+    outcome = push_consent_unless_opted_out(
+        user.email, consent_tags(user.newsletter_consent_source or "")
+    )
+    logger.info("newsletter_consent_checked", extra={"user_id": user_id, "outcome": outcome})
+    return outcome
 
 
 def sync_account_opt_out(user_id: int) -> str:

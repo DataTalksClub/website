@@ -1,0 +1,232 @@
+"""A homework GET never writes the learner's draft (intake 8885c3d4).
+
+Production, 10 Dec 2026: 10 of 17 signed-in module homework GETs sent
+statements to the primary (p95 19), because ``get_or_seed_draft`` inserted
+the draft row on the learner's first view, and every later read of the
+request followed that INSERT to the primary.  The page now draws an unsaved
+draft (a fresh token at revision 0) and the first save that posts that token
+creates the row.  These tests pin both halves: no write and no primary
+statement on a GET, and saving, resuming, two tabs, the no-script form and a
+concurrent first save behave as before.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from unittest import mock
+
+from community_base.homework_steps.models import HomeworkDraft
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from courses.models import Enrollment, Submission
+from courses.models.homework import Answer
+from courses.tests.test_homework_project_page_reads import _app_queries, primary_routing
+from courses.tests.test_module_homework import EmbeddedHomeworkTestCase
+from courses.views import module_homework
+
+
+def _writes(captured: CaptureQueriesContext) -> list[str]:
+    return [
+        sql
+        for sql in _app_queries(captured)
+        if sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+        and "django_session" not in sql
+    ]
+
+
+class DraftGetWritesNothingTests(EmbeddedHomeworkTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+
+    def _get_without_primary(self, url: str) -> Any:
+        self.client.get(url)  # warms process caches
+        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        self.assertEqual(_writes(captured), [])
+        self.assertFalse(HomeworkDraft.objects.exists())
+        return response
+
+    def test_module_homework_get_without_a_draft_sends_nothing_to_the_primary(self) -> None:
+        response = self._get_without_primary(self.homework_page())
+
+        self.assertEqual(response.context["embedded_mode"], "live")
+        draft = response.context["embedded_draft"]
+        self.assertIsNone(draft.pk)
+        self.assertEqual(draft.revision, 0)
+        self.assertContains(response, f'data-draft-token="{draft.token}"')
+
+    def test_practice_get_without_a_draft_sends_nothing_to_the_primary(self) -> None:
+        Enrollment.objects.all().delete()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_self_paced)
+
+        response = self._get_without_primary(self.homework_page())
+
+        self.assertEqual(response.context["embedded_mode"], "practice")
+
+    def test_cohort_homework_get_sends_nothing_to_the_primary(self) -> None:
+        # Without embedded homework a running cohort answers on its own page.
+        self.course.embedded_homework = False
+        self.course.save()
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.save()
+
+        response = self._get_without_primary(self.cohort_homework_page())
+
+        self.assertContains(response, "Type the magic value.")
+
+    def test_unsaved_draft_is_seeded_from_the_accepted_submission(self) -> None:
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=Enrollment.objects.get(student=self.learner),
+        )
+        Answer.objects.create(submission=submission, question=self.free_form, answer_text="mine")
+
+        response = self._get_without_primary(self.homework_page())
+
+        self.assertEqual(
+            response.context["embedded_draft"].answers[self.key(self.free_form)], "mine"
+        )
+        self.assertContains(response, 'value="mine"')
+
+
+class DraftWritePathTests(EmbeddedHomeworkTestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+
+    def _page_draft(self) -> HomeworkDraft:
+        return self.client.get(self.homework_page()).context["embedded_draft"]
+
+    def _autosave(self, draft: HomeworkDraft, answer: str, revision: int | None = None) -> Any:
+        return self.client.post(
+            self.save_url(self.key(self.free_form)),
+            {
+                "draft_token": str(draft.token),
+                "revision": draft.revision if revision is None else revision,
+                "answer": answer,
+            },
+        )
+
+    def test_first_autosave_creates_the_draft_and_a_reload_resumes_it(self) -> None:
+        unsaved = self._page_draft()
+
+        saved = self._autosave(unsaved, "forty-two")
+
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(saved.json(), {"revision": 1, "saved": True})
+        row = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(row.token, unsaved.token)
+        self.assertEqual(row.answers[self.key(self.free_form)], "forty-two")
+        # The same tab keeps saving at the next revision.
+        again = self._autosave(unsaved, "forty-three", revision=1)
+        self.assertEqual(again.json(), {"revision": 2, "saved": True})
+
+        reloaded = self.client.get(self.homework_page())
+        draft = reloaded.context["embedded_draft"]
+        self.assertEqual((draft.pk, draft.token, draft.revision), (row.pk, row.token, 2))
+        self.assertContains(reloaded, 'value="forty-three"')
+        self.assertEqual(HomeworkDraft.objects.count(), 1)
+
+    def test_two_tabs_without_a_draft_the_second_is_refused_and_loses_nothing(self) -> None:
+        tab_a = self._page_draft()
+        tab_b = self._page_draft()
+        self.assertNotEqual(tab_a.token, tab_b.token)
+
+        self.assertEqual(self._autosave(tab_a, "from A").status_code, 200)
+        refused = self._autosave(tab_b, "from B")
+
+        self.assertEqual(refused.status_code, 409)
+        row = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(row.answers[self.key(self.free_form)], "from A")
+        # A reload of tab B shows A's answer and saves from there.
+        reloaded = self._page_draft()
+        self.assertEqual(reloaded.token, tab_a.token)
+        self.assertEqual(self._autosave(reloaded, "from B").status_code, 200)
+        row.refresh_from_db()
+        self.assertEqual(row.answers[self.key(self.free_form)], "from B")
+
+    def test_concurrent_first_saves_create_one_draft(self) -> None:
+        """Both requests read "no draft" before either created it.
+
+        ``get_or_create`` on the (user, assignment) unique constraint makes the
+        second one load the first one's row: another tab's token is refused,
+        and a second save of the same tab at revision 0 is a revision conflict.
+        """
+
+        tab_a = self._page_draft()
+        tab_b = self._page_draft()
+        self.assertEqual(self._autosave(tab_a, "first").status_code, 200)
+
+        no_draft_seen = mock.patch.object(
+            module_homework, "_existing_draft", autospec=True, return_value=None
+        )
+        with no_draft_seen as lookup:
+            other_tab = self._autosave(tab_b, "other tab")
+            same_tab = self._autosave(tab_a, "same tab, stale revision", revision=0)
+
+        self.assertEqual(lookup.call_count, 2)
+        self.assertEqual(other_tab.status_code, 409)
+        self.assertEqual(same_tab.status_code, 409)
+        self.assertEqual(HomeworkDraft.objects.filter(user=self.learner).count(), 1)
+        row = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual((row.token, row.revision), (tab_a.token, 1))
+        self.assertEqual(row.answers[self.key(self.free_form)], "first")
+
+    def test_a_later_revision_without_a_draft_is_refused(self) -> None:
+        unsaved = self._page_draft()
+
+        response = self._autosave(unsaved, "late", revision=3)
+
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(HomeworkDraft.objects.exists())
+
+    def test_no_script_form_submits_without_an_earlier_save(self) -> None:
+        unsaved = self._page_draft()
+
+        response = self.client.post(
+            self.homework_page(),
+            {
+                "draft_token": str(unsaved.token),
+                "intent": "submit",
+                f"present-{self.key(self.choice)}": "1",
+                f"answer-{self.key(self.choice)}": "2",
+                f"present-{self.key(self.free_form)}": "1",
+                f"answer-{self.key(self.free_form)}": "forty-two",
+            },
+        )
+
+        self.assertRedirects(response, self.homework_page(), fetch_redirect_response=False)
+        submission = Submission.objects.get(student=self.learner)
+        answers = {
+            answer.question_id: answer.answer_text
+            for answer in Answer.objects.filter(submission=submission)
+        }
+        self.assertEqual(answers, {self.choice.pk: "2", self.free_form.pk: "forty-two"})
+        self.assertFalse(HomeworkDraft.objects.exists())
+
+    def test_no_script_save_keeps_the_answers_for_the_next_visit(self) -> None:
+        unsaved = self._page_draft()
+
+        self.client.post(
+            self.homework_page(),
+            {
+                "draft_token": str(unsaved.token),
+                "intent": "save",
+                f"present-{self.key(self.free_form)}": "1",
+                f"answer-{self.key(self.free_form)}": "kept",
+            },
+        )
+
+        reloaded = self.client.get(self.homework_page())
+        self.assertContains(reloaded, 'value="kept"')
+        self.assertEqual(reloaded.context["embedded_draft"].token, unsaved.token)
+        self.assertFalse(Submission.objects.exists())

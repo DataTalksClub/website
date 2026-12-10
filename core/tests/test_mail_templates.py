@@ -39,20 +39,26 @@ EXPECTED_KEYS = frozenset(
         "account-password-reset",
         "account-verify-email",
         "application-approved",
-        "application-digest-operator",
         "application-rejected",
         "certificate-ready",
         "course-announcement",
+        "cohort-session-invitation",
+        "course-interest-confirm",
+        "course-cohort-announced",
         "course-registered",
+        "course-registered-self-paced",
         "course-registration-confirmation",
         "course-registration-pending",
         "course-registration-recovered",
         "deadline-reminder",
+        "registration-digest-operator",
         "enrollment-confirmation",
         "event-registration-confirmed",
         "event-registration-verify",
         "event-reminder",
         "newsletter-confirm",
+        "onboarding-completed",
+        "onboarding-verify",
         "ops-alert",
         "homework-score-notification",
         "homework-submission-confirmation",
@@ -60,7 +66,13 @@ EXPECTED_KEYS = frozenset(
         "project-score-notification",
         "project-submission-confirmation",
         "slack-access",
+        "slack-appeal-approved",
+        "slack-appeal-declined",
+        "slack-join-suspended",
         "survey-tree",
+        "service_announcement",
+        "series-registration-confirmed",
+        "series-session-added",
     }
 )
 
@@ -110,6 +122,27 @@ class RenderTests(SimpleTestCase):
                 for key, sentinel in context.items():
                     self.assertIn(sentinel, combined, f"{{{{ {key} }}}} never rendered")
                 self.assertIn("DataTalks.Club", rendered.html)
+
+    def test_service_announcement_renders_the_operators_markdown_and_subject(self):
+        # The community-base batch context (mail.announcements): subject and
+        # the operator's Markdown body, plus the recipient's own context.
+        delivery = EmailDelivery(
+            template_key="service_announcement", recipient_email="learner@example.invalid"
+        )
+        rendered = render_delivery(
+            delivery,
+            {
+                "user_name": "Ada",
+                "subject": "Office hours moved to Thursday",
+                "body": "This week's **office hours** move to Thursday & the link is unchanged.",
+                "body_html": "<p>unused by the DTC template</p>",
+                "course_title": "Data Engineering Zoomcamp",
+            },
+        )
+        self.assertEqual(rendered.subject, "Office hours moved to Thursday")
+        self.assertIn("<strong>office hours</strong>", rendered.body_html)
+        self.assertIn("Thursday &amp; the link", rendered.body_html)
+        self.assertIn("Hi Ada,", rendered.body_html)
 
 
 class ImportMailTemplatesTests(TestCase):

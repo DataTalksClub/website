@@ -26,6 +26,25 @@
     }
   }
 
+  // An FAQ item is a closed <details> (core/_faq.html).  A link to one
+  // (/faq/<course>#<id>, a JSON-LD question url, a "#faq-3" permalink) opens
+  // it on arrival and on an in-page jump, so the reader lands on the answer
+  // rather than on a closed question.
+  const openFaqTarget = function () {
+    let id = window.location.hash.slice(1);
+    if (!id) return;
+    try {
+      id = decodeURIComponent(id);
+    } catch (error) {
+      return;
+    }
+    const target = document.getElementById(id);
+    const item = target ? target.closest("details.faq-list-item") : null;
+    if (item instanceof HTMLDetailsElement && !item.open) item.open = true;
+  };
+  openFaqTarget();
+  window.addEventListener("hashchange", openFaqTarget);
+
   // The busy label marks a submit that is actually going ahead.  It listens
   // on the document, so it runs after every listener on the form itself
   // (e.g. the registration form's client validation), and skips a submit one

@@ -1,0 +1,61 @@
+{% comment %}
+  Submitted LinkedIn ownership evidence and the reviewer's checklist (#670).
+  Verifying needs every SOP item ticked; it records the reviewer and time but does
+  not approve. Marking it mismatched keeps the request in review and shows the
+  applicant the reason and a way to resubmit.
+{% endcomment %}
+<h3>LinkedIn ownership evidence</h3>
+<dl>
+  <dt>Expected code</dt><dd><code>{{ evidence.code }}</code></dd>
+  <dt>Post</dt><dd><a href="{{ evidence.post_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.post_url }}</a></dd>
+  <dt>Claimed profile</dt><dd>{% if evidence.profile_url %}<a href="{{ evidence.profile_url }}" target="_blank" rel="noopener noreferrer nofollow">{{ evidence.profile_url }}</a>{% else %}None given: use the post's author{% endif %}</dd>
+</dl>
+<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="cmp-form">
+  {% csrf_token %}
+  <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-linkedin-verify-{{ application.id }}">
+  <input type="hidden" name="expected_status" value="submitted">
+  <input type="hidden" name="application_id" value="{{ application.id }}">
+  <p>Open the post, then its author's profile. Verify only when every check passes; approve in the queue after that.</p>
+  <fieldset class="cmp-form-fields">
+    <legend class="field-label">Reviewer checklist <span class="a11y-required" aria-hidden="true">*</span><span class="sr-only">(all required)</span></legend>
+    <div class="form-check">
+      <input class="form-check-input" id="li-public-{{ application.id }}" type="checkbox" name="check_post_public" required>
+      <label class="form-check-label" for="li-public-{{ application.id }}">The post is public.</label>
+    </div>
+    <div class="form-check">
+      <input class="form-check-input" id="li-author-{{ application.id }}" type="checkbox" name="check_author_is_claimed_profile" required>
+      <label class="form-check-label" for="li-author-{{ application.id }}">The post's author is the applicant: it matches the claimed profile if one was given; otherwise check the post author's own profile for LinkedIn verification.</label>
+    </div>
+    <div class="form-check">
+      <input class="form-check-input" id="li-verified-{{ application.id }}" type="checkbox" name="check_profile_identity_verified" required>
+      <label class="form-check-label" for="li-verified-{{ application.id }}">The profile displays LinkedIn identity verification.</label>
+    </div>
+    <div class="form-check">
+      <input class="form-check-input" id="li-code-{{ application.id }}" type="checkbox" name="check_post_matches_template_and_code" required>
+      <label class="form-check-label" for="li-code-{{ application.id }}">The post matches the approved template, with the request code {{ evidence.code }} on the final line.</label>
+    </div>
+  </fieldset>
+  <div class="cmp-form-actions">
+    <button class="cta cta-secondary interactive-lift" name="outcome" value="verify" type="submit">Verify evidence</button>
+  </div>
+</form>
+<p>If any evidence is missing, private or mismatched, mark it here. The request stays pending and the applicant sees what to correct.</p>
+<form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="cmp-form">
+  {% csrf_token %}
+  <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-linkedin-mismatch-{{ application.id }}">
+  <input type="hidden" name="expected_status" value="submitted">
+  <input type="hidden" name="application_id" value="{{ application.id }}">
+  <div class="cmp-form-fields">
+    <div class="field">
+      <label class="field-label" for="li-issue-{{ application.id }}">What is wrong</label>
+      <select class="field-input" id="li-issue-{{ application.id }}" name="issue" required>
+        <option value="missing">The post is missing or the link does not open it</option>
+        <option value="private">The post is not public</option>
+        <option value="mismatched">The author, verification, template or code does not match</option>
+      </select>
+    </div>
+  </div>
+  <div class="cmp-form-actions">
+    <button class="cta cta-subtle interactive-lift" name="outcome" value="mismatch" type="submit">Mark mismatched</button>
+  </div>
+</form>

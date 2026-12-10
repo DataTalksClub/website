@@ -39,13 +39,14 @@ import secrets
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlencode
 from uuid import UUID
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q, QuerySet
+from django.db.models import Count, F, Max, Q, QuerySet
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 
 from courses.models.cohort import Cohort, Course, CourseRegistration, RegistrationCampaign
@@ -54,7 +55,7 @@ from courses.services.registration_campaigns import (
     active_campaigns_for_cohorts,
     family_registration,
 )
-from courses.share_links import x_share_url
+from courses.share_links import linkedin_share_url, x_share_url
 
 __all__ = [
     "ATTRIBUTION_WINDOW",
@@ -62,12 +63,21 @@ __all__ = [
     "InviteLink",
     "InviterCount",
     "attribute_invite_referrer",
+    "attribute_remembered_invite",
     "campaign_inviter_counts",
+    "cohort_invite_standings",
+    "confirmed_invite_counts",
     "family_campaign",
     "invite_code_for",
+    "invite_link_for_campaign",
     "invite_link_for_family",
+    "inviter_registration",
     "invite_links_for_families",
+    "create_missing_invite_codes",
+    "pending_invite_count",
+    "stored_invite_code",
     "remember_invite_visit",
+    "remembered_invite",
 ]
 
 INVITE_QUERY_PARAM = "ref"
@@ -94,6 +104,7 @@ class InviteLink:
     share_text: str
     x_share_url: str
     joined_count: int
+    linkedin_share_url: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,10 +119,23 @@ def _new_code() -> str:
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
 
 
-def invite_code_for(user) -> str:
-    """The member's code, created on first use and stable from then on."""
+def stored_invite_code(user) -> str | None:
+    """The member's code if it exists, else ``None``; never writes.
 
-    existing = InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
+    Pages call this (intake 8885c3d4): creating the code on a learner's first
+    cohort-page view was an INSERT inside a GET that sent the rest of the
+    request to the primary.  The code is created off-request instead -- by the
+    registration's job and by :func:`create_missing_invite_codes` on the worker
+    -- and until then the page simply has no invite link.
+    """
+
+    return InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
+
+
+def invite_code_for(user) -> str:
+    """The member's code, created on first use and stable from then on (off-request only)."""
+
+    existing = stored_invite_code(user)
     if existing:
         return existing
     for _ in range(_CREATE_ATTEMPTS):
@@ -125,6 +149,35 @@ def invite_code_for(user) -> str:
             if existing:
                 return existing
     raise RuntimeError("could not allocate a unique invite code")
+
+
+#: Members given a code per worker run; the rest wait for the next run.
+INVITE_CODE_SWEEP_LIMIT = 2000
+
+
+def create_missing_invite_codes(limit: int = INVITE_CODE_SWEEP_LIMIT) -> int:
+    """Give a code to every member with a confirmed registration and none yet.
+
+    Runs on the worker (``courses.invite_code_jobs``), so existing learners get
+    their code without a page view writing it.  A code collision or a row a
+    concurrent run created is skipped by ``ignore_conflicts`` and retried on
+    the next run.  Returns how many members were missing one.
+    """
+
+    user_ids = list(
+        CourseRegistration.objects.filter(
+            email_confirmed=True, user__isnull=False, user__invite_code__isnull=True
+        )
+        .values_list("user_id", flat=True)
+        .distinct()
+        .order_by("user_id")[:limit]
+    )
+    InviteCode.objects.bulk_create(
+        [InviteCode(user_id=user_id, code=_new_code()) for user_id in user_ids],
+        batch_size=500,
+        ignore_conflicts=True,
+    )
+    return len(user_ids)
 
 
 def _eligible_registrations(campaign: RegistrationCampaign) -> QuerySet[CourseRegistration]:
@@ -158,6 +211,7 @@ def invite_link_for_family(
     family: Course,
     *,
     cohorts: list[Cohort] | None = None,
+    create_code: bool = False,
 ) -> InviteLink | None:
     """The member's personal invite link for ``family``, or ``None``.
 
@@ -168,9 +222,9 @@ def invite_link_for_family(
     """
 
     cohorts_by_family = {family.pk: cohorts} if cohorts is not None else None
-    return invite_links_for_families(user, [family], cohorts_by_family=cohorts_by_family).get(
-        family.pk
-    )
+    return invite_links_for_families(
+        user, [family], cohorts_by_family=cohorts_by_family, create_code=create_code
+    ).get(family.pk)
 
 
 def _can_invite(registration: CourseRegistration, campaign: RegistrationCampaign) -> bool:
@@ -188,11 +242,14 @@ def invite_links_for_families(
     families: Iterable[Course],
     *,
     cohorts_by_family: dict[UUID, list[Cohort]] | None = None,
+    create_code: bool = False,
 ) -> dict[UUID, InviteLink]:
     """:func:`invite_link_for_family` for many families in a fixed number of queries.
 
     Keyed by family id; a family with no link is absent.  The member home asks
-    once for every course it lists rather than once per course.
+    once for every course it lists rather than once per course.  Only the
+    member's own invite page passes ``create_code``; any other page reads the
+    code and shows no link until it exists (:func:`stored_invite_code`).
     """
 
     families = list({family.pk: family for family in families}.values())
@@ -243,15 +300,11 @@ def invite_links_for_families(
     if not inviter_by_campaign:
         return {}
 
-    joined = dict(
-        CourseRegistration.objects.filter(
-            referred_by__in=inviter_by_campaign.values(), campaign=F("referred_by__campaign")
-        )
-        .values("referred_by")
-        .annotate(count=Count("pk"))
-        .values_list("referred_by", "count")
-    )
-    query = urlencode({INVITE_QUERY_PARAM: invite_code_for(user)})
+    code = invite_code_for(user) if create_code else stored_invite_code(user)
+    if not code:
+        return {}
+    joined = confirmed_invite_counts(inviter_by_campaign.values())
+    query = urlencode({INVITE_QUERY_PARAM: code})
     links: dict[UUID, InviteLink] = {}
     for family in families:
         campaign = campaign_by_family.get(family.pk)
@@ -267,6 +320,7 @@ def invite_links_for_families(
             share_text=share_text,
             x_share_url=x_share_url(share_text, url),
             joined_count=joined.get(inviter.pk, 0),
+            linkedin_share_url=linkedin_share_url(url),
         )
     return links
 
@@ -311,7 +365,24 @@ def attribute_invite_referrer(request, registration: CourseRegistration) -> bool
     if entry is None:
         return False
     request.session[SESSION_KEY] = remembered
-    if registration.referred_by_id is not None:
+    return attribute_remembered_invite(registration, entry)
+
+
+def remembered_invite(request, campaign: RegistrationCampaign) -> dict | None:
+    """The invite visit this session remembers for ``campaign``, left in place.
+
+    A signup that finishes elsewhere (the onboarding engine's emailed link,
+    on any device) carries it and hands it to :func:`attribute_remembered_invite`.
+    """
+
+    entry = (request.session.get(SESSION_KEY) or {}).get(str(campaign.pk))
+    return dict(entry) if isinstance(entry, dict) else None
+
+
+def attribute_remembered_invite(registration: CourseRegistration, entry: object) -> bool:
+    """Stamp ``referred_by`` from one remembered visit (same rules as the session path)."""
+
+    if not isinstance(entry, dict) or registration.referred_by_id is not None:
         return False
     try:
         inviter_id = int(entry["registration"])
@@ -331,6 +402,143 @@ def attribute_invite_referrer(request, registration: CourseRegistration) -> bool
     registration.referred_by = inviter
     registration.save(update_fields=["referred_by", "updated_at"])
     return True
+
+
+def confirmed_invite_counts(
+    inviters: Iterable[CourseRegistration], *, cohort: Cohort | int | None = None
+) -> dict[int, int]:
+    """Confirmed invitees per inviter registration id: the one count of an invite.
+
+    A registration counts toward the inviter whose registration it is
+    ``referred_by`` when it is on the inviter's *own* campaign (a cross-sell
+    points at another campaign's row) for the edition ``cohort`` -- by default
+    the edition the campaign promotes now, since one campaign spans editions --
+    its email is confirmed, it is not rejected, it did not arrive as a
+    cross-sell, and it is not the inviter by account or address.  Distinct
+    addresses, so one person never counts twice.
+    An inviter with none is absent.  The invite link's "registered with it so
+    far" and the event registration rule (``events.registration_rules``) both
+    read this, so they always agree.
+    """
+
+    inviter_ids = [inviter.pk for inviter in inviters]
+    if not inviter_ids:
+        return {}
+    rows = _confirmed_invites(cohort).filter(referred_by__in=inviter_ids)
+    return {int(inviter): int(count) for inviter, count in _counts_by_inviter(rows)}
+
+
+def _confirmed_invites(cohort: Cohort | int | None) -> QuerySet[CourseRegistration]:
+    """Every registration that counts as an invite for ``cohort``: the one definition.
+
+    :func:`confirmed_invite_counts` narrows it to given inviters and
+    :func:`cohort_invite_standings` to every inviter who can invite, so a member's
+    own progress and their leaderboard row are the same number.
+    """
+
+    return _attributed_invites(cohort).filter(email_confirmed=True)
+
+
+def _attributed_invites(cohort: Cohort | int | None) -> QuerySet[CourseRegistration]:
+    """Every invite registration for ``cohort`` that would count once its email is confirmed."""
+
+    return (
+        CourseRegistration.objects.filter(
+            referred_by__isnull=False,
+            campaign=F("referred_by__campaign"),
+        )
+        .filter(Q(course=cohort) if cohort is not None else Q(course=F("campaign__current_course")))
+        .exclude(status=CourseRegistration.Status.REJECTED)
+        .exclude(source__startswith="xsell")
+        .exclude(email_normalized=F("referred_by__email_normalized"))
+        .exclude(user__isnull=False, user=F("referred_by__user"))
+    )
+
+
+def _counts_by_inviter(rows: QuerySet[CourseRegistration]) -> list[tuple[int, int]]:
+    return [
+        (int(inviter), int(count))
+        for inviter, count in rows.values("referred_by")
+        .annotate(count=Count("email_normalized", distinct=True))
+        .values_list("referred_by", "count")
+        if inviter is not None
+    ]
+
+
+def cohort_invite_standings(
+    campaign: RegistrationCampaign, cohort: Cohort | int
+) -> dict[int, tuple[int, datetime | None]]:
+    """Confirmed invitees for ``cohort`` per inviter registration on ``campaign`` that can invite.
+
+    The referral leaderboard's numbers: the rows of :func:`confirmed_invite_counts`
+    for every inviter :func:`inviter_registration` could return, in one query.
+    Each count comes with when the inviter reached it: the latest confirmation
+    among their counted invitees (the registration time for a row imported
+    without one), which orders inviters who are tied on the count.
+    """
+
+    inviters = _eligible_registrations(campaign).values("pk")
+    rows = (
+        _confirmed_invites(cohort)
+        .filter(referred_by__in=inviters)
+        .values("referred_by")
+        .annotate(
+            count=Count("email_normalized", distinct=True),
+            reached=Max(Coalesce("email_confirmation_confirmed_at", "created_at")),
+        )
+        .values_list("referred_by", "count", "reached")
+    )
+    return {
+        int(inviter): (int(count), reached)
+        for inviter, count, reached in rows
+        if inviter is not None
+    }
+
+
+def pending_invite_count(inviter: CourseRegistration, cohort: Cohort | int) -> int:
+    """Friends who registered for ``cohort`` through ``inviter``'s link but have not confirmed yet.
+
+    Only a number: the invite page says how many are waiting, never who.  An
+    address that already counts (a second, unconfirmed row for a friend who
+    confirmed another) is not waiting.
+    """
+
+    attributed = _attributed_invites(cohort).filter(referred_by=inviter)
+    confirmed = attributed.filter(email_confirmed=True).values("email_normalized")
+    return (
+        attributed.filter(email_confirmed=False)
+        .exclude(email_normalized__in=confirmed)
+        .values("email_normalized")
+        .distinct()
+        .count()
+    )
+
+
+def inviter_registration(user, campaign: RegistrationCampaign) -> CourseRegistration | None:
+    """The member's own registration on ``campaign`` that may invite, or ``None``."""
+
+    if not getattr(user, "is_authenticated", False):
+        return None
+    return _inviter_registration(user, campaign)
+
+
+def invite_link_for_campaign(
+    user, campaign: RegistrationCampaign, *, create_code: bool = False
+) -> InviteLink | None:
+    """The member's invite link that attributes to ``campaign``, or ``None``.
+
+    The link opens the campaign's course page, which remembers the visit for
+    the campaign that page registers through; it is offered only while that is
+    ``campaign`` itself, so every registration it brings counts here.
+    """
+
+    cohort = campaign.current_course
+    if cohort is None:
+        return None
+    family = cohort.course
+    if family_campaign(family) != campaign:
+        return None
+    return invite_link_for_family(user, family, create_code=create_code)
 
 
 def campaign_inviter_counts(campaign: RegistrationCampaign, limit: int = 50) -> list[InviterCount]:

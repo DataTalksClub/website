@@ -22,10 +22,13 @@ import time
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import batched
 
 import requests
 from community_base.kernel.conf import get
 from django.conf import settings
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 from django.db.models import Q
 from django.utils import timezone
 
@@ -36,7 +39,7 @@ from accounts.services.newsletter_relay import (
     RELAY_CLIENT,
     consent_tags,
     push_consent,
-    relay_opt_out_reason,
+    relay_batch_opt_out_reasons,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,6 +52,30 @@ STALE_AFTER = timedelta(hours=24)
 # Keep one invocation well inside the job lease (300 s).
 TIME_BUDGET_SECONDS = 200
 EXPORT_TIMEOUT_SECONDS = 120
+# The Relay edge (CloudFront WAF) answers a bare HTTP 403 to any one IP above
+# 300 requests per 5 minutes (Relay docs/admin-api.md).  The site's web and
+# worker containers share that address with live consent pushes and
+# transactional mail, so a reconciliation takes at most a third of it: 100
+# calls per window, one every 3 s.  At ~1 call/s it drew a 403 roughly every
+# 3,000 pushes (2026-12-09) and starved a live registration push meanwhile.
+EDGE_WINDOW_SECONDS = 300
+EDGE_REQUESTS_PER_WINDOW = 300
+RECONCILE_REQUESTS_PER_WINDOW = EDGE_REQUESTS_PER_WINDOW // 3
+CALL_INTERVAL_SECONDS = EDGE_WINDOW_SECONDS / RECONCILE_REQUESTS_PER_WINDOW
+REPORT_BATCH_SIZE = 100
+# A small apply batch limits the time between the preference read and each write.
+APPLY_BATCH_SIZE = 10
+# Relay permits 20 preference batches per minute per client per web worker.
+BATCH_INTERVAL_SECONDS = 3.2
+# A retryable failure (429, 5xx, timeout) backs off 2, 4, 8 s before giving up.
+BACKOFF_SECONDS = (2.0, 4.0, 8.0)
+# A 429 is the edge's per-IP budget (Relay docs: wait, then retry): cool down
+# longer before giving up on it.
+RATE_LIMIT_COOLDOWN_SECONDS = (20.0, 40.0)
+# An edge/rate-limit refusal, or this many failed candidates in a row, halts the
+# run: the rest is deferred to a delayed continuation instead of hammering Relay.
+HALT_STATUSES = frozenset({403, 429})
+MAX_CONSECUTIVE_FAILURES = 5
 
 
 @dataclass
@@ -140,6 +167,12 @@ def _truthy(value: str) -> bool:
     return (value or "").strip().lower() in {"true", "1", "yes"}
 
 
+class RelayExportError(RuntimeError):
+    def __init__(self, status: int):
+        super().__init__(f"relay_export_http_{status}")
+        self.status = status
+
+
 def relay_list_state() -> dict[str, str]:
     """``dtc-newsletter`` state per address from Relay's full CSV export.
 
@@ -158,7 +191,7 @@ def relay_list_state() -> dict[str, str]:
     try:
         if response.status_code != 200:
             # No URL, body or key in the error: they can carry credentials.
-            raise RuntimeError(f"relay_export_http_{response.status_code}")
+            raise RelayExportError(response.status_code)
         response.encoding = "utf-8"
         state: dict[str, str] = {}
         for row in csv.DictReader(str(line) for line in response.iter_lines(decode_unicode=True)):
@@ -182,6 +215,55 @@ def relay_list_state() -> dict[str, str]:
         response.close()
 
 
+class _Halt(Exception):
+    """Relay (or its edge) refused further calls; stop this run."""
+
+
+class _Pacer:
+    """Spaces Relay calls and retries transient failures with backoff."""
+
+    def __init__(self, interval: float, deadline: float):
+        self.interval = interval
+        self.deadline = deadline
+        self._last = 0.0
+        self._last_batch = 0.0
+        self.calls = 0
+
+    def call(self, function, *args, batch: bool = False):
+        for attempt in range(len(BACKOFF_SECONDS) + 1):
+            next_call = self._last + self.interval
+            if batch:
+                next_call = max(next_call, self._last_batch + BATCH_INTERVAL_SECONDS)
+            wait = next_call - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            self._last = time.monotonic()
+            if batch:
+                self._last_batch = self._last
+            self.calls += 1
+            try:
+                return function(*args)
+            except Exception as error:
+                status = getattr(error, "status", None)
+                if status in HALT_STATUSES and status != 429:
+                    raise _Halt(status) from error
+                if not getattr(error, "retryable", False):
+                    raise
+                if attempt == len(BACKOFF_SECONDS):
+                    if status in HALT_STATUSES:
+                        raise _Halt(status) from error
+                    raise
+                delay = BACKOFF_SECONDS[attempt]
+                if status == 429:
+                    if attempt < len(RATE_LIMIT_COOLDOWN_SECONDS):
+                        delay = RATE_LIMIT_COOLDOWN_SECONDS[attempt]
+                    delay = max(delay, getattr(error, "retry_after", 0))
+                    if time.monotonic() + delay >= self.deadline:
+                        raise _Halt(status) from error
+                time.sleep(delay)
+        raise AssertionError("unreachable")  # pragma: no cover
+
+
 def run_tags(consent: Consent, run_day: str) -> list[str]:
     return [
         *consent_tags(consent.source),
@@ -200,9 +282,15 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
     run = NewsletterReconcileRun.objects.create(applied=apply)
     counts: Counter = Counter()
     started = time.monotonic()
+    deadline = started + time_budget
+    pacer = _Pacer(
+        float(getattr(settings, "NEWSLETTER_RECONCILE_CALL_INTERVAL", CALL_INTERVAL_SECONDS)),
+        deadline,
+    )
     try:
         consents = opted_in_consents(counts)
-        state = relay_list_state()
+        # The export is one edge request too: it opens this run's budget.
+        state = pacer.call(relay_list_state)
         counts["relay_list_rows"] = len(state)
         gaps = []
         for email, consent in consents.items():
@@ -216,45 +304,84 @@ def reconcile(*, apply: bool | None = None, now=None, time_budget: float = TIME_
         counts["candidates"] = len(gaps)
         run_day = now.date().isoformat()
         remaining = 0
+        valid_gaps = []
         for email, consent in gaps:
-            if time.monotonic() - started > time_budget:
-                counts["deferred"] += 1
+            try:
+                validate_email(email)
+            except ValidationError:
+                counts["invalid_address"] += 1
                 remaining += 1
+            else:
+                valid_gaps.append((email, consent))
+        halted = False
+        failures = 0
+        batch_size = APPLY_BATCH_SIZE if apply else REPORT_BATCH_SIZE
+        for batch in batched(valid_gaps, batch_size, strict=False):
+            if halted or time.monotonic() >= deadline:
+                counts["deferred"] += len(batch)
                 continue
             try:
-                reason = relay_opt_out_reason(email)
-            except Exception:
-                counts["check_failed"] += 1
-                remaining += 1
+                reasons = pacer.call(
+                    relay_batch_opt_out_reasons, [email for email, _ in batch], batch=True
+                )
+            except Exception as error:
+                if isinstance(error, _Halt):
+                    counts[f"halt_http_{error.args[0]}"] = 1
+                else:
+                    counts["check_failed"] += len(batch)
+                # Revisit the unchecked batch and the rest in a delayed continuation.
+                halted = True
+                counts["deferred"] += len(batch)
                 continue
-            if reason is not None:
-                counts[f"excluded_{reason}"] += 1
-                continue
-            stale = now - consent.consented_at > STALE_AFTER
-            counts["gaps"] += 1
-            counts["gaps_stale"] += int(stale)
-            counts[f"gaps_{consent.source.replace(' ', '_')}"] += 1
-            if not apply:
-                remaining += 1
-                counts["remaining_stale"] += int(stale)
-                continue
-            try:
-                push_consent(email, run_tags(consent, run_day))
-            except Exception:
-                counts["push_failed"] += 1
-                counts["remaining_stale"] += int(stale)
-                remaining += 1
-                continue
-            counts["pushed"] += 1
+            counts["preference_batches"] += 1
+            for (email, consent), reason in zip(batch, reasons, strict=True):
+                if reason is not None:
+                    counts[f"excluded_{reason}"] += 1
+                    continue
+                stale = now - consent.consented_at > STALE_AFTER
+                counts["gaps"] += 1
+                counts["gaps_stale"] += int(stale)
+                counts[f"gaps_{consent.source.replace(' ', '_')}"] += 1
+                if not apply:
+                    remaining += 1
+                    counts["remaining_stale"] += int(stale)
+                    continue
+                if halted or time.monotonic() >= deadline:
+                    counts["deferred"] += 1
+                    counts["remaining_stale"] += int(stale)
+                    continue
+                try:
+                    pacer.call(push_consent, email, run_tags(consent, run_day))
+                except Exception as error:
+                    counts["push_failed"] += 1
+                    counts["remaining_stale"] += int(stale)
+                    remaining += 1
+                    failures += 1
+                    if isinstance(error, _Halt):
+                        counts[f"halt_http_{error.args[0]}"] = 1
+                    halted = isinstance(error, _Halt) or failures >= MAX_CONSECUTIVE_FAILURES
+                    continue
+                failures = 0
+                counts["pushed"] += 1
+        remaining += counts["deferred"]
+        if halted:
+            counts["halted"] = 1
         counts["remaining_gaps"] = remaining
         run.status = NewsletterReconcileRun.Status.FINISHED
     except Exception as error:
         counts["error"] = 1
+        status = getattr(error, "status", None)
+        if isinstance(error, _Halt) or status in HALT_STATUSES:
+            # The edge refused the export: the job continues after the
+            # halt cool-down instead of waiting for the next daily run.
+            counts["halted"] = 1
+            counts[f"halt_http_{error.args[0] if isinstance(error, _Halt) else status}"] = 1
         run.status = NewsletterReconcileRun.Status.FAILED
         logger.error(
             "newsletter_reconcile_failed",
             extra={"run_id": run.pk, "error_type": type(error).__name__},
         )
+    counts["relay_calls"] = pacer.calls
     run.counts = dict(sorted(counts.items()))
     run.finished_at = timezone.now()
     run.save(update_fields=["counts", "status", "finished_at"])

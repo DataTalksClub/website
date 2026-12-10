@@ -21,6 +21,7 @@ holds; nothing is typed in by hand:
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
@@ -273,9 +274,11 @@ def _podcast_event_records() -> tuple[dict[str, Any], ...]:
         )
     )
     speakers: dict[Any, set[str]] = {}
-    for content_id, key in EventHost.objects.filter(
-        event__status__in=PUBLISHED_STATUSES
-    ).values_list("event__content_id", "host__external_ref"):
+    for content_id, key in (
+        EventHost.objects.filter(event__status__in=PUBLISHED_STATUSES)
+        .exclude(role="host")
+        .values_list("event__content_id", "host__external_ref")
+    ):
         speakers.setdefault(content_id, set()).add(str(key))
     records: list[dict[str, Any]] = []
     for content_id, title, tags, start_datetime, public_id, slug, materials in rows:
@@ -762,6 +765,7 @@ def guest_cards(
     *,
     records: tuple[dict[str, Any], ...] | list[dict[str, Any]] = (),
     current_slug: str = "",
+    speaker_titles: Mapping[str, str] | None = None,
 ) -> tuple[GuestCard, ...]:
     """Each guest with their role line, their links' marks and other episodes.
 
@@ -807,7 +811,7 @@ def guest_cards(
     return tuple(
         GuestCard(
             guest=guest,
-            role=guest_role(guest.summary),
+            role=(speaker_titles or {}).get(guest.key) or guest_role(guest.summary),
             links=tuple(
                 GuestProfileLink(label=link.label, url=link.url, icon=_link_icon(link.url))
                 for link in guest.profile_links

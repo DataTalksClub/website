@@ -124,9 +124,26 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
     assert graph_digest(graph) == graph_digest(deepcopy(graph))
     assert application_test_labels(graph) == {
         "api": ("api",),
-        "academy": ("academy", "core"),
-        "slack_access": ("accounts", "core", "management_api", "slack_access", "studio"),
+        "academy": ("academy", "content.tests", "core"),
+        "slack_access": (
+            "accounts",
+            "core",
+            "management_api",
+            "onboarding",
+            "partners",
+            "slack_access",
+            "studio",
+        ),
+        "onboarding": (
+            "core",
+            "event_qna",
+            "event_registrants",
+            "events",
+            "onboarding",
+            "slack_access",
+        ),
         "surveys": ("core", "studio", "surveys"),
+        "partners": ("accounts", "core", "onboarding", "partners", "studio"),
         "studio_courses": ("studio", "studio_courses"),
         "content": (
             "academy",
@@ -139,6 +156,8 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
             "event_qna",
             "event_registrants",
             "events",
+            "management_api",
+            "management_auth",
         ),
         "courses": (
             "accounts",
@@ -151,6 +170,7 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
             "event_registrants",
             "events",
             "management_api",
+            "slack_access",
             "studio",
             "studio_courses",
             "surveys",
@@ -263,6 +283,7 @@ def test_impact_resolves_transitive_test_nodes_and_hostile_filenames() -> None:
         "event_registrants",
         "events",
         "management_api",
+        "slack_access",
         "studio",
         "studio_courses",
         "surveys",

@@ -15,7 +15,7 @@ from accounts.services.newsletter_relay import (
     opted_out_on_site_since,
     push_consent_unless_opted_out,
 )
-from core.operator_alerts import notify_operator_alert
+from core.operator_alerts import notify_operator_alert, safe_error_fields
 from course_management.mail_payloads import registration_email
 from courses.models.cohort import CourseRegistration
 
@@ -24,13 +24,26 @@ HANDLER = "courses.registration_contacts"
 CONSENT_SOURCE = "course registration"
 
 
-def report_contacts_failure(registration_id: int) -> None:
-    logger.error("registration_contacts_failed", extra={"registration_id": registration_id})
+def report_contacts_failure(registration_id: int, error: BaseException | None = None) -> None:
+    """Log the failure with its class and safe code, then alert ops (deduplicated).
+
+    ``error`` is absent when the failure is an observed state (a submission
+    left pending) rather than a raised exception.
+    """
+    reason = (
+        safe_error_fields(error)
+        if error is not None
+        else {"error_type": "none", "reason": "submission_pending"}
+    )
+    logger.error(
+        "registration_contacts_failed", extra={"registration_id": registration_id, **reason}
+    )
     try:
         notify_operator_alert("registration_contacts_failed", {"registration_id": registration_id})
-    except Exception:
+    except Exception as alert_error:
         logger.error(
-            "registration_contacts_alert_failed", extra={"registration_id": registration_id}
+            "registration_contacts_alert_failed",
+            extra={"registration_id": registration_id, **safe_error_fields(alert_error)},
         )
 
 
@@ -60,8 +73,8 @@ def queue_registration_contacts(registration_id: int, *, stage: str = "") -> Non
                 # until the background thread finishes, and failures are logged
                 # and stamped by core.relay_diagnostics.
                 transaction.on_commit(partial(_check_submission, intent.pk, registration_id))
-    except Exception:
-        report_contacts_failure(registration_id)
+    except Exception as error:
+        report_contacts_failure(registration_id, error)
 
 
 def _check_submission(intent_id: UUID, registration_id: int) -> None:

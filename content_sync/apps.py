@@ -7,3 +7,6 @@ class ContentSyncConfig(AppConfig):
 
     def ready(self):
         from . import course_repository_sync  # noqa: F401
+        from .ci_trigger import install_pinned_commit_client
+
+        install_pinned_commit_client()

@@ -182,6 +182,7 @@ def _changed_fields(event: Any, wanted: dict[str, Any]) -> dict[str, Any]:
     speakers = [
         link.host.slug
         for link in EventHost.objects.filter(event=event)
+        .exclude(role="host")
         .select_related("host")
         .order_by("position")
     ]

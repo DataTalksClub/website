@@ -16,21 +16,20 @@ homepage's own.
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
 from django.utils import timezone
 
+from courses.course_state import cohort_last_deadlines, family_course_state
 from courses.models.cohort import Cohort, Course, DeliveryMode
-from courses.models.shared_curriculum import SharedModule
 from courses.services.registration_campaigns import (
     FamilyRegistration,
     active_campaigns_for_cohorts,
     family_registration,
 )
 from courses.views.course_homepage import add_course_homepage_info
-from courses.views.course_page_context import family_format_label
 
 
 @dataclass(frozen=True)
@@ -127,16 +126,19 @@ class CatalogCard:
 
     @property
     def facts(self) -> tuple[str, ...]:
-        """The card's facts line -- level, length, format -- only what the records hold.
+        """The card's facts line -- level, length, state -- only what the records hold.
 
-        Level and length are the family's curated catalogue fields; the format
-        is the same reading the family page's own Format fact gives.  The length
-        stays in weeks ("19 weeks"), the unit the card was approved with.
+        Level is the family's curated catalogue field; the length is the
+        family's ``Course.duration_weeks`` (modules and projects to pass), the
+        number its page says too; the last fact is the family's state today
+        (``courses.course_state``), the same decision the family page's hero
+        reads.  The length stays in weeks ("16 weeks"), the unit the card was
+        approved with.
         """
 
         family = self.family
         level = family.get_catalog_level_display() if family.catalog_level else ""
-        count = family.catalog_duration_weeks
+        count = family.duration_weeks
         weeks = f"{count} week{'' if count == 1 else 's'}" if count else ""
         return tuple(fact for fact in (level, weeks, self.format_label) if fact)
 
@@ -205,17 +207,20 @@ def course_catalog_cards(
     family last.  Ties within a tier fall back to the site's reviewed family order,
     which the caller supplies as ``family_order`` (a sort key for a family slug).
 
-    Every family's campaigns, and which families publish shared modules, are read once
-    for the whole catalogue: two queries however many families there are.
+    Every family's campaigns, and every cohort's last graded deadline, are read once
+    for the whole catalogue: three queries however many families there are.
     """
 
     today = timezone.localdate(timezone.now())
     campaigns = active_campaigns_for_cohorts(
         cohort for card in family_cards for cohort in card.cohorts
     )
-    families_with_modules = _families_with_published_modules(
-        card.family.pk for card in family_cards
+    last_deadlines = cohort_last_deadlines(
+        cohort.pk for card in family_cards for cohort in card.cohorts
     )
+    # Every family's length (modules and projects to pass) in two reads, and
+    # set now so a card kept in the shared public cache carries it.
+    Course.prime_duration_weeks((card.family, card.cohorts) for card in family_cards)
     catalog_cards = []
     for card in family_cards:
         registration = family_registration(
@@ -224,13 +229,12 @@ def course_catalog_cards(
             campaigns=campaigns,
         )
         kind, next_campaign = catalog_card_kind(card, registration=registration)
-        format_label = family_format_label(
-            card.family,
-            cohorts=card.cohorts,
-            registration_cohort=registration.cohort,
-            today=today,
-            has_published_modules=card.family.pk in families_with_modules,
-        )
+        format_label = family_course_state(
+            card.cohorts,
+            today,
+            last_deadlines=last_deadlines,
+            extra_cohort=registration.cohort,
+        ).catalog_label
         catalog_cards.append(
             CatalogCard(
                 card=card,
@@ -246,24 +250,6 @@ def course_catalog_cards(
         )
     )
     return catalog_cards
-
-
-def _families_with_published_modules(family_ids: Iterable[object]) -> set[object]:
-    """The families whose shared curriculum publishes at least one live module."""
-
-    ids = set(family_ids)
-    if not ids:
-        return set()
-    return set(
-        SharedModule.objects.filter(
-            curriculum__course_id__in=ids,
-            published=True,
-            retired_at__isnull=True,
-        )
-        .order_by()
-        .values_list("curriculum__course_id", flat=True)
-        .distinct()
-    )
 
 
 def split_courses_by_status(courses, now, *, include_assignments: bool = True):

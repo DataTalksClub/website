@@ -35,7 +35,13 @@ COPY --chown=dtc:dtc \
     --exclude=academy/static \
     --exclude=event_qna/static \
     --exclude=studio_courses/static \
+    --exclude=core/carried_static \
     . .
+# Hashed static files of earlier releases (CI fills this before the build, see
+# core/static_archive.py): a page cached at the edge under an earlier release
+# keeps its stylesheet after a deploy.  collectstatic writes the current files
+# over them; `merge` stamps the current manifest into the carried ledger.
+COPY --chown=dtc:dtc core/carried_static/ ./staticfiles/
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -44,7 +50,9 @@ ENV PATH="/app/.venv/bin:$PATH" \
     WEB_CONCURRENCY=4 \
     WEB_THREADS=2
 RUN python -m compileall -q -j 0 /app -x '/app/\.venv' \
-    && DTC_ENVIRONMENT=local DJANGO_SETTINGS_MODULE=website.settings.collectstatic python manage.py collectstatic --noinput
+    && DTC_ENVIRONMENT=local DJANGO_SETTINGS_MODULE=website.settings.collectstatic python manage.py collectstatic --noinput \
+    && python -m core.static_archive merge --root staticfiles \
+    && rm -f staticfiles/.gitkeep
 USER 10001:10001
 EXPOSE 8000
 ENTRYPOINT ["./entrypoint.sh"]

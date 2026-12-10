@@ -5,20 +5,20 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import unicodedata
 import uuid
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
 import mistune
-from community_base.events import registration as _package_registration
-from community_base.events import services as _package_services
 from community_base.events.models import Event, EventHost, EventRegistration, EventReminder, Host
 from community_base.events.services import cancel_event, publish_event
 from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
+from django.db.models import Count, Prefetch, Q, QuerySet
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
@@ -34,14 +34,19 @@ from event_registrants.models import (
     EventBannerUploadChunk,
     EventOperatorConfig,
     EventRegistrationMeta,
+    EventSponsor,
+    RegistrationRule,
 )
 
+from . import publication
 from .cohorts import (
+    QnaLink,
     UnknownEventCohort,
     cohort_entry,
     cohort_link,
     cohort_ref,
     public_qna_link,
+    public_qna_links,
     set_event_cohort,
 )
 from .identity import (
@@ -72,6 +77,7 @@ from .pictures import (
 )
 from .publication import EventNotPublishable, completeness_gaps, require_publishable
 from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries
+from .stream_location import effective_location
 
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
 ALLOWED_BANNER_TYPES: dict[str, str] = ALLOWED_PICTURE_TYPES
@@ -114,18 +120,21 @@ def _render_markdown(text: str) -> str:
     return str(_MARKDOWN(text))
 
 
-def _resolve_event(event_id: uuid.UUID | str | int) -> Event:
+def _resolve_event(
+    event_id: uuid.UUID | str | int, *, queryset: QuerySet[Event] | None = None
+) -> Event:
+    events = Event.objects.all() if queryset is None else queryset
     if isinstance(event_id, uuid.UUID):
-        event = Event.objects.filter(content_id=event_id).first()
+        event = events.filter(content_id=event_id).first()
     elif isinstance(event_id, int) or (isinstance(event_id, str) and event_id.isdigit()):
-        event = Event.objects.filter(public_id=int(event_id)).first()
+        event = events.filter(public_id=int(event_id)).first()
     elif isinstance(event_id, str):
         try:
             parsed = uuid.UUID(event_id)
         except ValueError:
-            event = Event.objects.filter(slug=event_id).first()
+            event = events.filter(slug=event_id).first()
         else:
-            event = Event.objects.filter(content_id=parsed).first()
+            event = events.filter(content_id=parsed).first()
     else:
         event = None
     if event is None:
@@ -154,7 +163,76 @@ def _banner_url(event: Event, config: EventOperatorConfig | None) -> str:
     return ""
 
 
-def serialize_admin_event(event: Event, *, include_registrations: bool = False) -> dict[str, Any]:
+#: Rows ``GET /api/v1/admin/events`` returns without a ``limit`` parameter, and its ceiling.
+DEFAULT_EVENT_LIST_LIMIT = 20
+MAX_EVENT_LIST_LIMIT = 200
+_SPEAKER_LINKS_ATTR = "admin_speaker_links"
+
+
+def admin_event_queryset() -> QuerySet[Event]:
+    """Events with everything :func:`serialize_admin_event` reads, in a fixed number of statements.
+
+    Intake cc786590: the list serialised each event with ~4 statements of its
+    own (operator config, speakers, sponsors, Q&A room); an unfiltered list
+    of 200 events ran 810 statements.  Q&A links come from
+    :func:`events.cohorts.public_qna_links`.
+    """
+
+    return Event.objects.select_related(
+        "cohort_link__cohort__course",
+        "operator_config__referral_campaign",
+        "operator_config__referral_cohort",
+    ).prefetch_related(
+        Prefetch(
+            "event_host_links",
+            queryset=EventHost.objects.exclude(role="host")
+            .select_related("host")
+            .order_by("position", "pk"),
+            to_attr=_SPEAKER_LINKS_ATTR,
+        ),
+        Prefetch(
+            "event_sponsors",
+            queryset=EventSponsor.objects.select_related("sponsor").prefetch_related(
+                "sponsor__assignments"
+            ),
+        ),
+    )
+
+
+def _speaker_links(event: Event) -> list[EventHost]:
+    prefetched = getattr(event, _SPEAKER_LINKS_ATTR, None)
+    if prefetched is not None:
+        return list(prefetched)
+    return list(
+        event.event_host_links.exclude(role="host")
+        .select_related("host")
+        .order_by("position", "pk")
+    )
+
+
+def _registration_counts(event: Event) -> dict[str, int]:
+    """The five registration counts in one aggregate statement."""
+
+    statuses = EventRegistration.Status
+    counts = EventRegistration.objects.filter(event=event).aggregate(
+        total=Count("pk"),
+        confirmed=Count("pk", filter=Q(status=statuses.CONFIRMED)),
+        attended=Count("pk", filter=Q(status=statuses.ATTENDED)),
+        cancelled=Count("pk", filter=Q(status=statuses.CANCELLED)),
+        pending_verification=Count("pk", filter=Q(status=statuses.PENDING_VERIFICATION)),
+    )
+    return {key: int(value or 0) for key, value in counts.items()}
+
+
+_UNRESOLVED = object()
+
+
+def serialize_admin_event(
+    event: Event,
+    *,
+    include_registrations: bool = False,
+    qna_link: QnaLink | None | object = _UNRESOLVED,
+) -> dict[str, Any]:
     event_type, season, episode = decode_event_tags(event.tags)
     display_tags = [
         tag
@@ -164,7 +242,7 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
     config = _get_config(event)
     links = [
         {"label": link.host.external_ref or link.host.slug, "host": link.host}
-        for link in event.event_host_links.select_related("host").order_by("position", "pk")
+        for link in _speaker_links(event)
     ]
     speakers = [
         {
@@ -216,6 +294,8 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
         "sponsor_sharing_enabled": config.sponsor_sharing_enabled if config is not None else False,
         "collect_company": config.collect_company if config is not None else False,
         "sponsor_name": config.sponsor_name if config is not None else "",
+        # Who may register (``events.registration_rules``).
+        **_registration_rule_payload(config),
         # Directory sponsors of a sponsored event (``events.sponsors``), in order.
         "sponsors": sponsor_entries(event),
         # The course cohort (``events.cohorts``): ref, title, page path and
@@ -223,27 +303,18 @@ def serialize_admin_event(event: Event, *, include_registrations: bool = False) 
         "cohort": cohort_entry(event),
         # The website Q&A room the public page links (derived, read-only):
         # the cohort's shared room or the event's own, "" when none is public.
-        **_qna_fields(event),
+        **_qna_fields(event, qna_link),
         "published_at": _iso(event.published_at),
         "updated_at": _iso(event.updated_at),
     }
     if include_registrations:
-        regs = EventRegistration.objects.filter(event=event)
-        payload["registration_counts"] = {
-            "total": regs.count(),
-            "confirmed": regs.filter(status=EventRegistration.Status.CONFIRMED).count(),
-            "attended": regs.filter(status=EventRegistration.Status.ATTENDED).count(),
-            "cancelled": regs.filter(status=EventRegistration.Status.CANCELLED).count(),
-            "pending_verification": regs.filter(
-                status=EventRegistration.Status.PENDING_VERIFICATION
-            ).count(),
-        }
+        payload["registration_counts"] = _registration_counts(event)
     return payload
 
 
-def _qna_fields(event: Event) -> dict[str, Any]:
-    link = public_qna_link(event)
-    if link is None:
+def _qna_fields(event: Event, resolved: QnaLink | None | object = _UNRESOLVED) -> dict[str, Any]:
+    link = public_qna_link(event) if resolved is _UNRESOLVED else resolved
+    if not isinstance(link, QnaLink):
         return {"qna_url": "", "qna_shared": False}
     origin = get_str_setting("site.origin.canonical").rstrip("/")
     return {"qna_url": f"{origin}{link.path}", "qna_shared": link.shared}
@@ -271,13 +342,15 @@ def _apply_cohort(event: Event, data: Mapping[str, Any]) -> None:
         raise EventAdminError(str(exc), code="unknown_cohort") from exc
 
 
+def _find_speaker(hosts: QuerySet[Host], short: str) -> Host | None:
+    return hosts.filter(external_ref=short).first() or hosts.filter(slug=short).first()
+
+
 def _resolve_or_create_speaker(short: str) -> Host:
     key = short.strip().lstrip("@")
     if not key:
         raise EventAdminError("Speaker short key cannot be blank.")
-    existing = (
-        Host.objects.filter(external_ref=key).first() or Host.objects.filter(slug=key).first()
-    )
+    existing = _find_speaker(Host.objects.all(), key)
     if existing is not None:
         return existing
     catalogue_people = people_by_slug()
@@ -317,39 +390,12 @@ def _publish(event: Event) -> Event:
     return publish_event(event)
 
 
-def _enroll_series_registrants_without_outer_join_lock(event: Event) -> Any:
-    """Series enrolment for a site that has no event series.
-
-    ``community_base``'s ``publish_event`` ends with
-    ``enroll_series_registrants_in_event``, which runs
-    ``select_for_update().select_related("event_series")``.  PostgreSQL refuses
-    ``FOR UPDATE`` over the nullable side of that outer join, so on production
-    every publish failed with ``internal_error`` (SQLite, which the tests use,
-    ignores ``FOR UPDATE``).  Lock the event row alone and, when it belongs to no
-    series (every event on this site), return the package's own "nothing to do"
-    summary; only a series event falls through to the package implementation.
-    """
-
-    series_id = (
-        Event.objects.select_for_update()
-        .filter(pk=event.pk)
-        .values_list("event_series_id", flat=True)
-        .first()
-    )
-    if series_id is None:
-        return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
-    return _package_registration.enroll_series_registrants_in_event(event)
-
-
-_package_services.enroll_series_registrants_in_event = (
-    _enroll_series_registrants_without_outer_join_lock
-)
-
-
 def _sync_event_speakers(event: Event, speaker_shorts: list[str]) -> None:
     hosts = [_resolve_or_create_speaker(short) for short in speaker_shorts]
-    EventHost.objects.filter(event=event).delete()
-    for position, host in enumerate(hosts):
+    links = event.event_host_links
+    links.exclude(role="host").delete()
+    start = max(links.values_list("position", flat=True), default=-1) + 1
+    for position, host in enumerate(hosts, start=start):
         EventHost.objects.create(event=event, host=host, position=position, role="speaker")
 
 
@@ -430,16 +476,15 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "recording_url": event.recording_url,
         "tags": list(event.tags or []),
         "materials": list(event.materials or []),
-        "speakers": list(
-            EventHost.objects.filter(event=event)
-            .order_by("position", "pk")
-            .values_list("host__slug", flat=True)
-        ),
+        # The same rows serialize_admin_event lists (prefetched by
+        # admin_event_queryset), so a loaded event costs no statement here.
+        "speakers": [link.host.slug for link in _speaker_links(event)],
         "reminders_enabled": config.reminders_enabled if config is not None else None,
         "reminder_intervals": list(config.reminder_intervals) if config is not None else None,
         "sponsor_sharing_enabled": (config.sponsor_sharing_enabled if config is not None else None),
         "collect_company": config.collect_company if config is not None else None,
         "sponsor_name": config.sponsor_name if config is not None else None,
+        **_registration_rule_payload(config),
         "sponsors": [item["key"] for item in sponsor_entries(event)],
         "cohort": _cohort_audit(event),
         # A replaced picture shows as a changed digest; the bytes stay out of the trail.
@@ -532,14 +577,38 @@ def _normalize_reminder_intervals(raw: Any) -> tuple[bool, list[str]]:
     return True, parts
 
 
+def _list_limit(raw: Any) -> int:
+    if raw is None or not str(raw).strip():
+        return DEFAULT_EVENT_LIST_LIMIT
+    try:
+        limit = int(str(raw).strip())
+    except ValueError as exc:
+        raise EventAdminError(
+            f"limit must be a whole number from 1 to {MAX_EVENT_LIST_LIMIT}.",
+            code="invalid_limit",
+        ) from exc
+    if not 1 <= limit <= MAX_EVENT_LIST_LIMIT:
+        raise EventAdminError(
+            f"limit must be a whole number from 1 to {MAX_EVENT_LIST_LIMIT}.",
+            code="invalid_limit",
+        )
+    return limit
+
+
 def list_events(
     payload: Mapping[str, Any] | None = None, *, context: ServiceContext | None = None
 ) -> dict[str, Any]:
+    """Events for operators, newest first (``upcoming``: soonest first).
+
+    Query parameters: ``status``, ``upcoming``, ``past``, ``public_id``,
+    ``slug`` and ``limit`` (rows to return, default 20, at most 200).
+    ``has_more`` says whether more rows matched than were returned.
+    """
+
     del context
     params = dict(payload or {})
-    qs = Event.objects.select_related("cohort_link__cohort__course").order_by(
-        "-start_datetime", "pk"
-    )
+    limit = _list_limit(params.get("limit"))
+    qs = admin_event_queryset().order_by("-start_datetime", "pk")
     now = timezone.now()
     status = str(params.get("status") or "").strip()
     if status:
@@ -557,8 +626,12 @@ def list_events(
     slug = str(params.get("slug") or "").strip()
     if slug:
         qs = qs.filter(slug=slug)
-    items = [serialize_admin_event(event) for event in qs[:200]]
-    return {"items": items, "total_count": len(items)}
+    events = list(qs[: limit + 1])
+    has_more = len(events) > limit
+    events = events[:limit]
+    qna_links = public_qna_links(events)
+    items = [serialize_admin_event(event, qna_link=qna_links[event.pk]) for event in events]
+    return {"items": items, "total_count": len(items), "limit": limit, "has_more": has_more}
 
 
 def get_event_detail(
@@ -680,7 +753,8 @@ def _create_event(
     platform = str(data.get("platform") or "custom").strip()
     tz_name = str(data.get("timezone") or "Europe/Berlin").strip()
     description = str(data.get("description") or "")
-    location = str(data.get("location") or "").strip()
+    # No location named: the event streams at the site's default stream URL.
+    location = effective_location(str(data.get("location") or ""), platform=platform)
     zoom_join_url = str(data.get("zoom_join_url") or "").strip()
     recording_url = str(data.get("recording_url") or "").strip()
     slug = (
@@ -775,6 +849,7 @@ def _create_event(
     _consume_staged_picture(data.get("picture"))
     if data.get("sponsors") is not None:
         _apply_sponsors(event, data["sponsors"])
+    _apply_registration_rule(event, data)
     _apply_cohort(event, data)
 
     if publish_now:
@@ -795,12 +870,16 @@ def update_event(
     target = event_id if event_id is not None else data.get("event_id")
     if target is None:
         raise EventAdminError("event_id is required.")
-    event = _resolve_event(target)
+    # Loaded once with everything the audit snapshots and the response read
+    # (intake 3d5da444: the edit ran 31 primary statements, re-reading the
+    # config, speakers, sponsors and cohort for each snapshot and the reply).
+    event = _resolve_event(target, queryset=admin_event_queryset())
     if data.get("publish") is False and is_published(event):
         return _unpublish_event(event, data, context=context)
     # An edit may carry an uploaded banner (as create does); it is optional.
     picture = _picture_from_payload(data["picture"]) if data.get("picture") is not None else None
     before = _audit_snapshot(event)
+    stored_event = _field_values(event)
 
     event_type, season, episode = decode_event_tags(event.tags)
     display_tags = [
@@ -826,21 +905,26 @@ def update_event(
         event.kind = str(data["kind"]).strip()
     if "platform" in data and data["platform"] is not None:
         event.platform = str(data["platform"]).strip()
+    # A schedule field sent with its current value is no reschedule: the
+    # calendar sequence moves only when the time or place really changes.
     if "start_datetime" in data and data["start_datetime"] is not None:
-        event.start_datetime = _parse_dt(data["start_datetime"], field="start_datetime")
-        schedule_changed = True
+        start = _parse_dt(data["start_datetime"], field="start_datetime")
+        schedule_changed = schedule_changed or start != event.start_datetime
+        event.start_datetime = start
     if "end_datetime" in data:
-        event.end_datetime = (
+        end = (
             _parse_dt(data["end_datetime"], field="end_datetime") if data["end_datetime"] else None
         )
-        schedule_changed = True
+        schedule_changed = schedule_changed or end != event.end_datetime
+        event.end_datetime = end
     if event.end_datetime is not None and event.end_datetime < event.start_datetime:
         raise EventAdminError("end_datetime must not precede start_datetime.")
     if "timezone" in data and data["timezone"] is not None:
         event.timezone = str(data["timezone"]).strip()
     if "location" in data and data["location"] is not None:
-        event.location = str(data["location"]).strip()
-        schedule_changed = True
+        location = str(data["location"]).strip()
+        schedule_changed = schedule_changed or location != event.location
+        event.location = location
     if "zoom_join_url" in data and data["zoom_join_url"] is not None:
         event.zoom_join_url = str(data["zoom_join_url"]).strip()
     if "recording_url" in data and data["recording_url"] is not None:
@@ -893,15 +977,18 @@ def update_event(
         event.ics_sequence += 1
     if picture is not None:
         _store_event_picture(event, picture)
-    event.save()
+    # An edit that changes no column writes no row (and bumps no cache).
+    if _field_values(event) != stored_event:
+        event.save()
 
     if "speakers" in data and data["speakers"] is not None:
         _sync_event_speakers(event, [str(item) for item in data["speakers"]])
+        _forget_loaded_relations(event, "speakers")
     if "sponsors" in data and data["sponsors"] is not None:
         _apply_sponsors(event, data["sponsors"])
-    _apply_cohort(event, data)
-
+        _forget_loaded_relations(event, "sponsors")
     config = _operator_config(event)
+    stored_config = _field_values(config)
     if "reminder_intervals" in data:
         enabled, intervals = _normalize_reminder_intervals(data["reminder_intervals"])
         config.reminders_enabled = enabled
@@ -912,21 +999,52 @@ def update_event(
         config.collect_company = bool(data["collect_company"])
     if "sponsor_name" in data and data["sponsor_name"] is not None:
         config.sponsor_name = str(data["sponsor_name"]).strip()
-    config.save()
+    if _field_values(config) != stored_config:
+        config.save()
+    _apply_registration_rule(event, data)
+    if "cohort" in data or data.get("cohort_qna_host") is not None:
+        _apply_cohort(event, data)
+        _forget_loaded_relations(event, "cohort")
 
     if data.get("publish") is True and event.status == "draft":
         event = _publish(event)
     else:
         # An edit may not strip the type or the last speaker from any event,
-        # draft or published; the transaction rolls the whole edit back.
-        try:
-            require_publishable(event)
-        except EventNotPublishable as exc:
-            raise EventAdminError(exc.messages[0], code="event_not_publishable") from exc
+        # draft or published; the transaction rolls the whole edit back.  The
+        # speakers are the loaded ones (re-read when this edit replaced them).
+        gaps = [] if decode_event_tags(event.tags)[0] else [publication.TYPE]
+        if not _speaker_links(event):
+            gaps.append(publication.SPEAKERS)
+        if gaps:
+            raise EventAdminError(
+                EventNotPublishable(tuple(gaps)).messages[0], code="event_not_publishable"
+            )
 
     _consume_staged_picture(data.get("picture"))
     _audit_event_write(action="events.admin.updated", event=event, before=before, context=context)
     return {"event": serialize_admin_event(event, include_registrations=True)}
+
+
+def _field_values(instance: Any) -> dict[str, Any]:
+    """Every stored column of ``instance``, to tell whether an edit changed any."""
+
+    return {
+        field.attname: getattr(instance, field.attname)
+        for field in instance._meta.concrete_fields
+        if field.attname != "updated_at"
+    }
+
+
+def _forget_loaded_relations(event: Event, relation: str) -> None:
+    """Drop what :func:`admin_event_queryset` loaded for a relation this edit rewrote."""
+
+    if relation == "speakers":
+        event.__dict__.pop(_SPEAKER_LINKS_ATTR, None)
+        getattr(event, "_prefetched_objects_cache", {}).pop("event_host_links", None)
+    elif relation == "sponsors":
+        getattr(event, "_prefetched_objects_cache", {}).pop("event_sponsors", None)
+    elif relation == "cohort":
+        event._state.fields_cache.pop("cohort_link", None)
 
 
 def _unpublish_event(
@@ -1318,6 +1436,104 @@ def _operator_config(event: Event) -> EventOperatorConfig:
     return config
 
 
+_REGISTRATION_RULE_FIELDS = (
+    "registration_rule",
+    "referral_campaign",
+    "referral_cohort",
+    "referral_threshold",
+)
+
+
+def _registration_rule_payload(config: EventOperatorConfig | None) -> dict[str, Any]:
+    if config is None or config.registration_rule == RegistrationRule.OPEN:
+        return {"registration_rule": RegistrationRule.OPEN.value}
+    campaign = config.referral_campaign
+    cohort = config.referral_cohort
+    return {
+        "registration_rule": config.registration_rule,
+        "referral_campaign": campaign.slug if campaign is not None else "",
+        "referral_cohort": cohort.slug if cohort is not None else "",
+        "referral_threshold": config.referral_threshold,
+    }
+
+
+def _apply_registration_rule(event: Event, data: Mapping[str, Any]) -> None:
+    """Set who may register: ``open``, or ``course_referrals`` with a campaign and threshold.
+
+    ``registration_rule="course_referrals"`` needs ``referral_campaign`` (a
+    registration campaign slug) and a positive ``referral_threshold``, sent
+    together or already stored.  ``referral_cohort`` (a cohort slug) names the
+    edition whose registrations count; it defaults to the edition the campaign
+    promotes when the rule is set, and is stored so the rule never drifts to a
+    later edition.  ``"open"`` clears all three.  The rule itself lives in
+    ``events.registration_rules``; this only validates and stores it.
+    """
+
+    if not any(field in data for field in _REGISTRATION_RULE_FIELDS):
+        return
+    from courses.models import Cohort, RegistrationCampaign
+
+    config = _operator_config(event)
+    rule = str(data.get("registration_rule") or config.registration_rule).strip()
+    if rule not in RegistrationRule.values:
+        raise EventAdminError(
+            f"registration_rule must be one of: {', '.join(RegistrationRule.values)}.",
+            code="invalid_registration_rule",
+        )
+    if rule == RegistrationRule.OPEN:
+        config.registration_rule = RegistrationRule.OPEN
+        config.referral_campaign = None
+        config.referral_cohort = None
+        config.referral_threshold = None
+        config.save(update_fields=[*_REGISTRATION_RULE_FIELDS, "updated_at"])
+        return
+    campaign = config.referral_campaign
+    if data.get("referral_campaign") is not None:
+        slug = str(data["referral_campaign"]).strip()
+        campaign = RegistrationCampaign.objects.filter(slug=slug).first()
+        if campaign is None:
+            raise EventAdminError(
+                f"Unknown registration campaign {slug!r}.", code="unknown_referral_campaign"
+            )
+    cohort = config.referral_cohort
+    if data.get("referral_cohort") is not None:
+        cohort_slug = str(data["referral_cohort"]).strip()
+        cohort = Cohort.objects.filter(slug=cohort_slug).first()
+        if cohort is None:
+            raise EventAdminError(
+                f"Unknown cohort {cohort_slug!r}.", code="unknown_referral_cohort"
+            )
+    elif campaign is not None and (cohort is None or data.get("referral_campaign") is not None):
+        cohort = campaign.current_course
+    threshold = config.referral_threshold
+    if data.get("referral_threshold") is not None:
+        try:
+            threshold = int(data["referral_threshold"])
+        except (TypeError, ValueError):
+            threshold = 0
+    if campaign is None:
+        raise EventAdminError(
+            "course_referrals needs referral_campaign (a registration campaign slug).",
+            code="referral_campaign_required",
+        )
+    if cohort is None:
+        raise EventAdminError(
+            "course_referrals needs referral_cohort (a cohort slug): the campaign "
+            "promotes no edition to default to.",
+            code="referral_cohort_required",
+        )
+    if not threshold or threshold < 1:
+        raise EventAdminError(
+            "course_referrals needs a positive referral_threshold.",
+            code="referral_threshold_required",
+        )
+    config.registration_rule = rule
+    config.referral_campaign = campaign
+    config.referral_cohort = cohort
+    config.referral_threshold = threshold
+    config.save(update_fields=[*_REGISTRATION_RULE_FIELDS, "updated_at"])
+
+
 @transaction.atomic
 def upload_event_banner(
     payload: Mapping[str, Any],
@@ -1538,6 +1754,17 @@ def manage_event_reminders(
     }
 
 
+def _speaker_detail(host: Host) -> dict[str, Any]:
+    return {
+        "id": host.pk,
+        "short": host.external_ref or host.slug,
+        "name": host.name,
+        "kind": host.kind,
+        "title": host.title,
+        "public_path": host_profile_url(host) or "",
+    }
+
+
 def list_speakers(
     payload: Mapping[str, Any] | None = None, *, context: ServiceContext | None = None
 ) -> dict[str, Any]:
@@ -1549,16 +1776,7 @@ def list_speakers(
         short = host.external_ref or host.slug
         if search and search not in short.lower() and search not in host.name.lower():
             continue
-        items.append(
-            {
-                "id": host.pk,
-                "short": short,
-                "name": host.name,
-                "kind": host.kind,
-                "title": host.title,
-                "public_path": host_profile_url(host) or "",
-            }
-        )
+        items.append(_speaker_detail(host))
     return {"items": items[:200], "total_count": len(items)}
 
 
@@ -1593,13 +1811,49 @@ def create_speaker(
             "is_active": True,
         },
     )
-    return {
-        "speaker": {
-            "id": host.pk,
-            "short": host.external_ref or host.slug,
-            "name": host.name,
-            "kind": host.kind,
-            "title": host.title,
-            "public_path": host_profile_url(host) or "",
-        }
-    }
+    return {"speaker": _speaker_detail(host)}
+
+
+@transaction.atomic
+def update_speaker_title(
+    payload: Mapping[str, Any], *, short: str, context: ServiceContext | None = None
+) -> dict[str, Any]:
+    del context
+    raw_title = payload.get("title")
+    if set(payload) != {"title"} or not isinstance(raw_title, str):
+        raise EventAdminError("The request must contain only a text title.")
+    title = raw_title.strip()
+    if not 1 <= len(title) <= 80 or any(
+        char in "<>" or unicodedata.category(char) in {"Cc", "Cs"} for char in raw_title
+    ):
+        raise EventAdminError("Title must be 1–80 characters of plain text.")
+    _reject_cyrillic({"speaker title": title})
+    host = _find_speaker(Host.objects.select_for_update(), short)
+    if host is None:
+        raise EventAdminError("Speaker not found.", status=404, code="speaker_not_found")
+    if title != host.title:
+        host.title = title
+        host.save(update_fields=("title",))
+    return {"speaker": _speaker_detail(host)}
+
+
+@transaction.atomic
+def set_course_referral_rule(
+    event: Event, *, campaign_slug: str, cohort_slug: str, threshold: int
+) -> None:
+    """Gate ``event`` on ``threshold`` verified invites to one campaign's exact cohort.
+
+    The staff hook behind a cohort's event reward
+    (``courses.models.referral_rewards``): the reward and the event's seat read
+    the same rule, so the seat opens exactly when the reward unlocks.
+    """
+
+    _apply_registration_rule(
+        event,
+        {
+            "registration_rule": RegistrationRule.COURSE_REFERRALS,
+            "referral_campaign": campaign_slug,
+            "referral_cohort": cohort_slug,
+            "referral_threshold": threshold,
+        },
+    )

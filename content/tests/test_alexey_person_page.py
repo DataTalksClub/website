@@ -31,13 +31,13 @@ def _person_nodes(body: str) -> list[dict]:
 class AlexeyOverrideTests(_CheckoutCase):
     def setUp(self) -> None:
         super().setUp()
-        SyncedDocument.objects.filter(source__slug="dtc-main-site").delete()
+        SyncedDocument.objects.filter(source__slug="dtc-content").delete()
 
     def test_the_override_replaces_summary_and_body_and_adds_the_page_title(self) -> None:
-        source = _source("dtc-main-site")
+        source = _source("dtc-content")
         parser = get_parser("people")
         tree = {
-            "_people/alexeygrigorev.md": _person_markdown().encode(),
+            "people/alexeygrigorev.md": _person_markdown().encode(),
             "images/authors/alexeygrigorev.jpg": _jpeg(b"portrait"),
         }
         with self.checkout(tree) as checkout:
@@ -60,11 +60,11 @@ class AlexeyOverrideTests(_CheckoutCase):
         self.assertNotEqual(item.data["checksum"], parser_checksum(plain))
 
     def test_another_profile_is_untouched(self) -> None:
-        source = _source("dtc-main-site")
+        source = _source("dtc-content")
         parser = get_parser("people")
         other = _person_markdown().replace("alexeygrigorev", "fixturecolleague")
         tree = {
-            "_people/fixturecolleague.md": other.encode(),
+            "people/fixturecolleague.md": other.encode(),
             "images/authors/fixturecolleague.jpg": _jpeg(b"portrait"),
         }
         with self.checkout(tree) as checkout:
@@ -82,13 +82,13 @@ def parser_checksum(payload: bytes) -> str:
 class AlexeyPageTests(_CheckoutCase):
     def setUp(self) -> None:
         super().setUp()
-        SyncedDocument.objects.filter(source__slug="dtc-main-site").delete()
-        source = _source("dtc-main-site")
+        SyncedDocument.objects.filter(source__slug="dtc-content").delete()
+        source = _source("dtc-content")
         parser = get_parser("people")
         other = _person_markdown().replace("alexeygrigorev", "fixturecolleague")
         tree = {
-            "_people/alexeygrigorev.md": _person_markdown().encode(),
-            "_people/fixturecolleague.md": other.encode(),
+            "people/alexeygrigorev.md": _person_markdown().encode(),
+            "people/fixturecolleague.md": other.encode(),
             "images/authors/alexeygrigorev.jpg": _jpeg(b"portrait"),
             "images/authors/fixturecolleague.jpg": _jpeg(b"other portrait"),
         }

@@ -1,8 +1,15 @@
 // Newsletter signup: posts the email to the same-origin /newsletter endpoint
 // (which forwards to Relay) and always ends in a visible success or error
-// message. Every request has a timeout, so the button never spins forever.
+// message, or, when the answer names the entrance questionnaire (issue #670),
+// opens it. Every request has a timeout, so the button never spins forever.
+// The server queues the Relay call for its worker and answers at once; when
+// the answer carries a status token, the page asks /newsletter/status for
+// Relay's actual outcome and replaces the message if it differs (already
+// subscribed, unsubscribed earlier).
 (function (root) {
   var TIMEOUT_MS = 10000;
+  var STATUS_POLL_MS = 2000;
+  var STATUS_POLL_LIMIT = 15;
   var MESSAGES = {
     invalid_email: "Please enter a valid email address.",
     failed:
@@ -44,7 +51,13 @@
         return response.json().then(
           function (body) {
             if (body && typeof body.message === "string") {
-              return { ok: Boolean(body.ok), message: body.message };
+              return {
+                ok: Boolean(body.ok),
+                status: body.status,
+                message: body.message,
+                token: typeof body.status_token === "string" ? body.status_token : "",
+                redirect: typeof body.redirect === "string" ? body.redirect : "",
+              };
             }
             return { ok: false, message: MESSAGES.failed };
           },
@@ -64,6 +77,42 @@
         deps.clearTimeout(timer);
         return result;
       });
+  }
+
+  // Ask for Relay's outcome until it arrives or the poll limit is reached;
+  // resolves with the outcome, or null when it never arrived.
+  function pollOutcome(endpoint, token, deps) {
+    var statusEndpoint = endpoint.replace(/\/?$/, "") + "/status";
+    function ask(remaining) {
+      return new Promise(function (resolve) {
+        deps.setTimeout(resolve, STATUS_POLL_MS);
+      })
+        .then(function () {
+          return deps.fetch(statusEndpoint, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({ status_token: token }),
+          });
+        })
+        .then(function (response) {
+          return response.json();
+        })
+        .then(
+          function (body) {
+            if (body && body.status !== "pending" && typeof body.message === "string") {
+              return { ok: Boolean(body.ok), status: body.status, message: body.message };
+            }
+            return remaining > 1 ? ask(remaining - 1) : null;
+          },
+          function () {
+            return remaining > 1 ? ask(remaining - 1) : null;
+          }
+        );
+    }
+    return ask(STATUS_POLL_LIMIT);
   }
 
   function attach(form, deps) {
@@ -96,12 +145,28 @@
         result
       ) {
         show(status, result);
+        if (result.ok && /^\/(?![\/\\])/.test(result.redirect || "")) {
+          // The entrance questionnaire comes first (same-origin path only).
+          deps.navigate(result.redirect);
+          return;
+        }
         if (result.ok) {
           input.value = "";
         }
         button.disabled = false;
+        if (result.ok && result.token) {
+          pollOutcome(endpoint, result.token, deps).then(function (outcome) {
+            if (outcome && outcome.status !== result.status) {
+              show(status, outcome);
+            }
+          });
+        }
       });
     });
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = { attach: attach, submitForm: submitForm, pollOutcome: pollOutcome };
   }
 
   if (root && root.document && !root.__dtcNewsletterSignup) {
@@ -113,6 +178,9 @@
       clearTimeout: root.clearTimeout.bind(root),
       page: function () {
         return root.location.href;
+      },
+      navigate: function (path) {
+        root.location.assign(path);
       },
     };
     var start = function () {

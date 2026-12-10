@@ -11,7 +11,12 @@ from types import SimpleNamespace
 from django.test import SimpleTestCase
 
 from courses.course_page_content import (
+    FamilyProjectAttempt,
+    FamilySyllabusRow,
+    ProgramUnit,
+    family_course_facts,
     family_edition_rows,
+    family_program_schedule,
     family_project_cards,
     family_story_rows,
     family_syllabus_rows,
@@ -274,7 +279,8 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
 
     Owner feedback (2026-11): "Project Attempt 1 / 2 / Last Project Attempt"
     and "Capstone Project (Attempt 1) / (Attempt 2)" were near-empty rows drawn
-    by a different component; one row now lists every attempt's deadlines.
+    by a different component; one row now stands for the project, and its
+    deadlines are the Dates section's rows.
     """
 
     def _units(self):
@@ -311,17 +317,7 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
         self.assertTrue(row.is_project)
         self.assertEqual(row.title, "Project")
         self.assertEqual(row.summary, "Put everything we learned into practice.")
-        self.assertEqual(row.brief_url, "https://example.com/project.md")
         self.assertEqual(row.url, "")
-        self.assertEqual(
-            [(attempt.title, attempt.url) for attempt in row.attempts],
-            [
-                ("Project Attempt 1", "/p1"),
-                ("Project Attempt 2", "/p2"),
-                ("Last Project Attempt", "/p3"),
-            ],
-        )
-        self.assertEqual(row.attempts[2].peer_review_due, date(2026, 5, 11))
 
     def test_parenthesised_attempts_keep_the_project_name(self):
         projects = [
@@ -332,7 +328,6 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
         merged = merge_syllabus_rows_with_projects(self._units(), [None], projects, ["/a1", "/a2"])
 
         self.assertEqual([row.title for row in merged], ["Intro", "Capstone Project"])
-        self.assertEqual(len(merged[1].attempts), 2)
 
     def test_different_projects_stay_separate_rows(self):
         projects = [
@@ -347,7 +342,7 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
 
         self.assertEqual([row.title for row in merged], ["Intro", "Midterm Project", "Capstone"])
         self.assertEqual(merged[1].url, "/m")
-        self.assertEqual(len(merged[2].attempts), 2)
+        self.assertEqual(merged[2].url, "")
 
     def test_a_link_or_placeholder_description_is_not_shown_as_a_summary(self):
         projects = [
@@ -364,7 +359,6 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
 
         row = merged[1]
         self.assertEqual(row.summary, "")
-        self.assertEqual(row.brief_url, "https://github.com/example/course/blob/main/project.md")
         # Nothing but attempt words: the row is simply the project.
         self.assertEqual(row.title, "Project")
 
@@ -392,3 +386,253 @@ class ProjectAttemptGroupingTests(SimpleTestCase):
                 self.assertEqual(merged[1].summary, summary)
                 self.assertNotIn("#", merged[1].summary)
                 self.assertNotIn("](", merged[1].summary)
+
+
+def _program_cohort(**overrides):
+    values = {
+        "identifier": "2026",
+        "start_date": date(2026, 9, 14),
+        "end_date": date(2027, 1, 25),
+        "finished": False,
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def _program_inputs():
+    modules = (
+        ProgramUnit("Introduction", "Frame ML problems.", "/c/01-intro", date(2026, 9, 28)),
+        ProgramUnit("Regression", "Predict car prices.", "/c/02-regression", date(2026, 10, 5)),
+        ProgramUnit("Deep Learning", "Train image models.", "/c/08-deep", date(2026, 11, 30)),
+    )
+    projects = (
+        FamilySyllabusRow(
+            index="",
+            title="Midterm Project",
+            summary="Train and deploy a model on a dataset you pick.",
+            url="/c/2026/project/midterm",
+            brief_url="https://github.com/x/projects/README.md",
+            is_project=True,
+            attempts=(
+                FamilyProjectAttempt(
+                    title="Midterm Project",
+                    url="/c/2026/project/midterm",
+                    submission_due=date(2026, 11, 16),
+                    peer_review_due=date(2026, 11, 25),
+                ),
+            ),
+        ),
+        FamilySyllabusRow(
+            index="",
+            title="Capstone",
+            is_project=True,
+            attempts=(
+                FamilyProjectAttempt(
+                    title="Capstone 1",
+                    url="/c/2026/project/capstone1",
+                    submission_due=date(2027, 1, 4),
+                    peer_review_due=date(2027, 1, 11),
+                ),
+                FamilyProjectAttempt(
+                    title="Capstone 2",
+                    url="/c/2026/project/capstone2",
+                    submission_due=date(2027, 1, 18),
+                    peer_review_due=date(2027, 1, 25),
+                ),
+            ),
+        ),
+    )
+    return modules, projects
+
+
+class FamilyProgramScheduleTests(SimpleTestCase):
+    """The one "Program and schedule" list and its server-side states."""
+
+    def build(self, *, cohort=None, today=date(2026, 12, 9), extra=()):
+        modules, projects = _program_inputs()
+        return family_program_schedule(
+            cohort=cohort if cohort is not None else _program_cohort(),
+            today=today,
+            modules=modules,
+            extra_homework=extra,
+            projects=projects,
+            tools=("Python", "scikit-learn"),
+        )
+
+    def test_rows_are_in_chronological_order_with_milestones(self):
+        section = self.build()
+
+        self.assertEqual(section.heading, "Program and schedule")
+        self.assertEqual(
+            section.subline, "2026 cohort · 14 Sep 2026 – 25 Jan 2027 · Python, scikit-learn"
+        )
+        self.assertEqual(
+            [(row.kind, row.title, row.number) for row in section.rows],
+            [
+                ("milestone", "Course starts", ""),
+                ("module", "Introduction", "1"),
+                ("module", "Regression", "2"),
+                ("project", "Midterm Project", ""),
+                ("module", "Deep Learning", "3"),
+                ("project", "Capstone", ""),
+                ("milestone", "Course ends", ""),
+            ],
+        )
+        # Each title once: no "Midterm Project / Midterm Project".
+        titles = [row.title for row in section.rows] + [
+            attempt.title for row in section.rows for attempt in row.attempts if attempt.title
+        ]
+        self.assertEqual(len(titles), len(set(titles)))
+        midterm, capstone = (row for row in section.rows if row.kind == "project")
+        self.assertEqual([attempt.title for attempt in midterm.attempts], [""])
+        self.assertEqual(
+            [attempt.title for attempt in capstone.attempts], ["Capstone 1", "Capstone 2"]
+        )
+        # The year only where it differs from the cohort's start year.
+        self.assertEqual(section.rows[1].when.text, "Mon 28 Sep")
+        self.assertEqual(
+            [(chip.label, chip.text) for chip in capstone.attempts[0].dates],
+            [("Submit", "Mon 4 Jan 2027"), ("Peer review", "Mon 11 Jan 2027")],
+        )
+
+    def test_mid_cohort_has_exactly_one_next_deadline(self):
+        section = self.build(today=date(2026, 12, 9))
+
+        self.assertEqual([row.title for row in section.rows if row.is_next], ["Capstone"])
+        past = [row.title for row in section.rows if row.done]
+        self.assertEqual(
+            past,
+            ["Course starts", "Introduction", "Regression", "Midterm Project", "Deep Learning"],
+        )
+        self.assertTrue(all(chip.past for chip in section.rows[3].attempts[0].dates))
+        self.assertFalse(any(chip.past for chip in section.rows[5].attempts[0].dates))
+
+    def test_a_project_under_review_is_still_the_next_deadline(self):
+        section = self.build(today=date(2026, 11, 20))
+
+        (upcoming,) = [row for row in section.rows if row.is_next]
+        self.assertEqual(upcoming.title, "Midterm Project")
+        submit, review = upcoming.attempts[0].dates
+        self.assertTrue(submit.past)
+        self.assertFalse(review.past)
+        self.assertFalse(upcoming.done)
+
+    def test_before_the_start_the_pill_sits_on_course_starts(self):
+        section = self.build(today=date(2026, 8, 1))
+
+        self.assertEqual([row.title for row in section.rows if row.is_next], ["Course starts"])
+        self.assertFalse(any(row.done for row in section.rows))
+
+    def test_a_finished_cohort_has_no_next_deadline_and_is_all_past(self):
+        section = self.build(today=date(2027, 3, 1))
+
+        self.assertEqual(
+            section.subline, "2026 cohort · finished 25 Jan 2027 · Python, scikit-learn"
+        )
+        self.assertFalse(any(row.is_next for row in section.rows))
+        self.assertTrue(all(row.done for row in section.rows))
+
+    def test_without_dates_it_is_the_plain_program(self):
+        modules, projects = _program_inputs()
+
+        section = family_program_schedule(
+            cohort=None, modules=modules, projects=projects, tools=("Python",)
+        )
+        assert section is not None
+
+        self.assertEqual((section.heading, section.subline), ("Program", "Python"))
+        self.assertNotIn("milestone", [row.kind for row in section.rows])
+        self.assertTrue(all(row.when is None and not row.attempts for row in section.rows))
+        self.assertFalse(any(row.is_next or row.done for row in section.rows))
+        # A project is a link-only row: the multi-attempt one opens attempt 1.
+        self.assertEqual(
+            [(row.title, row.url) for row in section.rows if row.kind == "project"],
+            [
+                ("Midterm Project", "/c/2026/project/midterm"),
+                ("Capstone", "/c/2026/project/capstone1"),
+            ],
+        )
+
+    def test_a_homework_no_module_carries_is_its_own_unnumbered_row(self):
+        section = self.build(extra=(ProgramUnit("Bonus: Kubernetes", due=date(2026, 10, 7)),))
+
+        kinds = [(row.kind, row.title, row.number) for row in section.rows]
+        self.assertIn(("homework", "Bonus: Kubernetes", ""), kinds)
+        self.assertEqual(kinds.index(("homework", "Bonus: Kubernetes", "")), 3)
+        self.assertEqual(
+            [row.number for row in section.rows if row.kind == "module"], ["1", "2", "3"]
+        )
+
+    def test_a_module_badge_is_the_modules_own_number(self):
+        # ML Zoomcamp has no 07 module: 08-deep-learning is module 8 on the
+        # rail, the module page and its homework, so the badge says 8 too.
+        section = family_program_schedule(
+            modules=(ProgramUnit("Neural Networks", number="8"), ProgramUnit("Serverless"))
+        )
+        assert section is not None
+
+        self.assertEqual([row.number for row in section.rows], ["8", "2"])
+
+    def test_nothing_to_list_is_no_section(self):
+        self.assertIsNone(family_program_schedule())
+
+    def test_a_project_row_says_what_people_build_and_links_its_brief(self):
+        midterm = next(row for row in self.build().rows if row.title == "Midterm Project")
+
+        self.assertEqual(midterm.summary, "Train and deploy a model on a dataset you pick.")
+        self.assertEqual(midterm.brief_url, "https://github.com/x/projects/README.md")
+
+
+class FamilyCourseFactsTests(SimpleTestCase):
+    def test_every_fact_is_read_from_a_record(self):
+        facts = family_course_facts(
+            format_label="Live cohort or self-paced",
+            cohort=_program_cohort(),
+            today=date(2026, 10, 1),
+            module_count=9,
+            project_count=2,
+            certificate=True,
+        )
+
+        self.assertEqual(
+            [(fact.label, fact.value) for fact in facts],
+            [
+                ("Started", "Mon 14 Sep 2026"),
+                ("Format", "Live cohort or self-paced"),
+                ("Modules", "9"),
+                ("Projects", "2 peer-reviewed projects"),
+                ("Certificate", "For completing the cohort"),
+            ],
+        )
+
+    def test_nothing_unbacked_is_said(self):
+        self.assertEqual(family_course_facts(), ())
+        self.assertEqual(
+            [fact.label for fact in family_course_facts(module_count=1)],
+            ["Modules"],
+        )
+
+    def test_the_card_never_repeats_the_hero_line(self):
+        """Length, hours, price and a start date still ahead are the hero's to say."""
+
+        facts = family_course_facts(
+            format_label="Live cohort",
+            cohort=_program_cohort(),
+            today=date(2026, 9, 1),
+            module_count=4,
+        )
+
+        self.assertEqual([fact.label for fact in facts], ["Format", "Modules"])
+
+    def test_a_campaign_intro_loses_its_opening_fact_strip_beside_the_card(self):
+        from courses.course_page_content import without_fact_strip
+
+        strip = "<p>4 modules over 6 calendar weeks · ~8-10 h/week · free · open-source.</p>\n"
+        rest = "<blockquote>\n<p>How do you build it?</p>\n</blockquote>\n<p>Outcome: a · b.</p>"
+
+        self.assertEqual(without_fact_strip(strip + rest), rest)
+        # Prose that merely contains a separator, or copy that opens with
+        # anything else, is drawn as written.
+        self.assertEqual(without_fact_strip(rest), rest)
+        prose = "<p>A course about data · and <strong>models</strong> · and more · here.</p>"
+        self.assertEqual(without_fact_strip(prose), prose)

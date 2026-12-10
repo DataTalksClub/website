@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from allauth.account.auth_backends import AuthenticationBackend
 from django.conf import settings
+from django.contrib.auth.hashers import check_password
 from django.db.models import Q
 
+from accounts import signin_phases
+from accounts.development_owner import is_exact_development_owner
 from accounts.identity_values import normalize_account_email
 from accounts.models import User
 from accounts_ext.models import IdentityState
@@ -11,6 +14,24 @@ from accounts_ext.models import IdentityState
 
 class DurableAccountBackend(AuthenticationBackend):
     """Email-first authentication with fail-closed legacy compatibility."""
+
+    def get_user(self, user_id):
+        """The session's user with the one-to-one rows every signed-in page reads.
+
+        ``DurableAccountSessionMiddleware`` reads the identity state and the
+        ``export_settings`` context processor reads the learner profile (dark
+        mode) on every signed-in request; joining them here saves those two
+        round trips to the primary.  A missing row reads as ``None`` exactly
+        as a separate lookup would.
+        """
+
+        try:
+            user = User._default_manager.select_related("identity", "learner_profile").get(
+                pk=user_id
+            )
+        except User.DoesNotExist:
+            return None
+        return user if self.user_can_authenticate(user) else None
 
     def _authenticate(self, request, **credentials):
         password = credentials.get("password") or ""
@@ -95,9 +116,19 @@ class DurableAccountBackend(AuthenticationBackend):
         programmatic_test_fixture = bool(
             request is None and settings.TEST_PROGRAMMATIC_STAFF_PASSWORD_AUTHENTICATION
         )
-        if user.is_staff and not (
-            settings.DEVELOPMENT_OWNER_LOGIN_ENABLED or programmatic_test_fixture
-        ):
-            user.check_password(password)
-            return None
-        return self._check_password(user, password)
+        route = request.resolver_match if request is not None else None
+        django_admin_login = route is not None and route.view_name == "admin:login"
+        with signin_phases.timed("hash"):
+            if (
+                user.is_staff
+                and not programmatic_test_fixture
+                and not (
+                    settings.DEVELOPMENT_OWNER_LOGIN_ENABLED
+                    and (django_admin_login or is_exact_development_owner(user))
+                )
+            ):
+                # Check the password without upgrading the hash until the staff
+                # account is eligible for development-owner sign-in.
+                check_password(password, user.password)
+                return None
+            return self._check_password(user, password)

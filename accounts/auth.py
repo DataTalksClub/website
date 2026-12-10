@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-import functools
 import logging
+import random
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from datetime import timedelta
 from functools import wraps
 from typing import Any, NoReturn
 from urllib.parse import urlencode, urlsplit
@@ -13,24 +14,29 @@ from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.models import EmailAddress
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount import app_settings as socialaccount_app_settings
+from allauth.socialaccount import signals as socialaccount_signals
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
-from allauth.socialaccount.models import SocialAccount, SocialApp
+from allauth.socialaccount.models import SocialAccount, SocialApp, SocialLogin
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import update_last_login as django_update_last_login
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import CharField, Exists, OuterRef, Q, Value
 from django.db.models.functions import Upper
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
+from django.utils import timezone
 from requests.adapters import HTTPAdapter
 
+from accounts import signin_phases
 from accounts.identity_resolution import (
     identity_state_eligible,
     resolve_durable_user,
 )
 from accounts.identity_values import normalize_account_email, sha256_text
 from accounts.models import Token, UserSession
+from accounts.services.timezones import browser_timezone_name
 from accounts_ext.models import (
     AccountIdentityQuarantine,
     IdentityState,
@@ -38,6 +44,7 @@ from accounts_ext.models import (
     identity_state_row,
     normalized_email_of,
 )
+from core.ttl_cache import MonotonicTTLCache
 from course_management.observability import record_event
 
 logger = logging.getLogger(__name__)
@@ -253,12 +260,19 @@ def _any_address_claimed_by_any_account(emails: tuple[str, ...]) -> bool:
         return False
     user_model = get_user_model()
     upper_emails = [email.upper() for email in emails]
+    account_columns = user_model.objects.annotate(email_upper=Upper("email")).filter(
+        email_upper__in=upper_emails
+    )
+    address_rows = EmailAddress.objects.annotate(email_upper=Upper("email")).filter(
+        email_upper__in=upper_emails
+    )
+    # One round trip for both checks.  Both EXISTS are uncorrelated, so the
+    # database evaluates each once and the outer row only carries the answer;
+    # an address row implies an account row (foreign key), so the outer table
+    # is never empty when either check holds.
     return (
-        user_model.objects.annotate(email_upper=Upper("email"))
-        .filter(email_upper__in=upper_emails)
-        .exists()
-        or EmailAddress.objects.annotate(email_upper=Upper("email"))
-        .filter(email_upper__in=upper_emails)
+        user_model.objects.filter(Q(Exists(account_columns)) | Q(Exists(address_rows)))
+        .order_by()[:1]
         .exists()
     )
 
@@ -297,32 +311,42 @@ def _candidate_users_for_verified_emails(
     email_set = set(emails)
     upper_emails = [email.upper() for email in emails]
 
-    verified_emails_by_user: dict[int, set[str]] = {}
-    for user_id, raw_email in (
+    # Three lookups, one round trip (UNION ALL).  Each branch keeps its own
+    # indexed plan: the cross-table OR across ``IdentityState.normalized_email``
+    # and ``User.email`` stays split so PostgreSQL uses both B-tree indexes
+    # instead of falling back to a 64k-row Hash Left Join.  Verified address
+    # rows carry their address; the two account-column branches carry NULL,
+    # which a verified row (``email`` is NOT NULL) never does.
+    no_address = Value(None, output_field=CharField())
+    verified_rows = (
         EmailAddress.objects.annotate(email_upper=Upper("email"))
         .filter(verified=True, email_upper__in=upper_emails)
         .values_list("user_id", "email")
-    ):
+    )
+    identity_rows = (
+        IdentityState.objects.filter(normalized_email__in=emails)
+        .exclude(identity_state=IdentityState.States.ABSORBED)
+        .annotate(matched_address=no_address)
+        .values_list("user_id", "matched_address")
+    )
+    account_rows = (
+        User.objects.annotate(email_upper=Upper("email"), matched_address=no_address)
+        .filter(email_upper__in=upper_emails)
+        .exclude(identity__identity_state=IdentityState.States.ABSORBED)
+        .values_list("pk", "matched_address")
+    )
+
+    verified_emails_by_user: dict[int, set[str]] = {}
+    candidate_pks: set[int] = set()
+    for user_id, raw_email in verified_rows.union(identity_rows, account_rows, all=True):
+        if raw_email is None:
+            candidate_pks.add(user_id)
+            continue
         normalized = normalize_account_email(raw_email)
         if normalized in email_set:
             verified_emails_by_user.setdefault(user_id, set()).add(normalized)
 
-    # Split the cross-table OR across ``IdentityState.normalized_email`` and
-    # ``User.email`` into two indexed queries so PostgreSQL uses both B-tree
-    # indexes instead of falling back to a 64k-row Hash Left Join.
-    identity_matched_ids = set(
-        IdentityState.objects.filter(normalized_email__in=emails)
-        .exclude(identity_state=IdentityState.States.ABSORBED)
-        .values_list("user_id", flat=True)
-    )
-    user_email_matched_ids = set(
-        User.objects.annotate(email_upper=Upper("email"))
-        .filter(email_upper__in=upper_emails)
-        .exclude(identity__identity_state=IdentityState.States.ABSORBED)
-        .values_list("pk", flat=True)
-    )
-
-    candidate_pks = set(verified_emails_by_user) | identity_matched_ids | user_email_matched_ids
+    candidate_pks |= set(verified_emails_by_user)
     if not candidate_pks:
         return {}, {}
 
@@ -370,8 +394,12 @@ def _is_unclaimed_password_signup(user: Any) -> bool:
     )
 
 
-def _claim_unverified_password_signup(user: Any, email: str) -> None:
-    if not _is_unclaimed_password_signup(user):
+def _claim_unverified_password_signup(
+    user: Any, email: str, *, unclaimed: bool | None = None
+) -> None:
+    if unclaimed is None:
+        unclaimed = _is_unclaimed_password_signup(user)
+    if not unclaimed:
         return
     user.set_unusable_password()
     user.save(update_fields=["password"])
@@ -415,24 +443,55 @@ def _has_unresolved_email_collision(*, email: str, user_id: int) -> bool:
     )
     if candidates.filter(identity__normalized_email=email).exists():
         return True
-    unnormalized = candidates.filter(
-        Q(identity__normalized_email__isnull=True)
-        | Q(identity__normalized_email="")
-        | Q(identity__isnull=True),
+    # The unnormalized population, as ids only, in one statement: identity
+    # rows with an empty key come from the ``normalized_email`` index, and
+    # row-less accounts from a key-only anti-join.  The single LEFT JOIN with
+    # an OR across both tables it replaces hashed every account row (38 ms
+    # on production for an empty result).
+    empty_key_ids = (
+        IdentityState.objects.filter(Q(normalized_email__isnull=True) | Q(normalized_email=""))
+        .exclude(identity_state=IdentityState.States.ABSORBED)
+        .exclude(user_id=user_id)
+        .values_list("user_id", flat=True)
     )
+    rowless_ids = (
+        User.objects.exclude(pk=user_id)
+        .filter(~Exists(IdentityState.objects.filter(user_id=OuterRef("pk"))))
+        .values_list("pk", flat=True)
+    )
+    unnormalized_ids = set(empty_key_ids.union(rowless_ids))
+    if not unnormalized_ids:
+        return False
+    unnormalized = User.objects.filter(pk__in=unnormalized_ids)
     for candidate in unnormalized.only("email").iterator():
         if normalize_account_email(candidate.email) == email:
             return True
     return False
 
 
-def _activate_verified_identity(user: Any, email: str) -> Any:
+def _activate_verified_identity(
+    user: Any,
+    email: str,
+    *,
+    link: Callable[[Any, bool], None] | None = None,
+    stamp_login: bool = False,
+    browser_timezone: str = "",
+) -> Any:
     # The identity columns now live on the identity row, so the old
     # single-row compare-and-swap becomes two guarded updates inside one
     # transaction: either both commit, or a failed guard rolls both back --
     # the same "nothing moved unless everything matched" contract.
+    #
+    # ``link(current, unclaimed_password_signup)`` runs in the same
+    # transaction once both guarded updates matched (intake 921b7eb3: the
+    # first link wrote in two transactions).  ``unclaimed_password_signup`` is
+    # decided on the row as read here, before ``stamp_login`` folds
+    # ``last_login`` into the account UPDATE (one statement fewer than the
+    # login's own UPDATE), because an empty ``last_login`` is part of that
+    # decision.  The returned account is the row read here with the written
+    # values, not a second SELECT.
     with transaction.atomic():
-        current = User.objects.get(pk=user.pk)
+        current = User.objects.select_related("identity").get(pk=user.pk)
         current_state = identity_state_row(current)
         if current_state is not None and current_state.identity_state in {
             IdentityState.States.ABSORBED,
@@ -441,6 +500,7 @@ def _activate_verified_identity(user: Any, email: str) -> Any:
             raise IntegrityError("identity is unavailable")
         if _has_unresolved_email_collision(email=email, user_id=current.pk):
             raise IntegrityError("normalized email is ambiguous")
+        unclaimed_password_signup = link is not None and _is_unclaimed_password_signup(current)
         if current_state is None:
             # A row-less bulk-created account has no state to compare
             # against; create its identity row directly.
@@ -459,16 +519,146 @@ def _activate_verified_identity(user: Any, email: str) -> Any:
                 normalized_email=email,
                 identity_state=IdentityState.States.ACTIVE,
             )
+        written: dict[str, Any] = {"email": current.email or email}
+        if stamp_login:
+            written["last_login"] = timezone.now()
+        if browser_timezone and not current.preferred_timezone:
+            # A first link has no saved zone yet: the browser's rides along.
+            written["preferred_timezone"] = browser_timezone
         user_updated = User.objects.filter(
             pk=current.pk,
             email=current.email,
             is_active=current.is_active,
-        ).update(
-            email=current.email or email,
-        )
+        ).update(**written)
         if identity_updated != 1 or user_updated != 1:
             raise IntegrityError("identity changed during activation")
-        return User.objects.get(pk=current.pk)
+        for field_name, value in written.items():
+            setattr(current, field_name, value)
+        if current_state is not None:
+            current_state.normalized_email = email
+            current_state.identity_state = IdentityState.States.ACTIVE
+        if link is not None:
+            link(current, unclaimed_password_signup)
+        return current
+
+
+def _connect_social_account(request: Any, sociallogin: SocialLogin, user: Any) -> None:
+    """``SocialLogin.connect`` without its full ``User`` save (intake 921b7eb3).
+
+    allauth's ``connect`` saves every column of the account (and with it the
+    identity row's save receiver: a savepoint, a read and an UPDATE) only to
+    point the new social account at it.  Here the account is the row
+    ``_activate_verified_identity`` just read and updated in this
+    transaction, so only the social account (and its token, when tokens are
+    stored) is written.  ``social_account_added`` is still sent and the
+    "account connected" notice still goes through the adapter, as in
+    ``connect``.
+    """
+
+    from allauth.socialaccount.adapter import get_adapter as get_socialaccount_adapter
+
+    sociallogin.user = user
+    sociallogin.account.user = user
+    sociallogin.account.save()
+    if socialaccount_app_settings.STORE_TOKENS and sociallogin.token:
+        sociallogin.token.account = sociallogin.account
+        sociallogin.token.save()
+    # Read and written in this request's transaction: ``is_existing`` need
+    # not ask the primary again.
+    sociallogin._dtc_loaded_user_pk = user.pk  # type: ignore[attr-defined]
+    socialaccount_signals.social_account_added.send(
+        sender=SocialLogin, request=request, sociallogin=sociallogin
+    )
+    get_socialaccount_adapter().send_notification_mail(
+        "socialaccount/email/account_connected",
+        user,
+        context={"account": sociallogin.account, "provider": sociallogin.account.get_provider()},
+    )
+
+
+def _signup_email_addresses(
+    request: Any, user: Any, provider_addresses: Iterable[Any], *, unclaimed: frozenset[str]
+) -> tuple[list[Any], Any]:
+    """``allauth.account.utils.setup_user_email``'s choice, with one lookup at most.
+
+    The same candidates in the same order (a stashed verified address, the
+    account email, then the provider's), cleaned up exactly as
+    ``cleanup_email_addresses`` does; only the "already held by an account"
+    question is answered from one query for every address not in
+    ``unclaimed`` instead of one query per address.
+    """
+
+    from allauth.account import app_settings as account_settings
+    from allauth.account.adapter import get_adapter as get_account_adapter
+    from allauth.account.utils import user_email, valid_email_or_none
+
+    adapter = get_account_adapter()
+    candidates: list[Any] = []
+    stashed_email = adapter.unstash_verified_email(request)
+    if stashed_email:
+        candidates.append(
+            EmailAddress(user=user, email=stashed_email.lower(), primary=True, verified=True)
+        )
+    email = user_email(user)
+    if email:
+        candidates.append(
+            EmailAddress(user=user, email=email.lower(), primary=True, verified=False)
+        )
+    candidates.extend(provider_addresses)
+
+    valid = [(valid_email_or_none(address.email), address) for address in candidates]
+    unique_email = account_settings.UNIQUE_EMAIL
+    strict = account_settings.PREVENT_ENUMERATION == "strict"
+    to_check = {value for value, _address in valid if value and value not in unclaimed}
+    held: set[str] = set()
+    held_verified: set[str] = set()
+    if unique_email and to_check:
+        for held_email, verified in EmailAddress.objects.lookup(sorted(to_check)).values_list(
+            "email", "verified"
+        ):
+            held.add(held_email.lower())
+            if verified:
+                held_verified.add(held_email.lower())
+
+    by_email: dict[str, Any] = {}
+    primary_addresses = []
+    verified_addresses = []
+    primary_verified_addresses = []
+    for value, address in valid:
+        if not value:
+            continue
+        address.email = value
+        if unique_email and not strict and value in held:
+            continue
+        if unique_email and strict and address.verified and value in held_verified:
+            continue
+        kept = by_email.get(value)
+        if kept:
+            kept.primary = kept.primary or address.primary
+            kept.verified = kept.verified or address.verified
+        else:
+            kept = address
+            kept.verified = kept.verified or adapter.is_email_verified(request, kept.email)
+            by_email[value] = kept
+        if kept.primary:
+            primary_addresses.append(kept)
+            if kept.verified:
+                primary_verified_addresses.append(kept)
+        if kept.verified:
+            verified_addresses.append(kept)
+    if primary_verified_addresses:
+        primary = primary_verified_addresses[0]
+    elif verified_addresses:
+        primary = verified_addresses[0]
+    elif primary_addresses:
+        primary = primary_addresses[0]
+    elif by_email:
+        primary = next(iter(by_email.values()))
+    else:
+        primary = None
+    for kept in by_email.values():
+        kept.primary = primary.email.lower() == kept.email.lower()
+    return list(by_email.values()), primary
 
 
 def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
@@ -477,17 +667,16 @@ def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
     uid = getattr(account, "uid", "")
     if not provider or not uid:
         return True
-    same_uid_elsewhere = SocialAccount.objects.filter(
-        provider=provider,
-        uid=uid,
-    ).exclude(user_id=user.pk)
-    if same_uid_elsewhere.exists():
-        return True
-    different_uid_for_provider = SocialAccount.objects.filter(
-        provider=provider,
-        user_id=user.pk,
-    ).exclude(uid=uid)
-    return different_uid_for_provider.exists()
+    # One round trip for both conflicts: this provider identity held by
+    # another account, or this account holding another identity at the
+    # provider.
+    same_uid_elsewhere = Q(uid=uid) & ~Q(user_id=user.pk)
+    different_uid_for_provider = Q(user_id=user.pk) & ~Q(uid=uid)
+    return (
+        SocialAccount.objects.filter(provider=provider)
+        .filter(same_uid_elsewhere | different_uid_for_provider)
+        .exists()
+    )
 
 
 #: allauth's email templates -> the site's package mail purposes
@@ -638,6 +827,12 @@ class AccountAdapter(DefaultAccountAdapter):
         )
 
     def send_notification_mail(self, template_prefix, user, context=None, email=None):
+        if template_prefix not in ACCOUNT_MAIL_PURPOSES:
+            # No package mail exists for this notice (e.g. a provider was
+            # connected), so ``send_mail`` would drop it; skip the address and
+            # provider-app lookups that building its context costs.
+            logger.info("account_mail_skipped template=%s", template_prefix)
+            return None
         # Imported and one-click accounts often have no ``EmailAddress`` row;
         # the account address is where their notices go.
         if not email and not EmailAddress.objects.filter(user=user, primary=True).exists():
@@ -693,13 +888,43 @@ class AccountAdapter(DefaultAccountAdapter):
         }
 
 
+#: Provider HTTPS timeouts, (connect, read) in seconds.  A provider that does
+#: not accept a connection within 2 s is down for this sign-in; the read limit
+#: stays at allauth's 5 s default.
+PROVIDER_TIMEOUT = (2.0, float(socialaccount_app_settings.REQUESTS_TIMEOUT))
+
 _provider_http_local = threading.local()
+_provider_adapter_lock = threading.Lock()
+_provider_adapter: HTTPAdapter | None = None
+
+
+def _shared_provider_adapter() -> HTTPAdapter:
+    """One connection pool per process for provider HTTPS.
+
+    A sign-in reaches a provider about once a minute per process, spread over
+    every gunicorn thread.  Per-thread pools were almost always cold by the
+    time a thread saw its next sign-in, so each callback paid a fresh TCP and
+    TLS handshake per provider host.  urllib3 pools are thread-safe; only the
+    pool is shared -- cookies and auth stay on each thread's session.
+    """
+
+    global _provider_adapter
+    with _provider_adapter_lock:
+        if _provider_adapter is None:
+            _provider_adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+        return _provider_adapter
 
 
 class _PooledProviderSession(requests.Session):
-    """Thread-local HTTPS session that keeps provider TLS pools warm across
-    ``with get_adapter().get_requests_session() as sess:`` blocks while
-    clearing per-call cookies and auth state on exit."""
+    """Thread-local HTTPS session over the process-wide provider pool that
+    keeps TLS connections warm across ``with
+    get_adapter().get_requests_session() as sess:`` blocks while clearing
+    per-call cookies and auth state on exit."""
+
+    def request(self, method: Any, url: Any, *args: Any, **kwargs: Any) -> requests.Response:
+        kwargs.setdefault("timeout", PROVIDER_TIMEOUT)
+        with signin_phases.timed("provider", exclusive=False):
+            return super().request(method, url, *args, **kwargs)
 
     def __exit__(self, *args: Any) -> None:
         self.cookies.clear()
@@ -710,15 +935,277 @@ def _get_pooled_provider_session() -> _PooledProviderSession:
     session: _PooledProviderSession | None = getattr(_provider_http_local, "session", None)
     if session is None:
         session = _PooledProviderSession()
-        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+        adapter = _shared_provider_adapter()
         session.mount("https://", adapter)
         session.mount("http://", adapter)
-        session.request = functools.partial(  # type: ignore[method-assign]
-            session.request,
-            timeout=socialaccount_app_settings.REQUESTS_TIMEOUT,
-        )
         _provider_http_local.session = session
     return session
+
+
+#: The hosts a sign-in callback talks to: Google's token endpoint, GitHub's
+#: token endpoint and GitHub's API (profile and addresses).
+#:
+#: GitHub's API is warmed through ``/rate_limit``, the one endpoint GitHub does
+#: not charge against the REST quota.  An anonymous ``HEAD /`` is charged: every
+#: worker of every container on the host spent one of the egress IP's 60
+#: anonymous requests an hour each round, which exhausted the quota within
+#: minutes and failed production content sync with 403 (incident 2026-12-09).
+PROVIDER_KEEPWARM_URLS = (
+    "https://oauth2.googleapis.com/",
+    "https://github.com/",
+    "https://api.github.com/rate_limit",
+)
+#: Connections each round holds open at once, so the shared pool keeps that
+#: many: the GitHub callback asks ``/user`` and ``/user/emails`` in parallel
+#: (``accounts.github_oauth``) and one warm ``api.github.com`` connection left
+#: the second call a fresh TCP and TLS handshake (intake 3ce11420).
+PROVIDER_KEEPWARM_CONNECTIONS = {"api.github.com": 2}
+#: Seconds between keep-warm rounds, drawn uniformly per round so the workers
+#: of both replicas do not fire together.
+PROVIDER_KEEPWARM_INTERVAL = (60.0, 90.0)
+
+_keepwarm_lock = threading.Lock()
+_keepwarm_thread: threading.Thread | None = None
+_keepwarm_stop = threading.Event()
+
+
+def _keepwarm_session() -> requests.Session:
+    session = requests.Session()
+    adapter = _shared_provider_adapter()
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+def keep_provider_connections_warm(session: requests.Session | None = None) -> int:
+    """One keep-warm round: a ``HEAD`` to each provider host through the shared pool.
+
+    A worker process sees a sign-in only every few minutes, longer than the
+    providers keep an idle connection open, so most callbacks paid a fresh TCP
+    and TLS handshake before the token exchange (intake f4482c77).  A ``HEAD``
+    every 60-90 s keeps connections open in the process-wide pool that the
+    callbacks use.  It carries no credentials and nothing about any
+    member.  Every failure is swallowed: an unreachable provider costs this
+    background thread at most the timeouts and never touches a request.
+    Returns how many hosts answered.
+    """
+
+    session = session or _keepwarm_session()
+    answered = 0
+    for url in PROVIDER_KEEPWARM_URLS:
+        held: list[requests.Response] = []
+        try:
+            host = urlsplit(url).hostname or ""
+            for _connection in range(PROVIDER_KEEPWARM_CONNECTIONS.get(host, 1)):
+                # ``stream=True`` keeps the connection checked out until it is
+                # closed, so the next ``HEAD`` opens (or reuses) another one.
+                held.append(
+                    session.head(url, timeout=PROVIDER_TIMEOUT, allow_redirects=False, stream=True)
+                )
+            # Consume the empty HEAD bodies after all connections are checked
+            # out. Closing an unread response closes its socket in urllib3.
+            for response in held:
+                _ = response.content
+            answered += 1
+        except Exception as error:
+            logger.debug(
+                "provider_keepwarm_failed host=%s exception_type=%s",
+                urlsplit(url).hostname,
+                type(error).__name__,
+            )
+        finally:
+            for response in held:
+                response.close()
+    return answered
+
+
+def _keepwarm_loop() -> None:
+    session = _keepwarm_session()
+    while not _keepwarm_stop.wait(random.uniform(*PROVIDER_KEEPWARM_INTERVAL)):  # nosec B311
+        try:
+            keep_provider_connections_warm(session)
+        except Exception:  # Never let the thread die on an unexpected error.
+            logger.debug("provider_keepwarm_round_failed", exc_info=True)
+
+
+def start_provider_keepwarm() -> bool:
+    """Start this process's keep-warm thread once; ``False`` when off or running.
+
+    Called from Gunicorn's ``post_worker_init`` so every worker process keeps
+    its own pool warm.  Off unless ``SOCIAL_PROVIDER_KEEPWARM`` is set
+    (production turns it on), so tests and management commands never reach
+    the providers.
+    """
+
+    global _keepwarm_thread
+    if not getattr(settings, "SOCIAL_PROVIDER_KEEPWARM", False):
+        return False
+    with _keepwarm_lock:
+        if _keepwarm_thread is not None and _keepwarm_thread.is_alive():
+            return False
+        _keepwarm_stop.clear()
+        _keepwarm_thread = threading.Thread(
+            target=_keepwarm_loop, name="provider-keepwarm", daemon=True
+        )
+        _keepwarm_thread.start()
+        return True
+
+
+def stop_provider_keepwarm() -> None:
+    """Stop the keep-warm thread (tests)."""
+
+    global _keepwarm_thread
+    with _keepwarm_lock:
+        thread = _keepwarm_thread
+        _keepwarm_thread = None
+    _keepwarm_stop.set()
+    if thread is not None:
+        thread.join(timeout=5)
+
+
+#: Per-process ``SocialApp`` lookups, keyed by (site, provider, client id).  An
+#: app changes only when an operator edits it; a save, delete or site change
+#: in this process clears the cache at once (``core.ttl_cache`` write hooks and
+#: ``invalidate_social_app_cache``), and other processes see the change
+#: within the TTL.
+_social_app_cache: MonotonicTTLCache[tuple[Any, ...], SocialApp] = MonotonicTTLCache(
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"socialaccount.socialapp", "socialaccount.socialapp_sites", "sites.site"}
+    ),
+)
+
+
+def invalidate_social_app_cache(sender: Any = None, **kwargs: Any) -> None:
+    """``m2m_changed`` receiver for ``SocialApp.sites``: adding or removing a
+    site writes the through table without a ``post_save``."""
+
+    del sender, kwargs
+    _social_app_cache.clear()
+
+
+#: How often a returning social sign-in refreshes ``User.last_login``.
+LAST_LOGIN_REFRESH = timedelta(hours=1)
+
+#: ID-token claims that differ on every sign-in (issue/expiry times, token
+#: hashes, the nonce).  They say nothing about the member, so a sign-in whose
+#: other provider data is unchanged does not rewrite the stored row for them.
+VOLATILE_EXTRA_DATA_KEYS = frozenset(
+    {"iat", "exp", "at_hash", "c_hash", "nonce", "auth_time", "jti"}
+)
+
+
+def _stable_extra_data(data: object) -> object:
+    if isinstance(data, dict):
+        return {key: value for key, value in data.items() if key not in VOLATILE_EXTRA_DATA_KEYS}
+    return data
+
+
+def _lookup_by_socialaccount(self: SocialLogin) -> bool:
+    """``SocialLogin._lookup_by_socialaccount`` with one read and no write.
+
+    allauth reads the social account, then its user in a second query, and
+    rewrites the account row on every sign-in.  That ``UPDATE`` was the
+    callback's first write, so every later read -- the identity state and
+    the provider-uid conflict check included -- went to the remote primary
+    (intake f4482c77).  Here the account, its user and the user's identity
+    state come in one joined read, and the row is written later, by
+    ``_save_looked_up_account`` after the identity checks passed, and only
+    when the provider data actually changed.  No result is cached across
+    requests: every sign-in reads the identity state afresh.
+    """
+
+    assert not self.is_existing  # nosec
+    try:
+        account = SocialAccount.objects.select_related("user", "user__identity").get(
+            provider=self.account.provider, uid=self.account.uid
+        )
+    except SocialAccount.DoesNotExist:
+        return False
+    incoming = self.account.extra_data
+    changed = _stable_extra_data(account.extra_data) != _stable_extra_data(incoming)
+    account.extra_data = incoming
+    self.account = account
+    self.user = account.user
+    # Read in this request, so ``is_existing`` need not ask again.
+    self._dtc_loaded_user_pk = account.user.pk  # type: ignore[attr-defined]
+    self._dtc_account_changed = changed  # type: ignore[attr-defined]
+    self._store_token()
+    return True
+
+
+_allauth_is_existing = SocialLogin.is_existing
+
+
+def _is_existing(self: SocialLogin) -> bool:
+    """allauth's ``is_existing`` without the ``EXISTS`` for a user this request read.
+
+    allauth asks twice per callback whether the user row exists.  A user that
+    ``_lookup_by_socialaccount`` just read is known to exist; any other user
+    (a signup, a survivor swapped in by identity resolution) is still asked.
+    """
+
+    user = self.user
+    pk = getattr(user, "pk", None)
+    if pk is not None and pk == getattr(self, "_dtc_loaded_user_pk", None):
+        return True
+    return bool(_allauth_is_existing.fget(self))  # type: ignore[attr-defined]
+
+
+def _save_looked_up_account(request: HttpRequest | None, sociallogin: SocialLogin) -> None:
+    """Write the social account row deferred by ``_lookup_by_socialaccount``."""
+
+    if not hasattr(sociallogin, "_dtc_account_changed"):
+        return
+    if sociallogin._dtc_account_changed:
+        # ``last_login`` is ``auto_now``: the save stamps it.
+        sociallogin.account.save(update_fields=["extra_data", "last_login"])
+        sociallogin._dtc_account_changed = False
+    socialaccount_signals.social_account_updated.send(
+        sender=SocialLogin, request=request, sociallogin=sociallogin
+    )
+
+
+def install_social_login_lookup() -> None:
+    """Swap in the single-read lookup (``AccountsConfig.ready``); idempotent."""
+
+    SocialLogin._lookup_by_socialaccount = _lookup_by_socialaccount  # type: ignore[method-assign]
+    SocialLogin.is_existing = property(_is_existing)  # type: ignore[method-assign,assignment]
+
+
+def _mark_social_signin(request: HttpRequest | None) -> None:
+    if request is not None:
+        request._dtc_social_signin = True  # type: ignore[attr-defined]
+
+
+def update_last_login(
+    sender: Any, user: Any, request: HttpRequest | None = None, **kwargs: Any
+) -> None:
+    """Django's ``update_last_login``, at most hourly for a social sign-in.
+
+    Replaces the stock ``user_logged_in`` receiver (same ``dispatch_uid``).  A
+    provider sign-in whose ``last_login`` is under an hour old skips the
+    ``UPDATE`` on the primary; every other login -- password, a first sign-in
+    (``last_login`` empty), a social sign-in after an hour -- writes it exactly
+    as before.
+    """
+
+    last_login = getattr(user, "last_login", None)
+    if (
+        getattr(request, "_dtc_social_signin", False)
+        and last_login is not None
+        and timezone.now() - last_login < LAST_LOGIN_REFRESH
+    ):
+        return
+    # ``login()`` has just cycled the session key in memory: the stamp rides
+    # in the session's own write at the response (accounts.session_store,
+    # intake 921b7eb3) instead of its own UPDATE now.
+    defer = getattr(getattr(request, "session", None), "defer_last_login", None)
+    if defer is not None and getattr(user, "pk", None) is not None:
+        user.last_login = timezone.now()
+        if defer(user):
+            return
+    django_update_last_login(sender, user, **kwargs)
 
 
 class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
@@ -741,8 +1228,19 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         return _get_pooled_provider_session()
 
     def get_app(self, request, provider, client_id=None):
+        # allauth resolves the same app more than once per callback (the
+        # provider lookup and the OAuth client each ask), and every sign-in
+        # start and callback asks again.  The app is configuration, not
+        # member data: cache it per process (``_social_app_cache``), cleared
+        # on any write to apps or sites.  A missing app is never cached.
+        site_id = settings.SITE_ID if request is not None else None
         try:
-            return super().get_app(request, provider, client_id=client_id)
+            return _social_app_cache.get_or_compute(
+                (site_id, provider, client_id),
+                lambda: super(ConsolidatingSocialAccountAdapter, self).get_app(
+                    request, provider, client_id=client_id
+                ),
+            )
         except SocialApp.DoesNotExist as exc:
             # An installed provider is not necessarily enabled for this site.
             # Direct login/callback links must fail as an unavailable route.
@@ -751,6 +1249,69 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
     def is_open_for_signup(self, request, sociallogin):
         del request, sociallogin
         return True
+
+    def save_user(self, request, sociallogin, form=None):
+        """allauth's provider sign-up write in fewer primary statements (intake 921b7eb3).
+
+        Same rows as ``DefaultSocialAccountAdapter.save_user`` with
+        ``SocialLogin.save``: the user (its ``post_save`` receivers create
+        the identity row and record ``auth.user_created``), the social
+        account, its token when tokens are stored, and the addresses
+        ``setup_user_email`` keeps -- deduplicated, one primary, and none an
+        account already holds.  What changes is the cost:
+
+        - an address ``pre_social_login`` just found unclaimed by any account
+          is not looked up again; any other address (an unverified GitHub
+          one) is looked up once for all, before the first write, so on the
+          standby -- allauth asked per address, on the primary, plus an
+          ``EXISTS`` for the brand-new user;
+        - the addresses are one multi-row ``INSERT``;
+        - ``last_login`` rides in the user ``INSERT`` instead of the login's
+          own ``UPDATE`` a few milliseconds later.
+
+        A sign-up through allauth's form (``form`` given) keeps the stock path.
+        """
+
+        if form is not None:
+            return super().save_user(request, sociallogin, form=form)
+        from allauth.account.adapter import get_adapter as get_account_adapter
+        from allauth.account.utils import user_email
+
+        user = sociallogin.user
+        user.set_unusable_password()
+        account_adapter = get_account_adapter()
+        account_adapter.populate_username(request, user)
+        addresses, primary = _signup_email_addresses(
+            request,
+            user,
+            sociallogin.email_addresses,
+            unclaimed=getattr(sociallogin, "_dtc_unclaimed_emails", frozenset()),
+        )
+        if user.last_login is None:
+            user.last_login = timezone.now()
+        if not user.preferred_timezone:
+            # The browser's zone, written when the visitor pressed the
+            # provider button (``timezone_preference.js``): stored here, the
+            # first page after sign-up has no timezone to POST.
+            user.preferred_timezone = browser_timezone_name(request) if request else ""
+        user.save()
+        sociallogin.account.user = user
+        sociallogin.account.save()
+        if socialaccount_app_settings.STORE_TOKENS and sociallogin.token:
+            sociallogin.token.account = sociallogin.account
+            sociallogin.token.save()
+        for address in addresses:
+            address.user = user
+        if addresses:
+            EmailAddress.objects.bulk_create(addresses)
+        EmailAddress.objects.fill_cache_for_user(user, addresses)
+        if primary and (user_email(user) or "").lower() != primary.email.lower():
+            # As ``setup_user_email``: the account email follows the primary
+            # address in memory; the row keeps what the provider sent.
+            user_email(user, primary.email)
+        if sociallogin.phone and account_adapter._has_phone_impl:
+            account_adapter.set_phone(user, sociallogin.phone, sociallogin.phone_verified)
+        return user
 
     def is_email_verified(self, provider, email) -> bool:
         """This site never assumes an address is verified.  The provider says.
@@ -776,6 +1337,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         return False
 
     def pre_social_login(self, request, sociallogin):
+        _mark_social_signin(request)
         if sociallogin.is_existing:
             self._validate_existing_connection(request, sociallogin)
             return
@@ -800,7 +1362,11 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                     reason="verified_owner_missing",
                 )
             # A provider-verified address no account claims at all is a
-            # genuinely new person: let allauth sign them up.
+            # genuinely new person: let allauth sign them up.  ``save_user``
+            # need not ask again for the addresses this check just cleared.
+            sociallogin._dtc_unclaimed_emails = frozenset(  # type: ignore[attr-defined]
+                email.lower() for email in emails
+            )
             return
         if len(candidate_ids) != 1:
             _deny_link(
@@ -865,22 +1431,36 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 user_ids=(resolved_user.pk,),
             )
 
+        linked = False
+
+        def link(current: Any, unclaimed_password_signup: bool) -> None:
+            nonlocal linked
+            linked = True
+            _claim_unverified_password_signup(
+                current, verified_email, unclaimed=unclaimed_password_signup
+            )
+            _connect_social_account(request, sociallogin, current)
+            _flush_other_user_sessions(request, current)
+
         try:
             resolved_user = _activate_verified_identity(
                 resolved_user,
                 verified_email,
+                link=link,
+                stamp_login=True,
+                browser_timezone=browser_timezone_name(request) if request else "",
             )
         except IntegrityError:
+            if linked:
+                # The guards passed; a failure while linking is not an
+                # address conflict and is not reported as one.
+                raise
             _deny_link(
                 request=request,
                 sociallogin=sociallogin,
                 reason="normalized_email_conflict",
                 user_ids=(resolved_user.pk,),
             )
-        with transaction.atomic():
-            _claim_unverified_password_signup(resolved_user, verified_email)
-            sociallogin.connect(request, resolved_user)
-            _flush_other_user_sessions(request, resolved_user)
         provider = _provider_key(sociallogin)
         _audit_identity_outcome(
             action="accounts.identity.link_succeeded",
@@ -920,6 +1500,9 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 reason="provider_uid_conflict",
                 user_ids=(user.pk,),
             )
+        # The checks above read the state committed before this request; the
+        # account row is written only after they passed.
+        _save_looked_up_account(request, sociallogin)
         sociallogin.user = user
 
 

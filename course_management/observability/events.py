@@ -7,21 +7,26 @@ from django.conf import settings
 
 from core.runtime_config import get_str_setting
 from core.safe_logging import safe_traceback
+from core.ttl_cache import MonotonicTTLCache
 
 logger = logging.getLogger(__name__)
 
 JSON_FORMATTER_PROPERTY_KEYS = {"timestamp", "level", "logger", "message"}
-LOG_RECORD_PROPERTY_KEYS = set(
-    logging.LogRecord(
-        name="observability",
-        level=logging.INFO,
-        pathname=__file__,
-        lineno=1,
-        msg="",
-        args=(),
-        exc_info=None,
-    ).__dict__
-) | {"asctime", "message"} | JSON_FORMATTER_PROPERTY_KEYS
+LOG_RECORD_PROPERTY_KEYS = (
+    set(
+        logging.LogRecord(
+            name="observability",
+            level=logging.INFO,
+            pathname=__file__,
+            lineno=1,
+            msg="",
+            args=(),
+            exc_info=None,
+        ).__dict__
+    )
+    | {"asctime", "message"}
+    | JSON_FORMATTER_PROPERTY_KEYS
+)
 
 RESERVED_PROPERTY_KEYS = {
     "event",
@@ -73,8 +78,28 @@ def observability_environment() -> str:
     return getattr(settings, "OBSERVABILITY_ENVIRONMENT", "local")
 
 
+#: The schema version stamped on every event, resolved once per process per
+#: five minutes and cleared by any settings write in this process.  Resolving
+#: it through the router sent its stamp and value reads to the primary
+#: whenever the request had already written -- two primary round trips on
+#: every sign-in callback (intake f4482c77).
+_schema_version_cache: MonotonicTTLCache[str, str] = MonotonicTTLCache(
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset({"core.operationalsetting", "cb_config.setting"}),
+)
+
+
+def _settings_read_alias() -> str | None:
+    """The local standby when one is configured: a tunable, not request state."""
+
+    return "replica" if "replica" in settings.DATABASES else None
+
+
 def event_schema_version() -> str:
-    return get_str_setting("observability.event_schema_version")
+    return _schema_version_cache.get_or_compute(
+        "observability.event_schema_version",
+        lambda: get_str_setting("observability.event_schema_version", using=_settings_read_alias()),
+    )
 
 
 def record_event(

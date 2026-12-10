@@ -1,0 +1,27 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  After the questionnaire (issue #670): the one thing left is the emailed
+  link.  The resend button is secondary; nothing else competes with the inbox.
+{% endcomment %}
+{% block document_title %}<title>Check your email · DataTalks.Club</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}Check your email{% endblock %}
+{% block lede %}One click left to {{ action_title }}.{% endblock %}
+{% block content %}
+<p data-onboarding-sent>We sent a link to <strong>{{ intent.email }}</strong>. Click the button in the email to confirm it is yours. Nothing happens until you do. The link works for 7 days, on any device.</p>
+<p>Can't find it? Look in your spam or Promotions folder.</p>
+{% if resend_status == "sent" %}
+  <p role="status">We sent a new link. The earlier one no longer works.</p>
+{% elif resend_status == "cooldown" %}
+  <p role="status">We just sent a link. Wait a minute before asking for another one.</p>
+{% elif resend_status == "limit" %}
+  <p role="status">We have sent this link several times already. Email alexey@datatalks.club if it does not arrive.</p>
+{% endif %}
+<form method="post" class="cmp-form">
+  {% csrf_token %}
+  <div class="cmp-form-actions">
+    <button type="submit" class="cta cta-secondary interactive-lift">Send the link again</button>
+  </div>
+</form>
+<p>Wrong address? <a href="{% url 'onboarding:start' handler.kind %}">Start again</a></p>
+{% endblock %}

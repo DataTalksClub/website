@@ -142,7 +142,7 @@ class WikiHubTests(TestCase):
         self.assertIn('<label class="sr-only" for="wiki-query">Search the wiki</label>', self.body)
         self.assertIn('data-live-url="/wiki/search.json"', self.body)
         self.assertIn('aria-controls="wiki-search-results"', self.body)
-        self.assertIn('placeholder="Try RAG, dbt or career switch"', self.body)
+        self.assertIn('placeholder="e.g. RAG or dbt"', self.body)
         self.assertNotIn(f"Search {stats.topics} topics", self.body)
         self.assertEqual(stats.topics, len(wiki_reader.wiki_pages()))
         self.assertIn(f"<strong>{stats.topics}</strong> topics", self.body)
@@ -229,6 +229,12 @@ class WikiHubTests(TestCase):
             enabled=False
         )
         EngineContentSource.objects.filter(slug=catalogue.WIKI_SOURCE_SLUG).update(is_enabled=False)
+        # ``QuerySet.update()`` sends no save/delete signals, so the TTL and
+        # stamp-keyed caches still hold the enabled state; drop them so this
+        # read (and the next test) sees the empty corpus.
+        from test_support.cache_clearing import clear_all_read_caches
+
+        clear_all_read_caches()
 
         response = self.client.get(reverse("wiki-home"))
 
@@ -243,6 +249,14 @@ class WikiHubTests(TestCase):
 
 
 class WikiSearchTests(TestCase):
+    def test_worker_warmup_builds_the_search_index_the_first_search_reuses(self) -> None:
+        wiki_hub._cached = None
+        wiki_hub.warm_index()
+        warmed = wiki_hub._cached
+        self.assertIsNotNone(warmed)
+        wiki_hub.search("data pipelines")
+        self.assertIs(wiki_hub._cached, warmed)
+
     def test_a_query_lists_its_ranked_topics_as_cards_on_a_private_page(self) -> None:
         response = self.client.get(reverse("wiki-search"), {"q": "data pipelines"})
         body = response.content.decode()

@@ -159,6 +159,7 @@ def test_single_app_plan_reruns_affected_closure_and_preserves_baseline_without_
         "event_registrants",
         "events",
         "management_api",
+        "slack_access",
         "studio",
         "studio_courses",
         "surveys",

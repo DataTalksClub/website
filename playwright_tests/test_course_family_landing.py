@@ -7,6 +7,7 @@ from playwright.sync_api import Page, expect
 from courses.models import (
     Course,
     Enrollment,
+    ProjectRepoEnrichment,
     ProjectSubmission,
     RegistrationCampaign,
     SharedCurriculum,
@@ -74,6 +75,17 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         # already have passed).
         passed=True,
     )
+    # "See what people have built" shows only showcase-ready repositories
+    # (live, high-confidence, validated title and summary).
+    ProjectRepoEnrichment.objects.create(
+        repo="example/learner-project",
+        repo_lower="example/learner-project",
+        title="Learner Prediction Service",
+        card_summary="A deployed prediction service for a real dataset.",
+        confidence="high",
+        availability="live",
+        showcase_ok=True,
+    )
     page.set_viewport_size({"width": width, "height": height})
     page.emulate_media(reduced_motion="reduce")
     response = page.goto(f"{live_server.url}{reverse('course_family', args=[family.slug])}")
@@ -91,9 +103,9 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         expect(page.locator(".family-audience")).to_contain_text("Good fit if")
         expect(page.locator(".family-audience")).to_contain_text(family.prerequisites)
         expect(page.locator(".family-prerequisites")).to_have_count(0)
-        # The journey card is the shared stage-card component
-        # (core/_stage_card.html), in the content-width journey grid.
-        journey = page.locator(".journey-grid .stage-card")
+        # The journey is the shared stage component (core/_stage_card.html)
+        # drawn as three stacked rows of one content-width card.
+        journey = page.locator(".stage-list .stage-row")
         expect(journey).to_have_count(3)
         # The cards carry no dashed-divider proof block any more -- the same
         # clean shape as the home page's climb cards.
@@ -103,42 +115,36 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             expect(journey.nth(card).locator(":scope > p")).to_have_count(1)
         for index, step in enumerate(family.progression):
             expect(journey.nth(index)).to_contain_text(step["heading"])
-        expected_generic_art = (
-            "course-learning-dark.webp" if theme == "dark" else "course-learning.webp"
-        )
+        expected_stem = "course-learning-dark" if theme == "dark" else "course-learning"
         if width >= 768:
             # A phone gets the title, lede and action; wider screens the drawing.
             expect(page.locator(".course-hero-art")).to_be_visible()
             visible_hero_art = page.locator(".course-hero-art img:visible")
             expect(visible_hero_art).to_have_count(1)
-            assert expected_generic_art in visible_hero_art.get_attribute("src")
+            hero_src = visible_hero_art.get_attribute("src")
+            assert expected_stem in hero_src and ".webp" in hero_src
         else:
             expect(page.locator(".course-hero-art")).to_be_hidden()
         # The family's own scene is drawn once, by the hero: the stages draw
         # the shared journey artwork instead of repeating it.
-        journey_art = page.locator(".journey-grid .stage-card img:visible")
+        journey_art = page.locator(".stage-list .stage-row img:visible")
         expect(journey_art).to_have_count(3)
         for index in range(3):
             source = journey_art.nth(index).get_attribute("src")
-            assert expected_generic_art not in source
+            assert "course-learning" not in source
         # Each stage carries its numbered disc beside its heading, so the
         # three stages read as a sequence.
-        expect(page.locator(".journey-grid .stage-card-step .step-number")).to_have_count(3)
-        # Four modules, one numbered-steps list under the Program heading;
-        # clean public overview without cohort LMS links; a summary that is
-        # only a link is not drawn as a summary. The project is not a program
-        # step: it has its own block with attempt deadlines and links (t4339u).
+        expect(page.locator(".stage-list .stage-row-head .step-number")).to_have_count(3)
+        # One "Program and schedule" list: the course start, four modules
+        # (linked to their public module pages; a summary that is only a link
+        # is not drawn as a summary) and the project with its own dates. No
+        # separate Projects block.
         program = page.locator("section[aria-labelledby=course-program]")
-        expect(program.locator(".steps-title")).to_have_count(4)
-        expect(program.locator(".steps-title a")).to_have_count(0)
+        expect(program.locator(".steps-title")).to_have_count(6)
+        expect(program.locator(".steps-module .steps-title a")).to_have_count(4)
         expect(program.locator(".steps-body")).to_have_count(3)
-        expect(program.locator(".steps-item").last.locator(".steps-title")).not_to_contain_text(
-            "Project"
-        )
-        expect(program.locator(".family-attempt-dates")).to_have_count(0)
-        project_block = page.locator("section[aria-labelledby=project-heading]")
-        expect(project_block).to_have_count(1)
-        expect(project_block.locator(".family-attempt-dates")).to_have_count(1)
+        expect(program.locator(".steps-project .steps-attempt .chip")).to_have_count(2)
+        expect(page.locator("section[aria-labelledby=project-heading]")).to_have_count(0)
         audience = page.locator(".family-audience").bounding_box()
         value = page.locator(".family-transformation").bounding_box()
         routes = page.locator(".family-register").bounding_box()
@@ -162,8 +168,11 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             assert box is not None and box["height"] >= 44
         # Hero carries one primary action (open registration) plus a secondary
         # self-paced option; both are also repeated in the closing CTA.  The
-        # page hosts the registration, so the action jumps to its section.
-        registration_url = "#register"
+        # page hosts the registration, so the action jumps to its section; a
+        # self-paced course's action names its intent (#register-self_paced),
+        # an anchor inside that section which presets the form's intent.
+        registration_url = "#register-self_paced"
+        expect(page.locator(f"section#register {registration_url}")).to_have_count(1)
         action = page.locator(".registration-hero-actions .cta-primary")
         expect(action).to_have_count(1)
         expect(action).to_have_attribute("href", registration_url)
@@ -176,7 +185,7 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         expect(registration).to_be_visible()
         expect(page.locator("section#register #registration-form-heading")).to_have_count(1)
         proof = page.locator(".family-proof-section .band-more a")
-        family_gallery_url = reverse("family_projects", args=[family.slug])
+        family_gallery_url = f"{reverse('all_projects')}?course={family.slug}"
         expect(proof).to_have_attribute("href", family_gallery_url)
         # "cards like the rest of the cards - entire card clickable" (owner
         # feedback): the repository title link's ::after is the whole-card
@@ -210,3 +219,100 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         )
     proof.click()
     expect(page).to_have_url(f"{live_server.url}{family_gallery_url}")
+
+
+def _schedule_family(slug: str, *, dated: bool) -> Course:
+    """A family whose running cohort has one past and one upcoming module deadline."""
+
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from courses.models import CohortSharedModule, Homework
+
+    family = Course.objects.create(
+        slug=slug, title="Schedule Zoomcamp", catalog_tools=["Python", "Docker"]
+    )
+    today = timezone.localdate()
+    start = today - timedelta(days=30) if dated else today - timedelta(days=900)
+    cohort = make_cohort(family, start.year, start_date=start)
+    cohort.end_date = today + timedelta(days=60) if dated else start + timedelta(days=90)
+    cohort.save(update_fields=["end_date"])
+    curriculum = SharedCurriculum.objects.create(course=family)
+    now = timezone.now() if dated else timezone.now() - timedelta(days=880)
+    for position, (title, days) in enumerate(
+        (
+            ("Introduction to Machine Learning", -14),
+            ("Machine Learning for Regression", -7),
+            ("Kubernetes and TensorFlow Serving", 5),
+        )
+    ):
+        module = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=position,
+            slug=f"m{position + 1}",
+            title=title,
+            summary="Frame the problem, train a model and serve it in a container.",
+        )
+        homework = Homework.objects.create(
+            course=cohort,
+            slug=f"hw{position + 1}",
+            title=f"Homework {position + 1}: {title}",
+            due_date=now + timedelta(days=days),
+        )
+        CohortSharedModule.objects.create(
+            cohort=cohort, shared_module=module, position=position, terminal_homework=homework
+        )
+    for index in (1, 2):
+        cohort.project_set.create(
+            slug=f"capstone{index}",
+            title=f"Capstone {index}",
+            submission_due_date=now + timedelta(days=10 + 14 * index),
+            peer_review_due_date=now + timedelta(days=17 + 14 * index),
+        )
+    return family
+
+
+@pytest.mark.parametrize("width,height", [(1280, 900), (360, 780)])
+@pytest.mark.parametrize("dated", [True, False])
+def test_program_and_schedule_is_one_list_without_horizontal_scroll(
+    page: Page, live_server, width: int, height: int, dated: bool
+) -> None:
+    family = _schedule_family(f"schedule-{int(dated)}-{width}", dated=dated)
+    page.set_viewport_size({"width": width, "height": height})
+    page.emulate_media(reduced_motion="reduce")
+    response = page.goto(f"{live_server.url}{reverse('course_family', args=[family.slug])}")
+    assert response is not None and response.status == 200
+
+    program = page.locator("section[aria-labelledby=course-program]")
+    expect(page.locator("#course-dates")).to_have_count(0)
+    expect(page.locator("#project-heading")).to_have_count(0)
+    when = program.locator(".steps-module .steps-when").first
+    if dated:
+        expect(program.locator("h2")).to_have_text("Program and schedule")
+        expect(program.locator(".status-pill-live")).to_have_count(1)
+        expect(program.locator(".is-next .steps-title")).to_have_text(
+            "Kubernetes and TensorFlow Serving"
+        )
+        expect(program.locator(".steps-milestone")).to_have_count(2)
+        expect(program.locator(".steps-project .steps-attempt-title")).to_have_count(2)
+        title = program.locator(".steps-module .steps-title").first.bounding_box()
+        box = when.bounding_box()
+        assert title is not None and box is not None
+        if width >= 1000:
+            # The date column sits beside the title.
+            assert box["x"] > title["x"] + title["width"] - 1
+        else:
+            # A phone has no second column: the date is a chip under the title.
+            assert box["y"] >= title["y"] + title["height"] - 1
+            expect(program.locator(".steps-project .steps-when")).to_be_hidden()
+    else:
+        expect(program.locator("h2")).to_have_text("Program")
+        expect(program.locator(".steps-when")).to_have_count(0)
+        expect(program.locator(".steps-attempt")).to_have_count(0)
+        expect(program.locator(".status-pill-live")).to_have_count(0)
+        expect(program.locator(".steps-project")).to_have_count(1)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    for row in range(program.locator(".steps-item").count()):
+        box = program.locator(".steps-item").nth(row).bounding_box()
+        assert box is not None and box["x"] + box["width"] <= width

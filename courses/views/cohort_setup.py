@@ -1,13 +1,14 @@
-"""The cohort page's "Get set up" list for a learner in the cohort.
+"""The cohort page's "Your first steps" list for a learner in the cohort.
 
 The setup steps a registrant used to see once, on the registration done
 state, live where the learner comes back to: the cohort page (owner feedback
 2026-12-06).  Three steps -- join Slack, subscribe on YouTube, tell people --
-drawn with the member home's Getting started checklist rows.  A step is done
-once the learner is a Slack member, or once they mark it;
-the list hides itself when every step is done or when it is dismissed.  The
-marks are the account's ``home_dismissals`` keys, so Slack done on the member
-home is Slack done here.
+drawn with the member home's Getting started checklist rows.  The Slack step
+is done once the learner is a Slack member or has asked to join through the
+website's Slack join flow (``slack_access``), or once they mark it; the other
+steps once they mark them.  The list hides itself when every step is done or
+when it is dismissed.  The marks are the account's ``home_dismissals`` keys,
+so Slack marked done on the member home is Slack done here.
 """
 
 from __future__ import annotations
@@ -15,12 +16,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.home_dismissals import (
     CHECKLIST_SKIP_SLACK,
-    CHECKLIST_SLACK_DONE,
     COURSE_SETUP_DISMISSED,
     COURSE_SETUP_SHARE_DONE,
     COURSE_SETUP_YOUTUBE_DONE,
@@ -30,15 +32,39 @@ from courses.share_links import X_SHARE_LABEL, course_share_text, x_share_url
 YOUTUBE_CHANNEL_URL = "https://www.youtube.com/c/DataTalksClub"
 
 
-def is_slack_member(user) -> bool:
-    """Whether the account is a present, unbanned Slack workspace member.
+#: ``slack_access.Application.State`` values that mean the member asked to join
+#: and was not refused: waiting for approval, approved, or joined.
+_SLACK_REQUEST_STATES = frozenset({"pending", "approved", "joined"})
 
-    Read through the account's ``slack_membership`` relation, so ``courses``
-    keeps no import of the ``slack_access`` app.
+
+def has_joined_or_requested_slack(user) -> bool:
+    """Whether the account is in Slack or has a live request to join it.
+
+    Clicking a "Join Slack" link is not joining (owner 2026-12-09: the member
+    home's checklist completed on that click and left the home): the step
+    reads the Slack join flow's own rows instead -- the workspace membership,
+    or a pending/approved/joined website application -- in one query through
+    the account's reverse relations, so ``courses`` keeps no import of the
+    ``slack_access`` app.
     """
 
-    membership = getattr(user, "slack_membership", None)
-    return bool(membership and membership.present and membership.banned_at is None)
+    if getattr(user, "pk", None) is None:
+        return False
+    return (
+        get_user_model()
+        ._default_manager.filter(pk=user.pk)
+        .filter(
+            Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
+            | Q(application__state__in=_SLACK_REQUEST_STATES)
+        )
+        .exists()
+    )
+
+
+def slack_join_url() -> str:
+    """The website's Slack join flow: request, staff approval, then the invite."""
+
+    return reverse("slack-access:application")
 
 
 @dataclass(frozen=True)
@@ -64,11 +90,7 @@ def cohort_setup_steps(user, cohort, *, share_url: str = "") -> list[SetupStep]:
     """The three steps for ``user`` in ``cohort``; ``share_url`` defaults to the cohort page."""
 
     dismissals = user.home_dismissals or {}
-    slack_done = bool(
-        dismissals.get(CHECKLIST_SLACK_DONE)
-        or dismissals.get(CHECKLIST_SKIP_SLACK)
-        or is_slack_member(user)
-    )
+    slack_done = bool(dismissals.get(CHECKLIST_SKIP_SLACK)) or has_joined_or_requested_slack(user)
     share_text = course_share_text(
         course_title=cohort.course.title if cohort.course_id else cohort.title,
         course_url=share_url or cohort_course_url(cohort),
@@ -81,9 +103,9 @@ def cohort_setup_steps(user, cohort, *, share_url: str = "") -> list[SetupStep]:
             title="Join the DataTalks.Club Slack",
             description="Where course questions get asked and answered.",
             action_label="Join Slack",
-            action_url=reverse("slack"),
+            action_url=slack_join_url(),
             complete=slack_done,
-            done_key=CHECKLIST_SLACK_DONE,
+            done_key=CHECKLIST_SKIP_SLACK,
             external=False,
         ),
         SetupStep(
@@ -122,11 +144,13 @@ def cohort_setup_context(user, cohort, *, is_learner: bool, invite_link=None) ->
     steps = cohort_setup_steps(user, cohort, share_url=share_url)
     if all(step.complete for step in steps):
         return {"cohort_setup": None}
+    done_count = sum(1 for step in steps if step.complete)
     return {
         "cohort_setup": {
             "steps": steps,
-            "done_count": sum(1 for step in steps if step.complete),
+            "done_count": done_count,
             "total": len(steps),
+            "done_percent": round(100 * done_count / len(steps)),
             "dismiss_key": COURSE_SETUP_DISMISSED,
         }
     }

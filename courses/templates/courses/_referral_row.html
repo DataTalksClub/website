@@ -1,0 +1,27 @@
+{% comment %}
+  One invite leaderboard row (courses/referral_leaderboard.html): rank, display
+  name, verified invites.  `row` is a courses.services.referral_progress.LeaderboardRow.
+  Competition ranking: the first row of a tie group prints the rank, the rest
+  print "=" (and say the shared rank to a screen reader).
+{% endcomment %}
+<li class="referral-row{% if row.is_you %} referral-row-you{% endif %}" data-referral-row data-rank="{{ row.rank }}"{% if row.is_you %} data-referral-you{% endif %}>
+  <span class="referral-rank">
+    {% if row.tied_above %}
+      <span aria-hidden="true">=</span>
+      <span class="sr-only">Tied at {{ row.rank }}</span>
+    {% else %}
+      <span class="sr-only">Position</span>
+      {{ row.rank }}
+    {% endif %}
+  </span>
+  <span class="referral-name">
+    <span>{{ row.name }}</span>
+    {% if row.is_you %}
+      <span class="status-pill status-pill-open">You</span>
+    {% endif %}
+  </span>
+  <span class="referral-count">
+    {{ row.verified }}
+    <span class="referral-count-label">{{ row.verified|pluralize:"Invite,Invites" }}</span>
+  </span>
+</li>

@@ -55,6 +55,33 @@ class ModuleSyllabus:
     def has_extras(self) -> bool:
         return bool(self.recordings or self.further or self.notes or self.code_url)
 
+    @property
+    def extras_heading(self) -> str:
+        """The extras band's heading, naming only what the module has.
+
+        A fixed "Recordings, code and notes" over a band that held only
+        community notes promised two things that were not there.  One kind
+        is named on its own; two or more read as "Recordings, code and
+        notes" in the order the band draws them.
+        """
+
+        kinds = [
+            name
+            for name, present in (
+                ("recordings", self.recordings),
+                ("further reading", self.further),
+                ("code", self.code_url),
+                ("community notes" if not self.recordings else "notes", self.notes),
+            )
+            if present
+        ]
+        if not kinds:
+            return ""
+        if len(kinds) == 1:
+            return kinds[0].capitalize()
+        text = ", ".join(kinds[:-1]) + " and " + kinds[-1]
+        return text[0].upper() + text[1:]
+
 
 def _first(obj, *names, default=None):
     for name in names:

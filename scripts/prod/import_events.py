@@ -299,6 +299,7 @@ class EventMetadataIndex:
     def from_events_yaml(cls, path: Path) -> EventMetadataIndex:
         import yaml
 
+        from content import catalogue
         from content.models import SyncedDocument
         from scripts.prod.registrant_import import normalize_match_title
 
@@ -310,7 +311,7 @@ class EventMetadataIndex:
             raise EventImportError("events_yaml_invalid")
         people_names = dict(
             SyncedDocument.objects.filter(
-                source__slug="dtc-main-site", content_kind="people"
+                source__slug=catalogue.PEOPLE_SOURCE_SLUG, content_kind="people"
             ).values_list("slug", "title")
         )
         berlin = ZoneInfo("Europe/Berlin")
@@ -1085,7 +1086,7 @@ def _legacy_event_changes(
         changes["materials"] = [*current, *added]
     if entry.event_type and decode_event_tags(event.tags)[0] is None:
         changes["type"] = entry.event_type
-    if entry.speakers and not EventHost.objects.filter(event=event).exists():
+    if entry.speakers and not EventHost.objects.filter(event=event).exclude(role="host").exists():
         changes["speakers"] = list(entry.speakers)
     config = EventOperatorConfig.objects.filter(event=event).first()
     has_picture = config is not None and bool(config.banner_object_key)
@@ -1189,9 +1190,11 @@ def import_legacy_events_yaml(
     checksum = hashlib.sha256(raw).hexdigest()
     picture_directory = EventPictureDirectory(pictures)
     description_root = descriptions if descriptions is not None else EVENT_DESCRIPTIONS_ROOT
+    from content import catalogue
+
     people_names = dict(
         SyncedDocument.objects.filter(
-            source__slug="dtc-main-site", content_kind="people"
+            source__slug=catalogue.PEOPLE_SOURCE_SLUG, content_kind="people"
         ).values_list("slug", "title")
     )
     context = ServiceContext(

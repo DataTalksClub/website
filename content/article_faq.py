@@ -31,6 +31,8 @@ import mistune
 from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError
 
+from core.db_router import replica_reads
+
 from .article_faq_format import faq_anchor_id
 from .catalogue import EDITORIAL_SOURCE_SLUG
 from .models import SyncedDocument
@@ -134,26 +136,33 @@ def _questions(pairs: Any, *, slug: str) -> tuple[FaqQuestion, ...]:
     return tuple(prepared)
 
 
-def article_faq(slug: str, *, using: str = "default") -> ArticleFaq | None:
+def article_faq(slug: str, *, using: str | None = None) -> ArticleFaq | None:
     """Return one article's FAQ section, or ``None`` when it publishes none.
 
     Reads the same synced row the article page itself resolves, so the FAQ can
     never belong to a different revision of the article than the body above it.
+    Without ``using`` the read goes through the database router, so a public
+    article render reads the standby like the rest of the page instead of
+    making one primary round trip (intake 3503a4c2).
     """
 
+    documents = SyncedDocument.objects.using(using) if using else SyncedDocument.objects
     try:
-        record = (
-            SyncedDocument.objects.using(using)
-            .filter(
-                source__slug=EDITORIAL_SOURCE_SLUG,
-                source__is_enabled=True,
-                content_kind="article",
-                stable_key=slug,
-                is_published=True,
+        # Synced editorial rows are never written by the visitor's own
+        # request, so the read takes the standby even when a recent write
+        # pinned the rest of the request to the primary (intake 3503a4c2).
+        with replica_reads():
+            record = (
+                documents.filter(
+                    source__slug=EDITORIAL_SOURCE_SLUG,
+                    source__is_enabled=True,
+                    content_kind="article",
+                    stable_key=slug,
+                    is_published=True,
+                )
+                .values_list("record", flat=True)
+                .first()
             )
-            .values_list("record", flat=True)
-            .first()
-        )
     except DatabaseError:
         return None
     if not isinstance(record, dict):

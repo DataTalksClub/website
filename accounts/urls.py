@@ -1,5 +1,6 @@
 from django.urls import path
 
+from accounts import github_oauth
 from accounts.views.account_settings import account_settings
 from accounts.views.account_toggles import (
     toggle_dark_mode,
@@ -26,6 +27,13 @@ urlpatterns = [
     path('newsletter/confirm/', newsletter_confirm, name='newsletter_confirm'),
     path('home/dismiss/', dismiss_home_item, name='dismiss_home_item'),
     path('login/', social_login_view, name='login'),
+    # Shadows allauth's GitHub callback (same path and name) so the profile
+    # and address calls run concurrently; see accounts/github_oauth.py.
+    path(
+        'github/login/callback/',
+        github_oauth.oauth2_callback,
+        name='github_callback',
+    ),
     path('signed-in/', login_popup_done, name='login_popup_done'),
     path('email/', disabled),
     path('toggle-dark-mode/', toggle_dark_mode, name='toggle_dark_mode'),

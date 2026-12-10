@@ -6,8 +6,10 @@ Two purposes, both in ``email_templates/``:
     Sent once per seat (per registration version) at the moment the seat
     becomes confirmed through the site: a signed-in visitor's one-click
     registration, or the link in the "confirm your registration" email.  The
-    registration views call :func:`send_registration_confirmed`; nothing else
-    does, so a row written by an import script (Luma, Eventbrite, the Academy
+    signed-in view calls :func:`send_registration_confirmed`; the emailed link
+    queues :func:`queue_registration_confirmed`, whose durable job
+    ``event_registrants.registration_confirmed`` calls it in the worker.
+    Nothing else does, so a row written by an import script (Luma, Eventbrite, the Academy
     sessions move) never triggers it.
 
 ``event-reminder``
@@ -36,12 +38,20 @@ backend keeps reminding them itself.
 from __future__ import annotations
 
 import contextlib
+import logging
 import re
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from community_base.events.reminder_engine import (
+    format_reminder_content,
+)
+from community_base.events.reminder_engine import (
+    parse_interval as _shared_parse_interval,
+)
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
@@ -59,10 +69,13 @@ IMPORTED_SOURCES = frozenset({"academy-sessions"})
 DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
 PLAN_HANDLER = "event_registrants.plan_reminders"
 SEND_HANDLER = "event_registrants.send_reminder"
+CONFIRMED_HANDLER = "event_registrants.registration_confirmed"
 #: The package's own reminder schedule.  It plans fixed 24h/20m reminders for
 #: every event and sends a purpose this site has no template for; the site's
 #: planner above replaces it, so the site drops it from the registry.
 PACKAGE_REMINDER_SCHEDULE = "events.plan_reminders.every_15_minutes"
+
+logger = logging.getLogger(__name__)
 
 _INTERVAL = re.compile(r"^(\d{1,4})([dhm])$")
 _UNITS = {"d": "days", "h": "hours", "m": "minutes"}
@@ -76,10 +89,7 @@ def is_imported(registration: Any) -> bool:
 
 
 def parse_interval(value: str) -> timedelta | None:
-    match = _INTERVAL.fullmatch(str(value).strip().lower())
-    if match is None or int(match.group(1)) == 0:
-        return None
-    return timedelta(**{_UNITS[match.group(2)]: int(match.group(1))})
+    return _shared_parse_interval(value)
 
 
 def reminder_intervals(event: Any) -> dict[str, timedelta]:
@@ -196,10 +206,13 @@ def send_registration_confirmed(registration: Any):
 
     if registration.status != EventRegistration.Status.CONFIRMED or is_imported(registration):
         return None
+    from course_management.public_urls import slack_request_url
+
     return send_package_mail(
         purpose=CONFIRMED_PURPOSE,
         to=registration.normalized_email,
-        context=seat_context(registration),
+        # The one confirmation carries the Join DataTalks.Club Slack button (#670).
+        context={**seat_context(registration), "slack_url": slack_request_url()},
         idempotency_key=mail_idempotency_key(
             CONFIRMED_PURPOSE, str(registration.pk), str(registration.version)
         ),
@@ -207,6 +220,89 @@ def send_registration_confirmed(registration: Any):
         user=registration.user,
         **mail_sender_kwargs(registration.event),
     )
+
+
+def queue_registration_confirmed(registration: Any) -> None:
+    """Inside the seat's transaction: one durable job does the follow-ups.
+
+    The emailed confirmation link runs on the primary, a network hop away, and
+    every statement shows in its latency (intake 2a3f03c4).  Writing the
+    "you're registered" outbox rows and, after commit, the newsletter-consent
+    job in the request costs about ten round trips; this one intent costs the
+    package's ``get_or_create``.  The worker then queues both exactly as the
+    request did (:func:`send_registration_confirmed_followups`).  The intent
+    commits or rolls back with the seat, and its key makes a replay a no-op.
+    """
+
+    from community_base.events.models import EventRegistration
+    from community_base.jobs.dispatch import dispatch_after_commit
+
+    if registration.status != EventRegistration.Status.CONFIRMED:
+        return
+    registration_id = str(registration.pk)
+    dispatch_after_commit(
+        CONFIRMED_HANDLER,
+        f"{CONFIRMED_HANDLER}:{registration_id}:{registration.version}",
+        {"registration_id": registration_id, "registration_version": registration.version},
+    )
+
+
+def send_registration_confirmed_followups(registration_id: str, version: int) -> str:
+    """The confirmed seat's address, mail and newsletter consent; return a reason code.
+
+    A seat is confirmed only by a confirmation click (its own event link, or
+    another link's cascade), so the click proved the address: it is confirmed
+    here, and every other event seat, course registration and sign-up still
+    waiting on it with it (intake 223bd9d8).  Idempotent, and a no-op for a
+    seat that a cascade confirmed (its address is already confirmed).
+    """
+
+    from community_base.events.models import EventRegistration
+
+    from courses.services import email_verification
+    from event_registrants.newsletter_contacts import queue_event_newsletter_consent
+
+    with transaction.atomic():
+        registration = (
+            EventRegistration.objects.select_related("event", "event__event_series", "user")
+            .filter(pk=registration_id)
+            .first()
+        )
+        if registration is None:
+            return "not_found"
+        email_verification.confirm_address(
+            registration.normalized_email,
+            method=email_verification.EmailVerification.Method.EVENT_LINK,
+            exclude_seat_id=registration.pk,
+        )
+        if registration.version != version:
+            # Cancelled or re-registered since: that version owns its own mail.
+            return "registration_changed"
+        send_registration_confirmed(registration)
+        queue_event_newsletter_consent(registration)
+    return "queued"
+
+
+def registration_confirmed_job(context: Any, payload: dict) -> None:
+    from community_base.jobs.runner import PermanentJobError, RetryableJobError
+
+    del context
+    registration_id = payload.get("registration_id")
+    version = payload.get("registration_version")
+    try:
+        registration_id = str(UUID(str(registration_id)))
+    except ValueError:
+        raise PermanentJobError("invalid_registration_confirmed_payload") from None
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise PermanentJobError("invalid_registration_confirmed_payload")
+    try:
+        send_registration_confirmed_followups(registration_id, version)
+    except Exception as error:
+        logger.warning(
+            "registration_confirmed_followups_failed",
+            extra={"event_registration_id": registration_id},
+        )
+        raise RetryableJobError("registration_confirmed_followups_failed") from error
 
 
 # --- the reminders ----------------------------------------------------------------
@@ -223,55 +319,65 @@ def _starts_in(delta: timedelta) -> str:
     return f"in {minutes} minutes"
 
 
-def plan_due_reminders(*, now: datetime | None = None) -> int:
-    """Write the ``EventReminder`` rows that have come due; return how many.
+class _DtcReminderAdapter:
+    """DTC policy hooks for the shared registration-reminder planner."""
 
-    For each confirmed, non-imported seat at a published event that has not
-    started, the interval whose moment (start minus interval) has passed and
-    is nearest the start gets a row -- one row per seat, version and interval,
-    so a reminder is sent once.  An interval whose moment passed before the
-    seat was confirmed is skipped: the confirmation email just said it all.
-    """
+    def __init__(self, seats: Any = None) -> None:
+        self._seats = seats
 
-    from community_base.events.models import Event, EventRegistration, EventReminder
+    def event_is_active(self, event: Any, now: datetime) -> bool:
+        from events.lifecycle import PUBLISHED_STATUSES
 
-    from events.lifecycle import PUBLISHED_STATUSES
+        return event.status in PUBLISHED_STATUSES and event.effective_end_datetime > now
 
-    now = now or timezone.now()
-    created = 0
-    events = Event.objects.filter(status__in=PUBLISHED_STATUSES, start_datetime__gt=now)
-    for event in events.filter(start_datetime__lte=now + timedelta(days=8)):
-        intervals = reminder_intervals(event)
-        due = [
-            (label, delta)
-            for label, delta in intervals.items()
-            if event.start_datetime - delta <= now
-        ]
-        if not due:
-            continue
-        label, delta = min(due, key=lambda item: item[1])
-        moment = event.start_datetime - delta
-        seats = EventRegistration.objects.filter(
+    def planning_events(self, now: datetime, horizon: datetime) -> Any:
+        from community_base.events.models import Event
+
+        from events.lifecycle import PUBLISHED_STATUSES
+
+        return Event.objects.filter(
+            status__in=PUBLISHED_STATUSES, start_datetime__gt=now, start_datetime__lte=horizon
+        )
+
+    def event_intervals(self, event: Any) -> dict[str, timedelta]:
+        return reminder_intervals(event)
+
+    def reminder_registrations(self, event: Any) -> Any:
+        from community_base.events.models import EventRegistration
+
+        confirmed = EventRegistration.objects.filter(
             event=event, status=EventRegistration.Status.CONFIRMED
         )
-        for registration in seats:
-            if is_imported(registration):
-                continue
-            if moment < (registration.verified_at or registration.created_at):
-                continue
-            _reminder, was_created = EventReminder.objects.get_or_create(
-                registration=registration,
-                registration_version=registration.version,
-                interval=label[:32],
-                defaults={"scheduled_for": moment},
-            )
-            created += int(was_created)
-    return created
+        if self._seats is not None:
+            confirmed = confirmed.filter(self._seats)
+        return confirmed
+
+    def registration_eligible(self, registration: Any) -> bool:
+        return not is_imported(registration)
+
+
+def reconcile_pending_reminders(*, now: datetime | None = None) -> tuple[int, int]:
+    """Reconcile pending rows for rescheduled or cancelled events (shared policy)."""
+
+    from community_base.events.reminder_planning import reconcile_pending_reminders as shared
+
+    return shared(_DtcReminderAdapter(), now=now)
+
+
+def plan_due_reminders(*, now: datetime | None = None, seats: Any = None) -> int:
+    """Write the ``EventReminder`` rows that have come due (shared policy).
+
+    ``seats`` (a ``Q`` on ``EventRegistration``) restricts the run to those
+    seats -- the default hosts' (:mod:`event_registrants.host_reminders`).
+    """
+
+    from community_base.events.reminder_planning import plan_due_reminders as shared
+
+    return shared(_DtcReminderAdapter(seats=seats), now=now)
 
 
 def plan_reminders_job(context: Any, payload: dict) -> None:
     from community_base.events.reminders import claim_due_reminders
-    from community_base.jobs.dispatch import dispatch_after_commit
     from community_base.jobs.runner import PermanentJobError
 
     del context
@@ -279,12 +385,63 @@ def plan_reminders_job(context: Any, payload: dict) -> None:
         raise PermanentJobError("invalid_event_reminder_plan_payload")
     with transaction.atomic():
         plan_due_reminders()
-        for claimed in claim_due_reminders(limit=500):
-            dispatch_after_commit(
-                SEND_HANDLER,
-                f"{SEND_HANDLER}:{claimed.reminder_id}",
-                {"reminder_id": claimed.reminder_id},
-            )
+        queue_claimed_reminders([claimed.reminder_id for claimed in claim_due_reminders(limit=500)])
+
+
+def queue_claimed_reminders(reminder_ids: list[str]) -> None:
+    """One send job per claimed reminder; the key is the reminder's, whoever claimed it."""
+
+    from community_base.jobs.dispatch import dispatch_after_commit
+
+    for reminder_id in reminder_ids:
+        dispatch_after_commit(
+            SEND_HANDLER, f"{SEND_HANDLER}:{reminder_id}", {"reminder_id": reminder_id}
+        )
+
+
+def claim_due_seat_reminders(seats: Any, *, now: datetime | None = None, limit: int = 500):
+    """Claim the due ``EventReminder`` rows of ``seats`` only; return their ids.
+
+    The package's ``claim_due_reminders`` claims every due row; this is the
+    same claim scoped to some seats, so planning for the default hosts can
+    never send anyone else's reminder.  A reminder of a seat no longer
+    confirmed, or of an event unpublished or started, is skipped.
+    """
+
+    from community_base.events.models import EventRegistration, EventReminder
+
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    now = now or timezone.now()
+    rows = (
+        EventReminder.objects.select_for_update(of=("self",))
+        .select_related("registration__event")
+        .filter(status=EventReminder.Status.PENDING, scheduled_for__lte=now)
+        .filter(registration__in=EventRegistration.objects.filter(seats))
+        .order_by("scheduled_for", "id")[:limit]
+    )
+    claimed: list[str] = []
+    for reminder in rows:
+        registration = reminder.registration
+        event = registration.event
+        stale = ""
+        if registration.version != reminder.registration_version:
+            stale = "registration_version_changed"
+        elif registration.status != EventRegistration.Status.CONFIRMED:
+            stale = "registration_inactive"
+        elif event.status not in PUBLISHED_STATUSES or event.start_datetime <= now:
+            stale = "event_inactive"
+        if stale:
+            reminder.status = EventReminder.Status.SKIPPED
+            reminder.reason = stale
+            reminder.completed_at = now
+            reminder.save(update_fields=("status", "reason", "completed_at", "updated_at"))
+            continue
+        reminder.status = EventReminder.Status.CLAIMED
+        reminder.claimed_at = now
+        reminder.save(update_fields=("status", "claimed_at", "updated_at"))
+        claimed.append(str(reminder.pk))
+    return claimed
 
 
 def send_reminder(reminder_id: str) -> str:
@@ -296,8 +453,10 @@ def send_reminder(reminder_id: str) -> str:
     from course_management.package_mail import mail_idempotency_key, send_package_mail
 
     with transaction.atomic():
+        # Lock the reminder row only: the seat's account is an outer join,
+        # which PostgreSQL refuses to lock.
         reminder = (
-            EventReminder.objects.select_for_update()
+            EventReminder.objects.select_for_update(of=("self",))
             .select_related("registration__event", "registration__user")
             .filter(pk=reminder_id)
             .first()
@@ -325,10 +484,19 @@ def send_reminder(reminder_id: str) -> str:
             reminder.save(update_fields=("status", "reason", "completed_at", "updated_at"))
             return stale
         delta = parse_interval(reminder.interval) or (event.start_datetime - reminder.scheduled_for)
+        base_context = seat_context(registration)
+        reminder_title, reminder_body = format_reminder_content(
+            event.title, reminder.interval, base_context["event_when"]
+        )
         delivery = send_package_mail(
             purpose=REMINDER_PURPOSE,
             to=registration.normalized_email,
-            context={**seat_context(registration), "starts_in": _starts_in(delta)},
+            context={
+                **base_context,
+                "starts_in": _starts_in(delta),
+                "reminder_title": reminder_title,
+                "reminder_body": reminder_body,
+            },
             idempotency_key=mail_idempotency_key(REMINDER_PURPOSE, str(reminder.pk)),
             category=MAIL_CATEGORY,
             user=registration.user,
@@ -356,12 +524,13 @@ def send_reminder_job(context: Any, payload: dict) -> None:
 
 
 def register_jobs() -> None:
-    """Register the two handlers and the five-minute schedule (app ready)."""
+    """Register the three handlers and the five-minute schedule (app ready)."""
 
     from community_base.jobs import registry
 
     registry.register_handler(PLAN_HANDLER)(plan_reminders_job)
     registry.register_handler(SEND_HANDLER)(send_reminder_job)
+    registry.register_handler(CONFIRMED_HANDLER)(registration_confirmed_job)
     registry.schedule(
         PLAN_HANDLER, "*/5 * * * *", {}, name="event_registrants.plan_reminders.every_5_minutes"
     )

@@ -168,6 +168,17 @@ def _start_course_url(campaign) -> str:
     return reverse("cohort", kwargs=canonical_cohort_url_kwargs(campaign.current_course))
 
 
+def _self_paced_start_url(registration) -> str:
+    if registration is None or registration.course_id is not None:
+        return ""
+    from courses.services import self_paced
+
+    enrollment = self_paced.self_paced_enrollment(registration)
+    if enrollment is None:
+        return ""
+    return self_paced.first_module_url(enrollment.course.course, enrollment.course)
+
+
 def _cohort_label(campaign) -> str:
     cohort = campaign.current_course
     if cohort is None:
@@ -259,7 +270,47 @@ class PanelState:
     flash: str = ""
 
 
-def _panel_state(request, campaign) -> PanelState:
+#: What the form says for each intent while no cohort is open: its heading,
+#: its submit button (one label for both) and the sentence under the heading.
+#: courses/registration.js switches the three together when a link names an
+#: intent (``#register-<intent>``), so they can never disagree (owner
+#: 2026-12-10: a "Start self-paced" heading over a "Notify me" button).
+INTENT_LABELS = {
+    "self_paced": "Start self-paced",
+    "notify": "Notify me about the next cohort",
+}
+INTENT_SENTENCES = {
+    "self_paced": "All course materials are open now. No deadlines, no grading.",
+    "notify": "We email you when the next cohort is announced.",
+}
+
+
+def _preset_intent(request, form, form_heading: str = "") -> str:
+    """Preset the form's hidden intent and return the intent the form is in.
+
+    ``?intent=`` (a "Start self-paced" / "Notify me about the next cohort"
+    link from another page) wins; a page whose own heading is "Start
+    self-paced" starts in that intent; otherwise the campaign's default.  A
+    bound form keeps what was posted.  ``""`` when the form carries no intent.
+    """
+
+    from courses.services.self_paced import INTENT_SELF_PACED, INTENTS
+
+    if form is None or "intent" not in form.fields:
+        return ""
+    if form.is_bound:
+        posted = str(form["intent"].value() or "")
+        return posted if posted in INTENTS else ""
+    requested = request.GET.get("intent", "") if hasattr(request, "GET") else ""
+    if requested in INTENTS:
+        form.fields["intent"].initial = requested
+    elif form_heading == INTENT_LABELS[INTENT_SELF_PACED]:
+        form.fields["intent"].initial = INTENT_SELF_PACED
+    initial = str(form.fields["intent"].initial or "")
+    return initial if initial in INTENTS else ""
+
+
+def _panel_state_unpreset(request, campaign) -> PanelState:
     user = request.user
     flash = (
         (_session_pop(request, SESSION_FLASH, campaign) or "")
@@ -309,25 +360,78 @@ def _panel_state(request, campaign) -> PanelState:
     return PanelState("new_visitor", register_heading(campaign), form, flash=flash)
 
 
-def _state_sentence(campaign, signup_count) -> str:
+def _state_sentence(campaign, signup_count, intent: str = "") -> str:
+    """The one sentence under the section heading, or ``""`` with nothing to say.
+
+    With no cohort open the form's intent names what happens next.  Otherwise
+    the cohort's start and the registered count, then the price -- but never
+    the price alone: a lone "Free" under the heading said nothing (owner
+    2026-12-10).
+    """
+
+    from courses.course_state import course_date
+
+    if intent in INTENT_SENTENCES:
+        return INTENT_SENTENCES[intent]
     parts = []
     cohort = campaign.current_course
     if cohort is not None and cohort.start_date:
-        parts.append(
-            f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
-        )
+        if campaign_requires_approval(campaign):
+            # An application course keeps its curated wording as it is.
+            parts.append(
+                f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
+            )
+        else:
+            parts.append(f"Starts {course_date(cohort.start_date)}")
     if signup_count:
         parts.append(f"{signup_count:,} registered")
-    parts.append("free")
+    if not parts:
+        return ""
+    parts.append("free" if campaign_requires_approval(campaign) else "Free")
     return " · ".join(parts)
 
 
-def registration_panel_context(request, campaign, *, page_path: str) -> dict:
-    """Everything ``courses/_registration_panel.html`` and its states read."""
+def _submit_label(campaign, form) -> str:
+    """The new visitor's button words (``forms/_signup_form.html``)."""
+
+    if campaign_requires_approval(campaign):
+        return "Send application"
+    intent = form["intent"].value() if form is not None and "intent" in form.fields else ""
+    if intent == "notify":
+        return "Notify me about the next cohort"
+    if intent == "self_paced":
+        return "Start self-paced"
+    return "Register"
+
+
+def registration_panel_context(
+    request,
+    campaign,
+    *,
+    page_path: str,
+    form_heading: str = "",
+    self_paced_start_url: str = "",
+) -> dict:
+    """Everything ``courses/_registration_panel.html`` and its states read.
+
+    A course page whose family state names the decision (``courses.course_state``)
+    passes its words as ``form_heading`` -- "Join the 2026 cohort", "Start
+    self-paced" -- for the form states; ``self_paced_start_url`` is where a
+    registration with no cohort to go to (the self-paced path) starts: the done
+    state offers "Start module 1" there.
+    """
 
     from courses.services.registration_counts import public_course_registration_count
 
-    panel = _panel_state(request, campaign)
+    panel = _panel_state_unpreset(request, campaign)
+    form_state = panel.state in {"new_visitor", "member", "anonymous_form"}
+    approval = campaign_requires_approval(campaign)
+    intent = _preset_intent(request, panel.form, form_heading) if not approval else ""
+    # The page's own "Start self-paced" section follows the form's intent, so
+    # its heading, sentence and button always say the same thing.
+    intent_driven = bool(intent) and form_state and form_heading == INTENT_LABELS["self_paced"]
+    if form_heading and form_state and not approval:
+        panel.heading = INTENT_LABELS[intent] if intent_driven else form_heading
     form = panel.form
     user = request.user
     public_count = public_course_registration_count(campaign)
@@ -347,7 +451,19 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         "campaign": campaign,
         "registration_state": panel.state,
         "registration_heading": panel.heading,
-        "registration_state_sentence": _state_sentence(campaign, signup_count),
+        "registration_state_sentence": _state_sentence(
+            campaign, signup_count, intent if form_state else ""
+        ),
+        # Set when the heading and sentence follow the form's intent: the
+        # copy courses/registration.js swaps in for ``#register-<intent>``.
+        "registration_intent_copy": (
+            [
+                {"intent": key, "label": INTENT_LABELS[key], "sentence": INTENT_SENTENCES[key]}
+                for key in INTENT_LABELS
+            ]
+            if intent_driven
+            else []
+        ),
         # A done registration reads as an application whichever record gates
         # it; the form states keep the campaign's own setting.
         "registration_requires_approval": campaign_requires_approval(campaign)
@@ -355,6 +471,12 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         "registration_page_path": page_path,
         "registration_action": reverse("registration_campaign", args=[campaign.slug]),
         "registration_form": form,
+        "registration_submit_label": _submit_label(campaign, form),
+        "registration_fineprint": (
+            "We email you a link to confirm your address; your "
+            f"{'application' if campaign_requires_approval(campaign) else 'registration'} "
+            "is complete when you click it. By registering you get a free DataTalks.Club account."
+        ),
         "registration": registration,
         "registration_flash": panel.flash,
         "registration_pending": panel.pending,
@@ -370,6 +492,11 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
             f"{reverse('account_logout')}?next={quote(f'{page_path}#register')}"
         ),
         "registration_start_course_url": _start_course_url(campaign),
+        # A "next cohort" registration that started self-paced: "Start module 1".
+        "registration_self_paced_start_url": _self_paced_start_url(registration),
+        "registration_self_paced_url": self_paced_start_url
+        if not campaign.current_course_id
+        else "",
         "registration_start_date": (
             campaign.current_course.start_date if campaign.current_course_id else None
         ),
@@ -378,11 +505,29 @@ def registration_panel_context(request, campaign, *, page_path: str) -> dict:
         and bool(_providers(f"{page_path}#register")),
         # The country combobox's option list (forms/_country_combobox.html).
         "country_options": ordered_countries(),
+        # The post-confirmation handoff: a confirmed member who can invite is
+        # pointed at the cohort's "Invite friends" page.
+        "registration_invite_url": _invite_page_url(user, campaign, panel.state, registration),
         "registration_signed_in_elsewhere": bool(
             registration is not None and not user.is_authenticated and registration.user_id
         ),
     }
     return context
+
+
+def _invite_page_url(user, campaign, state: str, registration) -> str:
+    """The cohort's "Invite friends" page for a member whose registration can invite."""
+
+    if state != "done" or registration is None or not registration.email_confirmed:
+        return ""
+    if not user.is_authenticated or campaign.current_course_id is None:
+        return ""
+    from courses.services.invite_links import inviter_registration
+
+    if inviter_registration(user, campaign) is None:
+        return ""
+    cohort = registration.course if registration.course_id else campaign.current_course
+    return reverse("cohort_referrals", args=[cohort.course.slug, cohort.identifier])
 
 
 def _providers(page_path: str):
@@ -443,11 +588,11 @@ def handle_registration_post(
                 {"kind": "new_visitor", "data": _form_data_for_session(request)},
             )
             return _redirect(page_path)
-        pending = flow.start_pending_registration(
-            campaign, request.POST.get("email", ""), visitor_form.cleaned_data
+        # The shared onboarding entrance (issue #670): the questionnaire, then
+        # the emailed link, then the registration (``onboarding.handlers.course``).
+        return _begin_onboarding(
+            request, campaign, visitor_form, email=request.POST.get("email", "")
         )
-        _session_set(request, SESSION_PENDING, campaign, pending.pk)
-        return _redirect(page_path)
 
     if request.user.is_authenticated:
         if flow.existing_registration(campaign, user=request.user) is not None:
@@ -463,7 +608,15 @@ def handle_registration_post(
                 {"kind": "member", "data": _form_data_for_session(request)},
             )
             return _redirect(page_path)
-        registration, created = flow.save_member_registration(form, request=request)
+        from onboarding import entry as onboarding_entry
+
+        if onboarding_entry.needs_questionnaire(request.user):
+            # A member without saved questionnaire answers (or a verified
+            # address) answers it once; one with both registers below.
+            return _begin_onboarding(request, campaign, form, email=request.user.email)
+        registration, created = flow.save_member_registration(
+            form, request=request, source=cross_sell.peek_link_source(request, campaign)
+        )
         if created:
             _apply_link_source(request, campaign, registration)
             set_flash(request, campaign, FLASH_REGISTERED)
@@ -495,9 +648,37 @@ def handle_registration_post(
     return _redirect(page_path)
 
 
+def _begin_onboarding(request, campaign, form, *, email: str) -> HttpResponse:
+    """Carry the section's valid answers to the onboarding questionnaire."""
+
+    from courses.services.invite_links import remembered_invite
+    from onboarding import entry as onboarding_entry
+
+    context: dict[str, Any] = {"campaign": campaign.slug}
+    invite = remembered_invite(request, campaign)
+    if invite is not None:
+        context["ref"] = invite
+    source = cross_sell.peek_link_source(request, campaign)
+    if source:
+        context["source"] = source
+    newsletter = (
+        form.cleaned_data.get("accepted_newsletter") is True
+        if "accepted_newsletter" in form.fields
+        else None
+    )
+    return onboarding_entry.begin(
+        request,
+        "course",
+        context=context,
+        answers=flow.answers_payload(form.cleaned_data),
+        email=email,
+        newsletter=newsletter,
+    )
+
+
 def _apply_link_source(request, campaign, registration) -> None:
     link_source = cross_sell.pop_link_source(request, campaign)
-    if link_source:
+    if link_source and registration.source != link_source:
         registration.source = link_source
         registration.save(update_fields=["source"])
     # A personal invite link (?ref=) seen earlier in this session credits its

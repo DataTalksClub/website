@@ -27,6 +27,7 @@ from courses.models import (
     Submission,
     User,
 )
+from courses.models.homework import Question
 from courses.services.curriculum_import import (
     CurriculumImportCommand,
     CurriculumImportError,
@@ -125,6 +126,28 @@ class SharedCurriculumImportTests(TestCase):
         for path in [path for path in snapshot if path.startswith("cohorts/2026/homework/")]:
             del snapshot[path]
         return snapshot
+
+    def _with_lesson_anchor(self, lesson_slug: bytes) -> dict[str, bytes]:
+        snapshot = fixture_snapshot()
+        path = "cohorts/2026/homework/01-agentic-rag/homework.yaml"
+        snapshot[path] = snapshot[path].replace(
+            b"    id: reflection\n", b"    id: reflection\n    lesson: " + lesson_slug + b"\n"
+        )
+        return snapshot
+
+    def test_a_question_anchors_to_a_lesson_of_its_module(self) -> None:
+        import_course_repository_curriculum(make_command(self._with_lesson_anchor(b"01-lesson")))
+
+        anchored = Question.objects.get(source_question_id="reflection")
+        self.assertEqual(anchored.lesson.slug, "01-lesson")
+        self.assertIsNone(Question.objects.get(source_question_id="lesson-page-count").lesson)
+
+    def test_an_anchor_to_an_unknown_lesson_rejects_the_pull(self) -> None:
+        with self.assertRaises(CurriculumImportError) as raised:
+            import_course_repository_curriculum(
+                make_command(self._with_lesson_anchor(b"no-such-lesson"))
+            )
+        self.assertEqual(raised.exception.code, "question_lesson_unknown")
 
     def test_a_module_taught_without_homework_is_placed_with_none(self) -> None:
         """LLM Zoomcamp 2026 ran modules 6 and 7 with no homework."""

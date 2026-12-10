@@ -2,7 +2,7 @@
 
 The top announcement strip (previously ``templates/core/_academy_banner.html``)
 was removed everywhere so the site does not center on the Academy.  Only the
-fourteen pages added in the 2026-12-06 internal-link expansion (plus the
+thirteen pages remaining from the 2026-12-06 internal-link expansion (plus the
 slashless ``/docs/general`` alias) carry an ordinary inline sentence with a
 link to ``/academy/ai-engineering/`` and the ``utm_content`` value below.
 
@@ -37,7 +37,6 @@ ACADEMY_INLINE_LINK_PATHS: dict[str, str] = {
     "/blog/8-newsletters-for-data-science-ai-and-ml-enthusiasts.html": (
         "8-newsletters-for-data-science-ai-and-ml-enthusiasts"
     ),
-    "/events": "events",
     "/wiki": "wiki",
     "/podcast": "podcast",
     "/docs/general/": "docs-general",

@@ -23,6 +23,7 @@ from django.utils import timezone
 from accounts.models import User
 from accounts.services import newsletter_consent
 from accounts.services.newsletter_relay import (
+    CHECKED_CONSENT_HANDLER,
     CONSENT_HANDLER,
     MAX_ATTEMPTS,
     OPT_OUT_HANDLER,
@@ -118,11 +119,13 @@ class NewsletterRelaySyncTests(TestCase):
             ],
         )
         self.assertEqual(relay_keys(request), {f"Bearer {NEWSLETTER_KEY}"})
-        intent = JobIntent.objects.get(handler=CONSENT_HANDLER)
+        # A signup box's consent checks Relay for an opt-out before pushing (#670).
+        intent = JobIntent.objects.get(handler=CHECKED_CONSENT_HANDLER)
         self.assertEqual(intent.payload, {"user_id": user.pk})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
         self.assertEqual(run_intent(intent.pk), "not_claimed")
-        request.assert_called_once()
+        # One opt-out read and one write; a rerun calls Relay no more.
+        self.assertEqual(request.call_count, 2)
 
     def test_pending_consent_is_not_pushed_until_the_link_is_clicked(self, request):
         user = self.social_user()

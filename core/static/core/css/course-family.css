@@ -1,0 +1,682 @@
+/* Course family landing page (/courses/<slug>): the certificate preview and
+   the page's own chapters.  Linked through
+   {% design_system_css "course-registration" "course-family" %} after the
+   registration sheet, hashed, minified and served immutable -- it used to be
+   inlined into the page's <style> (intake 1c968197). */
+
+/* Shared certificate-preview rules, included by the course landing
+   pages inside their own <style> element.  The markup is
+   _certificate_preview.html: the certificate the platform issues,
+   drawn from the generator that renders the real ones
+   (banner-generator's dtc-zoomcamp-certificate) at its own 16:9
+   proportions. */
+
+/* The artifact's own colours.  The real certificate is a white sheet
+   with blue lettering whatever theme the reader browses in, so these
+   tokens do not mirror in dark mode the way page colours do — the card
+   is a picture of the artifact, not a surface of the page. */
+:root {
+  --cert-paper: #ffffff;
+  --cert-ink: #202121;
+  --cert-accent: #2056a2;
+  --cert-rule: #a8a8a8;
+  /* The family landing page's ground. */
+  --page: var(--lavender);
+}
+
+/* The card is sized by its container, and everything on the sheet
+   scales in cqw, so the picture keeps the issued sheet's proportions
+   from the phone to the desktop. */
+.certificate-preview {
+  container-type: inline-size;
+  margin: 0 auto;
+  max-width: 40rem;
+  width: 100%;
+}
+
+/* The sheet: the artifact's 16:9 canvas wearing the generator's own
+   corner art.  The shadow is the system's hard card offset, so the
+   card sits in the page the way its neighbours do. */
+.certificate-preview-sheet {
+  aspect-ratio: 16 / 9;
+  background-color: var(--cert-paper);
+  background-image: url("../../courses/certificate-main-deco.svg");
+  background-size: 100% 100%;
+  border-radius: var(--radius-media);
+  color: var(--cert-ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  letter-spacing: 0.1em;
+  text-align: center;
+  text-transform: uppercase;
+  width: 100%;
+}
+
+.certificate-preview-top,
+.certificate-preview-middle,
+.certificate-preview-bottom {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+}
+
+.certificate-preview p {
+  margin: 0;
+}
+
+/* The statement block: the logo, then the title under it. */
+.certificate-preview-logo {
+  margin: 3.65cqw 0 3.33cqw;
+  width: 20.47cqw;
+}
+
+.certificate-preview-title {
+  font-size: 2.34cqw;
+  font-weight: 600;
+  line-height: 1.49;
+  margin-bottom: 1.88cqw;
+}
+
+/* The awarded-to block: the kicker, then the graduate's name between
+   the triangle marks, in the artifact's blue. */
+.certificate-preview-middle p {
+  font-size: 1.82cqw;
+  line-height: 1.49;
+}
+
+.certificate-preview-name-row {
+  align-items: center;
+  display: inline-flex;
+  gap: 1.77cqw;
+  margin-top: 1.4cqw;
+}
+
+.certificate-preview-name {
+  color: var(--cert-accent);
+  font-size: 4.94cqw;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.certificate-preview-name-deco {
+  height: 1.88cqw;
+  width: auto;
+}
+
+/* The completing block: the kicker, the course line, then the
+   signature over its rule.  Its padding is the sheet's bottom margin:
+   the space-between distribution above it can stretch, this cannot,
+   so the signature keeps the artifact's air below it even with the
+   issued copy's number and date rows left off. */
+.certificate-preview-bottom {
+  padding-bottom: 5.2cqw;
+}
+
+.certificate-preview-course-block p {
+  font-size: 1.82cqw;
+  line-height: 1.49;
+}
+
+.certificate-preview-course {
+  color: var(--cert-accent);
+  font-size: 2.86cqw;
+  font-weight: 700;
+  line-height: 1.15;
+  max-width: 78cqw;
+}
+
+/* The signature block: the mark over its rule, the role under it.
+   The block is as wide as the role line — the rule stays the
+   artifact's narrower one, centred beneath the mark. */
+.certificate-preview-signature {
+  align-items: center;
+  display: flex;
+  flex-direction: column;
+  margin-top: 2.6cqw;
+}
+
+.certificate-preview-signature-img {
+  display: block;
+  height: 3.18cqw;
+  margin: 0 auto;
+  object-fit: contain;
+  width: 19.9cqw;
+}
+
+.certificate-preview-signature-rule {
+  background: var(--cert-rule);
+  height: max(1px, 0.11cqw);
+  width: 20.83cqw;
+}
+
+.certificate-preview-signature p {
+  font-size: 1.82cqw;
+  line-height: 1.49;
+  white-space: nowrap;
+}
+
+/* The registration section (#register): one card at the entrance
+   pages' width (the sign-in card's 27rem column plus the panel's
+   inset), so the card frames its single inner column with no void on
+   the right; the application callout shares the same edge. */
+.course-register .registration-panel,
+.course-register .registration-application {
+  margin-inline: auto;
+  max-width: 30rem;
+}
+
+/* The card is centred in the column (owner request 2026-12-09), so the
+   section heading and its sentence centre over it. */
+.course-register .band-head {
+  text-align: center;
+}
+.course-register h2 {
+  scroll-margin-top: var(--space-6);
+}
+
+
+/* --- hero --------------------------------------------------------- */
+
+.family-hero .breadcrumbs {
+  margin-bottom: var(--space-eyebrow);
+  margin-top: calc(var(--space-3) * -1);
+}
+
+.family-hero h1 {
+  font-size: clamp(2.1rem, 4.9vw, 3.4rem);
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+
+/* The registered state stands where the primary button would: one
+   status line per application state, the existing status pill flush on
+   the left axis with its sentence, the secondary actions on their own
+   row so every state wraps the same way. */
+.family-action-status {
+  align-items: center;
+  color: var(--ink);
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  font-weight: 700;
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+  min-height: 2.75rem;
+}
+
+.family-action-status .status-pill {
+  flex: none;
+}
+
+.family-action-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.family-chapter .band-link {
+  align-items: center;
+  display: inline-flex;
+  min-height: 2.75rem;
+}
+
+/* --- chapter rhythm ------------------------------------------------ */
+
+/* The shared course sections (intro, program and schedule) take the
+   same chapter frame as the page's own chapters.  Space, not a dashed
+   seam, divides one chapter from the next (owner, 2026-12-09: "too many
+   stripes"); the one seam left on the page opens the closing "how to
+   take it" chapter. */
+.family-chapter,
+.registration-section,
+.registration-section + .registration-section {
+  border-top: 0;
+  margin-top: var(--space-8);
+  padding-top: 0;
+}
+
+.family-chapter.family-register {
+  border-top: var(--seam);
+  padding-top: var(--space-section);
+}
+
+.registration-section:first-child,
+.family-chapter:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: var(--space-2);
+}
+
+.family-chapter h2 {
+  scroll-margin-top: 1.5rem;
+}
+
+/* Instructors: the shared people block in a grid.  The list's divider
+   between stacked people would cut across a grid row, so it goes. */
+.family-instructor-grid > .person-about + .person-about {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* Not the registration panel: its hints, errors and fineprint keep their
+   own size, spacing and status colour (designer review 620a9e02). */
+.family-chapter .card:not(.registration-panel) p {
+  color: var(--body-text);
+  font-size: 0.95rem;
+  margin: 0;
+}
+
+.family-audience .card h3 {
+  font-size: 1.1rem;
+}
+
+/* --- join: two option cards side by side (cohort vs self-paced) ---- */
+
+.family-join {
+  align-items: stretch;
+  display: grid;
+  gap: var(--space-5);
+}
+
+.family-register-card .chip,
+.family-materials-card .chip {
+  align-self: flex-start;
+  justify-self: start;
+}
+
+.family-register-card h3 {
+  font-size: clamp(1.45rem, 2.8vw, 1.95rem);
+  line-height: 1.15;
+}
+
+.family-option-list {
+  color: var(--body-text);
+  display: grid;
+  font-size: 0.95rem;
+  gap: var(--space-2);
+  line-height: 1.5;
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+}
+
+.family-spec-rows {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 0;
+}
+
+.family-spec-row {
+  align-items: baseline;
+  border-bottom: var(--rule);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  justify-content: space-between;
+  padding-bottom: var(--space-2);
+}
+
+.family-spec-row dd {
+  color: var(--ink);
+  font-weight: 700;
+  margin: 0;
+  text-align: right;
+}
+
+/* The slab spans the column, so its approval note runs to it too
+   rather than stopping at the shared reading measure. */
+.family-register-card .registration-approval p {
+  max-width: none;
+}
+
+.family-materials-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-6);
+}
+
+.family-materials-card h3 {
+  font-size: clamp(1.35rem, 2.4vw, 1.65rem);
+  line-height: 1.2;
+}
+
+.family-card-actions {
+  margin-top: auto;
+}
+
+/* --- journey: the stage list ---------------------------------------
+   The course family journey (`core/_stage_card.html` with `as_row`): the
+   three stages as stacked rows of one card, at the column's full width,
+   so a heading never wraps to three lines in a third of the column.  The
+   illustration sits in a narrow column at the left, the badge and heading
+   beside it, the description under the heading.  Every badge is the
+   numbered-steps list's lavender, turning through the drawn-circle
+   rotations by position; no stage is filled differently.  On a phone the
+   drawing shrinks to a thumbnail beside the badge and heading and the
+   description runs the card's full width under them. */
+.stage-list {
+  display: grid;
+  gap: 0;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-card);
+}
+
+.stage-row {
+  align-items: start;
+  column-gap: var(--space-5);
+  display: grid;
+  grid-template-columns: 9rem minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  padding-block: var(--space-4);
+  row-gap: var(--space-2);
+}
+
+.stage-row + .stage-row {
+  border-top: var(--rule);
+}
+
+.stage-row-figure {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+}
+
+.stage-row-figure .doodle {
+  aspect-ratio: 4 / 3;
+  height: auto;
+  object-fit: contain;
+  width: 100%;
+}
+
+.stage-row-head {
+  align-items: start;
+  display: flex;
+  gap: var(--space-3);
+  grid-column: 2;
+}
+
+.stage-row .step-number {
+  background: var(--indigo-soft);
+  color: var(--ink);
+}
+
+.stage-row:nth-child(3n + 2) .step-number {
+  border-radius: var(--drawn-circle-b);
+}
+
+.stage-row:nth-child(3n) .step-number {
+  border-radius: var(--drawn-circle-c);
+}
+
+.stage-row h3 {
+  font-size: 1.1rem;
+  line-height: 1.3;
+  margin: 0;
+  padding-top: calc((var(--step-badge-size) - 1lh) / 2);
+  text-wrap: balance;
+}
+
+/* Its colour, size and margin are the chapter's card text rule above. */
+.stage-row > p {
+  grid-column: 2;
+  line-height: 1.55;
+}
+
+@media (max-width: 35.99rem) {
+  .stage-list {
+    padding-inline: var(--space-4);
+  }
+
+  .stage-row {
+    column-gap: var(--space-3);
+    grid-template-columns: 4.5rem minmax(0, 1fr);
+    grid-template-rows: auto auto;
+  }
+
+  .stage-row-figure {
+    grid-row: 1;
+  }
+
+  .stage-row-head {
+    align-self: center;
+  }
+
+  .stage-row > p {
+    grid-column: 1 / -1;
+  }
+}
+
+/* --- intro facts: one card of record-backed facts --------------------- */
+
+.course-facts {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) var(--space-5);
+}
+
+.course-fact dt {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.course-fact dd {
+  color: var(--ink);
+  font-weight: 700;
+  line-height: 1.35;
+  margin: 0;
+}
+
+/* Beside the facts card the copy's pull question is the intro's lede in
+   plain type, not a second box next to the card (owner 2026-12-10: a facts
+   card, a meta line, a quote box and an outcome read as four blocks). */
+.registration-intro-with-facts blockquote {
+  background: none;
+  border: 0;
+  font-size: 1.25rem;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+}
+
+/* --- editions: one dashed row per edition --------------------------- */
+
+.family-edition-row {
+  --row-cols: minmax(0, 1fr) auto;
+  padding-block: var(--space-2);
+}
+
+.family-edition-row h3 {
+  font-size: 1.05rem;
+  margin: 0;
+}
+
+.family-edition-row h3 a {
+  align-items: center;
+  color: var(--ink);
+  display: inline-flex;
+  min-height: 2.75rem;
+  text-decoration: none;
+}
+
+.family-edition-row h3 a:hover,
+.family-edition-row h3 a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.family-edition-meta {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+
+/* --- what people built ---------------------------------------------- */
+
+/* The live numbers open the chapter, above the projects. */
+.family-outcomes {
+  margin-bottom: var(--space-5);
+}
+
+.family-proof {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.family-proof + .family-proof-gallery {
+  margin-top: var(--space-5);
+}
+
+/* A plain card: the repository name is the title, its link stretched
+   over the whole card; the byline is an ordinary line whose learner
+   link stays reachable above that overlay.  Both keep a 44px target as
+   padding the layout does not see. */
+.family-proof-gallery > .card {
+  gap: var(--space-1);
+  position: relative;
+}
+
+.family-proof-card h3 {
+  font-size: 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.family-proof-card h3 a,
+.family-proof-byline a {
+  --target: 2.75rem;
+  display: inline-block;
+  margin-block: calc((1lh - var(--target)) / 2);
+  padding-block: calc((var(--target) - 1lh) / 2);
+}
+
+.family-proof-card h3 a {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.family-proof-card h3 a::after {
+  content: "";
+  inset: 0;
+  position: absolute;
+}
+
+.family-proof-card h3 a:hover,
+.family-proof-card h3 a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.family-proof-repo {
+  color: var(--muted);
+  font-size: 0.8rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.family-proof-topics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.family-proof-byline {
+  color: var(--body-text);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.family-proof-byline a {
+  color: inherit;
+  position: relative;
+  z-index: 3;
+}
+
+/* A list that ends a chapter does not draw its own last rule: the
+   space before the next chapter already divides it. */
+.family-chapter > .row-list > :last-child {
+  border-bottom: 0;
+}
+
+/* --- wide ------------------------------------------------------------ */
+
+@media (min-width: 48rem) {
+  /* The intro and its facts card share the content column: the card
+     at the left, the copy at its reading measure beside it, so the
+     column has no empty half (owner, 2026-12-09: "free space"). */
+  .registration-intro-with-facts {
+    align-items: start;
+    column-gap: var(--space-6);
+    display: grid;
+    grid-template-columns: 16rem minmax(0, 1fr);
+  }
+
+  .registration-intro-with-facts > .course-facts {
+    grid-row: 1 / span 2;
+    margin-bottom: 0;
+  }
+
+  .registration-intro-with-facts > :not(.course-facts) {
+    grid-column: 2;
+  }
+
+  /* Two side-by-side option cards: join a live cohort vs learn
+     self-paced now, equal height with clear comparison lists. */
+  .family-join.has-two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .family-register-card .featured-main {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+}
+
+/* --- narrow: reshape, not reflow ----------------------------------- */
+
+/* Phone only (below 36rem): the closing actions span the column. */
+@media (max-width: 35.99rem) {
+  .family-card-actions .cta,
+  .family-proof .cta {
+    justify-content: center;
+    width: 100%;
+  }
+}
+
+@media (max-width: 47.99rem) {
+  .family-chapter,
+  .registration-section {
+    margin-top: var(--space-7);
+  }
+
+  .featured.family-register-card {
+    border-radius: var(--radius-card);
+    padding: var(--space-5);
+  }
+
+  .family-proof {
+    align-items: stretch;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  /* Three projects make the point on a phone; the full gallery is one
+     tap away, so the rest of the preview does not become a wall. */
+  .family-proof-gallery > .card:nth-child(n + 4) {
+    display: none;
+  }
+
+}

@@ -44,6 +44,14 @@ from test_support.safety import (
 PUBLIC_FIXTURE_ROOT = Path(__file__).resolve().parent / "test_support" / "fixtures" / "public"
 OFFLINE_ROUTE_FIXTURES: dict[str, tuple[str, str, str]] = {}
 EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
+    # The course download's Weekly form answers a bad address with its retry page.
+    "test_download_chapter_signup_and_states": (
+        (re.compile(r"^/resources/ml-zoomcamp-roadmap-tracker/subscribe$"), 400),
+    ),
+    # The Resources form answers a missing newsletter box with its own page, 400.
+    "test_catalogue_detail_and_download": (
+        (re.compile(r"^/resources/data-engineering-roadmap-tracker$"), 400),
+    ),
     "test_unknown_same_origin_image_reaches_the_media_view": (
         (re.compile(r"^/images/not-a-recorded-media-object\.png$"), 404),
     ),
@@ -100,6 +108,10 @@ EXPECTED_LOCAL_RESPONSES: dict[str, tuple[tuple[re.Pattern[str], int], ...]] = {
     ),
     "test_staff_preview_combobox_opens_when_typed_before_scripts_finish": (
         (re.compile(r"^/studio/surveys/browser-draft-race/preview/$"), 400),
+    ),
+    # The partner-code form deliberately submits an off-site destination first.
+    "test_operator_creates_and_disables_a_code_and_the_link_routes": (
+        (re.compile(r"^/studio/partners/$"), 400),
     ),
     "test_preview_token_and_response_matrix_are_safe": (
         (re.compile(r"^/private/preview/$"), 400),
@@ -508,13 +520,15 @@ def pytest_runtest_makereport(item: pytest.Item, call):
 def _fresh_public_media_store() -> Generator[None]:
     """Drop the process-cached media stores so an upload never leaks into the next test."""
 
-    from content.media_store import _build_media_store
+    from content.media_store import _build_media_store, clear_original_cache
     from core.ttl_cache import clear_all_ttl_caches
 
     _build_media_store.cache_clear()
+    clear_original_cache()
     clear_all_ttl_caches()
     yield
     _build_media_store.cache_clear()
+    clear_original_cache()
     clear_all_ttl_caches()
 
 
@@ -924,12 +938,19 @@ def context(
     def configure_page(page) -> None:
         original_screenshot = page.screenshot
         original_close = page.close
+        screenshot_depth = 0
+        page._dtc_screenshot_depth = 0
 
         def screenshot_without_private_values(*args, **kwargs):
+            nonlocal screenshot_depth
             page.evaluate(_SCREENSHOT_REDACTION_SCRIPT)
+            screenshot_depth += 1
+            page._dtc_screenshot_depth = screenshot_depth
             try:
                 return original_screenshot(*args, **kwargs)
             finally:
+                screenshot_depth -= 1
+                page._dtc_screenshot_depth = screenshot_depth
                 page.evaluate(
                     "globalThis.__dtcRestoreScreenshotValues?.(); "
                     "delete globalThis.__dtcRestoreScreenshotValues;"
@@ -1000,6 +1021,19 @@ def context(
             dialog.dismiss()
 
         def record_failed_request(failed) -> None:
+            parsed_failed = urlsplit(failed.url)
+            if (
+                screenshot_depth > 0
+                and failed.failure == "net::ERR_ABORTED"
+                and failed.resource_type == "image"
+                and allowed_origin == f"{parsed_failed.scheme}://{parsed_failed.netloc}"
+            ):
+                # Chromium's full-page screenshot temporarily overrides device
+                # metrics, causing responsive ``srcset`` images to switch widths
+                # and abort the superseded candidate with ``net::ERR_ABORTED``
+                # while the viewport-matched candidate finishes 200 OK.
+                cancellation_tracker.request_finished(failed)
+                return
             tracked_navigation_abort = cancellation_tracker.track_abort(
                 page,
                 failed,

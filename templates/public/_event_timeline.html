@@ -86,9 +86,20 @@
                     {% if event.has_started %}
                       {% if event.has_youtube_link %}
                         · Recording on YouTube
+                      {% elif show_registration_state %}
+                        · Past
                       {% endif %}
                     {% else %}
                       · Live online
+                      {% if show_registration_state %}
+                        {% if event.series_seat_state == 'confirmed' %}
+                          · Registered
+                        {% elif event.series_seat_state == 'skipped' %}
+                          · Skipped
+                        {% else %}
+                          · Registration open
+                        {% endif %}
+                      {% endif %}
                     {% endif %}
                   </span>
                 </li>
@@ -138,9 +149,24 @@
                   </li>
                 {% endif %}
               </ul>
-              {% if event.cohort %}
+              {% if event.series_can_skip %}
+                <form method="post" class="series-skip"
+                      action="{% url 'event-series-skip' slug=series.slug public_id=event.public_id %}">
+                  {% csrf_token %}
+                  <button type="submit" class="cta cta-secondary cta-compact interactive-lift"
+                          aria-label="Skip this session: {{ event.title }}">
+                    Skip this session
+                  </button>
+                </form>
+              {% endif %}
+              {% if event.cohort or event.series and not hide_series_chip %}
                 <p class="event-item-cohort">
-                  {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                  {% if event.series and not hide_series_chip %}
+                    {% include "public/_event_series_chip.html" with series=event.series only %}
+                  {% endif %}
+                  {% if event.cohort %}
+                    {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                  {% endif %}
                 </p>
               {% endif %}
             </div>

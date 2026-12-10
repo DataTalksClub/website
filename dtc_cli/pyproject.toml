@@ -4,16 +4,22 @@ build-backend = "hatchling.build"
 
 [project]
 name = "dtc-cli"
-version = "0.1.0"
+version = "0.3.0"
 description = "Command-line client for the DataTalks.Club website management API"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 dependencies = [
     "click>=8.1.0",
+    # Shared CLI device login (community_base.device_login over
+    # DataTalksClub/auth dtc_device_login); the site pins the same release.
+    "community-base @ git+https://github.com/DataTalksClub/community-base@v0.5.51",
     "httpx>=0.27.0",
 ]
 
 [project.scripts]
 dtc = "dtc_cli.cli:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["dtc_cli"]

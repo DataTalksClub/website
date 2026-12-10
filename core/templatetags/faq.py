@@ -5,10 +5,8 @@ data shape: an iterable of items carrying ``question`` and either
 ``answer_html`` (a rendered, sanitised fragment) or ``answer`` (plain text),
 with an optional ``id`` for a deep link.  Items may be mappings or objects.
 
-Two decisions are made here rather than by each page:
+One decision is made here rather than by each page:
 
-* ``faq_columns`` -- two columns only for four or more short items; anything
-  else reads as one column at the reading measure.
 * ``faq_structured_data`` -- the ``FAQPage`` JSON-LD, written from the same
   items the block draws, so the visible questions and the structured data can
   never disagree.
@@ -17,7 +15,7 @@ Copy that lives in a template stays there: the ``{% faq %}`` block tag
 collects its ``{% faqitem %}`` children and renders the same partial::
 
     {% load faq %}
-    {% faq items=family_faq_questions closing_url=slack_url closing_label="Join Slack" %}
+    {% faq heading="Frequent questions" items=family_faq_questions %}
       {% faqitem question="Is it really free?" unless_asked="free" %}
         Yes. Every video stays public.
       {% endfaqitem %}
@@ -47,13 +45,6 @@ from django.utils.safestring import SafeString, mark_safe
 from core.runtime_config import get_str_setting
 
 register = template.Library()
-
-#: Two columns need at least this many items; fewer leave a ragged half-row.
-TWO_COLUMN_MIN_ITEMS = 4
-#: An item is "short" when its question and answer stay within these lengths
-#: (plain text characters), so two side-by-side columns stay scannable.
-SHORT_QUESTION_CHARS = 90
-SHORT_ANSWER_CHARS = 280
 
 #: Cap large FAQPage JSON-LD payloads (such as 400-question course FAQ pages)
 #: so structured data stays fast and compact without duplicating hundreds of
@@ -95,21 +86,6 @@ def _truncate_answer_text(text: str, max_chars: int) -> str:
     if cutoff < max_chars // 2:
         cutoff = max_chars
     return text[:cutoff].rstrip(" ,;:-") + "…"
-
-
-@register.filter
-def faq_columns(items: Iterable[Any] | None) -> int:
-    """2 for four or more short items, otherwise 1."""
-
-    rows = list(items or ())
-    if len(rows) < TWO_COLUMN_MIN_ITEMS:
-        return 1
-    for item in rows:
-        if len(str(_field(item, "question") or "")) > SHORT_QUESTION_CHARS:
-            return 1
-        if len(answer_text(item)) > SHORT_ANSWER_CHARS:
-            return 1
-    return 2
 
 
 def faq_page_node(
@@ -166,7 +142,23 @@ def faq_structured_data(context: template.Context, items: Iterable[Any] | None) 
 
 _COLLECTOR = "_faq_collector"
 _BLOCK_OPTIONS = frozenset(
-    {"items", "closing", "closing_url", "closing_label", "permalinks", "structured_data"}
+    {
+        "items",
+        "heading",
+        "heading_id",
+        "note",
+        "count",
+        "section_id",
+        "section_class",
+        "more_questions",
+        "closing",
+        "closing_url",
+        "closing_label",
+        "closing_external",
+        "closing_html",
+        "permalinks",
+        "structured_data",
+    }
 )
 
 
@@ -184,6 +176,10 @@ class FaqNode(template.Node):
         request = context.get("request")
         if request is not None:
             render_context["request"] = request
+        elif context.get("faq_page_url"):
+            # A fragment rendered without a request (a shared public cache
+            # entry) still names its page in the structured data.
+            render_context["faq_page_url"] = context["faq_page_url"]
         return render_to_string("core/_faq.html", render_context)
 
 

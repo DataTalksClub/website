@@ -24,7 +24,6 @@ from courses.models import (
 from courses.registration import render_markdown
 from courses.services.course_context import (
     resolve_delivery_context,
-    context_query,
 )
 
 SHA = "a" * 40
@@ -104,6 +103,18 @@ class SharedWorldTestCase(TestCase):
         self.cohort_self_paced.shared_curriculum = self.shared
         self.cohort_self_paced.save()
 
+    def end_cohort(self) -> None:
+        """The 2026 cohort is over: its homework is scored, nothing is open."""
+
+        self.homework.state = "SC"
+        self.homework.save(update_fields=["state"])
+
+    def run_cohort(self) -> None:
+        """Make the 2026 cohort a running one: started a week ago, homework due ahead."""
+
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.save()
+
     def module_url(self) -> str:
         return reverse(
             "shared_module",
@@ -122,37 +133,6 @@ class SharedWorldTestCase(TestCase):
 
 
 class DeliveryContextTests(SharedWorldTestCase):
-    def test_explicit_query_resolves_and_beats_everything(self) -> None:
-        request = self.client.get(self.module_url() + "?cohort=self-paced").wsgi_request
-        context = resolve_delivery_context(request, self.course)
-
-        self.assertEqual(context.source, "explicit")
-        self.assertEqual(context.cohort.pk, self.cohort_self_paced.pk)
-        self.assertTrue(context.explicit)
-        self.assertTrue(context.varies_response)
-
-    def test_duplicate_query_value_is_invalid_without_fallback(self) -> None:
-        url = self.module_url() + "?cohort=2026&cohort=self-paced"
-        request = self.client.get(url).wsgi_request
-        context = resolve_delivery_context(request, self.course)
-
-        self.assertEqual(context.source, "invalid")
-        self.assertIsNone(context.cohort)
-
-    def test_malformed_query_value_is_invalid(self) -> None:
-        request = self.client.get(self.module_url() + "?cohort=2026!").wsgi_request
-        context = resolve_delivery_context(request, self.course)
-
-        self.assertEqual(context.source, "invalid")
-        self.assertIsNotNone(context.invalid_identifier)
-
-    def test_unknown_explicit_identifier_never_falls_back(self) -> None:
-        request = self.client.get(self.module_url() + "?cohort=2099").wsgi_request
-        context = resolve_delivery_context(request, self.course)
-
-        self.assertEqual(context.source, "invalid")
-        self.assertIsNone(context.cohort)
-
     def test_sole_enrollment_is_used_without_query(self) -> None:
         user = Enrollment.objects.create(
             student=get_user_model().objects.create_user(username="solo"),
@@ -166,7 +146,7 @@ class DeliveryContextTests(SharedWorldTestCase):
         self.assertEqual(context.cohort.pk, self.cohort_2026.pk)
         self.assertIsNotNone(context.enrollment)
 
-    def test_multiple_enrollments_choose_not_newest(self) -> None:
+    def test_multiple_enrollments_view_the_newest_own_cohort(self) -> None:
         user = get_user_model().objects.create_user(username="multi")
         Enrollment.objects.create(student=user, course=self.cohort_2026)
         Enrollment.objects.create(student=user, course=self.cohort_self_paced)
@@ -174,24 +154,20 @@ class DeliveryContextTests(SharedWorldTestCase):
         request.user = user
         context = resolve_delivery_context(request, self.course)
 
-        self.assertEqual(context.source, "chooser")
-        self.assertIsNone(context.cohort)
+        self.assertEqual(context.source, "newest_enrollment")
+        self.assertEqual(context.cohort, self.cohort_self_paced)
         self.assertTrue(context.has_multiple_enrollments)
 
-    def test_anonymous_chooser_context_stays_cache_eligible(self) -> None:
+    def test_anonymous_context_stays_cache_eligible(self) -> None:
         request = self.client.get(self.module_url()).wsgi_request
         context = resolve_delivery_context(request, self.course)
 
-        self.assertEqual(context.source, "chooser")
+        self.assertEqual(context.source, "none")
         self.assertFalse(context.varies_response)
-
-    def test_context_query_helper(self) -> None:
-        self.assertEqual(context_query(self.cohort_2026), "?cohort=2026")
-        self.assertEqual(context_query(None), "")
-
 
 class SharedRouteTests(SharedWorldTestCase):
     def test_shared_module_page_renders_anonymously(self) -> None:
+        self.end_cohort()
         response = self.client.get(self.module_url())
 
         self.assertEqual(response.status_code, 200)
@@ -199,11 +175,21 @@ class SharedRouteTests(SharedWorldTestCase):
         self.assertContains(response, self.lesson.title)
         self.assertNotIn("cohort=", response.get("Cache-Control", ""))
 
-        # A first-time visitor (no explicit, remembered, or sole-enrollment
-        # cohort) is not asked to choose a delivery first: the module names
-        # each cohort's homework for it directly.
+        # No cohort is running: this is the self-paced page.  The homework is
+        # content -- named, with no cohort, deadline or status.
         self.assertNotContains(response, "How are you taking this course?")
         self.assertNotContains(response, "Choose a delivery")
+        self.assertContains(response, self.homework.title)
+        self.assertTrue(response.context["rail_self_paced"])
+        self.assertNotContains(response, "2026 cohort")
+        self.assertNotContains(response, "status-pill")
+        self.assertContains(response, "practice, not graded")
+
+    def test_running_cohort_names_its_homework_deadline(self) -> None:
+        self.run_cohort()
+        response = self.client.get(self.module_url())
+
+        self.assertFalse(response.context["rail_self_paced"])
         self.assertContains(response, self.homework.title)
         self.assertContains(response, "2026 cohort")
 
@@ -289,17 +275,17 @@ class SharedRouteTests(SharedWorldTestCase):
             ),
         )
 
-    def test_cohort_page_module_link_carries_the_cohort_context(self) -> None:
-        """The cohort page's module link resolves the module page's own panel.
+    def test_cohort_page_module_link_is_the_clean_module_path(self) -> None:
+        """The cohort page links the cohort-free module page.
 
-        Regression test: the cohort page used to link into the shared module
-        page with a bare path, so a reader arriving from
-        ``cohorts/<identifier>`` still hit the module page's full "how are
-        you taking this course" chooser -- even though the delivery was
-        already unambiguous from how they got there.  The link must carry
-        ``?cohort=`` the same way a shared lesson link does, so the module
-        page's own delivery panel resolves and collapses to the quiet link.
+        The module page resolves the reader's own cohort from their
+        enrollment: nothing is carried in a query or the session.
         """
+
+        self.run_cohort()
+        user = get_user_model().objects.create_user(username="cohort-visitor")
+        Enrollment.objects.create(student=user, course=self.cohort_2026)
+        self.client.force_login(user)
 
         response = self.client.get(
             reverse(
@@ -311,7 +297,7 @@ class SharedRouteTests(SharedWorldTestCase):
             )
         )
         flow = response.context["curriculum_flow"]
-        self.assertTrue(flow[0].url.endswith(f"?cohort={self.cohort_2026.identifier}"))
+        self.assertEqual(flow[0].url, self.module_url())
 
         module_response = self.client.get(flow[0].url)
         self.assertEqual(module_response.status_code, 200)
@@ -357,25 +343,38 @@ class SharedRouteTests(SharedWorldTestCase):
             404,
         )
 
-    def test_explicit_context_marks_response_private(self) -> None:
-        response = self.client.get(self.lesson_url() + "?cohort=2026")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertIn("no-store", response["Cache-Control"])
-        self.assertIn("private", response["Cache-Control"])
-
     def test_clean_anonymous_lesson_stays_public_cache_eligible(self) -> None:
         response = self.client.get(self.lesson_url())
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("no-store", response.get("Cache-Control", ""))
 
-    def test_self_paced_panel_promises_no_deadlines(self) -> None:
-        response = self.client.get(self.lesson_url() + "?cohort=self-paced")
+    def test_self_paced_page_promises_no_deadlines(self) -> None:
+        self.end_cohort()
+        user = get_user_model().objects.create_user(username="self-paced-reader")
+        Enrollment.objects.create(student=user, course=self.cohort_self_paced)
+        self.client.force_login(user)
+        response = self.client.get(self.lesson_url())
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "self-paced")
-        self.assertNotContains(response, "Homework 1")
+        self.assertEqual(response.context["delivery_cohort"], self.cohort_self_paced)
+        self.assertTrue(response.context["rail_self_paced"])
+        # The homework is content: its title, with no deadline and no status.
+        self.assertContains(response, "Homework 1")
+        self.assertNotContains(response, 'class="rail-unit-due"')
+        self.assertNotContains(response, 'class="status-pill')
+
+    def test_a_cohort_visit_leaves_nothing_in_the_session(self) -> None:
+        user = get_user_model().objects.create_user(username="two-cohorts")
+        Enrollment.objects.create(student=user, course=self.cohort_2026)
+        Enrollment.objects.create(student=user, course=self.cohort_self_paced)
+        self.client.force_login(user)
+        self.client.get(reverse("cohort", args=[self.course.slug, "2026"]))
+
+        self.assertFalse(
+            [key for key in self.client.session.keys() if key.startswith("course-context")]
+        )
+        self.assertNotContains(self.client.get(self.module_url()), "Viewing as")
 
     def test_authenticated_read_never_creates_an_enrollment(self) -> None:
         user = get_user_model().objects.create_user(username="window-shopper")
@@ -460,7 +459,10 @@ class LessonExternalLinkTests(SharedWorldTestCase):
             archive_commit_sha=archive_sha,
         )
 
-        response = self.client.get(self.lesson_url() + f"?cohort={archive_cohort.identifier}")
+        user = get_user_model().objects.create_user(username="archive-alumnus")
+        Enrollment.objects.create(student=user, course=archive_cohort)
+        self.client.force_login(user)
+        response = self.client.get(self.lesson_url())
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'href="' + archive_cohort.archive_url + '"')
@@ -471,7 +473,7 @@ class LessonExternalLinkTests(SharedWorldTestCase):
 
 
 class ModulePageCourseRailTests(SharedWorldTestCase):
-    """The module page: the course rail beside the module's syllabus (A+B)."""
+    """The module page: the one-module rail beside the module's syllabus."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -512,28 +514,34 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
     def lesson_path(self, lesson) -> str:
         return reverse("shared_lesson", args=[self.course.slug, lesson.module.slug, lesson.slug])
 
-    def test_rail_lists_every_module_with_the_current_one_open(self) -> None:
+    def test_rail_is_this_module_only_with_its_neighbours(self) -> None:
         response = self.client.get(self.module_url())
         body = response.content.decode()
 
         self.assertContains(response, 'data-testid="course-rail"')
-        self.assertContains(response, "Course contents")
-        self.assertContains(response, "2 modules · 3 lessons")
-        self.assertIn('data-module="01-agentic-rag"', body)
-        self.assertIn('data-module="02-vector-search"', body)
+        self.assertContains(response, "Module contents")
+        self.assertContains(response, "Module 1 · 2 lessons")
         rail = body[body.index('data-testid="course-rail"') :]
-        # The current module opens into its lessons and homework; the next
-        # one stays a single row.
+        # Back to the course, this module's lessons and homework, and the
+        # next module as one arrow link: no other module's rows.
+        self.assertIn(
+            f'href="{reverse("course_family", args=[self.course.slug])}" '
+            'data-testid="rail-course-link"',
+            " ".join(rail.split()),
+        )
         self.assertIn(self.lesson_path(self.lesson_2), rail)
         self.assertIn('data-testid="rail-homework"', rail)
         self.assertNotIn("Embeddings", rail)
+        self.assertNotIn("course-rail-module", rail)
+        self.assertIn('aria-label="Next module: Vector Search"', rail)
+        self.assertNotIn("Previous module:", rail)
         self.assertIn('aria-current="page"', rail[: rail.index("Introduction")])
 
-    def test_no_eyebrows_and_no_next_module_label(self) -> None:
+    def test_no_module_of_count_and_no_other_module_rows(self) -> None:
         response = self.client.get(self.module_url())
 
         self.assertNotContains(response, "Module 1 of")
-        self.assertNotContains(response, "Next module")
+        self.assertNotContains(response, "modules ·")
 
     def test_anonymous_visitor_gets_no_progress_and_starts_lesson_one(self) -> None:
         response = self.client.get(self.module_url())
@@ -545,7 +553,10 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
         self.assertEqual(response.context["primary_action"]["url"], self.lesson_path(self.lesson))
         self.assertContains(response, 'class="cta cta-primary', count=1)
 
-    def test_anonymous_visitor_is_sent_to_an_open_registration(self) -> None:
+    def test_open_registration_is_secondary_and_lesson_one_stays_primary(self) -> None:
+        """Lessons need no account: the primary action opens lesson 1 even while
+        registration is open, and registration is the secondary action."""
+
         from courses.models import RegistrationCampaign
 
         RegistrationCampaign.objects.create(
@@ -555,8 +566,27 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
         response = self.client.get(self.module_url())
 
         action = response.context["primary_action"]
-        self.assertEqual(action["label"], "Register to start lesson 1")
-        self.assertEqual(action["url"], reverse("registration_campaign", args=["llm-2026"]))
+        self.assertEqual(action["label"], "Start lesson 1")
+        self.assertEqual(action["url"], self.lesson_path(self.lesson))
+        registration = response.context["registration_action"]
+        registration_url = reverse("registration_campaign", args=["llm-2026"])
+        self.assertEqual(registration["url"], registration_url)
+        self.assertContains(response, 'class="cta cta-primary', count=1)
+        self.assertContains(response, 'class="cta cta-secondary')
+        self.assertContains(response, f'href="{registration_url}"')
+        self.assertNotContains(response, "Register to start lesson 1")
+
+    def test_signed_in_learner_gets_no_registration_action(self) -> None:
+        from courses.models import RegistrationCampaign
+
+        RegistrationCampaign.objects.create(
+            slug="llm-2026", title="LLM Zoomcamp", current_course=self.cohort_2026
+        )
+        self.sign_in()
+
+        response = self.client.get(self.module_url())
+
+        self.assertIsNone(response.context["registration_action"])
 
     def test_signed_in_learner_continues_with_the_first_unread_lesson(self) -> None:
         self.sign_in(self.lesson)
@@ -566,7 +596,6 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
         self.assertEqual(response.context["primary_action"]["label"], "Continue with lesson 2")
         self.assertContains(response, 'data-testid="module-progress"')
         self.assertContains(response, "1 of 2 lessons done")
-        self.assertContains(response, "1/2")
         self.assertContains(
             response, '<span class="read-indicator is-read" aria-hidden="true">✓</span>', html=False
         )
@@ -598,6 +627,7 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
 
         from courses.models import Question
 
+        self.run_cohort()
         self.homework.state = "OP"
         self.homework.save(update_fields=["state"])
         Question.objects.create(homework=self.homework, text="First?", question_type="FF")
@@ -613,8 +643,8 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
         self.assertIn("status-pill", row)
         self.assertNotContains(response, 'data-testid="homework-rail-steps"')
 
-    def test_a_long_module_shows_a_window_of_lessons_around_the_reader(self) -> None:
-        from courses.models import SharedLessonReadState
+    def test_a_long_module_lists_every_lesson(self) -> None:
+        """One module on the rail leaves room for all of it: nothing is folded away."""
 
         extra = [
             SharedLesson.objects.create(
@@ -629,28 +659,15 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
             )
             for index in range(2, 16)
         ]
-        lessons = [self.lesson, self.lesson_2, *extra]
-        user = self.sign_in()
-        for lesson in lessons[:9]:
-            SharedLessonReadState.objects.create(user=user, shared_lesson=lesson)
-
         response = self.client.get(self.module_url())
         body = response.content.decode()
         rail = body[body.index("data-rail-lessons") :]
         rail = rail[: rail.index("</ol>")]
 
-        self.assertIn("Show all 16 lessons", rail)
-        for lesson in lessons[6:12]:  # three read ones, the next one, two after
-            row = rail[: rail.index(f"/{lesson.slug}")]
-            self.assertNotIn("rail-unit-extra", row[row.rindex("<li") :])
-        for lesson in (lessons[0], lessons[5], lessons[12], lessons[15]):
-            row = rail[: rail.index(f"/{lesson.slug}")]
-            self.assertIn("rail-unit-extra", row[row.rindex("<li") :])
-
-    def test_a_short_module_shows_every_lesson(self) -> None:
-        response = self.client.get(self.module_url())
-
-        self.assertNotContains(response, ' rail-unit-extra"')
+        for lesson in (self.lesson, self.lesson_2, *extra):
+            self.assertIn(f"/{lesson.slug}", rail)
+        self.assertNotContains(response, "Show all")
+        self.assertNotContains(response, "rail-unit-extra")
         self.assertNotContains(response, 'class="rail-more"')
 
     def test_anonymous_homework_row_has_no_steps(self) -> None:
@@ -658,17 +675,36 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
 
         self.assertNotContains(response, 'data-testid="homework-rail-steps"')
 
-    def test_self_paced_delivery_shows_no_other_cohorts_homework(self) -> None:
-        response = self.client.get(self.module_url() + "?cohort=self-paced")
+    def test_self_paced_page_homework_row_is_content(self) -> None:
+        """No cohort running: the row is the title, linking the module's own homework page."""
 
-        self.assertIsNone(response.context["rail_homework"])
-        self.assertNotContains(response, 'data-testid="rail-homework"')
+        self.end_cohort()
+        user = self.sign_in()
+        self.assertTrue(user.is_authenticated)
+        response = self.client.get(self.module_url())
+        body = response.content.decode()
+
+        self.assertTrue(response.context["rail_self_paced"])
+        self.assertIsNone(response.context["rail_homework_state"])
+        row = body[body.index('data-testid="rail-homework"') :]
+        row = row[: row.index("</li>")]
+        self.assertIn("data-self-paced", row)
+        self.assertIn(self.homework.title, row)
+        self.assertIn(
+            reverse("shared_module_homework", args=[self.course.slug, self.module.slug]), row
+        )
+        self.assertNotIn("status-pill", row)
+        self.assertNotIn("rail-unit-due", row)
+        self.assertNotIn("target=", row)
+        self.assertNotContains(
+            response, reverse("cohort_homework", args=[self.course.slug, "2026", "hw1"])
+        )
 
     def test_lesson_page_carries_the_same_course_rail(self) -> None:
         response = self.client.get(self.lesson_url())
         body = response.content.decode()
 
         self.assertContains(response, 'data-testid="course-rail"')
-        self.assertIn('data-module="02-vector-search"', body)
+        self.assertIn('data-testid="rail-course-link"', body)
         rail = body[body.index('data-testid="course-rail"') :]
         self.assertIn('aria-current="page"', rail)

@@ -4,34 +4,115 @@ Routes ORM reads to the ``replica`` database alias (e.g. a local streaming
 standby) only inside safe HTTP ``GET``/``HEAD`` requests that have not written
 to the database and do not carry a recent-write cookie.  All writes, unsafe
 HTTP methods, background workers, and management commands stay on ``default``.
+Only a request that actually wrote sets the recent-write cookie; an unsafe
+request that changed nothing reads from ``default`` but does not pin the
+visitor's next requests there.
+
+"Has written" means a data-changing statement actually ran on ``default``
+(seen by an execute wrapper), not that Django asked for the write alias:
+``get_or_create`` asks for it for its lookup too, and a homework page GET that
+merely found the learner's existing draft used to move the rest of its reads
+to the remote primary and pin the learner's next GETs there for 5 s.
+
+The pin cookie carries the primary's WAL position (``pg_current_wal_lsn()``)
+taken after the request's writes committed.  A later safe request that brings
+it asks the local standby once whether it has replayed that far; if it has,
+every write the visitor made is already visible there, so the request reads
+from the standby instead of making each of its ~10 reads a WireGuard round
+trip to the primary (intake 5ab8e48c: about half of the signed-in
+``/courses/<slug>`` renders were pinned this way, p50 ~100 ms of primary SQL
+each).  The standby is usually caught up within a few ms.  A cookie value of
+``"1"`` (no position known, or a non-PostgreSQL database) pins as before.
+
+A few ``POST`` routes (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``) read from the
+standby until their first write, like a ``GET`` (intake df83d0ef): the
+homework step save reads the session, user, homework, submission and draft
+before its one ``UPDATE``, and each of those reads was a primary round trip
+(p50 ~21 ms, p95 ~90-120 ms).  The same pin check applies, everything inside
+a transaction stays on the primary, and so does every read after the first
+write.
 """
 
 from __future__ import annotations
 
+import logging
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
 from django.conf import settings
+from django.db import connections
 from django.http import HttpRequest, HttpResponse
+from django.urls import Resolver404, resolve
 
 READ_YOUR_OWN_WRITES_COOKIE = "_dtc_rw"
 READ_YOUR_OWN_WRITES_PIN_SECONDS = 5
 _SAFE_METHODS = frozenset({"GET", "HEAD"})
+_PLAIN_PIN = "1"
+# ``pg_lsn`` text form: two hex numbers of up to 8 digits each.
+_LSN_RE = re.compile(r"[0-9A-F]{1,8}/[0-9A-F]{1,8}")
+
+logger = logging.getLogger(__name__)
 
 _use_replica: ContextVar[bool] = ContextVar("db_router_use_replica", default=False)
 _wrote_in_request: ContextVar[bool] = ContextVar("db_router_wrote_in_request", default=False)
+# The primary's WAL position after this request's last write, when
+# ``caught_up_replica_reads`` already read it; the pin cookie reuses it.
+_committed_lsn: ContextVar[str | None] = ContextVar("db_router_committed_lsn", default=None)
+
+
+# Statements that never change data; anything else run on ``default`` during
+# a request counts as a write (conservative: WITH, COPY, DDL all pin).
+_READ_ONLY_PREFIXES = ("SELECT", "SAVEPOINT", "RELEASE", "ROLLBACK", "SHOW", "SET ", "EXPLAIN")
+
+
+def _is_write_sql(sql: Any) -> bool:
+    # PostgreSQL's compiler wraps each part of a UNION in parentheses
+    # ("(SELECT ...) UNION (SELECT ...)"); that read is not a write
+    # (intake 921b7eb3: the sign-up's identity lookup pinned the rest of
+    # every OAuth callback to the primary).
+    head = str(sql).lstrip().lstrip("(").lstrip()[:12].upper()
+    return not head.startswith(_READ_ONLY_PREFIXES)
+
+
+def _mark_writes(execute: Any, sql: Any, params: Any, many: bool, context: Any) -> Any:
+    """Execute wrapper on ``default``: note a real write before it runs."""
+
+    if _is_write_sql(sql):
+        if not _wrote_in_request.get():
+            _wrote_in_request.set(True)
+        if _committed_lsn.get() is not None:
+            # A position read before this write cannot vouch for it.
+            _committed_lsn.set(None)
+    return execute(sql, params, many, context)
+
+
+def request_has_written() -> bool:
+    """Whether the current request already ran a data-changing statement on ``default``.
+
+    Readers that reuse a per-request snapshot (``core.request_cache``) check
+    this first: a snapshot loaded before the request's own write is stale.
+    """
+
+    return _wrote_in_request.get()
 
 
 class PrimaryReplicaRouter:
     """Route safe reads to ``replica`` while preserving read-your-own-writes."""
 
     def db_for_read(self, model: type[Any], **hints: Any) -> str:
-        if "replica" in settings.DATABASES and _use_replica.get() and not _wrote_in_request.get():
+        if (
+            "replica" in settings.DATABASES
+            and _use_replica.get()
+            and not _wrote_in_request.get()
+            and not connections["default"].in_atomic_block
+        ):
             return "replica"
         return "default"
 
     def db_for_write(self, model: type[Any], **hints: Any) -> str:
-        _wrote_in_request.set(True)
         return "default"
 
     def allow_relation(self, obj1: Any, obj2: Any, **hints: Any) -> bool | None:
@@ -50,8 +131,148 @@ class PrimaryReplicaRouter:
         return db == "default"
 
 
+@contextmanager
+def replica_reads() -> Iterator[None]:
+    """Read slow-changing configuration from ``replica`` inside any request.
+
+    Unsafe requests (``POST``) read everything from the primary, which in
+    production is a WireGuard round trip away (p50 ~6 ms, p90 ~29 ms), while
+    the standby is local.  A view wraps reads of rows that a visitor's own
+    request never writes -- campaign and course configuration -- in this
+    block so they come from the standby, as they already do on ``GET``.
+
+    The block is inert once the request has written, inside a transaction,
+    or when no replica is configured, so read-your-own-writes and every
+    idempotency or uniqueness check outside the block stay on the primary.
+    """
+
+    if (
+        "replica" not in settings.DATABASES
+        or _wrote_in_request.get()
+        or connections["default"].in_atomic_block
+    ):
+        yield
+        return
+    token = _use_replica.set(True)
+    try:
+        yield
+    finally:
+        _use_replica.reset(token)
+
+
+@contextmanager
+def caught_up_replica_reads() -> Iterator[None]:
+    """Read the standby again once it has replayed this request's own writes.
+
+    A safe request that wrote reads everything after its first write from the
+    primary, so its render (site settings, navigation, menus) pays a WireGuard
+    round trip per query (intake 8fe34533: three per confirm-link render).
+    After the writes committed, one primary query for the WAL position (the
+    pin cookie needs it anyway and reuses it) and one local standby query
+    tell whether the standby already shows them; if it does, reads inside
+    the block go to the standby with read-your-own-writes intact.  If it does
+    not, or the request was not reading the standby, nothing changes.  A write
+    inside the block moves the following reads back to the primary.
+    """
+
+    if (
+        "replica" not in settings.DATABASES
+        or not _use_replica.get()
+        or not _wrote_in_request.get()
+        or connections["default"].in_atomic_block
+    ):
+        yield
+        return
+    lsn = primary_wal_lsn()
+    if lsn is None or not replica_has_replayed(lsn):
+        yield
+        return
+    _committed_lsn.set(lsn)
+    token = _wrote_in_request.set(False)
+    try:
+        yield
+    finally:
+        _wrote_in_request.reset(token)
+
+
+def _postgres(alias: str) -> bool:
+    return alias in settings.DATABASES and connections[alias].vendor == "postgresql"
+
+
+def primary_wal_lsn() -> str | None:
+    """The primary's current WAL position, once this request's writes committed.
+
+    ``None`` when the position cannot prove anything: a non-PostgreSQL
+    database, a transaction still open on ``default`` (its commit would land
+    after the position), or any database error.
+    """
+
+    if not (_postgres("default") and _postgres("replica")):
+        return None
+    connection = connections["default"]
+    if connection.in_atomic_block:
+        return None
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_current_wal_lsn()::text")
+            row = cursor.fetchone()
+    except Exception:
+        logger.warning("read-your-own-writes: primary WAL position unavailable", exc_info=True)
+        return None
+    value = str(row[0]).upper() if row and row[0] else ""
+    return value if _LSN_RE.fullmatch(value) else None
+
+
+def replica_has_replayed(lsn: str) -> bool:
+    """Whether the standby has replayed the primary up to ``lsn``.
+
+    One query on the local standby.  Any doubt (bad value, not a standby,
+    error) answers ``False`` so the request stays on the primary.
+    """
+
+    if not _LSN_RE.fullmatch(lsn) or not _postgres("replica"):
+        return False
+    try:
+        with connections["replica"].cursor() as cursor:
+            cursor.execute("SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn", [lsn])
+            row = cursor.fetchone()
+    except Exception:
+        logger.warning("read-your-own-writes: standby replay position unavailable", exc_info=True)
+        return False
+    return bool(row and row[0])
+
+
+def _cookie_value(lsn: str | None) -> str:
+    # ``/`` is not a plain cookie character; ``16/B374D848`` travels as
+    # ``16-B374D848``.
+    return lsn.replace("/", "-") if lsn else _PLAIN_PIN
+
+
+def _pinned_to_primary(cookie: str | None) -> bool:
+    if not cookie:
+        return False
+    if cookie == _PLAIN_PIN:
+        return True
+    return not replica_has_replayed(cookie.upper().replace("-", "/"))
+
+
+def _reads_replica_until_write(request: HttpRequest) -> bool:
+    """Whether this unsafe request's route reads from the standby until it writes."""
+
+    url_names = getattr(settings, "DB_REPLICA_UNTIL_WRITE_URL_NAMES", ())
+    if not url_names:
+        return False
+    try:
+        match = resolve(request.path_info, getattr(request, "urlconf", None))
+    except Resolver404:
+        return False
+    # A namespaced entry (``onboarding:confirm``) matches only its own app's
+    # route, so another app's ``confirm`` keeps reading the primary.
+    return match.url_name in url_names or match.view_name in url_names
+
+
 class ReadReplicaMiddleware:
-    """Enable replica reads for safe requests and pin recent writers to primary."""
+    """Enable replica reads for safe requests and pin clients that just wrote to primary."""
 
     def __init__(self, get_response: Any) -> None:
         self.get_response = get_response
@@ -61,20 +282,35 @@ class ReadReplicaMiddleware:
             return self.get_response(request)
 
         is_safe = request.method in _SAFE_METHODS
-        has_rw_pin = request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE) == "1"
-        token_use = _use_replica.set(is_safe and not has_rw_pin)
+        # Other unsafe requests read the primary anyway; only a request that
+        # may read the standby pays for the standby check.
+        replica_eligible = is_safe or _reads_replica_until_write(request)
+        pinned = replica_eligible and _pinned_to_primary(
+            request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE)
+        )
+        token_use = _use_replica.set(replica_eligible and not pinned)
         token_wrote = _wrote_in_request.set(False)
+        token_lsn = _committed_lsn.set(None)
         try:
-            response = self.get_response(request)
+            with connections["default"].execute_wrapper(_mark_writes):
+                response = self.get_response(request)
             wrote = _wrote_in_request.get()
+            committed_lsn = _committed_lsn.get()
         finally:
             _use_replica.reset(token_use)
             _wrote_in_request.reset(token_wrote)
+            _committed_lsn.reset(token_lsn)
 
-        if not is_safe or wrote:
+        # Pin only a client whose request actually wrote: an unsafe request
+        # that changed nothing (a rejected form, a 400 from a JSON endpoint,
+        # the OAuth start POST) has no write to read back, and pinning it
+        # sent that visitor's next page views to the remote primary for 5 s
+        # (intake fd400b73: a browser timezone the server rejects re-posted
+        # on every page view and pinned each following navigation).
+        if wrote:
             response.set_cookie(
                 READ_YOUR_OWN_WRITES_COOKIE,
-                "1",
+                _cookie_value(committed_lsn or primary_wal_lsn()),
                 max_age=READ_YOUR_OWN_WRITES_PIN_SECONDS,
                 httponly=True,
                 samesite="Lax",

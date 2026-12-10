@@ -359,19 +359,52 @@ def series_card(
     )
 
 
-def _modern_data_engineering_series_card() -> SocialCard:
-    host_faces = people(({"key": "alexey-grigorev", "name": "Alexey Grigorev"},))
+def series_card_from_series(series: Any, events: Iterable[Mapping[str, Any]]) -> SocialCard:
+    """Build the social card of a database-backed ``EventSeries`` and its events."""
+
+    from content.event_content import SITE_TIMEZONE
+
+    event_list = list(events)
+    seen_speakers: set[str] = set()
+    unique_speakers: list[Mapping[str, Any]] = []
+    for event in event_list:
+        for speaker in event.get("speakers") or ():
+            if not isinstance(speaker, Mapping):
+                continue
+            identity = str(
+                speaker.get("key") or speaker.get("public_path") or speaker.get("name") or ""
+            ).strip()
+            if not identity or identity in seen_speakers:
+                continue
+            seen_speakers.add(identity)
+            unique_speakers.append(speaker)
+
+    faces = people(unique_speakers)
+    if len(faces) == 1:
+        subtitle = f"with {faces[0].name}"
+    elif len(faces) > 3:
+        subtitle = f"{len(faces)} speakers"
+    else:
+        subtitle = ""
+
+    count = len(event_list)
+    noun = "session" if count == 1 else "sessions"
+    first_date = ""
+    if event_list:
+        raw_start = str(event_list[0].get("starts_at") or "").strip()
+        if raw_start:
+            try:
+                local_start = dt.datetime.fromisoformat(raw_start).astimezone(SITE_TIMEZONE)
+                first_date = f"{local_start.day} {local_start:%b %Y}"
+            except ValueError:
+                first_date = ""
+    session_summary = f"{count} {noun} · from {first_date}" if first_date else f"{count} {noun}"
     return series_card(
-        title="Modern Data Engineering",
-        subtitle="with Alexey Grigorev",
-        session_summary="6 sessions · from 14 Dec 2026",
-        people_list=host_faces,
+        title=str(series.name),
+        subtitle=subtitle,
+        session_summary=session_summary,
+        people_list=faces,
     )
-
-
-SERIES_CARDS: dict[str, Callable[[], SocialCard]] = {
-    "modern-data-engineering": _modern_data_engineering_series_card,
-}
 
 
 def page_card(key: str) -> SocialCard | None:
@@ -411,8 +444,13 @@ def card_for(kind: str, key: str) -> SocialCard | None:
         record = catalogue.article(key)
         return article_card_from_record(record) if record else None
     if kind == "series":
-        builder = SERIES_CARDS.get(key)
-        return builder() if builder else None
+        from events.queries import event_series_public_detail
+
+        resolved = event_series_public_detail(key)
+        if resolved is None:
+            return None
+        series, series_events = resolved
+        return series_card_from_series(series, series_events)
     if kind == "page":
         return page_card(key)
     return None
@@ -424,12 +462,14 @@ def all_subjects() -> Iterable[tuple[str, str]]:
     from content import catalogue
     from content.event_content import event_groups
     from courses.models import Course
-    from events.queries import published_event_records
+    from events.queries import public_event_series_for_sitemap, published_event_records
 
     for key in PAGES:
         yield "page", key
-    for key in SERIES_CARDS:
-        yield "series", key
+    for path, _ in public_event_series_for_sitemap():
+        slug = path.rsplit("/", 1)[-1]
+        if slug:
+            yield "series", slug
     seen_events: set[str] = set()
     grouped = event_groups()
     for item in (*grouped.upcoming, *grouped.recent):

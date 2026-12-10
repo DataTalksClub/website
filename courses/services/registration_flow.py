@@ -16,6 +16,12 @@ Side effects kept from the old flow: the ``registration.submitted`` event, the
 Relay newsletter push (``queue_registration_contacts``), the confirmation email
 for an unverified account address, and -- new -- one "you're registered" email
 when a registration is confirmed at once.
+
+Email is the verification identity (intake 196ce58e,
+``courses.services.email_verification``): an address gets one confirmation
+request however many courses it signs up for, the link confirms every
+registration waiting on it, and an address confirmed once is never asked again
+-- its later registrations are confirmed at once.
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.countries import region_for_country
+from core.page_cache import count_mark_deferred
 from course_management.observability import record_event
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
@@ -49,9 +56,30 @@ PENDING_PURPOSE = "course-registration-pending"
 REGISTERED_PURPOSE = "course-registered"
 COURSE_REGISTRATION_SOURCE = "course registration"
 
+#: The job that sends a new registration's email and queues its Relay push.
+REGISTRATION_CREATED_HANDLER = "courses.registration_created"
+REGISTRATION_CREATED_MAX_ATTEMPTS = 10
+CONFIRMATION_KIND = "confirmation"
+REGISTERED_KIND = "registered"
+#: The address already has a confirmation email out: no new email, only the
+#: Relay push (which skips an unconfirmed address anyway).
+AWAITING_KIND = "awaiting"
+CREATED_KINDS = (CONFIRMATION_KIND, REGISTERED_KIND, AWAITING_KIND)
+
 #: The answers a new visitor's form submits that a pending row keeps.
 PROFILE_PAYLOAD_KEYS = ("name", "country", "role", "company_name", "ukraine_region")
-PAYLOAD_KEYS = (*PROFILE_PAYLOAD_KEYS, *REGISTRATION_QUESTION_KEYS, "accepted_newsletter")
+#: ``rollover`` and ``intent`` exist only while the campaign promotes no cohort
+#: (``courses.services.self_paced``).
+NEXT_COHORT_PAYLOAD_KEYS = ("rollover", "intent")
+PAYLOAD_KEYS = (
+    *PROFILE_PAYLOAD_KEYS,
+    *REGISTRATION_QUESTION_KEYS,
+    "accepted_newsletter",
+    *NEXT_COHORT_PAYLOAD_KEYS,
+)
+#: The download a pending row came from; kept after completion so the
+#: emailed link keeps handing over the file (intake 223bd9d8).
+DOWNLOAD_PAYLOAD_KEY = "download_slug"
 
 
 def campaign_requires_approval(campaign) -> bool:
@@ -68,7 +96,26 @@ def normalized(email: str) -> str:
     return (email or "").strip().lower()
 
 
-def existing_registration(campaign, *, user=None, email: str = "") -> CourseRegistration | None:
+def existing_registration(
+    campaign, *, user=None, email: str = "", include_stale: bool = False
+) -> CourseRegistration | None:
+    """The registration this person holds on ``campaign``, if any.
+
+    A row for a past cohort on a campaign that now promotes none is *stale*
+    (``self_paced.is_stale_registration``): registering again reopens it for
+    the next cohort, so it does not count unless ``include_stale``.
+    """
+
+    found = _existing_registration(campaign, user=user, email=email)
+    if found is not None and not include_stale:
+        from courses.services.self_paced import is_stale_registration
+
+        if is_stale_registration(found, campaign):
+            return None
+    return found
+
+
+def _existing_registration(campaign, *, user=None, email: str = "") -> CourseRegistration | None:
     if user is not None and getattr(user, "is_authenticated", False):
         user_email = normalized(user.email or "")
         requested_email = normalized(email)
@@ -112,14 +159,22 @@ def record_submitted(registration, request=None, user=None) -> None:
     )
 
 
-def send_registered_mail(registration) -> None:
+def send_registered_mail(registration, generation: str = "") -> None:
     """The "you're registered" (or "application received") email.
 
     Sent once per registration that is confirmed when it is created: a
     member whose account address is verified, or a new visitor whose link
     just proved the address.  Unverified members still get the
-    double-opt-in confirmation email instead.
+    double-opt-in confirmation email instead.  A "next cohort" registration
+    that started self-paced gets the self-paced welcome instead;
+    ``generation`` keys a reopened row's second email.
     """
+
+    from courses.services import self_paced
+
+    if registration.course_id is None and self_paced.self_paced_enrollment(registration):
+        self_paced.send_self_paced_welcome(registration, generation)
+        return
 
     from course_management.mail_payloads import (
         registration_confirmation_course_context,
@@ -127,6 +182,7 @@ def send_registered_mail(registration) -> None:
         registration_email,
     )
     from course_management.package_mail import mail_idempotency_key, send_package_mail
+    from course_management.public_urls import slack_request_url
 
     email = registration_email(registration)
     if not email:
@@ -143,17 +199,39 @@ def send_registered_mail(registration) -> None:
             "course_url": urls["course_url"] or urls["registration_url"],
             "start_date": course_context["course_start_date"],
             "requires_approval": campaign_requires_approval(campaign),
+            "slack_url": slack_request_url(),
         },
-        idempotency_key=mail_idempotency_key("course-registered", str(registration.pk)),
+        idempotency_key=mail_idempotency_key(
+            "course-registered", str(registration.pk), *([generation] if generation else [])
+        ),
         category="email_course_updates",
         user=registration.user,
     )
 
 
-def after_registration_created(registration, *, confirmed: bool) -> None:
-    """Queue the mail and the Relay push for a new registration (on commit)."""
+def after_registration_created(
+    registration,
+    *,
+    confirmed: bool,
+    token_issued: bool = False,
+    awaiting: bool = False,
+    generation: str = "",
+) -> None:
+    """Stamp the registration, then hand its mail and Relay push to one job.
 
-    from course_management.package_mail import send_registration_confirmation_mail
+    The confirmation (or "you're registered") email and the newsletter push
+    used to run in ``on_commit`` inside the request: about twenty sequential
+    primary-database round trips (mail context, delivery row, its deliver
+    intent, the contacts intent and their own transactions), most of the
+    registration POST's ~450 ms on the ~10 ms WireGuard link (intake
+    488a5ac3). One durable intent written in the registration's own
+    transaction now carries them (``run_registration_created``): it commits
+    with the row, so a crash after commit no longer loses the email, and
+    the mail and contacts idempotency keys are unchanged.  If the intent
+    cannot be written, the old after-commit path still runs, so a failed
+    enqueue never invalidates the saved registration.
+    """
+
     from courses.registration_confirmation import (
         issue_confirmation_token,
         mark_registration_confirmed,
@@ -161,36 +239,245 @@ def after_registration_created(registration, *, confirmed: bool) -> None:
 
     if confirmed:
         mark_registration_confirmed(registration)
-        transaction.on_commit(partial(send_registered_mail, registration))
-    else:
+    elif not token_issued:
         issue_confirmation_token(registration)
-        transaction.on_commit(partial(send_registration_confirmation_mail, registration))
-    transaction.on_commit(partial(queue_registration_contacts, registration.pk))
+    if confirmed:
+        kind = REGISTERED_KIND
+    elif awaiting:
+        kind = AWAITING_KIND
+    else:
+        kind = CONFIRMATION_KIND
+    dispatch_registration_created(registration, kind, generation)
+
+
+def dispatch_registration_created(registration, kind: str, generation: str = "") -> None:
+    """Write the ``courses.registration_created`` intent in this transaction.
+
+    If the intent cannot be written, the effects run after commit in this
+    process instead, so a failed enqueue never loses the email or the push.
+    """
+
+    try:
+        payload: dict[str, object] = {"registration_id": registration.pk, "kind": kind}
+        key = f"registration-created:{registration.pk}"
+        if generation:
+            # A reopened row (``self_paced.reopen_registration``) is a new
+            # registration for the next cohort: its own job and email.
+            payload["generation"] = generation
+            key = f"{key}:{generation}"
+        insert_job_intent_once(
+            REGISTRATION_CREATED_HANDLER,
+            key,
+            payload,
+            max_attempts=REGISTRATION_CREATED_MAX_ATTEMPTS,
+        )
+    except Exception:
+        logger.exception(
+            "registration_created_dispatch_failed",
+            extra={"registration_id": registration.pk},
+        )
+        transaction.on_commit(partial(_send_created_effects, registration, kind, generation))
+
+
+def insert_job_intent_once(handler: str, key: str, payload: dict, *, max_attempts: int) -> bool:
+    """``community_base.jobs.dispatch_after_commit`` in one primary statement.
+
+    The stock dispatch spends six on the primary (a savepoint, a
+    ``get_or_create`` SELECT, its own savepoint, the INSERT and two
+    releases); this is one ``INSERT ... ON CONFLICT DO NOTHING RETURNING``
+    (intake 921b7eb3).  Same row, same validation (handler, payload, key,
+    attempts), same submit after commit, same answer to a repeated key: the
+    existing intent stands, and a key reused with a different handler,
+    payload or attempt limit raises ``DispatchConflict``.  Returns whether
+    this call wrote the intent.
+
+    No savepoint: the caller's transaction is the registration's, so an
+    intent the database refuses rolls the registration back with it rather
+    than committing a row without its job.  Errors before the statement
+    (handler, payload, key) raise with the transaction intact, and the
+    caller's fallback runs the effects after commit.
+    """
+
+    from community_base.jobs.dispatch import (
+        DispatchConflict,
+        DispatchError,
+        _best_effort_submit,
+        hash_key,
+        hash_payload,
+    )
+    from community_base.jobs.models import JobIntent
+    from community_base.jobs.registry import get_handler, validate_payload
+    from community_base.kernel.context import current_context
+    from django.db import connections
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    using = "default"
+    if not connections[using].in_atomic_block:
+        raise DispatchError("durable dispatch requires an active transaction")
+    get_handler(handler)
+    normalized_payload = validate_payload(payload)
+    if not 1 <= max_attempts <= 100:
+        raise DispatchError("max attempts must be between 1 and 100")
+    intent = JobIntent(
+        handler=handler,
+        key_hash=hash_key(key),
+        payload=normalized_payload,
+        payload_hash=hash_payload(normalized_payload),
+        max_attempts=max_attempts,
+        available_at=timezone.now(),
+        correlation_id=current_context().correlation_id or "",
+    )
+    query = InsertQuery(JobIntent, on_conflict=OnConflict.IGNORE)
+    query.insert_values(JobIntent._meta.concrete_fields, [intent])
+    connection = connections[using]
+    ((sql, params),) = query.get_compiler(using=using).as_sql()
+    sql = f"{sql} RETURNING {connection.ops.quote_name(JobIntent._meta.pk.column)}"
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        created = cursor.fetchone() is not None
+    if not created:
+        existing = JobIntent.objects.using(using).get(key_hash=intent.key_hash)
+        immutable = (existing.handler, existing.payload_hash, existing.max_attempts)
+        if immutable != (intent.handler, intent.payload_hash, intent.max_attempts):
+            raise DispatchConflict("deduplication key conflicts with an existing durable job")
+        return False
+    intent_id = intent.id
+    transaction.on_commit(lambda: _best_effort_submit(intent_id), using=using, robust=True)
+    return True
+
+
+def _send_created_effects(registration, kind: str, generation: str = "") -> None:
+    from core.page_cache import note_model_write
+    from course_management.package_mail import send_registration_confirmation_mail
+
+    # The public-count mark a finish click leaves to this job (intake
+    # 59a84e14); a timestamp, so marking again for a member's save is harmless.
+    note_model_write(CourseRegistration)
+    queue_registration_contacts(registration.pk)
+    if kind == REGISTERED_KIND:
+        send_registered_mail(registration, generation)
+    elif kind == CONFIRMATION_KIND and not registration.email_confirmed:
+        send_registration_confirmation_mail(registration)
+
+
+def run_registration_created(registration_id: int, kind: str, generation: str = "") -> str:
+    """The job half of ``after_registration_created``.
+
+    Queues the newsletter push (it never raises) and sends the email.  A
+    confirmation email is skipped once the address is confirmed meanwhile
+    (a sibling registration's link confirms this one too): it would ask the
+    member to confirm what is already confirmed.  Retries are safe: both the
+    mail and the contacts intent are keyed per registration.
+    """
+
+    if kind not in CREATED_KINDS:
+        raise ValueError("invalid_registration_created_kind")
+    registration = (
+        CourseRegistration.objects.select_related(
+            "campaign__current_course", "course__course", "user"
+        )
+        .filter(pk=registration_id)
+        .first()
+    )
+    if registration is None:
+        return "skipped"
+    if registration.user_id is not None:
+        # The member's invite code, off the request (intake 8885c3d4): pages
+        # only read it, and the registered mail may carry the link.
+        from courses.services.invite_links import invite_code_for
+
+        invite_code_for(registration.user)
+    _send_created_effects(registration, kind, generation)
+    return "sent"
 
 
 # -- members ----------------------------------------------------------------
 
 
-def save_member_registration(form, request=None):
+def save_member_registration(form, request=None, *, source: str = ""):
     """Save a signed-in member's valid form; return ``(registration, created)``.
 
     A repeat submit (double click, back button) finds the registration the
-    first one made and returns it, never an error. Every registration stays
-    unconfirmed until its confirmation email link is clicked (t4344u).
+    first one made and returns it, never an error.  A registration stays
+    unconfirmed until a confirmation link for its address is clicked (t4344u)
+    -- once: an address confirmed before registers confirmed at once, and one
+    with a confirmation email already out waits on that email (intake
+    196ce58e).  ``source`` (a cross-sell link's) rides in the INSERT too
+    (intake 86f46b12).
     """
 
+    from courses.services import email_verification, self_paced
+
     user = form.user
-    previous = existing_registration(form.campaign, user=user)
-    if previous is not None:
+    previous = existing_registration(form.campaign, user=user, include_stale=True)
+    stale = self_paced.is_stale_registration(previous, form.campaign)
+    if previous is not None and not stale:
         return previous, False
+    intent = form.cleaned_data.get("intent") or ""
     try:
         with transaction.atomic():
-            registration = form.save()
-            after_registration_created(registration, confirmed=False)
+            now = timezone.now()
+            generation = ""
+            _address, decision = email_verification.claim(user.email or "", now)
+            if stale:
+                # Registering again for the next cohort: the past cohort's row
+                # is reopened, never a unique-pair failure (owner 2026-12-09).
+                form.instance = _reopened_instance(form, previous)
+                generation = str(int(now.timestamp()))
+            # The token rides in the INSERT: one primary round trip fewer
+            # than a separate UPDATE (intake 488a5ac3).
+            registration = form.save(before_insert=partial(_before_member_insert, source=source))
+            self_paced.apply_intent(registration, intent)
+            if decision == email_verification.CONFIRMED:
+                after_registration_created(registration, confirmed=True, generation=generation)
+                confirm_at_once(registration, now)
+            else:
+                after_registration_created(
+                    registration,
+                    confirmed=False,
+                    token_issued=True,
+                    awaiting=decision == email_verification.AWAITING,
+                    generation=generation,
+                )
     except IntegrityError:
         return existing_registration(form.campaign, user=user), False
     record_submitted(registration, request=request, user=user)
     return registration, True
+
+
+def _reopened_instance(form, previous):
+    """The stale row with the form's fresh answers, pointed at the next cohort."""
+
+    from django.forms.models import construct_instance
+
+    from courses.services.self_paced import reopen_registration
+
+    instance = construct_instance(form, previous, fields=list(form.fields))
+    reopen_registration(instance, rollover=form.cleaned_data.get("rollover", True))
+    return instance
+
+
+def confirm_at_once(registration, now) -> None:
+    """What a confirm click does, for a member whose address is confirmed.
+
+    Seats the cohort's events and confirms the ticked newsletter box (the
+    member is signed in and an earlier click proved the address); the
+    contacts push and the "you're registered" email ride in the created job.
+    """
+
+    from event_registrants.signup_events import queue_signup_events
+
+    confirm_registration_newsletter(registration, now=now)
+    queue_signup_events(registration, stage="confirmed")
+
+
+def _before_member_insert(registration, *, source: str = "") -> None:
+    from courses.registration_confirmation import issue_confirmation_token
+
+    issue_confirmation_token(registration, save=False)
+    if source:
+        registration.source = source
 
 
 def save_registration_form(form):
@@ -202,11 +489,28 @@ def save_registration_form(form):
     still raise.
     """
 
+    from courses.services import email_verification
+
     if not form.is_valid():
         return None
     try:
         with transaction.atomic():
+            _address, decision = email_verification.claim(form.cleaned_data.get("email", ""))
+            confirmed = decision == email_verification.CONFIRMED
+            if confirmed:
+                # Nobody proved the address on this anonymous submit: it is
+                # not asked again, but the box ticked here is not consent.
+                form.instance.accepted_newsletter = False
             registration = form.save()
+            after_registration_created(
+                registration,
+                confirmed=confirmed,
+                awaiting=decision == email_verification.AWAITING,
+            )
+            if confirmed:
+                from event_registrants.signup_events import queue_signup_events
+
+                queue_signup_events(registration, stage="confirmed")
     except IntegrityError:
         email = normalized(form.cleaned_data.get("email", ""))
         if not CourseRegistration.objects.filter(
@@ -215,7 +519,6 @@ def save_registration_form(form):
             raise
         form.add_error("email", "You have already registered for this course.")
         return None
-    after_registration_created(registration, confirmed=False)
     return registration
 
 
@@ -258,7 +561,9 @@ def confirm_registration_newsletter(registration, now=None) -> bool:
 # -- new visitors -----------------------------------------------------------
 
 
-def _pending_payload(cleaned_data: dict) -> dict:
+def answers_payload(cleaned_data: dict) -> dict:
+    """The registration answers a valid form submits, as plain JSON values."""
+
     payload = {}
     for key in PAYLOAD_KEYS:
         if key in cleaned_data:
@@ -303,17 +608,42 @@ def _issue_pending_token(pending: PendingCourseRegistration, now) -> str:
     return token
 
 
-def start_pending_registration(campaign, email: str, cleaned_data: dict, now=None):
+def start_pending_registration(
+    campaign,
+    email: str,
+    cleaned_data: dict,
+    now=None,
+    *,
+    always_send: bool = False,
+    download_slug: str = "",
+):
     """Keep a new visitor's answers and email the confirm link.
 
     A second submit for the same course and address replaces the answers and
     sends a fresh link (the old one stops working), within the send cap.
+
+    Email is the verification identity (intake 196ce58e): an address that
+    has a confirmation email out from the last day keeps waiting on that one
+    -- its link completes this sign-up too -- and an address confirmed before
+    is registered at once (``completed_at`` is set on the returned row), with
+    no confirmation email and without signing anybody in.
+
+    ``always_send`` (the anonymous download form, intake 223bd9d8): nobody
+    proved the address on this request, so the row always waits for its own
+    emailed link, even for an address confirmed or awaiting before; that
+    click is what hands over ``download_slug``'s file
+    (``registration_pending_confirm_view``).
     """
+
+    from courses.services import email_verification
 
     now = now or timezone.now()
     email_normalized = normalized(email)
-    payload = _pending_payload(cleaned_data)
+    payload = answers_payload(cleaned_data)
+    if download_slug:
+        payload[DOWNLOAD_PAYLOAD_KEY] = download_slug
     with transaction.atomic():
+        address, decision = email_verification.claim(email_normalized, now)
         # Expired answers are personal data nobody can use any more.
         PendingCourseRegistration.objects.filter(
             completed_at__isnull=True, expires_at__lt=now
@@ -328,17 +658,39 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
             )
             .first()
         )
+        existing = pending is not None
         if pending is None:
             pending = PendingCourseRegistration(
                 campaign=campaign, email=email.strip(), email_normalized=email_normalized
             )
-        elif pending.send_count >= PENDING_MAX_SENDS:
+            if decision != email_verification.REQUEST and not always_send:
+                # No email for this row: a link it never sends, so only the
+                # address's earlier link (or an explicit resend) completes it.
+                pending.payload = payload
+                pending.token_hash = _token_hash(secrets.token_urlsafe(32))
+                pending.expires_at = now + PENDING_TTL
+                pending.save()
+                if decision == email_verification.CONFIRMED:
+                    complete_pending_registration(pending, now=now, proven=False)
+                    pending.refresh_from_db()
+                return pending
+        else:
+            # A download asked on this row keeps its file through a later
+            # course-form submit (no slug) for the same course and address:
+            # the fresh link replaces the old one and must still hand it over.
+            kept_slug = (pending.payload or {}).get(DOWNLOAD_PAYLOAD_KEY)
+            if kept_slug and DOWNLOAD_PAYLOAD_KEY not in payload:
+                payload[DOWNLOAD_PAYLOAD_KEY] = kept_slug
+        if existing and pending.send_count >= PENDING_MAX_SENDS:
             pending.payload = payload
             pending.save(update_fields=["payload"])
             return pending
         pending.payload = payload
         token = _issue_pending_token(pending, now)
         pending.save()
+        if decision == email_verification.AWAITING:
+            # A resubmit for the same course is an explicit ask for the link.
+            email_verification.note_requested(address, now)
         transaction.on_commit(partial(_send_pending_mail, pending, token))
     return pending
 
@@ -346,8 +698,12 @@ def start_pending_registration(campaign, email: str, cleaned_data: dict, now=Non
 def resend_pending_registration(pending: PendingCourseRegistration, now=None) -> str:
     """Send a fresh link; return ``sent``, ``cooldown``, ``limit`` or ``done``."""
 
+    from courses.services import email_verification
+
     now = now or timezone.now()
     with transaction.atomic():
+        # The address first, then the row: the confirm click's lock order.
+        address = email_verification.lock_address(pending.email_normalized)
         pending = PendingCourseRegistration.objects.select_for_update().get(pk=pending.pk)
         if pending.completed_at is not None:
             return "done"
@@ -357,6 +713,8 @@ def resend_pending_registration(pending: PendingCourseRegistration, now=None) ->
             return "cooldown"
         token = _issue_pending_token(pending, now)
         pending.save()
+        if address.confirmed_at is None:
+            email_verification.note_requested(address, now)
         transaction.on_commit(partial(_send_pending_mail, pending, token))
     return "sent"
 
@@ -393,12 +751,18 @@ def _account_for_email(email: str):
     from allauth.account.models import EmailAddress
     from django.contrib.auth import get_user_model
 
-    address = EmailAddress.objects.filter(email__iexact=email).select_related("user").first()
+    # The learner profile rides in the same read: the click fills it next.
+    address = (
+        EmailAddress.objects.filter(email__iexact=email)
+        .select_related("user", "user__learner_profile")
+        .first()
+    )
     if address is not None:
         return address.user
     return (
         get_user_model()
         .objects.filter(Q(email__iexact=email) | Q(identity__normalized_email=email))
+        .select_related("learner_profile")
         .order_by("pk")
         .first()
     )
@@ -439,10 +803,16 @@ def _create_account(email: str, name: str):
     return user
 
 
-def _apply_profile(user, payload: dict, *, overwrite: bool, now) -> None:
-    from courses.models.learner_profile import ensure_learner_profile
+def _apply_profile(user, payload: dict, *, overwrite: bool, now, new_account: bool) -> None:
+    """Fill the learner profile without reading it again (intake 59a84e14).
 
-    profile = ensure_learner_profile(user)
+    A new account was made in this transaction, so it has no row: one INSERT
+    carries the values.  An existing account arrives with its row (or its
+    absence) joined by ``_account_for_email``; anything else reads it as before.
+    """
+
+    from courses.models.learner_profile import LearnerProfile, ensure_learner_profile
+
     values = {
         "certificate_name": (payload.get("name") or "").strip(),
         "country": payload.get("country") or "",
@@ -450,6 +820,18 @@ def _apply_profile(user, payload: dict, *, overwrite: bool, now) -> None:
         "registration_role": payload.get("role") or "",
         "company_name": (payload.get("company_name") or "").strip(),
     }
+    reverse = LearnerProfile.user.field.remote_field
+    if new_account:
+        fields = {field: value for field, value in values.items() if value}
+        if overwrite:
+            fields["profile_confirmed_at"] = now
+        created = LearnerProfile.objects.create(user=user, **fields)
+        reverse.set_cached_value(user, created)
+        return
+    cached = reverse.get_cached_value(user, default=None) if reverse.is_cached(user) else None
+    profile: LearnerProfile = (
+        cached if isinstance(cached, LearnerProfile) else ensure_learner_profile(user)
+    )
     changed = []
     for field, value in values.items():
         if not value:
@@ -485,7 +867,12 @@ def _apply_newsletter(user, payload: dict, now) -> bool:
 
 
 def complete_pending_registration(
-    pending: PendingCourseRegistration, now=None, *, send_registered: bool = True
+    pending: PendingCourseRegistration,
+    now=None,
+    *,
+    send_registered: bool = True,
+    proven: bool = True,
+    cascade: bool = True,
 ) -> Completion:
     """Turn a confirmed pending registration into an account and a registration.
 
@@ -496,10 +883,20 @@ def complete_pending_registration(
 
     ``send_registered=False`` skips the "you're registered" mail; the recovery
     command (``recover_failed_registrations``) sends its own apology instead.
+
+    A click (``proven``) confirms the address, and with ``cascade`` every
+    other registration and sign-up waiting on it (intake 196ce58e).
+    ``proven=False`` is a sign-up for an address confirmed earlier: nobody
+    proved it now, so the profile only fills blanks and the newsletter box
+    is not taken as consent; the caller never signs anybody in.
     """
+
+    from courses.services import email_verification
 
     now = now or timezone.now()
     with transaction.atomic():
+        # The address first, then the row: every path takes them in this order.
+        email_verification.lock_address(pending.email_normalized)
         pending = (
             PendingCourseRegistration.objects.select_for_update(of=("self",))
             .select_related("campaign", "campaign__current_course")
@@ -512,34 +909,135 @@ def complete_pending_registration(
             assert done is not None
             return Completion(done, done.user, False, False)
         payload = dict(pending.payload or {})
+        if not proven:
+            payload.pop("accepted_newsletter", None)
         user = _account_for_email(email)
         created_account = user is None
         if created_account:
             user = _create_account(email, payload.get("name", ""))
-        _apply_profile(user, payload, overwrite=created_account, now=now)
-        newsletter_ticked = _apply_newsletter(user, payload, now)
-
-        registration = existing_registration(campaign, user=user, email=email)
-        created_registration = registration is None
-        if created_registration:
-            registration = _build_registration(campaign, user, pending, payload, newsletter_ticked)
-            registration.email_confirmed = True
-            registration.email_confirmation_confirmed_at = now
-            registration.save()
-            if send_registered:
-                transaction.on_commit(partial(send_registered_mail, registration))
-            transaction.on_commit(partial(queue_registration_contacts, registration.pk))
+        completion = register_confirmed_address(
+            campaign,
+            user,
+            email=pending.email,
+            payload=payload,
+            now=now,
+            overwrite_profile=created_account and proven,
+            new_account=created_account,
+            send_registered=send_registered,
+        )
+        registration = completion.registration
         pending.completed_at = now
         pending.registration = registration
-        pending.payload = {}
+        # The answers are personal data and go; the download slug is not.
+        kept = payload.get(DOWNLOAD_PAYLOAD_KEY)
+        pending.payload = {DOWNLOAD_PAYLOAD_KEY: kept} if kept else {}
         pending.save(update_fields=["completed_at", "registration", "payload"])
-    assert registration is not None
-    if created_registration:
+        if proven and cascade:
+            email_verification.confirm_address(
+                email,
+                method=email_verification.EmailVerification.Method.PENDING_LINK,
+                now=now,
+                # A registration found already made for this course (a
+                # member's, still unconfirmed) is confirmed by this click too.
+                exclude_registration_id=registration.pk
+                if completion.created_registration
+                else None,
+                exclude_pending_id=pending.pk,
+            )
+    if completion.created_registration:
         record_submitted(registration, user=user)
-    return Completion(registration, user, created_account, created_registration)
+    return Completion(registration, user, created_account, completion.created_registration)
 
 
-def _build_registration(campaign, user, pending, payload, newsletter_ticked) -> CourseRegistration:
+def register_confirmed_address(
+    campaign: RegistrationCampaign,
+    user,
+    *,
+    email: str,
+    payload: dict,
+    now,
+    overwrite_profile: bool,
+    new_account: bool = False,
+    send_registered: bool = True,
+    apply_newsletter: bool = True,
+) -> Completion:
+    """Register ``user`` on ``campaign`` for an address a click just confirmed.
+
+    The registration half of a confirmed sign-up, shared by the new
+    visitor's emailed link (``complete_pending_registration``) and the
+    onboarding engine's ``course`` handler.  The caller holds the address
+    lock.  The profile is filled from the answers (only blanks unless
+    ``overwrite_profile``), a ticked newsletter box becomes consent when
+    ``apply_newsletter`` (the onboarding engine records it itself), an
+    existing registration is returned as it is (a past cohort's row is
+    reopened), and a new one is confirmed at once: pending review on an
+    application campaign, approved otherwise.  Its "you're registered" email,
+    the contacts push and the cohort's event seats ride in the created job.
+    """
+
+    from courses.services import self_paced
+
+    _apply_profile(
+        user,
+        payload,
+        overwrite=overwrite_profile,
+        now=now,
+        new_account=new_account,
+    )
+    newsletter_ticked = _apply_newsletter(user, payload, now) if apply_newsletter else False
+    email_normalized = normalized(email)
+    registration = existing_registration(
+        campaign, user=user, email=email_normalized, include_stale=True
+    )
+    generation = ""
+    if self_paced.is_stale_registration(registration, campaign):
+        # Registering again for the next cohort reopens the past row.
+        assert registration is not None
+        _apply_payload(registration, payload)
+        self_paced.reopen_registration(registration, rollover=payload.get("rollover", True))
+        registration.user = user
+        generation = str(int(now.timestamp()))
+        registration = _confirmed_save(registration, now)
+        created_registration = True
+    else:
+        created_registration = registration is None
+    if registration is None:
+        registration = _build_registration(campaign, user, email, payload, newsletter_ticked)
+        registration.email_confirmed = True
+        registration.email_confirmation_confirmed_at = now
+        # The email, the contacts push and the public-count mark ride in
+        # one durable intent written with the row, as the member path's
+        # do (intake 59a84e14).
+        with count_mark_deferred():
+            registration.save()
+    if created_registration:
+        self_paced.apply_intent(registration, str(payload.get("intent") or ""))
+        dispatch_registration_created(
+            registration, REGISTERED_KIND if send_registered else AWAITING_KIND, generation
+        )
+        from event_registrants.signup_events import queue_signup_events
+
+        queue_signup_events(registration, stage="confirmed")
+    assert registration is not None
+    return Completion(registration, user, new_account, created_registration)
+
+
+def _confirmed_save(registration: CourseRegistration, now) -> CourseRegistration:
+    registration.email_confirmed = True
+    registration.email_confirmation_confirmed_at = (
+        registration.email_confirmation_confirmed_at or now
+    )
+    registration.save()
+    return registration
+
+
+def _apply_payload(registration: CourseRegistration, payload: dict) -> None:
+    for key in REGISTRATION_QUESTION_KEYS:
+        if key in payload:
+            setattr(registration, key, payload[key])
+
+
+def _build_registration(campaign, user, email, payload, newsletter_ticked) -> CourseRegistration:
     from courses.models.learner_profile import learner_profile_for
 
     profile = learner_profile_for(user)
@@ -550,7 +1048,7 @@ def _build_registration(campaign, user, pending, payload, newsletter_ticked) -> 
         campaign=campaign,
         course=campaign.current_course,
         user=user,
-        email=pending.email,
+        email=email,
         name=name or "",
         country=country or "",
         region=region_for_country(country or ""),
@@ -565,7 +1063,12 @@ def _build_registration(campaign, user, pending, payload, newsletter_ticked) -> 
             else CourseRegistration.Status.APPROVED
         ),
     )
-    for key in REGISTRATION_QUESTION_KEYS:
-        if key in payload:
-            setattr(registration, key, payload[key])
+    if profile is not None:
+        # The member's own profile answers the columns the visitor form never asks.
+        registration.years_experience = profile.years_experience or ""
+        registration.linkedin_url = profile.linkedin_url or ""
+        registration.github_url = profile.github_url or ""
+    _apply_payload(registration, payload)
+    if "rollover" in payload:
+        registration.rollover = payload["rollover"] is True
     return registration

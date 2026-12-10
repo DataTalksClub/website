@@ -1,0 +1,302 @@
+{% load faq project_gallery static %}
+{% comment %}
+  The family landing's viewer-independent chapters (intro, program and
+  schedule, audience, course project, journey, instructors, sponsors, proof,
+  stories, certificate, questions).  courses.views.course_page_context renders this once per
+  family/day/generation into the shared public cache, so signed-in readers
+  reuse it (intake 912defc0).  It must never read the request, the user or a
+  CSRF token: every per-viewer piece stays in course_family.html.
+{% endcomment %}
+      {% comment %}
+        The intro and the one "Program and schedule" list: the registration
+        page's own section partial over the one section shape
+        (courses/_course_sections.html), from the campaign intro and the
+        family and cohort records. One row per module with its homework
+        deadline, each project and the course start and end at their
+        chronological slot (courses.course_page_content.family_program_schedule)
+        -- never campaign Dates/Program copy (t4333u). The docs link closes it.
+      {% endcomment %}
+      {% include "courses/_course_sections.html" with marketing=family_marketing course_title=course_family.title %}
+      {% if family_docs_path %}
+        <p class="band-more">
+          <a class="band-link" href="{{ family_docs_path }}">Read the course docs →</a>
+        </p>
+      {% endif %}
+
+      {% if family_starting_point or family_prerequisites %}
+        <section class="family-chapter family-audience" aria-labelledby="audience-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="audience-heading">Who it's for</h2>
+            </div>
+          </div>
+          <div class="card-grid{% if family_starting_point and family_prerequisites %} card-grid-2{% endif %}">
+            {% if family_starting_point %}
+              <article class="card family-starting-point">
+                <h3>Your starting point</h3>
+                <p>{{ family_starting_point }}</p>
+              </article>
+            {% endif %}
+            {% if family_prerequisites %}
+              <article class="card family-starting-point">
+                <h3>Good fit if</h3>
+                <p>{{ family_prerequisites }}</p>
+              </article>
+            {% endif %}
+          </div>
+        </section>
+      {% endif %}
+
+      {% if family_project_summary %}
+        {% comment %}
+          What a learner builds by the end, in the course repository's own
+          words (course.yaml project_summary). Prose only: the page's one
+          action stays registration.
+        {% endcomment %}
+        <section class="family-chapter family-course-project" aria-labelledby="course-project-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="course-project-heading">Course project</h2>
+            </div>
+          </div>
+          <div class="prose">{{ family_project_summary|linebreaks }}</div>
+        </section>
+      {% endif %}
+
+      {% if family_transformation %}
+        <section class="family-chapter family-transformation" aria-labelledby="transformation-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="transformation-heading">Three stages of the course</h2>
+              <p>Where you start, what you practice, and the project you finish with.</p>
+            </div>
+          </div>
+          <ol class="card stage-list" role="list">
+            {% for step in family_transformation %}
+              {% if forloop.counter == 1 %}
+                {% include "core/_stage_card.html" with as_row=True step_index=1 heading=step.heading description=step.description illustration_template="core/_course_journey_start.html" %}
+              {% elif forloop.counter == 2 %}
+                {% include "core/_stage_card.html" with as_row=True step_index=2 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
+              {% else %}
+                {% include "core/_stage_card.html" with as_row=True step_index=3 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
+              {% endif %}
+            {% endfor %}
+          </ol>
+        </section>
+      {% endif %}
+
+      {% if family_instructors %}
+        <section class="family-chapter family-instructors" aria-labelledby="instructors-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="instructors-heading">Instructors</h2>
+            </div>
+          </div>
+          {% comment %}
+            The shared people block events and podcast guests use
+            (public/_person_about.html) in its compact form: face, name
+            linked to the profile, role and at most one short sentence --
+            no full bio, topics or outside links (owner feedback 2026-12-09,
+            "too verbose").  A grid: three a row on a desktop, two on a
+            tablet, one on a phone (.card-grid-3).  Each person is one link,
+            face and name together, opening the profile in a new tab (owner
+            2026-12-09, "let's open these in new window").
+          {% endcomment %}
+          <div class="card-grid card-grid-3 person-about-list family-instructor-grid">
+            {% for instructor in family_instructors %}
+              {% include "public/_person_about.html" with person=instructor role=instructor.role bio_text=instructor.line new_tab=True only %}
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+
+      {% if family_sponsors.entries %}
+        <section class="family-chapter family-sponsors" aria-labelledby="sponsors-heading" data-testid="course-sponsors">
+          <div class="band-head">
+            <div>
+              <h2 id="sponsors-heading">Sponsors</h2>
+              {% for note in family_sponsors.notes %}
+                <p>{{ note }}</p>
+              {% endfor %}
+            </div>
+          </div>
+          {% comment %}
+            The event page's sponsor block (public/event_detail.html): each
+            directory sponsor's logo on the light plate, linked to its
+            /sponsors entry or its own site, through public/_event_sponsors.html.
+          {% endcomment %}
+          <div class="event-sponsors">
+            {% include "public/_event_sponsors.html" with sponsors=family_sponsors.entries hide_label=True only %}
+          </div>
+        </section>
+      {% endif %}
+
+      {% if family_outcome_stats or has_learner_projects %}
+        <section class="family-chapter family-proof-section" aria-labelledby="built-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="built-heading">Learner projects</h2>
+              {% if family_submissions_fact %}
+                <p>{{ family_submissions_fact }} submitted by learners so far.</p>
+              {% endif %}
+            </div>
+          </div>
+          {% if family_outcome_stats %}
+            <h3 id="outcomes-heading" class="sr-only">This course family so far</h3>
+            <div class="stat-tiles stat-tiles-row family-outcomes">
+              {% for stat in family_outcome_stats %}
+                <div class="stat-tile">
+                  <strong>{{ stat.value }}</strong>
+                  <span>{{ stat.label }}</span>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+          {% if family_gallery_submissions %}
+            <div class="card-grid card-grid-2 family-proof-gallery">
+              {% for submission in family_gallery_submissions %}
+                <article class="card family-proof-card interactive-card interactive-lift">
+                  <h3>
+                    {% if submission.repository_url %}
+                      <a
+                        href="{{ submission.repository_url }}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >{% firstof submission.repo_enrichment.display_title submission.repository_label %}</a>
+                    {% else %}
+                      {% firstof submission.repo_enrichment.display_title submission.repository_label %}
+                    {% endif %}
+                  </h3>
+                  {% if submission.repo_enrichment.display_title and submission.repository_owner_name %}
+                    <p class="family-proof-repo">{{ submission.repository_owner_name }}</p>
+                  {% endif %}
+                  {% if submission.repo_enrichment.public_summary %}
+                    <p class="archive-summary">{{ submission.repo_enrichment.public_summary }}</p>
+                    {% if submission.repo_enrichment.topic_list %}
+                      <p class="family-proof-topics">
+                        {% for topic in submission.repo_enrichment.topic_list|slice:":3" %}
+                          <span class="chip chip-plain">{{ topic }}</span>
+                        {% endfor %}
+                      </p>
+                    {% endif %}
+                  {% endif %}
+                  <p class="family-proof-byline">
+                    by
+                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course_family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}" rel="nofollow">{{ submission.enrollment.display_name }}</a>
+                    · {{ submission.cohort.identifier }} cohort
+                  </p>
+                </article>
+              {% endfor %}
+            </div>
+          {% endif %}
+          {% if has_learner_projects %}
+            {% family_projects_url course_family as family_projects_url %}
+            <p class="band-more">
+              <a class="band-link" href="{{ family_projects_url }}">Explore all learner projects →</a>
+            </p>
+          {% endif %}
+        </section>
+      {% endif %}
+
+      {% if family_stories %}
+        <section class="family-chapter family-stories" aria-labelledby="stories-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="stories-heading">People who finished it</h2>
+            </div>
+            <div class="scroller-controls" aria-label="Course stories controls">
+              <button
+                class="scroller-button interactive-lift"
+                type="button"
+                data-scroll="-1"
+                data-scroll-target="family-stories-scroller"
+                aria-label="Scroll course stories left"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M15 5l-7 7 7 7"/>
+                </svg>
+              </button>
+              <button
+                class="scroller-button interactive-lift"
+                type="button"
+                data-scroll="1"
+                data-scroll-target="family-stories-scroller"
+                aria-label="Scroll course stories right"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                  <path d="M9 5l7 7-7 7"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div
+            class="stories-scroller"
+            id="family-stories-scroller"
+            role="group"
+            aria-label="Course stories"
+            tabindex="0"
+          >
+            {% for story in family_stories %}
+              <figure class="card">
+                {% if story.role_before and story.role_after %}
+                  <div class="story-transition">
+                    <span class="chip chip-plain">{{ story.role_before }}</span>
+                    <span aria-hidden="true">→</span>
+                    <span class="chip chip-plain chip-green">{{ story.role_after }}</span>
+                  </div>
+                {% endif %}
+                <blockquote class="story-quote">“{{ story.quote }}”</blockquote>
+                <figcaption class="story-person">
+                  <span class="story-identity">
+                    {% if story.portrait_url %}
+                      <img class="avatar" src="{{ story.portrait_url }}" alt="" loading="lazy">
+                    {% else %}
+                      <span class="avatar" aria-hidden="true"></span>
+                    {% endif %}
+                    <span>
+                      <strong>
+                        {% if story.source_url %}
+                          <a href="{{ story.source_url }}" target="_blank" rel="noopener noreferrer">
+                            {{ story.name }}
+                            <span class="sr-only"> (opens in a new tab)</span>
+                          </a>
+                        {% else %}
+                          {{ story.name }}
+                        {% endif %}
+                      </strong>
+                      <span class="story-context">{{ story.attribution }}</span>
+                    </span>
+                  </span>
+                  {% if story.elapsed %}
+                    <span class="story-elapsed">{{ story.elapsed }}</span>
+                  {% endif %}
+                </figcaption>
+              </figure>
+            {% endfor %}
+          </div>
+        </section>
+      {% endif %}
+
+      {% if certificate_cohort %}
+        <section class="family-chapter family-certificate" aria-labelledby="certificate-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="certificate-heading">A certificate for completing the cohort</h2>
+              {% with required=certificate_cohort.min_projects_to_pass|default:1 %}
+                <p>To earn it, pass {% if required == 1 %}a project{% else %}{{ required }} projects{% endif %} in the {{ certificate_cohort.identifier }} cohort. Projects are graded by peer review. Reading the materials on your own does not earn a certificate.</p>
+              {% endwith %}
+            </div>
+          </div>
+          {% include "courses/_certificate_preview.html" %}
+        </section>
+      {% endif %}
+
+      {% if family_faq_questions or family_has_a_real_cohort %}
+        {% faq heading="Questions before you start?" section_class="family-chapter family-faq" items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
+          {% if family_has_a_real_cohort %}
+            {% include "courses/_common_faq_items.html" %}
+          {% endif %}
+        {% endfaq %}
+      {% elif course_family.faq_document_url %}
+        {% faq heading="Questions before you start?" section_class="family-chapter family-faq" closing="This course keeps its own frequently asked questions." closing_url=course_family.faq_document_url closing_label="Course FAQ →" closing_external=True %}{% endfaq %}
+      {% endif %}

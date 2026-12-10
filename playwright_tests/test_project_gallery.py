@@ -25,7 +25,7 @@ def project_gallery_data():
         (
             (first, 2025, "https://github.com/example/" + "long-project-" * 9 + "capstone"),
             (first, 2025, "https://github.com/example/needle-pipeline"),
-            (second, 2024, ""),
+            (second, 2024, "https://github.com/example/models-capstone"),
         )
     ):
         cohort, _ = Cohort.objects.get_or_create(
@@ -40,6 +40,8 @@ def project_gallery_data():
                 "title": "Capstone: " + "Documenting a practical pipeline " * 3,
                 "submission_due_date": timezone.now() + timedelta(days=1),
                 "peer_review_due_date": timezone.now() + timedelta(days=2),
+                # Scored: an unpassed row reads "Not passed", not "In review".
+                "state": "CO",
             },
         )
         learner = User.objects.create_user(username=f"gallery-learner-{index}")
@@ -71,6 +73,92 @@ def _set_theme(page: Page, theme: str) -> None:
     expect(page.locator("body.dark-mode")).to_have_count(int(theme == "dark"))
 
 
+def test_family_project_gallery_shows_full_selected_filter_labels(
+    page: Page, live_server, project_gallery_data
+) -> None:
+    family, _, _ = project_gallery_data
+    family.title = "Data Engineering Zoomcamp"
+    family.save(update_fields=["title"])
+    page.set_viewport_size({"width": 1366, "height": 900})
+    cohort = family.cohorts.get().identifier
+    # One gallery: the picked course and cohort are GET filters on it.
+    path = f"{reverse('all_projects')}?course={family.slug}&cohort={cohort}&sort=recent"
+    response = page.goto(f"{live_server.url}{path}")
+    assert response is not None and response.status == 200
+    expect(page.get_by_label("Course", exact=True)).to_have_value(family.slug)
+    expect(page.get_by_label("Cohort", exact=True)).to_have_value(cohort)
+    expect(page.get_by_label("Sort by", exact=True)).to_have_value("recent")
+    page.evaluate("document.fonts.ready")
+    for select in page.locator(".gallery-filter-bar select").all():
+        assert select.evaluate(
+            """select => {
+              const style = getComputedStyle(select);
+              const canvas = document.createElement('canvas').getContext('2d');
+              canvas.font = style.font;
+              const textWidth = canvas.measureText(select.selectedOptions[0].text).width;
+              const textRoom = select.clientWidth
+                - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+              return textWidth <= textRoom;
+            }"""
+        ), select.input_value()
+
+
+@pytest.mark.parametrize("width", [360, 768, 1366])
+def test_gallery_clear_link_and_hints_sit_under_the_filter_grid(
+    page: Page, live_server, project_gallery_data, width: int
+) -> None:
+    family, _, rows = project_gallery_data
+    page.set_viewport_size({"width": width, "height": 900})
+    catalog = reverse("all_projects")
+    course = catalog + f"?course={family.slug}"
+    cohort = course + f"&cohort={rows[0].project.course.identifier}"
+    form = page.get_by_role("form", name="Filter learner projects")
+    clear = form.get_by_role("link", name="Clear filters", exact=True)
+    hints = form.locator(".gallery-filter-hints")
+
+    for path, has_clear, hint_count in (
+        (catalog, False, 2),
+        (course, True, 1),
+        (cohort, True, 0),
+        (course + "&sort=unknown", True, 1),
+    ):
+        page.goto(live_server.url + path)
+        grid = form.locator(".gallery-filter-bar").bounding_box()
+        assert grid is not None
+        # Filters apply on change: with JavaScript there is no submit button.
+        expect(form.get_by_role("button")).to_have_count(0)
+
+        if width >= 768:
+            project = page.get_by_label("Project", exact=True).bounding_box()
+            sort = page.get_by_label("Sort by", exact=True).bounding_box()
+            assert project is not None and sort is not None
+            assert project["y"] == pytest.approx(sort["y"], abs=1)
+
+        expect(clear).to_have_count(int(has_clear))
+        below = grid["y"] + grid["height"]
+        if has_clear:
+            secondary = clear.bounding_box()
+            assert secondary is not None
+            assert secondary["x"] == pytest.approx(grid["x"], abs=1)
+            assert secondary["y"] > below
+            below = secondary["y"] + secondary["height"]
+
+        expect(hints).to_have_count(int(hint_count > 0))
+        if hint_count:
+            expect(hints.locator("span")).to_have_count(hint_count)
+            help_row = hints.bounding_box()
+            assert help_row is not None
+            assert help_row["y"] >= below
+
+    page.goto(live_server.url + cohort + "&sort=recent")
+    page.get_by_label("Sort by", exact=True).focus()
+    page.keyboard.press("Tab")
+    expect(clear).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(page).to_have_url(live_server.url + catalog)
+    expect(clear).to_have_count(0)
+
+
 @pytest.mark.parametrize("width", [1440, 768, 390, 320])
 def test_project_gallery_dependency_table_and_statuses_in_both_themes(
     page: Page, live_server, project_gallery_data, width: int
@@ -87,43 +175,42 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
         page.evaluate("document.fonts.ready")
 
         expect(page.get_by_label("Cohort", exact=True)).to_be_disabled()
-        expect(page.get_by_label("Assignment", exact=True)).to_be_disabled()
-        expect(page.get_by_role("button", name="Apply filters", exact=True)).to_be_visible()
+        expect(page.get_by_label("Project", exact=True)).to_be_disabled()
+        expect(page.get_by_role("button", name="Apply filters", exact=True)).to_have_count(0)
         expect(page.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
-        expect(page.locator(".gallery-table th", has_text="Reviews")).to_have_count(1)
+        # Owner feedback: no Reviews column; title-first Project cell.
+        expect(page.locator(".gallery-table th", has_text="Reviews")).to_have_count(0)
         expect(page.locator(".gallery-table th", has_text="Status")).to_have_count(1)
         if width > 768:
-            expect(page.get_by_role("columnheader", name="Reviews", exact=True)).to_be_visible()
+            expect(page.get_by_role("columnheader", name="Project", exact=True)).to_be_visible()
             expect(page.get_by_role("columnheader", name="Status", exact=True)).to_be_visible()
         else:
-            review_cells = page.locator('.gallery-submission-row td[data-label="Reviews"]')
-            expect(review_cells).to_have_count(2)
             expect(page.locator('.gallery-submission-row td[data-label="Status"]')).to_have_count(2)
         expect(page.locator(".gallery-submission-row")).to_have_count(2)
-        expect(page.locator(".gallery-submission-row").last).to_contain_text(
-            "Repository link unavailable"
-        )
+        # A submission with no repository link is never listed.
+        expect(page.get_by_text("Repository link unavailable")).to_have_count(0)
 
+        # Filters never change the path: they are GET parameters on it.
         page.get_by_label("Course", exact=True).select_option(family.slug)
         page.wait_for_url(
-            f"{live_server.url}{reverse('family_projects', args=[family.slug])}",
+            f"{live_server.url}{reverse('all_projects')}?course={family.slug}",
             wait_until="domcontentloaded",
         )
         expect(page.get_by_label("Cohort", exact=True)).to_be_enabled()
-        expect(page.get_by_label("Assignment", exact=True)).to_be_disabled()
+        expect(page.get_by_label("Project", exact=True)).to_be_disabled()
 
         cohort = rows[0].project.course.identifier
         page.get_by_label("Cohort", exact=True).select_option(cohort)
         page.wait_for_url(
-            f"{live_server.url}{reverse('cohort_projects', args=[family.slug, cohort])}",
+            f"{live_server.url}{reverse('all_projects')}?course={family.slug}&cohort={cohort}",
             wait_until="domcontentloaded",
         )
-        expect(page.get_by_label("Assignment", exact=True)).to_be_enabled()
+        expect(page.get_by_label("Project", exact=True)).to_be_enabled()
         expect(page.locator(".gallery-submission-row")).to_have_count(2)
         expect(page.locator(".gallery-status.is-passed")).to_have_text("Passed")
         expect(page.locator(".gallery-status:not(.is-passed)")).to_have_text("Not passed")
-        page.get_by_label("Assignment", exact=True).select_option("capstone")
-        expect(page.get_by_label("Assignment", exact=True)).to_have_value("capstone")
+        page.get_by_label("Project", exact=True).select_option("capstone")
+        expect(page.get_by_label("Project", exact=True)).to_have_value("capstone")
 
         repository = page.locator(".gallery-cell-repository a").first
         expect(repository).to_have_attribute("href", rows[0].github_link)
@@ -184,11 +271,8 @@ def test_gallery_compact_pagination_in_both_themes(
             github_link=f"https://github.com/example/paged-{index}",
             passed=True,
         )
-    gallery_url = (
-        f"{live_server.url}"
-        f"{reverse('cohort_projects', args=[family.slug, rows[0].project.course.identifier])}"
-    )
-    query = "sort=recent"
+    gallery_url = f"{live_server.url}{reverse('all_projects')}"
+    query = f"course={family.slug}&cohort={rows[0].project.course.identifier}&sort=recent"
     for theme in ("light", "dark"):
         page.goto(gallery_url + "?" + query)
         _set_theme(page, theme)

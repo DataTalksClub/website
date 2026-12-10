@@ -28,6 +28,7 @@
       Review a student record, inspect submissions, and manage learning-in-public eligibility.
     </p>
     <div class="admin-toolbar">
+      {% if login_as_enabled %}
       <form method="post" action="{% url 'loginas-user-login' enrollment.student.id %}">
         {% csrf_token %}
         <input type="hidden" name="next" value="{% url 'cohort' course.course.slug course.identifier %}">
@@ -35,6 +36,7 @@
           Log in as student
         </button>
       </form>
+      {% endif %}
       <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id %}" class="cta cta-secondary cta-compact">
         View Score Breakdown
       </a>

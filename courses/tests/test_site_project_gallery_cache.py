@@ -21,6 +21,14 @@ from courses.views.project_gallery_groups import site_project_submissions
 PRIVATE = {"private", "no-store"}
 
 
+def _cache_keys():
+    from core.page_cache import PAGE_CACHE_TABLE
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT cache_key FROM {PAGE_CACHE_TABLE}")
+        return [key for (key,) in cursor.fetchall()]
+
+
 def _directives(response):
     return {part.strip().casefold() for part in response.get("Cache-Control", "").split(",")}
 
@@ -73,14 +81,10 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                 self.assertEqual(second.content, first.content)
 
     def test_filtered_malformed_and_out_of_range_requests_are_never_shared(self):
-        for query in ("?course=de-zoomcamp", "?course=de-zoomcamp&cohort=2025"):
-            with self.subTest(query=query):
-                # The flat spelling 301s to the course or cohort path.
-                response = self.client.get(self._url(query))
-                self.assertEqual(response.status_code, 301)
-                self.assertNotIn("X-Page-Cache", response.headers)
         for query in (
-            "?sort=votes",
+            "?sort=bogus",
+            "?sort=votes&sort=recent",
+            "?course=de-zoomcamp&project=nope",
             "?hide_unavailable=on",
             "?page=abc",
             "?page=0",
@@ -96,7 +100,54 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                     self.assertNotIn("X-Page-Cache", response.headers)
                     self.assertTrue(PRIVATE <= _directives(response), response["Cache-Control"])
 
-    def test_signed_in_staff_bypass_the_cache_and_see_their_reviewer_notes(self):
+    def _assert_shared(self, url):
+        first = self.client.get(url)
+        self.assertEqual(first.status_code, 200, url)
+        self.assertNotIn("X-Page-Cache", first.headers)
+        self.assertFalse(PRIVATE & _directives(first), first.get("Cache-Control"))
+        with CaptureQueriesContext(connection) as captured:
+            second = self.client.get(url)
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT", url)
+        self.assertLessEqual(len(captured), 2)
+        self.assertEqual(second.content, first.content)
+
+    def test_bounded_gallery_filters_are_served_from_the_page_cache(self):
+        # Intake 949f18e6: ?cohort= / ?project= / ?sort= always bypassed.
+        family = reverse("all_projects") + "?course=de-zoomcamp"
+        for url in (
+            family,
+            f"{family}&cohort=2025",
+            f"{family}&cohort=2025&project=capstone",
+            f"{family}&sort=votes",
+            f"{family}&cohort=2025&sort=recent&page=1",
+            self._url("?sort=recent"),
+        ):
+            with self.subTest(url=url):
+                self._assert_shared(url)
+
+    def test_an_unknown_filter_value_never_becomes_a_stored_page(self):
+        family = reverse("all_projects") + "?course=de-zoomcamp"
+        for query in (
+            "&project=nope",  # a project without a cohort is dropped
+            "&cohort=2025&project=nope",
+            "&sort=bogus",
+            "&sort=votes&sort=recent",
+        ):
+            with self.subTest(query=query):
+                for _ in range(2):
+                    response = self.client.get(family + query)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn("X-Page-Cache", response.headers)
+                    self.assertTrue(PRIVATE <= _directives(response))
+        # An unknown or repeated cohort is a 404, which is never stored.
+        for query in ("&cohort=1999", "&cohort=2025&cohort=2024"):
+            self.assertEqual(self.client.get(family + query).status_code, 404, query)
+        self.assertEqual(
+            [key for key in _cache_keys() if "project=nope" in key and "zzz" not in key],
+            [],
+        )
+
+    def test_signed_in_staff_bypass_the_cache_and_never_see_review_notes(self):
         anonymous = self.client.get(self._url())
         self.assertNotContains(anonymous, "Staff-only reviewer note")
         self.assertEqual(self.client.get(self._url()).headers.get("X-Page-Cache"), "HIT")
@@ -108,7 +159,8 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         response = self.client.get(self._url())
         self.assertNotIn("X-Page-Cache", response.headers)
         self.assertTrue(PRIVATE <= _directives(response))
-        self.assertContains(response, "Staff-only reviewer note")
+        # Internal review notes are never rendered, not even for staff.
+        self.assertNotContains(response, "Staff-only reviewer note")
 
         # The staff render never primes the anonymous entry either.
         self.client.logout()
@@ -120,7 +172,9 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         self.assertNotIn("X-Page-Cache", fresh.headers)
         self.assertNotContains(fresh, "Staff-only reviewer note")
 
-    def test_assignment_scoped_gallery_stays_private(self):
+    def test_assignment_scoped_gallery_is_stored_at_the_origin_only(self):
+        """Private at the edge; the origin's page cache stores it (intake 8885c3d4)."""
+
         url = reverse(
             "cohort_project_list",
             kwargs={
@@ -129,10 +183,12 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                 "project_slug": "capstone",
             },
         )
+        hits = []
         for _ in range(2):
             response = self.client.get(url)
-            self.assertNotIn("X-Page-Cache", response.headers)
+            hits.append(response.headers.get("X-Page-Cache") == "HIT")
             self.assertTrue(PRIVATE <= _directives(response), response.get("Cache-Control"))
+        self.assertEqual(hits, [False, True])
 
 
 @override_settings(
@@ -141,10 +197,7 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
 )
 class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
     def test_query_free_gallery_opts_in_to_the_short_edge_ttl(self):
-        for url in (
-            reverse("all_projects"),
-            reverse("family_projects", args=["de-zoomcamp"]),
-        ):
+        for url in (reverse("all_projects"),):
             with self.subTest(url=url):
                 response = self.client.get(url, HTTP_HOST="datatalks.club", secure=True)
                 self.assertEqual(response.status_code, 200)

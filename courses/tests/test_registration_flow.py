@@ -9,13 +9,16 @@ campaign URL, and the anonymous course page staying cacheable (no CSRF token).
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -23,6 +26,10 @@ from accounts.models import User
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.learner_profile import LearnerProfile
 from courses.models.pending_registration import PendingCourseRegistration
+from onboarding.tests.helpers import answered_member
+from slack_access.models import Application
+
+SLACK_ANSWERS = {"who": "Test learner", "work": "Test workplace", "what": "Study data"}
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
@@ -56,9 +63,22 @@ class RegistrationFlowBase(TestCase):
         self.campaign.requires_approval = True
         self.campaign.save(update_fields=["requires_approval"])
 
-    def member(self, email="member@example.com", *, profile=True, confirmed_days_ago=1, **user):
+    def member(
+        self,
+        email="member@example.com",
+        *,
+        profile=True,
+        confirmed_days_ago=1,
+        answered=True,
+        **user,
+    ):
         account = User.objects.create_user(username=email, email=email, password="pw")
         EmailAddress.objects.create(user=account, email=email, verified=True, primary=True)
+        if answered:
+            # Saved questionnaire answers keep the member on the one-click
+            # form (issue #670); without them the onboarding questionnaire
+            # comes first (``onboarding/tests/test_actions.py``).
+            answered_member(account)
         if user:
             User.objects.filter(pk=account.pk).update(**user)
             account.refresh_from_db()
@@ -86,6 +106,24 @@ class RegistrationFlowBase(TestCase):
             **extra,
         }
 
+    def visitor_signup(self, client, payload=None):
+        """A new visitor's course form, then the onboarding questionnaire (issue #670).
+
+        Returns the path of the one emailed link, which completes the
+        registration (``onboarding.handlers.course``).
+        """
+
+        payload = payload or self.new_visitor_payload()
+        response = client.post(self.action, payload)
+        self.assertEqual(response["Location"], "/onboarding/course/")
+        client.post("/onboarding/course/", {"email": payload["email"], **SLACK_ANSWERS})
+        delivery = EmailDelivery.objects.filter(
+            template_key="onboarding-verify", recipient_email=payload["email"]
+        ).latest("pk")
+        match = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
+        assert match is not None
+        return match.group(0)
+
     def confirm_path(self, email):
         delivery = EmailDelivery.objects.filter(
             template_key="course-registration-pending", recipient_email=email
@@ -104,23 +142,20 @@ class NewVisitorTests(RegistrationFlowBase):
         # The cached anonymous page carries no CSRF token.
         self.assertNotIn('<input type="hidden" name="csrfmiddlewaretoken"', page)
 
-        with self.captureOnCommitCallbacks(execute=True):
-            response = client.post(self.action, self.new_visitor_payload())
-        self.assertRedirects(response, f"{self.page}#register", fetch_redirect_response=False)
+        # The form is CSRF-exempt and hands the answers to the onboarding
+        # questionnaire (issue #670), whose own form carries a token.
+        response = client.post(self.action, self.new_visitor_payload())
+        self.assertEqual(response["Location"], "/onboarding/course/")
         self.assertFalse(CourseRegistration.objects.exists())
+        self.assertFalse(PendingCourseRegistration.objects.exists())
         self.assertFalse(User.objects.filter(email="new.person@example.com").exists())
-        pending = PendingCourseRegistration.objects.get()
-        self.assertNotIn("new.person", pending.token_hash)
-        check = client.get(self.page).content.decode()
-        self.assertIn("Check your email", check)
-        self.assertIn("new.person@example.com", check)
 
-        path = self.confirm_path("new.person@example.com")
+        path = self.visitor_signup(Client(), self.new_visitor_payload())
         self.assertNotIn("new.person", path)
         other_device = Client()
         # A mail scanner's GET registers nobody.
         confirm_page = other_device.get(path)
-        self.assertContains(confirm_page, "Confirm and register")
+        self.assertContains(confirm_page, "Confirm my email")
         self.assertFalse(CourseRegistration.objects.exists())
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -134,7 +169,7 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertEqual(registration.country, "Germany")
         self.assertTrue(registration.accepted_newsletter)
         self.assertTrue(account.newsletter_subscribed)
-        self.assertEqual(account.newsletter_consent_source, "course registration")
+        self.assertEqual(account.newsletter_consent_source, "onboarding")
         profile = LearnerProfile.objects.get(user=account)
         self.assertEqual(profile.certificate_name, "New Person")
         self.assertIsNotNone(profile.profile_confirmed_at)
@@ -146,8 +181,13 @@ class NewVisitorTests(RegistrationFlowBase):
         done = other_device.get(self.page).content.decode()
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", done)
         self.assertIn("Go to the course", done)
+        # Course registration never approves Slack access (#670): the request
+        # waits for the ordinary staff review.
+        slack = other_device.post(reverse("slack-access:application"), SLACK_ANSWERS)
+        self.assertEqual(slack.status_code, 302)
+        self.assertEqual(Application.objects.get(user=account).state, Application.State.PENDING)
 
-        # The link again: nothing new, back to the course page.
+        # The link again: nothing new.
         again = other_device.post(path)
         self.assertEqual(again.status_code, 302)
         self.assertEqual(CourseRegistration.objects.count(), 1)
@@ -165,11 +205,9 @@ class NewVisitorTests(RegistrationFlowBase):
             prereq_python="on",
             accepted_nebius_sharing="on",
         )
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.action, payload)
-        path = self.confirm_path("applicant@example.com")
-        self.assertContains(Client().get(path), "Confirm and apply")
         browser = Client()
+        path = self.visitor_signup(browser, payload)
+        self.assertContains(Client().get(path), "apply for Flow Zoomcamp")
         with self.captureOnCommitCallbacks(execute=True):
             browser.post(path)
         registration = CourseRegistration.objects.get()
@@ -199,11 +237,10 @@ class NewVisitorTests(RegistrationFlowBase):
 
     def test_an_address_with_an_account_is_registered_but_not_signed_in(self):
         account = self.member("known@example.com", newsletter_subscribed=False)
-        with self.captureOnCommitCallbacks(execute=True):
-            self.client.post(self.action, self.new_visitor_payload(email="known@example.com"))
+        path = self.visitor_signup(Client(), self.new_visitor_payload(email="known@example.com"))
         browser = Client()
         with self.captureOnCommitCallbacks(execute=True):
-            browser.post(self.confirm_path("known@example.com"))
+            browser.post(path)
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, account)
         self.assertNotIn("_auth_user_id", browser.session)
@@ -272,6 +309,11 @@ class MemberTests(RegistrationFlowBase):
         pending_page = self.client.get(self.page).content.decode()
         self.assertIn("Check your inbox to finish registering", pending_page)
 
+        slack_url = reverse("slack-access:application")
+        self.assertEqual(self.client.post(slack_url, SLACK_ANSWERS).status_code, 302)
+        application = Application.objects.get(user=account)
+        self.assertEqual(application.state, Application.State.PENDING)
+
         confirm = self.client.get(
             reverse("registration_confirm", args=[registration.email_confirmation_token])
         )
@@ -281,6 +323,11 @@ class MemberTests(RegistrationFlowBase):
         done_page = self.client.get(self.page).content.decode()
         self.assertIn("You are already registered", done_page)
         self.assertIn("Go to the course", done_page)
+        # A confirmed course registration leaves the Slack request pending (#670).
+        self.assertEqual(self.client.get(slack_url).status_code, 200)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertEqual(application.approval_source, "")
 
     def test_an_unsubscribed_member_is_not_asked_and_stays_unsubscribed(self):
         account = self.member(
@@ -384,6 +431,142 @@ class RedirectTests(RegistrationFlowBase):
         response = self.client.get(reverse("registration_campaign", args=[orphan.slug]))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="register"')
+
+
+class LegacyRegisterLinkTests(RegistrationFlowBase):
+    """``/register/<campaign>`` reaches the course page in one hop (intake 59a84e14)."""
+
+    def setUp(self):
+        super().setUp()
+        # The slashless aliases exist for these slugs only.
+        self.campaign.slug = "de-zoomcamp"
+        self.campaign.save(update_fields=["slug"])
+
+    def test_both_legacy_spellings_redirect_once_keeping_the_query(self):
+        for path in ("/register/de-zoomcamp", "/register/de-zoomcamp/"):
+            with self.subTest(path=path):
+                response = self.client.get(f"{path}?utm_source=x")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], f"{self.page}?utm_source=x#register")
+                self.assertIn("no-store", response["Cache-Control"])
+                clean = self.client.get(path)
+                self.assertEqual(clean["Location"], f"{self.page}#register")
+                self.assertIn("public", clean["Cache-Control"])
+                # The course page answers the target itself: no second hop.
+                self.assertEqual(self.client.get(self.page).status_code, 200)
+
+    def test_src_click_and_ref_visit_are_remembered_on_the_one_hop(self):
+        from courses.services import cross_sell
+        from courses.services.invite_links import SESSION_KEY
+
+        inviter = self.member("inviter@example.com")
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=inviter,
+            email=inviter.email,
+            email_confirmed=True,
+        )
+        from courses.models.invite import InviteCode
+
+        code = InviteCode.objects.create(user=inviter, code="abc23def")
+        src = next(iter(cross_sell.LINK_SOURCES))
+        for path in ("/register/de-zoomcamp", "/register/de-zoomcamp/"):
+            with self.subTest(path=path):
+                client = Client()
+                with patch("courses.services.cross_sell.record_event") as event:
+                    response = client.get(f"{path}?src={src}&ref={code.code}")
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(
+                    response["Location"], f"{self.page}?src={src}&ref={code.code}#register"
+                )
+                event.assert_called_once()
+                session = client.session
+                self.assertIn(str(self.campaign.pk), session[cross_sell.SESSION_SOURCE_KEY])
+                self.assertIn(str(self.campaign.pk), session[SESSION_KEY])
+
+    def test_inactive_campaign_keeps_the_old_hop(self):
+        self.campaign.is_active = False
+        self.campaign.save(update_fields=["is_active"])
+        response = self.client.get("/register/de-zoomcamp")
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], "/courses/register/de-zoomcamp/")
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class ProvidersFragmentCacheTests(RegistrationFlowBase):
+    """The provider buttons are shared by every clean anonymous fetch (intake 59a84e14)."""
+
+    PROVIDERS = [{"id": "google", "name": "Google", "login_url": "/accounts/google/login/"}]
+
+    def setUp(self):
+        from core.page_cache import reset_page_cache_state
+
+        super().setUp()
+        reset_page_cache_state()
+        self.addCleanup(reset_page_cache_state)
+        self.url = reverse("registration_providers_fragment", args=[self.campaign.slug])
+        providers = patch(
+            "accounts.views.login.get_available_providers",
+            side_effect=lambda safe_next: [
+                {**p, "login_url": f"{p['login_url']}?next={safe_next}"} for p in self.PROVIDERS
+            ],
+        )
+        providers.start()
+        self.addCleanup(providers.stop)
+
+    def get(self, client=None, **extra):
+        return (client or Client()).get(self.url, **extra)
+
+    def test_clean_anonymous_fetch_is_public_and_the_second_is_a_page_cache_hit(self):
+        first = self.get()
+        self.assertEqual(first.status_code, 200)
+        directives = first["Cache-Control"]
+        self.assertIn("public", directives)
+        self.assertIn("max-age=300", directives)
+        self.assertNotIn("private", directives)
+        self.assertNotIn("csrftoken", first.cookies)
+        self.assertNotIn("csrfmiddlewaretoken", first.content.decode())
+        with CaptureQueriesContext(connection) as queries:
+            second = self.get()
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(second.content, first.content)
+        self.assertLessEqual(len(queries), 2)
+
+    def test_body_holds_no_viewer_state(self):
+        anonymous = self.get().content
+        member = self.member()
+        client = Client()
+        client.force_login(member)
+        signed_in = self.get(client)
+        # Same bytes for a member: nothing in the fragment reads the viewer.
+        self.assertEqual(signed_in.content, anonymous)
+        self.assertNotIn(member.email.encode(), signed_in.content)
+
+    def test_signed_in_and_cookie_bearing_fetches_stay_private_and_uncached(self):
+        self.get()  # store the anonymous fragment
+        member = self.member()
+        client = Client()
+        client.force_login(member)
+        signed_in = self.get(client)
+        self.assertNotIn("X-Page-Cache", signed_in.headers)
+        self.assertIn("no-store", signed_in["Cache-Control"])
+        cookie_client = Client()
+        cookie_client.cookies["sessionid_unknown"] = "x"
+        with_cookie = self.get(cookie_client)
+        self.assertNotIn("X-Page-Cache", with_cookie.headers)
+        self.assertIn("no-store", with_cookie["Cache-Control"])
+
+    def test_missing_providers_are_never_shared(self):
+        self.PROVIDERS = []
+        response = self.get()
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertNotIn("X-Page-Cache", self.get().headers)
+
+    def test_inactive_campaign_is_not_found(self):
+        self.campaign.is_active = False
+        self.campaign.save(update_fields=["is_active"])
+        self.assertEqual(self.get().status_code, 404)
 
 
 class OAuthFirstRegistrationTests(RegistrationFlowBase):
@@ -506,26 +689,25 @@ class OAuthFirstRegistrationTests(RegistrationFlowBase):
                     "accepted_newsletter": "on",
                 },
             )
-        self.assertRedirects(post_resp, f"{self.page}#register", fetch_redirect_response=False)
+        # A new member answers the entrance questionnaire once (issue #670);
+        # a provider sign-in does not confirm the address, so the onboarding
+        # link to the account's own address completes the registration.
+        self.assertEqual(post_resp["Location"], "/onboarding/course/")
+        self.assertFalse(CourseRegistration.objects.exists())
+        self.client.post("/onboarding/course/", SLACK_ANSWERS)
+        self.assertFalse(CourseRegistration.objects.exists())
+        delivery = EmailDelivery.objects.get(
+            template_key="onboarding-verify", recipient_email="jane.oauth@gmail.com"
+        )
+        match = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
+        assert match is not None
+        with self.captureOnCommitCallbacks(execute=True):
+            confirm_resp = self.client.post(match.group(0))
+        self.assertRedirects(confirm_resp, f"{self.page}#register", fetch_redirect_response=False)
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, oauth_user)
         self.assertEqual(registration.email_normalized, "jane.oauth@gmail.com")
         self.assertEqual(registration.name, "Jane OAuth")
         self.assertEqual(registration.country, "Germany")
-        self.assertFalse(registration.email_confirmed)
-        self.assertTrue(registration.email_confirmation_token)
-        self.assertTrue(
-            EmailDelivery.objects.filter(
-                template_key="course-registration-confirmation",
-                recipient_email="jane.oauth@gmail.com",
-            ).exists()
-        )
-        # Clicking the confirmation email link confirms the registration.
-        with self.captureOnCommitCallbacks(execute=True):
-            confirm_resp = self.client.get(
-                reverse("registration_confirm", args=[registration.email_confirmation_token])
-            )
-        self.assertEqual(confirm_resp.status_code, 200)
-        registration.refresh_from_db()
         self.assertTrue(registration.email_confirmed)
         self.assertEqual(registration.user, oauth_user)

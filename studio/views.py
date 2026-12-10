@@ -60,7 +60,9 @@ from core.sponsors import (
     SponsorNotFound,
     SponsorRevisionConflict,
 )
+from event_registrants.models import EventOperatorConfig
 from events.identity import EventIdentityNotFound, get_event_identity, list_event_identities
+from events.picture_services import published_picture_record
 from management_api.query import PageQuery
 from management_auth.idempotency import (
     SecretUnavailableOnReplay,
@@ -87,6 +89,45 @@ from .auth import (
     staff_required,
 )
 
+# Capabilities whose Studio route needs URL arguments (one record) or is not a
+# destination of its own. Navigation reverses routes without arguments, so every
+# other GET capability must reverse with no arguments;
+# studio.tests.test_studio_navigation guards this for the whole registry.
+_NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
+    {
+        "studio.home.read",
+        "studio.audit.detail",
+        "events.identity.detail",
+        "events.manage.detail",
+        "events.manage.registrants.export",
+        "events.qna.read",
+        "events.series.detail",
+        "site.sponsors.detail",
+        "courses.certificate_template.read",
+        "courses.peer_reviews.read",
+        "courses.instructors.read",
+        "courses.self_paced.read",
+        "courses.catalog.list",
+        "courses.catalog.read",
+        "courses.project.read",
+        "courses.sponsors.read",
+        "courses.project_enrichment.read",
+        "courses.project_enrichment.missing",
+        "courses.project_facets.read",
+        "courses.project_facets.vocabulary",
+        "courses.project_facets.queue",
+    }
+)
+
+
+def _is_navigation_capability(capability: Capability) -> bool:
+    return not (
+        capability.test_only
+        or capability.studio.test_only
+        or capability.studio.method != "GET"
+        or capability.key in _NAVIGATION_EXCLUDED_CAPABILITIES
+    )
+
 
 def _navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
     navigation: list[dict[str, str]] = []
@@ -99,22 +140,7 @@ def _navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
             }
         )
     for capability in CAPABILITY_REGISTRY:
-        if (
-            capability.test_only
-            or capability.studio.test_only
-            or capability.studio.method != "GET"
-            or capability.key
-            in {
-                "studio.home.read",
-                "studio.audit.detail",
-                "events.identity.detail",
-                "events.manage.detail",
-                "events.manage.registrants.export",
-                "events.qna.read",
-                "site.sponsors.detail",
-                "courses.certificate_template.read",
-            }
-        ):
+        if not _is_navigation_capability(capability):
             continue
         if not has_studio_capability(request, capability.key):
             continue
@@ -1533,28 +1559,38 @@ def event_identity_detail(request: HttpRequest, event_id: uuid.UUID) -> HttpResp
         {
             "identity": identity,
             "studio_navigation": _navigation(request),
-            "picture": _event_picture_panel(request, identity),
+            "picture": _event_picture_panel(request, event_id, identity),
         },
     )
 
 
-def _event_picture_panel(request: HttpRequest, identity: dict[str, Any]) -> dict[str, Any]:
-    """The off-site picture panel: the stored og:image and the "Generate picture" button.
+def _event_picture_panel(
+    request: HttpRequest, event_id: uuid.UUID, identity: dict[str, Any]
+) -> dict[str, Any]:
+    """The stored link preview and the actions available to this staff member."""
 
-    On the site the event is drawn in HTML from its record; the stored picture
-    is only what link previews show, so the panel says so.
-    """
-
-    can_generate = has_studio_capability(request, "events.manage.pictures")
     public_id = identity.get("public_id")
+    can_manage = has_studio_capability(request, "events.manage.pictures")
+    can_generate = public_id is not None and can_manage
+    can_download_access = has_studio_capability(request, "events.identity.detail")
+    can_download = (
+        public_id is not None
+        and can_download_access
+        and published_picture_record(event_id) is not None
+    )
     status = request.GET.get("picture", "")
-    image_path = identity.get("banner_url") or (
-        f"/events/{public_id}/banner" if public_id is not None else ""
+    has_preview = public_id is not None and (
+        EventOperatorConfig.objects.filter(event__content_id=event_id)
+        .exclude(banner_object_key="")
+        .exists()
     )
     return {
-        "can_generate": can_generate and public_id is not None,
-        "image_path": image_path,
-        "status": status if status in {"generated", "failed"} else "",
+        "can_manage": can_manage,
+        "can_generate": can_generate,
+        "can_download_access": can_download_access,
+        "can_download": can_download,
+        "image_path": f"/events/{public_id}/banner" if has_preview else "",
+        "status": status,
     }
 
 

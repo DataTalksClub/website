@@ -60,9 +60,12 @@ CREATE_ARGS = [
 ]
 
 
+LARGE_PNG_BYTES = b"\x89PNG\r\n\x1a\n" + (b"x" * 790_000)
+
+
 def test_events_create_sends_the_picture_staged_then_the_event(tmp_path) -> None:
     banner = tmp_path / "banner.png"
-    banner.write_bytes(PNG_BYTES)
+    banner.write_bytes(LARGE_PNG_BYTES)
     runner = CliRunner()
     fake_client = MagicMock()
     fake_client.post.return_value = {
@@ -72,14 +75,16 @@ def test_events_create_sends_the_picture_staged_then_the_event(tmp_path) -> None
         result = runner.invoke(cli, [*CREATE_ARGS, "--banner", str(banner)])
     assert result.exit_code == 0, result.output
     calls = fake_client.post.call_args_list
-    # 10,008 bytes in 4,096-byte chunks: three staged chunks, then the create call.
-    assert len(calls) == 4
-    chunks = [c.kwargs["json_body"]["picture_chunk"] for c in calls[:3]]
+    # A ~790 KB picture in 96 KiB chunks: nine staged chunks, then the create
+    # call -- 10 requests where 4 KB chunks took 194 (intake cc786590).
+    assert len(calls) == 10
+    chunks = [c.kwargs["json_body"]["picture_chunk"] for c in calls[:9]]
     assert {chunk["upload_id"] for chunk in chunks} == {chunks[0]["upload_id"]}
-    assert [chunk["chunk_index"] for chunk in chunks] == [0, 1, 2]
+    assert [chunk["chunk_index"] for chunk in chunks] == list(range(9))
+    assert {chunk["chunk_count"] for chunk in chunks} == {9}
     assert calls[0].kwargs["extra_headers"] is None
     assert calls[1].kwargs["extra_headers"] == {"X-Banner-Upload-Chunk": "1"}
-    path, body = calls[3].args[0], calls[3].kwargs["json_body"]
+    path, body = calls[9].args[0], calls[9].kwargs["json_body"]
     assert path == "/api/v1/admin/events"
     assert body["picture"] == {"upload_id": chunks[0]["upload_id"]}
     assert body["title"] == "Test Event"
@@ -168,12 +173,8 @@ def test_events_export_registrants_csv(tmp_path) -> None:
     assert json.loads(result.output)["exported"] == 1
 
 
-def test_device_login_uses_server_routes() -> None:
-    """The CLI must hit the community_base device routes (slashless, /token to poll)."""
+def _device_transport(seen: list[str], token_responses: list):
     import httpx
-    from dtc_cli.commands import auth
-
-    seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request.url.path)
@@ -189,20 +190,87 @@ def test_device_login_uses_server_routes() -> None:
                 },
             )
         if request.url.path == "/api/auth/device/token":
-            return httpx.Response(200, json={"token": "tok"})
+            item = token_responses.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
         return httpx.Response(404)
 
+    return httpx.MockTransport(handler)
+
+
+def _patched_httpx(transport):
+    import httpx
+    from dtc_cli.commands import auth
+
     real_client = httpx.Client
+    return patch.object(auth.httpx, "Client", lambda **kw: real_client(transport=transport, **kw))
+
+
+def test_device_login_runs_the_shared_community_base_loop() -> None:
+    """dtc login has no loop of its own: it runs community_base.device_login."""
+    import community_base.device_login as shared
+    import dtc_device_login
+    from dtc_cli.commands import auth
+
+    assert auth.device_login is shared.device_login
+    assert auth.DeviceLoginError is dtc_device_login.DeviceLoginError
+
+
+def test_device_login_uses_server_routes_and_retries_network_errors() -> None:
+    """Shared routes (slashless, /token to poll); a dropped connection is retried."""
+    import httpx
+    from dtc_cli.commands import auth
+
+    seen: list[str] = []
+    transport = _device_transport(
+        seen,
+        [httpx.ConnectError("TLS handshake timeout"), httpx.Response(200, json={"token": "tok"})],
+    )
+    with _patched_httpx(transport):
+        token = auth._device_login("https://x", "t")
+    assert token == "tok"
+    assert seen == ["/api/auth/device", "/api/auth/device/token", "/api/auth/device/token"]
+
+
+def test_device_login_denial_shows_the_shared_concrete_error() -> None:
+    import httpx
+
+    seen: list[str] = []
+    denial = httpx.Response(
+        400,
+        json={
+            "error": "access_denied",
+            "error_description": "The approving account cannot get a CLI credential: "
+            "approver needs course launch or event management read access",
+        },
+    )
+    transport = _device_transport(seen, [denial])
+    with _patched_httpx(transport):
+        result = CliRunner().invoke(cli, ["login", "--url", "https://x", "--label", "t"])
+    assert result.exit_code == 1
+    assert "Confirm this code:  ABCD-EFGH" in result.output
+    assert (
+        "Error: The login was denied in the browser. The approving account cannot get a CLI "
+        "credential: approver needs course launch or event management read access."
+    ) in result.output
+
+
+def test_token_stdin_login_skips_the_device_flow() -> None:
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"status": "ok"}
     with (
-        patch.object(auth.time, "sleep", lambda _s: None),
-        patch.object(
-            auth.httpx,
-            "Client",
-            lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw),
-        ),
+        patch("dtc_cli.commands.auth.get_client", return_value=fake_client) as get_client,
+        patch("dtc_cli.commands.auth.write_profile", return_value="/tmp/p.json") as write,
+        patch("dtc_cli.commands.auth._device_login") as device,
     ):
-        assert auth._poll_device_flow("https://x", "t") == "tok"
-    assert seen == ["/api/auth/device", "/api/auth/device/token"]
+        result = CliRunner().invoke(
+            cli, ["login", "--url", "https://x", "--token-stdin"], input="scoped-token\n"
+        )
+    assert result.exit_code == 0, result.output
+    device.assert_not_called()
+    get_client.assert_called_once_with(url="https://x", token="scoped-token")
+    write.assert_called_once_with({"url": "https://x", "token": "scoped-token"})
 
 
 def test_courses_peer_reviews_and_assign_commands() -> None:
@@ -237,6 +305,62 @@ def test_courses_peer_reviews_and_assign_commands() -> None:
     assert json.loads(r2.output)["reviews_assigned"] == 3
 
 
+def test_courses_instructors_show_and_set_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"course": "de-zoomcamp", "instructors": []}
+    fake_client.put.return_value = {"course": "de-zoomcamp", "instructors": []}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        r1 = runner.invoke(cli, ["courses", "instructors", "show", "de-zoomcamp"])
+        r2 = runner.invoke(
+            cli,
+            [
+                "courses",
+                "instructors",
+                "set",
+                "de-zoomcamp",
+                "--instructor",
+                "Ada Lovelace=https://example.com/ada",
+                "--instructor",
+                "Alan Turing",
+            ],
+        )
+    assert r1.exit_code == 0, r1.output
+    assert r2.exit_code == 0, r2.output
+    fake_client.get.assert_called_once_with("/api/v1/admin/courses/de-zoomcamp/instructors")
+    fake_client.put.assert_called_once_with(
+        "/api/v1/admin/courses/de-zoomcamp/instructors",
+        json_body={
+            "instructors": [
+                {"name": "Ada Lovelace", "url": "https://example.com/ada"},
+                {"name": "Alan Turing", "url": ""},
+            ]
+        },
+    )
+
+
+def test_courses_self_paced_show_and_open_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"course": "llm-zoomcamp", "changes": []}
+    fake_client.post.return_value = {"course": "mlops-zoomcamp", "changes": ["cohort_created"]}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        r1 = runner.invoke(cli, ["courses", "self-paced", "show", "llm-zoomcamp"])
+        r2 = runner.invoke(
+            cli, ["courses", "self-paced", "open", "mlops-zoomcamp", "--self-paced-only"]
+        )
+        r3 = runner.invoke(cli, ["courses", "self-paced", "open", "llm-zoomcamp"])
+    assert r1.exit_code == 0, r1.output
+    assert r2.exit_code == 0, r2.output
+    assert r3.exit_code == 0, r3.output
+    fake_client.get.assert_called_once_with("/api/v1/admin/courses/llm-zoomcamp/self-paced")
+    assert fake_client.post.call_args_list[0].args == (
+        "/api/v1/admin/courses/mlops-zoomcamp/self-paced",
+    )
+    assert fake_client.post.call_args_list[0].kwargs == {"json_body": {"self_paced_only": True}}
+    assert fake_client.post.call_args_list[1].kwargs == {"json_body": {}}
+
+
 def test_certificates_preview_and_issue_commands(tmp_path) -> None:
     import base64
 
@@ -268,24 +392,22 @@ def test_certificates_preview_and_issue_commands(tmp_path) -> None:
 
 
 def test_events_upload_banner_chunks_large_png(tmp_path) -> None:
+    from dtc_cli.client import EdgeBlockedError
+
     banner = tmp_path / "banner.png"
     raw = b"\x89PNG\r\n\x1a\n" + (b"x" * 10_000)
     banner.write_bytes(raw)
     runner = CliRunner()
     fake_client = MagicMock()
     fake_client.post.side_effect = [
+        # The edge refuses the first (large) chunk: the CLI starts over in
+        # chunks that fit under the edge's 8 KB body limit.
+        EdgeBlockedError("HTTP 403 (CloudFront/WAF blocked request)"),
         {
             "upload_id": "u",
             "chunk_index": 0,
             "received_chunks": 1,
-            "chunk_count": 3,
-            "complete": False,
-        },
-        {
-            "upload_id": "u",
-            "chunk_index": 1,
-            "received_chunks": 2,
-            "chunk_count": 3,
+            "chunk_count": 2,
             "complete": False,
         },
         {
@@ -308,12 +430,95 @@ def test_events_upload_banner_chunks_large_png(tmp_path) -> None:
     assert result.exit_code == 0, result.output
     assert fake_client.post.call_count == 3
     calls = fake_client.post.call_args_list
-    assert calls[0].kwargs["extra_headers"] is None
-    assert calls[1].kwargs["extra_headers"] == {"X-Banner-Upload-Chunk": "1"}
+    large, small = calls[0].kwargs["json_body"], [c.kwargs["json_body"] for c in calls[1:]]
+    assert large["chunk_count"] == 1
+    assert [body["chunk_count"] for body in small] == [2, 2]
+    assert calls[1].kwargs["extra_headers"] is None
     assert calls[2].kwargs["extra_headers"] == {"X-Banner-Upload-Chunk": "1"}
-    upload_ids = {c.kwargs["json_body"]["upload_id"] for c in calls}
-    assert len(upload_ids) == 1
+    assert len({body["upload_id"] for body in small}) == 1
+    assert small[0]["upload_id"] != large["upload_id"]
+    for call in calls[1:]:
+        assert len(json.dumps(call.kwargs["json_body"]).encode()) < 8_192
     assert json.loads(result.output)["complete"] is True
+
+
+def test_events_banner_fallback_chunks_fit_the_edge_body_limit() -> None:
+    from dtc_cli.client import EdgeBlockedError
+    from dtc_cli.commands.events import BANNER_CHUNK_RAW_BYTES, _send_in_chunks
+
+    sizes: list[int] = []
+
+    def send(body, headers):
+        size = len(json.dumps({"picture_chunk": body}).encode())
+        if size >= 8_192:
+            raise EdgeBlockedError("blocked")
+        sizes.append(size)
+        return {}
+
+    raw = bytes(range(256)) * 4000
+    _send_in_chunks(raw, send, "image/jpeg")
+    assert sizes and max(sizes) < 8_192
+    assert len(sizes) == -(-len(raw) // BANNER_CHUNK_RAW_BYTES)
+
+
+def test_events_banner_refused_after_the_first_chunk_is_not_retried() -> None:
+    import pytest
+    from dtc_cli.client import EdgeBlockedError
+    from dtc_cli.commands.events import _send_in_chunks
+
+    calls: list[int] = []
+
+    def send(body, headers):
+        calls.append(body["chunk_index"])
+        if body["chunk_index"] == 1:
+            raise EdgeBlockedError("blocked")
+        return {}
+
+    with pytest.raises(EdgeBlockedError):
+        _send_in_chunks(b"x" * 300_000, send, "image/png")
+    assert calls == [0, 1]
+
+
+def test_events_get_names_the_event_in_the_path_without_a_list_call() -> None:
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"event": {"id": "x"}}
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        for ref in ("1234", "data-engineering-chat", "11111111-1111-1111-1111-111111111111"):
+            fake_client.get.reset_mock()
+            result = CliRunner().invoke(cli, ["events", "get", ref])
+            assert result.exit_code == 0, result.output
+            fake_client.get.assert_called_once_with(f"/api/v1/admin/events/{ref}")
+
+
+def test_events_list_passes_the_limit_and_renders_the_table() -> None:
+    fake_client = MagicMock()
+    fake_client.get.return_value = {
+        "items": [
+            {
+                "public_id": 7,
+                "type": "podcast",
+                "status": "upcoming",
+                "start_datetime": "2026-12-20T17:00:00+00:00",
+                "title": "Chat",
+                "public_url": "https://datatalks.club/events/7/chat",
+                "qna_url": "",
+            }
+        ],
+        "total_count": 1,
+        "limit": 5,
+        "has_more": False,
+    }
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        result = CliRunner().invoke(
+            cli, ["events", "list", "--upcoming", "--limit", "5", "--format", "table"]
+        )
+    assert result.exit_code == 0, result.output
+    fake_client.get.assert_called_once_with(
+        "/api/v1/admin/events", params={"limit": "5", "upcoming": "true"}
+    )
+    assert "Chat" in result.output
+    refused = CliRunner().invoke(cli, ["events", "list", "--limit", "500"])
+    assert refused.exit_code != 0
 
 
 def test_client_formats_cloudfront_403_clearly() -> None:
@@ -403,7 +608,7 @@ def test_events_update_stages_the_picture_and_sends_it_with_the_description(tmp_
         )
     assert result.exit_code == 0, result.output
     staged = [c.kwargs["json_body"]["picture_chunk"] for c in fake_client.post.call_args_list]
-    assert len(staged) == 3
+    assert len(staged) == 1
     assert all(c.args[0] == "/api/v1/admin/events" for c in fake_client.post.call_args_list)
     path, body = (
         fake_client.patch.call_args.args[0],
@@ -550,3 +755,301 @@ def test_posix_mode_enforcement_preserved(tmp_path, monkeypatch) -> None:
             config.read_profile()
     with patch.object(type(profile_file), "stat", return_value=SimpleNamespace(st_mode=0o100600)):
         assert config.read_profile() == {"url": "https://example.test", "token": "synthetic-posix"}
+
+
+def test_events_series_cli_commands() -> None:
+    runner = CliRunner()
+    client = MagicMock()
+    client.get.return_value = {"items": [], "total_count": 0}
+    client.post.return_value = {"series": {"slug": "modern-data-engineering"}}
+    client.patch.return_value = {"series": {"slug": "modern-data-engineering"}}
+
+    with patch("dtc_cli.commands.events.get_client", return_value=client):
+        res_list = runner.invoke(cli, ["events", "series", "list", "--visibility", "public"])
+        assert res_list.exit_code == 0
+        client.get.assert_called_with("/api/v1/admin/event-series", params={"visibility": "public"})
+
+        res_create = runner.invoke(
+            cli,
+            [
+                "events",
+                "series",
+                "create",
+                "--name",
+                "Modern Data Engineering",
+                "--slug",
+                "modern-data-engineering",
+            ],
+        )
+        assert res_create.exit_code == 0
+        client.post.assert_called_with(
+            "/api/v1/admin/event-series",
+            json_body={
+                "name": "Modern Data Engineering",
+                "slug": "modern-data-engineering",
+                "description": "",
+                "visibility": "public",
+                "cadence": "none",
+                "is_active": True,
+            },
+        )
+
+        res_attach = runner.invoke(
+            cli,
+            ["events", "series", "attach", "modern-data-engineering", "477", "--position", "5"],
+        )
+        assert res_attach.exit_code == 0
+        client.post.assert_called_with(
+            "/api/v1/admin/event-series/modern-data-engineering/events",
+            json_body={"event_id": "477", "position": 5},
+        )
+
+        res_detach = runner.invoke(
+            cli,
+            ["events", "series", "detach", "modern-data-engineering", "477"],
+        )
+        assert res_detach.exit_code == 0
+        client.post.assert_called_with(
+            "/api/v1/admin/event-series/modern-data-engineering/events/detach",
+            json_body={"event_id": "477"},
+        )
+
+
+def test_courses_catalog_show_and_update_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    rows = [
+        {"course": "de-zoomcamp", "title": "DE", "level": "beginner", "outcome": "Build."},
+        {"course": "media", "title": "Media", "level": "experienced", "outcome": ""},
+    ]
+    fake_client.get.side_effect = [{"courses": rows}, {"courses": rows}, rows[1]]
+    fake_client.patch.return_value = {**rows[1], "outcome": "Ship agents.", "changed": ["outcome"]}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        listed = runner.invoke(cli, ["courses", "catalog", "--format", "json"])
+        missing = runner.invoke(
+            cli, ["courses", "catalog", "--missing-outcome", "--format", "json"]
+        )
+        shown = runner.invoke(cli, ["courses", "show", "media"])
+        updated = runner.invoke(
+            cli,
+            [
+                "courses",
+                "update",
+                "media",
+                "--outcome",
+                "Ship agents.",
+                "--duration-weeks",
+                "4",
+                "--tools",
+                "Modal, Python",
+            ],
+        )
+        empty = runner.invoke(cli, ["courses", "update", "media"])
+        bad = runner.invoke(cli, ["courses", "update", "media", "--duration-weeks", "x"])
+    for result in (listed, missing, shown, updated):
+        assert result.exit_code == 0, result.output
+    assert len(json.loads(listed.output)) == 2
+    assert [row["course"] for row in json.loads(missing.output)] == ["media"]
+    assert json.loads(shown.output)["course"] == "media"
+    fake_client.get.assert_any_call("/api/v1/admin/course-catalog")
+    fake_client.get.assert_any_call("/api/v1/admin/courses/media/catalog")
+    fake_client.patch.assert_called_once_with(
+        "/api/v1/admin/courses/media/catalog",
+        json_body={"outcome": "Ship agents.", "duration_weeks": 4, "tools": ["Modal", "Python"]},
+    )
+    assert json.loads(updated.output)["changed"] == ["outcome"]
+    assert empty.exit_code != 0
+    assert bad.exit_code != 0
+
+
+def test_courses_project_show_and_update_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"project": "midterm", "instructions_url": ""}
+    fake_client.patch.return_value = {"project": "midterm", "changed": ["instructions_url"]}
+    url = "https://github.com/x/y/blob/main/cohorts/2026/projects.md"
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        shown = runner.invoke(cli, ["courses", "project-show", "ml", "2026", "midterm"])
+        updated = runner.invoke(
+            cli,
+            ["courses", "project-update", "ml", "2026", "midterm", "--instructions-url", url],
+        )
+        empty = runner.invoke(cli, ["courses", "project-update", "ml", "2026", "midterm"])
+    assert shown.exit_code == 0, shown.output
+    assert updated.exit_code == 0, updated.output
+    assert empty.exit_code != 0
+    path = "/api/v1/admin/courses/ml/cohorts/2026/projects/midterm"
+    fake_client.get.assert_called_once_with(path)
+    fake_client.patch.assert_called_once_with(path, json_body={"instructions_url": url})
+
+
+def test_courses_sponsors_add_note_and_remove_replace_the_list() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {
+        "course": "pai",
+        "sponsors": [{"sponsor": "acme", "note": "", "name": "Acme", "url": "", "position": 0}],
+    }
+    fake_client.post.return_value = {"course": "pai", "sponsors": [], "changed": True}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        added = runner.invoke(cli, ["courses", "sponsors", "add", "pai", "nebius", "--note", "GPU"])
+        noted = runner.invoke(cli, ["courses", "sponsors", "note", "pai", "acme", "Credits"])
+        removed = runner.invoke(cli, ["courses", "sponsors", "remove", "pai", "acme"])
+        missing = runner.invoke(cli, ["courses", "sponsors", "note", "pai", "nobody", "x"])
+    assert added.exit_code == 0, added.output
+    assert noted.exit_code == 0, noted.output
+    assert removed.exit_code == 0, removed.output
+    assert missing.exit_code != 0
+    bodies = [call.kwargs["json_body"]["sponsors"] for call in fake_client.post.call_args_list]
+    assert bodies == [
+        [{"sponsor": "acme", "note": ""}, {"sponsor": "nebius", "note": "GPU"}],
+        [{"sponsor": "acme", "note": "Credits"}],
+        [],
+    ]
+    assert fake_client.post.call_args_list[0].args == ("/api/v1/admin/courses/pai/sponsors/set",)
+
+
+def test_sponsors_list_and_create_use_the_directory_api() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {"items": []}
+    fake_client.post.return_value = {"sponsor": {"key": "acme"}}
+    with patch("dtc_cli.commands.sponsors.get_client", return_value=fake_client):
+        listed = runner.invoke(cli, ["sponsors", "list", "--key", "acme"])
+        created = runner.invoke(
+            cli, ["sponsors", "create", "acme", "--name", "Acme", "--url", "https://acme.test"]
+        )
+    assert listed.exit_code == 0, listed.output
+    assert created.exit_code == 0, created.output
+    fake_client.get.assert_called_once_with("/api/v1/admin/sponsors", params={"key": "acme"})
+    fake_client.post.assert_called_once_with(
+        "/api/v1/admin/sponsors",
+        json_body={
+            "key": "acme",
+            "name": "Acme",
+            "url": "https://acme.test",
+            "lifecycle": "active",
+            "assignments": [],
+        },
+    )
+
+
+def test_courses_cohorts_and_set_format_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.get.return_value = {
+        "courses": [
+            {"slug": "sma-zoomcamp-2026", "curriculum_format": "legacy"},
+            {"slug": "ml-zoomcamp-2026", "curriculum_format": "shared"},
+        ]
+    }
+    fake_client.patch.return_value = {"slug": "sma-zoomcamp-2026", "curriculum_format": "legacy"}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        listed = runner.invoke(cli, ["courses", "cohorts", "sma-zoomcamp"])
+        updated = runner.invoke(cli, ["courses", "set-format", "sma-zoomcamp-2026", "legacy"])
+        rejected = runner.invoke(cli, ["courses", "set-format", "sma-zoomcamp-2026", "flat"])
+    assert listed.exit_code == 0, listed.output
+    assert [row["slug"] for row in json.loads(listed.output)["cohorts"]] == ["sma-zoomcamp-2026"]
+    assert updated.exit_code == 0, updated.output
+    fake_client.patch.assert_called_once_with(
+        "/api/courses/sma-zoomcamp-2026/",
+        json_body={"curriculum_format": "legacy"},
+    )
+    assert rejected.exit_code != 0
+
+
+def test_resource_update_passes_selected_landing_fields_and_dry_run() -> None:
+    fake = MagicMock()
+    fake.patch.return_value = {"slug": "tracker"}
+    with patch("dtc_cli.commands.resources.get_client", return_value=fake):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "resources",
+                "update",
+                "tracker",
+                "--description",
+                "Short public description.",
+                "--inside",
+                "One sample task.",
+                "--inside",
+                "One checklist.",
+                "--from-json",
+                "-",
+                "--dry-run",
+            ],
+            input='{"target_url": "https://files.example.org/checklist", "course_slug": ""}',
+        )
+    assert result.exit_code == 0, result.output
+    fake.patch.assert_called_once_with(
+        "/api/v1/admin/resources/tracker",
+        json_body={
+            "page_lead": "Short public description.",
+            "inside": ["One sample task.", "One checklist."],
+            "target_url": "https://files.example.org/checklist",
+            "course_slug": "",
+            "dry_run": True,
+        },
+    )
+
+
+def test_courses_repos_list_and_set() -> None:
+    fake = MagicMock()
+    fake.get.return_value = {
+        "counts": {"available": 1, "not_found": 1, "private": 0, "unknown": 0},
+        "submissions": [
+            {
+                "id": 7,
+                "course": "llm-zoomcamp",
+                "cohort": "2026",
+                "project": "project-1",
+                "repo": "a/gone",
+                "github_link": "https://github.com/a/gone",
+                "repo_status": "not_found",
+                "repo_status_checked_at": "2026-12-09T22:00:00+00:00",
+            }
+        ],
+    }
+    fake.patch.return_value = {"id": 7, "repo_status": "private"}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake):
+        listed = CliRunner().invoke(
+            cli, ["courses", "repos", "list", "--status", "not_found", "--format", "csv"]
+        )
+        changed = CliRunner().invoke(cli, ["courses", "repos", "set", "7", "private"])
+        rejected = CliRunner().invoke(cli, ["courses", "repos", "set", "7", "gone"])
+    assert listed.exit_code == 0, listed.output
+    fake.get.assert_called_once_with("/api/v1/admin/project-repos", params={"status": "not_found"})
+    assert "https://github.com/a/gone" in listed.output
+    assert changed.exit_code == 0, changed.output
+    fake.patch.assert_called_once_with(
+        "/api/v1/admin/project-repos/7", json_body={"repo_status": "private"}
+    )
+    assert rejected.exit_code != 0
+
+
+def test_courses_submission_link_and_gallery_titles_commands(tmp_path) -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.patch.return_value = {"id": 7, "changed": True}
+    fake_client.post.return_value = {"counts": {"created": 1, "updated": 0, "unchanged": 0}}
+    rows = tmp_path / "titles.jsonl"
+    rows.write_text('{"repo": "a/b/midterm", "title": "Car Price Prediction"}\n\n')
+    link = "https://github.com/a/b/tree/main/midterm"
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        r1 = runner.invoke(
+            cli, ["courses", "submission-link", "ml-zoomcamp-2021", "project-midterm", "7", link]
+        )
+        r2 = runner.invoke(cli, ["courses", "gallery-titles", str(rows), "--dry-run"])
+    assert r1.exit_code == 0, r1.output
+    assert r2.exit_code == 0, r2.output
+    fake_client.patch.assert_called_once_with(
+        "/api/courses/ml-zoomcamp-2021/projects/by-slug/project-midterm/submissions/7/",
+        json_body={"github_link": link},
+    )
+    fake_client.post.assert_called_once_with(
+        "/api/project-gallery/titles/",
+        json_body={
+            "rows": [{"repo": "a/b/midterm", "title": "Car Price Prediction"}],
+            "dry_run": True,
+        },
+    )

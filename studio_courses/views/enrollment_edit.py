@@ -7,6 +7,8 @@ from courses.services.enrollment_flags import (
     set_learning_in_public_disabled,
 )
 
+from .helpers import login_as_enabled
+
 
 def toggle_learning_in_public_response(request, course, enrollment):
     disabled = not enrollment.disable_learning_in_public
@@ -72,4 +74,5 @@ def enrollment_edit_context(course, enrollment):
         "project_submissions_count": project_submissions_count,
         "total_homework_lip_score": total_homework_score,
         "total_project_lip_score": total_project_score,
+        "login_as_enabled": login_as_enabled(),
     }

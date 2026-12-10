@@ -1,0 +1,161 @@
+"""Exercise the Slack review commands at the HTTP boundary."""
+
+import json
+
+import httpx
+import pytest
+from click.testing import CliRunner
+from dtc_cli.cli import cli
+
+API = "/api/v1/admin/slack/applications"
+PREFIX = ["slack", "applications"]
+TARGET = "a18f4395-1a73-43cd-8b12-cc0dd9188af5"
+OTHER = "b2bcfe9c-aeed-4a82-bb18-7262fb5cd422"
+
+
+@pytest.fixture
+def invoke(monkeypatch, tmp_path):
+    monkeypatch.setenv("DTC_URL", "https://controlled.example")
+    monkeypatch.setenv("DTC_TOKEN", "test-token")
+    monkeypatch.setenv("DTC_PROFILE_PATH", str(tmp_path / "profile.json"))
+
+    def run(handler, *args):
+        with httpx.Client(
+            base_url="https://controlled.example",
+            headers={"Authorization": "Bearer test-token"},
+            transport=httpx.MockTransport(handler),
+        ) as http:
+            monkeypatch.setattr("dtc_cli.client._make_http_client", lambda *a, **k: http)
+            return CliRunner().invoke(cli, [*PREFIX, *args])
+
+    return run
+
+
+def _application(public_id, state="pending"):
+    return {
+        "id": public_id,
+        "user_id": 42,
+        "sponsor_id": OTHER,
+        "state": state,
+        "approval_source": "staff" if state == "approved" else "",
+        "who": "Controlled applicant",
+        "work": "",
+        "what": "",
+        "linkedin": None,
+    }
+
+
+def test_list_returns_summaries_and_cursor(invoke):
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == API
+        assert dict(request.url.params) == {"state": "pending", "after": "5", "limit": "10"}
+        return httpx.Response(200, json={"applications": [_application(TARGET)], "next_after": 15})
+
+    result = invoke(handler, "list", "--after", "5", "--limit", "10")
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.output)
+    assert data["next_after"] == 15
+    assert data["applications"] == [
+        {
+            "id": TARGET,
+            "user_id": 42,
+            "sponsor_id": OTHER,
+            "state": "pending",
+            "approval_source": "",
+        }
+    ]
+
+
+def test_review_targets_exact_uuid_and_reads_back_evidence(invoke):
+    state = "pending"
+
+    def handler(request):
+        nonlocal state
+        assert request.headers["Authorization"] == "Bearer test-token"
+        if request.method == "POST":
+            assert request.url.path == f"{API}/{TARGET}/review"
+            assert request.headers["Idempotency-Key"] == "controlled-review"
+            assert json.loads(request.content) == {"action": "approve", "expected_state": "pending"}
+            state = "approved"
+            return httpx.Response(200, json={"application": {"id": TARGET, "state": state}})
+        assert request.url.path == API
+        assert request.url.params["state"] == state
+        if request.url.params["after"] == "0":
+            return httpx.Response(
+                200, json={"applications": [_application(OTHER, state)], "next_after": 100}
+            )
+        assert request.url.params["after"] == "100"
+        return httpx.Response(
+            200, json={"applications": [_application(TARGET, state)], "next_after": None}
+        )
+
+    pending = invoke(handler, "show", TARGET)
+    assert pending.exit_code == 0, pending.output
+    assert json.loads(pending.output) == _application(TARGET)
+    approved = invoke(
+        handler, "review", TARGET, "approve", "--idempotency-key", "controlled-review"
+    )
+    assert approved.exit_code == 0, approved.output
+    assert json.loads(approved.output)["application"] == {"id": TARGET, "state": "approved"}
+    readback = invoke(handler, "show", TARGET, "--state", "approved")
+    assert readback.exit_code == 0, readback.output
+    assert json.loads(readback.output) == _application(TARGET, "approved")
+
+
+def test_review_surfaces_permission_refusal(invoke):
+    def handler(request):
+        assert request.url.path == f"{API}/{TARGET}/review"
+        return httpx.Response(
+            403, json={"error": {"code": "permission_denied", "message": "Scope required."}}
+        )
+
+    result = invoke(handler, "review", TARGET, "approve")
+    assert result.exit_code == 1
+    assert result.output == "Error: permission_denied: Scope required.\n"
+
+
+def test_linkedin_correction_preserves_the_pending_application(invoke):
+    def handler(request):
+        assert request.url.path == f"{API}/{TARGET}/linkedin-review"
+        assert json.loads(request.content) == {
+            "outcome": "mismatch",
+            "issue": "private",
+            "expected_status": "submitted",
+        }
+        return httpx.Response(
+            200, json={"application": {"state": "pending"}, "linkedin_status": "mismatched"}
+        )
+
+    result = invoke(handler, "linkedin-correct", TARGET, "private")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["application"]["state"] == "pending"
+
+
+def test_linkedin_verification_requires_and_translates_all_four_checks(invoke):
+    def handler(request):
+        assert request.url.path == f"{API}/{TARGET}/linkedin-review"
+        assert json.loads(request.content) == {
+            "outcome": "verify",
+            "expected_status": "submitted",
+            "checklist": {
+                "post_public": True,
+                "author_is_claimed_profile": True,
+                "profile_identity_verified": True,
+                "post_matches_template_and_code": True,
+            },
+        }
+        return httpx.Response(200, json={"linkedin_status": "verified"})
+
+    flags = [
+        "--post-public",
+        "--author-matches",
+        "--identity-verified",
+        "--template-and-code-match",
+    ]
+    missing = invoke(handler, "linkedin-verify", TARGET, *flags[:-1])
+    assert missing.exit_code == 2
+    assert "all four checklist flags" in missing.output
+    verified = invoke(handler, "linkedin-verify", TARGET, *flags)
+    assert verified.exit_code == 0, verified.output
+    assert json.loads(verified.output)["linkedin_status"] == "verified"

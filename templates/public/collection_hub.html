@@ -77,6 +77,16 @@
       .collection-empty {
         padding-block: var(--space-4);
       }
+
+      @media (max-width: 47.99rem) {
+        .academy-guide-index .event-item .archive-title {
+          display: block;
+          -webkit-line-clamp: unset;
+          line-clamp: none;
+          overflow: visible;
+          overflow-wrap: anywhere;
+        }
+      }
     </style>
   </head>
   {% url 'update_timezone_preference' as timezone_update_url %}
@@ -106,7 +116,7 @@
           >
             <div>
               {% if collection == "articles" %}
-                <h1 class="page-title" id="collection-heading">Latest Articles</h1>
+                <h1 class="page-title" id="collection-heading">Latest articles</h1>
               {% elif collection == "podcasts" %}
                 <h1 class="page-title" id="collection-heading">Podcast</h1>
               {% elif collection == "people" %}
@@ -128,7 +138,7 @@
               {% elif collection == "podcasts" %}
                 <p class="collection-lede">
                   Listen to {{ collection_total }} conversations with data science experts, machine learning practitioners,
-                  and AI researchers. Subscribe to stay updated with the latest episodes.
+                  and AI researchers. Subscribe to get new episodes.
                 </p>
                 <p class="collection-lede">
                   Register for upcoming podcast events in
@@ -182,7 +192,11 @@
         </section>
       {% endif %}
 
-      <section class="band band-lavender" aria-labelledby="collection-list-heading">
+      {% if collection == "academy" %}
+        <section class="band band-lavender academy-guide-index" aria-labelledby="collection-list-heading">
+      {% else %}
+        <section class="band band-lavender" aria-labelledby="collection-list-heading">
+      {% endif %}
         <div class="shell shell-reading">
           <div class="band-head">
             <div>

@@ -117,8 +117,8 @@ Mounted from `courses.urls`.
 | Route | Name | Callback |
 | --- | --- | --- |
 | `/<slug:course_slug>/calendar.ics` | `course_calendar` | `courses.views.course_calendar.course_calendar_view` |
-| `/<slug:course_slug>/projects/all` | `family_projects_all` | `courses.views.site_project_gallery.family_projects_all_redirect` |
-| `/<slug:course_slug>/projects` | `family_projects` | `courses.views.site_project_gallery.family_projects_view` |
+| `/<slug:course_slug>/projects/all` | `family_projects_all` | `courses.views.site_project_gallery.family_projects_redirect` |
+| `/<slug:course_slug>/projects` | `family_projects` | `courses.views.site_project_gallery.family_projects_redirect` |
 | `/<slug:course_slug>/leaderboard` | `leaderboard` | `courses.views.course_leaderboard.leaderboard_view` |
 | `/<slug:course_slug>/leaderboard/<int:enrollment_id>/` | `leaderboard_score_breakdown` | `courses.views.course_leaderboard.leaderboard_score_breakdown_view` |
 | `/<slug:course_slug>/leaderboard/<int:enrollment_id>/report` | `leaderboard_complaint` | `courses.views.course_leaderboard.leaderboard_complaint_view` |
@@ -143,7 +143,6 @@ Mounted from `courses.urls`.
 | `/<slug:course_slug>/<slug:cohort_identifier>/homework/<slug:homework_slug>` | `cohort_homework` | `courses.views.homework.homework_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/leaderboard` | `cohort_leaderboard` | `courses.views.course_leaderboard.leaderboard_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/dashboard` | `cohort_dashboard` | `courses.views.dashboard.dashboard_view` |
-| `/<slug:course_slug>/<slug:cohort_identifier>/projects` | `cohort_projects` | `courses.views.site_project_gallery.cohort_projects_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/enrollment` | `cohort_enrollment` | `courses.views.course_enrollment.enrollment_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/modules/<slug:module_slug>` | `cohort_module` | `courses.views.module.module_view` |
 | `/<slug:course_slug>/<slug:cohort_identifier>/modules/<slug:module_slug>/<slug:unit_slug>` | `cohort_unit` | `courses.views.unit.unit_view` |
@@ -203,7 +202,7 @@ Mounted from `courses.urls`.
 | `seed_local_project_review` | `courses` | Seed a synthetic DE Zoomcamp Project 1 scenario and assign peer reviews in local/test SQLite only. |
 | `seed_local_questions` | `courses` | Seed representative homework questions for a local development form. |
 | `seed_local_social_providers` | `accounts` | Seed the local development database with placeholder Google, GitHub and Slack sign-in apps so /accounts/signup/ and /accounts/login/ render their provider buttons. The credentials are inert placeholders, not secrets. |
-| `send_application_digest` | `courses` | Send today's operator digest of new course applications (once per Berlin day). |
+| `send_registration_digest` | `courses` | Send today's operator digest of new course registrations (once per Berlin day). |
 | `send_deadline_reminders` | `courses` | Send deadline reminders through the package mail app. |
 | `set_project_state` | `courses` | Set a project state (collecting_submissions, peer_reviewing, completed, closed). |
 | `shared_curriculum_inventory` | `courses` | Build the per-cohort shared-curriculum rollout inventory for one course family, optionally validating reviewed keep/archive decisions. |

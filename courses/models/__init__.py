@@ -2,21 +2,23 @@ from .homework_solution import HomeworkSolution
 from django.contrib.auth import get_user_model
 
 from . import (  # noqa: F401
-    application_digest,
     cmp_import,
     cohort,
+    course_sponsor,
     curriculum,
     curriculum_import,
+    email_verification,
     homework,
     learner_profile,
     pending_registration,
     project,
     project_repo_enrichment,
+    referral_rewards,
+    registration_digest,
     shared_curriculum,
     testimonial,
     wrapped,
 )
-from .application_digest import ApplicationDigest
 from .certificate import CertificateTemplate
 from .cmp_import import (
     CmpHistoryClaim,
@@ -35,6 +37,7 @@ from .cohort import (
     LeaderboardComplaint,
     RegistrationCampaign,
 )
+from .course_sponsor import CourseSponsor
 from .curriculum import (
     CurriculumFlowItem,
     FlowItem,
@@ -56,6 +59,7 @@ from .homework import (
     QuestionTypes,
     Submission,
 )
+from .email_verification import EmailVerification
 from .pending_registration import PendingCourseRegistration
 from .learner_profile import (
     LearnerProfile,
@@ -79,7 +83,9 @@ from .project import (
     ReviewCriteriaTypes,
     criteria_for_project,
 )
-from .project_repo_enrichment import ProjectRepoEnrichment
+from .project_repo_enrichment import ProjectRepoEnrichment, ProjectRepoFacet
+from .referral_rewards import ReferralReward, ReferralRewardSet
+from .registration_digest import RegistrationDigest
 from .shared_curriculum import (
     CohortSharedModule,
     CurriculumRouteAlias,
@@ -97,7 +103,6 @@ User = get_user_model()
 __all__ = (
     "WrappedShare",
     "Answer",
-    "ApplicationDigest",
     "AnswerTypes",
     "CertificateTemplate",
     "CmpHistoryClaim",
@@ -114,8 +119,10 @@ __all__ = (
     "PendingCourseRegistration",
     "CourseCurriculumImportRun",
     "Course",
+    "CourseSponsor",
     "CriteriaResponse",
     "DeliveryMode",
+    "EmailVerification",
     "Enrollment",
     "FlowItem",
     "Homework",
@@ -132,14 +139,18 @@ __all__ = (
     "ProjectCriteriaAssignment",
     "ProjectEvaluationScore",
     "ProjectRepoEnrichment",
+    "ProjectRepoFacet",
     "ProjectState",
     "ProjectStatistics",
     "ProjectSubmission",
     "ProjectVote",
     "QUESTION_ANSWER_DELIMITER",
+    "ReferralReward",
+    "ReferralRewardSet",
     "Question",
     "QuestionTypes",
     "RegistrationCampaign",
+    "RegistrationDigest",
     "ReviewCriteria",
     "ReviewCriteriaTypes",
     "LearningFlowItem",

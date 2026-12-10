@@ -1,10 +1,10 @@
-"""The Academy AI Engineering 2027 inline link: no top strip, quiet inline sentence on 14 pages.
+"""The Academy AI Engineering 2027 inline link: no top strip, quiet inline sentence on 13 pages.
 
 The top announcement strip (previously ``templates/core/_academy_banner.html``)
 was removed everywhere so the site does not center on the Academy.  Only the
-fourteen pages from the 2026-12-06 internal-link expansion (plus the slashless
-``/docs/general`` alias) carry an ordinary inline sentence with a link to
-``/academy/ai-engineering/`` and the preserved ``utm_content`` value.
+thirteen remaining pages from the 2026-12-06 internal-link expansion (plus the
+slashless ``/docs/general`` alias) carry an ordinary inline sentence with a
+link to ``/academy/ai-engineering/`` and the preserved ``utm_content`` value.
 """
 
 from __future__ import annotations
@@ -50,7 +50,6 @@ EXPANSION_TABLE = {
     "/blog/8-newsletters-for-data-science-ai-and-ml-enthusiasts.html": (
         "8-newsletters-for-data-science-ai-and-ml-enthusiasts"
     ),
-    "/events": "events",
     "/wiki": "wiki",
     "/podcast": "podcast",
     "/docs/general/": "docs-general",
@@ -80,7 +79,9 @@ OFF_PATHS = (
     "/docs/courses/data-engineering-zoomcamp/",
     "/docs/courses/zoomcamp-logistics/",
     "/faq/data-engineering-zoomcamp.html",
+    "/events",
     "/events/",
+    "/events/past",
     "/wiki/",
     "/podcast/",
     "/docs/general/more",
@@ -159,7 +160,7 @@ class AcademyInlineNoteTests(TestCase):
                 self.assertEqual(link_href(notes[0].group("inner")), inline_href(utm_content))
 
     def test_the_inline_note_is_plain_prose_and_one_link_only(self) -> None:
-        markup = self.note("/events")
+        markup = self.note("/wiki")
         notes = list(INLINE_NOTE.finditer(markup))
         self.assertEqual(len(notes), 1)
         inner = notes[0].group("inner")
@@ -183,7 +184,7 @@ class AcademyInlineNoteTests(TestCase):
         )
 
     def test_the_link_query_preserves_the_utm_scheme(self) -> None:
-        markup = self.note("/events")
+        markup = self.note("/wiki")
         parts = urlsplit(link_href(markup))
         self.assertEqual(
             (parts.scheme, parts.netloc, parts.path, parts.fragment),
@@ -195,7 +196,7 @@ class AcademyInlineNoteTests(TestCase):
                 "utm_source": ["datatalks.club"],
                 "utm_medium": ["banner"],
                 "utm_campaign": ["academy-ai-eng-2027"],
-                "utm_content": ["events"],
+                "utm_content": ["wiki"],
             },
         )
 
@@ -215,7 +216,6 @@ class AcademyInlineNoteTests(TestCase):
 
     def test_hub_pages_render_inline_note_without_top_banner(self) -> None:
         for path, utm_content in (
-            ("/events", "events"),
             ("/wiki", "wiki"),
             ("/podcast", "podcast"),
         ):
@@ -228,6 +228,17 @@ class AcademyInlineNoteTests(TestCase):
                 notes = list(INLINE_NOTE.finditer(page))
                 self.assertEqual(len(notes), 1)
                 self.assertEqual(link_href(notes[0].group("inner")), inline_href(utm_content))
+
+    def test_events_index_has_no_inline_note(self) -> None:
+        for path in ("/events", "/events/past"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                page = response.content.decode()
+                self.assertNotIn("data-academy-banner", page)
+                self.assertNotIn("data-academy-guide-note", page)
+                self.assertNotIn("data-academy-inline-note", page)
+                self.assertNotIn("Looking for structured, full-time training?", page)
 
     def test_off_pages_have_no_top_banner_and_no_inline_note(self) -> None:
         off_article = next(
@@ -263,7 +274,7 @@ class AcademyInlineNoteTests(TestCase):
         events = self.client.get("/events").content.decode()
         self.assertIn('aria-label="Site announcement"', events)
         self.assertNotIn("data-academy-banner", events)
-        self.assertIn("data-academy-inline-note", events)
+        self.assertNotIn("data-academy-inline-note", events)
 
     def test_the_inline_note_has_its_style_in_the_design_system(self) -> None:
         design_system = Path("core/static/core/css/design-system.css").read_text(encoding="utf-8")

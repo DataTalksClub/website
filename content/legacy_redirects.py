@@ -102,6 +102,41 @@ PODWIKI_RETIRED_PAGES: dict[str, str] = {
     "guides/analytics-engineer": "/wiki/analytics-engineering",
 }
 
+#: Documentation pages (``doc_path`` under ``/docs/`` without slashes at either
+#: end) that DataTalksClub/docs retired.  The Course Management Platform guide
+#: was merged into the Zoomcamp Logistics pages on 9 Dec 2026, once the
+#: platform became the course pages of this site.  A synced page at the same
+#: path always wins; a row only answers once the page is gone.
+DOCS_RETIRED_PAGES: dict[str, str] = {
+    "courses/course-management-platform": "/docs/courses/zoomcamp-logistics/",
+    "courses/course-management-platform/homework": (
+        "/docs/courses/zoomcamp-logistics/homework/#how-to-submit"
+    ),
+    "courses/course-management-platform/projects": (
+        "/docs/courses/zoomcamp-logistics/project/#how-to-submit"
+    ),
+    "courses/course-management-platform/peer-review": (
+        "/docs/courses/zoomcamp-logistics/peer-review/#how-to-review"
+    ),
+    "courses/course-management-platform/leaderboard": (
+        "/docs/courses/zoomcamp-logistics/leaderboard/#where-to-find-it"
+    ),
+    "courses/course-management-platform/dashboard": (
+        "/docs/courses/zoomcamp-logistics/leaderboard/#cohort-dashboard"
+    ),
+    "courses/course-management-platform/learning-in-public": (
+        "/docs/courses/zoomcamp-logistics/learning-in-public/"
+    ),
+    "courses/course-management-platform/contributing": "/docs/courses/zoomcamp-logistics/",
+}
+
+
+def docs_retired_target(doc_path: str) -> str | None:
+    """The page a retired documentation path now lives at, or ``None``."""
+
+    return DOCS_RETIRED_PAGES.get(doc_path.strip("/"))
+
+
 #: The CMS draft prefix (``tab-1-``) some blog links were shared with.
 _DRAFT_TAB_PREFIX = re.compile(r"tab-[0-9]+-(?P<slug>.+)\Z")
 

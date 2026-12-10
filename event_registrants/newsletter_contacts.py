@@ -92,6 +92,6 @@ def dispatch_event_newsletter_consent(context: JobContext, payload: JobPayload) 
         raise ValueError("invalid_registration_id") from None
     try:
         sync_event_newsletter_consent(registration_id)
-    except Exception:
-        report_failure({"event_registration_id": registration_id})
+    except Exception as error:
+        report_failure({"event_registration_id": registration_id}, error)
         raise RetryableJobError("newsletter_contacts_failed") from None

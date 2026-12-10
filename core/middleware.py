@@ -11,6 +11,7 @@ from community_base.kernel.context import (
 from django.conf import settings
 from django.core.handlers.wsgi import LimitedStream
 from django.http import HttpRequest, HttpResponse, HttpResponsePermanentRedirect, JsonResponse
+from django.http.response import HttpResponseBase
 from django.middleware.common import CommonMiddleware
 
 from core.cache_policy import (
@@ -20,6 +21,7 @@ from core.cache_policy import (
     QUERY_ALLOWLISTS,
     ROUTE_CACHE_CLASSES,
     SHAREABLE_CACHE_CLASSES,
+    cache_control_directives,
     request_query_keys,
 )
 from core.request_cache import bind_request_memo, reset_request_memo
@@ -39,6 +41,9 @@ PRIVATE_PREFIXES = (
 )
 PRIVATE_ROUTE_NAMES = frozenset(
     {
+        "public-event-registration-card",
+        "download_file",
+        "legacy_download_file",
         "dashboard",
         "enrollment",
         "homework_submissions",
@@ -119,7 +124,10 @@ _CREDENTIAL_HEADER_NAMES = frozenset(
 # These cookies are documented, non-credential preferences or client-side
 # analytics identifiers that Django never reads.  Every other viewer cookie is
 # treated as unknown credential-like state and is private.
-_ANONYMOUS_COOKIE_NAMES = frozenset({"browser_timezone", "dtc_analytics_consent"})
+# ``dtc_event_reg`` only tells the event page's script to fetch the browser's
+# own registration card (``content.public_views.EVENT_REGISTRATION_MARKER_
+# COOKIE``); it names nobody and no view reads it to render.
+_ANONYMOUS_COOKIE_NAMES = frozenset({"browser_timezone", "dtc_analytics_consent", "dtc_event_reg"})
 
 
 def _is_anonymous_cookie(name: str) -> bool:
@@ -289,7 +297,7 @@ class RequestCacheMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
-        token = bind_request_memo()
+        token = bind_request_memo(request.path_info if request.method in ("GET", "HEAD") else None)
         try:
             return self.get_response(request)
         finally:
@@ -476,6 +484,44 @@ def response_may_stay_shareable(request: HttpRequest, response: HttpResponse) ->
     return request_query_keys(request.META.get("QUERY_STRING", "")) <= allowlist
 
 
+#: Response attribute a view sets when its bytes cannot depend on any cookie
+#: (``mark_cookie_independent``).
+COOKIE_INDEPENDENT_ATTRIBUTE = "cookie_independent"
+
+
+def mark_cookie_independent(response: HttpResponseBase) -> HttpResponseBase:
+    """Declare that ``response``'s bytes are the same for every cookie.
+
+    ``SessionMiddleware`` adds ``Vary: Cookie`` whenever anything touched the
+    session during the request (authentication resolves ``request.user`` on
+    every request), so public images were sent with ``Vary: Cookie``.  A
+    marked response leaves ``ResponsePolicyMiddleware`` without ``Cookie`` in
+    ``Vary`` unless it sets a cookie itself or is private (intake ba090043).
+    """
+
+    setattr(response, COOKIE_INDEPENDENT_ATTRIBUTE, True)
+    return response
+
+
+def _drop_cookie_vary(response: HttpResponseBase) -> None:
+    if not getattr(response, COOKIE_INDEPENDENT_ATTRIBUTE, False):
+        return
+    if response.cookies or response.has_header("Set-Cookie"):
+        return
+    if cache_control_directives(response.get("Cache-Control", "")).intersection(
+        {"private", "no-store"}
+    ):
+        return
+    tokens = [token.strip() for token in response.get("Vary", "").split(",") if token.strip()]
+    kept = [token for token in tokens if token.casefold() != "cookie"]
+    if len(kept) == len(tokens):
+        return
+    if kept:
+        response["Vary"] = ", ".join(kept)
+    else:
+        del response["Vary"]
+
+
 class ResponsePolicyMiddleware:
     """Apply environment and privacy policy after every inner response path."""
 
@@ -503,4 +549,5 @@ class ResponsePolicyMiddleware:
             # query variant, or an unsafe response characteristic is private,
             # never implicitly public.
             apply_private_no_store(response)
+        _drop_cookie_vary(response)
         return response

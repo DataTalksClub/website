@@ -88,14 +88,24 @@ class ApexCutoverTests(TestCase):
         self.assertFalse(_public_success(request, response))
 
     def test_only_secure_apex_public_pages_opt_in_to_shared_cache(self):
-        expected_directives = (
-            "public",
-            "max-age=0",
-            "s-maxage=300",
-            "stale-while-revalidate=300",
-            "stale-if-error=86400",
-        )
-        for path in ("/", "/blog", "/courses", "/events", "/podcast", "/wiki"):
+        # Quiet pages keep the edge copy up to a day in total (intakes
+        # 62054647, a76a3764); home and events carry live registration state
+        # and keep the short window.
+        for path, stale in (
+            ("/", 300),
+            ("/events", 300),
+            ("/blog", 86100),
+            ("/courses", 86100),
+            ("/podcast", 86100),
+            ("/wiki", 86100),
+        ):
+            expected_directives = (
+                "public",
+                "max-age=0",
+                "s-maxage=300",
+                f"stale-while-revalidate={stale}",
+                "stale-if-error=86400",
+            )
             for method in (self.client.get, self.client.head):
                 with self.subTest(path=path, method=method.__name__):
                     response = method(path, HTTP_HOST="datatalks.club", secure=True)
@@ -227,7 +237,7 @@ class ApexCutoverTests(TestCase):
             "public",
             "max-age=0",
             "s-maxage=600",
-            "stale-while-revalidate=300",
+            "stale-while-revalidate=85800",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, response["Cache-Control"].split(", "))
@@ -243,7 +253,7 @@ class ApexCutoverTests(TestCase):
             "public",
             "max-age=0",
             "s-maxage=300",
-            "stale-while-revalidate=300",
+            "stale-while-revalidate=86100",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, legacy["Cache-Control"].split(", "))
@@ -322,7 +332,7 @@ class ApexCutoverTests(TestCase):
                     "max-age=0",
                     "public",
                     "s-maxage=600",
-                    "stale-while-revalidate=300",
+                    "stale-while-revalidate=85800",
                     "stale-if-error=86400",
                 ):
                     self.assertIn(directive, directives)
@@ -487,7 +497,8 @@ class ApexCutoverTests(TestCase):
 
         cohort_page = self.get("/courses/ml-zoomcamp/2026", "datatalks.club")
         self.assertEqual(cohort_page.status_code, 200)
-        self.assertNotIn("X-Robots-Tag", cohort_page)
+        # Edge-cached, still noindex (intake 2e866577).
+        self.assertEqual(cohort_page["X-Robots-Tag"], "noindex, follow")
         self.assertIn("s-maxage=300", cohort_page["Cache-Control"])
         self.assertFalse(cohort_page.cookies)
 

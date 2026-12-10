@@ -1,8 +1,8 @@
-"""The course rail on a shared module page, in a browser.
+"""The module rail on a shared module page, in a browser.
 
 What only a browser can answer: that the rail stands beside the syllabus on a
-desktop with no fold control, and that a phone and a tablet get a collapsed
-"Course contents" fold above the content that opens to the whole course.
+desktop with no fold control and lists this module only, and that a phone and
+a tablet get a collapsed "Module contents" fold above the content.
 """
 
 from __future__ import annotations
@@ -61,21 +61,22 @@ def module_path() -> str:
     return _course(3)
 
 
-def test_a_long_module_opens_all_its_lessons_on_request(page: Page, live_server) -> None:
+def test_a_long_module_lists_every_lesson_and_no_other_module(page: Page, live_server) -> None:
     path = _course(16)
     page.set_viewport_size({"width": 1366, "height": 768})
     page.goto(f"{live_server.url}{path}", wait_until="networkidle")
 
     rail = page.get_by_test_id("course-rail")
-    expect(rail.get_by_role("link", name="Lesson 1.16")).to_be_hidden()
-    # The rest of the course fits beside the window without scrolling the rail.
-    assert rail.evaluate("(node) => node.scrollHeight <= node.clientHeight")
-    more = rail.get_by_role("button", name="Show all 16 lessons")
-    more.click()
+    # One module on the rail: every lesson is listed, nothing waits behind a
+    # "Show all" button, and the next module is one arrow link, not its rows.
     expect(rail.get_by_role("link", name="Lesson 1.16")).to_be_visible()
-    expect(rail.get_by_role("button", name="Show fewer lessons")).to_have_attribute(
-        "aria-expanded", "true"
+    expect(rail.get_by_role("button")).to_have_count(0)
+    expect(rail.get_by_role("link", name="Lesson 2.1")).to_have_count(0)
+    expect(rail.get_by_role("link", name="Next module: Part 2")).to_be_visible()
+    expect(rail.get_by_test_id("rail-course-link")).to_have_attribute(
+        "href", "/courses/rail-zoomcamp"
     )
+    expect(rail.locator("select")).to_have_count(0)
 
 
 def test_desktop_rail_stands_beside_the_syllabus_without_a_fold(
@@ -87,7 +88,7 @@ def test_desktop_rail_stands_beside_the_syllabus_without_a_fold(
     rail = page.get_by_test_id("course-rail")
     expect(rail.locator("summary")).to_be_hidden()
     expect(rail.get_by_role("link", name="Lesson 1.2")).to_be_visible()
-    expect(rail.get_by_role("link", name="Module 2: Part 2", exact=False)).to_be_visible()
+    expect(rail.get_by_role("link", name="Next module: Part 2")).to_be_visible()
     rail_box = rail.bounding_box()
     syllabus_box = page.get_by_test_id("module-syllabus").bounding_box()
     assert rail_box is not None and syllabus_box is not None
@@ -104,8 +105,8 @@ def test_phone_and_tablet_fold_the_rail_above_the_content(
     rail = page.get_by_test_id("course-rail")
     summary = rail.locator("summary")
     expect(summary).to_be_visible()
-    expect(summary).to_contain_text("Course contents")
-    expect(summary).to_contain_text("Module 1: Part 1")
+    expect(summary).to_contain_text("Module contents")
+    expect(summary).to_contain_text("Part 1")
     expect(rail.get_by_role("link", name="Lesson 1.2")).to_be_hidden()
     rail_box = rail.bounding_box()
     syllabus_box = page.get_by_test_id("module-syllabus").bounding_box()

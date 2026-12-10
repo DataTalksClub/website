@@ -12,10 +12,28 @@
 {% endblock %}
 
 {% block extra_styles %}
-  {% if shared_project_module %}{% include "courses/_module_rail_styles.html" %}{% endif %}
+  {% if shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_styles.html" %}{% endif %}
   .project-description {
     color: var(--body-text);
     max-width: 46rem;
+    /* A bare repository URL in the brief breaks instead of widening the page. */
+    overflow-wrap: anywhere;
+  }
+
+  .project-description pre,
+  .project-description table {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  /* The brief is the repository's project document, so its own h2/h3 sit
+     under the page h1; it is followed by the form, never wedged against it. */
+  .project-brief {
+    margin-top: var(--space-5);
+  }
+
+  .project-brief + .submission-target {
+    margin-top: var(--space-6);
   }
 
   .project-note {
@@ -175,52 +193,46 @@
 {% endblock %}
 
 {% block hero_status %}
-  {% if is_authenticated %}
-    {% if has_submission %}
-      <span class="status-pill status-pill-live">Submitted</span>
-    {% else %}
-      <span class="status-pill status-pill-wait">Not submitted</span>
-    {% endif %}
-  {% endif %}
 {% endblock %}
 
 {% block hero_heading %}
   <h1 id="submission-heading">{{ project.title }}</h1>
 {% endblock %}
 
-{% block hero_lede %}
-  {% if project.description %}
-    <div class="submission-lede project-description">{{ project.description|urlize_target_blank }}</div>
-  {% endif %}
-{% endblock %}
-
 {% block hero_instructions %}
-  {% if project.instructions_url %}
-    {% include "core/_button.html" with href=project.instructions_url label="Instructions" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
-  {% endif %}
-  {% if project_criteria_url %}
-    <p><a class="band-link" href="{{ project_criteria_url }}">Evaluation criteria</a></p>
-  {% endif %}
 {% endblock %}
 
 {% block hero_specs %}
-  <dl class="spec-strip submission-specs">
-    <div class="spec">
-      <dt class="mono-label">deadline</dt>
-      <dd>
-        <strong>{{ project.submission_due_date|user_datetime:request }}</strong>
-        <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
-      </dd>
-    </div>
-  </dl>
-  <p class="project-note">
+  {% comment %}
+    The homework page's facts line, word for word: the deadline in the site's
+    schedule voice, the live countdown, the learner's status pill and the
+    timezone note on one line; the instructions and criteria as small links
+    below it.
+  {% endcomment %}
+  <p class="submission-meta" data-testid="project-meta">
+    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}" title="{{ project.submission_due_date|user_timezone:request }}">{{ project.submission_due_date|user_deadline:request }}<span class="sr-only"> ({{ project.submission_due_date|user_timezone:request }})</span></time></span>
+    <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
     {% if is_authenticated %}
-      Deadlines are shown in your
-      <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a>.
+      {% if has_submission %}
+        <span class="status-pill status-pill-live">Submitted</span>
+      {% else %}
+        <span class="status-pill status-pill-wait">Not submitted</span>
+      {% endif %}
+      <span class="submission-meta-note" title="Deadlines are shown in your account timezone.">in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>
     {% else %}
-      Deadlines are shown in your timezone.
+      <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
     {% endif %}
   </p>
+  {% if project_instructions_url or project_criteria_url %}
+    <div class="submission-meta-links">
+      {% if project_instructions_url %}
+        {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+      {% endif %}
+      {% if project_criteria_url %}
+        <a class="band-link" href="{{ project_criteria_url }}">Evaluation criteria</a>
+      {% endif %}
+    </div>
+  {% endif %}
 {% endblock %}
 
 {% block studio_corner %}
@@ -243,8 +255,15 @@
   {% endif %}
 {% endblock %}
 
-{% block hero_notices %}
+{% block content_notices %}
   {% include "courses/_registration_approval.html" %}
+  {% comment %}
+    State notices sit on the content ground above what they gate (the shell's
+    rule), one per state: open, not open yet, closed.  A signed-out visitor is
+    never offered a login to submit into a form that is closed; the login
+    links carry ?next= so signing in lands back on this project.
+  {% endcomment %}
+  {% login_next_url as login_url %}
   <div class="submission-notices">
     {% for message in messages %}
       {% if 'error' in message.tags or 'warning' in message.tags or 'danger' in message.tags %}
@@ -259,7 +278,19 @@
     {% if has_submission and submission.invalid_repository_flagged %}
       {% include "core/_callout.html" with tone="attention" role="status" title="Repository link flagged" message="This submission's repository link is not a GitHub repository URL. Your submission remains saved. Please wait for course staff to advise you about next steps." %}
     {% endif %}
-    {% if not accepting_submissions %}
+    {% if practice_notice %}
+      {% include "core/_callout.html" with tone="info" role="status" message=practice_notice classes="practice-mode" %}
+    {% elif accepting_submissions %}
+      {% if not is_authenticated %}
+        {% if deadline_passed %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="The deadline has passed, but this form still accepts submissions until course staff close it." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+        {% else %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+        {% endif %}
+      {% endif %}
+    {% elif submissions_not_open_yet %}
+      {% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message="The submission form opens here before the deadline." %}
+    {% else %}
       {% if has_submission %}
         {% if project.state == 'PR' %}
           {% if course.course %}
@@ -267,25 +298,29 @@
           {% else %}
             {% url 'cohort_projects_eval' course.slug project.slug as project_eval_url %}
           {% endif %}
-          {% include "core/_callout.html" with tone="attention" title="The project is currently in the peer-reviewing phase." message="This form is no longer accepting modifications." link_url=project_eval_url link_label="Evaluate your peers here." %}
-        {% endif %}
-      {% else %}
-        {% if is_authenticated %}
-          {% include "core/_callout.html" with tone="attention" message="You didn't submit this project, and the submission window is closed." %}
+          {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="The project is in peer review, so you can no longer change your submission." link_url=project_eval_url link_label="Evaluate your peers here." %}
         {% else %}
-          {% url 'login' as login_url %}
-          {% include "core/_callout.html" with tone="info" link_url=login_url link_label="Log in" after_link=" to see the status of your submission." %}
+          {% include "core/_callout.html" with tone="info" title=submissions_closed_title message="Your submission is shown below and can no longer be changed." %}
         {% endif %}
+      {% elif is_authenticated %}
+        {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="You didn't submit this project." %}
+      {% elif project.state == 'PR' %}
+        {% include "core/_callout.html" with tone="info" title=submissions_closed_title before_link="Peer review is in progress. " link_url=login_url link_label="Log in" after_link=" to see your submission and the projects you need to evaluate." %}
+      {% else %}
+        {% include "core/_callout.html" with tone="info" title=submissions_closed_title link_url=login_url link_label="Log in" after_link=" to see the status of your submission." %}
       {% endif %}
-    {% endif %}
-    {% if not is_authenticated %}
-      {% url 'login' as login_url %}
-      {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="You can preview the requirements, but submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
     {% endif %}
   </div>
 {% endblock %}
 
 {% block submission_content %}
+  {% if project_description_html %}
+    <section class="project-brief" aria-label="Project brief">
+      <div class="prose project-description">
+        {{ project_description_html }}
+      </div>
+    </section>
+  {% endif %}
   {% if not registration_wall_blocked %}
   {% if accepting_submissions or has_submission %}
     <div class="submission-target">
@@ -297,7 +332,18 @@
 {% endblock %}
 
 {% block page_content %}
-  {% if shared_project_module %}
+  {% if shared_project_module and legacy_workspace %}
+    {% comment %}
+      A closed shared-curriculum cohort is a legacy workspace
+      (Cohort.legacy_workspace): no current-edition rail, one link
+      to the current edition's lessons at the clean module path.
+    {% endcomment %}
+    {{ block.super }}
+    {% url 'shared_module' course_family.slug shared_project_module.slug as current_edition_module_url %}
+    <nav class="submission-navigation" aria-label="Current edition">
+      {% include "core/_button.html" with href=current_edition_module_url label="Lessons: current edition" variant="secondary" compact=True aria_label="Lessons of the current edition: "|add:shared_project_module.title %}
+    </nav>
+  {% elif shared_project_module %}
     {% comment %}
       An attempt placed in a shared module keeps that module's rail, like its
       homework does, with the attempt's own steps open in it.
@@ -306,7 +352,7 @@
       <div class="module-main">
         {{ block.super }}
       </div>
-      {% include "courses/_shared_module_rail.html" with module=shared_project_module lessons=shared_project_module_lessons course_family=course_family context_q=context_q delivery_cohort=course terminal_homework=None current_homework=None current_project=project %}
+      {% include "courses/_shared_module_rail.html" with module=shared_project_module lessons=shared_project_module_lessons course_family=course_family delivery_cohort=course terminal_homework=None current_homework=None current_project=project %}
     </div>
   {% else %}
     {{ block.super }}

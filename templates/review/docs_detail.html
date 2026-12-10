@@ -54,9 +54,7 @@
     {% endcomment %}
     <div class="docs-header-actions">
       {% url 'docs-home' as docs_home_url %}
-      {% with page_count=docs_total_pages|stringformat:"s" %}
-        {% include "core/_search_row.html" with action=docs_home_url input_id="docs-query" label="Search the documentation" placeholder="Search "|add:page_count|add:" documentation pages" classes="docs-search-compact" %}
-      {% endwith %}
+      {% include "core/_search_row.html" with action=docs_home_url input_id="docs-query" label="Search the documentation" placeholder="Search docs" classes="docs-search-compact" %}
     </div>
   </div>
 {% endblock %}

@@ -4,26 +4,38 @@ from __future__ import annotations
 
 import base64
 import csv
+import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import click
 import httpx
 
-from dtc_cli.client import get_client
+from dtc_cli.client import APIError, EdgeBlockedError, get_client
 from dtc_cli.output import emit, format_csv
 
 API = "/api/v1/admin"
-# Keep each banner JSON request safely under CloudFront WAF's 8,192-byte body limit.
-BANNER_CHUNK_RAW_BYTES = 4096
+# Picture uploads go in as few requests as the edge allows (intake cc786590).
+# The edge WAF (AWSManagedRulesCommonRuleSet SizeRestrictions_BODY) refuses a
+# request body of 8,192 bytes or more (measured 2026-12-09: 8,191 bytes reach
+# the site, 8,192 get a CloudFront 403).  The CLI first tries
+# PICTURE_CHUNK_RAW_BYTES (an ~800 KB picture in 9 requests, once the edge lets
+# picture uploads through) and, when the edge refuses that first chunk, sends
+# the picture in BANNER_CHUNK_RAW_BYTES chunks: 5,700 raw bytes are 7,600
+# base64 characters, which with the JSON envelope stay under 8,192 bytes.
+PICTURE_CHUNK_RAW_BYTES = 96 * 1024
+BANNER_CHUNK_RAW_BYTES = 5_700
 
 BANNER_MIME = {
     ".png": "image/png",
@@ -31,6 +43,12 @@ BANNER_MIME = {
     ".jpeg": "image/jpeg",
     ".webp": "image/webp",
 }
+DOWNLOAD_FORMATS = {
+    "meetup": ("card", (1000, 1000)),
+    "youtube": ("poster", (1280, 720)),
+}
+PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
+PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
 
 
 def _split_csv(value: str | None) -> list[str] | None:
@@ -51,17 +69,16 @@ def _load_json_or_file(raw: str | None, *, label: str) -> Any:
         ) from exc
 
 
-def _resolve_event_uuid(event_ref: str) -> str:
-    """Accept a UUID, numeric public_id, or slug and return the event UUID."""
+def _event_ref(event_ref: str) -> str:
+    """The path segment naming an event: its UUID, numeric public_id or slug.
+
+    Every ``/events/<event>`` route accepts all three, so the CLI no longer
+    looks the event up with a list call first.
+    """
     ref = event_ref.strip()
-    if len(ref) == 36 and ref.count("-") == 4:
-        return ref
-    params = {"public_id": ref} if ref.isdigit() else {"slug": ref}
-    data = get_client().get(f"{API}/events", params=params)
-    items = data.get("items") or []
-    if not items:
+    if not ref or "/" in ref:
         raise click.ClickException(f"Event '{event_ref}' not found.")
-    return str(items[0]["id"])
+    return quote(ref, safe="")
 
 
 @click.group()
@@ -79,10 +96,21 @@ def events() -> None:
 )
 @click.option("--upcoming", is_flag=True, help="Show only upcoming events.")
 @click.option("--past", is_flag=True, help="Show only past events.")
+@click.option(
+    "--limit",
+    type=click.IntRange(1, 200),
+    default=None,
+    help="Rows to return (server default 20, at most 200); newest first, "
+    "soonest first with --upcoming.",
+)
 @click.option("--format", "fmt", type=click.Choice(["json", "table"]), default="json")
-def events_list(status: str | None, upcoming: bool, past: bool, fmt: str) -> None:
+def events_list(
+    status: str | None, upcoming: bool, past: bool, limit: int | None, fmt: str
+) -> None:
     """List events."""
     params: dict[str, str] = {}
+    if limit is not None:
+        params["limit"] = str(limit)
     if status:
         params["status"] = status
     if upcoming:
@@ -112,8 +140,79 @@ def events_list(status: str | None, upcoming: bool, past: bool, fmt: str) -> Non
 @click.argument("event")
 def events_get(event: str) -> None:
     """Get a single event by public_id, slug, or UUID."""
-    event_uuid = _resolve_event_uuid(event)
-    emit(get_client().get(f"{API}/events/{event_uuid}"))
+    event_ref = _event_ref(event)
+    emit(get_client().get(f"{API}/events/{event_ref}"))
+
+
+@events.group("pictures")
+def events_pictures() -> None:
+    """Download the site's artwork for a published event."""
+
+
+def _validated_download(picture: Any, dimensions: tuple[int, int]) -> bytes:
+    error = "The event pictures API returned an invalid PNG, size, or SHA-256."
+    try:
+        image = base64.b64decode(picture["image_base64"], validate=True)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise click.ClickException(error) from exc
+    if (
+        picture.get("content_type") != "image/png"
+        or (picture.get("width"), picture.get("height")) != dimensions
+        or picture.get("size_bytes") != len(image)
+        or not image.startswith(PNG_HEADER)
+        or not image.endswith(PNG_END)
+        or len(image) < 45
+        or struct.unpack_from(">II", image, len(PNG_HEADER)) != dimensions
+        or picture.get("sha256") != hashlib.sha256(image).hexdigest()
+    ):
+        raise click.ClickException(error)
+    return image
+
+
+@events_pictures.command("download")
+@click.argument("event")
+@click.option(
+    "--format",
+    "platform",
+    type=click.Choice(tuple(DOWNLOAD_FORMATS)),
+    required=True,
+    help="Meetup square PNG (1000 × 1000) or YouTube PNG (1280 × 720).",
+)
+@click.option(
+    "--output",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="New file path. Defaults to event-<public_id>-<format>.png in this directory.",
+)
+def events_pictures_download(event: str, platform: str, output: Path | None) -> None:
+    """Download by public ID, slug, or UUID without changing the event."""
+    variant, dimensions = DOWNLOAD_FORMATS[platform]
+    event_ref = _event_ref(event)
+    # Allow for a cold renderer, which the server waits up to 90 seconds for.
+    try:
+        result = get_client(timeout=95.0).get(
+            f"{API}/events/{event_ref}/pictures/download", params={"format": platform}
+        )
+    except APIError as exc:
+        raise click.ClickException(str(exc)) from exc
+    pictures = result.get("pictures")
+    public_id = result.get("public_id")
+    if (
+        result.get("stored") != []
+        or type(public_id) is not int
+        or public_id < 1
+        or not isinstance(pictures, dict)
+    ):
+        raise click.ClickException("The event pictures API returned an invalid download response.")
+    image = _validated_download(pictures.get(variant), dimensions)
+    target = output if output is not None else Path(f"event-{public_id}-{platform}.png")
+    try:
+        with target.open("xb") as file:
+            file.write(image)
+    except FileExistsError as exc:
+        raise click.ClickException(f"File already exists: {target}") from exc
+    except OSError as exc:
+        raise click.ClickException(f"Could not write {target}: {exc.strerror}") from exc
+    click.echo(f"Saved {target}")
 
 
 def _apply_common_flags(func: Any) -> Any:
@@ -145,11 +244,19 @@ def _apply_common_flags(func: Any) -> Any:
             "--platform",
             type=click.Choice(["zoom", "custom", "in_person"]),
             default=None,
+            help="Where it runs (create default: custom).",
         ),
         click.option("--start-datetime", default=None, help="ISO 8601 datetime."),
         click.option("--end-datetime", default=None, help="ISO 8601 datetime."),
         click.option("--timezone", default=None, help="IANA timezone (default Europe/Berlin)."),
-        click.option("--location", default=None, help="Public stream URL or venue."),
+        click.option(
+            "--location",
+            default=None,
+            help=(
+                "Public stream URL or venue (create default: the site's default stream URL, "
+                "https://www.youtube.com/@DataTalksClub/)."
+            ),
+        ),
         click.option("--join-url", default=None, help="Protected join URL (sent to registrants)."),
         click.option("--recording-url", default=None, help="YouTube/recording URL."),
         click.option("--speakers", default=None, help="Comma-separated speaker short keys."),
@@ -210,6 +317,35 @@ def _apply_common_flags(func: Any) -> Any:
             ),
         ),
         click.option(
+            "--registration-rule",
+            type=click.Choice(["open", "course_referrals"]),
+            default=None,
+            help=(
+                "Who may register: open (anyone), or course_referrals (a signed-in member "
+                "once --referral-threshold people they invited confirm a registration on "
+                "--referral-campaign)."
+            ),
+        ),
+        click.option(
+            "--referral-campaign",
+            default=None,
+            help="Registration campaign slug whose confirmed invites count (course_referrals).",
+        ),
+        click.option(
+            "--referral-cohort",
+            default=None,
+            help=(
+                "Cohort slug whose registrations count (course_referrals; default: the "
+                "edition the campaign promotes when the rule is set)."
+            ),
+        ),
+        click.option(
+            "--referral-threshold",
+            type=click.IntRange(min=1),
+            default=None,
+            help="Confirmed invites a member needs to register (course_referrals).",
+        ),
+        click.option(
             "--publish/--no-publish",
             default=None,
             help=(
@@ -252,6 +388,10 @@ def _build_event_payload(kwargs: dict[str, Any], *, is_create: bool) -> dict[str
         "sponsor_name": "sponsor_name",
         "cohort": "cohort",
         "cohort_qna_host": "cohort_qna_host",
+        "registration_rule": "registration_rule",
+        "referral_campaign": "referral_campaign",
+        "referral_cohort": "referral_cohort",
+        "referral_threshold": "referral_threshold",
         "publish": "publish",
     }
     for cli_key, api_key in mapping.items():
@@ -468,27 +608,51 @@ def render_standard_picture(
     return output
 
 
+def _send_in_chunks(
+    raw_bytes: bytes,
+    send: Callable[[dict[str, Any], dict[str, str] | None], dict[str, Any]],
+    mime: str,
+) -> tuple[str, dict[str, Any]]:
+    """Send ``raw_bytes`` as one chunked upload; return its upload id and the last response.
+
+    Large chunks first; if the edge refuses the first one, start again with a
+    new upload id in chunks that fit under the edge's body limit.
+    """
+    for size in (PICTURE_CHUNK_RAW_BYTES, BANNER_CHUNK_RAW_BYTES):
+        upload_id = str(uuid.uuid4())
+        chunks = [raw_bytes[offset : offset + size] for offset in range(0, len(raw_bytes), size)]
+        last: dict[str, Any] = {}
+        for index, chunk in enumerate(chunks):
+            body = {
+                "upload_id": upload_id,
+                "chunk_index": index,
+                "chunk_count": len(chunks),
+                "content_type": mime,
+                "chunk_base64": base64.b64encode(chunk).decode("ascii"),
+            }
+            headers = {"X-Banner-Upload-Chunk": "1"} if index > 0 else None
+            try:
+                last = send(body, headers)
+            except EdgeBlockedError:
+                # Only a refused first large chunk means "too big for the edge".
+                if index > 0 or size == BANNER_CHUNK_RAW_BYTES:
+                    raise
+                break
+        else:
+            return upload_id, last
+    raise AssertionError("unreachable: the small chunk size either returns or raises")
+
+
 def _stage_picture(client: Any, raw_bytes: bytes, mime: str) -> str:
-    """Send the picture in WAF-sized chunks before the create call; return its upload id."""
-    upload_id = str(uuid.uuid4())
-    chunks = [
-        raw_bytes[offset : offset + BANNER_CHUNK_RAW_BYTES]
-        for offset in range(0, len(raw_bytes), BANNER_CHUNK_RAW_BYTES)
-    ]
-    for index, chunk in enumerate(chunks):
-        client.post(
-            f"{API}/events",
-            json_body={
-                "picture_chunk": {
-                    "upload_id": upload_id,
-                    "chunk_index": index,
-                    "chunk_count": len(chunks),
-                    "content_type": mime,
-                    "chunk_base64": base64.b64encode(chunk).decode("ascii"),
-                }
-            },
-            extra_headers={"X-Banner-Upload-Chunk": "1"} if index > 0 else None,
+    """Send the picture in chunks before the create call; return its upload id."""
+
+    def send(body: dict[str, Any], headers: dict[str, str] | None) -> dict[str, Any]:
+        result: dict[str, Any] = client.post(
+            f"{API}/events", json_body={"picture_chunk": body}, extra_headers=headers
         )
+        return result
+
+    upload_id, _ = _send_in_chunks(raw_bytes, send, mime)
     return upload_id
 
 
@@ -568,7 +732,7 @@ def events_create(
 )
 def events_update(event: str, picture_file: Path | None, **kwargs: Any) -> None:
     """Update an event. Only passed flags are sent."""
-    event_uuid = _resolve_event_uuid(event)
+    event_ref = _event_ref(event)
     body = _build_event_payload(kwargs, is_create=False)
     client = get_client()
     if picture_file is not None:
@@ -577,15 +741,15 @@ def events_update(event: str, picture_file: Path | None, **kwargs: Any) -> None:
         if mime is None:
             raise click.UsageError("The picture must be a PNG, JPEG or WebP image.")
         body["picture"] = {"upload_id": _stage_picture(client, raw_bytes, mime)}
-    emit(client.patch(f"{API}/events/{event_uuid}", json_body=body))
+    emit(client.patch(f"{API}/events/{event_ref}", json_body=body))
 
 
 @events.command("publish")
 @click.argument("event")
 def events_publish(event: str) -> None:
     """Publish a draft event."""
-    event_uuid = _resolve_event_uuid(event)
-    emit(get_client().post(f"{API}/events/{event_uuid}/publish"))
+    event_ref = _event_ref(event)
+    emit(get_client().post(f"{API}/events/{event_ref}/publish"))
 
 
 @events.command("cancel")
@@ -593,8 +757,8 @@ def events_publish(event: str) -> None:
 @click.option("--reason", default="", help="Optional cancellation reason.")
 def events_cancel(event: str, reason: str) -> None:
     """Cancel an event and notify active registrants."""
-    event_uuid = _resolve_event_uuid(event)
-    emit(get_client().post(f"{API}/events/{event_uuid}/cancel", json_body={"reason": reason}))
+    event_ref = _event_ref(event)
+    emit(get_client().post(f"{API}/events/{event_ref}/cancel", json_body={"reason": reason}))
 
 
 @events.command("complete")
@@ -606,9 +770,9 @@ def events_complete(event: str, recording_url: str) -> None:
     Whether an event is past follows from its end time; this refuses an event
     that has not ended yet.
     """
-    event_uuid = _resolve_event_uuid(event)
+    event_ref = _event_ref(event)
     body = {"recording_url": recording_url} if recording_url else {}
-    emit(get_client().post(f"{API}/events/{event_uuid}/complete", json_body=body))
+    emit(get_client().post(f"{API}/events/{event_ref}/complete", json_body=body))
 
 
 @events.command("upload-banner")
@@ -628,9 +792,9 @@ def events_upload_banner(event: str, banner_file: Path) -> None:
     raw_bytes = banner_file.read_bytes()
     if not raw_bytes:
         raise click.UsageError("Banner file is empty.")
-    event_uuid = _resolve_event_uuid(event)
+    event_ref = _event_ref(event)
     client = get_client()
-    path = f"{API}/events/{event_uuid}/banner"
+    path = f"{API}/events/{event_ref}/banner"
     if len(raw_bytes) <= BANNER_CHUNK_RAW_BYTES:
         encoded = base64.b64encode(raw_bytes).decode("ascii")
         emit(
@@ -641,26 +805,11 @@ def events_upload_banner(event: str, banner_file: Path) -> None:
         )
         return
 
-    chunks = [
-        raw_bytes[offset : offset + BANNER_CHUNK_RAW_BYTES]
-        for offset in range(0, len(raw_bytes), BANNER_CHUNK_RAW_BYTES)
-    ]
-    upload_id = str(uuid.uuid4())
-    chunk_count = len(chunks)
-    last_response: dict[str, Any] = {}
-    for index, chunk in enumerate(chunks):
-        extra_headers = {"X-Banner-Upload-Chunk": "1"} if index > 0 else None
-        last_response = client.post(
-            path,
-            json_body={
-                "upload_id": upload_id,
-                "chunk_index": index,
-                "chunk_count": chunk_count,
-                "content_type": mime,
-                "chunk_base64": base64.b64encode(chunk).decode("ascii"),
-            },
-            extra_headers=extra_headers,
-        )
+    def send(body: dict[str, Any], headers: dict[str, str] | None) -> dict[str, Any]:
+        result: dict[str, Any] = client.post(path, json_body=body, extra_headers=headers)
+        return result
+
+    _, last_response = _send_in_chunks(raw_bytes, send, mime)
     emit(last_response)
 
 
@@ -686,13 +835,13 @@ def events_export_registrants(
     sponsor_consented_only: bool,
 ) -> None:
     """Export event registrants to CSV or JSON."""
-    event_uuid = _resolve_event_uuid(event)
+    event_ref = _event_ref(event)
     params: dict[str, str] = {}
     if newsletter_only:
         params["newsletter_only"] = "true"
     if sponsor_consented_only:
         params["sponsor_consented_only"] = "true"
-    data = get_client().get(f"{API}/events/{event_uuid}/registrants", params=params or None)
+    data = get_client().get(f"{API}/events/{event_ref}/registrants", params=params or None)
     rows = data.get("items", [])
     if fmt == "csv":
         fieldnames = [
@@ -712,7 +861,13 @@ def events_export_registrants(
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(rendered, encoding="utf-8")
-        emit({"event_id": event_uuid, "exported": len(rows), "output": str(output)})
+        emit(
+            {
+                "event_id": data.get("event_id") or event,
+                "exported": len(rows),
+                "output": str(output),
+            }
+        )
     else:
         click.echo(rendered, nl=False)
 
@@ -750,10 +905,10 @@ def events_import_attendance(
         email_list.extend(_split_csv(emails) or [])
     if not email_list:
         raise click.UsageError("Provide --file or --emails.")
-    event_uuid = _resolve_event_uuid(event)
+    event_ref = _event_ref(event)
     emit(
         get_client().post(
-            f"{API}/events/{event_uuid}/attendance",
+            f"{API}/events/{event_ref}/attendance",
             json_body={"emails": email_list, "status": status},
         )
     )
@@ -791,10 +946,10 @@ def events_message(
         body_text = body
     else:
         raise click.UsageError("Provide --body or --body-file.")
-    event_uuid = _resolve_event_uuid(event)
+    event_ref = _event_ref(event)
     emit(
         get_client().post(
-            f"{API}/events/{event_uuid}/message",
+            f"{API}/events/{event_ref}/message",
             json_body={
                 "subject": subject,
                 "body": body_text,
@@ -814,9 +969,9 @@ def events_message(
 )
 def events_reminders(event: str, intervals: str | None) -> None:
     """Inspect or update per-event reminder intervals."""
-    event_uuid = _resolve_event_uuid(event)
+    event_ref = _event_ref(event)
     body = {"reminder_intervals": intervals} if intervals is not None else {}
-    emit(get_client().post(f"{API}/events/{event_uuid}/reminders", json_body=body))
+    emit(get_client().post(f"{API}/events/{event_ref}/reminders", json_body=body))
 
 
 @events.group("speakers")
@@ -850,5 +1005,118 @@ def speakers_create(short: str, name: str, title: str, bio: str, photo_url: str)
                 "bio": bio,
                 "photo_url": photo_url,
             },
+        )
+    )
+
+
+@events.group("series")
+def series() -> None:
+    """Manage event series and attach/detach events."""
+
+
+@series.command("list")
+@click.option("--visibility", type=click.Choice(["public", "hidden"]), default=None)
+def series_list(visibility: str | None) -> None:
+    """List event series."""
+    params = {"visibility": visibility} if visibility else None
+    emit(get_client().get(f"{API}/event-series", params=params))
+
+
+@series.command("get")
+@click.argument("series_ref")
+def series_get(series_ref: str) -> None:
+    """Inspect one event series by id or slug."""
+    emit(get_client().get(f"{API}/event-series/{series_ref}"))
+
+
+@series.command("create")
+@click.option("--name", required=True, help="Series display name.")
+@click.option("--slug", default="", help="Optional URL slug (derived from name if omitted).")
+@click.option("--description", default="", help="Markdown description.")
+@click.option(
+    "--visibility",
+    type=click.Choice(["public", "hidden"]),
+    default="public",
+    show_default=True,
+)
+@click.option(
+    "--cadence",
+    type=click.Choice(["none", "weekly"]),
+    default="none",
+    show_default=True,
+)
+@click.option("--active/--inactive", "is_active", default=True, show_default=True)
+def series_create(
+    name: str,
+    slug: str,
+    description: str,
+    visibility: str,
+    cadence: str,
+    is_active: bool,
+) -> None:
+    """Create an event series."""
+    payload: dict[str, Any] = {
+        "name": name,
+        "description": description,
+        "visibility": visibility,
+        "cadence": cadence,
+        "is_active": is_active,
+    }
+    if slug:
+        payload["slug"] = slug
+    emit(get_client().post(f"{API}/event-series", json_body=payload))
+
+
+@series.command("update")
+@click.argument("series_ref")
+@click.option("--name", default=None, help="Updated display name.")
+@click.option("--slug", default=None, help="Updated URL slug.")
+@click.option("--description", default=None, help="Updated markdown description.")
+@click.option("--visibility", type=click.Choice(["public", "hidden"]), default=None)
+@click.option("--active/--inactive", "is_active", default=None)
+def series_update(
+    series_ref: str,
+    name: str | None,
+    slug: str | None,
+    description: str | None,
+    visibility: str | None,
+    is_active: bool | None,
+) -> None:
+    """Update an event series."""
+    payload: dict[str, Any] = {}
+    if name is not None:
+        payload["name"] = name
+    if slug is not None:
+        payload["slug"] = slug
+    if description is not None:
+        payload["description"] = description
+    if visibility is not None:
+        payload["visibility"] = visibility
+    if is_active is not None:
+        payload["is_active"] = is_active
+    emit(get_client().patch(f"{API}/event-series/{series_ref}", json_body=payload))
+
+
+@series.command("attach")
+@click.argument("series_ref")
+@click.argument("event_ref")
+@click.option("--position", type=int, default=None, help="Optional 1-based position in the series.")
+def series_attach(series_ref: str, event_ref: str, position: int | None) -> None:
+    """Attach an event (public id, UUID, or slug) to a series."""
+    payload: dict[str, Any] = {"event_id": event_ref}
+    if position is not None:
+        payload["position"] = position
+    emit(get_client().post(f"{API}/event-series/{series_ref}/events", json_body=payload))
+
+
+@series.command("detach")
+@click.argument("series_ref")
+@click.argument("event_ref")
+def series_detach(series_ref: str, event_ref: str) -> None:
+    """Detach an event from a series."""
+    emit(
+        get_client().post(
+            f"{API}/event-series/{series_ref}/events/detach",
+            json_body={"event_id": event_ref},
         )
     )

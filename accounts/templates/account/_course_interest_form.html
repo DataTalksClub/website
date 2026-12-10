@@ -1,0 +1,12 @@
+{% load accessibility %}
+{% comment %}
+  The optional DataTalks.Club Weekly signup beside a course download
+  (accounts.services.course_interest), drawn by the shared signup form
+  include.  It posts to /resources/<slug>/subscribe without a CSRF token, so
+  the course page around it stays cacheable.  The box is unticked: only a
+  tick plus the emailed link subscribes.  Parameters: download;
+  interest_error, interest_error_field and submitted_email on the retry page.
+{% endcomment %}
+{% url 'course_interest_subscribe' download.slug as interest_action %}
+{% weekly_signup_form download submitted_email interest_error interest_error_field as interest_form %}
+{% include "forms/_signup_form.html" with form=interest_form action=interest_action consents="consent" honeypot="company" submit_label="Subscribe" submit_style="secondary" footnote="We'll email you a link to confirm. Weekly starts after you confirm." form_class="download-interest-form" %}

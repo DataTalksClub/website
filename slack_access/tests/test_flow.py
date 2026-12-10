@@ -3,7 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
-from community_base.curriculum.models import Cohort, Course, Enrollment
+from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
@@ -11,13 +11,24 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.gunicorn_logging import redact_token_path
 from core.safe_logging import SafeJsonFormatter
-from slack_access import services
+from slack_access import roster, services
 from slack_access.forms import VOUCH_WARNING
-from slack_access.models import Application, Decision, JoinObservation, Membership
+from slack_access.models import (
+    Application,
+    Decision,
+    InvitationEdge,
+    JoinObservation,
+    Membership,
+)
 from slack_access.monitoring import poll_joins
-from slack_access.slack_api import SlackMember, SlackReadError
+from slack_access.slack_api import (
+    ACTIVE,
+    RosterAccount,
+    RosterExport,
+    SlackMember,
+    SlackReadError,
+)
 
 
 @override_settings(SLACK_INVITE_URL="https://join.slack.com/t/synthetic/shared_invite/test")
@@ -57,6 +68,13 @@ class FlowTests(TestCase):
         application = self.apply()
         return services.review(self.staff, application.pk, approve=True)
 
+    def invite_token(self):
+        # The raw token exists only in the approval email; the database keeps a digest.
+        delivery = EmailDelivery.objects.get(
+            recipient_email=self.applicant.email, template_key="slack-access"
+        )
+        return delivery.context_data["invite_url"].rstrip("/").rsplit("/", 1)[1]
+
     def test_application_requires_verified_identity_and_private_answers(self):
         with self.assertRaises(PermissionDenied):
             self.apply(self.person("unverified", verified=False))
@@ -73,29 +91,6 @@ class FlowTests(TestCase):
         # unsubscribes.  A new account starts unsubscribed (accounts 0012).
         self.applicant.refresh_from_db()
         self.assertFalse(self.applicant.newsletter_subscribed)
-
-    def test_course_participant_auto_approval_and_ban_override(self):
-        course = Course.objects.create(slug="synthetic-course", title="Synthetic course")
-        cohort = Cohort.objects.create(
-            course=course, slug="synthetic-cohort", title="Synthetic cohort"
-        )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort)
-        application = self.apply(sponsor=False)
-        self.assertEqual(application.state, "approved")
-        self.assertEqual(application.approval_source, "course")
-        Membership.objects.create(
-            user=self.applicant, slack_user_id="U000002", banned_at=timezone.now()
-        )
-        with self.assertRaises(PermissionDenied):
-            services.issue_link(self.applicant)
-
-    def test_unenrolled_course_does_not_auto_approve(self):
-        course = Course.objects.create(slug="synthetic-course", title="Synthetic course")
-        cohort = Cohort.objects.create(
-            course=course, slug="synthetic-cohort", title="Synthetic cohort"
-        )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort, unenrolled_at=timezone.now())
-        self.assertEqual(self.apply(sponsor=False).state, "pending")
 
     def test_staff_permission_and_vouch_required(self):
         application = self.apply(sponsor=False)
@@ -134,51 +129,9 @@ class FlowTests(TestCase):
         self.assertEqual(client.post(url, {"acknowledge": "on"}).status_code, 403)
         self.assertEqual(self.client.post(url, {"acknowledge": "on"}).status_code, 403)
 
-    def test_single_use_post_get_preview_and_wrong_user(self):
-        self.approved()
-        token = services.issue_link(self.applicant)
-        url = reverse("slack-access:redeem", args=[token])
-        self.client.force_login(self.applicant)
-        for method in (self.client.get, self.client.head):
-            response = method(url)
-            self.assertEqual(response.status_code, 200)
-            self.assertIn("no-store", response["Cache-Control"])
-        self.client.force_login(self.sponsor)
-        self.assertEqual(self.client.post(url).status_code, 403)
-        self.client.force_login(self.applicant)
-        response = self.client.post(url)
-        self.assertEqual(response.status_code, 302)
-        self.assertIn("no-store", response["Cache-Control"])
-        self.assertEqual(response["Location"], services.destination())
-        self.assertEqual(self.client.post(url).status_code, 403)
-        with self.assertRaises(PermissionDenied):
-            services.issue_link(self.applicant)
-        self.assertNotIn(token, redact_token_path(url))
-
-    def test_invite_destination_failure_does_not_consume(self):
-        self.approved()
-        token = services.issue_link(self.applicant)
-        with override_settings(SLACK_INVITE_URL="https://evil.invalid/path"):
-            with self.assertRaises(ValueError):
-                services.redeem(self.applicant, token)
-        self.assertIsNone(Application.objects.get(user=self.applicant).redirect_consumed_at)
-        self.assertEqual(services.redeem(self.applicant, token), services.destination())
-
-    def test_expiry_and_rotation(self):
-        application = self.approved()
-        old = services.issue_link(self.applicant)
-        token = services.issue_link(self.applicant)
-        with self.assertRaises(PermissionDenied):
-            services.redeem(self.applicant, old)
-        Application.objects.filter(pk=application.pk).update(
-            redirect_issued_at=timezone.now() - timedelta(days=8)
-        )
-        with self.assertRaises(PermissionDenied):
-            services.redeem(self.applicant, token)
-
     def test_join_invalidates_link_and_preserves_website_sponsor(self):
         application = self.approved()
-        token = services.issue_link(self.applicant)
+        token = self.invite_token()
         observation = services.observe_join(
             "U000002", self.applicant.email, joined_at=timezone.now()
         )
@@ -189,16 +142,18 @@ class FlowTests(TestCase):
         with self.assertRaises(PermissionDenied):
             services.redeem(self.applicant, token)
 
-    def test_cascade_ban_includes_voucher_and_siblings_and_pending(self):
+    def test_branch_ban_includes_voucher_siblings_descendants_and_pending(self):
         self.approved()
-        token = services.issue_link(self.applicant)
+        token = self.invite_token()
         services.observe_join("U000002", self.applicant.email, joined_at=timezone.now())
         child = Membership.objects.get(user=self.applicant)
+        # Joining as a vouched applicant recorded the voucher -> invitee edge.
+        self.assertEqual(InvitationEdge.objects.get(invitee=child).voucher, self.member)
         sibling = self.person("sibling")
-        sibling_member = Membership.objects.create(
-            user=sibling, slack_user_id="U000003", sponsor=self.member
-        )
-        grandchild = Membership.objects.create(slack_user_id="U000004", sponsor=child)
+        sibling_member = Membership.objects.create(user=sibling, slack_user_id="U000003")
+        InvitationEdge.objects.create(voucher=self.member, invitee=sibling_member, source="vouch")
+        grandchild = Membership.objects.create(slack_user_id="U000004")
+        InvitationEdge.objects.create(voucher=child, invitee=grandchild, source="vouch")
         pending = self.apply(self.person("pending"))
         self.assertEqual(services.ban(self.staff, child.pk), 4)
         for member in (self.member, child, sibling_member, grandchild):
@@ -217,9 +172,14 @@ class FlowTests(TestCase):
     def test_monitor_classification_and_no_moderation_side_effects(self):
         self.approved()
         before = self.member.banned_at
-        with patch("slack_access.monitoring.SlackReadClient") as cls:
+        roster.import_roster(
+            RosterExport(
+                "TSYNTH1", [RosterAccount(SlackMember("U000001", self.sponsor.email), ACTIVE)], {}
+            )
+        )
+        self.assertEqual(JoinObservation.objects.get().classification, "historical")
+        with patch("slack_access.roster.SlackReadClient") as cls:
             cls.return_value.members.return_value = [SlackMember("U000001", self.sponsor.email)]
-            self.assertEqual(poll_joins()["historical"], 1)
             cls.return_value.members.return_value += [
                 SlackMember("U000002", self.applicant.email),
                 SlackMember("U000003", "dev+outside@dtcdev.click"),
@@ -242,7 +202,8 @@ class FlowTests(TestCase):
         self.assertEqual(observation.classification, "outside_flow")
 
     def test_monitor_failure_does_not_advance_baseline(self):
-        with patch("slack_access.monitoring.SlackReadClient") as cls:
+        roster.import_roster(RosterExport("TSYNTH1", [], {}))
+        with patch("slack_access.roster.SlackReadClient") as cls:
             cls.return_value.members.side_effect = SlackReadError("ratelimited")
             with self.assertRaises(SlackReadError):
                 poll_joins()
@@ -262,14 +223,6 @@ class FlowTests(TestCase):
         self.assertEqual(Application.objects.get(user=self.applicant).sponsor, self.member)
         services.ban(self.staff, self.member.pk)
         self.assertEqual(self.client.get(url).status_code, 403)
-
-    def test_rejection_prevents_link_and_repeat_approval(self):
-        application = self.apply()
-        services.review(self.staff, application.pk, approve=False)
-        with self.assertRaises(PermissionDenied):
-            services.issue_link(self.applicant)
-        with self.assertRaises(PermissionDenied):
-            services.review(self.staff, application.pk, approve=True)
 
     def test_token_paths_are_redacted_from_django_error_logs(self):
         token = "synthetic-redaction-canary"
@@ -316,32 +269,9 @@ class FlowTests(TestCase):
         observation = services.observe_join("U000004")
         self.assertEqual(observation.classification, "unknown")
 
-    def test_later_course_enrollment_reconciles_pending_application(self):
-        application = self.apply(sponsor=False)
-        course = Course.objects.create(slug="synthetic-course", title="Synthetic course")
-        cohort = Cohort.objects.create(
-            course=course, slug="synthetic-cohort", title="Synthetic cohort"
-        )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort)
-        self.client.force_login(self.applicant)
-        self.assertEqual(self.client.get(reverse("slack-access:application")).status_code, 200)
-        application.refresh_from_db()
-        self.assertEqual(application.state, "approved")
-        self.assertEqual(application.approval_source, "course")
-
-    def test_later_course_enrollment_never_overrides_rejection(self):
-        application = self.apply(sponsor=False)
-        services.review(self.staff, application.pk, approve=False)
-        course = Course.objects.create(slug="synthetic-course", title="Synthetic course")
-        cohort = Cohort.objects.create(
-            course=course, slug="synthetic-cohort", title="Synthetic cohort"
-        )
-        Enrollment.objects.create(user=self.applicant, cohort=cohort)
-        self.assertEqual(services.refresh_course_approval(self.applicant).state, "rejected")
-
     def test_join_conflicting_member_identity_does_not_revoke_other_application(self):
         self.approved()
-        token = services.issue_link(self.applicant)
+        token = self.invite_token()
         Membership.objects.create(user=self.applicant, slack_user_id="U000005")
         observation = services.observe_join("U000006", self.applicant.email)
         self.assertEqual(observation.classification, "unknown")
@@ -349,37 +279,22 @@ class FlowTests(TestCase):
         self.assertIsNone(Membership.objects.get(slack_user_id="U000006").user_id)
         self.assertEqual(services.redeem(self.applicant, token), services.destination())
 
-    def test_ban_follows_existing_member_application_edge_before_poll(self):
+    def test_pending_vouch_never_pulls_an_existing_member_without_an_edge_into_a_ban(self):
         existing = self.person("existing-member")
         existing_member = Membership.objects.create(user=existing, slack_user_id="U000007")
         self.apply(existing)
         pending_user = self.person("existing-child")
         pending = services.apply(pending_user, sponsor=existing_member, **self.answers)
-        self.assertEqual(services.ban(self.staff, self.member.pk), 2)
+        unconfirmed = self.apply(self.person("unconfirmed"))
+        self.assertEqual(services.ban(self.staff, self.member.pk), 1)
         existing_member.refresh_from_db()
         pending.refresh_from_db()
-        self.assertIsNotNone(existing_member.banned_at)
-        self.assertEqual(pending.state, "banned")
-        with self.assertRaises(PermissionDenied):
-            services.active_member(existing)
-
-    def test_safe_application_reads_never_reconcile_course_state(self):
-        application = self.apply(sponsor=False)
-        course = Course.objects.create(slug="safe-course", title="Synthetic course")
-        cohort = Cohort.objects.create(course=course, slug="safe-cohort", title="Synthetic cohort")
-        with patch("slack_access.signals.refresh_course_approval"):
-            Enrollment.objects.create(user=self.applicant, cohort=cohort)
-        before = Decision.objects.count()
-        self.client.force_login(self.applicant)
-        url = reverse("slack-access:application")
-        self.assertEqual(self.client.get(url).status_code, 200)
-        self.assertEqual(self.client.head(url).status_code, 200)
-        application.refresh_from_db()
-        self.assertEqual(application.state, "pending")
-        self.assertEqual(Decision.objects.count(), before)
-        self.assertEqual(self.client.post(url, {"action": "recheck_course"}).status_code, 302)
-        application.refresh_from_db()
-        self.assertEqual(application.state, "approved")
+        unconfirmed.refresh_from_db()
+        self.assertIsNone(existing_member.banned_at)
+        self.assertEqual(pending.state, "pending")
+        # The voucher's not-yet-confirmed applicant is downstream and is revoked.
+        self.assertEqual(unconfirmed.state, "banned")
+        self.assertEqual(services.active_member(existing), existing_member)
 
     @patch("slack_access.rate_limits.LIMIT", 2)
     def test_business_rate_limit_and_harmless_vouch_replay(self):

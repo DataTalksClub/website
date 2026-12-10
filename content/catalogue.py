@@ -30,13 +30,17 @@ un-ingested database should do.
 
 from __future__ import annotations
 
+import logging
+import threading
+import time
 from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
+from django.conf import settings
 from django.db.models import Count, Max, Q
 
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import TieredTTLCache
 
 from . import wiki_reader
 from .catalogue_metadata import METADATA_SPLIT_KINDS
@@ -45,6 +49,8 @@ from .podcast_routes import podcast_canonical_path
 from .public_graph import validate_wiki_graph
 from .public_text import strip_leaked_target_attributes
 from .sync_parsers.course import COURSE_SOURCE_SLUGS
+
+logger = logging.getLogger(__name__)
 
 #: One published record, exactly as the import stored it. The pages read these
 #: as mappings because that is what the catalogue's own records are: a book has
@@ -96,10 +102,10 @@ MOVED_KINDS = frozenset({"wiki"})
 EDITORIAL_SOURCE_SLUG = "dtc-content"
 EDITORIAL_SYNCED_KINDS = ("article", "podcast", "book")
 
-#: The sync source whose synced rows publish the people profiles. The parser
-#: reads the legacy main-site repository, which is where the profiles are
-#: authored, so its source is its own rather than the editorial collection's.
-PEOPLE_SOURCE_SLUG = "dtc-main-site"
+#: The sync source whose synced rows publish the people profiles. Profiles are
+#: authored under ``people/`` in ``DataTalksClub/content`` alongside the other
+#: editorial collections.
+PEOPLE_SOURCE_SLUG = "dtc-content"
 PEOPLE_KIND = "people"
 
 #: The kind the site's published images are stored under. Their records ride
@@ -119,12 +125,16 @@ NEWSLETTER_PAGE_KIND = "newsletter_page"
 #: authored under ``academy/`` in the same repository.
 ACADEMY_PAGE_KIND = "academy_page"
 ACADEMY_SHARED_KIND = "academy_shared"
+#: The printable worksheets (one row per ``downloads/<slug>.yaml``) the site
+#: lists under Resources.
+DOWNLOAD_WORKSHEET_KIND = "download_worksheet"
 SITE_PAGE_SYNCED_KINDS = (
     "podcast_platforms",
     SLACK_PAGE_KIND,
     NEWSLETTER_PAGE_KIND,
     ACADEMY_PAGE_KIND,
     ACADEMY_SHARED_KIND,
+    DOWNLOAD_WORKSHEET_KIND,
 )
 
 #: The kind the course catalogue copies are stored under. Each course
@@ -212,12 +222,16 @@ def records(kind: str) -> tuple[Record, ...]:
     return _synced_editorial(kind, synced_stamp(source_slug), synced_stamp(PEOPLE_SOURCE_SLUG))
 
 
-_SYNCED_STAMPS_CACHE: MonotonicTTLCache[str, dict[str, tuple[int, str]] | tuple[int, str]] = (
-    MonotonicTTLCache(
+# Shared across workers (intake 81894e85): each worker re-reading these on its
+# own five-second clock put the aggregates on most live renders.
+_SYNCED_STAMPS_CACHE: TieredTTLCache[Any, dict[str, tuple[int, str]] | tuple[int, str]] = (
+    TieredTTLCache(
+        "catalogue-synced-stamps",
         invalidated_by_apps=frozenset({"content", "cb_content_sync"}),
     )
 )
-_EVENT_CREDIT_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str, int, str]] = MonotonicTTLCache(
+_EVENT_CREDIT_STAMP_CACHE: TieredTTLCache[str, tuple[int, str, int, str]] = TieredTTLCache(
+    "catalogue-event-credit-stamp",
     invalidated_by_apps=frozenset({"cb_events", "events"}),
 )
 
@@ -886,6 +900,27 @@ def newsletter_page() -> Record | None:
     return held[0] if held else None
 
 
+def download_worksheets() -> tuple[Record, ...]:
+    """Every published printable worksheet."""
+
+    return tuple(records(DOWNLOAD_WORKSHEET_KIND))
+
+
+def public_worksheet_fallback_enabled() -> bool:
+    """Whether the ungated PDF and optional signup are explicitly enabled."""
+
+    return not settings.DOWNLOADS_CATALOG_ENABLED and not settings.DOWNLOADS_GATE_LEGACY_PDF
+
+
+def download_worksheet(slug: str) -> Record | None:
+    """The published printable worksheet for this resource, if any."""
+
+    return next(
+        (record for record in records(DOWNLOAD_WORKSHEET_KIND) if record.get("slug") == slug),
+        None,
+    )
+
+
 def academy_pages() -> tuple[Record, ...]:
     """Every published Academy page, in path order."""
 
@@ -1086,11 +1121,145 @@ def media() -> tuple[Record, ...]:
 
 
 def media_at(public_path: str) -> Record | None:
-    """The media record a request addresses, or ``None`` when none is published."""
+    """The media record a request addresses, or ``None`` when none is published.
 
-    return _media_index(synced_stamp(EDITORIAL_SOURCE_SLUG), synced_stamp(PEOPLE_SOURCE_SLUG)).get(
-        public_path
-    )
+    With ``CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH`` on (production), an image
+    request reads the process's last built index and never queries: the sync
+    stamps are re-checked, and the index rebuilt after a sync, on a background
+    thread (:class:`_MediaIndexHolder`, intake fb007a68).  Off (the test
+    settings), every call follows the live stamps as before.
+    """
+
+    if getattr(settings, "CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH", False):
+        return _MEDIA_INDEX_HOLDER.lookup(public_path)
+    return _current_media_index().get(public_path)
+
+
+def _current_media_index() -> dict[str, Record]:
+    return _media_index(synced_stamp(EDITORIAL_SOURCE_SLUG), synced_stamp(PEOPLE_SOURCE_SLUG))
+
+
+class _MediaIndexHolder:
+    """The last built media index of this process, refreshed off the request.
+
+    Every image request resolves its record here.  Before, the lookup keyed
+    the index on the editorial and people sync stamps, so any editorial sync
+    -- an article edit, not an image -- made the next image request in each
+    worker rebuild the whole index (about 14 standby statements and 100+ ms
+    CPU, 75 of 225 image requests on 9 Dec).
+
+    * The first call in a process builds synchronously (the gunicorn warm-up
+      makes that call before the worker takes traffic).
+    * Afterwards a call answers from the held index.  When the last stamp
+      check is older than ``REFRESH_SECONDS`` it starts one background thread
+      that reads the stamps and rebuilds only if they moved.
+    * A path the held index does not know is re-checked synchronously at most
+      every ``MISS_RECHECK_SECONDS``, so an image published by a sync a moment
+      ago is not answered with a 404 until the next refresh.
+    * A write in this process to a model the index is built from (a synced
+      document; the registered TTL-cache hook) or a test reset marks the index
+      dirty, and the next call rebuilds synchronously.  Other ``content``
+      writes do not: a web replica stores social cards and episode pictures
+      on requests, and when that dirtied the index the next image request
+      rebuilt it inline (db_n 14-15 after the 10 Dec deploy).
+    """
+
+    REFRESH_SECONDS = 30.0
+    MISS_RECHECK_SECONDS = 5.0
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._build_lock = threading.Lock()
+        self._index: dict[str, Record] | None = None
+        self._stamps: tuple[tuple[int, str], tuple[int, str]] | None = None
+        self._checked_at = 0.0
+        self._dirty = False
+        self._refreshing = False
+        self.invalidated_by_models = frozenset({("content", "synceddocument")})
+        self.invalidated_by_apps = frozenset({"cb_content_sync"})
+        from core.ttl_cache import _registered_caches, _registry_lock
+
+        with _registry_lock:
+            _registered_caches.append(self)
+
+    # The core.ttl_cache registry protocol: a write to a synced document in this
+    # process, or the suite's reset between tests, marks the index dirty.
+    def clear(self) -> None:
+        with self._lock:
+            self._dirty = True
+
+    def matches_model(self, sender: type[Any]) -> bool:
+        meta = getattr(sender, "_meta", None)
+        if meta is None:
+            return False
+        return (
+            meta.app_label in self.invalidated_by_apps
+            or (meta.app_label, meta.model_name) in self.invalidated_by_models
+        )
+
+    def invalidate_for_write(self) -> None:
+        self.clear()
+
+    def lookup(self, public_path: str) -> Record | None:
+        with self._lock:
+            index = self._index
+            dirty = self._dirty
+            age = time.monotonic() - self._checked_at
+        if index is None or dirty:
+            return self.refresh().get(public_path)
+        record = index.get(public_path)
+        if record is None and age > self.MISS_RECHECK_SECONDS:
+            return self.refresh().get(public_path)
+        if age > self.REFRESH_SECONDS:
+            self._start_background_refresh()
+        return record
+
+    def refresh(self) -> dict[str, Record]:
+        """Read the stamps and rebuild the index if they moved; return the index."""
+
+        with self._build_lock:
+            stamps = (synced_stamp(EDITORIAL_SOURCE_SLUG), synced_stamp(PEOPLE_SOURCE_SLUG))
+            with self._lock:
+                current = self._index
+                unchanged = current is not None and stamps == self._stamps and not self._dirty
+            index = current if unchanged and current is not None else _media_index(*stamps)
+            with self._lock:
+                self._index = index
+                self._stamps = stamps
+                self._checked_at = time.monotonic()
+                self._dirty = False
+            return index
+
+    def _start_background_refresh(self) -> None:
+        with self._lock:
+            if self._refreshing:
+                return
+            self._refreshing = True
+        try:
+            threading.Thread(
+                target=self._background_refresh, name="media-index-refresh", daemon=True
+            ).start()
+        except RuntimeError:
+            with self._lock:
+                self._refreshing = False
+
+    def _background_refresh(self) -> None:
+        from django.db import connections
+
+        try:
+            self.refresh()
+        except Exception:
+            logger.warning("media index background refresh failed", exc_info=True)
+            with self._lock:
+                # Try again on a later request rather than on every one.
+                self._checked_at = time.monotonic()
+        finally:
+            with self._lock:
+                self._refreshing = False
+            connections.close_all()
+
+
+_MEDIA_INDEX_HOLDER = _MediaIndexHolder()
 
 
 @lru_cache(maxsize=2)
@@ -1104,10 +1273,13 @@ def _synced_media(
     sync to either side rebuilds the merged answer.
     """
 
-    held = [
-        *_synced_records(editorial_stamp, EDITORIAL_SOURCE_SLUG, MEDIA_KIND),
-        *_synced_records(people_stamp, PEOPLE_SOURCE_SLUG, MEDIA_KIND),
-    ]
+    if EDITORIAL_SOURCE_SLUG == PEOPLE_SOURCE_SLUG:
+        held = list(_synced_records(editorial_stamp, EDITORIAL_SOURCE_SLUG, MEDIA_KIND))
+    else:
+        held = [
+            *_synced_records(editorial_stamp, EDITORIAL_SOURCE_SLUG, MEDIA_KIND),
+            *_synced_records(people_stamp, PEOPLE_SOURCE_SLUG, MEDIA_KIND),
+        ]
     held.sort(key=lambda record: str(record.get("record_key", "")))
     return tuple(held)
 

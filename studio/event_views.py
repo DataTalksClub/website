@@ -8,13 +8,29 @@ import uuid
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
-from django.http import HttpResponseRedirect, JsonResponse
+from django.http import (
+    HttpResponse,
+    HttpResponseForbidden,
+    HttpResponseNotAllowed,
+    HttpResponseRedirect,
+    JsonResponse,
+)
 from django.urls import reverse
+from django.utils.http import content_disposition_header
 
+from accounts.studio_authorization import (
+    StudioAuthenticationRequired,
+    StudioAuthorizationDenied,
+    authorize_studio_request,
+)
+from accounts.studio_sessions import session_reference
 from events.admin_services import EventAdminError
+from events.picture_services import download_event_picture
 from events.pictures import EventPictureRequired
+from management_auth.models import APIRateAdmission
+from management_auth.rate_limits import RateLimitExceeded, RateLimitUnavailable, admit
 from management_registry import CAPABILITY_REGISTRY
-from studio.auth import capability_required
+from studio.auth import _safe_login_redirect, capability_required
 
 
 def _payload(request: Any) -> dict[str, Any]:
@@ -30,6 +46,8 @@ def _run(
     payload: dict[str, Any],
     *,
     event_id: uuid.UUID | None = None,
+    series_ref: str | None = None,
+    short: str | None = None,
     status: int = 200,
 ) -> JsonResponse:
     capability = CAPABILITY_REGISTRY.require(key)
@@ -37,6 +55,10 @@ def _run(
     try:
         if event_id is not None:
             result = capability.service(payload, event_id=event_id, context=context)
+        elif series_ref is not None:
+            result = capability.service(payload, series_ref=series_ref, context=context)
+        elif short is not None:
+            result = capability.service(payload, short=short, context=context)
         else:
             result = capability.service(payload, context=context)
     except EventAdminError as exc:
@@ -129,6 +151,55 @@ def event_pictures(request: Any, event_id: uuid.UUID) -> JsonResponse | HttpResp
     return HttpResponseRedirect(f"{target}?picture={outcome}")
 
 
+def event_picture_download(request: Any, event_id: uuid.UUID) -> HttpResponse:
+    """Read-only PNG download for staff who can view the Studio event identity."""
+    capability = CAPABILITY_REGISTRY.require("events.identity.detail")
+    try:
+        request.studio_principal = authorize_studio_request(
+            request_user=request.user,
+            session_reference=session_reference(request),
+            capability=capability,
+        )
+    except StudioAuthenticationRequired:
+        if session_reference(request):
+            return HttpResponseForbidden("Studio access denied")
+        return _safe_login_redirect(request)
+    except StudioAuthorizationDenied:
+        return HttpResponseForbidden("Studio access denied")
+    if request.method != "POST":
+        return HttpResponseNotAllowed(["POST"])
+    target = reverse("studio:event-identity-detail", kwargs={"event_id": event_id})
+    try:
+        admit(
+            cost_class=APIRateAdmission.CostClass.WRITE,
+            cost=1,
+            invalid_prefix=f"studio-picture:{request.user.pk}",
+        )
+    except (RateLimitExceeded, RateLimitUnavailable):
+        return HttpResponseRedirect(f"{target}?picture=download-rate-limited#event-picture-heading")
+    context = ServiceContext.from_current(actor_ref=f"staff:{request.user.pk}")
+    try:
+        result = download_event_picture(
+            {"format": request.POST.get("download", "")},
+            event_id=event_id,
+            context=context,
+        )
+    except EventAdminError as exc:
+        outcome = "download-unpublished" if exc.code == "event_not_published" else "download-failed"
+        return HttpResponseRedirect(f"{target}?picture={outcome}#event-picture-heading")
+    variant = result["variant"]
+    platform = result["format"]
+    picture = result["pictures"][variant]
+    response = HttpResponse(
+        base64.b64decode(picture["image_base64"]), content_type=picture["content_type"]
+    )
+    filename = f"event-{result['public_id']}-{platform}.png"
+    disposition = content_disposition_header(True, filename)
+    if disposition is not None:
+        response["Content-Disposition"] = disposition
+    return response
+
+
 @capability_required("events.manage.registrants.export")
 def event_registrants(request: Any, event_id: uuid.UUID) -> JsonResponse:
     return _run(request, "events.manage.registrants.export", request.GET.dict(), event_id=event_id)
@@ -157,3 +228,38 @@ def speaker_list(request: Any) -> JsonResponse:
 @capability_required("events.manage.speakers.create")
 def speaker_create(request: Any) -> JsonResponse:
     return _run(request, "events.manage.speakers.create", _payload(request), status=201)
+
+
+@capability_required("events.manage.speakers.update")
+def speaker_update(request: Any, short: str) -> JsonResponse:
+    return _run(request, "events.manage.speakers.update", _payload(request), short=short)
+
+
+@capability_required("events.series.list")
+def series_list(request: Any) -> JsonResponse:
+    return _run(request, "events.series.list", request.GET.dict())
+
+
+@capability_required("events.series.create")
+def series_create(request: Any) -> JsonResponse:
+    return _run(request, "events.series.create", _payload(request), status=201)
+
+
+@capability_required("events.series.detail")
+def series_detail(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.detail", {}, series_ref=series_ref)
+
+
+@capability_required("events.series.update")
+def series_update(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.update", _payload(request), series_ref=series_ref)
+
+
+@capability_required("events.series.attach")
+def series_attach(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.attach", _payload(request), series_ref=series_ref)
+
+
+@capability_required("events.series.detach")
+def series_detach(request: Any, series_ref: str) -> JsonResponse:
+    return _run(request, "events.series.detach", _payload(request), series_ref=series_ref)

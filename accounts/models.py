@@ -1,7 +1,9 @@
 import secrets
 import uuid
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
+from django.contrib.auth.hashers import check_password
 from django.contrib.auth.models import AbstractUser
 from django.db import models
 from django.db.models.functions import Upper
@@ -126,6 +128,25 @@ class User(AbstractUser):
         if fields is None or "newsletter_subscribed" in fields:
             self._loaded_newsletter_subscribed = self.newsletter_subscribed
 
+    def check_password(self, raw_password):
+        # Same as Django's, except that a hash upgrade (new hasher or new
+        # Argon2id parameters) re-signs the member's other sessions, which
+        # Django would otherwise log out (accounts.password_hashing).
+        def setter(raw_password):
+            from accounts.password_hashing import restamp_sessions_after_rehash
+
+            previous_session_hash = self.get_session_auth_hash()
+            self.set_password(raw_password)
+            # Password hash upgrades shouldn't be considered password changes.
+            self._password = None
+            self.save(update_fields=["password"])
+            restamp_sessions_after_rehash(self, previous_session_hash)
+
+        return check_password(raw_password, self.password, setter)
+
+    async def acheck_password(self, raw_password):
+        return await sync_to_async(self.check_password)(raw_password)
+
     def save(self, *args, **kwargs):
         # ``normalized_email`` moved to ``accounts_ext.IdentityState``; the
         # same save-path invariant is kept by ``accounts_ext.signals``.
@@ -160,13 +181,13 @@ class Token(models.Model):
     key = models.CharField(max_length=40, primary_key=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
 
+    def __str__(self):
+        return self.key
+
     def save(self, *args, **kwargs):
         if not self.key:
             self.key = secrets.token_urlsafe(16)
         super().save(*args, **kwargs)
-
-    def __str__(self):
-        return self.key
 
 
 class UserSession(models.Model):
@@ -305,3 +326,53 @@ class NewsletterReconcileRun(models.Model):
 
     def __str__(self):
         return f"newsletter-reconcile:{self.pk}"
+
+
+class CourseInterestSignup(models.Model):
+    """One "send me DataTalks.Club Weekly" request from a course download, behind a double opt-in.
+
+    A course page lists the course's printable worksheet with an optional
+    signup (``accounts.services.course_interest``).  The form only stores this
+    row and emails a confirmation link; the address reaches Relay
+    ``dtc``/``dtc-newsletter`` -- subscribed, tagged with the course interest --
+    only after that link is opened and confirmed.  One row per address and
+    course family; a repeat submission reuses it.  The token is stored only as
+    its SHA-256 digest, and the address never appears in a URL or a log.
+    """
+
+    class Outcome(models.TextChoices):
+        PENDING = "", "Waiting for confirmation"
+        SYNCED = "synced", "Subscribed and tagged in Relay"
+        OPTED_OUT = "opted_out", "Not subscribed: Relay holds an opt-out"
+
+    normalized_email = models.EmailField(max_length=254)
+    #: The canonical course family (``courses.Course.slug``) resolved on the server.
+    course_slug = models.SlugField(max_length=80)
+    #: The worksheet the signup was made beside (``downloads/<slug>.yaml``).
+    download_slug = models.SlugField(max_length=120)
+    #: Validated resource contact fields, private to this email-confirmation record.
+    contact_details = models.JSONField(default=dict, blank=True)
+    consent_version = models.CharField(max_length=40)
+    created_at = models.DateTimeField(default=timezone.now)
+    updated_at = models.DateTimeField(auto_now=True)
+    submissions = models.PositiveIntegerField(default=1)
+    confirmation_token_digest = models.CharField(max_length=64, blank=True, default="")
+    confirmation_sent_at = models.DateTimeField(null=True, blank=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=16, choices=Outcome.choices, blank=True, default="")
+    #: The Relay opt-out that kept a confirmed request from subscribing.
+    opt_out_reason = models.CharField(max_length=40, blank=True, default="")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["normalized_email", "course_slug"],
+                name="course_interest_one_per_address_course",
+            )
+        ]
+        indexes = [
+            models.Index(fields=["confirmation_token_digest"], name="course_interest_token"),
+        ]
+
+    def __str__(self):
+        return f"course-interest:{self.pk}"

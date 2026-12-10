@@ -30,6 +30,15 @@
                                behind the row (the rail itself, and the grid
                                it runs through, stay page-specific -- see
                                `.journey-grid` / `.journey-grid::before`).
+    as_row                   -- boolean, default false. True draws the stage
+                               as one row of a stacked list on one card (the
+                               course family journey, `.stage-list`): the
+                               illustration in a narrow column at the left,
+                               the badge and heading beside it, the
+                               description under them.  Every badge takes the
+                               numbered-steps list's lavender fill; there is
+                               no `.step-number-2` / `-3` variant.  The
+                               caller draws the `<ol class="card stage-list">`.
 {% endcomment %}
 {% if on_rail %}
   <article class="card stage-card stage-card-rail">
@@ -46,6 +55,17 @@
     <h3>{{ heading }}</h3>
     <p>{{ description }}</p>
   </article>
+{% elif as_row %}
+  <li class="stage-row">
+    <div class="stage-row-figure" aria-hidden="true">
+      {% include illustration_template with variant=illustration_variant loading=illustration_loading sizes="(max-width: 35.99rem) 72px, 144px" %}
+    </div>
+    <div class="stage-row-head">
+      <span class="step-number" aria-hidden="true">{{ step_index }}</span>
+      <h3>{{ heading }}</h3>
+    </div>
+    <p>{{ description }}</p>
+  </li>
 {% else %}
   <article class="card stage-card">
     {% include illustration_template with variant=illustration_variant loading=illustration_loading %}

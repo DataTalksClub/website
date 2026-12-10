@@ -160,6 +160,9 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Intake 623a5c59 (t1832u follow-up) drops the unused python-json-logger
 # runtime dependency and tqdm dev dependency after retiring
 # course_management/settings.py and scripts/load_project_data.py.
+# Intake f74583be enrolls courses.tests.test_course_family_warmup in strict mypy
+# (configuration only, no dependency change); the pyproject seal moves with
+# that reviewed pyproject.
 # If this seal fails after editing pyproject.toml, review the diff, then reseal:
 #   sha256sum pyproject.toml
 # and update STUDIO_COURSES_PYPROJECT_SHA256 below with the reviewed bytes.
@@ -236,7 +239,15 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # The newsletter reconcile and sync-health modules join strict mypy
 # (configuration only, no dependency change).
 # Intake beb93767 adds the resvg-py 0.3.2 runtime dependency (in-app social cards).
-STUDIO_COURSES_PYPROJECT_SHA256 = "ebeac7524c4ed5468ca5d73cb5a3d2d680b0b302efd13f9fe472f82a9d2976b7"
+# Intake bc7fe144 adds core.request_phases to strict mypy (configuration only).
+# Intake f47af4b3 renames the operator digest to the registration digest and
+# enrolls its service module in strict mypy (configuration only).
+# Intake fd400b73 enrolls the signed-in shared-cache tests in strict mypy (configuration only).
+# Embedded homework enrolls its three modules in strict mypy (configuration only).
+# Course-family sponsors (courses.CourseSponsor, dtc courses sponsors) join
+# strict mypy (configuration only, no dependency change).
+# Intake 5e92fca7: the course event series backfill joins strict mypy (configuration only).
+STUDIO_COURSES_PYPROJECT_SHA256 = "289e7963a272900ddd03d4624827a7c042be97000890020ad2988701a0c397ec"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -262,8 +273,14 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "ebeac7524c4ed5468ca5d73cb5a3d2d680b0b302efd13
 # to the lock; nothing else in it moves.
 # Intake beb93767 adds resvg-py 0.3.2 (in-app social cards, no transitive
 # dependency) to the lock; nothing else in it moves.
+# Intake 5e92fca7: the community-base v0.5.45 -> v0.5.46 pin moves only the
+# community-base entry (tag and commit 7e9c0a62); nothing else in it moves.
+# Intake 5e92fca7: v0.5.46 -> v0.5.48 (Relay queued-not-sent status, f430d482)
+# moves only the community-base entry; nothing else in it moves.
+# Intake 14588913: v0.5.48 -> v0.5.48.1 (device-login pending polls from the
+# cache, c6be5b8e) moves only the community-base entry; nothing else in it moves.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "eca248b8be53cd9dc6ef53f22f99ec6e61a5c356e224219b47aa216e815817e1"
+    "1603e79925401b03e8a6883ead4b1c9e44da01a24c686e1728c5b893a842d410"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

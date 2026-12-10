@@ -22,6 +22,7 @@ from accounts.services.newsletter_consent import (
 )
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from events.identity import create_event_identity
+from onboarding.tests.helpers import answered_member
 from test_support.event_pictures import TEST_EVENT_PICTURE
 
 
@@ -118,7 +119,10 @@ class EventRegistrationNewsletterTests(TestCase):
             newsletter_subscribed=False,
             newsletter_preference_changed_at=timezone.now(),
         )
-        self.client.force_login(member)
+        from courses.models.email_verification import EmailVerification
+
+        EmailVerification.objects.create(email_normalized=member.email, confirmed_at=timezone.now())
+        self.client.force_login(answered_member(member))
         page = self.client.get(self.path).content.decode()
         self.assertNotIn('name="newsletter_consent"', page)
 
@@ -132,7 +136,7 @@ class EventRegistrationNewsletterTests(TestCase):
 
     def test_undecided_member_still_must_tick_the_box(self):
         member = _user("undecided@example.invalid")
-        self.client.force_login(member)
+        self.client.force_login(answered_member(member))
         page = self.client.get(self.path).content.decode()
         self.assertIn('name="newsletter_consent"', page)
 

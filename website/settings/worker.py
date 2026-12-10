@@ -12,7 +12,11 @@ COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "sync"}  # noqa: F405
 # (entrypoint.sh, RELAY_SYNC_SCHEDULES).  Where it does not (production,
 # staging), the worker fires the allowlisted schedules itself
 # (core.worker_schedules).  Other registered schedules stay off until the
-# owner activates them.
+# owner activates them.  The daily operator registration digest is on
+# (intake f47af4b3: it replaces CMP's digest now that registrations happen
+# here).  The Slack rate-counter purge runs here, off the request path
+# (intake 7e1c92f6).  The GenMedia nightly approve/reject decisions run here
+# (intake 682ebc8d: CMP's legacy cron no longer decides them).
 RELAY_SYNC_SCHEDULES = os.getenv("RELAY_SYNC_SCHEDULES", "true").strip() != "false"
 WORKER_LOCAL_SCHEDULES = tuple(
     name.strip()
@@ -22,7 +26,28 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "accounts.newsletter-reconcile,"
             "accounts.newsletter-sync-health,"
             "content.social-images-regenerate,"
-            "content.media-variants-pregenerate"
+            "content.media-variants-pregenerate,"
+            "courses.registration-digest,"
+            "courses.genmedia-nightly-approval,"
+            # The stats page no longer writes a missing statistics row on a
+            # GET; this stores them every 10 minutes (intake 5dc7f3e2).
+            "courses.homework-statistics-backfill,"
+            # Pages no longer create a learner's invite code on a GET; this
+            # gives one to every confirmed registrant without (intake 8885c3d4).
+            "courses.invite-codes-backfill,"
+            "courses.project-repo-status,"
+            "slack_access.rate-limit-purge,"
+            # Unconfirmed onboarding intents past their resend window
+            # (intake 3ce11420); a submit no longer purges them.
+            "onboarding.purge-expired,"
+            # Join-flow enforcement read-back (#670 W4b): a no-op until
+            # MOD_API_URL and MOD_API_TOKEN are set.
+            "slack_access.join-enforcement-sync,"
+            "event_registrants.plan_host_reminders.every_minute,"
+            # Attendee reminders through the shared community-base planner
+            # (intake 5e92fca7); host and attendee rows dedupe per seat,
+            # version and interval, so a reminder is sent once.
+            "event_registrants.plan_reminders.every_5_minutes"
         ),
     ).split(",")
     if name.strip()

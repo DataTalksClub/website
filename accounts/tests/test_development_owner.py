@@ -5,9 +5,11 @@ import uuid
 from io import StringIO
 from unittest.mock import Mock, patch
 
+from allauth.account.models import EmailAddress
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
+from django.core.cache import cache
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import Client, TestCase, override_settings
@@ -71,6 +73,8 @@ class DevelopmentOwnerBootstrapTests(TestCase):
                 ("management_auth", "manage_api_credentials"),
                 ("slack_access", "review_applications"),
                 ("slack_access", "ban_members"),
+                ("slack_access", "manage_invite_destination"),
+                ("slack_access", "manage_join_enforcement"),
                 ("event_qna", "view_event_qna"),
                 ("event_qna", "manage_event_qna"),
                 ("core", "read_operational_settings"),
@@ -84,6 +88,9 @@ class DevelopmentOwnerBootstrapTests(TestCase):
                 ("event_registrants", "manage_events"),
                 ("event_registrants", "message_event_registrants"),
                 ("event_registrants", "export_event_registrants"),
+                ("partners", "manage_partner_codes"),
+                ("content", "view_resourcepagesettings"),
+                ("content", "change_resourcepagesettings"),
             },
         )
 
@@ -296,6 +303,7 @@ class DevelopmentOwnerBootstrapTests(TestCase):
 )
 class DevelopmentOwnerLoginTests(TestCase):
     def setUp(self) -> None:
+        cache.clear()
         bootstrap_development_owner(
             email=OWNER_EMAIL,
             password=OWNER_PASSWORD,
@@ -408,15 +416,7 @@ class DevelopmentOwnerLoginTests(TestCase):
             is_staff=True,
             is_superuser=True,
         )
-        nonstaff = user_model.objects.create_user(
-            username="nonstaff-site-admin",
-            email="nonstaff-site-admin@example.test",
-            password=OWNER_PASSWORD,
-            is_staff=False,
-        )
-        nonstaff.groups.add(Group.objects.get(name="site_admin"))
-
-        for candidate in (unassigned, superuser_only, nonstaff):
+        for candidate in (unassigned, superuser_only):
             with self.subTest(username=candidate.username):
                 response = self.client.post(
                     reverse("login"),
@@ -434,6 +434,26 @@ class DevelopmentOwnerLoginTests(TestCase):
             {"login": OWNER_EMAIL, "password": OWNER_PASSWORD},
         )
         self.assertEqual(principal_denied.status_code, 200)
+        self.assertEqual(StaffSession.objects.count(), 0)
+
+    def test_nonstaff_with_studio_group_still_requires_email_verification(self) -> None:
+        nonstaff = get_user_model().objects.create_user(
+            username="nonstaff-site-admin",
+            email="nonstaff-site-admin@example.test",
+            password=OWNER_PASSWORD,
+        )
+        nonstaff.groups.add(Group.objects.get(name="site_admin"))
+        EmailAddress.objects.create(user=nonstaff, email=nonstaff.email, primary=True)
+
+        response = self.client.post(
+            reverse("login"),
+            {"login": nonstaff.email, "password": OWNER_PASSWORD},
+        )
+
+        self.assertRedirects(
+            response, reverse("account_email_verification_sent"), fetch_redirect_response=False
+        )
+        self.assertNotIn("_auth_user_id", self.client.session)
         self.assertEqual(StaffSession.objects.count(), 0)
 
     def test_django_admin_login_remains_distinct_and_creates_staff_session(self) -> None:

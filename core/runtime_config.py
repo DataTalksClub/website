@@ -43,6 +43,19 @@ commit, so the consequence is worth stating plainly: a write is visible to the
 process that made it immediately, and to every other process within
 ``STAMP_TTL_SECONDS``.  It is a bounded propagation delay, not a restart.
 
+Which database answers
+----------------------
+
+``get_setting`` reads through the database router unless the caller names an
+alias: inside a safe request that has not written that is the local standby,
+everywhere else the primary.  The stamp used to be read on the primary
+unconditionally, and since each process re-reads it every
+``STAMP_TTL_SECONDS``, nearly every signed-in ``GET`` paid one primary round
+trip for it (``dbp_n=1`` on ``/courses/<slug>`` and ``/slack``, 30-180 ms
+under Contabo CPU steal; intake 8b1768de).  A value read from the standby is
+cached only under a stamp read from the standby too, so a standby a few ms
+behind can never pin an old value under a newer primary stamp.
+
 When there is no settings table at all
 --------------------------------------
 
@@ -64,6 +77,7 @@ from typing import Any
 
 from django.conf import settings as django_settings
 from django.core.exceptions import ImproperlyConfigured
+from django.db import DEFAULT_DB_ALIAS, router
 from django.db import Error as DatabaseLayerError
 from django.db.models import Count, Max
 
@@ -89,6 +103,7 @@ _FALSE_TOKENS = frozenset({"0", "false", "no", "off", ""})
 _lock = threading.Lock()
 _cache: dict[str, JsonValue] = {}
 _cached_stamp: tuple[int, str] | None = None
+_cached_stamp_alias: str = DEFAULT_DB_ALIAS
 _stamp_checked_at: float = 0.0
 
 
@@ -151,7 +166,7 @@ def _read_stamp(*, using: str) -> tuple[int, str]:
 def _current_stamp(*, using: str, now: float) -> tuple[int, str] | None:
     """The stamp this process should resolve against, re-read at most per TTL."""
 
-    global _cached_stamp, _stamp_checked_at
+    global _cached_stamp, _cached_stamp_alias, _stamp_checked_at
 
     if _cached_stamp is not None and now - _stamp_checked_at < STAMP_TTL_SECONDS:
         return _cached_stamp
@@ -176,6 +191,7 @@ def _current_stamp(*, using: str, now: float) -> tuple[int, str] | None:
         # it is one query per key actually read afterwards.
         _cache.clear()
         _cached_stamp = stamp
+    _cached_stamp_alias = using
     return stamp
 
 
@@ -307,36 +323,42 @@ def _stamped_definition(key: str) -> OperationalSettingDefinition:
     return definition
 
 
-def get_setting(key: str, *, using: str = "default") -> JsonValue:
+def get_setting(key: str, *, using: str | None = None) -> JsonValue:
     """Resolve one registered setting: database, environment, settings, default.
 
     The value is cached per process and invalidated by the settings table's
     stamp, so a write made anywhere is picked up here within
-    ``STAMP_TTL_SECONDS`` and never needs a restart.
+    ``STAMP_TTL_SECONDS`` and never needs a restart.  ``using=None`` reads
+    through the router (the standby on a safe request that has not written).
     """
 
     definition = _stamped_definition(key)
+    alias = using or router.db_for_read(OperationalSetting)
 
     # The clock is bound at import on purpose.  A caller that mocks
     # ``time.monotonic`` to drive its own deadline must not also drain this
     # cache's sense of time; the two have nothing to do with each other.
     now = _monotonic()
     with _lock:
-        stamp = _current_stamp(using=using, now=now)
+        stamp = _current_stamp(using=alias, now=now)
         if stamp is not None and key in _cache:
             return _cache[key]
+        stamp_alias = _cached_stamp_alias
 
     # Resolve outside the lock: this touches the database, and holding the lock
     # across a query would serialize every reader behind the slowest one.
-    value, _layer = _resolve_uncached(definition, using=using)
+    value, _layer = _resolve_uncached(definition, using=alias)
 
-    if stamp is not None:
+    # The primary is never behind any stamp; a standby value is only as new as
+    # a stamp read from the standby.
+    if stamp is not None and (alias == DEFAULT_DB_ALIAS or alias == stamp_alias):
         with _lock:
-            _cache[key] = value
+            if _cached_stamp == stamp:
+                _cache[key] = value
     return value
 
 
-def get_int_setting(key: str, *, using: str = "default") -> int:
+def get_int_setting(key: str, *, using: str | None = None) -> int:
     """One integer setting, typed at the boundary so callers need no cast.
 
     The registry has already refused any value that is not an integer of the
@@ -349,14 +371,14 @@ def get_int_setting(key: str, *, using: str = "default") -> int:
     return value
 
 
-def get_str_setting(key: str, *, using: str = "default") -> str:
+def get_str_setting(key: str, *, using: str | None = None) -> str:
     value = get_setting(key, using=using)
     if not isinstance(value, str):
         raise InvalidOperationalSetting(f"setting {key} did not resolve to a string")
     return value
 
 
-def get_bool_setting(key: str, *, using: str = "default") -> bool:
+def get_bool_setting(key: str, *, using: str | None = None) -> bool:
     value = get_setting(key, using=using)
     if not isinstance(value, bool):
         raise InvalidOperationalSetting(f"setting {key} did not resolve to a boolean")
@@ -390,8 +412,9 @@ def reset_runtime_settings_cache() -> None:
     need this: the stamp already carries writes between processes.
     """
 
-    global _cached_stamp, _stamp_checked_at
+    global _cached_stamp, _cached_stamp_alias, _stamp_checked_at
     with _lock:
         _cache.clear()
         _cached_stamp = None
+        _cached_stamp_alias = DEFAULT_DB_ALIAS
         _stamp_checked_at = 0.0

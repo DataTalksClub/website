@@ -27,7 +27,14 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit
 
-from community_base.events.models import Event, EventHost, Host
+from community_base.events.models import (
+    VISIBILITY_HIDDEN,
+    VISIBILITY_PUBLIC,
+    Event,
+    EventHost,
+    EventSeries,
+    Host,
+)
 from community_base.events.models import EventRegistration as NativeRegistration
 from django.db.models import (
     BooleanField,
@@ -41,7 +48,7 @@ from django.db.models import (
 )
 
 from content.models import EventSource
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import SharedTTLCache, TieredTTLCache
 from event_registrants.models import EventOperatorConfig
 from event_registrants.models import EventRegistration as ProviderRegistration
 
@@ -61,6 +68,36 @@ def _operator_config(event: Event) -> EventOperatorConfig | None:
         return event.operator_config
     except EventOperatorConfig.DoesNotExist:
         return None
+
+
+def _referral_rule_record(event: Event) -> dict[str, int] | None:
+    from .registration_rules import referral_rule
+
+    rule = referral_rule(event)
+    if rule is None:
+        return None
+    return {
+        "campaign_id": rule.campaign_id,
+        "cohort_id": rule.cohort_id,
+        "threshold": rule.threshold,
+    }
+
+
+def series_entry(event: Event) -> dict[str, Any] | None:
+    """Public summary of the active EventSeries an event belongs to, or None."""
+
+    series = event.event_series
+    if series is None or not series.is_active:
+        return None
+    return {
+        "id": series.pk,
+        "slug": series.slug,
+        "name": series.name,
+        "path": f"/events/series/{series.slug}",
+        "position": event.series_position,
+        "visibility": series.visibility,
+        "is_hidden": series.visibility == VISIBILITY_HIDDEN,
+    }
 
 
 def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
@@ -97,23 +134,36 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # URL itself never enters this record -- the event page hands it only
         # to a viewer holding a confirmed seat.
         "online_on_zoom": event.platform == "zoom" and bool(event.zoom_join_url),
+        # The public place the event happens: a stream URL or a venue.  Empty
+        # here means none was named; the page then shows the site's default
+        # stream URL (``events.stream_location``), read per render so a
+        # settings change never waits on this cached record.
+        "platform": event.platform,
+        "location": event.location,
         "has_uploaded_banner": has_uploaded_banner,
         "banner_object_key": banner_object_key,
         "collect_company": bool(config is not None and config.collect_company),
         "sponsor_sharing_enabled": bool(config is not None and config.sponsor_sharing_enabled),
         "sponsor_name": config.sponsor_name if config is not None else "",
+        # The referral registration rule (``events.registration_rules``):
+        # ``{"campaign_id", "cohort_id", "threshold"}``, or ``None`` when anyone may register.
+        "referral_rule": _referral_rule_record(event),
         # A sponsored event's directory sponsors: name, logo URL, link.
         "sponsors": sponsor_entries(event),
         # The course cohort the event is part of (``events.cohorts``): the
         # chip on the card and the page links its public cohort page.
         "cohort": cohort_entry(event),
+        # The EventSeries the event belongs to (``community_base.events.EventSeries``).
+        "series": series_entry(event),
         "speakers": [
             {
                 "key": link.host.external_ref,
                 "name": link.host.name,
+                "host_id": link.host_id,
                 "public_path": host_profile_url(link.host),
             }
             for link in event.event_host_links.all()
+            if link.role != "host"
         ],
         "links": [
             {"label": entry.get("label", ""), "url": entry.get("url", "")}
@@ -125,6 +175,27 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # ``content.EventSource`` row.
         "provenance": _provenance(event),
     }
+
+
+def speaker_titles_by_id(host_ids: Iterable[int]) -> dict[int, str]:
+    # Read titles separately from the cached public event records. A title-only
+    # write leaves the updated_at stamp used by that cache unchanged.
+    return dict(Host.objects.filter(pk__in=host_ids).values_list("pk", "title"))
+
+
+def speaker_titles_by_short(shorts: Iterable[str]) -> dict[str, str]:
+    keys = {short for short in shorts if short}
+    hosts = Host.objects.filter(Q(external_ref__in=keys) | Q(slug__in=keys)).values_list(
+        "external_ref", "slug", "title"
+    )
+    external_titles: dict[str, str] = {}
+    slug_titles: dict[str, str] = {}
+    for external_ref, slug, title in hosts:
+        if external_ref in keys:
+            external_titles.setdefault(external_ref, title)
+        if slug in keys:
+            slug_titles[slug] = title
+    return slug_titles | external_titles
 
 
 def _is_registration_provider(url: object) -> bool:
@@ -258,7 +329,12 @@ def _records_for_events(events: Iterable[Event]) -> tuple[dict[str, Any], ...]:
 def _published() -> Any:
     return (
         Event.objects.filter(status__in=PUBLISHED_STATUSES)
-        .select_related("source_identity", "operator_config", "cohort_link__cohort__course")
+        .select_related(
+            "source_identity",
+            "operator_config",
+            "cohort_link__cohort__course",
+            "event_series",
+        )
         .annotate(
             has_uploaded_banner=Case(
                 When(
@@ -299,49 +375,152 @@ def published_event_records() -> tuple[dict[str, Any], ...]:
     )
 
 
-def _stamp(model: Any, field: str) -> tuple[int, str]:
-    """A cheap stamp that moves whenever the table's rows could have.
+def _stamp_query(model: Any, field: str) -> Any:
+    """``COUNT(id), MAX(field)`` over the whole table, as a one-row queryset.
 
-    One aggregate, not a row per record.  A database failure raises, so an
-    outage can never enter the cache below disguised as an empty catalogue.
+    Grouped by nothing (a constant contributes no ``GROUP BY`` column), so the
+    compiled SQL is a single aggregate row that :func:`_combined_stamps` can
+    cross-join with the others.
     """
 
-    agg = model.objects.aggregate(total=Count("id"), latest=Max(field))
-    return (int(agg["total"] or 0), str(agg["latest"] or ""))
+    return (
+        model.objects.order_by()
+        .annotate(_stamp_all=Value(1))
+        .values("_stamp_all")
+        .annotate(total=Count("id"), latest=Max(field))
+        .values("total", "latest")
+    )
+
+
+def _event_stamp_query() -> Any:
+    """The ``Event`` stamp row, joined with sponsor links, their directory rows and cohort links."""
+
+    return (
+        Event.objects.order_by()
+        .annotate(_stamp_all=Value(1))
+        .values("_stamp_all")
+        .annotate(
+            total=Count("id", distinct=True),
+            latest=Max("updated_at"),
+            links=Count("event_sponsors", distinct=True),
+            link_latest=Max("event_sponsors__created_at"),
+            sponsor_latest=Max("event_sponsors__sponsor__updated_at"),
+            cohort_links=Count("cohort_link", distinct=True),
+            cohort_latest=Max("cohort_link__updated_at"),
+            series_count=Count("event_series", distinct=True),
+            series_latest=Max("event_series__updated_at"),
+        )
+        .values(
+            "total",
+            "latest",
+            "links",
+            "link_latest",
+            "sponsor_latest",
+            "cohort_links",
+            "cohort_latest",
+            "series_count",
+            "series_latest",
+        )
+    )
+
+
+def _text(value: Any) -> str:
+    """A stamp part as text; ``MAX`` over no rows is ``NULL``, an empty part."""
+
+    return "" if value is None else str(value)
+
+
+def _combined_stamps(queries: Iterable[Any]) -> list[tuple[Any, ...]]:
+    """Run several one-row aggregate querysets as ONE statement, one row each.
+
+    Each stamp aggregate executes in 1-12 ms on the production standby but costs
+    15-30 ms wall time, nearly all of it the round trip; seven of them in a row
+    put 100-200 ms on every render that recomputed the stamp (intake 81894e85).
+    Cross-joining the one-row derived tables returns every row in one round
+    trip, with the same SQL each aggregate ran alone.  A database failure raises,
+    so an outage can never enter the cache disguised as an empty catalogue.
+    """
+
+    from django.db import connections, router
+
+    queries = list(queries)
+    alias = router.db_for_read(Event)
+    connection = connections[alias]
+    parts: list[str] = []
+    params: list[Any] = []
+    widths: list[int] = []
+    for index, query in enumerate(queries):
+        sql, query_params = query.query.get_compiler(using=alias).as_sql()
+        parts.append(f"({sql}) {connection.ops.quote_name(f'stamp_{index}')}")
+        params.extend(query_params)
+        widths.append(len(query.query.values_select) + len(query.query.annotation_select))
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT * FROM " + " CROSS JOIN ".join(parts), params)
+        row = cursor.fetchone()
+    if row is None:  # pragma: no cover - an aggregate without GROUP BY is one row
+        raise RuntimeError("stamp aggregate returned no row")
+    rows: list[tuple[Any, ...]] = []
+    offset = 0
+    for width in widths:
+        rows.append(tuple(row[offset : offset + width]))
+        offset += width
+    if offset != len(row):  # pragma: no cover - guards the column bookkeeping
+        raise RuntimeError("stamp aggregate column count mismatch")
+    return rows
+
+
+def _stamp_from_row(row: tuple[Any, ...]) -> tuple[int, str]:
+    total, latest = row
+    return (int(total or 0), _text(latest))
+
+
+def _event_stamp_from_row(row: tuple[Any, ...]) -> tuple[int, str]:
+    (
+        total,
+        latest,
+        links,
+        link_latest,
+        sponsor_latest,
+        cohort_links,
+        cohort_latest,
+        series_count,
+        series_latest,
+    ) = row
+    return (
+        int(total or 0),
+        f"{_text(latest)}|{links}|{_text(link_latest)}"
+        f"|{_text(sponsor_latest)}|{cohort_links}|{_text(cohort_latest)}"
+        f"|{series_count}|{_text(series_latest)}",
+    )
+
+
+def _stamp(model: Any, field: str) -> tuple[int, str]:
+    """A cheap stamp that moves whenever the table's rows could have."""
+
+    return _stamp_from_row(_combined_stamps([_stamp_query(model, field)])[0])
 
 
 def _event_stamp() -> tuple[int, str]:
     """The ``Event`` stamp, joined with the sponsor links, their directory rows and cohort links."""
 
-    agg = Event.objects.aggregate(
-        total=Count("id", distinct=True),
-        latest=Max("updated_at"),
-        links=Count("event_sponsors", distinct=True),
-        link_latest=Max("event_sponsors__created_at"),
-        sponsor_latest=Max("event_sponsors__sponsor__updated_at"),
-        cohort_links=Count("cohort_link", distinct=True),
-        cohort_latest=Max("cohort_link__updated_at"),
-    )
-    return (
-        int(agg["total"] or 0),
-        f"{agg['latest'] or ''}|{agg['links']}|{agg['link_latest'] or ''}"
-        f"|{agg['sponsor_latest'] or ''}|{agg['cohort_links']}|{agg['cohort_latest'] or ''}",
-    )
+    return _event_stamp_from_row(_combined_stamps([_event_stamp_query()])[0])
 
 
-_PUBLISHED_RECORDS_STAMP_CACHE: MonotonicTTLCache[str, tuple[tuple[int, str], ...]] = (
-    MonotonicTTLCache(
-        invalidated_by_labels=frozenset({"courses.course"}),
-        invalidated_by_apps=frozenset(
-            {
-                "cb_events",
-                "events",
-                "event_registrants",
-                "content",
-                "cb_content_sync",
-            }
-        ),
-    )
+# Shared across workers (intake 81894e85): seven aggregates, the slowest one
+# 27-37 ms on the production standby, were re-read by every worker on its own
+# five-second clock and so landed on most live event renders.
+_PUBLISHED_RECORDS_STAMP_CACHE: TieredTTLCache[str, tuple[tuple[int, str], ...]] = TieredTTLCache(
+    "event-published-records-stamp",
+    invalidated_by_labels=frozenset({"courses.course"}),
+    invalidated_by_apps=frozenset(
+        {
+            "cb_events",
+            "events",
+            "event_registrants",
+            "content",
+            "cb_content_sync",
+        }
+    ),
 )
 
 
@@ -375,13 +554,20 @@ def _published_records_stamp() -> tuple[tuple[int, str], ...]:
     from core.request_cache import memoized
 
     def read() -> tuple[tuple[int, str], ...]:
+        # One round trip for the six table stamps (see ``_combined_stamps``).
+        event_row, *table_rows = _combined_stamps(
+            [
+                _event_stamp_query(),
+                _stamp_query(Host, "updated_at"),
+                _stamp_query(EventHost, "id"),
+                _stamp_query(ProviderRegistration, "updated_at"),
+                _stamp_query(NativeRegistration, "updated_at"),
+                _stamp_query(EventSource, "updated_at"),
+            ]
+        )
         return (
-            _event_stamp(),
-            _stamp(Host, "updated_at"),
-            _stamp(EventHost, "id"),
-            _stamp(ProviderRegistration, "updated_at"),
-            _stamp(NativeRegistration, "updated_at"),
-            _stamp(EventSource, "updated_at"),
+            _event_stamp_from_row(event_row),
+            *(_stamp_from_row(row) for row in table_rows),
             synced_stamp(PEOPLE_SOURCE_SLUG),
         )
 
@@ -423,8 +609,23 @@ def _cached_registration_counts(
 ) -> dict[Any, int]:
     """The registration count per event pk, for exactly one pair of stamps."""
 
-    del registration_stamp
-    return _registration_counts_by_event_id([pk for pk, _ in _cached_base_records(base_stamp)])
+    # The answer is a function of exactly these stamps, so one worker computes
+    # it for every worker on both replicas (intake 81894e85: each registration
+    # anywhere used to make every worker re-read all counted registration rows,
+    # ~60 ms CPU plus a 50-100 ms query, on its next event render).
+    return _REGISTRATION_COUNTS_SHARED.get_or_compute(
+        (base_stamp, registration_stamp),
+        lambda: _registration_counts_by_event_id(
+            [pk for pk, _ in _cached_base_records(base_stamp)]
+        ),
+    )
+
+
+#: Keyed by the exact stamps the counts were read under, so it needs no
+#: invalidation; the TTL only bounds how long an unused pair stays in Redis.
+_REGISTRATION_COUNTS_SHARED: SharedTTLCache[
+    tuple[tuple[tuple[int, str], ...], tuple[tuple[int, str], ...]], dict[Any, int]
+] = SharedTTLCache("event-registration-counts", ttl_seconds=600.0)
 
 
 class _PublishedRecords:
@@ -473,7 +674,30 @@ _cached_published_records = _PublishedRecords()
 
 _SHORT_CACHE_TTL_SECONDS = 30.0
 _short_cache_lock = threading.Lock()
-_upcoming_cache: dict[datetime, tuple[float, tuple[dict[str, Any], ...]]] = {}
+#: Seconds one worker's read of the upcoming rows serves every worker when no
+#: listed model is written.  The member home shows this strip on every
+#: signed-in ``GET /``; kept per process for 30 s and keyed by the minute, it
+#: was re-read (events, hosts, sponsors, counts: ~6 statements) on nearly every
+#: such request, cache hit or not (intake 3d5da444: 8 statements on a warm
+#: member home).  Event and registration writes bump the shared generation at
+#: once (model signals, ``invalidate_event_record_caches``), so this TTL only
+#: bounds a write that sends no signal.
+UPCOMING_SHARED_TTL_SECONDS = 15 * 60
+_UPCOMING_RECORDS_CACHE: TieredTTLCache[str, tuple[dict[str, Any], ...]] = TieredTTLCache(
+    "event-upcoming-records",
+    shared_ttl_seconds=UPCOMING_SHARED_TTL_SECONDS,
+    # Not ``courses.course``: the strip shows title, link and time only, and a
+    # cohort write must not cost every member's home a re-read.
+    invalidated_by_apps=frozenset(
+        {
+            "cb_events",
+            "events",
+            "event_registrants",
+            "content",
+            "cb_content_sync",
+        }
+    ),
+)
 _by_path_cache: dict[
     tuple[frozenset[int], frozenset[uuid.UUID]], tuple[float, dict[str, dict[str, Any]]]
 ] = {}
@@ -483,8 +707,8 @@ def invalidate_event_record_caches(*_args: Any, **_kwargs: Any) -> None:
     """Clear the short-TTL caches for upcoming and path-indexed event records."""
 
     with _short_cache_lock:
-        _upcoming_cache.clear()
         _by_path_cache.clear()
+    _UPCOMING_RECORDS_CACHE.invalidate_for_write()
 
 
 def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
@@ -498,25 +722,19 @@ def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
     future ones.  This reads the few rows at or after ``now`` (the
     ``events.lifecycle.has_started`` boundary: the exact start still counts as
     upcoming) in the same record shape, soonest first, cached with a short TTL
-    and invalidated on event/registration writes.
+    and invalidated on event/registration writes.  The rows are shared by
+    every worker (``_UPCOMING_RECORDS_CACHE``) and keyed by the hour.
     """
 
-    bucket = now.replace(second=0, microsecond=0)
-    monotonic_now = time.monotonic()
-    with _short_cache_lock:
-        cached = _upcoming_cache.get(bucket)
-        if cached is not None and monotonic_now < cached[0]:
-            records = cached[1]
-        else:
-            records = None
-    if records is None:
-        records = _records_for_events(
+    # The rows from the start of the hour serve every request in it; the
+    # filter below drops the ones that have started by ``now``.
+    bucket = now.replace(minute=0, second=0, microsecond=0)
+    records = _UPCOMING_RECORDS_CACHE.get_or_compute(
+        bucket.isoformat(),
+        lambda: _records_for_events(
             _published().filter(start_datetime__gte=bucket).order_by("start_datetime", "pk")
-        )
-        with _short_cache_lock:
-            if len(_upcoming_cache) >= 16:
-                _upcoming_cache.clear()
-            _upcoming_cache[bucket] = (time.monotonic() + _SHORT_CACHE_TTL_SECONDS, records)
+        ),
+    )
     return tuple(record for record in records if datetime.fromisoformat(record["starts_at"]) >= now)
 
 
@@ -613,3 +831,59 @@ def published_event_records_by_path(paths: Iterable[str]) -> dict[str, dict[str,
             _by_path_cache.clear()
         _by_path_cache[cache_key] = (time.monotonic() + _SHORT_CACHE_TTL_SECONDS, resolved)
     return dict(resolved)
+
+
+def event_series_public_detail(
+    slug: str,
+) -> tuple[EventSeries, tuple[dict[str, Any], ...]] | None:
+    """Return ``(series, records)`` for a publicly reachable active series, or ``None``.
+
+    An active public series accepts standing signup even before its first
+    session is published. An inactive or empty hidden series returns ``None``.
+    A hidden series with published events still works by direct link and the
+    page is marked ``noindex``.
+    """
+
+    series = EventSeries.objects.filter(slug=slug, is_active=True).first()
+    if series is None:
+        return None
+    records = tuple(
+        record
+        for record in published_event_records()
+        if record.get("series") is not None and record["series"]["id"] == series.pk
+    )
+    if not records and series.is_hidden:
+        return None
+    # Sort chronologically (oldest first) for the series schedule, breaking ties
+    # by series_position then public_id.
+    ordered = tuple(
+        sorted(
+            records,
+            key=lambda item: (
+                item["starts_at"],
+                item["series"]["position"] if item["series"]["position"] is not None else 10**9,
+                item.get("public_id") or 0,
+            ),
+        )
+    )
+    return series, ordered
+
+
+def public_event_series_for_sitemap() -> tuple[tuple[str, str], ...]:
+    """``(public_path, lastmod_iso_date)`` for every indexable public EventSeries.
+
+    Only active, ``visibility='public'`` series with at least one published
+    event enter the sitemap; hidden (noindex), inactive, and empty series stay out.
+    """
+
+    latest_by_series: dict[str, str] = {}
+    for record in published_event_records():
+        series = record.get("series")
+        if not series or series.get("visibility") != VISIBILITY_PUBLIC:
+            continue
+        path = str(series["path"])
+        day = str(record.get("starts_at") or "")[:10]
+        prev = latest_by_series.get(path, "")
+        if day > prev:
+            latest_by_series[path] = day
+    return tuple(sorted(latest_by_series.items()))

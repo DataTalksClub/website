@@ -170,16 +170,17 @@ first-time visitors.
 - **Primary CTA:** One `.cta-primary` in the header, from the reader's
   progress: `Start lesson 1`, `Continue with lesson N`, `Continue to module
   N+1`; `Register to start lesson 1` for a visitor while registration is open.
-- **What is secondary:** the course rail (navigation to every module, lesson,
-  the homework and attempts), the homework card's link, recordings, code and
-  notes.
+- **What is secondary:** the module rail (this module's lessons and homework,
+  the previous and next module, the way back to the course), the homework
+  card's link, recordings, code and notes.
 - **Roles the page plays:**
   1. **Syllabus:** what you'll build, the outcomes, the lessons grouped into
      parts with descriptions and lengths.
-  2. **Place in the course:** the course rail (AISL layout), with progress for
-     a signed-in learner.
-  3. **Assignments:** the homework (status, due date, steps) and any project
-     attempt placed in the module.
+  2. **Place in the course:** the module rail (AISL layout: one module), with
+     progress for a signed-in learner.
+  3. **Homework:** part of the content on the self-paced page (no status, no
+     date); a running cohort's status, due date and project attempts only
+     while that cohort runs.
   4. **Further material:** workshop recordings, the code link, community notes.
 
 ---
@@ -348,6 +349,25 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   conversion pages with one action each (`Join Slack` and `Subscribe to the
   digest`), kept clearly distinct from each other and from `Create free
   account`.
+- **Onboarding (`/onboarding/<action>/`, issue #670):** the one entrance
+  every signup goes through (Slack and newsletter now; events, courses and
+  downloads next). Four steps, each one primary action:
+  - questionnaire (`onboarding/start.html`): the action's own submit
+    (`Request access`, `Subscribe`); a visitor gives an email and the three
+    questions, a member with answers and a verified email sees them back
+    ("Is this still correct?") and confirms in one click. The newsletter box
+    is separate, unticked and optional except on the newsletter signup itself.
+    "Sign in" is a plain link;
+  - check your email (`onboarding/sent.html`): no primary button, the inbox
+    is the next step; "Send the link again" is secondary;
+  - confirm (`onboarding/confirm.html`): `Confirm my email` (the GET changes
+    nothing); an expired link's page offers `Send a new link` instead;
+  - result (`onboarding/done.html`): the next step: `Sign in to see your
+    request` for a Slack request (a signed-in requester goes straight back to
+    `/community/slack/`), otherwise `Join DataTalks.Club Slack`, which only
+    opens the request page.
+  `/community/slack/` sends a visitor or a member with no request yet to the
+  Slack questionnaire; with a request it is the request page.
 - **Newsletter (`/newsletter`):** Primary goal = subscribe. The one action is
   the signup form (email field and `Subscribe` on one row), drawn identically
   in the hero (with the subscriber-count proof line) and in the closing mint

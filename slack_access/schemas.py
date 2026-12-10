@@ -1,5 +1,14 @@
 """Allowlisted OpenAPI schemas; never describe or serialize provider secrets."""
 
+from .join_schemas import member_join_parameters, member_join_schemas
+
+#: The reviewer checklist's author item, worded the same in Studio and the API.
+#: The profile URL is optional, so the check is never "the author is the author".
+LINKEDIN_AUTHOR_CHECK = (
+    "The post's author is the applicant: it matches the claimed profile if one was "
+    "given; otherwise check the post author's own profile for LinkedIn verification."
+)
+
 
 def _object(properties, required=None):
     return {
@@ -28,14 +37,50 @@ def slack_schemas():
             "type": "string",
             "enum": ["pending", "approved", "joined", "rejected", "banned"],
         },
-        "approval_source": {"type": "string", "enum": ["", "course", "staff"]},
+        # "course" remains only on historical rows approved before #670.
+        "approval_source": {"type": "string", "enum": ["", "course", "staff", "linkedin"]},
     }
-    preview = {
-        "member_id": uuid_identifier,
+    slack_id = {"type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$"}
+    token = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    moderator_ref = {"type": "string", "pattern": "^[A-Za-z0-9._:/#-]{1,128}$"}
+    slack_state = {"type": "string", "enum": ["active", "deactivated"]}
+    branch = {
+        "workspace_id": {"type": "string", "maxLength": 32},
+        "incident_slack_user_id": slack_id,
+        "root_slack_user_id": slack_id,
+        "root_relation": {"type": "string", "enum": ["direct_voucher", "incident"]},
         "affected_count": {"type": "integer", "minimum": 1},
-        "scope_token": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "members": {
+            "type": "array",
+            "minItems": 1,
+            "items": _reference("SlackBranchMember"),
+        },
+    }
+    linkedin_status = {
+        "type": "string",
+        "enum": ["awaiting", "submitted", "verified", "mismatched"],
+    }
+    linkedin_issue = {"type": "string", "enum": ["", "missing", "private", "mismatched"]}
+    linkedin_url = {"type": "string", "maxLength": 500}
+    destination = {
+        "source": {"type": "string", "enum": ["studio", "environment", "missing", "unreadable"]},
+        "rotated_at": nullable_date,
+        "rotated_by_id": nullable_identifier,
     }
     return {
+        # Write-only: the value is accepted, never described in any response.
+        "SlackDestinationRequest": _object(
+            {
+                "invite_url": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2000,
+                    "writeOnly": True,
+                }
+            }
+        ),
+        "SlackDestinationStatus": _object(destination),
+        "SlackDestinationRotateResult": _object({**destination, "replayed": {"type": "boolean"}}),
         "SlackApplicationSummary": _object(summary),
         "SlackApplication": _object(
             {
@@ -43,6 +88,49 @@ def slack_schemas():
                 "who": {"type": "string", "maxLength": 500},
                 "work": {"type": "string", "maxLength": 500},
                 "what": {"type": "string", "maxLength": 2000},
+                "linkedin": {
+                    "oneOf": [{"type": "null"}, _reference("SlackLinkedInEvidence")],
+                },
+            }
+        ),
+        "SlackLinkedInEvidence": _object(
+            {
+                "status": linkedin_status,
+                "code": {"type": "string", "pattern": "^DTC-[2-9A-Z]{6}$"},
+                "profile_url": linkedin_url,
+                "post_url": linkedin_url,
+                "issue": linkedin_issue,
+                "submitted_at": nullable_date,
+                "reviewed_at": nullable_date,
+                "reviewed_by_id": nullable_identifier,
+            }
+        ),
+        "SlackLinkedInReviewRequest": _object(
+            {
+                "outcome": {"type": "string", "enum": ["verify", "mismatch"]},
+                "issue": linkedin_issue,
+                # The daily-review SOP; verify needs every item true.
+                "checklist": _object(
+                    {
+                        "post_public": {"type": "boolean"},
+                        "author_is_claimed_profile": {
+                            "type": "boolean",
+                            "description": LINKEDIN_AUTHOR_CHECK,
+                        },
+                        "profile_identity_verified": {"type": "boolean"},
+                        "post_matches_template_and_code": {"type": "boolean"},
+                    }
+                ),
+                "expected_status": {"type": "string", "const": "submitted"},
+            },
+            required=["outcome", "expected_status"],
+        ),
+        "SlackLinkedInReviewResult": _object(
+            {
+                "application": _reference("SlackApplicationSummary"),
+                "linkedin_status": linkedin_status,
+                "issue": linkedin_issue,
+                "replayed": {"type": "boolean"},
             }
         ),
         "SlackApplications": _object(
@@ -67,18 +155,42 @@ def slack_schemas():
                 "replayed": {"type": "boolean"},
             }
         ),
-        "SlackBanPreview": _object(preview),
-        "SlackBanRequest": _object(
+        "SlackBranchMember": _object(
+            {
+                "slack_user_id": slack_id,
+                "depth": {"type": "integer", "minimum": 0},
+                "invited_by": {**slack_id, "type": ["string", "null"]},
+                "edge_source": {
+                    "type": ["string", "null"],
+                    "enum": ["vouch", "historical_evidence", None],
+                },
+                "dtc_display_name": {"type": ["string", "null"], "maxLength": 300},
+                "slack_state": slack_state,
+                "website_banned": {"type": "boolean"},
+            }
+        ),
+        "SlackBranchPreview": _object({**branch, "scope_token": token}),
+        "SlackBranchSuspendRequest": _object(
             {
                 "confirmed": {"type": "boolean", "const": True},
                 "expected_count": {"type": "integer", "minimum": 1, "maximum": 200000},
-                "scope_token": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-            }
+                "scope_token": token,
+                "moderator_ref": moderator_ref,
+            },
+            required=["confirmed", "expected_count", "scope_token"],
         ),
-        "SlackBanResult": _object(
+        "SlackBranchSuspendResult": _object({**branch, "replayed": {"type": "boolean"}}),
+        "SlackStatusRequest": _object(
+            {"slack_state": slack_state, "moderator_ref": moderator_ref},
+            required=["slack_state"],
+        ),
+        "SlackStatusResult": _object(
             {
-                "member_id": uuid_identifier,
-                "affected_count": {"type": "integer", "minimum": 1},
+                "workspace_id": {"type": "string", "maxLength": 32},
+                "slack_user_id": slack_id,
+                "slack_state": slack_state,
+                "recorded_at": {"type": "string", "format": "date-time"},
+                "changed": {"type": "boolean"},
                 "replayed": {"type": "boolean"},
             }
         ),
@@ -110,10 +222,12 @@ def slack_schemas():
                 ),
             }
         ),
+        **member_join_schemas(),
     }
 
 
 def slack_parameters(key, parameters):
+    parameters = member_join_parameters(key, parameters)
     if key.startswith("slack."):
         parameters = [
             {**parameter, "schema": {"type": "string", "minLength": 1, "maxLength": 128}}
@@ -121,7 +235,7 @@ def slack_parameters(key, parameters):
             else parameter
             for parameter in parameters
         ]
-    if key == "slack.applications.review":
+    if key in {"slack.applications.review", "slack.applications.linkedin_review"}:
         return [
             *parameters,
             {
@@ -131,14 +245,14 @@ def slack_parameters(key, parameters):
                 "schema": {"type": "string", "format": "uuid"},
             },
         ]
-    if key in {"slack.members.preview", "slack.members.ban"}:
+    if key in {"slack.branches.preview", "slack.branches.suspend", "slack.members.slack_status"}:
         return [
             *parameters,
             {
-                "name": "member_id",
+                "name": "slack_user_id",
                 "in": "path",
                 "required": True,
-                "schema": {"type": "string", "format": "uuid"},
+                "schema": {"type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$"},
             },
         ]
     if key not in {"slack.applications.list", "slack.joins.report"}:

@@ -90,7 +90,8 @@ class ArchiveRowSlotTests(TestCase):
             row_image_fit="square",
         )
         self.assertIn('src="/images/posts/t/preview.png"', body)
-        self.assertIn('width="120" height="120"', body)
+        self.assertIn('width="120"', body)
+        self.assertIn('height="120"', body)
         self.assertNotIn("is-wide", body)
 
     def test_a_full_row_draws_every_slot_in_the_order_the_design_gives_them(self) -> None:
@@ -172,10 +173,9 @@ class ArchiveRowSlotTests(TestCase):
             body,
         )
         self.assertGreater(body.index("event-item-time"), body.index("<h3"))
-        self.assertIn(
-            'class="event-item-thumb archive-thumb is-wide" src="/images/posts/ship/cover.png"',
-            body,
-        )
+        # Readability splits attributes across lines; assert each survives.
+        self.assertIn('class="event-item-thumb archive-thumb is-wide"', body)
+        self.assertIn('src="/images/posts/ship/cover.png"', body)
         self.assertEqual(
             re.findall(r'<a [^>]*href="([^"]+)"', body),
             ["/blog/how-to-ship-it.html", "/people/x.html"],

@@ -81,10 +81,12 @@ class CatalogueReadTests(TestCase):
         with CaptureQueriesContext(connection) as repeated:
             catalogue.books()
 
-        # Two stamp lookups and nothing more: the synced rows' stamp the read
-        # is bound to, and the synced people rows the byline credits resolve
-        # against. The records themselves are already held.
-        self.assertEqual(len(repeated), 2)
+        # The stamps and the records are both held: the short-TTL stamp guard
+        # (8208964f) keeps the stamp for five seconds, and the release cache
+        # holds the rows, so a repeated read within the TTL issues no queries.
+        # The records themselves were already held before that change (two
+        # stamp lookups); the TTL only removes those two.
+        self.assertEqual(len(repeated), 0)
 
 
 class EmptyCatalogueTests(TestCase):
@@ -104,6 +106,11 @@ class EmptyCatalogueTests(TestCase):
                 *catalogue.COURSE_SOURCE_SLUGS,
             )
         ).update(is_enabled=False)
+        # ``update()`` sends no signals, so drop the TTL/stamp caches explicitly;
+        # otherwise this read (and the next test) would see the enabled corpus.
+        from test_support.cache_clearing import clear_all_read_caches
+
+        clear_all_read_caches()
 
     def test_every_collection_is_empty_rather_than_a_failure(self) -> None:
         for name in catalogue.COLLECTION_NAMES:

@@ -19,7 +19,13 @@ explicit button, so a mail scanner that follows the link registers nobody.
 from __future__ import annotations
 
 from django.contrib.auth import login
-from django.http import HttpRequest, HttpResponse, HttpResponsePermanentRedirect, JsonResponse
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponsePermanentRedirect,
+    JsonResponse,
+)
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -27,7 +33,10 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET
 
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.countries import ordered_countries
+from core.db_router import replica_reads
+from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import registration_course_hero
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
@@ -105,6 +114,62 @@ def _active_registration_campaign(campaign_slug: str) -> RegistrationCampaign:
     )
 
 
+#: The POST's campaign row and the page hosting it, shared by every worker.
+#: A warm member POST read them from the standby in five statements (campaign,
+#: cohort scan, same-slug family, family editions, active campaigns) on every
+#: submit; one cache read replaces them (intake 86f46b12).  A write to a
+#: campaign, cohort or course replaces the generation at once, so a
+#: deactivated campaign or a moved cohort is seen by the next POST.
+_POST_CAMPAIGN_CACHE: SharedTTLCache[str, tuple[RegistrationCampaign, str]] = SharedTTLCache(
+    "courses.registration_post_campaign",
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"courses.registrationcampaign", "courses.cohort", "courses.course"}
+    ),
+)
+
+
+class _InactiveCampaign(Exception):
+    """No active campaign has this slug: answer 404 and cache nothing."""
+
+
+def _post_campaign_and_host_page(campaign_slug: str) -> tuple[RegistrationCampaign, str]:
+    def compute() -> tuple[RegistrationCampaign, str]:
+        # A miss reads from the local standby, never the WireGuard primary
+        # (intake 488a5ac3).
+        with replica_reads():
+            campaign = (
+                RegistrationCampaign.objects.select_related(
+                    "current_course", "current_course__course"
+                )
+                .filter(slug=campaign_slug, is_active=True)
+                .first()
+            )
+            if campaign is None:
+                raise _InactiveCampaign
+            return campaign, registration_page_path(campaign)
+
+    try:
+        return _POST_CAMPAIGN_CACHE.get_or_compute(campaign_slug, compute)
+    except _InactiveCampaign:
+        raise Http404("No active registration campaign.") from None
+
+
+def _host_page_path(campaign: RegistrationCampaign) -> str:
+    """The active campaign's hosting page from the shared cache, else ``""``.
+
+    Five family reads per finish click and providers fetch otherwise (intake
+    59a84e14); a deactivation or a moved cohort replaces the cache at once.
+    """
+
+    if not campaign.is_active:
+        return ""
+    try:
+        return _post_campaign_and_host_page(campaign.slug)[1]
+    except Http404:
+        return ""
+
+
 def registration_page_path(campaign: RegistrationCampaign) -> str:
     """The page whose ``#register`` section hosts this campaign."""
 
@@ -168,10 +233,13 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
     typed address (see ``courses.views.registration_panel``).
     """
 
-    campaign = _active_registration_campaign(campaign_slug)
     if request.method == "POST":
+        # Campaign and family configuration come from the shared cache (a
+        # miss reads the local standby): the POST's own reads of the viewer's
+        # registration and profile stay on the primary (intakes 488a5ac3,
+        # 86f46b12).
+        campaign, host_page = _post_campaign_and_host_page(campaign_slug)
         page_path = request.POST.get("page") or ""
-        host_page = registration_page_path(campaign)
         if page_path not in {host_page, request.path}:
             page_path = host_page
         response = handle_registration_post(request, campaign, page_path=page_path)
@@ -186,16 +254,80 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
             return render(request, "courses/register.html", _standalone_context(request, campaign))
         return response
 
+    # The 301 target comes from the shared campaign cache (four standby reads
+    # otherwise, intake 59a84e14); only a standalone page reads the campaign.
+    redirect_response = _family_page_redirect(request, campaign_slug)
+    if redirect_response is not None:
+        return redirect_response
+    campaign = _active_registration_campaign(campaign_slug)
     cross_sell.remember_click(request, campaign)
     remember_invite_visit(request, campaign)
-    family = hosting_family(campaign)
-    if family is not None:
-        target = course_family_url(family)
-        query = request.META.get("QUERY_STRING", "")
-        if query:
-            target = f"{target}?{query}"
-        return HttpResponsePermanentRedirect(f"{target}#register")
     return render(request, "courses/register.html", _standalone_context(request, campaign))
+
+
+def _family_page_redirect(request: HttpRequest, campaign_slug: str) -> HttpResponse | None:
+    """Count the ``?src`` click, keep the ``?ref`` visit, 301 to the course page.
+
+    ``None`` when the campaign has no family page (it keeps its standalone
+    page).  Raises ``Http404`` for an unknown or inactive campaign.
+    """
+
+    campaign, host_page = _post_campaign_and_host_page(campaign_slug)
+    if host_page == reverse("registration_campaign", args=[campaign.slug]):
+        return None
+    cross_sell.remember_click(request, campaign)
+    remember_invite_visit(request, campaign)
+    query = request.META.get("QUERY_STRING", "")
+    target = f"{host_page}?{query}" if query else host_page
+    return HttpResponsePermanentRedirect(f"{target}#register")
+
+
+def legacy_registration_redirect(request: HttpRequest, campaign_slug: str) -> HttpResponse | None:
+    """The old ``/register/<campaign>`` links: one hop to the course page.
+
+    They used to 301 to ``/courses/register/<campaign>/``, which 301s again
+    to the course page.  The tracking that second hop did (``?src`` click,
+    ``?ref`` invite visit) runs here instead, on this site's session.  ``None``
+    tells the caller to keep its old redirect: an unsafe method, a
+    credential-shaped query (refused there), the retired courses host (its
+    session would not reach this site), or a campaign without a family page
+    or not active.
+    """
+
+    from core.sensitive_query import has_sensitive_query_key
+    from courses.views.course_aliases import _on_the_legacy_courses_host
+
+    if (
+        request.method not in {"GET", "HEAD"}
+        or has_sensitive_query_key(request)
+        or _on_the_legacy_courses_host(request)
+    ):
+        return None
+    try:
+        response = _family_page_redirect(request, campaign_slug)
+    except Http404:
+        return None
+    if response is None:
+        return None
+    # A tracked link writes this visitor's session: never shared.  A clean
+    # link is the same redirect for everybody, cached like the alias was.
+    response["Cache-Control"] = (
+        "private, no-store" if request.META.get("QUERY_STRING") else PUBLIC_SHORT_CACHE_CONTROL
+    )
+    return response
+
+
+def legacy_registration_view(request: HttpRequest, campaign_slug: str) -> HttpResponse:
+    """``/register/<campaign>`` (no slash): one hop, else the old alias redirect."""
+
+    from content.public_views import permanent_public_redirect
+
+    response = legacy_registration_redirect(request, campaign_slug)
+    if response is not None:
+        return response
+    return permanent_public_redirect(
+        request, target=reverse("registration_campaign", args=[campaign_slug])
+    )
 
 
 def registration_providers_fragment_view(request: HttpRequest, campaign_slug: str) -> HttpResponse:
@@ -210,18 +342,26 @@ def registration_providers_fragment_view(request: HttpRequest, campaign_slug: st
 
     from accounts.views.login import get_available_providers
 
-    campaign = _active_registration_campaign(campaign_slug)
-    page_path = f"{registration_page_path(campaign)}#register"
+    # The campaign and its hosting page from the shared cache (four standby
+    # reads per fetch otherwise, intake 59a84e14).
+    _campaign, host_page = _post_campaign_and_host_page(campaign_slug)
+    page_path = f"{host_page}#register"
     try:
         providers = list(get_available_providers(page_path))
     except Exception:  # A provider misconfiguration must not break the page.
         providers = []
+    # The body depends only on the campaign: the provider list and the
+    # ``next`` back to its page, no CSRF token, no viewer state.  Clean
+    # anonymous fetches share it (page cache and edge, five minutes; the
+    # registry class is ``PUBLIC_CATALOG_DETAIL``); the response policy keeps
+    # a signed-in or cookie-bearing fetch private.  An empty list is the
+    # misconfiguration state and is never shared, so the fix shows at once.
     response = render(
         request,
         "courses/_registration_providers.html",
         {"registration_providers": providers},
     )
-    response["Cache-Control"] = "private, no-store"
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL if providers else "private, no-store"
     return response
 
 
@@ -246,6 +386,32 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
 
     pending = flow.pending_for_token(token)
     context = {"pending": pending, "token": token}
+    if pending is not None and pending.completed_at is not None:
+        # A download's cohort link (intake 223bd9d8): the click on this
+        # emailed token is the proof that hands over the file, including a
+        # replay and a row another of our links already completed.
+        # The emailed token lasts as long as the row's ``expires_at``; a
+        # replay after that mints no fresh file link.
+        slug = _pending_download_slug(pending)
+        if slug and pending.expires_at <= timezone.now():
+            context.update(
+                campaign=pending.campaign,
+                download_page=reverse("download_detail", args=[slug]),
+            )
+            return render(
+                request,
+                "courses/registration_pending_confirm.html",
+                {**context, "outcome": "expired"},
+                status=410,
+            )
+        download_context = _pending_download_context(pending)
+        if download_context:
+            context.update(campaign=pending.campaign, **download_context)
+            return render(
+                request,
+                "courses/registration_pending_confirm.html",
+                {**context, "outcome": "done"},
+            )
     if pending is None:
         return render(
             request,
@@ -254,7 +420,7 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
             status=404,
         )
     campaign = pending.campaign
-    page_path = registration_page_path(campaign) if campaign.is_active else ""
+    page_path = _host_page_path(campaign)
     context.update(
         campaign=campaign,
         page_path=page_path,
@@ -268,6 +434,9 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
             request, "courses/registration_pending_confirm.html", {**context, "outcome": "done"}
         )
     if not flow.pending_is_usable(pending):
+        slug = _pending_download_slug(pending)
+        if slug:
+            context["download_page"] = reverse("download_detail", args=[slug])
         return render(
             request,
             "courses/registration_pending_confirm.html",
@@ -284,4 +453,27 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
         login(request, completion.user, backend="accounts.backends.DurableAccountBackend")
     set_flash(request, campaign, FLASH_CONFIRMED)
     remember_completed(request, campaign, completion.registration)
+    download_context = _pending_download_context(pending)
+    if download_context:
+        context.update(download_context)
+        return render(
+            request,
+            "courses/registration_pending_confirm.html",
+            {**context, "outcome": "confirmed"},
+        )
     return redirect(f"{page_path}#register")
+
+
+def _pending_download_slug(pending) -> str:
+    return str((pending.payload or {}).get(flow.DOWNLOAD_PAYLOAD_KEY) or "")
+
+
+def _pending_download_context(pending) -> dict[str, str | bool]:
+    from accounts.services import downloads_catalog
+    from content.resource_page_settings import download_target
+
+    slug = _pending_download_slug(pending)
+    url = downloads_catalog.file_url_for_proven_email(slug, pending.email_normalized)
+    if not url:
+        return {}
+    return {"download_url": url, "custom_resource_target": bool(download_target(slug))}

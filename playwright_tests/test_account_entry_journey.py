@@ -98,7 +98,7 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
     panel = section.locator(".registration-panel")
     expect(panel).to_have_attribute("data-registration-state", "new_visitor")
     expect(panel.get_by_role("link", name="Sign in")).to_have_attribute(
-        "href", f"/accounts/login/?next={family_path}"
+        "href", f"/accounts/login/?next={family_path}%23register"
     )
     # The provider buttons arrive from the uncached fragment (the course page
     # carries no CSRF token, so it stays in the anonymous page cache).
@@ -109,16 +109,22 @@ def test_apply_reaches_provider_buttons_that_start_sign_in(
         action = button.locator("xpath=ancestor::form").get_attribute("action")
         assert action is not None
         assert urlsplit(action).path == f"/accounts/{provider}/login/"
-        assert parse_qs(urlsplit(action).query)["next"] == [family_path]
+        assert parse_qs(urlsplit(action).query)["next"] == [f"{family_path}#register"]
     _assert_no_overflow(page)
     _shot(page, "register-new-visitor", viewport_name)
 
-    # The button really starts the provider's sign-in.  The form is submitted
-    # with the browser's own cookies and CSRF token, but redirects are not
-    # followed, so the provider is never contacted: the redirect itself is
-    # the evidence (a cross-origin navigation redirect is not routable).
+    # The button really starts the provider's sign-in.  Neither the cached
+    # course page nor the providers fragment carries a CSRF token (59b39fc4);
+    # the slot exposes ``data-registration-csrf-url`` to fetch one lazily on
+    # submit.  Redirects are not followed, so the provider is never contacted:
+    # the redirect itself is the evidence.
+    slot = panel.locator("[data-registration-providers]")
+    csrf_url = slot.get_attribute("data-registration-csrf-url")
+    assert csrf_url
+    csrf_response = page.context.request.get(f"{live_server.url}{csrf_url}")
+    assert csrf_response.status == 200, csrf_response.status
+    token = csrf_response.json()["csrfToken"]
     form = auth.locator("form", has=page.get_by_role("button", name="Continue with GitHub"))
-    token = form.locator('input[name="csrfmiddlewaretoken"]').get_attribute("value")
     action = form.get_attribute("action")
     assert token and action
     started = page.context.request.post(
@@ -174,3 +180,34 @@ def test_without_providers_every_step_is_honest_and_offers_contact(
     expect(page.get_by_text("Signing in isn't available right now")).to_have_count(0)
     _assert_no_overflow(page)
     _shot(page, "login-no-providers", viewport_name)
+
+
+@pytest.mark.usefixtures("production_sign_in")
+def test_provider_button_carries_the_browser_timezone_into_the_sign_up(
+    browser, live_server
+) -> None:
+    """Intake 921b7eb3: the sign-up stores the zone, so no timezone POST follows.
+
+    The cookie is part of the CDN's public-page cache key, so an anonymous page
+    view must not write it; pressing a provider button does.
+    """
+
+    configure_site_providers(*ALL_PROVIDERS)
+    context = browser.new_context(timezone_id="Europe/Berlin")
+    try:
+        page = context.new_page()
+        # The provider is never contacted: its redirect target is aborted.
+        page.route(re.compile(r"^https://accounts\.google\.com/.*"), lambda route: route.abort())
+        page.goto(f"{live_server.url}/accounts/login/")
+        _dismiss_analytics(page)
+        expect(page.get_by_role("heading", name="Sign In", exact=True)).to_be_visible()
+        assert "browser_timezone" not in {cookie["name"] for cookie in context.cookies()}
+
+        with page.expect_request(re.compile(r"/accounts/google/login/")):
+            page.locator(".auth-panel").get_by_role("button", name="Continue with Google").click(
+                no_wait_after=True
+            )
+        cookies = {cookie["name"]: cookie["value"] for cookie in context.cookies()}
+        assert cookies.get("browser_timezone") == "Europe%2FBerlin", cookies.keys()
+    finally:
+        context.close()

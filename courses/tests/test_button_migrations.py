@@ -46,7 +46,12 @@ class SharedButtonMigrationTests(SimpleTestCase):
             "courses/templates/courses/leaderboard_score_breakdown.html"
         )
 
-        self.assertIn("data-registration-submit", registration)
-        self.assertIn('data-busy-label="Registering…"', registration)
+        # Since ee51c57b the form is the shared signup include, which owns the
+        # submit hook and the busy label; the panel passes its own words.
+        signup_form = read_template("core/templates/forms/_signup_form.html")
+        self.assertIn('{% include "forms/_signup_form.html"', registration)
+        self.assertIn('busy_label="Registering…"', registration)
+        self.assertIn("data-registration-submit", signup_form)
+        self.assertIn('data-busy-label="{{ busy_label }}"', signup_form)
         self.assertIn("data-flag-url=", score_breakdown)
         self.assertIn("data-flag-close", score_breakdown)

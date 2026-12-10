@@ -15,12 +15,9 @@ from django.urls.exceptions import NoReverseMatch
 from django.utils.cache import add_never_cache_headers
 
 from accounts.account_entry import log_missing_providers, signup_is_open
-from accounts.development_owner import DEVELOPMENT_OWNER_PRINCIPAL
 from accounts.identity_values import normalize_account_email
 from accounts.navigation import safe_next_path
-from accounts.studio_authorization import has_explicit_permission
-from accounts.studio_roles import MANAGE_API_CREDENTIALS
-from management_auth.models import APIPrincipal, APIRateAdmission
+from management_auth.models import APIRateAdmission
 from management_auth.rate_limits import RateLimitExceeded, RateLimitUnavailable, admit
 
 
@@ -44,22 +41,6 @@ def _admit_login_attempt(email: str) -> None:
         cost_class=APIRateAdmission.CostClass.ADAPTIVE,
         cost=1,
         invalid_prefix=f"login-identity-{_login_subject(normalized)}",
-    )
-
-
-def is_exact_development_owner(user) -> bool:
-    if user is None or not getattr(user, "pk", None):
-        return False
-    return (
-        user.is_active
-        and user.is_staff
-        and APIPrincipal.objects.filter(
-            user=user,
-            kind=APIPrincipal.Kind.HUMAN,
-            identity_snapshot=DEVELOPMENT_OWNER_PRINCIPAL,
-            is_active=True,
-        ).exists()
-        and has_explicit_permission(user, MANAGE_API_CREDENTIALS)
     )
 
 

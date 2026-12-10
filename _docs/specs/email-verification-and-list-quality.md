@@ -53,6 +53,39 @@ Two separate facts are tracked, and they are easy to mix up:
 | Account address verified (allauth `EmailAddress.verified`) | our confirmation link, or a provider-verified social sign-in | sign-in, Slack, account features |
 | Address confirmed (double opt-in) | our confirmation link only (website, or CMP after the backfill window) | the states below, the newsletter, the in-mail prompt |
 
+### One first touch for events, courses and downloads (owner, 2026-12-09, intake 223bd9d8)
+
+"Ask them to confirm their email and don't send them anything before we get
+the confirmation. The first touch flow should be the same across all the
+resources -- events, courses, downloadables."
+
+The address-level state in `courses.services.email_verification` is the one
+first-touch gate. A website event registration, a course registration and a
+download form all ask it the same question (`claim`):
+
+- **Unconfirmed address** (typed into a form, or a signed-in member's own,
+  social sign-in included): the only email is the confirmation link. The
+  seat, registration or download waits; the "you're registered" email,
+  reminders, cohort welcome, newsletter activation and the file wait for the
+  click.
+- **Confirmed address**: continues as before -- one-click event seat, course
+  registration confirmed at once. A form nobody proved on this post never
+  turns its ticked newsletter box into consent.
+- **Any of our confirmation links** (event, course, new-visitor, account,
+  onboarding) confirms the address and everything still waiting on it, across
+  events and courses (`confirm_address`), so one click is enough. A recorded
+  newsletter decision is never changed by the click.
+
+Since issue #670 a visitor's event, course, worksheet or newsletter signup
+goes through the shared onboarding engine: the entrance questionnaire, then
+one onboarding link (`onboarding-verify`), whose click confirms the address
+(method `onboarding_link`) before the signup is made. Typing an address
+proves nothing, so even an address confirmed earlier gets the link. A member
+with saved questionnaire answers and a verified account address keeps the
+one-click paths above. Links the older per-flow emails already sent (event
+`verify`, the new-visitor course link, the download newsletter link) keep
+working until they expire.
+
 ## The owner's rules
 
 1. New sign-ups confirm their email. Email + password accounts already must
@@ -166,6 +199,32 @@ absence of the tag.
   `registration_link`, `confirm_page`, and time) and pushes it to Relay,
   which removes `verify-assumed`. One function answers "what state is this
   recipient in" for site-sent mail, from the Relay tag and those events.
+
+### Course registration: confirm an address once (intake 196ce58e)
+
+Owner, 2026-12-08: "if they register for several courses, we ask them to
+confirm their email only once; after the email is confirmed we don't ask
+again." Course registration keys verification on the normalized address,
+recorded in `courses.EmailVerification` (one row per address; the row is
+also the per-address lock):
+
+- First contact with an unconfirmed address sends one confirmation request.
+  Another registration for the same address within a day sends nothing and
+  waits on that email (an explicit resend still sends one).
+- A click on any of those links (or on the allauth account confirmation
+  link) confirms the address and every registration and new-visitor sign-up
+  still waiting on it, with the usual side effects: event seats, the ticked
+  newsletter box, the contacts push, and "you're registered" for a sign-up.
+- A confirmed address registers confirmed at once, with "you're registered"
+  instead of a confirmation email. A signed-in member's ticked box counts as
+  consent (the address was proven by an earlier click). An anonymous submit
+  for a confirmed address is not consent: its box is dropped, an existing
+  profile is only filled where blank, and nobody is signed in.
+- Seeded from the evidence above: a registration confirmed after the CMP
+  backfill window, not a Mailchimp/historical import (`mc-*`), and not
+  confirmed in the same second it was created without a confirmation email
+  (the old allauth-flag shortcut); plus completed new-visitor sign-ups.
+  allauth `EmailAddress.verified` alone never counts.
 
 ## Prompt surfaces
 

@@ -152,7 +152,11 @@ def pregenerate_media_variants_job(context: JobContext, payload: JobPayload) -> 
     from content.media_variants import pregenerate_missing
     from core.worker_healthcheck import touch_worker_heartbeat
 
-    pregenerate_missing(heartbeat=touch_worker_heartbeat)
+    report = pregenerate_missing(heartbeat=touch_worker_heartbeat)
+    if report.get("deferred"):
+        # The time budget ran out (the first disk-tier backfill): continue soon
+        # instead of waiting for the next 15-minute slot.
+        enqueue_media_variants_pregeneration("continue")
 
 
 schedule(

@@ -1,0 +1,35 @@
+/* Keep the direct download above the optional signup. Both sit below
+   the course's registration action. The retry page shares the form. */
+.family-download-card {
+  gap: var(--space-5);
+}
+
+.family-download-weekly {
+  border-top: var(--seam);
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-5);
+}
+
+.family-download-weekly h3 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.download-interest-form {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 34rem;
+}
+
+.course-download-actions {
+  display: grid;
+  gap: var(--space-2);
+}
+
+/* The action hugs its words, inside a card or under a section head. */
+@media (min-width: 48rem) {
+  .course-download-actions {
+    justify-items: start;
+  }
+}

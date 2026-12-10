@@ -93,8 +93,9 @@
          The member-story card itself (.story-transition/.story-quote/
          .story-person/...) is a shared component, drawn once in
          core/css/design-system.css so a course family page's graduate stories
-         render with the exact same card.  Nothing page-specific is left to
-         say about it here. */
+         render with the exact same card.  Only the homepage strip's shape
+         lives here: its footer controls and its two-up column math, scoped
+         to #stories-scroller so the family page keeps its own density. */
 
       /* --- catalogue ---------------------------------------------------- */
 
@@ -183,6 +184,68 @@
         margin-top: var(--space-5);
       }
 
+      .catalog-footer,
+      .events-footer {
+        align-items: center;
+        margin-top: var(--space-2);
+      }
+
+      .stories-footer {
+        display: flex;
+        justify-content: flex-end;
+        margin-top: var(--space-2);
+      }
+
+      .catalog-footer .band-link,
+      .events-footer .band-link {
+        align-items: center;
+        display: inline-flex;
+        min-height: 2.75rem;
+      }
+
+      .catalog-footer .scroller-controls,
+      .events-footer .scroller-controls {
+        margin-inline-start: auto;
+      }
+
+      .catalog-footer .scroller-button[aria-disabled="true"],
+      .events-footer .scroller-button[aria-disabled="true"],
+      .stories-footer .scroller-button[aria-disabled="true"] {
+        border: var(--border-soft);
+        color: var(--muted);
+        cursor: default;
+        transform: none;
+        translate: none;
+      }
+
+      /* On a phone the three homepage rows -- free courses, events, member
+         stories -- are one swipe pattern: each card almost the full content
+         width (a sliver of the next one peeks in as the swipe cue) and no
+         arrows, since a thumb already pages the row (owner feedback
+         2026-12-06; `html.js` outranks the shared rule that shows them).  From the tablet tier up the rows keep their own column
+         math and the arrow pair under them.  Scoped to the homepage ids so a
+         course family page keeps its own density. */
+      @media (max-width: 47.99rem) {
+        #catalog-scroller,
+        #events-scroller,
+        #stories-scroller {
+          grid-auto-columns: 90%;
+        }
+
+        html.js .catalog-footer .scroller-controls,
+        html.js .events-footer .scroller-controls,
+        .stories-footer {
+          display: none;
+        }
+      }
+
+      /* Homepage stories read two generous cards from the tablet tier up. */
+      @media (min-width: 48rem) {
+        #stories-scroller {
+          grid-auto-columns: calc((100% - var(--space-grid)) / 2);
+        }
+      }
+
       /* Both strips are scroll containers, and `overflow-x: auto` clips on both
          axes -- a neighbouring `overflow-y: visible` computes to `auto` -- so a
          card that moves left has nowhere to go.  The shared primitive already
@@ -205,7 +268,8 @@
          padding in `core/css/design-system.css`; the browser test asserts the two
          stay equal rather than trusting the constant. */
       .catalog-scroller,
-      .stories-scroller {
+      .stories-scroller,
+      .events-scroller {
         scroll-padding-inline: var(--space-2);
       }
 
@@ -253,20 +317,15 @@
 
       /* --- events ------------------------------------------------------- */
 
-      /* Three soft tiles, each the top of its event picture drawn in HTML
-         (public/_event_art.html), then the title and the registered count.
-         The picture already carries the kind, the speakers, the date and the
-         time, so the tile does not repeat them.  Each tile spans three rows of
-         the band's grid and shares them through subgrid, so the art, the title
-         area and the count line up across the three whatever a title's length
-         (owner feedback 2026-11-25).  The surface, title and count match the
-         /events cards: card ground, soft 1px border, 1rem radius. */
-      .home-events {
-        display: grid;
-        gap: var(--space-grid);
-        grid-template-columns: minmax(0, 1fr);
-      }
-
+      /* Horizontal strip of upcoming event tiles, each drawing the top of its
+         event picture in HTML (public/_event_art.html), then the title and
+         the registered count.  The picture already carries the kind, the
+         speakers, the date and the time, so the tile does not repeat them.
+         Each tile spans three rows of the strip's grid and shares them through
+         subgrid, so the art, the title area and the count line up across all
+         cards whatever a title's length (owner feedback 2026-11-25).  The
+         surface, title and count match the /events cards: card ground, soft
+         1px border, 1rem radius. */
       .home-event {
         background: var(--card);
         border: var(--border-soft);
@@ -276,7 +335,7 @@
         grid-template-rows: subgrid;
         overflow: hidden;
         row-gap: 0;
-        transition: border-color 0.12s ease, translate 0.12s ease;
+        transition: border-color 0.12s ease;
       }
 
       @media (hover: hover) and (pointer: fine) {
@@ -340,36 +399,18 @@
         width: 1rem;
       }
 
-      /* Four tiles: three stacked on a phone, two by two on a small tablet, three in a row from 48rem
-         (the fourth waits behind "see all events", as the family page's
-         proof gallery trims itself on a phone), one row of four on a wide
-         screen -- so a picture stays near its desktop size instead of
-         growing with a half-width column. */
-      @media (max-width: 35.99rem) {
-        .home-event:nth-child(n + 4) {
-          display: none;
-        }
-      }
-
-      @media (min-width: 36rem) {
-        .home-events {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-      }
-
-      @media (min-width: 48rem) and (max-width: 61.99rem) {
-        .home-events {
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-
-        .home-event:nth-child(n + 4) {
-          display: none;
+      /* Homepage events read two cards on tablets, and three whole cards
+         with the fourth reachable by scrolling on wide desktop (the phone
+         width is the shared swipe rule above). */
+      @media (min-width: 48rem) {
+        #events-scroller {
+          grid-auto-columns: calc((100% - var(--space-grid)) / 2);
         }
       }
 
       @media (min-width: 62rem) {
-        .home-events {
-          grid-template-columns: repeat(4, minmax(0, 1fr));
+        #events-scroller {
+          grid-auto-columns: calc((100% - 2 * var(--space-grid)) / 3);
         }
       }
 
@@ -383,6 +424,20 @@
          band heading size (.band-head h2) rather than the browser's h2. */
       .newsletter-panel h2 {
         font-size: clamp(1.4rem, 3vw, 1.87rem);
+      }
+
+      #newsletter-heading + p {
+        margin-top: var(--space-3);
+      }
+
+      .newsletter-panel > .newsletter-card {
+        margin-top: 0;
+      }
+
+      @media (max-width: 35.99rem) {
+        .newsletter-panel > .newsletter-card {
+          padding: var(--space-4);
+        }
       }
 
       /* --- latest ------------------------------------------------------- */
@@ -584,11 +639,6 @@
           grid-template-columns: minmax(0, 1.45fr) minmax(15rem, 1fr);
         }
 
-        /* No build-items panel to sit beside -- let the main column take the row
-           instead of leaving an empty second track. */
-        .featured.featured-solo {
-          grid-template-columns: minmax(0, 1fr);
-        }
       }
 
       @media (min-width: 75rem) {
@@ -618,7 +668,7 @@
       <section class="band band-cream hero" aria-labelledby="hero-heading">
         <div class="shell hero-grid">
           <div>
-            <h1 id="hero-heading">Learn the fundamentals. Build real projects. Share your work.</h1>
+            <h1 id="hero-heading">Free courses and a community for learning data and AI</h1>
             {% if tour_content.hero_intro %}
               {% comment %}
                 The About page's own one-line definition (the same published record the
@@ -644,14 +694,14 @@
         <div class="shell">
           <div class="band-head">
             <div>
-              <h2 id="climb-heading">From following tutorials to building your own projects.</h2>
+              <h2 id="climb-heading">Three stages of a course</h2>
               <p>Take a free course in data or AI, learn alongside others, and put your skills into a project of your own.</p>
             </div>
           </div>
           <div class="card-grid card-grid-3">
-            {% include "core/_stage_card.html" with step_index=1 heading="Where do I go from here?" description="I want to learn a new area of data or AI, and tutorials alone won't get me there." illustration_template="core/_home_illustration.html" illustration_variant="stuck" %}
-            {% include "core/_stage_card.html" with step_index=2 heading="I’m building, with help" description="I put each lesson into practice, with a community to help when I get stuck." illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
-            {% include "core/_stage_card.html" with step_index=3 heading="I built this. What’s next?" description="I’ve built a working project I’m proud of. Now I’m ready for the next one." illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
+            {% include "core/_stage_card.html" with step_index=1 heading="Pick an area to learn" description="You want to learn a new area of data or AI, and tutorials alone haven't been enough." illustration_template="core/_home_illustration.html" illustration_variant="stuck" %}
+            {% include "core/_stage_card.html" with step_index=2 heading="Practice each lesson with help from the community" description="You do the homework for each lesson, and people in Slack help when you get stuck." illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
+            {% include "core/_stage_card.html" with step_index=3 heading="Finish with a working project" description="You finish with a working project you can show, and you can pick the next course." illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
           </div>
         </div>
       </section>
@@ -662,16 +712,9 @@
             <div>
               <h2 id="courses-heading">Free courses</h2>
             </div>
-            {% if catalog_courses %}
-            {% include "core/_scroller_controls.html" with target="catalog-scroller" subject="catalogue" label="Course catalogue controls" %}
-            {% endif %}
           </div>
           {% if featured_catalog_entry %}
-          {% if featured_build_items %}
           <div class="featured" data-featured-course>
-          {% else %}
-          <div class="featured featured-solo" data-featured-course>
-          {% endif %}
             <div class="featured-main">
               <span class="chip chip-ink">New cohort</span>
               <h3>{{ featured_catalog_entry.title }}</h3>
@@ -714,6 +757,11 @@
                 </a>
               </div>
             </div>
+            {% comment %}
+              The second track is never left empty: with no build items the
+              course's own drawing sits there (`.featured-art`), so the short
+              story does not stretch across a half-empty slab.
+            {% endcomment %}
             {% if featured_build_items %}
               <aside class="featured-build">
                 <h4>What you'll build</h4>
@@ -725,6 +773,10 @@
                   {% endfor %}
                 </ul>
               </aside>
+            {% else %}
+              <div class="featured-art" aria-hidden="true">
+                {% include "core/_course_illustration.html" with family_slug=featured_catalog_entry.family sizes="(max-width: 55.99rem) 15rem, 240px" loading="lazy" only %}
+              </div>
             {% endif %}
           </div>
           {% endif %}
@@ -763,9 +815,10 @@
               </article>
             {% endfor %}
           </div>
-          <p class="band-more">
+          <div class="band-more catalog-footer">
             <a class="band-link" href="{% url 'course_list' %}">see all courses →</a>
-          </p>
+            {% include "core/_scroller_controls.html" with target="catalog-scroller" subject="catalogue" %}
+          </div>
           {% elif not featured_catalog_entry %}
             {% comment %}
               The courses index's empty state in this band's own words, so a database
@@ -776,7 +829,7 @@
         </div>
       </section>
 
-      <section class="band band-mint" aria-labelledby="events-heading">
+      <section class="band band-mint" id="events" aria-labelledby="events-heading">
         <div class="shell">
           <div class="band-head">
             <div>
@@ -784,7 +837,13 @@
             </div>
           </div>
           {% if upcoming_events %}
-            <div class="home-events">
+            <div
+              class="events-scroller home-events"
+              id="events-scroller"
+              role="group"
+              aria-label="Upcoming events"
+              tabindex="0"
+            >
               {% for event in upcoming_events %}
                 <article class="home-event interactive-card interactive-lift">
                   {% include "public/_event_art.html" with event=event %}
@@ -802,13 +861,14 @@
               {% endfor %}
             </div>
             {% comment %}
-              The way on to the full feed sits under the cards rather than beside
-              the heading: it is what you do after reading the three, not an
-              alternative to reading them.
+              The way on to the full feed sits under the cards on the left
+              opposite the carousel arrows on the right, matching the courses
+              strip above.
             {% endcomment %}
-            <p class="band-more">
+            <div class="band-more events-footer">
               <a class="band-link" href="{% url 'events' %}">see all events →</a>
-            </p>
+              {% include "core/_scroller_controls.html" with target="events-scroller" subject="events" %}
+            </div>
           {% else %}
             <p>No upcoming events.</p>
             {% for event in recent_events %}
@@ -861,7 +921,6 @@
               <div>
                 <h2 id="stories-heading">What people say</h2>
               </div>
-              {% include "core/_scroller_controls.html" with target="stories-scroller" subject="member stories" %}
             </div>
             <div
               class="stories-scroller"
@@ -889,6 +948,9 @@
                 </figure>
               {% endfor %}
             </div>
+            <div class="band-more stories-footer">
+              {% include "core/_scroller_controls.html" with target="stories-scroller" subject="member stories" %}
+            </div>
           </div>
         </section>
       {% endif %}
@@ -899,8 +961,7 @@
             <div>
               <h2 id="wiki-heading">Wiki</h2>
               <p>
-                {{ counts.wiki }} topics written from our podcast episodes and community
-                knowledge, linked to each other so one question leads you to the next.
+                {{ counts.wiki }} topics created from our podcast episodes and community knowledge.
               </p>
             </div>
           </div>
@@ -923,7 +984,7 @@
           <div class="shell">
             <div class="band-head">
               <div>
-                <h2 id="sponsors-heading">Our Sponsors</h2>
+                <h2 id="sponsors-heading">Our sponsors</h2>
                 <p>Organizations that help us keep practical learning free and open.</p>
               </div>
             </div>
@@ -977,9 +1038,9 @@
           <div>
             <h2 id="closing-heading">
               {% if course_family_count %}
-                One free account. {{ course_family_word|capfirst }} course{{ course_family_count|pluralize }}. 155,000+ subscribers and 100,000+ in Slack.
+                {{ course_family_word|capfirst }} free course{{ course_family_count|pluralize }}, 155,000+ subscribers and 100,000+ people in Slack
               {% else %}
-                One free account. 155,000+ subscribers and 100,000+ in Slack.
+                155,000+ subscribers and 100,000+ people in Slack
               {% endif %}
             </h2>
             <p>
@@ -1006,12 +1067,31 @@
             if (!scroller) {
               return;
             }
+            var direction = Number(button.getAttribute('data-scroll'));
+            if (
+              scroller.id === 'catalog-scroller' ||
+              scroller.id === 'stories-scroller' ||
+              scroller.id === 'events-scroller'
+            ) {
+              var updateBoundary = function () {
+                var remaining = scroller.scrollWidth - scroller.clientWidth - scroller.scrollLeft;
+                var atBoundary = direction < 0 ? scroller.scrollLeft <= 1 : remaining <= 1;
+                button.setAttribute('aria-disabled', String(atBoundary));
+              };
+              scroller.addEventListener('scroll', updateBoundary, { passive: true });
+              window.addEventListener('resize', updateBoundary);
+              updateBoundary();
+            }
             button.addEventListener('click', function () {
+              if (button.getAttribute('aria-disabled') === 'true') {
+                return;
+              }
               var card = scroller.firstElementChild;
-              var step = card ? card.getBoundingClientRect().width + 20 : 320;
+              var gap = parseFloat(window.getComputedStyle(scroller).columnGap);
+              var step = card ? card.getBoundingClientRect().width + gap : scroller.clientWidth;
               var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
               scroller.scrollBy({
-                left: step * Number(button.getAttribute('data-scroll')),
+                left: step * direction,
                 behavior: calm ? 'auto' : 'smooth',
               });
             });

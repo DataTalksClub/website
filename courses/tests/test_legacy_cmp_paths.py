@@ -255,7 +255,7 @@ class LegacyCmpAliasParityTests(TestCase):
                 "/courses/ai-dev-tools-zoomcamp/2026/project/project2/list"
             ),
             "/ai-dev-tools-2026/projects?utm_source=test": (
-                "/courses/ai-dev-tools-zoomcamp/2026/projects?utm_source=test"
+                "/courses/projects?course=ai-dev-tools-zoomcamp&cohort=2026&utm_source=test"
             ),
         }
         for legacy, target in cases.items():
@@ -295,13 +295,13 @@ class LegacyCmpAliasParityTests(TestCase):
         self.assertEqual(r_2026.status_code, 301)
         self.assertEqual(
             r_2026.headers["Location"],
-            "/courses/llm-zoomcamp-2026/homework/homework-01?utm_source=mail",
+            "/courses/llm-zoomcamp/2026/homework/homework-01?utm_source=mail",
         )
 
         # 2024 actually has hw1, so it must NOT be rewritten to homework-01.
         r_2024 = self.client.get("/llm-zoomcamp-2024/homework/hw1", follow=False)
         self.assertEqual(r_2024.status_code, 301)
-        self.assertEqual(r_2024.headers["Location"], "/courses/llm-zoomcamp-2024/homework/hw1")
+        self.assertEqual(r_2024.headers["Location"], "/courses/llm-zoomcamp/2024/homework/hw1")
 
         # Nonexistent homework on a cohort with homeworks stays a true 404.
         r_missing = self.client.get("/llm-zoomcamp-2026/homework/nonexistent", follow=False)
@@ -312,14 +312,14 @@ class LegacyCmpAliasParityTests(TestCase):
         self.assertEqual(r_hw_lb.status_code, 200)
         self.assertEqual(
             r_hw_lb.redirect_chain,
-            [("/courses/de-zoomcamp-2024/homework/leaderboard", 301)],
+            [("/courses/de-zoomcamp/2024/homework/leaderboard", 301)],
         )
 
         r_projects = self.client.get("/de-zoomcamp-2024/projects", follow=True)
         self.assertEqual(r_projects.status_code, 200)
         self.assertEqual(
             r_projects.redirect_chain,
-            [("/courses/de-zoomcamp/2024/projects", 301)],
+            [("/courses/projects?course=de-zoomcamp&cohort=2024", 301)],
         )
 
         r_proj_list = self.client.get("/de-zoomcamp-2024/project/project1/list", follow=True)
@@ -328,3 +328,71 @@ class LegacyCmpAliasParityTests(TestCase):
             r_proj_list.redirect_chain,
             [("/courses/de-zoomcamp-2024/project/project1/list", 301)],
         )
+
+
+class LegacyRedirectSlugMapTests(TestCase):
+    """Repeat legacy redirects answer from the in-process slug map (intake 14588913)."""
+
+    cohort: Cohort
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.cohort = Cohort.objects.create(
+            title="Map Camp 2026", slug="map-camp-2026", description="Slug map", visible=True
+        )
+
+    def _repeat_runs_no_statement(self, path: str, target: str) -> None:
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 301, path)
+        with self.assertNumQueries(0):
+            again = self.client.get(path)
+        self.assertEqual(again.status_code, 301, path)
+        self.assertEqual(again.headers["Location"], target, path)
+        self.assertEqual(again.headers["Cache-Control"], "public, max-age=300", path)
+
+    def test_leaderboard_aliases_repeat_without_a_statement_and_send_cache_control(self) -> None:
+        family = self.cohort.course.slug
+        identifier = self.cohort.identifier
+        self._repeat_runs_no_statement(
+            "/map-camp-2026/leaderboard/12/", "/courses/map-camp-2026/leaderboard/12/"
+        )
+        self._repeat_runs_no_statement(
+            "/map-camp-2026/leaderboard", "/courses/map-camp-2026/leaderboard"
+        )
+        self._repeat_runs_no_statement(
+            f"/{family}/{identifier}/leaderboard",
+            f"/courses/{family}/{identifier}/leaderboard",
+        )
+
+    def test_legacy_course_redirect_repeats_without_a_statement(self) -> None:
+        family = self.cohort.course.slug
+        self._repeat_runs_no_statement("/map-camp-2026/", f"/courses/{family}")
+
+    def test_a_changed_slug_redirects_correctly_within_ten_minutes(self) -> None:
+        from unittest import mock
+
+        from core import ttl_cache
+        from courses.views.course_aliases import SLUG_MAP_TTL_SECONDS
+
+        family = self.cohort.course.slug
+        self.assertEqual(self.client.get("/map-camp-2026/").status_code, 301)
+        # A rename another worker made: no write signal reaches this process.
+        Cohort.objects.filter(pk=self.cohort.pk).update(slug="map-camp-2026-renamed")
+        self.assertLessEqual(SLUG_MAP_TTL_SECONDS, 600)
+        later = ttl_cache._monotonic() + SLUG_MAP_TTL_SECONDS + 1
+        with mock.patch.object(ttl_cache, "_monotonic", return_value=later):
+            self.assertEqual(self.client.get("/map-camp-2026/").status_code, 404)
+            self.assertEqual(self.client.get("/map-camp-2026/leaderboard").status_code, 404)
+            moved = self.client.get("/map-camp-2026-renamed/leaderboard/3/")
+        self.assertEqual(moved.status_code, 301)
+        self.assertEqual(moved.headers["Location"], "/courses/map-camp-2026-renamed/leaderboard/3/")
+        self.assertEqual(
+            self.client.get("/map-camp-2026-renamed/").headers["Location"], f"/courses/{family}"
+        )
+
+    def test_a_rename_saved_in_this_worker_applies_at_once(self) -> None:
+        self.assertEqual(self.client.get("/map-camp-2026/").status_code, 301)
+        self.cohort.slug = "map-camp-2026-saved"
+        self.cohort.save()
+        self.assertEqual(self.client.get("/map-camp-2026/").status_code, 404)
+        self.assertEqual(self.client.get("/map-camp-2026-saved/").status_code, 301)

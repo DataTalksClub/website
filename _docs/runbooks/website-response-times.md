@@ -38,3 +38,37 @@ ssh contabo-a 'bash -s' < scripts/ops/response_times.sh paths 1h     # 25 paths 
 ```
 
 An hourly report can call the `hourly` and `auth` modes with window `1h`.
+
+## Sign-in phases
+
+The password login POST and every `/accounts/<provider>/login/callback/` also
+write one `signin_phases` app log line (`accounts/signin_phases.py`, intake
+9faef1b6). It splits the request into the provider's HTTPS calls
+(`provider_ms`/`provider_n`), password hashing (`hash_ms`), SQL (`db_ms`/`db_n`,
+of which `session_db_*` is `django_session` + `accounts_usersession` and
+`ratelimit_db_*` the login limiter), this site's `user_logged_in` receiver
+(`signal_ms`, overlaps `db_ms`), transaction COMMITs (`commit_ms`/`commit_n`)
+and the remainder (`other_ms`: Python, GIL and CPU waits). `replica_ms`/`replica_n`
+is the share of `db_*` served by the local standby. Only the route template,
+method and status are logged. To get
+per-route quantiles of the provider and own shares:
+
+```sh
+printf '%s' '_time:2h label.coolify.projectName:"dtc-prod" "signin_phases route=" | extract "route=<route> method=<m> status=<s> total_ms=<total> provider_ms=<provider> " | extract "hash_ms=<hash> " | extract " db_ms=<db> " | math total-provider as own | stats by (route, m) count() n, quantile(0.5,total) total_p50, quantile(0.95,total) total_p95, quantile(0.5,provider) provider_p50, quantile(0.95,provider) provider_p95, quantile(0.5,own) own_p50, quantile(0.95,own) own_p95, quantile(0.5,db) db_p50, quantile(0.5,hash) hash_p50' |
+  ssh contabo-a 'curl -s http://127.0.0.1:9428/select/logsql/query --data-urlencode query@-'
+```
+
+## Course registration POST phases
+
+`POST /courses/register/<slug>/` writes the same line labelled
+`registration_phases` (intake 488a5ac3). Its cost is sequential round trips:
+every statement on a `POST` goes to the primary over WireGuard (TCP RTT p50
+~6 ms, p90 ~29 ms from the web container), while campaign and family
+configuration is read from the local standby through `core.db_router.replica_reads`.
+Watch `db_n - replica_n` (primary statements), `db_ms`, `commit_ms` and
+`other_ms`:
+
+```sh
+printf '%s' '_time:2h label.coolify.projectName:"dtc-prod" "registration_phases route=" | extract "total_ms=<total> " | extract " db_ms=<db> db_n=<dbn> replica_ms=<rms> replica_n=<rn> commit_ms=<cms> commit_n=<cn> " | extract "other_ms=<other>\"" | stats count() n, quantile(0.5,total) total_p50, quantile(0.95,total) total_p95, quantile(0.5,db) db_p50, quantile(0.95,db) db_p95, quantile(0.5,dbn) db_n_p50, quantile(0.5,rn) replica_n_p50, quantile(0.5,cms) commit_p50, quantile(0.95,cms) commit_p95, quantile(0.5,other) other_p50, quantile(0.95,other) other_p95' |
+  ssh contabo-a 'curl -s http://127.0.0.1:9428/select/logsql/query --data-urlencode query@-'
+```

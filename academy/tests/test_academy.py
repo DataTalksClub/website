@@ -762,6 +762,7 @@ class AcademyPageTests(TestCase):
         body = self.client.get("/academy/bildungsgutschein/").content.decode()
         self.assertIn('<h2 id="faq-heading">Synthetische Fragen</h2>', body)
         self.assertIn('<h3 class="faq-list-question">Synthetische Frage eins?</h3>', body)
+        self.assertIn('<details class="faq-list-item"', body)
         self.assertLess(body.index('id="faq-heading"'), body.index('id="join-heading"'))
         documents = self._documents("/academy/bildungsgutschein/")
         faq = next(item for item in documents if item.get("@type") == "FAQPage")
@@ -956,6 +957,16 @@ class AcademyPageTests(TestCase):
         )
         self.assertNotIn("syllabus", response.content.decode())
         self.assertEqual(self.client.get("/sitemaps/academy.xml").content, response.content)
+        # Every page and overview PDF carries its synced row's last change
+        # (intake a76a3764).
+        entries = re.findall(
+            r"<url><loc>([^<]+)</loc>(?:<lastmod>([^<]+)</lastmod>)?</url>",
+            response.content.decode(),
+        )
+        self.assertEqual(len(entries), len(locations))
+        for location, lastmod in entries:
+            with self.subTest(location=location):
+                self.assertRegex(lastmod, r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+00:00$")
 
     def test_calendars_and_the_historical_redirect(self) -> None:
         one = self.client.get("/academy/sessions/session-2.ics")

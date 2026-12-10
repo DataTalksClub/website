@@ -1,0 +1,56 @@
+{% extends "public/text_page.html" %}
+{% load breadcrumbs %}
+{% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
+{% block title %}Slack suspension appeals{% endblock %}
+{% block content %}
+<p>Appeals from people whose Slack account was suspended because they joined before their request was approved. They use the same evidence as a new request: a member vouch, or LinkedIn ownership evidence you check against the daily-review checklist. Approving restores their website access and asks Moderator to reactivate the same Slack account. Abuse bans are not appealable here.</p>
+<p><a href="{% url 'studio:slack-member-joins' %}">Slack join checks</a> · <a href="{% url 'studio:slack-review' %}">Slack applications</a></p>
+{% if saved == "decision" %}<p role="status">The decision was recorded.</p>{% endif %}
+<nav aria-label="Appeal states"><p>{% for value, label in states %}{% if not forloop.first %} · {% endif %}{% if value == state %}<strong aria-current="page">{{ label }}</strong>{% else %}<a href="?state={{ value }}">{{ label }}</a>{% endif %}{% endfor %}</p></nav>
+{% if appeals %}<div class="row-list">{% endif %}
+{% for appeal in appeals %}
+  <section class="list-row" style="--row-cols: minmax(0, 1fr)">
+    <div>
+    <h2>Slack member {{ appeal.slack_user_id }}</h2>
+    <dl>
+      <dt>Site account</dt><dd>#{{ appeal.user_id|default:'none' }}</dd>
+      <dt>Joined Slack</dt><dd>{{ appeal.joined_at|date:"j M Y, H:i e" }} <span class="fineprint">({{ appeal.reason_label }})</span></dd>
+      <dt>Status</dt><dd>{{ appeal.suspension_label }}</dd>
+      {% if appeal.deactivation_confirmed_at %}<dt>Slack deactivation confirmed</dt><dd>{{ appeal.deactivation_confirmed_at|date:"j M Y, H:i e" }}</dd>{% endif %}
+      {% if appeal.application %}
+        <dt>Who</dt><dd>{{ appeal.application.who }}</dd>
+        <dt>Where they work</dt><dd>{{ appeal.application.work }}</dd>
+        <dt>What they do</dt><dd>{{ appeal.application.what }}</dd>
+        <dt>Accountable member</dt><dd>{{ appeal.application.sponsor_id|default:'No vouch yet' }}</dd>
+        <dt>LinkedIn evidence</dt><dd>{% if not appeal.application.linkedin or appeal.application.linkedin.status == 'awaiting' %}None submitted{% elif appeal.application.linkedin.status == 'submitted' %}Submitted, awaiting your check{% elif appeal.application.linkedin.status == 'verified' %}Verified{% else %}Marked mismatched ({{ appeal.application.linkedin.issue }}); waiting for a resubmission{% endif %}</dd>
+      {% else %}
+        <dt>Request</dt><dd>Not started: the person has not answered the questionnaire on the appeal page yet</dd>
+      {% endif %}
+      {% if appeal.state != 'open' %}
+        <dt>Decision</dt><dd>{{ appeal.state|capfirst }}{% if appeal.route %} ({{ appeal.route }}){% endif %} on {{ appeal.decided_at|date:"j M Y, H:i e" }}</dd>
+        {% if appeal.state == 'approved' %}<dt>Slack reactivation</dt><dd>{% if appeal.reactivation_confirmed_at %}Confirmed {{ appeal.reactivation_confirmed_at|date:"j M Y, H:i e" }}{% elif appeal.reinstatement_requested_at %}Requested from Moderator {{ appeal.reinstatement_requested_at|date:"j M Y, H:i e" }}; waiting for a Slack admin{% else %}Being requested from Moderator{% endif %}</dd>{% endif %}
+        <dt>Outcome email</dt><dd>{% if appeal.outcome_notified_at %}Sent {{ appeal.outcome_notified_at|date:"j M Y, H:i e" }}{% elif appeal.state == 'approved' %}Sent once Slack confirms the reactivation{% else %}Not sent{% endif %}</dd>
+      {% endif %}
+    </dl>
+    {% if appeal.state == 'open' %}
+      {% if appeal.application.linkedin and appeal.application.linkedin.status == 'submitted' %}
+        {% include "slack_access/_linkedin_review.html" with evidence=appeal.application.linkedin application=appeal.application %}
+      {% endif %}
+      <form method="post" action="{% url 'studio:slack-appeal-decide' %}" class="cmp-form">
+        {% csrf_token %}
+        <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-appeal-{{ appeal.id }}">
+        <input type="hidden" name="expected_state" value="open">
+        <input type="hidden" name="appeal_id" value="{{ appeal.id }}">
+        {% if not appeal.evidence_route %}<p class="fineprint">Approval needs a member vouch or verified LinkedIn evidence.</p>{% endif %}
+        <div class="cmp-form-actions">
+          {% if appeal.evidence_route %}<button class="cta cta-primary interactive-lift" name="action" value="approve" type="submit">Approve and reactivate</button>{% endif %}
+          <button class="cta cta-subtle interactive-lift" name="action" value="decline" type="submit">Decline</button>
+        </div>
+      </form>
+    {% endif %}
+    </div>
+  </section>
+{% empty %}<p>{% if state == 'open' %}No appeals are awaiting review.{% else %}No appeals in this state.{% endif %}</p>{% endfor %}
+{% if appeals %}</div>{% endif %}
+{% if next_after %}<p><a href="?state={{ state }}&amp;after={{ next_after }}">More appeals</a></p>{% endif %}
+{% endblock %}

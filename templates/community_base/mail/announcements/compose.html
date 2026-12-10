@@ -1,0 +1,149 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs studio_filters %}
+
+{% comment %}
+  DTC override of the community-base service-announcement compose page
+  (intake 5e92fca7).  The package template is styled with Studio's Tailwind
+  utilities, which DTC does not load, so this page renders the same context on
+  the site's design system: .admin-section slabs, the .field primitives
+  (the audience count lives in the select and the send button), .row-list for history and .cta buttons.
+  One primary action per state: "Preview" while composing, "Send to N" once a
+  preview exists.  Every form field name and POST action is the package's.
+{% endcomment %}
+
+{% block title %}
+  Send announcement{% if resolved %} · {{ resolved.scope_label }}{% endif %} · Studio · {{ brand_name }}
+{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% if resolved.back_url %}
+    {% breadcrumbs "Studio" studio_home_url resolved.back_label|default:"Back" resolved.back_url %}
+  {% else %}
+    {% breadcrumbs "Studio" studio_home_url %}
+  {% endif %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Send announcement</h1>
+    <p class="admin-note">{% if resolved %}{{ resolved.scope_label }}{% else %}Audience unavailable{% endif %}</p>
+  </div>
+{% endblock %}
+
+{% block content %}
+  {% if adapter_error %}
+    <section class="admin-section" role="alert" data-testid="announcement-adapter-error">
+      <p>{{ adapter_error }}</p>
+    </section>
+  {% else %}
+    {% if errors %}
+      <section class="admin-section" role="alert" data-testid="announcement-errors">
+        <div class="admin-section-head"><h2>Could not process announcement</h2></div>
+        <ul>
+          {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+        </ul>
+      </section>
+    {% endif %}
+
+    {% if preview %}
+      <section class="admin-section" aria-labelledby="preview-heading" data-testid="announcement-preview-panel">
+        <div class="admin-section-head">
+          <h2 id="preview-heading">Preview before sending</h2>
+          <span class="status-pill status-pill-wait">Not sent</span>
+        </div>
+        <p class="admin-note">
+          To: {{ preview.audience_label }} · {{ preview.recipient_count }} recipient{{ preview.recipient_count|pluralize }}
+        </p>
+        <dl class="admin-facts">
+          <div>
+            <dt>Subject</dt>
+            <dd data-testid="announcement-preview-subject">{{ preview.subject }}</dd>
+          </div>
+        </dl>
+        <div class="announcement-preview-body" data-testid="announcement-preview-body">
+          {{ preview.body_html }}
+        </div>
+        <form method="post" class="admin-toolbar">
+          {% csrf_token %}
+          {% if draft %}<input type="hidden" name="draft_id" value="{{ draft.pk }}">{% endif %}
+          <input type="hidden" name="audience_mode" value="{{ preview.audience_mode }}">
+          <input type="hidden" name="subject" value="{{ preview.subject }}">
+          <input type="hidden" name="body" value="{{ preview.body }}">
+          <button type="submit" name="action" value="send" class="cta cta-primary cta-compact" {% if not preview.can_send %}disabled{% endif %} data-testid="announcement-confirm-send">
+            Send to {{ preview.recipient_count }} recipient{{ preview.recipient_count|pluralize }}
+          </button>
+        </form>
+      </section>
+    {% endif %}
+
+    <section class="admin-section" aria-labelledby="compose-heading">
+      <div class="admin-section-head">
+        <h2 id="compose-heading">{% if preview %}Edit message{% else %}Message{% endif %}</h2>
+      </div>
+      <form method="post" class="admin-form" data-testid="announcement-compose-form">
+        {% csrf_token %}
+        {% if draft %}<input type="hidden" name="draft_id" value="{{ draft.pk }}">{% endif %}
+        <p>
+          <label class="field-label" for="announcement-audience">Send to</label>
+          <select class="field-input" id="announcement-audience" name="audience_mode" data-testid="announcement-audience-select">
+            {% for option in resolved.options %}
+              <option value="{{ option.key }}" {% if option.key == resolved.audience_mode %}selected{% endif %}>{{ option.label }} ({{ option.count }})</option>
+            {% endfor %}
+          </select>
+        </p>
+        <p>
+          <label class="field-label" for="announcement-subject">Subject</label>
+          <input class="field-input" id="announcement-subject" name="subject" type="text" maxlength="200" required value="{{ subject }}" placeholder="e.g. Updated Zoom link" data-testid="announcement-subject-input">
+        </p>
+        <p>
+          <label class="field-label" for="announcement-body">Message (Markdown)</label>
+          <textarea class="field-input" id="announcement-body" name="body" rows="8" required placeholder="A short service update for everyone registered" data-testid="announcement-body-input">{{ body }}</textarea>
+        </p>
+        <p class="admin-note">
+          Sent through Relay once per recipient. Unsubscribed and suppressed addresses are skipped; marketing preferences are unchanged.
+        </p>
+        <div class="admin-toolbar">
+          <button type="submit" name="action" value="preview" class="cta cta-compact {% if preview %}cta-secondary{% else %}cta-primary{% endif %}" data-testid="announcement-preview-submit">
+            {% if preview %}Update preview{% else %}Preview{% endif %}
+          </button>
+          <button type="submit" name="action" value="draft" class="cta cta-secondary cta-compact" data-testid="announcement-draft-submit">
+            Save draft
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <section class="admin-section" aria-labelledby="announcement-history-heading">
+      <div class="admin-section-head">
+        <h2 id="announcement-history-heading">History</h2>
+      </div>
+      {% if history %}
+        <div class="row-list">
+          {% for item in history %}
+            {% with summary=summaries|dict_get:item.pk %}
+              <article class="list-row" data-testid="scope-announcement-history-row">
+                <div>
+                  <h3><a href="{% url 'community_base_mail_announcement_detail' announcement_id=item.pk %}">{{ item.subject }}</a></h3>
+                  <p class="admin-note">{{ item.created_at|date:"j M Y, H:i" }}</p>
+                </div>
+                <dl class="admin-facts">
+                  <div>
+                    <dt>Status</dt>
+                    <dd><span class="status-pill">{{ summary.status_label }}</span></dd>
+                  </div>
+                  <div>
+                    <dt>Sent</dt>
+                    <dd>{% if item.status == "draft" %}—{% else %}{{ summary.sent_count }}/{{ summary.recipient_count }}{% if summary.suppressed_count %} ({{ summary.suppressed_count }} suppressed){% endif %}{% endif %}</dd>
+                  </div>
+                </dl>
+              </article>
+            {% endwith %}
+          {% endfor %}
+        </div>
+      {% else %}
+        <p class="admin-note">No announcements sent to this audience yet.</p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

@@ -23,8 +23,8 @@ from gunicorn.glogging import Logger  # type: ignore[import-untyped]
 
 REDACTED_SEGMENT = "[token]"
 SESSION_COOKIE_PREFIX = "sessionid="
-# Kept in step with community_base/mail/urls.py, the only owner of these three
-# recipient-link routes since D1.2cb. Written as literal route shapes rather
+# Includes the recipient links in community_base/mail/urls.py and the site's
+# own emailed links. Written as literal route shapes rather
 # than a generic "redact the last segment of every path" rule, so a path is
 # redacted because someone decided it should be, not by accident.
 #
@@ -32,6 +32,10 @@ SESSION_COOKIE_PREFIX = "sessionid="
 # line and the path atom are both covered even though the deployed format uses
 # only the path.
 TOKEN_PATH_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"/onboarding/confirm/[A-Za-z0-9._~%-]+"),
+        f"/onboarding/confirm/{REDACTED_SEGMENT}",
+    ),
     (
         re.compile(r"/community/slack/redeem/[A-Za-z0-9._~%-]+"),
         f"/community/slack/redeem/{REDACTED_SEGMENT}",

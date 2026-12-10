@@ -25,8 +25,6 @@ from content.docs_reader import (
     DOCS_ENGINE_SOURCE_SLUG,
     DOCS_ROOT_PATH,
     DOCS_SOURCE_REVISION,
-    _docs_state,
-    _docs_tree,
     docs_asset_path,
     docs_assets,
     docs_breadcrumbs,
@@ -53,8 +51,9 @@ def stored_html(page: Mapping[str, Any] | None) -> str:
 def _clear_docs_caches() -> None:
     """Forget the read model's per-state caches after writing rows directly."""
 
-    _docs_state.cache_clear()
-    _docs_tree.cache_clear()
+    from test_support.cache_clearing import clear_all_read_caches
+
+    clear_all_read_caches()
 
 
 class DocsReadModelTests(TestCase):
@@ -80,7 +79,7 @@ class DocsReadModelTests(TestCase):
         self.assertNotIn("Location", home.headers)
         self.assertContains(home, '<link rel="canonical" href="https://datatalks.club/docs/">')
         self.assertContains(home, '<meta property="og:url" content="https://datatalks.club/docs/">')
-        self.assertContains(home, "DataTalks.Club Zoomcamps Notes and Resources")
+        self.assertContains(home, "DataTalks.Club Docs")
         self.assertContains(home, "/docs/courses/")
 
         detail_path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
@@ -199,6 +198,7 @@ class DocsReadModelTests(TestCase):
     def test_a_published_page_outside_the_root_is_refused_not_half_shown(self) -> None:
         """A second root is a broken corpus, and the read model says so."""
 
+        self.addCleanup(_clear_docs_caches)
         stray = KnowledgeBasePage.objects.filter(section=SECTION_DOCS).exclude(
             public_path=DOCS_ROOT_PATH
         )[0]
@@ -257,6 +257,7 @@ class DocsReadModelTests(TestCase):
     def test_root_only_corpus_has_explicit_empty_state_without_empty_nav(self) -> None:
         # The hub reads the database, so the corpus is emptied down to its root
         # page the way a first sync would leave it rather than by patching.
+        self.addCleanup(_clear_docs_caches)
         KnowledgeBasePage.objects.filter(section=SECTION_DOCS).exclude(
             public_path=DOCS_ROOT_PATH
         ).delete()
@@ -264,7 +265,7 @@ class DocsReadModelTests(TestCase):
 
         response = self.client.get(DOCS_ROOT_PATH)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "DataTalks.Club Zoomcamps Notes and Resources")
+        self.assertContains(response, "DataTalks.Club Docs")
         self.assertContains(response, "No documentation sections are available yet.")
         self.assertNotContains(response, 'aria-label="Documentation sections"')
 

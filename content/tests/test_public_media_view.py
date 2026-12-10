@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from django.core.cache import caches
 from django.core.management import call_command
 from django.test import TestCase, override_settings
 
@@ -29,6 +30,7 @@ from content.media_store import (
     MediaStore,
     MediaStoreUnavailable,
     MemoryMediaStore,
+    clear_original_cache,
     local_media_root,
     media_records,
     media_store,
@@ -136,8 +138,11 @@ class MediaResponseContractTests(TestCase):
                 )
                 self.assertEqual(
                     response.headers["Cache-Control"],
-                    "public, max-age=3600, s-maxage=3600",
+                    "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400,"
+                    " stale-if-error=86400",
                 )
+                self.assertEqual(response.headers["ETag"], f'"{store.expected_checksum(record)}"')
+                self.assertNotIn("Vary", response.headers)
                 self.assertEqual(_body(response), payload)
 
     def test_the_spaced_filename_still_resolves_with_verified_bytes(self) -> None:
@@ -219,7 +224,17 @@ class MediaResponseContractTests(TestCase):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 404)
                 self.assertNotIn("Location", response.headers)
-                self.assertContains(response, "Page not found", status_code=404)
+                # Image extensions are fast plain-text 404s (byte-exact 404
+                # parity, a6e8f921): no HTML shell, just ``Not found.``.
+                # The traversal probe has no image extension and still renders
+                # the full page.
+                if path.lower().endswith(
+                    (".jpg", ".jpeg", ".png", ".webp", ".svg", ".gif", ".ico")
+                ):
+                    self.assertEqual(response["Content-Type"], "text/plain; charset=utf-8")
+                    self.assertEqual(response.content, b"Not found.\n")
+                else:
+                    self.assertContains(response, "Page not found", status_code=404)
 
     @requires_hydrated_tree
     def test_the_orphan_file_exists_on_disk_yet_is_never_served(self) -> None:
@@ -244,8 +259,91 @@ class MediaResponseContractTests(TestCase):
         self.assertEqual(self.client.get(orphan_path).status_code, 404)
 
 
+class _CountingStore(MemoryMediaStore):
+    """The offline fixture store, counting object reads."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fetches = 0
+
+    def fetch(self, record: Any) -> MediaObject:
+        self.fetches += 1
+        return super().fetch(record)
+
+
+class MediaConditionalAndReuseTests(TestCase):
+    """ETag/304 and verified-byte reuse for originals (intake ba090043)."""
+
+    IMAGE_PATH = LARGEST_OBJECT_PATH
+
+    def setUp(self) -> None:
+        super().setUp()
+        clear_original_cache()
+        caches["default"].clear()
+        self.store = _CountingStore()
+        patcher = patch("content.public_views.media_store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.record = catalogue.media_at(self.IMAGE_PATH)
+        assert self.record is not None
+        self.etag = f'"{self.store.expected_checksum(self.record)}"'
+
+    def test_a_matching_if_none_match_gets_304_without_any_store_read(self) -> None:
+        for header in (self.etag, f"W/{self.etag}", f'"other", {self.etag}', "*"):
+            with self.subTest(header=header):
+                response = self.client.get(self.IMAGE_PATH, HTTP_IF_NONE_MATCH=header)
+                self.assertEqual(response.status_code, 304)
+                self.assertEqual(_body(response), b"")
+                self.assertEqual(response.headers["ETag"], self.etag)
+                self.assertIn("s-maxage=3600", response.headers["Cache-Control"])
+                self.assertNotIn("Vary", response.headers)
+        self.assertEqual(self.store.fetches, 0)
+
+    def test_a_stale_if_none_match_gets_the_full_image(self) -> None:
+        response = self.client.get(self.IMAGE_PATH, HTTP_IF_NONE_MATCH='"' + "0" * 64 + '"')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["ETag"], self.etag)
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_repeat_requests_reuse_the_verified_bytes(self) -> None:
+        from content import media_store as store_module
+
+        # read_media_object is the store GET plus the sha256 verification.
+        with patch.object(
+            store_module, "read_media_object", wraps=store_module.read_media_object
+        ) as verified_read:
+            first = self.client.get(self.IMAGE_PATH)
+            second = self.client.get(self.IMAGE_PATH)
+            third = self.client.head(self.IMAGE_PATH)
+        self.assertEqual(_body(second), _body(first))
+        self.assertEqual(third.status_code, 200)
+        self.assertEqual(self.store.fetches, 1)
+        self.assertEqual(verified_read.call_count, 1)
+
+    def test_another_worker_reuses_the_shared_copy(self) -> None:
+        first = self.client.get(self.IMAGE_PATH)
+        clear_original_cache()  # A different process: only the shared tier is warm.
+        second = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(_body(second), _body(first))
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_no_cookie_vary_although_authentication_reads_the_session(self) -> None:
+        # Without the marker SessionMiddleware adds ``Vary: Cookie`` because
+        # the account middleware resolves ``request.user`` on every request.
+        for method in (self.client.get, self.client.head):
+            response = method(self.IMAGE_PATH)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn("Vary", response.headers)
+
+
 class MediaFailureContractTests(TestCase):
     """A recorded object that cannot be served fails closed as an uncacheable 502."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        # A verified copy cached by an earlier test would mask the failing store.
+        clear_original_cache()
+        caches["default"].clear()
 
     def _assert_fail_closed(self, response: Any) -> None:
         self.assertEqual(response.status_code, 502)
@@ -459,3 +557,290 @@ class ImageBearingPageTests(TestCase):
             image = self.client.get(SPACED_AUTHOR_PATH)
             self.assertEqual(image.status_code, 502)
             self.assertEqual(image.headers["Cache-Control"], "no-store")
+
+
+class LegacyPartnerLogoTests(TestCase):
+    """The legacy ``/images/partners/*`` logos answer again (intake ba090043).
+
+    They left with the legacy site, but other pages still embed them -- the
+    DataTalksClub GitHub organisation profile among them -- which made them
+    416 of the 607 image 404s a day.  WhiteNoise serves them from
+    ``core/root_static`` before any view, database or object-store read.
+    """
+
+    LOGGED_404_PATHS = (
+        "/images/partners/dphi.png",
+        "/images/partners/confetti.png",
+        "/images/partners/snowplow.png",
+        "/images/partners/kestra.png",
+        "/images/partners/astronomer.png",
+        "/images/partners/wandb-abb.svg",
+        "/images/partners/arize.png",
+        "/images/partners/dlthub.png",
+        "/images/partners/doublecloud.svg",
+        "/images/partners/thesequence.png",
+        "/images/partners/aiia.png",
+        "/images/partners/odsc.png",
+        "/images/partners/mlops-community.jpg",
+        "/images/partners/aicamp.png",
+        "/images/partners/thenewstack.png",
+        "/images/partners/pydata-london.png",
+    )
+
+    def test_every_logged_partner_logo_is_served_as_a_public_image(self) -> None:
+        from django.conf import settings
+
+        # Test settings drop WhiteNoise; production runs the base middleware list.
+        middleware = list(settings.MIDDLEWARE)
+        middleware.insert(
+            middleware.index("django.middleware.security.SecurityMiddleware") + 1,
+            "whitenoise.middleware.WhiteNoiseMiddleware",
+        )
+        with override_settings(MIDDLEWARE=middleware):
+            self._assert_served()
+
+    def _assert_served(self) -> None:
+        for path in self.LOGGED_404_PATHS:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response["Content-Type"].startswith("image/"))
+                self.assertIn("max-age=86400", response["Cache-Control"])
+                self.assertNotIn("private", response["Cache-Control"])
+                self.assertNotIn("Cookie", response.get("Vary", ""))
+                self.assertGreater(len(_body(response)), 0)
+
+    def test_no_published_media_record_is_shadowed_by_the_restored_logos(self) -> None:
+        root = Path(__file__).resolve().parents[2] / "core" / "root_static" / "images"
+        restored = {
+            f"/images/{path.relative_to(root).as_posix()}"
+            for path in root.rglob("*")
+            if path.is_file()
+        }
+        published = {record["public_path"] for record in catalogue.media()}
+        self.assertEqual(restored & published, set())
+
+
+def _media_writes(redis_set: Any) -> list[str]:
+    """Shared-cache writes that carry image bytes (other caches may write their own keys)."""
+
+    return [
+        str(call.args[0])
+        for call in redis_set.call_args_list
+        if str(call.args[0]).startswith(("media_original:", "media_variant:"))
+        or any(isinstance(value, bytes) and len(value) > 1024 for value in call.args[1:2])
+    ]
+
+
+class _DiskTierMixin:
+    """Point the shared disk tier (content.media_disk_tier) at a temporary directory."""
+
+    def _enable_tier(self) -> Path:
+        from content import media_disk_tier
+
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)  # type: ignore[attr-defined]
+        root = Path(holder.name) / "image-tier"
+        override = override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=root)
+        override.enable()
+        self.addCleanup(override.disable)  # type: ignore[attr-defined]
+        media_disk_tier.reset_state()
+        self.addCleanup(media_disk_tier.reset_state)  # type: ignore[attr-defined]
+        return root
+
+
+class OriginalDiskTierTests(_DiskTierMixin, TestCase):
+    """Originals come from the shared disk tier, never stored in Redis (intake fb007a68)."""
+
+    IMAGE_PATH = LARGEST_OBJECT_PATH
+
+    def setUp(self) -> None:
+        super().setUp()
+        clear_original_cache()
+        caches["default"].clear()
+        self.store = _CountingStore()
+        patcher = patch("content.public_views.media_store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.record = catalogue.media_at(self.IMAGE_PATH)
+        assert self.record is not None
+        self.checksum = self.store.expected_checksum(self.record)
+        self.payload = self.store.fetch(self.record).payload
+        self.store.fetches = 0
+
+    def test_a_worker_placed_original_is_served_without_store_read_or_redis_write(self) -> None:
+        from content import media_disk_tier
+
+        root = self._enable_tier()
+        self.assertTrue(media_disk_tier.write_original(self.checksum, self.payload))
+        # Checksum-named, sharded by its first two hex digits: no request path on disk.
+        self.assertTrue((root / self.checksum[:2] / self.checksum).is_file())
+
+        with patch.object(caches["default"], "set") as redis_set:
+            response = self.client.get(self.IMAGE_PATH)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(_body(response), self.payload)
+        self.assertEqual(self.store.fetches, 0)
+        self.assertEqual(_media_writes(redis_set), [])
+
+    def test_a_tier_miss_falls_back_to_the_store_and_fills_the_tier(self) -> None:
+        root = self._enable_tier()
+
+        with patch.object(caches["default"], "set") as redis_set:
+            first = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.store.fetches, 1)
+        self.assertEqual(_media_writes(redis_set), [])
+        self.assertEqual((root / self.checksum[:2] / self.checksum).read_bytes(), self.payload)
+
+        clear_original_cache()  # Another replica: only the disk tier is warm.
+        second = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(_body(second), self.payload)
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_a_tier_file_that_does_not_match_its_name_is_a_miss(self) -> None:
+        root = self._enable_tier()
+        corrupted = root / self.checksum[:2] / self.checksum
+        corrupted.parent.mkdir(parents=True)
+        corrupted.write_bytes(b"not the original")
+
+        response = self.client.get(self.IMAGE_PATH)
+
+        self.assertEqual(_body(response), self.payload)
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_an_absent_mount_is_a_no_op(self) -> None:
+        from content import media_disk_tier
+
+        with override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=Path("/nonexistent-mount/image-tier")):
+            media_disk_tier.reset_state()
+            self.addCleanup(media_disk_tier.reset_state)
+            self.assertIsNone(media_disk_tier.tier_root())
+            self.assertFalse(media_disk_tier.write_original(self.checksum, self.payload))
+            self.assertIsNone(media_disk_tier.read_original(self.checksum))
+            response = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(_body(response), self.payload)
+        self.assertEqual(self.store.fetches, 1)
+        self.assertFalse(Path("/nonexistent-mount").exists())
+
+    def test_without_a_tier_only_small_originals_reach_the_shared_redis(self) -> None:
+        from content import media_store as store_module
+
+        assert self.record is not None
+        record = dict(self.record)
+        for size, stored in ((64 * 1024, True), (64 * 1024 + 1, False), (170 * 1024, False)):
+            with self.subTest(size=size):
+                clear_original_cache()
+                caches["default"].clear()
+                payload = os.urandom(size)
+                checksum = hashlib.sha256(payload).hexdigest()
+                with (
+                    patch.object(self.store, "expected_checksum", return_value=checksum),
+                    patch.object(store_module, "read_media_object", return_value=payload),
+                ):
+                    self.assertEqual(
+                        store_module.read_media_object_cached(self.store, record), payload
+                    )
+                shared_key = store_module._original_shared_key(self.store, checksum)
+                self.assertEqual(caches["default"].get(shared_key) is not None, stored)
+
+
+@override_settings(CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH=True)
+class MediaIndexOffTheRequestTests(_DiskTierMixin, TestCase):
+    """An image request runs no SQL: the media index refreshes off the request."""
+
+    IMAGE_PATH = LARGEST_OBJECT_PATH
+
+    def setUp(self) -> None:
+        super().setUp()
+        clear_original_cache()
+        caches["default"].clear()
+        self.store = MemoryMediaStore()
+        patcher = patch("content.public_views.media_store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        from content import media_disk_tier
+
+        self._enable_tier()
+        record = catalogue.media_at(self.IMAGE_PATH)  # The gunicorn warm-up's build.
+        assert record is not None
+        media_disk_tier.write_original(
+            self.store.expected_checksum(record), self.store.fetch(record).payload
+        )
+        self.holder = catalogue._MEDIA_INDEX_HOLDER
+        self.addCleanup(self.holder.clear)
+
+    def test_a_warm_image_request_runs_no_statement(self) -> None:
+        with self.assertNumQueries(0):
+            response = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_tier_hit_or_304_never_resolves_the_store_configuration(self) -> None:
+        # media_store() reads the runtime-settings registry (SQL in production);
+        # a tier hit and a conditional request are answered without it.
+        from content import media_disk_tier
+
+        record = dict(catalogue.media_at(self.IMAGE_PATH) or {})
+        payload = self.store.fetch(record).payload
+        real = hashlib.sha256(payload).hexdigest()
+        record["provenance"] = {**dict(record.get("provenance") or {}), "checksum": real}
+        media_disk_tier.write_original(real, payload)
+        with (
+            patch("content.public_views.catalogue.media_at", return_value=record),
+            patch("content.public_views.media_store", side_effect=AssertionError("store resolved")),
+            self.assertNumQueries(0),
+        ):
+            response = self.client.get(self.IMAGE_PATH)
+            self.assertEqual(response.status_code, 200)
+            etag = response.headers["ETag"]
+            conditional = self.client.get(self.IMAGE_PATH, HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(conditional.status_code, 304)
+
+    def test_a_social_card_write_does_not_make_the_next_image_request_query(self) -> None:
+        # A web replica stores social cards (and episode pictures) on requests;
+        # such a write in the same process must not force an inline rebuild.
+        from content.models import PodcastEpisodePicture, SocialImage
+        from core.ttl_cache import invalidate_ttl_caches_for_model
+
+        invalidate_ttl_caches_for_model(SocialImage)
+        invalidate_ttl_caches_for_model(PodcastEpisodePicture)
+        self.assertFalse(self.holder._dirty)
+        with self.assertNumQueries(0):
+            response = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_synced_document_write_still_marks_the_index_dirty(self) -> None:
+        from content.models import SyncedDocument
+        from core.ttl_cache import invalidate_ttl_caches_for_model
+
+        invalidate_ttl_caches_for_model(SyncedDocument)
+        self.assertTrue(self.holder._dirty)
+
+    def test_a_sync_stamp_change_rebuilds_off_the_request(self) -> None:
+        import time as time_module
+
+        moved = (10**6, "2099-01-01 00:00:00+00:00")
+        started: list[Any] = []
+
+        class _CapturedThread:
+            def __init__(self, *, target: Any, name: str, daemon: bool) -> None:
+                self.target = target
+
+            def start(self) -> None:
+                started.append(self.target)
+
+        self.holder._checked_at = time_module.monotonic() - 3600  # The stamps are due.
+        with (
+            patch("content.catalogue.synced_stamp", return_value=moved),
+            patch("content.catalogue.threading.Thread", _CapturedThread),
+        ):
+            with self.assertNumQueries(0):
+                response = self.client.get(self.IMAGE_PATH)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(started), 1)
+            # The background thread's work (run here on the test connection).
+            with patch("content.catalogue._media_index", return_value={"x": {}}) as rebuild:
+                self.holder.refresh()
+            rebuild.assert_called_once_with(moved, moved)
+            self.holder._refreshing = False

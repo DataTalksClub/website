@@ -137,7 +137,7 @@ class LocalProjectReviewSeedTests(TestCase):
         self.assertEqual(project_response.status_code, 200)
         self.assertContains(project_response, 'data-project-form')
         self.assertContains(project_response, 'data-learning-in-public-links')
-        self.assertContains(project_response, "peer-reviewing phase")
+        self.assertContains(project_response, "The project is in peer review")
 
         list_response = self.client.get(
             reverse(

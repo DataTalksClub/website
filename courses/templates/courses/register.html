@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load accessibility breadcrumbs seo static steps %}
+{% load accessibility breadcrumbs design_system seo static steps %}
 
 {% block document_title %}
   {{ campaign.title }} Registration - DataTalks.Club
@@ -9,8 +9,12 @@
     {% canonical_link canonical_url %}
 {% endblock %}
 
+{% block design_system_css %}
+  {% design_system_css "course-registration" %}
+{% endblock %}
+
 {% block page_styles %}
-      {% include "courses/_registration_styles.html" %}
+      {% include "forms/_country_combobox_styles.html" %}
 {% endblock %}
 
 {% block header_band_class %}

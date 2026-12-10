@@ -213,6 +213,13 @@ A choice question (`multiple_choice`, `checkboxes`) may declare `answer_type: an
 and no `answer`: an ungraded survey choice, as CMP ran MediaGen Homework 1's
 "Which GPU did you run on?".
 
+A question may declare `lesson: <lesson-slug>`: the slug of a lesson in the module
+the homework closes. On a course with `Course.embedded_homework` on, the question then
+also renders on that lesson page (the text stays on the one `Question` row); every
+question renders on the cohort-free `/courses/<course>/<module>/homework` page. An
+anchor naming no lesson of that module rejects the pull (`question_lesson_unknown`);
+archive and legacy-modules homework import anchors as unset.
+
 A `projects:` entry with only `slug` and `module` is a *placement*: the attempt was
 created by the CMP content import, which keeps owning its title, deadlines, peers and
 criteria, and the repository only places it in a shared module (`Project.shared_module`).
@@ -383,7 +390,7 @@ by this application** from that projection — `content/public_urls.py:213-228` 
 hub, detail, search corpus, graph, special pages, feed, sitemap, robots and assets.
 Owner ruling: **the wiki source stays in podwiki.** The serving stays ours.
 
-**4 — `DataTalksClub/faq`** @ `c8da1dee…`. `scripts/prod/import_faq.py`, which used to
+**4 — `DataTalksClub/faq`** @ `b87a7cd8…`. `scripts/prod/import_faq.py`, which used to
 import a reviewed `faq_projection.json` snapshot into `ContentDocument`, is gone:
 `content/faq_data.py` reads `content.models.SyncedDocument` rows now, written by the
 live `community_base.content_sync` engine's `dtc-faq` parser (`manage.py sync_content`
@@ -1128,6 +1135,20 @@ deploy/oneoff.sh run --name legacy-project-url-repair --input <pruned zoomcamp-s
     -- python scripts/prod/import_legacy_project_url_repair.py \
        --deployment-target website-production --allow-production-write website-production \
        --source-repo /oneoff/input/zoomcamp-scoring [--apply]
+```
+
+Until 2026-12-09 the importer also wrote "Imported from the archived
+DataTalksClub/zoomcamp-scoring history. …" as every historical cohort, homework and
+project description, so it became the homework page lede and meta description. It now
+writes plain descriptions (cohort: "<course> <year> cohort.", homework: "<cohort>
+homework: <title>.", project: empty). `scripts/prod/import_legacy_note_repair.py`
+rewrites the rows that still carry the note to those values and leaves any other text
+alone. It needs no source checkout; dry run unless `--apply`:
+
+```
+deploy/oneoff.sh run --name legacy-note-repair \
+    -- python scripts/prod/import_legacy_note_repair.py \
+       --deployment-target website-production --allow-production-write website-production [--apply]
 ```
 
 ### 14 — Event identity manifest
@@ -2230,7 +2251,7 @@ There is no shared secret. The workflow presents a GitHub Actions OIDC token for
 audience in `settings.CONTENT_SYNC_CI`; production verifies it against GitHub's signing
 keys and accepts only this repository (name and immutable id), this workflow file on
 `refs/heads/main`, and the three triggers above. Only the sources listed in
-`CONTENT_SYNC_CI["sources"]` (today `dtc-content` and `dtc-main-site`, the latter for people profiles; the workflow runs them one after the other as a matrix) can be synced this way. The content
+`CONTENT_SYNC_CI["sources"]` (today `dtc-content`, `dtc-main-site`, `dtc-faq`, and `dtc-docs`; the workflow runs them one after the other as a matrix) can be synced this way. The content
 repositories have no webhook to production; to re-publish at once after a push, dispatch the
 workflow (`gh workflow run content-sync.yml -R DataTalksClub/website`, add
 `-f force=true` to re-run the parsers at an already synchronised commit). If the web
@@ -2248,8 +2269,9 @@ deploy/oneoff.sh run --name sync-dtc-content -- python manage.py sync_content --
 deploy/oneoff.sh run --name sync-dtc-main-site -- python manage.py sync_content --source dtc-main-site
 ```
 
-Without `--from-disk` the engine resolves the default branch's HEAD through the GitHub API,
-streams that commit's tarball to a private temporary directory, and extracts it under the
+Without `--from-disk` the engine resolves the default branch's HEAD from the git ref
+advertisement (`github.com/<repo>.git/info/refs`), streams that commit's tarball from
+`codeload.github.com` to a private temporary directory, and extracts it under the
 same rules as a checkout: no absolute or `..` paths, no hard links or special files, and no
 symlinks outside a top-level dot-directory (issue #462). It needs no `git` binary, which the
 production container does not have. Do not stream commits into a scratch directory, and do
@@ -2258,6 +2280,20 @@ not put a fake `git` on `PATH` to satisfy `--from-disk`: `--from-disk` reads the
 `last_synced_commit` is already HEAD reports `skipped`; pass `--force` to re-run the parsers
 at the same commit (`--force` also includes disabled sources, so always pair it with
 `--source`).
+
+**GitHub quota and failures.** Production has no GitHub App
+credentials (`CONTENT_SYNC_GITHUB_*` are unset), so the public sources are read
+anonymously. A CI-started sync uses the HEAD the workflow resolved with its own token and
+downloads it from codeload (`content_sync.ci_trigger.PinnedCommitGitHubClient`), which is
+not charged against the REST API's anonymous quota of 60 requests an hour per IP, which every container on contabo-a shares;
+on 2026-12-09 from ~15:52 UTC the sign-in keep-warm (`HEAD https://api.github.com/` from every Gunicorn worker every 60-90 s, since fixed to the uncharged `/rate_limit`) exhausted that quota and failed every sync with `GitHub request
+failed with status 403`. Manual syncs also resolve HEAD from the git ref advertisement and
+download from codeload (`DataTalksClub/community-base#430`, `v0.5.52`), and refusals name
+rate limit vs credentials, quota and reset time. A
+failed CI-started sync also logs `content_sync_failed source=… sync_log_id=… errors=…` and
+queues an ops-alert mail (`core.operator_alerts`, event `content_sync_failed`) to
+`OPS_ALERT_EMAIL`. A private source would need a GitHub App installation token (the
+three `CONTENT_SYNC_GITHUB_*` settings), never a personal token.
 
 **Archive bound.** `COMMUNITY_BASE["CONTENT_SYNC_MAX_ARCHIVE_BYTES"]` caps both the
 compressed tarball and the summed size of its extracted files; a larger archive fails the

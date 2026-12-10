@@ -24,6 +24,7 @@ from accounts.identity_resolution import identity_state_eligible
 from accounts.navigation import can_access_course_studio
 from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
+from content.resource_capabilities import RESOURCE_SCOPES
 from management_auth.constants import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DIGEST_ALGORITHM,
@@ -61,7 +62,58 @@ EVENT_SCOPES = (
     "events.manage.speakers.list",
     "events.manage.speakers.create",
 )
-DEVICE_LOGIN_SCOPES = (*LAUNCH_SCOPES, *EVENT_SCOPES)
+# The course page's own data the CLI edits (``dtc courses instructors``).
+COURSE_PAGE_SCOPES = (
+    "courses.instructors.read",
+    "courses.instructors.set",
+    # ``dtc courses self-paced show|open`` (owner decision 2026-12-09).
+    "courses.self_paced.read",
+    "courses.self_paced.open",
+)
+#: Course family catalogue fields and cohort project links (``dtc courses catalog|show|
+#: update|project-show|project-update``); each is granted only to an approver who holds
+#: its Django permission (``courses.view_course`` / ``change_course`` / ``*_project``).
+COURSE_CATALOG_SCOPES = (
+    "courses.catalog.list",
+    "courses.catalog.read",
+    "courses.catalog.update",
+    "courses.project.read",
+    "courses.project.update",
+    # ``dtc courses repos list|set``: project repository availability.
+    "courses.project_repos.list",
+    "courses.project_repos.update",
+)
+#: Sponsor directory and course-family sponsors, so ``dtc sponsors`` and
+#: ``dtc courses sponsors`` work from the same device login (owner 2026-12-09:
+#: course landing data is set through the CLI).
+SPONSOR_SCOPES = (
+    "site.sponsors.read",
+    "site.sponsors.write",
+    "courses.sponsors.read",
+    "courses.sponsors.write",
+)
+#: Project gallery descriptions/tags (``dtc projects enrichment``), granted to an
+#: approver holding ``courses.view_project`` / ``change_project``.
+PROJECT_ENRICHMENT_SCOPES = (
+    "courses.project_enrichment.read",
+    "courses.project_enrichment.write",
+    "courses.project_enrichment.import",
+    "courses.project_enrichment.missing",
+    "courses.project_facets.read",
+    "courses.project_facets.write",
+    "courses.project_facets.import",
+    "courses.project_facets.vocabulary",
+    "courses.project_facets.queue",
+)
+DEVICE_LOGIN_SCOPES = (
+    *LAUNCH_SCOPES,
+    *EVENT_SCOPES,
+    *COURSE_PAGE_SCOPES,
+    *COURSE_CATALOG_SCOPES,
+    *SPONSOR_SCOPES,
+    *PROJECT_ENRICHMENT_SCOPES,
+    *RESOURCE_SCOPES,
+)
 _LAUNCH_MANAGE_PERMISSION = "courses.manage_course_launch"
 _EVENT_MANAGE_PERMISSION = "event_registrants.manage_events"
 

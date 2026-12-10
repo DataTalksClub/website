@@ -6,7 +6,11 @@ from django.http import HttpRequest
 from courses.models.cohort import Cohort
 from courses.models.project import Project, ProjectState
 
-from .helpers import paginate_queryset, pagination_querystring
+from .helpers import (
+    login_as_enabled,
+    paginate_queryset,
+    pagination_querystring,
+)
 from .view_models import project_submission_list_data
 
 STUDIO_COURSES_PROJECT_SUBMISSIONS_PAGE_SIZE = 50
@@ -47,6 +51,7 @@ def project_submissions_context(data):
         "search_query": data.search_query,
         "status_filter": data.status_filter,
         "pagination_querystring": querystring,
+        "login_as_enabled": login_as_enabled(),
     }
 
 

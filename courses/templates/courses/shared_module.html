@@ -1,19 +1,19 @@
 {% extends "core/content_page.html" %}
 {% load breadcrumbs seo course_rail %}
 
-{% block document_title %}{{ module.title }} — {{ course_family.title }} — DataTalks.Club{% endblock %}
+{% block document_title %}{{ module.display_title }} — {{ course_family.title }} — DataTalks.Club{% endblock %}
 
 {% block metadata %}
     {% canonical_link canonical_url %}
-    <meta name="description" content="{% if module.summary %}{{ module.summary }}{% else %}Lessons for {{ module.title }}, part of the current {{ course_family.title }} curriculum.{% endif %}">
+    <meta name="description" content="{% if module.summary %}{{ module.summary }}{% else %}Lessons for {{ module.display_title }}, part of the current {{ course_family.title }} curriculum.{% endif %}">
 {% endblock %}
 
 {% block page_styles %}
       {% comment %}
         One shared module, laid out the way AI Shipping Labs lays a module
-        out: the course rail on the left (every module, this one open into
-        its lessons, homework and attempts -- the lesson pages' own rail) and
-        the module's syllabus beside it.  The cream header carries the trail,
+        out: the module rail on the left (this module only: its lessons and
+        homework -- the lesson pages' own rail) and the module's syllabus
+        beside it.  The cream header carries the trail,
         the title, the one-line summary and the key facts, the signed-in
         learner's progress and the page's one primary action.  The syllabus
         holds what the rail cannot say: what you'll build, the lessons with
@@ -266,16 +266,17 @@
         {% url 'course_family' course_family.slug as course_family_url %}
         {% breadcrumbs "Courses" course_list_url course_family.title course_family_url %}
         <div class="module-hero-inner">
-          <h1 id="module-heading">{{ module.title }}</h1>
+          <h1 id="module-heading">{{ module.display_title }}</h1>
           {% if module.summary %}
             <p class="module-lede">{{ module.summary }}</p>
           {% endif %}
           <p class="mono-note" data-testid="module-facts">
+            Module {{ module.number }} ·
             {{ lessons|length }} lesson{{ lessons|length|pluralize }}
             {% if syllabus.total_minutes %}
               · {{ syllabus.total_minutes|minutes_label }}
             {% endif %}
-            {% if rail_homework and rail_homework.due_date %}
+            {% if rail_homework and rail_homework.due_date and not rail_self_paced %}
               · homework {% if rail_homework.state == "OP" %}due{% else %}closed{% endif %} {{ rail_homework.due_date|date:"M j, Y" }}
             {% endif %}
           </p>
@@ -290,6 +291,9 @@
               {% include "core/_button.html" with href=primary_action.url label=primary_action.label aria_label=primary_action.aria variant="primary" %}
               {% if primary_action.note %}
                 <span class="mono-note">{{ primary_action.note }}</span>
+              {% endif %}
+              {% if registration_action %}
+                {% include "core/_button.html" with href=registration_action.url label=registration_action.label aria_label=registration_action.aria variant="secondary" %}
               {% endif %}
             </div>
           {% endif %}
@@ -373,19 +377,30 @@
               <div class="module-work">
                 {% if rail_homework %}
                   <article class="card module-work-card" data-testid="module-homework">
-                    <h3><a href="{{ homework_url }}{{ context_q }}">{{ rail_homework.title }}</a></h3>
-                    {% if rail_homework_state %}
-                      {% include "courses/_homework_state_pill.html" with homework_state=rail_homework_state score=None %}
-                    {% elif rail_homework.state == "OP" %}
-                      <span class="status-pill status-pill-open">Open</span>
-                    {% elif rail_homework.state == "SC" %}
-                      <span class="status-pill status-pill-mint">Scored</span>
+                    <h3><a href="{{ homework_url }}">{{ rail_homework.title }}</a></h3>
+                    {% if rail_self_paced %}
+                      {% comment %}
+                        The self-paced page: the homework is content.  No
+                        cohort, deadline or status -- a cohort's own page
+                        keeps those.
+                      {% endcomment %}
+                      <p class="mono-note">
+                        {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}practice, not graded
+                      </p>
                     {% else %}
-                      <span class="status-pill status-pill-wait">Closed</span>
+                      {% if rail_homework_state %}
+                        {% include "courses/_homework_state_pill.html" with homework_state=rail_homework_state score=None %}
+                      {% elif rail_homework.state == "OP" %}
+                        <span class="status-pill status-pill-open">Open</span>
+                      {% elif rail_homework.state == "SC" %}
+                        <span class="status-pill status-pill-mint">Scored</span>
+                      {% else %}
+                        <span class="status-pill status-pill-wait">Closed</span>
+                      {% endif %}
+                      <p class="mono-note">
+                        {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}{{ rail_cohort.identifier }} cohort{% if rail_homework.due_date %} · {% if rail_homework.state == "OP" %}due{% else %}closed{% endif %} {{ rail_homework.due_date|date:"M j, Y" }}{% endif %}
+                      </p>
                     {% endif %}
-                    <p class="mono-note">
-                      {% if homework_question_count %}{{ homework_question_count }} question{{ homework_question_count|pluralize }} · {% endif %}{{ rail_cohort.identifier }} cohort{% if rail_homework.due_date %} · {% if rail_homework.state == "OP" %}due{% else %}closed{% endif %} {{ rail_homework.due_date|date:"M j, Y" }}{% endif %}
-                    </p>
                   </article>
                 {% endif %}
                 {% for row in project_rows %}
@@ -407,7 +422,7 @@
             <section aria-labelledby="extras-heading" data-testid="module-extras">
               <div class="band-head">
                 <div>
-                  <h2 id="extras-heading">Recordings, code and notes</h2>
+                  <h2 id="extras-heading">{{ syllabus.extras_heading }}</h2>
                 </div>
               </div>
               <dl class="module-extras">

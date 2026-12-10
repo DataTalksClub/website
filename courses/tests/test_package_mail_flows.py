@@ -337,7 +337,9 @@ class EnrollmentConfirmationMailTest(TestCase):
         with self.captureOnCommitCallbacks(execute=True) as callbacks:
             Enrollment.objects.create(student=user, course=cohort)
 
-        self.assertEqual(callbacks, [])
+        # Other on-commit work (e.g. the member-home cache) may run; nothing
+        # from Slack access does, and no mail is queued.
+        self.assertFalse([c for c in callbacks if c.__module__.startswith("slack_access")])
         self.assertEqual(EmailDelivery.objects.count(), 0)
         self.assertEqual(mail_jobs().count(), 0)
 
@@ -351,8 +353,9 @@ class EnrollmentConfirmationMailTest(TestCase):
             self.assertEqual(EmailDelivery.objects.count(), 0)
 
         self.assertTrue(created)
-        self.assertEqual(len(callbacks), 1)
-        callbacks[0]()
+        self.assertFalse([c for c in callbacks if c.__module__.startswith("slack_access")])
+        for callback in callbacks:
+            callback()
         self.assert_confirmation_for(enrollment, user)
         self.assertEqual(mail_jobs().count(), 1)
 

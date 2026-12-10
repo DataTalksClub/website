@@ -28,7 +28,7 @@
           <button type="submit" class="qna-button">Submit question</button>
           <p id="qna-form-error" class="qna-error" role="alert">{{ form_error }}</p>
         </form>
-        <p id="qna-ask-closed" class="qna-muted" role="status"{% if qna_config.can_ask %} hidden{% endif %}>Questions are closed for this session. You can still read the questions below.</p>
+        <p id="qna-ask-closed" class="qna-muted" role="status"{% if qna_config.can_ask %} hidden{% endif %}>Questions are closed for this session. You can still read the questions already asked.</p>
       </section>
       <section class="qna-card" aria-labelledby="questions-heading">
         <div class="qna-section-head">

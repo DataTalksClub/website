@@ -170,12 +170,12 @@ def _public_rendered_states(
 
     return (
         PublicRenderedState("public.home", "home", "Events"),
-        PublicRenderedState("public.blog-hub", "blog", "Latest Articles"),
+        PublicRenderedState("public.blog-hub", "blog", "Latest articles"),
         PublicRenderedState("public.podcast-hub", "podcast", "Podcast"),
         PublicRenderedState("public.books-hub", "books", "Book of the Week"),
         PublicRenderedState("public.people-hub", "people", "All people"),
         PublicRenderedState("public.events-hub", "events", "Events"),
-        PublicRenderedState("public.courses-hub", "courses", "Learn data skills"),
+        PublicRenderedState("public.courses-hub", "courses", "Free data and AI courses"),
         PublicRenderedState("public.wiki-hub", "wiki", "Wiki"),
         PublicRenderedState("public.docs-hub", "docs", "Documentation"),
         PublicRenderedState("public.faq-hub", "faq", "Frequently Asked Questions"),
@@ -248,6 +248,12 @@ def accessibility_environment() -> AccessibilityEnvironment:
     # (bf8eface); the registration surfaces below are about the card, not the
     # profile gate in front of it.
     give_confirmed_learner_profile(learner)
+    # The learner.success state is a finished registration: since b0acd217 an
+    # unconfirmed address reads "Check your inbox to finish registering", so
+    # the fixture's registration has its email confirmed.
+    registration = scenario["adopted_courses.course_registration"].value
+    registration.email_confirmed = True
+    registration.save(update_fields=("email_confirmed",))
     homework = scenario["adopted_courses.homework"].value
     project = scenario["adopted_courses.project"].value
     enrollment = scenario["adopted_courses.enrollment"].value
@@ -331,7 +337,11 @@ def accessibility_environment() -> AccessibilityEnvironment:
         event = {**event, "public_path": canonical_detail_path(database_event.content_id)}
     person_path = event["speakers"][0]["public_path"]
     article = catalogue.articles()[0]
-    podcast = next(record for record in catalogue.podcasts() if record.get("transcript"))
+    podcast = next(
+        detail
+        for record in catalogue.podcasts()
+        if (detail := catalogue.podcast(record["slug"])) is not None and detail.get("transcript")
+    )
     book = catalogue.books()[0]
     public_course = catalogue.courses()[0]
     Cohort.objects.get_or_create(
@@ -898,7 +908,7 @@ def _public_scenario(recorder: ScenarioRecorder) -> set[str]:
         wait_until="domcontentloaded",
     )
     assert destination is not None and destination.status == 200
-    expect(recorder.page.get_by_role("heading", name="Latest Articles")).to_be_visible()
+    expect(recorder.page.get_by_role("heading", name="Latest articles")).to_be_visible()
     recorder.scan_current("public.approved-redirect-destination")
     return recorder.checked
 
@@ -1222,7 +1232,7 @@ def _learner_scenario(recorder: ScenarioRecorder) -> set[str]:
             "Already have an account?",
         ),
         ("learner.dashboard", "dashboard", None),
-        ("learner.enrollment", "enrollment", "Edit Enrollment Details"),
+        ("learner.enrollment", "enrollment", "Edit enrollment details"),
         ("learner.homework", "homework", None),
         ("learner.project", "project", None),
         ("learner.peer-review", "peer-review", None),

@@ -3,39 +3,79 @@
   A learner's personal invite link for one course (courses/services/invite_links.py).
 
   Pass `invite_link` (an InviteLink, or nothing: the include then renders
-  nothing).  It is one `.list-row` built only from design-system classes (no
-  `<style>`: the include cannot reach the page's head), so it sits as a row of the cohort page's
-  "Get set up" `.row-list` like any other step; on its own it still lays out.
+  nothing), optional `invite_page_url` (the cohort's "Invite friends" page,
+  linked under the description), `invite_bare` to draw only the link and its
+  actions (that page already says what the link is), and `invite_primary`
+  where sharing the link is the page's one next step (a referral-gated
+  event): "Copy link" is then the primary action.  It is one `.invite-link`
+  block built only from design-system classes (no `<style>`: the include
+  cannot reach the page's head): the title and description, then the link in
+  a read-only `.copy-field` with "Copy link" attached and "Share on X" beside
+  it.  The cohort page draws it under its first-steps list.
 
   The link carries the member's random invite code, never an id or an email,
   and the page it opens shows nothing about who sent it.  "Copy link" uses the
-  clipboard where the browser allows it and otherwise selects the URL so it
-  can be copied by hand; "Share on X" composes a post with the same URL.
+  clipboard where the browser allows it and otherwise selects the URL in the
+  field so it can be copied by hand; "Share on X" composes a post with the
+  same URL.  The bare form (the Invite friends page's hero) adds "Share on
+  LinkedIn" and, on a touch device with a native share sheet, a "Share"
+  button that opens it (courses/static/courses/invite_link.js reveals it).
 {% endcomment %}
 {% if invite_link %}
-  <div class="list-row invite-link-row" style="--row-cols: minmax(0, 1fr) max-content" data-invite-link>
-    <div>
-      <h3>Invite a friend</h3>
-      <p>
-        Your personal link to {{ invite_link.course_title }}. Anyone who registers through it is counted as your invite.
-        {% if invite_link.joined_count %}
-          {{ invite_link.joined_count }} {{ invite_link.joined_count|pluralize:"person has,people have" }} registered with it so far.
+  <div class="invite-link" data-invite-link>
+    {% if not invite_bare %}
+      <div class="invite-link-text">
+        <h3 class="invite-link-title">Invite a friend</h3>
+        <p class="invite-link-description">
+          Your personal link to {{ invite_link.course_title }}. Anyone who registers through it counts as your invite.
+          {% if invite_link.joined_count %}
+            {{ invite_link.joined_count }} {{ invite_link.joined_count|pluralize:"person has,people have" }} confirmed a registration through it so far.
+          {% endif %}
+        </p>
+        {% if invite_page_url %}
+          <p class="invite-link-description">
+            <a class="band-link" href="{{ invite_page_url }}">Rewards and invite leaderboard</a>
+          </p>
         {% endif %}
-      </p>
-      <p class="mono-note" style="overflow-wrap: anywhere" data-invite-url>{{ invite_link.url }}</p>
-    </div>
-    <div class="featured-actions">
-      <button
-        type="button"
-        class="cta cta-compact cta-secondary interactive-lift"
-        data-invite-copy="{{ invite_link.url }}"
-      >Copy link</button>
+      </div>
+    {% endif %}
+    <div class="invite-link-actions">
+      <div class="copy-field">
+        <input
+          class="field-input"
+          type="text"
+          readonly
+          value="{{ invite_link.url }}"
+          aria-label="Your invite link"
+          data-invite-url
+        >
+        <button
+          type="button"
+          class="cta cta-compact {% if invite_primary %}cta-primary{% else %}cta-secondary{% endif %} interactive-lift"
+          data-invite-copy="{{ invite_link.url }}"
+        >Copy link</button>
+      </div>
       <a
         class="cta cta-compact cta-secondary interactive-lift"
         href="{{ invite_link.x_share_url }}"
         target="_blank"
         rel="noopener noreferrer"
       >Share on X</a>
+      {% if invite_bare and invite_link.linkedin_share_url %}
+        <a
+          class="cta cta-compact cta-secondary interactive-lift"
+          href="{{ invite_link.linkedin_share_url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Share on LinkedIn</a>
+        <button
+          type="button"
+          class="cta cta-compact cta-secondary interactive-lift"
+          data-invite-native-share="{{ invite_link.url }}"
+          data-invite-share-text="{{ invite_link.share_text }}"
+          hidden
+        >Share…</button>
+      {% endif %}
       <span class="sr-only" role="status" aria-live="polite" data-invite-copy-status></span>
     </div>
   </div>

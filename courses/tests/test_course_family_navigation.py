@@ -85,43 +85,27 @@ class CourseFamilyNavigationTest(TestCase):
             },
         )
 
-    def test_family_lists_visible_editions_only_for_signed_in_learners(self):
-        # Anonymous visitors on the public course landing do not see the
-        # LMS Cohort editions list; registration stays the primary focus.
-        guest_response = self.client.get(
-            reverse("course_family", kwargs={"course_slug": self.family.slug})
-        )
-        self.assertEqual(guest_response.status_code, 200)
-        self.assertTemplateUsed(guest_response, "courses/course_family.html")
-        self.assertNotContains(guest_response, 'class="row-list family-editions-list"')
-        self.assertNotContains(guest_response, self.hidden.title)
-        self.assertNotContains(guest_response, self.hidden_project.title)
-
-        # Signed-in learners still see the visible Cohort editions list.
-        from django.contrib.auth import get_user_model
-
-        user = get_user_model().objects.create_user(
-            username="edition-viewer",
-            email="edition-viewer@example.invalid",
-            password="test-password-123!",
-        )
-        self.client.force_login(user)
-        response = self.client.get(
-            reverse("course_family", kwargs={"course_slug": self.family.slug})
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, "courses/course_family.html")
-        self.assertEqual(
-            [edition.cohort for edition in response.context["cohort_editions"]],
-            [self.current, self.previous],
-        )
-        self.assertContains(response, self.course_url(self.current))
-        self.assertContains(response, self.course_url(self.previous))
-        self.assertContains(response, 'class="row-list family-editions-list"')
-        self.assertNotContains(response, "No projects are available for this edition yet")
-        self.assertNotContains(response, self.hidden.title)
-        self.assertNotContains(response, self.hidden_project.title)
+    def test_family_lists_past_visible_editions_as_previous_cohorts(self):
+        # Every reader sees the past cohorts as one row of year pills
+        # (courses/course_state.py); an undated or hidden edition is not one.
+        Cohort.objects.filter(pk=self.previous.pk).update(finished=True)
+        for signed_in in (False, True):
+            with self.subTest(signed_in=signed_in):
+                if signed_in:
+                    self.client.force_login(
+                        User.objects.create_user(
+                            username="edition-viewer", email="edition-viewer@example.invalid"
+                        )
+                    )
+                response = self.client.get(
+                    reverse("course_family", kwargs={"course_slug": self.family.slug})
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertTemplateUsed(response, "courses/course_family.html")
+                self.assertContains(response, "Previous cohorts</h2>")
+                self.assertContains(response, f'href="{self.course_url(self.previous)}"')
+                self.assertNotContains(response, self.hidden.title)
+                self.assertNotContains(response, self.hidden_project.title)
 
     def test_cohort_page_exposes_other_visible_editions_and_family_breadcrumb(self):
         response = self.client.get(self.course_url(self.current))
@@ -163,7 +147,10 @@ class CourseFamilyNavigationTest(TestCase):
                 )
                 self.assertContains(response, f'href="{route_url}"')
 
-        projects_url = reverse("cohort_projects", args=[self.family.slug, self.current.identifier])
+        projects_url = (
+            reverse("all_projects")
+            + f"?course={self.family.slug}&amp;cohort={self.current.identifier}"
+        )
         self.assertContains(response, f'href="{projects_url}"')
 
         self.assertContains(response, "Course dashboard")

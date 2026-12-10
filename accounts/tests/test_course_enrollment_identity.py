@@ -35,6 +35,8 @@ class CourseEnrollmentCatalogTests(SimpleTestCase):
         environment.pop("DTC_TEST_RUN_ID", None)
         environment.pop("DTC_TEST_OWNER_TOKEN", None)
         environment.pop("DTC_SQLITE_PATH", None)
+        environment.pop("TEST_SHARD_INDEX", None)
+        environment.pop("TEST_SHARD_COUNT", None)
         environment["DJANGO_SETTINGS_MODULE"] = "website.settings.test"
         result = subprocess.run(
             [

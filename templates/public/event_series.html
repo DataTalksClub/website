@@ -1,0 +1,148 @@
+{% load breadcrumbs seo static people design_system series_signup %}
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <script>
+      document.documentElement.classList.remove("no-js");
+      document.documentElement.classList.add("js");
+    </script>
+    <title>{{ seo_title }}</title>
+    {% canonical_link canonical_url %}
+    <meta name="description" content="{{ seo_description }}">
+    {% if is_noindex %}
+      <meta name="robots" content="noindex, nofollow">
+    {% endif %}
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="DataTalks.Club">
+    <meta property="og:title" content="{{ seo_title }}">
+    <meta property="og:description" content="{{ seo_description }}">
+    <meta property="og:url" content="{{ canonical_url }}">
+    {% social_image og_image_url alt=series.name %}
+    <meta name="twitter:site" content="@DataTalksClub">
+    <meta name="twitter:title" content="{{ seo_title }}">
+    <meta name="twitter:description" content="{{ seo_description }}">
+    {% if structured_data %}
+      <script type="application/ld+json">
+        {{ structured_data|safe }}
+      </script>
+    {% endif %}
+    {% design_system_css "event-art" "event-series" %}
+  </head>
+  {% url 'update_timezone_preference' as timezone_update_url %}
+  <body
+    class="{{ DARK_MODE|yesno:'dark dark-mode,' }}"
+    data-dark-mode="{{ DARK_MODE|yesno:'true,false' }}"
+    data-authenticated="{{ user.is_authenticated|yesno:'true,false' }}"
+    data-toggle-url="{% url 'toggle_dark_mode' %}"
+    {% if user.is_authenticated %}
+      data-account-id="{{ user.pk }}"
+      data-preferred-timezone="{{ user.preferred_timezone|default:'' }}"
+      data-timezone-update-url="{{ timezone_update_url }}"
+    {% endif %}
+  >
+    {% include "core/_site_shell_head.html" %}
+    {% series_signup series user upcoming_groups as signup %}
+    <main id="main-content" tabindex="-1">
+      <section class="band band-cream series-hero" aria-labelledby="series-heading">
+        <div class="shell shell-reading">
+          {% url 'events' as events_url %}
+          {% breadcrumbs "Events" events_url %}
+          <p class="series-eyebrow">
+            <span class="status-pill">Event series</span>
+            {% if schedule_label %}
+              <span class="series-schedule">{{ schedule_label }}</span>
+            {% endif %}
+          </p>
+          <h1 class="page-title" id="series-heading">{{ series.name }}</h1>
+          {% if series.description_html %}
+            <div class="prose series-description">
+              {{ series.description_html|safe }}
+            </div>
+          {% endif %}
+          <div class="series-actions">
+            {% url 'event-series-register' slug=series.slug as register_url %}
+            {% if signup.registered %}
+              <div class="callout callout-info series-registration" data-testid="series-registration-active">
+                <p>
+                  <strong>You're registered for this series.</strong>
+                </p>
+                <p>New sessions you're eligible for are added to your registration automatically.</p>
+                <form method="post" action="{% url 'event-series-cancel' slug=series.slug %}">
+                  {% csrf_token %}
+                  <button type="submit" class="cta cta-secondary cta-compact interactive-lift">
+                    Cancel series registration
+                  </button>
+                </form>
+              </div>
+            {% elif user.is_authenticated %}
+              {% if signup.can_register %}
+                {% include "forms/_signup_form.html" with form=signup.form action=register_url csrf=True required_note="no" form_class="series-register-form" form_id="series-register-cta" submit_label="Register for all sessions" %}
+              {% else %}
+                <p>Registration for this series requires additional access.</p>
+              {% endif %}
+            {% else %}
+              <a
+                class="cta cta-primary cta-compact interactive-lift"
+                href="{{ account_login_url }}"
+                data-testid="series-register-cta"
+              >
+                Register for all sessions
+              </a>
+            {% endif %}
+            {% if series_course %}
+              <a
+                class="cta cta-secondary cta-compact interactive-lift"
+                href="{{ series_course.url }}"
+                data-testid="series-course-link"
+              >
+                Course: {{ series_course.title }}
+              </a>
+            {% endif %}
+            <p class="series-summary-meta">
+              {% if upcoming_count and past_count %}
+                {{ upcoming_count }} upcoming · {{ past_count }} past
+              {% elif upcoming_count %}
+                {{ upcoming_count }} upcoming {{ upcoming_count|pluralize:"session,sessions" }} · Free &amp; live online
+              {% elif past_count %}
+                {{ past_count }} past {{ past_count|pluralize:"session,sessions" }}
+              {% endif %}
+            </p>
+          </div>
+          {% if signup.can_register and not signup.registered %}
+            <p class="series-description">Sign up once for eligible upcoming sessions and any new sessions added to the series.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      <section class="band band-lavender series-sessions" aria-label="Series sessions">
+        <div class="shell shell-reading">
+          {% if signup.upcoming_groups %}
+            <div class="series-group" data-testid="series-upcoming-section">
+              <h2 class="series-section-heading" id="series-upcoming-heading">
+                Upcoming sessions <span class="series-count">({{ upcoming_count }})</span>
+              </h2>
+              {% include "public/_event_timeline.html" with groups=signup.upcoming_groups event_view="series-upcoming" hide_series_chip=True show_registration_state=True series=series csrf_token=csrf_token only %}
+            </div>
+          {% else %}
+            <div class="series-group" data-testid="series-upcoming-section">
+              <h2 class="series-section-heading">Upcoming sessions</h2>
+              <p>No upcoming sessions are scheduled yet.</p>
+            </div>
+          {% endif %}
+
+          {% if past_groups %}
+            <div class="series-group" data-testid="series-past-section">
+              <h2 class="series-section-heading" id="series-past-heading">
+                Past sessions <span class="series-count">({{ past_count }})</span>
+              </h2>
+              {% include "public/_event_timeline.html" with groups=past_groups event_view="series-past" hide_series_chip=True show_registration_state=True only %}
+            </div>
+          {% endif %}
+        </div>
+      </section>
+    </main>
+    {% include "core/_site_shell_foot.html" %}
+  </body>
+</html>

@@ -4,9 +4,9 @@ Production does not host the site's schedules on Relay
 (``RELAY_SYNC_SCHEDULES=false``, and the ``dtc-website`` Relay client has no
 webhook origin), so a registered ``schedule(...)`` never fires there.  The
 worker fires only the schedules named in ``settings.WORKER_LOCAL_SCHEDULES``,
-and only where Relay does not host schedules.  Activating the remaining
-schedules (event reminders, digests) is a separate owner decision; they are
-not in the allowlist.
+and only where Relay does not host schedules.  The owner activated the daily
+operator registration digest (intake f47af4b3) and the host reminder planner.
+The attendee reminder planner requires separate activation.
 
 Each fire time becomes one durable job whose deduplication key names the
 schedule and the minute, so restarts, overlapping polls and a second worker

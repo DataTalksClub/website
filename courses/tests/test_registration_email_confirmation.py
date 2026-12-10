@@ -30,6 +30,7 @@ from courses.registration_confirmation import (
     management_token,
 )
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
+from onboarding.tests.helpers import answered_member
 
 
 def _fake_mx(host="mail.example.net.", preference=10):
@@ -396,7 +397,7 @@ class RegistrationConfirmationMigrationTests(TestCase):
 class RegistrationConfirmationProfileTests(RegistrationCampaignBase):
     def test_account_settings_shows_unconfirmed_with_resend(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
         response = self.client.get(reverse("account_settings"))
@@ -407,7 +408,7 @@ class RegistrationConfirmationProfileTests(RegistrationCampaignBase):
 
     def test_member_home_lists_unconfirmed_with_resend(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
         response = self.client.get(reverse("home"))

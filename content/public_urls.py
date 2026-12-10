@@ -2,7 +2,7 @@ from django.urls import path, re_path
 
 from event_qna import views as qna_views
 
-from . import legal_views, public_views
+from . import download_views, legal_views, public_views
 from .book_routes import DATED_BOOK_SLUG_PATTERN
 from .podcast_routes import EPISODE_PATTERN, SEASON_PATTERN
 from .social_images import views as social_views
@@ -204,6 +204,11 @@ urlpatterns = [
         public_views.editorial_detail_alias_redirect,
         {"collection": "book"},
     ),
+    path(
+        "resources/<slug:slug>.pdf",
+        download_views.worksheet_pdf,
+        name="download-worksheet-pdf",
+    ),
     path("people", public_views.collection_hub, {"collection": "people"}, name="people"),
     path("people.html", public_views.permanent_public_redirect, {"target": "/people"}),
     path("people/", public_views.permanent_public_redirect, {"target": "/people"}),
@@ -229,6 +234,16 @@ urlpatterns = [
     path("events/", public_views.legacy_events_redirect),
     path("events/past", public_views.events_past, name="events-past"),
     path("events/past/", public_views.permanent_public_redirect, {"target": "/events/past"}),
+    path(
+        "events/series/<slug:slug>",
+        public_views.event_series_detail,
+        name="event-series-detail",
+    ),
+    path(
+        "events/series/<slug:slug>/",
+        public_views.event_series_slash_redirect,
+        name="event-series-slash-redirect",
+    ),
     # Event-linked Q&A routes must precede the generic event detail route.  The
     # public numeric ID and current title slug remain the only Event lookup
     # inputs; the slug is cosmetic and stale spellings redirect on HTML only.
@@ -296,6 +311,11 @@ urlpatterns = [
         r"^events/(?P<event_id>[1-9][0-9]*)/sign-in-dialog$",
         public_views.event_sign_in_dialog,
         name="public-event-sign-in-dialog",
+    ),
+    re_path(
+        r"^events/(?P<event_id>[1-9][0-9]*)/registration-card$",
+        public_views.event_registration_card,
+        name="public-event-registration-card",
     ),
     re_path(
         r"^events/(?P<event_id>[1-9][0-9]*)/registration-count$",

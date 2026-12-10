@@ -14,7 +14,7 @@ from core.middleware import apply_private_no_store
 from core.preview import staff_preview_required
 from core.sensitive_query import SENSITIVE_QUERY_KEYS
 from core.seo import validated_canonical_url
-from core.views import DEVELOPMENT_ROBOTS_BODY, PRODUCTION_ROBOTS_BODY
+from core.views import DEVELOPMENT_ROBOTS_BODY, PRODUCTION_ROBOTS_BODY, ROBOTS_CACHE_CONTROL
 from courses.models import Cohort
 
 FIXTURE_URLCONF = "core.tests.seo_fixture_urls"
@@ -222,7 +222,7 @@ class DevelopmentRobotsAndSitemapTests(TestCase):
         self.assertEqual(robots.status_code, 200)
         self.assertEqual(robots.content, PRODUCTION_ROBOTS_BODY.encode())
         self.assertEqual(robots.headers["Content-Type"], "text/plain; charset=utf-8")
-        self.assertEqual(robots.headers["Cache-Control"], "max-age=0, must-revalidate")
+        self.assertEqual(robots.headers["Cache-Control"], ROBOTS_CACHE_CONTROL)
         self.assertNotIn("X-Robots-Tag", robots.headers)
         self.assertNotIn("/podwiki/", robots.content.decode())
         self.assertNotIn("web.dtcdev.click", robots.content.decode())
@@ -303,7 +303,11 @@ class DevelopmentRobotsAndSitemapTests(TestCase):
         ):
             with self.subTest(cookie=cookie):
                 preference = self.client.get("/robots.txt", HTTP_COOKIE=cookie)
-                self.assertEqual(cache_directives(preference), {"max-age=0", "must-revalidate"})
+                # The same public bytes for every reader (intake a76a3764).
+                self.assertEqual(
+                    cache_directives(preference),
+                    {item.strip() for item in ROBOTS_CACHE_CONTROL.split(",")},
+                )
                 self.assertNotIn("private", preference.headers["Cache-Control"])
 
         sitemap = self.client.get("/sitemap.xml")

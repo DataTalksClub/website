@@ -18,27 +18,27 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal, TypeAlias
+from typing import Literal
 
 from django.db.models import Prefetch
 from django.urls import reverse
 
+from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, CurriculumFormat
 from courses.models.curriculum import CurriculumFlowItem, Module, Unit
 from courses.models.homework import Homework
 from courses.models.project import Project
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
-from courses.services.course_context import context_query
 
 
 @dataclass(frozen=True, slots=True)
 class ModuleFlowItem:
-    """One module and its ordered units, ending in terminal homework."""
+    """One module and its ordered units, optionally ending in terminal homework."""
 
     position: int
     module: Module | SharedModule
     units: tuple[Unit, ...]
-    homework: Homework
+    homework: Homework | None
     url: str
     kind: Literal["module"] = "module"
 
@@ -52,7 +52,7 @@ class ProjectFlowItem:
     kind: Literal["project"] = "project"
 
 
-CurriculumFlowEntry: TypeAlias = ModuleFlowItem | ProjectFlowItem
+type CurriculumFlowEntry = ModuleFlowItem | ProjectFlowItem
 
 
 def build_curriculum_flow(
@@ -146,23 +146,32 @@ def _shared_flow(
     A shared module has no cohort-owned units to prefetch here -- its lesson list
     lives on the module's own canonical ``/courses/<family>/<module>`` page, which
     is also where its link points, never the modules-format ``cohort_module`` route
-    that no ``SharedModule`` row resolves against.  A placement with no matching,
-    currently-visible homework (self-paced, or a homework the public list dropped)
-    is omitted rather than rendered with a broken assignment link.
+    that no ``SharedModule`` row resolves against.  When a placement has no
+    matching, currently-visible homework (e.g. an upcoming cohort without
+    assignments yet or a self-paced delivery), the module row and its URL are
+    still preserved with ``homework=None``.
     """
 
     homeworks_by_id = {homework.pk: homework for homework in homeworks}
-    placements = (
-        CohortSharedModule.objects.filter(cohort=cohort)
-        .select_related("shared_module", "terminal_homework")
-        .order_by("position", "id")
+    # The placements are the same for every reader of this cohort; the
+    # reader's homework state is matched onto them below, per request.
+    placements = shared_public_value(
+        "cohort-shared-placements",
+        lambda: list(
+            CohortSharedModule.objects.filter(cohort=cohort)
+            .select_related("shared_module", "terminal_homework")
+            .order_by("position", "id")
+        ),
+        parts=(cohort.pk,),
     )
 
     flow: list[CurriculumFlowEntry] = []
     for placement in placements:
-        homework = homeworks_by_id.get(placement.terminal_homework_id)
-        if homework is None:
-            continue
+        homework = (
+            homeworks_by_id.get(placement.terminal_homework_id)
+            if placement.terminal_homework_id is not None
+            else None
+        )
         module = placement.shared_module
         flow.append(
             ModuleFlowItem(
@@ -170,19 +179,16 @@ def _shared_flow(
                 module=module,
                 units=(),
                 homework=homework,
-                # Carry the cohort forward as explicit ?cohort= context, the same
-                # way a shared lesson link does: a reader arriving from this
-                # cohort's page already knows their delivery, so the module
-                # page's own delivery panel should resolve it rather than
-                # asking again.  See courses/services/course_context.py.
+                # The cohort-free module page: visiting this cohort's page
+                # already set the reader's session cohort, so the module page
+                # resolves this delivery (courses/services/course_context.py).
                 url=reverse(
                     "shared_module",
                     kwargs={
                         "course_slug": cohort.course.slug,
                         "module_slug": module.slug,
                     },
-                )
-                + context_query(cohort),
+                ),
             )
         )
 

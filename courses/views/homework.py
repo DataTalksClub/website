@@ -6,8 +6,9 @@ from community_base.homework_steps.services import clear_draft
 from community_base.homework_steps.views import handle_stepper
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
+from django.utils import timezone
 
-from courses.models.cohort import Cohort
+from courses.models.cohort import Cohort, DeliveryMode
 from courses.models.homework import (
     Homework,
     HomeworkState,
@@ -15,11 +16,14 @@ from courses.models.homework import (
     Submission,
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
+from courses.services.self_paced import practice_notice
+from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.views.homework_context import (
     AuthenticatedHomeworkContext,
     authenticated_homework_context,
     homework_detail_build_context_not_authenticated,
     homework_detail_objects,
+    homework_shared_module_placement,
 )
 from courses.views.homework_post_preview import (
     handle_homework_post,
@@ -30,11 +34,11 @@ from courses.views.homework_steps import (
     assignment_key,
     build_assignment,
     homework_step_url,
-    step_context_query_params,
 )
 from courses.views.homework_submission import (
     HomeworkPostData,
 )
+from courses.views.url_utils import cohort_url
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,12 @@ class HomeworkRequestData:
     course: Cohort
     homework: Homework
     questions: list[Question]
+    #: Rows ``homework_view`` already read while choosing the stepper; the
+    #: ``*_loaded`` flags tell a known ``None`` from "not read yet".
+    submission: Submission | None = None
+    submission_loaded: bool = False
+    draft: HomeworkDraft | None = None
+    draft_loaded: bool = False
 
 
 def authenticated_homework_response(data: HomeworkRequestData):
@@ -54,11 +64,24 @@ def authenticated_homework_response(data: HomeworkRequestData):
         # A POST submission is the only path that may enroll; a read render
         # of the page must never create an Enrollment as a side effect.
         create_enrollment=data.request.method == "POST",
+        submission=data.submission,
+        submission_loaded=data.submission_loaded,
     )
 
     if data.request.method != "POST":
+        # Everything the state needs was read above: one Submission, one
+        # Enrollment, one draft and the cached questions.
         authenticated_context.context["homework_state"] = learner_homework_state(
-            data.request.user, data.homework
+            data.request.user,
+            data.homework,
+            course=data.course,
+            enrollment=authenticated_context.enrollment,
+            enrollment_loaded=True,
+            questions=data.questions,
+            submission=authenticated_context.submission,
+            submission_loaded=True,
+            draft=data.draft,
+            draft_loaded=data.draft_loaded,
         )
         response = render(
             data.request,
@@ -118,6 +141,62 @@ def stepper_shows_homework(user, homework) -> bool:
     )
 
 
+def embedded_homework_destination(request, course, homework, homework_step) -> str:
+    """The module homework page a current live cohort's homework page now lives at.
+
+    On a course with embedded homework, every GET of a homework page (and of
+    its old step URLs) of a live, unfinished cohort whose homework closes a
+    shared module redirects to the cohort-free module homework page, where the
+    text and the inline answers are one page.  A finished cohort keeps this
+    classic page (read-only, with the learner's submission and answers), and
+    so does ``?homework_view=classic`` (the practice archive link) and every
+    POST.
+    """
+
+    if request.method != "GET" or request.GET.get("homework_view") == "classic":
+        return ""
+    if course.delivery_mode != DeliveryMode.LIVE or getattr(course, "finished", False):
+        return ""
+    family = course.course
+    if not embedded_homework_enabled(family):
+        return ""
+    placement = homework_shared_module_placement(homework)
+    if placement is None:
+        return ""
+    return module_homework_path(family, placement.shared_module)
+
+
+def legacy_homework_destination(request, course, homework, cohort_identifier) -> str:
+    """The canonical URL a GET of the legacy ``/courses/<slug>-<year>/homework/...`` moves to.
+
+    The edition-slug shape answered 200 next to the canonical
+    ``/courses/<family>/<cohort>/homework/<slug>`` and doubled the crawl
+    surface (intake 2a615bbd).  A GET (or HEAD) of it, step URLs included,
+    now moves permanently to the canonical page with its query; a POST from a
+    form opened on the old URL is still accepted where it is.
+    """
+
+    if cohort_identifier is not None or request.method not in {"GET", "HEAD"}:
+        return ""
+    if getattr(course, "course_id", None) is None:
+        return ""
+    destination = cohort_url(course, "cohort_homework", homework_slug=homework.slug)
+    query = request.META.get("QUERY_STRING", "")
+    return f"{destination}?{query}" if query else destination
+
+
+def _cap_page_cache_at_deadline(request: HttpRequest, homework: Homework) -> None:
+    """A stored anonymous copy must not outlive the deadline its notice reads."""
+
+    from core.page_cache import PAGE_TTL_CAP_ATTR
+
+    if homework.due_date is None:
+        return
+    remaining = int((homework.due_date - timezone.now()).total_seconds())
+    if remaining > 0:
+        setattr(request, PAGE_TTL_CAP_ATTR, remaining)
+
+
 def homework_view(
     request: HttpRequest,
     course_slug: str,
@@ -136,41 +215,73 @@ def homework_view(
     request._resolved_cohort = course  # type: ignore[attr-defined]
     user = request.user
 
+    embedded_destination = embedded_homework_destination(request, course, homework, homework_step)
+    if embedded_destination:
+        return redirect(embedded_destination)
+
+    legacy_destination = legacy_homework_destination(request, course, homework, cohort_identifier)
+    if legacy_destination:
+        return redirect(legacy_destination, permanent=True)
+
     if request.method == "POST":
         require_registration_approval(course, user)
 
     if not user.is_authenticated:
+        _cap_page_cache_at_deadline(request, homework)
         context = homework_detail_build_context_not_authenticated(
             course=course, homework=homework, questions=questions
         )
         response = render(request, "homework/homework.html", context)
         return response
 
+    notice = practice_notice(user, course)
+    if notice:
+        # Self-paced: practice only, never a Submission or a leaderboard row
+        # (owner decision 2026-12-09, courses.services.self_paced).
+        if request.method == "POST":
+            return redirect(cohort_url(course, "cohort_homework", homework_slug=homework.slug))
+        context = homework_detail_build_context_not_authenticated(
+            course=course, homework=homework, questions=questions
+        )
+        context["practice_notice"] = notice
+        return render(request, "homework/homework.html", context)
+
+    is_step_post = request.method == "POST" and "assignment_key" in request.POST
+    if course.legacy_workspace and not is_step_post:
+        # A closed shared-curriculum cohort is a legacy workspace: the
+        # classic one-page form only, never the stepper (a bookmarked step
+        # URL lands on the homework page itself).
+        if homework_step is not None and request.method == "GET":
+            return redirect(cohort_url(course, "cohort_homework", homework_slug=homework.slug))
+        return authenticated_homework_response(
+            HomeworkRequestData(
+                request=request,
+                course=course,
+                homework=homework,
+                questions=questions,
+            )
+        )
+    # The one-page form is the only homework page (owner, 2026-12-09: no step
+    # pills, no "Step N of M", no toggle to an all-in-one form).  A bookmarked
+    # step URL lands on the page itself; a step POST from a tab opened before
+    # this change is still accepted by the stepper handler below.
+    if request.method == "GET" and homework_step is not None:
+        return redirect(cohort_url(course, "cohort_homework", homework_slug=homework.slug))
+    submission = None
+    submission_loaded = False
+    draft = None
+    draft_loaded = False
+    use_stepper = is_step_post
     request_data = HomeworkRequestData(
         request=request,
         course=course,
         homework=homework,
         questions=questions,
+        submission=submission,
+        submission_loaded=submission_loaded,
+        draft=draft,
+        draft_loaded=draft_loaded,
     )
-    is_step_post = request.method == "POST" and "assignment_key" in request.POST
-    # `?homework_view=classic` keeps the one-page form reachable for the
-    # paths that still post it.
-    submission = None
-    submission_loaded = False
-    if request.method == "GET" and questions and request.GET.get("homework_view") != "classic":
-        if homework.state == HomeworkState.OPEN.value:
-            use_stepper = True
-        else:
-            submission = Submission.objects.filter(homework=homework, student=user).first()
-            submission_loaded = True
-            use_stepper = submission is not None or (
-                homework.state == HomeworkState.CLOSED.value
-                and HomeworkDraft.objects.filter(
-                    user=user, assignment_key=assignment_key(homework)
-                ).exists()
-            )
-    else:
-        use_stepper = is_step_post
     if use_stepper and not registration_wall_blocks_user(course, user):
         try:
             assignment = build_assignment(
@@ -182,7 +293,6 @@ def homework_view(
                 submission_loaded=submission_loaded,
             )
             adapter = DtcHomeworkStepsAdapter(course, homework, questions, wall_checked_clear=True)
-            query_params = step_context_query_params(request, course)
             step_url_builder = lambda step: homework_step_url(course, homework, step)
             if (
                 request.method == "GET"
@@ -192,10 +302,7 @@ def homework_view(
                 bookmarked_step = request.GET["homework_step"]
                 valid_steps = {"intro", "review"} | {item.key for item in assignment.questions}
                 if bookmarked_step in valid_steps:
-                    destination = step_url_builder(bookmarked_step)
-                    if query_params:
-                        destination = f"{destination}?{urlencode(query_params)}"
-                    return redirect(destination)
+                    return redirect(step_url_builder(bookmarked_step))
             return handle_stepper(
                 request,
                 assignment,
@@ -203,7 +310,6 @@ def homework_view(
                 action=request.path,
                 template_name="homework/steps.html",
                 step_param="homework_step",
-                query_params=query_params,
                 route_step=homework_step,
                 step_url_builder=step_url_builder,
             )

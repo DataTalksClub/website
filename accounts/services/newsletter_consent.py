@@ -156,11 +156,62 @@ def record_confirmed_consent(user, *, source: str, now=None) -> None:
     _push_if_active(user)
 
 
-def _push_if_active(user) -> None:
-    from accounts.services.newsletter_relay import queue_account_consent
+def activate_signup_consent(user, *, source: str, now=None) -> bool:
+    """Activate a signup form's explicit newsletter box; push it unless Relay opted out.
 
-    if newsletter_state(user) == STATE_ACTIVE:
+    The onboarding engine's consent (issue #670): the account records the
+    decision now, and the push after commit first checks Relay for an
+    unsubscribe, bounce or complaint, which always wins over a form's box
+    (``newsletter_relay.queue_account_consent_checked``).  An already-active
+    subscription is left as it is.  Returns whether anything changed.
+    """
+
+    if user.newsletter_subscribed:
+        return False
+    _activate(user, now or timezone.now(), source)
+    user.save(update_fields=list(_FIELDS))
+    _push_if_active(user)
+    return True
+
+
+def record_list_signup(user, *, source: str, now=None) -> bool:
+    """Record a confirmed signup that the newsletter's own Relay pipeline delivers.
+
+    The newsletter form's signup goes to Relay through its one queued list
+    call (``core.newsletter.queue_newsletter_subscription``); the account only
+    remembers the decision so later forms do not ask again.  Nothing is
+    pushed from here: a second push would be a second pipeline.  An
+    already-active subscription is left as it is.  Returns whether anything
+    changed.
+    """
+
+    if user.newsletter_subscribed:
+        return False
+    _activate(user, now or timezone.now(), source)
+    user.save(update_fields=list(_FIELDS))
+    return True
+
+
+def _push_if_active(user) -> None:
+    """Push an active consent after commit.
+
+    A box ticked on a signup or registration form never overrides an
+    unsubscribe, bounce or complaint Relay already holds (#670): its push
+    checks first.  Only the member's own choice on the account page pushes
+    directly, so turning the newsletter back on there still works.
+    """
+
+    from accounts.services.newsletter_relay import (
+        queue_account_consent,
+        queue_account_consent_checked,
+    )
+
+    if newsletter_state(user) != STATE_ACTIVE:
+        return
+    if user.newsletter_consent_source == ACCOUNT_SETTINGS_SOURCE:
         queue_account_consent(user)
+    else:
+        queue_account_consent_checked(user)
 
 
 class NewsletterConfirmError(ValueError):
@@ -198,6 +249,15 @@ def confirm_from_token(token: str, now=None):
 UNDECIDED_REGISTRATION_CONSENT_REQUIRED = True
 
 
+def _request_registrations_usable() -> bool:
+    """Whether the request's memoized registration snapshot is current."""
+
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+
+    return current_memo() is not None and not request_has_written()
+
+
 def has_newsletter_decision(user) -> bool:
     """Whether this account already answered the newsletter question.
 
@@ -225,11 +285,20 @@ def has_newsletter_decision(user) -> bool:
     from courses.models.cohort import CourseRegistration
 
     email = (user.email or "").strip().lower()
-    identity = Q(user=user)
-    if email:
-        identity |= Q(email_normalized=email)
-    if CourseRegistration.objects.filter(identity, accepted_newsletter=True).exists():
-        return True
+    if _request_registrations_usable():
+        # The course page already loaded the reader's registrations (same
+        # owner filter) once for this request; reuse them instead of a second
+        # round trip (intake 8b1768de).
+        from courses.services.viewer_state import viewer_registrations
+
+        if any(row.accepted_newsletter for row in viewer_registrations(user)):
+            return True
+    else:
+        identity = Q(user=user)
+        if email:
+            identity |= Q(email_normalized=email)
+        if CourseRegistration.objects.filter(identity, accepted_newsletter=True).exists():
+            return True
     event_identity = Q(user=user)
     if email:
         event_identity |= Q(normalized_email=email)

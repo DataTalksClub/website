@@ -326,6 +326,18 @@ class DurableAuthenticationTests(TestCase):
 
 
 class SocialLinkingTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        # These stand-in logins record the link on their ``connect`` mock; the
+        # adapter writes the social account itself (``_connect_social_account``,
+        # intake 921b7eb3), which the imported-account tests drive for real.
+        bridge = patch(
+            "accounts.auth._connect_social_account",
+            side_effect=lambda request, sociallogin, user: sociallogin.connect(request, user),
+        )
+        bridge.start()
+        self.addCleanup(bridge.stop)
+
     @staticmethod
     def anonymous_request(path: str):
         request = RequestFactory().get(path)

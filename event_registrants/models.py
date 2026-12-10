@@ -15,6 +15,16 @@ from django.db import models
 from django.db.models import Q
 
 
+class DefaultEventHost(models.Model):
+    """A host assigned to published events and their verified delivery identity."""
+
+    host = models.OneToOneField("events.Host", on_delete=models.CASCADE)
+    email_address = models.OneToOneField("account.EmailAddress", on_delete=models.CASCADE)
+
+    def __str__(self) -> str:
+        return f"default-event-host:{self.host_id}"
+
+
 class EventRegistrantIdentity(models.Model):
     """The consolidated real person behind one or more provider event registrations.
 
@@ -146,8 +156,14 @@ class EventRegistration(models.Model):
 
     class Meta:
         ordering = ("event_id", "provider", "id")
+        # ``identity`` is a ForeignKey, so it already carries its own index;
+        # a second one on the same column only slowed every write.
         indexes = [
-            models.Index(fields=("identity",), name="event_registrants_reg_identity"),
+            # The registrations stamp (events.queries) aggregates MAX(updated_at).
+            models.Index(fields=("updated_at",), name="evt_reg_updated_at_idx"),
+            models.Index(
+                fields=("event", "provider", "status"), name="evt_reg_evt_prov_status_idx"
+            ),
             models.Index(
                 fields=("event", "identity"),
                 condition=Q(provider="luma", status="approved")
@@ -284,6 +300,11 @@ class EventRegistrantImportProgress(models.Model):
         return f"registrant-import-progress:{self.provider}:{self.external_event_identifier}"
 
 
+class RegistrationRule(models.TextChoices):
+    OPEN = "open", "Anyone can register"
+    COURSE_REFERRALS = "course_referrals", "Confirmed course referrals"
+
+
 class EventOperatorConfig(models.Model):
     """Site-side operator configuration and optional uploaded banner for an ``events.Event``.
 
@@ -309,10 +330,48 @@ class EventOperatorConfig(models.Model):
     banner_size_bytes = models.PositiveIntegerField(null=True, blank=True)
     banner_content_type = models.CharField(max_length=64, blank=True, default="")
     banner_updated_at = models.DateTimeField(null=True, blank=True)
+    #: Who may register (``events.registration_rules``).  ``open`` is ordinary
+    #: registration.  ``course_referrals`` admits a signed-in member once
+    #: ``referral_threshold`` people they invited have a confirmed registration on
+    #: ``referral_campaign`` for the ``referral_cohort`` edition (a campaign spans
+    #: editions); such an event registers first-party only.
+    registration_rule = models.CharField(
+        max_length=32,
+        choices=RegistrationRule.choices,
+        default=RegistrationRule.OPEN,
+        db_default=RegistrationRule.OPEN,
+    )
+    referral_campaign = models.ForeignKey(
+        "courses.RegistrationCampaign",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    referral_cohort = models.ForeignKey(
+        "courses.Cohort",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    referral_threshold = models.PositiveSmallIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(registration_rule="open")
+                | Q(
+                    registration_rule="course_referrals",
+                    referral_campaign__isnull=False,
+                    referral_cohort__isnull=False,
+                    referral_threshold__gte=1,
+                ),
+                name="event_operator_config_referral_rule_complete",
+            ),
+        ]
         permissions = [
             ("view_event_admin", "View events in Studio and admin API"),
             ("manage_events", "Create, edit, publish, cancel, and complete events"),
@@ -458,3 +517,50 @@ class EventCohort(models.Model):
 
     def __str__(self) -> str:
         return f"event-cohort:{self.event_id}:{self.cohort_id}"
+
+
+class CohortSignupEvents(models.Model):
+    """The events a course cohort's confirmed signups are registered for.
+
+    One row per ``courses.Cohort``, written only by the Studio "Signup events"
+    page (``studio_courses``).  ``kickoff_event`` is the cohort's launch/kickoff
+    event and ``event_series`` an optional event series whose occurrences belong
+    to the cohort.  When a registration for this cohort becomes a confirmed
+    signup (an application: once approved), ``event_registrants.signup_events``
+    gives the learner a normal confirmed seat at each linked event that is
+    published and has not started yet -- the kickoff and the series occurrences
+    together, each once.  Nothing here is inferred from titles or dates.
+    """
+
+    cohort = models.OneToOneField(
+        "courses.Cohort", on_delete=models.CASCADE, related_name="signup_events"
+    )
+    kickoff_event = models.ForeignKey(
+        "events.Event",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="kickoff_for_cohorts",
+    )
+    event_series = models.ForeignKey(
+        "events.EventSeries",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="signup_for_cohorts",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ("cohort_id",)
+
+    def __str__(self) -> str:
+        return f"cohort-signup-events:{self.cohort_id}"

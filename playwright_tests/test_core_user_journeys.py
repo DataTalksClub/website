@@ -3,8 +3,8 @@
 Covers the essential browser journeys that gate production promotion alongside
 ``test_homework_steps_save_resume_and_submit_at_desktop_and_mobile``:
 
-1. Course registration on the course page followed by clicking and confirming
-   the emailed confirmation link.
+1. Course registration on the course page, the onboarding questionnaire,
+   then clicking and confirming the emailed confirmation link.
 2. Email + password sign-in from ``/accounts/login/?next=...`` landing cleanly
    without redirect loops.
 3. Viewing a public course family page and navigating into its cohort page.
@@ -99,19 +99,27 @@ def test_course_registration_with_email_confirm_journey(page: Page, live_server,
         panel.locator('input[name="accepted_newsletter"]').check()
 
         panel.locator("[data-registration-submit]").click()
-        expect(page.locator("#register .registration-panel")).to_have_attribute(
-            "data-registration-state",
-            "check_email",
-        )
-        expect(page.locator("#register")).to_contain_text(learner_email)
+        # The shared onboarding entrance (issue #670): the three questions,
+        # then the emailed link.
+        expect(page).to_have_url(f"{live_server.url}/onboarding/course/")
+        expect(
+            page.get_by_role("heading", name="Register for Core Registration Zoomcamp", level=1)
+        ).to_be_visible()
+        expect(page.locator("#id_email")).to_have_value(learner_email)
+        page.get_by_label("Who are you?").fill("A core journey learner")
+        page.get_by_label("What do you do?").fill("Synthetic pipelines")
+        page.get_by_label("Where do you work or study?").fill("Synthetic University")
+        page.get_by_role("button", name="Register", exact=True).click()
+        expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
+        expect(page.get_by_text(learner_email).first).to_be_visible()
         assert not CourseRegistration.objects.filter(user__email=learner_email).exists()
 
         delivery = EmailDelivery.objects.filter(
-            template_key="course-registration-pending",
+            template_key="onboarding-verify",
             recipient_email=learner_email,
         ).latest("pk")
         confirm_url = str(delivery.context_data["confirm_url"])
-        confirm_path = confirm_url[confirm_url.index("/courses/") :]
+        confirm_path = confirm_url[confirm_url.index("/onboarding/") :]
 
         confirm_resp = page.goto(f"{live_server.url}{confirm_path}")
         assert confirm_resp is not None and confirm_resp.status == 200
@@ -119,7 +127,7 @@ def test_course_registration_with_email_confirm_journey(page: Page, live_server,
         # Opening the emailed link via GET never registers a learner (mail-scanner safe).
         assert not CourseRegistration.objects.filter(user__email=learner_email).exists()
 
-        page.locator("[data-registration-confirm-button]").click()
+        page.get_by_role("button", name="Confirm my email", exact=True).click()
         expect(page.locator("#register .registration-panel")).to_have_attribute(
             "data-registration-state",
             "done",

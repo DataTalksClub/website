@@ -1,0 +1,102 @@
+/* The event series page (/events/series/<slug>/): hero, schedule, and the
+   upcoming/past session groups.  Loaded only by that page. */
+
+:root {
+  --page: var(--lavender);
+}
+
+.series-hero {
+  padding-bottom: var(--space-6);
+}
+
+.series-hero .breadcrumbs {
+  margin-bottom: var(--space-3);
+}
+
+.series-eyebrow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-3);
+}
+
+.series-schedule,
+.series-summary-meta {
+  color: var(--muted);
+  font-size: 0.92rem;
+}
+
+.series-schedule {
+  font-weight: 500;
+}
+
+.series-description {
+  margin-top: var(--space-4);
+  max-width: 42em;
+}
+
+.series-description > :first-child {
+  margin-top: 0;
+}
+
+.series-description > :last-child {
+  margin-bottom: 0;
+}
+
+.series-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-5);
+}
+
+.series-summary-meta {
+  margin: 0;
+}
+
+.series-registration {
+  flex-basis: 100%;
+}
+
+.series-register-form .registration-actions {
+  border-top: 0;
+  padding-top: 0;
+}
+
+/* Keep the form above the event card's full-area link. */
+.series-skip {
+  z-index: 1;
+}
+
+.series-sessions {
+  padding-top: var(--space-6);
+  padding-bottom: var(--space-7);
+}
+
+.series-group + .series-group {
+  margin-top: var(--space-7);
+}
+
+.series-section-heading {
+  font-size: clamp(1.3rem, 2.2vw, 1.65rem);
+  letter-spacing: -0.02em;
+  margin: 0 0 var(--space-4);
+}
+
+.series-count {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+@media (max-width: 47.99rem) {
+  .series-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .series-actions .cta {
+    width: 100%;
+  }
+}

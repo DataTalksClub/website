@@ -2,9 +2,13 @@
   "Sponsored by" and each sponsor's logo (its name when the directory has no
   logo), linked to the sponsor's /sponsors entry or, when it is not listed
   there, to its own site.  ``sponsors`` is the event record's list
-  (events.sponsors.sponsor_entries).
+  (events.sponsors.sponsor_entries) or a course family's
+  (courses.views.course_page_context._family_sponsors).  ``hide_label`` drops
+  the "Sponsored by" label where a heading already names the block.
 {% endcomment %}
-<span class="event-sponsors-label">Sponsored by</span>
+{% if not hide_label %}
+  <span class="event-sponsors-label">Sponsored by</span>
+{% endif %}
 {% for sponsor in sponsors %}
   {% if sponsor.url %}
     <a

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import os
 import uuid
 from typing import Any
@@ -13,6 +15,10 @@ from dtc_cli.config import ConfigError, resolve_credentials
 
 class APIError(RuntimeError):
     """HTTP or API error returned by the management server."""
+
+
+class EdgeBlockedError(APIError):
+    """CloudFront/WAF refused the request before it reached the server."""
 
 
 def _is_cloudfront_block(response: httpx.Response) -> bool:
@@ -111,7 +117,7 @@ class DtcClient:
             if _is_cloudfront_block(response):
                 cf_id = response.headers.get("x-amz-cf-id", "")
                 suffix = f" (cf_id={cf_id})" if cf_id else ""
-                raise APIError(
+                raise EdgeBlockedError(
                     f"HTTP 403 (CloudFront/WAF blocked request{suffix}): "
                     "check request body size (edge WAF caps single bodies at 8 KB) "
                     "or IPv4/IPv6 routing."
@@ -141,6 +147,41 @@ class DtcClient:
             headers.update(extra_headers)
         return self._request("POST", path, json=json_body or {}, headers=headers)
 
+    def post_gzip(
+        self,
+        path: str,
+        *,
+        json_body: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """POST ``json_body`` gzip-encoded (the management API reads gzip bodies)."""
+
+        headers = {
+            "Idempotency-Key": idempotency_key or str(uuid.uuid4()),
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+        }
+        return self._request("POST", path, content=gzip_body(json_body), headers=headers)
+
+
+def gzip_body(body: dict[str, Any]) -> bytes:
+    """``body`` as the gzip-encoded JSON bytes ``post_gzip`` sends.
+
+    ``mtime=0`` keeps the bytes the same for the same body.
+    """
+
+    return gzip.compress(json.dumps(body).encode("utf-8"), compresslevel=9, mtime=0)
+
+    def put(
+        self,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"Idempotency-Key": idempotency_key or str(uuid.uuid4())}
+        return self._request("PUT", path, json=json_body or {}, headers=headers)
+
     def patch(
         self,
         path: str,
@@ -152,9 +193,11 @@ class DtcClient:
         return self._request("PATCH", path, json=json_body or {}, headers=headers)
 
 
-def get_client(url: str | None = None, token: str | None = None) -> DtcClient:
+def get_client(
+    url: str | None = None, token: str | None = None, *, timeout: float = 30.0
+) -> DtcClient:
     try:
         base, secret = resolve_credentials(url=url, token=token)
     except ConfigError as exc:
         raise APIError(str(exc)) from exc
-    return DtcClient(base, secret)
+    return DtcClient(base, secret, timeout=timeout)

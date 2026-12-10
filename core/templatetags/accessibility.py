@@ -174,3 +174,67 @@ def accessibility_error_id(field: BoundField) -> str:
 @register.inclusion_tag("accessibility/error_summary.html")
 def accessibility_error_summary(form) -> dict[str, object]:
     return {"form": form}
+
+
+@register.simple_tag
+def signup_form_layout(form, consents: str = "", skip: str = "") -> dict[str, list[BoundField]]:
+    """Split ``form`` for ``forms/_signup_form.html``.
+
+    ``hidden``: hidden inputs; ``fields``: every other field in form order
+    (a checkbox among them is drawn as a consent row in place); ``consents``:
+    the comma-separated checkbox names drawn after the fields, in that order.
+    ``skip`` names fields the caller draws elsewhere or not at all.
+    """
+
+    consent_names = [name.strip() for name in consents.split(",") if name.strip()]
+    skipped = {name.strip() for name in skip.split(",") if name.strip()}
+    hidden: list[BoundField] = []
+    fields: list[BoundField] = []
+    for field in form:
+        if field.name in skipped:
+            continue
+        if field.is_hidden:
+            hidden.append(field)
+        elif field.name not in consent_names:
+            fields.append(field)
+    drawn = [form[name] for name in consent_names if name in form.fields]
+    return {"hidden": hidden, "fields": fields, "consents": [f for f in drawn if not f.is_hidden]}
+
+
+@register.simple_tag
+def weekly_signup_form(download, email="", error="", error_field=""):
+    """The course download's Weekly signup form (``account/_course_interest_form.html``)."""
+
+    from accounts.services.course_interest import weekly_signup_form as build
+
+    return build(download, email=email or "", error=error or "", error_field=error_field or "")
+
+
+@register.simple_tag
+def newsletter_signup_form(input_id="newsletter-email", email=""):
+    """The newsletter signup's one email field (``core/_newsletter_signup_form.html``)."""
+
+    from core.newsletter import newsletter_signup_form as build
+
+    return build(input_id=input_id, email=email or "")
+
+
+@register.simple_tag(takes_context=True)
+def event_signup_form(context, event):
+    """The event registration card's fields (``public/_event_registration_card.html``).
+
+    A signed-out visitor is always asked for the newsletter; a member only
+    when ``event_asks_newsletter``.  ``?registered=`` names a refused field.
+    """
+
+    from content.public_views import event_signup_form as build
+
+    request = context.get("request")
+    user = getattr(request, "user", None)
+    signed_in = bool(getattr(user, "is_authenticated", False))
+    return build(
+        event,
+        asks_newsletter=bool(context.get("event_asks_newsletter")) or not signed_in,
+        newsletter_required=not context.get("newsletter_consent_optional"),
+        outcome=str(request.GET.get("registered") or "") if request is not None else "",
+    )

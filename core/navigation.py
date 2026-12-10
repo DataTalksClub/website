@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from community_base.kernel.services import ServiceContext, validate_actor_ref
+from django.conf import settings
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models import Prefetch
 from django.urls import NoReverseMatch, reverse
@@ -35,7 +36,7 @@ from core.models import (
     SiteNavigationEntry,
     SiteNavigationMenu,
 )
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +55,13 @@ NAVIGATION_TARGETS: tuple[tuple[str, str], ...] = (
     ("events", "Events"),
     ("course_list", "Courses"),
     ("academy:home", "Academy"),
+    ("resources", "Resources"),
     ("articles", "Blog"),
     ("podcast", "Podcast"),
     ("wiki-home", "Wiki"),
     ("books", "Books"),
     ("docs-home", "Docs"),
+    ("newsletter", "Newsletter"),
     ("faq-home", "FAQ"),
     ("sponsors", "Sponsors"),
     ("slack", "Slack"),
@@ -68,11 +71,13 @@ NAVIGATION_TARGET_CURRENT_KEYS = {
     "events": "events",
     "course_list": "courses",
     "academy:home": "academy",
+    "resources": "resources",
     "articles": "blog",
     "podcast": "podcast",
     "wiki-home": "wiki",
     "books": "books",
     "docs-home": "docs",
+    "newsletter": "newsletter",
     "faq-home": "faq",
     "sponsors": "sponsors",
     "slack": "slack",
@@ -86,22 +91,26 @@ DEFAULT_PRIMARY_NAVIGATION: tuple[tuple[str, str, str, int, bool], ...] = (
     ("wiki", "Wiki", "wiki-home", 6, True),
     ("books", "Books", "books", 7, True),
     ("docs", "Docs", "docs-home", 8, True),
-    ("sponsors", "Sponsors", "sponsors", 9, True),
-    ("slack", "Slack", "slack", 10, True),
+    ("newsletter", "Newsletter", "newsletter", 9, True),
+    ("sponsors", "Sponsors", "sponsors", 10, True),
+    ("slack", "Slack", "slack", 11, True),
+    ("resources", "Resources", "resources", 12, True),
 )
 # Ten same-weight links gave a first-time visitor no idea what mattered, so the
 # masthead groups the stored entries by what they are for.  Membership is keyed
 # by the entry's current key (one per target), so a relabelled or reordered entry
 # stays in its group.
 NAVIGATION_GROUPS: tuple[tuple[str, str, frozenset[str]], ...] = (
-    ("learn", "Learn", frozenset({"courses", "academy", "docs", "faq"})),
+    ("learn", "Learn", frozenset({"courses", "academy", "resources", "faq"})),
     ("community", "Community", frozenset({"events", "podcast", "slack"})),
-    ("read", "Read", frozenset({"blog", "wiki", "books"})),
+    ("read", "Read", frozenset({"blog", "wiki", "books", "docs", "newsletter"})),
 )
 _GROUP_BY_CURRENT_KEY = {
     current_key: key for key, _label, members in NAVIGATION_GROUPS for current_key in members
 }
 MASTHEAD_EXCLUDED_CURRENT_KEYS = frozenset({"sponsors"})
+#: Targets drawn only while their release flag is on (the page 404s otherwise).
+_FLAGGED_TARGETS = {"resources": "DOWNLOADS_CATALOG_ENABLED"}
 BASE_WRITE_REDACTED = (
     "authorization",
     "body",
@@ -466,15 +475,28 @@ def query_site_navigation(
     return _validate_stored_menu(serialize_navigation_menu(menu))
 
 
+_NAVIGATION_LABELS = frozenset({"core.sitenavigationmenu", "core.sitenavigationentry"})
+
+#: The masthead is read on every HTML render.  As with the site announcement
+#: (``core.site_settings``), the 5 s process-local entry mostly expired between
+#: one worker's requests and refilled from the primary; the shared tier (local
+#: Redis) serves every worker the same public entries, and a menu write
+#: replaces its generation at once and again on commit (intake fd400b73).
+_NAVIGATION_SHARED_CACHE: SharedTTLCache[str, tuple[JsonObject, ...]] = SharedTTLCache(
+    "site-primary-navigation",
+    ttl_seconds=300,
+    invalidated_by_labels=_NAVIGATION_LABELS,
+)
 _NAVIGATION_CACHE: MonotonicTTLCache[str, tuple[JsonObject, ...]] = MonotonicTTLCache(
-    invalidated_by_labels=frozenset({"core.sitenavigationmenu", "core.sitenavigationentry"}),
+    invalidated_by_labels=_NAVIGATION_LABELS,
 )
 
 
 def reset_public_navigation_cache() -> None:
-    """Drop the process-local public navigation cache."""
+    """Drop the public navigation cache, the process-local and the shared tier."""
 
     _NAVIGATION_CACHE.clear()
+    _NAVIGATION_SHARED_CACHE.clear()
 
 
 def _load_public_primary_navigation(*, using: str) -> tuple[JsonObject, ...]:
@@ -491,7 +513,10 @@ def public_primary_navigation(*, using: str = "default") -> tuple[JsonObject, ..
     try:
         public_entries = _NAVIGATION_CACHE.get_or_compute(
             using,
-            lambda: _load_public_primary_navigation(using=using),
+            lambda: _NAVIGATION_SHARED_CACHE.get_or_compute(
+                using,
+                lambda: _load_public_primary_navigation(using=using),
+            ),
         )
     except (DatabaseError, InvalidSiteNavigation) as error:
         logger.warning(
@@ -513,6 +538,8 @@ def _public_entries(entries: object) -> tuple[JsonObject, ...]:
         label = item.get("label")
         key = item.get("key")
         if not isinstance(target, str) or not isinstance(label, str) or not isinstance(key, str):
+            continue
+        if target in _FLAGGED_TARGETS and not getattr(settings, _FLAGGED_TARGETS[target], False):
             continue
         href = resolve_navigation_target(target)
         if not href:

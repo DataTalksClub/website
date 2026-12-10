@@ -179,6 +179,81 @@ class RegistrationCountTests(TestCase):
         )
         self.assertEqual(record["registration_count"], 1)
 
+    def test_the_six_table_stamps_are_read_in_one_statement(self) -> None:
+        from community_base.events.models import EventHost, Host
+        from django.core.cache import caches
+        from django.db.models import Count, Max
+
+        from content.models import EventSource
+        from core.request_cache import bind_request_memo, reset_request_memo
+        from core.ttl_cache import clear_all_ttl_caches
+
+        _native(self.event, "one-trip@example.test")
+        caches["default"].clear()
+        clear_all_ttl_caches()
+        token = bind_request_memo()
+        try:
+            with CaptureQueriesContext(connection) as captured:
+                stamp = _published_records_stamp()
+        finally:
+            reset_request_memo(token)
+        stamp_sql = [q["sql"] for q in captured.captured_queries if "CROSS JOIN" in q["sql"]]
+        self.assertEqual(len(stamp_sql), 1, captured.captured_queries)
+        for table in (
+            "events_event",
+            "events_host",
+            "events_eventhost",
+            "event_registrants_eventregistration",
+            "events_eventregistration",
+            "content_eventsource",
+        ):
+            self.assertIn(f'"{table}"', stamp_sql[0])
+
+        # Each part is the aggregate the stamp stood for when read on its own.
+        def alone(model: object, field: str) -> tuple[int, str]:
+            agg = model.objects.aggregate(total=Count("id"), latest=Max(field))  # type: ignore[attr-defined]
+            return (int(agg["total"] or 0), "" if agg["latest"] is None else str(agg["latest"]))
+
+        expected = [
+            alone(Host, "updated_at"),
+            alone(EventHost, "id"),
+            alone(ProviderRegistration, "updated_at"),
+            alone(NativeRegistration, "updated_at"),
+            alone(EventSource, "updated_at"),
+        ]
+        self.assertEqual([part[0] for part in stamp[1:6]], [part[0] for part in expected])
+        self.assertEqual(stamp[0][0], Event.objects.count())
+        self.assertEqual(stamp[4][0], NativeRegistration.objects.count())
+        self.assertNotEqual(stamp[4][1], "")
+
+    def test_one_worker_counts_for_every_worker_until_the_stamp_moves(self) -> None:
+        from django.core.cache import caches
+
+        from events import queries
+
+        def listed_count() -> int:
+            wanted = str(self.event.content_id)
+            record = next(r for r in published_event_records() if r["identity_id"] == wanted)
+            return int(record["registration_count"])
+
+        caches["default"].clear()
+        _native(self.event, "shared@example.test")
+        with patch.object(
+            queries,
+            "_registration_counts_by_event_id",
+            wraps=queries._registration_counts_by_event_id,
+        ) as counted:
+            self.assertEqual(listed_count(), 1)
+            # Another worker: no process-local caches, same stamps.
+            _cached_published_records.cache_clear()
+            self.assertEqual(listed_count(), 1)
+            self.assertEqual(counted.call_count, 1)
+            # A new registration moves the stamp, so the pair is counted afresh.
+            _native(self.event, "second@example.test")
+            _cached_published_records.cache_clear()
+            self.assertEqual(listed_count(), 2)
+            self.assertEqual(counted.call_count, 2)
+
 
 class RegistrationCountPageTests(TestCase):
     """The detail page and the hub row print the count, and it is never edge-cached."""
@@ -246,10 +321,16 @@ class RegistrationCountPageTests(TestCase):
 
         def measure() -> int:
             # Cold: the records are rebuilt, so the row fetch is measured too.
+            from core.runtime_config import reset_runtime_settings_cache
             from core.ttl_cache import clear_all_ttl_caches
 
             _cached_published_records.cache_clear()
             clear_all_ttl_caches()
+            # The settings stamp is re-read once its 5 s TTL lapses; under a
+            # loaded parallel run the inserts below can take longer than that,
+            # which added that one read to the second measure only.  Both
+            # measures start from a cold settings cache instead.
+            reset_runtime_settings_cache()
             with CaptureQueriesContext(connection) as captured:
                 response = self.client.get("/events")
             self.assertEqual(response.status_code, 200)

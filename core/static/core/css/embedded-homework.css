@@ -1,0 +1,146 @@
+/*
+ * Homework embedded in the course content: the cohort-free module homework
+ * page (/courses/<course>/<module>/homework) and the anchored-question block
+ * on a lesson page.  Loaded only by those pages
+ * ({% design_system_css "embedded-homework" %}).
+ *
+ * The homework reads as ONE prose document, like a lesson: the intro, then
+ * each authored "Question N" section with its answer directly below its text,
+ * then the closing notes.  The answer is a quiet inset under the section, not
+ * a card per question, and options are a plain list of radios/checkboxes.
+ */
+
+.eh-section {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-6);
+}
+
+.eh-section-head,
+.eh-options,
+.eh-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.eh-main > .callout,
+.eh-form {
+  max-width: var(--measure);
+}
+
+.eh-form {
+  display: grid;
+  gap: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+.eh-form > *,
+.eh-field > * {
+  min-width: 0;
+}
+
+/* One compact, sticky progress line instead of a row of step pills. */
+.eh-progress {
+  background: var(--page);
+  border-bottom: var(--rule);
+  margin: 0;
+  padding: var(--space-2) 0;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.eh-doc {
+  margin-top: var(--space-5);
+}
+
+.eh-q {
+  scroll-margin-top: var(--space-7);
+}
+
+/* A question section is a wrapper inside the prose block, so it repeats the
+   prose rhythm (design-system.css ".prose > * + *") for its own children. */
+.prose > * + :is(.eh-q, .eh-lead) {
+  margin-top: var(--space-6);
+}
+
+:is(.eh-q, .eh-lead) > * + * {
+  margin-top: var(--space-stack);
+}
+
+:is(.eh-q, .eh-lead) > * + :is(pre, .code-block, .prose-scroll, blockquote, figure),
+:is(.eh-q, .eh-lead) > :is(pre, .code-block, .prose-scroll, blockquote, figure) + * {
+  margin-top: var(--space-5);
+}
+
+:is(.eh-q, .eh-lead) > :is(h2, h3) + * {
+  margin-top: var(--space-3);
+}
+
+.eh-text {
+  white-space: pre-line;
+}
+
+/* The answer stands apart from the question text with the system's rule
+   above it, never a single-side accent rail (core.tests.test_design_accent_borders). */
+.eh-answer {
+  border: 0;
+  border-top: var(--rule);
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 var(--space-5);
+  min-inline-size: 0;
+  padding: var(--space-3) 0 var(--space-1);
+}
+
+.eh-answer-head {
+  font-weight: 700;
+  padding: 0;
+}
+
+.eh-q[data-answered="true"] .eh-status {
+  color: var(--ink);
+}
+
+.eh-option {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: var(--space-2);
+  line-height: 1.5;
+  min-height: 2.75rem;
+}
+
+.eh-option input {
+  accent-color: var(--green);
+  flex: none;
+}
+
+.eh-short {
+  max-width: 22rem;
+}
+
+.eh-answer-head,
+.eh-meta,
+.eh-result {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.eh-final {
+  border-top: var(--seam);
+  display: grid;
+  gap: var(--space-4);
+  padding-top: var(--space-5);
+}
+
+.eh-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-2);
+}

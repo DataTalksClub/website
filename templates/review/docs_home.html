@@ -41,8 +41,17 @@
   <div class="hero-split">
     <div class="docs-home-header">
       <h1 class="page-title" id="{{ docs_heading_id }}">{{ docs_heading_title }}</h1>
+      {% comment %}
+        The hero is the title, the source's one-sentence standfirst and search.
+        The source's "Start here" section is drawn as the first chapter below;
+        anything else the source writes after the standfirst stays here as prose
+        rather than being dropped.
+      {% endcomment %}
       <div class="prose docs-home-intro">
-        {{ docs_html|safe }}
+        {{ docs_intro.standfirst_html|safe }}
+        {% if not docs_intro.start_cards %}
+          {{ docs_intro.remainder_html|safe }}
+        {% endif %}
       </div>
       {% comment %}
         The field carries a visible label and real example queries: it used to be
@@ -51,7 +60,7 @@
       {% endcomment %}
       {% url 'docs-home' as docs_home_url %}
       {% with page_count=docs_total_pages|stringformat:"s" docs_plural=docs_total_pages|pluralize %}
-        {% include "core/_search_row.html" with action=docs_home_url input_id="docs-query" label="Search "|add:page_count|add:" documentation page"|add:docs_plural label_visible=True placeholder="e.g. certificate, GCP credits" value=docs_query classes="docs-search-block" %}
+        {% include "core/_search_row.html" with action=docs_home_url input_id="docs-query" label="Search "|add:page_count|add:" documentation page"|add:docs_plural label_visible=True placeholder="e.g. GCP credits" value=docs_query classes="docs-search-block" %}
       {% endwith %}
     </div>
     <div class="hero-art">
@@ -103,31 +112,57 @@
     </section>
   {% else %}
     {% comment %}
-      Four chapters, each opened by the family landing's own rule: a solid ink
-      rule and a band-head, and closed by the section's own link under it.  The first chapter takes
-      no rule -- the band seam above it is one.
+      Five chapters in reader order: one first step per reader, the course
+      guides, the logistics every Zoomcamp shares, the community's rules, and
+      its events.  Each opens with the family landing's rule and band-head; the
+      first takes no rule -- the band seam above it is one.
     {% endcomment %}
+    {% if docs_intro.start_cards %}
+      <section class="docs-chapter docs-chapter-first" aria-labelledby="docs-start-heading">
+        <div class="band-head">
+          <div>
+            <h2 id="docs-start-heading">{{ docs_intro.start_heading }}</h2>
+          </div>
+        </div>
+        <div class="card-grid card-grid-3 docs-start-cards">
+          {% for card in docs_intro.start_cards %}
+            <article class="card docs-start-card">
+              <h3>{{ card.title|safe }}</h3>
+              <div class="docs-start-body">{{ card.body_html|safe }}</div>
+            </article>
+          {% endfor %}
+        </div>
+        {% if docs_intro.remainder_html %}
+          <div class="prose docs-start-more">{{ docs_intro.remainder_html|safe }}</div>
+        {% endif %}
+      </section>
+    {% endif %}
+
     {% if docs_hub.families %}
-      <section class="docs-chapter docs-chapter-first" aria-labelledby="docs-courses-heading">
+      <section class="docs-chapter{{ docs_intro.start_cards|yesno:', docs-chapter-first' }}" aria-labelledby="docs-courses-heading">
         <div class="band-head">
           <div>
             <h2 id="docs-courses-heading">Course guides</h2>
-            <p>Every Zoomcamp guide holds the same pages, so the one you need is one click from here.</p>
+            <p>All our courses are free. Each card links to the same core pages of its guide.</p>
           </div>
         </div>
-        <div class="card-grid card-grid-3 docs-cards">
+        {% comment %}
+          Which pages a card links to, and in what order, is the Courses page's
+          own ``hub_card_pages`` front matter, so every card has the same link
+          block and a guide's extras stay inside the guide.  The card answers
+          the pointer with its border and title colour only: no arrow, no lift.
+        {% endcomment %}
+        <div class="card-grid docs-cards docs-pair-cards docs-course-cards">
           {% for guide in docs_hub.families %}
-            <article class="card interactive-card interactive-lift stretched-card-link docs-course-card">
+            <article class="card stretched-card-link docs-course-card">
               <div class="docs-course-figure">
                 {% include "core/_course_illustration.html" with family_slug=guide.family_slug sizes="96px" loading="lazy" only %}
               </div>
               <h3>
                 <a class="course-link" href="{{ guide.public_path }}">{{ guide.title }}</a>
               </h3>
-              {% if guide.description %}
-                <p>{{ guide.description }}</p>
-              {% endif %}
-              {% include "review/_docs_page_list.html" with pages=guide.pages list_class="docs-card-pages" only %}
+              <p class="docs-course-summary">{{ guide.description }}</p>
+              {% include "review/_docs_page_list.html" with pages=guide.card_pages list_class="docs-card-pages" only %}
             </article>
           {% endfor %}
         </div>
@@ -155,9 +190,9 @@
             {% endif %}
           </div>
         </div>
-        <div class="card-grid card-grid-3 docs-cards">
+        <div class="card-grid docs-cards docs-pair-cards docs-section-cards">
           {% for section in guide.sections %}
-            <article class="card interactive-card interactive-lift stretched-card-link docs-section-card">
+            <article class="card stretched-card-link docs-section-card">
               <h3>
                 <a class="course-link" href="{{ section.public_path }}">{{ section.title }}</a>
               </h3>
@@ -174,59 +209,31 @@
       </section>
     {% endfor %}
 
-    {% if docs_hub.platform %}
-      <section class="docs-chapter" aria-labelledby="docs-platform-heading">
-        <div class="band-head">
-          <div>
-            <h2 id="docs-platform-heading">Course platform and FAQ</h2>
-            <p>Submitting work, scores and the leaderboard, and the answers to the questions cohorts ask most.</p>
-          </div>
-        </div>
-        <div class="row-list">
-          {% for row in docs_hub.platform %}
-            <article class="list-row docs-index-row">
-              <div>
-                <h3>
-                  <a href="{{ row.public_path }}">{{ row.title }}</a>
-                </h3>
-                {% if row.pages %}
-                  <span class="mono-note">{{ row.page_count }} page{{ row.page_count|pluralize }}</span>
-                {% endif %}
-              </div>
-              {% include "review/_docs_page_list.html" with pages=row.pages only %}
-            </article>
-          {% endfor %}
-        </div>
-      </section>
-    {% endif %}
-
     {% if docs_hub.community %}
       <section class="docs-chapter" aria-labelledby="docs-community-heading">
         <div class="band-head">
           <div>
-            <h2 id="docs-community-heading">Community and activities</h2>
-            <p>Community guidelines, Slack help, jobs, and the events and workshops the community runs together.</p>
+            <h2 id="docs-community-heading">Community</h2>
+            <p>Join our Slack, read the rules for posting, and find or post a job.</p>
           </div>
         </div>
-        <div class="row-list">
-          {% for row in docs_hub.community %}
-            <article class="list-row docs-index-row">
-              <div>
-                <h3>
-                  <a href="{{ row.public_path }}">{{ row.title }}</a>
-                </h3>
-                {% if row.pages %}
-                  <span class="mono-note">{{ row.page_count }} page{{ row.page_count|pluralize }}</span>
-                {% endif %}
-              </div>
-              {% include "review/_docs_page_list.html" with pages=row.pages only %}
-            </article>
-          {% endfor %}
-        </div>
+        {% include "review/_docs_index_rows.html" with rows=docs_hub.community only %}
       </section>
     {% endif %}
 
-    {% if not docs_hub.families and not docs_hub.sectioned and not docs_hub.platform and not docs_hub.community %}
+    {% if docs_hub.activities %}
+      <section class="docs-chapter" aria-labelledby="docs-activities-heading">
+        <div class="band-head">
+          <div>
+            <h2 id="docs-activities-heading">Events and activities</h2>
+            <p>Our podcast, webinars and workshops, and how to take part.</p>
+          </div>
+        </div>
+        {% include "review/_docs_index_rows.html" with rows=docs_hub.activities only %}
+      </section>
+    {% endif %}
+
+    {% if not docs_hub.families and not docs_hub.sectioned and not docs_hub.community and not docs_hub.activities %}
       <p class="docs-empty">No documentation sections are available yet.</p>
     {% endif %}
   {% endif %}

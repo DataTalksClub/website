@@ -38,11 +38,36 @@ service `website-production-worker`, pinned to an image tag: the web
 follower does not update it, so move its image to web's after a release that
 changes job code.
 
-**Opt-outs are never overridden.** Before every push the site reads
-`GET /api/contacts/preferences` as `dtc-newsletter` and skips the address on a
-global unsubscribe, audience unsubscribe, client unsubscribe, hard bounce or
-complaint. A Relay that does not report these flags is treated as unknown
-(the job retries), never as "no opt-out".
+**Pacing and halting.** The Relay edge (CloudFront WAF) answers a bare
+HTTP 403 to any one IP above 300 requests per 5 minutes (Relay
+`docs/admin-api.md`). The site's web and worker share that address with live
+consent pushes and transactional mail, so a reconcile run takes at most a
+third of it: one Relay call every 3 s (100 per window, the export included;
+`NEWSLETTER_RECONCILE_CALL_INTERVAL` overrides), with at least 3.2 s between
+preference batches for Relay's 20-batch-per-minute limit. Each run logs its
+`relay_calls`. Transient errors use 2/4/8 s backoff. A 429 cools down for
+20 s, 40 s, then 8 s, or longer if the batch response requires it via
+`Retry-After`. The run halts (counts `halted=1`, rest `deferred`) on a 403, a
+429 that cannot be retried within the run, an unavailable or invalid
+preference batch, or five consecutive failed writes; an edge 403/429 on the
+export marks the run failed and halted. The continuation job is delayed
+15 min after a halt (30 s otherwise), so the chain resumes by itself; it
+stops after 300 parts or 20 h, before the next daily start, which picks up
+the rest. Pushed addresses are on the list by the next run, so the list
+itself is the checkpoint, and a re-push of the same address is an idempotent
+upsert. History: the first unpaced run (2026-12-08 04:30 UTC, >1,100 calls
+in ~3 min) drew an edge 403; at ~1 call/s (2026-12-09) the apply chain drew
+a 403 about every 3,000 pushes and briefly blocked a live registration push.
+Do not add network or CloudFront exceptions for it.
+
+**Opt-out checks.** Reconciliation reads
+`POST /api/contacts/preferences/batch` as `dtc-newsletter` with the `dtc`
+audience and the `newsletter` category. Before applying changes it checks
+up to 10 candidates at a time and skips global, audience and client
+unsubscribes, hard bounces, complaints and newsletter category opt-outs.
+Report-only runs check up to 100 candidates at a time. Missing or
+misaligned results defer writes, and invalid addresses are counted as gaps
+without sending them to Relay.
 
 ## Commands (counts only, never addresses)
 

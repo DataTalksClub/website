@@ -12,7 +12,10 @@ from django.test import SimpleTestCase
 
 ROOT = Path(__file__).resolve().parents[2]
 DESIGN_SYSTEM = (ROOT / "core/static/core/css/design-system.css").read_text()
-FAMILY_PAGE = (ROOT / "courses/templates/courses/course_family.html").read_text()
+# The family landing draws its public chapters from one partial (intake 912defc0).
+FAMILY_PAGE = (ROOT / "courses/templates/courses/course_family.html").read_text() + (
+    ROOT / "courses/templates/courses/_family_public_body.html"
+).read_text()
 
 
 class StageCardPartialTests(SimpleTestCase):

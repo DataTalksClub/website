@@ -168,14 +168,7 @@
     {% endif %}
   </section>
 
-  <section class="newsletter-chapter page-chapter" aria-labelledby="newsletter-faq-heading">
-    <div class="band-head">
-      <div>
-        <h2 id="newsletter-faq-heading">Questions before you subscribe</h2>
-      </div>
-    </div>
-    {% include "core/_faq.html" with items=newsletter.faq %}
-  </section>
+  {% include "core/_faq.html" with items=newsletter.faq heading="Questions before you subscribe" heading_id="newsletter-faq-heading" section_class="newsletter-chapter page-chapter" request=request only %}
 
   <section class="newsletter-chapter page-chapter" aria-labelledby="newsletter-close-heading">
     <div class="panel panel-mint panel-outlined newsletter-close-panel">

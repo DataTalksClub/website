@@ -7,6 +7,7 @@ from django.core.exceptions import ImproperlyConfigured
 from core.bootstrap import (
     RuntimeEnvironment,
     database_configuration,
+    database_pool_mode,
     parse_bool,
     parse_environment,
     parse_list,
@@ -19,12 +20,6 @@ from website.loginas_policy import can_login_as
 from .announcements import announcement_configuration
 from .operator_alerts import (
     NEWSLETTER_RECONCILE_APPLY as NEWSLETTER_RECONCILE_APPLY,
-)
-from .operator_alerts import (
-    OPERATOR_ALERT_TELEGRAM_BOT_TOKEN as OPERATOR_ALERT_TELEGRAM_BOT_TOKEN,
-)
-from .operator_alerts import (
-    OPERATOR_ALERT_TELEGRAM_CHAT_ID as OPERATOR_ALERT_TELEGRAM_CHAT_ID,
 )
 from .operator_alerts import OPS_ALERT_EMAIL as OPS_ALERT_EMAIL
 from .operator_alerts import OPS_ALERT_RELAY_SENDER_ID as OPS_ALERT_RELAY_SENDER_ID
@@ -66,6 +61,7 @@ def database_from_environment(
     return database_configuration(
         environment=environment,
         database_url=os.getenv("DATABASE_URL"),
+        pool_mode=database_pool_mode(os.getenv("DATABASE_POOL_MODE")),
     )
 
 
@@ -118,6 +114,11 @@ for _studio_timeout_name, _studio_timeout_value in (
     if _studio_timeout_value < 1:
         raise ImproperlyConfigured(f"{_studio_timeout_name} must be at least one second")
 CANONICAL_ORIGIN = os.getenv("CANONICAL_ORIGIN", "https://datatalks.club").rstrip("/")
+# Where a live event streams when it names no location of its own
+# (core.operational_settings.EVENT_DEFAULT_STREAM_URL; the database row wins).
+EVENT_DEFAULT_STREAM_URL = os.getenv(
+    "EVENT_DEFAULT_STREAM_URL", "https://www.youtube.com/@DataTalksClub/"
+).strip()
 # IndexNow verification key and post-deploy sitemap ping.  Empty disables both
 # the /<key>.txt endpoint (404) and the boot ping; production sets INDEXNOW_KEY
 # while dev/staging leave it unset.
@@ -145,6 +146,7 @@ INSTALLED_APPS = [
     "core.apps.CoreConfig",
     "academy.apps.AcademyConfig",
     "slack_access.apps.SlackAccessConfig",
+    "onboarding.apps.OnboardingConfig",
     "website.apps.WebsiteConfig",
     "accounts.apps.AccountsConfig",
     # D3.1a: the site-owned accounts extension app. It carries the identity
@@ -170,6 +172,7 @@ INSTALLED_APPS = [
     "community_base.homework_steps",
     "event_qna",
     "surveys.apps.SurveysConfig",
+    "partners.apps.PartnersConfig",
     "event_registrants",
     "studio.apps.StudioConfig",
     "management_api.apps.ManagementAPIConfig",
@@ -207,6 +210,9 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # Outermost: per-request phase timing (thread wait, CPU, SQL, Redis) for
+    # the access log; it must wrap every other middleware (intake bc7fe144).
+    "core.request_phases.RequestPhaseMiddleware",
     "website.cutover.ApexCutoverMiddleware",
     "core.redirect_usage.RedirectUsageLoggingMiddleware",
     # Off unless LEGACY_COURSES_HOST_ROUTING_ENABLED; see website/legacy_courses_host.py.
@@ -225,6 +231,13 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "core.middleware.RequestIdMiddleware",
+    # Splits sign-in requests (password POST, OAuth callbacks) into provider,
+    # hashing, SQL and session phases in one log line; inert elsewhere.
+    "accounts.signin_phases.SignInPhaseMiddleware",
+    # A passive timezone save of a zone the server rejects is answered here,
+    # before the read-your-own-writes pin and the session lookup can cost a
+    # primary statement (intake 3503a4c2).
+    "accounts.middleware.PassiveTimezoneRejectionMiddleware",
     "core.db_router.ReadReplicaMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "core.middleware.ReadinessProbeCommonMiddleware",
@@ -238,6 +251,9 @@ MIDDLEWARE = [
     # requests bypass) and inside ResponsePolicyMiddleware (so the outer
     # privacy policy still classifies served hits against the live request).
     # Disabled by default; production opts in explicitly.
+    # Caps anonymous leaderboard URLs per client with 429 + Retry-After;
+    # credentialed requests pass untouched (intake 9da950e8).
+    "core.anonymous_rate_limit.AnonymousLeaderboardRateLimitMiddleware",
     "core.page_cache.AnonymousPageCacheMiddleware",
     "accounts.middleware.DurableAccountSessionMiddleware",
     # BE-01: production /admin/ passes only for a break-glass principal.
@@ -246,6 +262,42 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
 ]
+
+# POST routes that read from the local standby until their first write, like
+# a GET (core.db_router).  Only routes whose pre-write reads tolerate the
+# standby's few-millisecond lag belong here: the homework step save checks
+# the draft revision in its UPDATE on the primary, and submit locks the draft
+# in a transaction (always primary).  The timezone preference save reads only
+# the session and user before its one UPDATE, and its passive calls usually
+# write nothing at all (intake 3503a4c2).  The provider sign-in start POSTs
+# read only the session and the provider app before they write the OAuth
+# state into the session (intake f4482c77).  The course registration POST
+# reads the session, the member and their registrations before its first
+# write; a duplicate that slips past a lagging read loses on the unique
+# (campaign, address) pair and answers with the existing row, and the
+# browser's own previous write pins it to the primary (intake 921b7eb3).
+DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
+    {
+        "registration_campaign",
+        "cohort_homework_step",
+        "homework_step",
+        "update_timezone_preference",
+        "google_login",
+        "github_login",
+        # The onboarding questionnaire submit reads the session, the member
+        # and the campaign, and the confirm click the session and the token's
+        # intent, before their first write; a token the standby has not
+        # replayed yet is looked up again on the primary (intake 3ce11420).
+        # Namespaced: another app's ``start`` or ``confirm`` is unaffected.
+        "onboarding:start",
+        "onboarding:confirm",
+    }
+)
+
+# A background thread per Gunicorn worker keeps one HTTPS connection to each
+# sign-in provider open (accounts.auth.start_provider_keepwarm).  Production
+# turns it on; tests and local runs never reach the providers.
+SOCIAL_PROVIDER_KEEPWARM = env_flag("SOCIAL_PROVIDER_KEEPWARM", default=False)
 
 LOGGING = {
     "version": 1,
@@ -360,6 +412,22 @@ ACCOUNT_USER_DISPLAY = "accounts.auth.user_display"
 # top, because the default cache is process-local.  Behind a reverse proxy
 # the client IP comes from X-Forwarded-For only when the proxy count is set.
 ALLAUTH_TRUSTED_PROXY_COUNT = int(os.getenv("ALLAUTH_TRUSTED_PROXY_COUNT", "0"))
+# Argon2id at the fastest of OWASP's equal-strength configurations on the
+# production CPU: m=7 MiB, t=5, p=1, ~31 ms per verify in the web container
+# (accounts/password_hashing.py has the measurements; intake 9faef1b6).
+# PBKDF2 hashes, and Argon2 hashes made with Django's default 100 MiB/t=2/p=8
+# (~278 ms), keep verifying and are rehashed on the next successful login,
+# without logging the member out of other browsers.
+PASSWORD_HASHERS = [
+    "accounts.password_hashing.OwaspArgon2idPasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2PasswordHasher",
+    "django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher",
+    "django.contrib.auth.hashers.BCryptSHA256PasswordHasher",
+    "django.contrib.auth.hashers.ScryptPasswordHasher",
+]
+# The stock database session store with fewer primary round trips per write;
+# same table and encoding (see accounts/session_store.py).
+SESSION_ENGINE = "accounts.session_store"
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {
@@ -388,11 +456,12 @@ LEGACY_COURSES_HOST_ROUTING_ENABLED = env_flag("LEGACY_COURSES_HOST_ROUTING_ENAB
 LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS = int(
     os.environ.get("LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS", "180")
 )
-# Operator recipients for the daily application digest (mirror of CMP's
-# registration digest): once a day the new pending registrations on campaigns
-# with ``requires_approval`` are summarized to these addresses plus the
-# default below via the ``application-digest-operator`` package mail purpose
-# (``courses.application_digest_jobs``). The service
+# Operator recipients for the daily registration digest (mirror of CMP's
+# registration digest): once a day the new registrations on every campaign are
+# counted (confirmed and unconfirmed; application campaigns add their review
+# link) and sent to these addresses plus the default below via the
+# ``registration-digest-operator`` package mail purpose
+# (``courses.registration_digest_jobs``). The service
 # normalizes, deduplicates and always retains the default. Admin-configurable
 # at runtime through the operator settings surface; the environment is the
 # boot-time value.
@@ -513,6 +582,24 @@ PUBLIC_MEDIA_S3_TIMEOUT_SECONDS = float(os.getenv("PUBLIC_MEDIA_S3_TIMEOUT_SECON
 PUBLIC_MEDIA_MAX_OBJECT_BYTES = int(
     os.getenv("PUBLIC_MEDIA_MAX_OBJECT_BYTES", str(8 * 1024 * 1024))
 )
+# Shared on-disk tier for verified originals and WebP variants
+# (content/media_disk_tier.py, intake fb007a68).  Production mounts
+# MEDIA_ROOT (/data/website-media) into both web replicas and the worker, so
+# the tier lives below it by default; the worker fills it and a web replica
+# reads it before Redis and S3.  An unset MEDIA_ROOT (a developer checkout)
+# leaves the tier off; a missing mount makes every tier call a no-op.
+_disk_tier_env = os.getenv("PUBLIC_MEDIA_DISK_TIER_ROOT", "").strip()
+PUBLIC_MEDIA_DISK_TIER_ROOT: Path | None = (
+    Path(_disk_tier_env)
+    if _disk_tier_env
+    else (Path(os.environ["MEDIA_ROOT"]) / "image-tier" if os.getenv("MEDIA_ROOT") else None)
+)
+# Image requests answer from the process's media index and refresh it on a
+# background thread instead of rebuilding it inside the request after a sync
+# (content.catalogue._MediaIndexHolder, intake fb007a68).
+CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH = env_flag(
+    "CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH", default=True
+)
 
 # Relay recipient-link bridge.  Since D1.2cb the package mail app owns the
 # open, click and unsubscribe routes and resolves the Relay base from
@@ -568,7 +655,7 @@ CONTENT_SYNC_CI = {
     "workflow_path": ".github/workflows/content-sync.yml",
     "ref": "refs/heads/main",
     "events": ("schedule", "workflow_dispatch", "repository_dispatch"),
-    "sources": ("dtc-content", "dtc-main-site", "dtc-faq"),
+    "sources": ("dtc-content", "dtc-faq", "dtc-docs"),
 }
 
 # community-base kernel declarations (D0.1a). JOBS_BACKEND and MAIL_BACKEND name
@@ -584,6 +671,7 @@ COMMUNITY_BASE: dict[str, Any] = {
     "MAIL_BACKEND": "relay",
     "STUDIO_TITLE": "DataTalks.Club Studio",
     "STUDIO_AUTHORIZER": "studio.auth.package_studio_authorizer",
+    "SERVICE_ANNOUNCEMENT_ADAPTER": "studio.announcement_adapter.DtcAnnouncementAdapter",
     # Admin CLI device login (community_base.device_login): approval mints a
     # management credential with the course-launch scopes, so the CLI works
     # like a Studio-issued scoped token. Only launch managers approve: the
@@ -594,6 +682,10 @@ COMMUNITY_BASE: dict[str, Any] = {
     # D4.1: canonical event routes carry the public ID, as they always
     # have on this site; slug-only spellings redirect.
     "EVENT_URL_STYLE": "public_id",
+    "EVENT_ENROLLMENT_GATE": "events.series_registration.may_enroll_series_member",
+    "EVENT_ENROLLMENT_SEATER": "events.series_registration.seat_series_member",
+    "EVENT_SERIES_AUDIENCE_PROVIDER": "events.series_mail.course_audience",
+    "EVENT_AUDIENCE_INVITATION_MAILER": "events.series_mail.invite_course_recipients",
     # Speakers are package Host rows; the site people catalogue owns
     # their profile pages, so the package resolves the path through
     # this hook at read time instead of storing a copy.
@@ -626,6 +718,13 @@ COMMUNITY_BASE: dict[str, Any] = {
     "RELAY_BASE_URL": os.getenv("RELAY_BASE_URL", ""),
     "RELAY_API_KEY": os.getenv("RELAY_API_KEY", ""),
     "RELAY_WEBHOOK_SECRET": os.getenv("RELAY_WEBHOOK_SECRET", ""),
+    # Scope of every service-announcement batch request; both are required at
+    # submission time (an unset one fails the job closed before any request).
+    # The website's documented gateway scope (_docs/runbooks/event-cli.md §7);
+    # the existing RELAY_API_KEY authorizes it. A transient batch creates no
+    # membership or subscription.
+    "RELAY_AUDIENCE": os.getenv("RELAY_AUDIENCE", "dtc"),
+    "RELAY_CLIENT": os.getenv("RELAY_CLIENT", "dtc-website"),
     # Bound on one GitHub source tarball, applied twice by the engine: to the
     # compressed bytes streamed to disk and to the summed size of the regular
     # files extracted from it. The package default (100 MB) is below the two
@@ -689,6 +788,10 @@ COMMUNITY_BASE: dict[str, Any] = {
 SLACK_INVITE_URL = os.getenv("SLACK_INVITE_URL", "")
 SLACK_MONITOR_TOKEN = os.getenv("SLACK_MONITOR_TOKEN", "")
 SLACK_WORKSPACE_ID = os.getenv("SLACK_WORKSPACE_ID", "")
+# Moderator (slack-mod-app) join-flow ban queue (#670 W4b). The ``website`` client
+# token lives only in the secret store; unset means join checks stay observe-only.
+MOD_API_URL = os.getenv("MOD_API_URL", "").strip()
+MOD_API_TOKEN = os.getenv("MOD_API_TOKEN", "").strip()
 
 # The consent text version every Academy signup records (academy.signups); it
 # changes only together with the Academy privacy notice.
@@ -717,3 +820,8 @@ CERTIFICATE_AWS_REGION = os.getenv("CERTIFICATE_AWS_REGION", "eu-west-1").strip(
 # Optional write-back of issued URLs to the legacy CMP (courses.datatalks.club); CLI-only.
 CMP_BASE_URL = os.getenv("CMP_BASE_URL", "https://courses.datatalks.club").strip().rstrip("/")
 CMP_STAFF_API_TOKEN = os.getenv("CMP_STAFF_API_TOKEN", "").strip()
+# The categorized Resources catalogue and its confirmed email download flow.
+DOWNLOADS_CATALOG_ENABLED = env_flag("DOWNLOADS_CATALOG_ENABLED", default=True)
+# The ungated PDF and optional newsletter signup are available only when
+# the catalogue and this gate are both explicitly disabled.
+DOWNLOADS_GATE_LEGACY_PDF = env_flag("DOWNLOADS_GATE_LEGACY_PDF", default=True)

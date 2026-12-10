@@ -1,0 +1,42 @@
+{% extends "core/content_page.html" %}
+{% comment %}
+  The rollover email's "Stay self-paced" link (`self_paced_stay_view`).  The
+  GET only shows this page: mail scanners follow links, so the learner leaves
+  the cohort only with the one explicit button.
+{% endcomment %}
+
+{% block document_title %}Stay self-paced - DataTalks.Club{% endblock %}
+
+{% block metadata %}<meta name="robots" content="noindex">{% endblock %}
+
+{% block header_band_class %}registration-hero{% endblock %}
+{% block header_attributes %}aria-labelledby="self-paced-stay-heading"{% endblock %}
+
+{% block page_header %}
+        <h1 id="self-paced-stay-heading">
+          {% if outcome == "ready" %}Stay self-paced?{% elif outcome == "done" %}You're self-paced{% elif outcome == "has_work" %}You already submitted work{% else %}This link does not work{% endif %}
+        </h1>
+{% endblock %}
+
+{% block page_content %}
+      <section class="registration-section" aria-labelledby="self-paced-stay-heading">
+        <div class="card registration-panel" data-self-paced-stay="{{ outcome }}">
+          {% if outcome == "ready" %}
+            <p class="registration-note">
+              {% if cohort %}You're in the {{ cohort.year }} cohort of {{ course_title }}. Staying self-paced takes you out of it: you keep the materials and your progress, but your homework and projects are not graded.{% else %}We won't move you into the next cohort of {{ course_title }}.{% endif %}
+            </p>
+            <form method="post">
+              {% csrf_token %}
+              <button class="cta cta-primary interactive-lift" type="submit" data-self-paced-stay-button>Stay self-paced</button>
+            </form>
+          {% elif outcome == "done" %}
+            <p class="registration-note">You're learning {{ course_title }} at your own pace. We won't move you into a live cohort. You can change that on your home page.</p>
+            <p class="registration-note"><a href="{% url 'home' %}">Go to your home page</a></p>
+          {% elif outcome == "has_work" %}
+            <p class="registration-note">You have already submitted homework or a project in this cohort, so we kept you in it.</p>
+          {% else %}
+            <p class="registration-note">We could not find a registration for this link. It may have expired; you can change this on your home page.</p>
+          {% endif %}
+        </div>
+      </section>
+{% endblock %}

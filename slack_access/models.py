@@ -1,9 +1,23 @@
 """Website approval and accountability; no provider secrets or raw events."""
 
 import uuid
+from datetime import timedelta
 
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
+
+#: How long one site-owned DTC invite stays redeemable, in the email and on the
+#: request page alike. Unrelated to the upstream Slack destination's lifecycle.
+DTC_INVITE_LIFETIME = timedelta(hours=24)
+
+
+class Suspension(models.TextChoices):
+    """Why a website suspension exists. Only ``join_flow`` can be appealed on the site."""
+
+    NONE = "", "Not suspended"
+    ABUSE = "abuse", "Moderation (abuse)"
+    JOIN_FLOW = "join_flow", "Joined before completing approval"
 
 
 class Membership(models.Model):
@@ -19,6 +33,8 @@ class Membership(models.Model):
     sponsor = models.ForeignKey("self", null=True, blank=True, on_delete=models.PROTECT)
     present = models.BooleanField(default=True)
     banned_at = models.DateTimeField(null=True, blank=True)
+    #: Set together with ``banned_at``; blank on an older ban means moderation.
+    suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True)
     observed_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -55,6 +71,8 @@ class Application(models.Model):
     redirect_digest = models.CharField(max_length=64, blank=True)
     redirect_issued_at = models.DateTimeField(null=True, blank=True)
     redirect_consumed_at = models.DateTimeField(null=True, blank=True)
+    #: Why a ``banned`` application was revoked; blank on an older ban means moderation.
+    suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -65,6 +83,70 @@ class Application(models.Model):
 
     def __str__(self):
         return f"slack-application:{self.pk}"
+
+    @property
+    def invite_expires_at(self):
+        if not self.redirect_digest or self.redirect_issued_at is None:
+            return None
+        return self.redirect_issued_at + DTC_INVITE_LIFETIME
+
+    def invite_status(self, now=None):
+        """``used``, ``active`` or ``expired`` for the current DTC invite.
+
+        ``expired`` also covers an approval with no invite yet (or one cleared
+        by a join, ban or rejection); only an approved, unconsumed application
+        can act on it.
+        """
+
+        if self.redirect_consumed_at:
+            return "used"
+        expires_at = self.invite_expires_at
+        if expires_at is not None and expires_at > (now or timezone.now()):
+            return "active"
+        return "expired"
+
+
+class LinkedInEvidence(models.Model):
+    """The second approval route: proof of ownership of a verified LinkedIn profile.
+
+    One row per application. The short one-time ``code`` is bound to that request
+    and shown to the applicant, who publishes it in a public LinkedIn post; it is
+    not a secret, so it is stored as is. A reviewer checks the submitted post and
+    profile and records the outcome. Evidence never creates an invitation edge.
+    """
+
+    class Status(models.TextChoices):
+        AWAITING = "awaiting", "Awaiting the applicant's post"
+        SUBMITTED = "submitted", "Submitted for review"
+        VERIFIED = "verified", "Verified by a reviewer"
+        MISMATCHED = "mismatched", "Needs resubmission"
+
+    class Issue(models.TextChoices):
+        MISSING = "missing", "We could not find the post"
+        PRIVATE = "private", "The post is not public"
+        MISMATCHED = "mismatched", "The post does not match"
+
+    application = models.OneToOneField(
+        Application, on_delete=models.CASCADE, related_name="linkedin_evidence"
+    )
+    code = models.CharField(max_length=16, unique=True)
+    profile_url = models.URLField(max_length=500, blank=True)
+    post_url = models.URLField(max_length=500, blank=True)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.AWAITING)
+    issue = models.CharField(max_length=16, choices=Issue.choices, blank=True)
+    submitted_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"slack-linkedin-evidence:{self.pk}"
 
 
 class JoinObservation(models.Model):
@@ -106,6 +188,39 @@ class Decision(models.Model):
         return f"slack-decision:{self.pk}"
 
 
+class InviteDestination(models.Model):
+    """The upstream shared Slack invite, encrypted at rest and never rendered back.
+
+    This is the *upstream* destination with its own Slack-side lifecycle. It is
+    distinct from the site's 24-hour, account-bound DTC invite on ``Application``.
+    One row at most (``key="slack-invite"``); its absence means the deployment
+    environment value applies.
+    """
+
+    key = models.CharField(max_length=32, primary_key=True, default="slack-invite")
+    ciphertext = models.TextField()
+    rotated_at = models.DateTimeField()
+    rotated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    class Meta:
+        permissions = [
+            (
+                "manage_invite_destination",
+                "Set or rotate the protected upstream Slack invite destination",
+            ),
+        ]
+
+    def __str__(self):
+        # Never the value: only its identity.
+        return f"slack-invite-destination:{self.key}"
+
+
 class ActionBucket(models.Model):
     subject_hash = models.CharField(max_length=64, primary_key=True)
     window_started_at = models.DateTimeField(db_index=True)
@@ -114,3 +229,254 @@ class ActionBucket(models.Model):
 
     def __str__(self):
         return "slack-action-counter"
+
+
+class RosterSnapshot(models.Model):
+    """One read of the complete Slack roster; only complete imports can be the baseline."""
+
+    workspace_id = models.CharField(max_length=32)
+    captured_at = models.DateTimeField()
+    complete = models.BooleanField(default=False)
+    is_baseline = models.BooleanField(default=False)
+    failure = models.CharField(max_length=32, blank=True)
+    # Aggregate counts only; never identities, emails or provider payloads.
+    counts = models.JSONField(default=dict)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace_id"],
+                condition=models.Q(is_baseline=True),
+                name="slack_roster_one_baseline_per_workspace",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_baseline=False) | models.Q(complete=True),
+                name="slack_roster_baseline_is_complete",
+            ),
+        ]
+
+    def __str__(self):
+        return f"slack-roster-snapshot:{self.pk}"
+
+
+class RosterMember(models.Model):
+    """Protected per-account Slack state, keyed by workspace and Slack member ID."""
+
+    class SlackState(models.TextChoices):
+        ACTIVE = "active", "Active"
+        DEACTIVATED = "deactivated", "Deactivated"
+
+    workspace_id = models.CharField(max_length=32)
+    slack_user_id = models.CharField(max_length=32)
+    membership = models.OneToOneField(
+        Membership, on_delete=models.PROTECT, related_name="roster_account"
+    )
+    slack_state = models.CharField(max_length=16, choices=SlackState.choices)
+    # Active human at the cutover baseline: already validated, no approval needed.
+    baseline_validated = models.BooleanField(default=False)
+    baseline_snapshot = models.ForeignKey(
+        RosterSnapshot, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    last_snapshot = models.ForeignKey(
+        RosterSnapshot, null=True, blank=True, on_delete=models.PROTECT, related_name="+"
+    )
+    state_source = models.CharField(
+        max_length=16, choices=[("roster", "Roster export"), ("moderator", "Moderator outcome")]
+    )
+    state_recorded_at = models.DateTimeField()
+    moderator_ref = models.CharField(max_length=128, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace_id", "slack_user_id"], name="slack_roster_member_identity"
+            )
+        ]
+
+    def __str__(self):
+        return f"slack-roster-member:{self.pk}"
+
+
+class InvitationEdge(models.Model):
+    """Directed voucher -> invitee accountability; never deleted or reparented."""
+
+    class Source(models.TextChoices):
+        VOUCH = "vouch", "Member vouch"
+        HISTORICAL = "historical_evidence", "Historical evidence"
+
+    voucher = models.ForeignKey(
+        Membership, on_delete=models.PROTECT, related_name="invitation_edges"
+    )
+    invitee = models.OneToOneField(
+        Membership, on_delete=models.PROTECT, related_name="inviter_edge"
+    )
+    application = models.ForeignKey(
+        Application, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    source = models.CharField(max_length=24, choices=Source.choices)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~models.Q(voucher=models.F("invitee")),
+                name="slack_invitation_edge_not_self",
+            )
+        ]
+
+    def __str__(self):
+        return f"slack-invitation-edge:{self.pk}"
+
+
+class MemberJoinEvent(models.Model):
+    """One Slack ``team_join`` reported by the authenticated Dapier callback (#670).
+
+    Idempotent twice over: one row per Slack ``event_id`` and one per
+    (workspace, member). A redelivered or delayed event for the same member
+    returns this row and never repeats an action. The reported email is used
+    only transiently for matching; the row keeps the matched account id or the
+    ambiguity flag, never the address.
+    """
+
+    class Classification(models.TextChoices):
+        BASELINE = "baseline", "Baseline member"
+        WEBSITE_APPROVED = "website_approved", "Website approved"
+        REVIEW = "review", "Needs review"
+        OUTSIDE_FLOW = "outside_flow", "Outside the approval flow"
+
+    class IntendedAction(models.TextChoices):
+        NONE = "none", "No action"
+        REVIEW = "review", "Review"
+        MODERATOR_BAN = "moderator_ban", "Moderator ban queue"
+
+    class Enforcement(models.TextChoices):
+        OBSERVED = "observed", "Observation only"
+        NOT_APPLICABLE = "not_applicable", "No enforcement needed"
+        BEFORE_CUTOVER = "before_cutover", "Joined before enforcement started"
+        ENQUEUED = "enqueued", "Handed to enforcement"
+
+    class Suspension(models.TextChoices):
+        """Progress of one enforced join through Moderator and the appeal (W4b)."""
+
+        NONE = "", "None"
+        REQUESTED = "requested", "Moderator item recorded, awaiting Slack deactivation"
+        SUSPENDED = "suspended", "Slack deactivation confirmed, suspended"
+        REINSTATING = "reinstating", "Appeal approved, awaiting Slack reactivation"
+        REINSTATED = "reinstated", "Slack reactivation confirmed"
+
+    class Notice(models.TextChoices):
+        NONE = "", "Not sent"
+        SENT = "sent", "Suspension email sent"
+        NO_IDENTITY = "no_identity", "No DTC account matched: no email"
+        NO_ADDRESS = "no_verified_address", "No verified address: no email"
+        MODERATION_BAN = "moderation_ban", "Already under a moderation ban: no email"
+
+    class Outcome(models.TextChoices):
+        UNRECORDED = "", "Not recorded"
+        LEGITIMATE = "confirmed_legitimate", "Confirmed legitimate"
+        BYPASS = "confirmed_bypass", "Confirmed bypass"
+        UNKNOWN = "unknown", "Unknown"
+
+    event_id = models.CharField(max_length=128, unique=True)
+    workspace_id = models.CharField(max_length=32)
+    slack_user_id = models.CharField(max_length=32)
+    event_time = models.DateTimeField()
+    received_at = models.DateTimeField(auto_now_add=True)
+    classification = models.CharField(max_length=24, choices=Classification.choices)
+    reason = models.CharField(max_length=32)
+    intended_action = models.CharField(max_length=16, choices=IntendedAction.choices)
+    mode = models.CharField(max_length=8, choices=[("observe", "Observe"), ("enforce", "Enforce")])
+    enforcement = models.CharField(max_length=16, choices=Enforcement.choices)
+    enforcement_requested_at = models.DateTimeField(null=True, blank=True)
+    email_present = models.BooleanField(default=False)
+    identity_ambiguous = models.BooleanField(default=False)
+    matched_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    application = models.ForeignKey(
+        Application, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    redeliveries = models.PositiveIntegerField(default=0)
+    last_redelivered_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=24, choices=Outcome.choices, blank=True, default="")
+    outcome_recorded_at = models.DateTimeField(null=True, blank=True)
+    outcome_recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    # --- Enforcement (W4b): the Moderator item and the confirmed Slack result. ---
+    #: ``join-<sha256>``: the one Moderator item for this (workspace, member).
+    moderator_id = models.CharField(max_length=80, blank=True)
+    moderator_recorded_at = models.DateTimeField(null=True, blank=True)
+    #: A fixed code when Moderator refused or was unreachable; never provider text.
+    moderator_error = models.CharField(max_length=32, blank=True)
+    suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True, default="")
+    #: Moderator's last confirmed Slack status (``deactivated`` or ``active``).
+    slack_status = models.CharField(max_length=16, blank=True)
+    slack_checked_at = models.DateTimeField(null=True, blank=True)
+    last_polled_at = models.DateTimeField(null=True, blank=True)
+    deactivation_confirmed_at = models.DateTimeField(null=True, blank=True)
+    reactivation_confirmed_at = models.DateTimeField(null=True, blank=True)
+    notice = models.CharField(max_length=24, choices=Notice.choices, blank=True, default="")
+    notice_recorded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["workspace_id", "slack_user_id"], name="slack_member_join_identity"
+            )
+        ]
+        indexes = [models.Index(fields=["classification"], name="slack_member_join_class")]
+        permissions = [
+            ("ingest_member_joins", "Report Slack member joins through the join callback"),
+            ("manage_join_enforcement", "Switch Slack join checks between observe and enforce"),
+        ]
+
+    def __str__(self):
+        return f"slack-member-join:{self.pk}"
+
+
+class JoinFlowAppeal(models.Model):
+    """The appeal of one join-flow suspension (#670 W4b); abuse bans have none.
+
+    Opened when the Slack deactivation is confirmed for a join matched to a DTC
+    account. The evidence is the account's own Slack request (``application``):
+    a member vouch or reviewed LinkedIn ownership evidence, as for a new request.
+    Staff approve or decline. Approval asks Moderator to reactivate the same
+    Slack account; the outcome email follows the confirmed result.
+    """
+
+    class State(models.TextChoices):
+        OPEN = "open", "Open"
+        APPROVED = "approved", "Approved"
+        DECLINED = "declined", "Declined"
+
+    join = models.OneToOneField(MemberJoinEvent, on_delete=models.CASCADE, related_name="appeal")
+    application = models.ForeignKey(
+        Application, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    state = models.CharField(max_length=16, choices=State.choices, default=State.OPEN)
+    route = models.CharField(
+        max_length=16, blank=True, choices=[("vouch", "Member vouch"), ("linkedin", "LinkedIn")]
+    )
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    reinstatement_requested_at = models.DateTimeField(null=True, blank=True)
+    outcome_notified_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"slack-join-appeal:{self.pk}"

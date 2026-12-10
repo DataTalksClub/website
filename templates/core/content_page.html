@@ -16,6 +16,9 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% if cohort_noindex %}
+      <meta name="robots" content="noindex, follow">
+    {% endif %}
     <script>
       document.documentElement.classList.remove("no-js");
       document.documentElement.classList.add("js");
@@ -26,7 +29,9 @@
     {% block metadata %}
       {% canonical_link canonical_url %}
     {% endblock %}
-    {% design_system_css %}
+    {% block design_system_css %}
+      {% design_system_css %}
+    {% endblock %}
     <style>
       {% include "core/_studio_corner_link_styles.html" %}
       {% block page_styles %}

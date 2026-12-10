@@ -1,9 +1,12 @@
+from urllib.parse import quote, urlsplit
+
 from django import template
 from django.template.defaultfilters import stringfilter
+from django.urls import reverse
 from django.utils.html import urlize as urlize_impl
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import format_user_datetime
+from accounts.services.timezones import format_user_datetime, format_user_timezone
 
 register = template.Library()
 
@@ -22,6 +25,17 @@ def urlize_target_blank(value, limit=30, autoescape=None):
     return mark_safe(target_blank_value)
 
 
+@register.simple_tag(takes_context=True)
+def login_next_url(context):
+    """The login URL that returns the visitor to the page they are on."""
+
+    login_url = reverse("login")
+    request = context.get("request")
+    if request is None:
+        return login_url
+    return f"{login_url}?next={quote(request.get_full_path(), safe='/')}"
+
+
 @register.filter
 def user_datetime(value, user):
     return format_user_datetime(value, user)
@@ -35,6 +49,22 @@ def user_date_short(value, user):
     instant in the same timezone, written short enough to sit on one summary row.
     """
     return format_user_datetime(value, user, fmt="%b %-d")
+
+
+@register.filter
+def user_deadline(value, user):
+    """Render a deadline in the schedule voice the rest of the site uses.
+
+    "Mon 8 Nov 2021, 00:59": the cohort page's compact assignment rows put it
+    on a quiet line under the title, in the viewer's timezone.
+    """
+    return format_user_datetime(value, user, fmt="%a %-d %b %Y, %H:%M")
+
+
+@register.filter
+def user_timezone(value, user):
+    """The timezone a ``user_deadline`` is shown in: "GMT+01:00 Europe/Berlin"."""
+    return format_user_timezone(value, user)
 
 
 @register.filter
@@ -64,3 +94,29 @@ def thousands(value):
         return f"{int(value):,}"
     except (TypeError, ValueError):
         return value
+
+
+LINK_LABEL_MAX_LENGTH = 48
+
+
+@register.filter
+def link_label(url):
+    """A readable label for a pasted link: host and path, shortened.
+
+    "https://www.linkedin.com/posts/jane_mlzoomcamp-activity-7123/" reads
+    "linkedin.com/posts/jane_mlzoomcamp-activity-7123"; a path longer than
+    the label keeps its start and ends in an ellipsis. The full address
+    stays in the link's href.
+    """
+    text = str(url or "").strip()
+    parsed = urlsplit(text)
+    if not parsed.netloc:
+        label = text
+    else:
+        host = parsed.netloc.lower()
+        if host.startswith("www."):
+            host = host[4:]
+        label = host + parsed.path.rstrip("/")
+    if len(label) > LINK_LABEL_MAX_LENGTH:
+        label = label[: LINK_LABEL_MAX_LENGTH - 1].rstrip() + "…"
+    return label

@@ -87,8 +87,9 @@
   })();
 </script>
 {% comment %}
-  Same timezone contract as the shared shell: the browser_timezone cookie for every
-  visitor, and one passive preference POST for a signed-in account without one.
+  Same timezone contract as the shared shell: the browser_timezone cookie for a
+  signed-in visitor and for one who presses a sign-in provider button (the sign-up
+  stores it), and one passive preference POST for a signed-in account without one.
 {% endcomment %}
 <script src="{% static 'timezone_preference.js' %}" defer></script>
 {% comment %}
@@ -112,6 +113,7 @@
   {# The account menu's Dark mode row. After the shared set, which the shell tests pin. #}
   <script src="{% static 'core/account_theme_toggle.js' %}" defer></script>
 {% endif %}
-{% if unit %}
+{# Cohort unit pages carry `unit`; shared-course lesson pages (the 2026 course family) carry `lesson`. #}
+{% if unit or lesson %}
   {% include "courses/_mermaid.html" %}
 {% endif %}

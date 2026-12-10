@@ -1,15 +1,20 @@
 import re
 import uuid
+from collections.abc import Iterable
+from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.db import models, router, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
+from django.utils.functional import cached_property
 
 from accounts.models import User
+from core.ttl_cache import SharedTTLCache
 from courses.catalog_facets import (
     CatalogLevel,
     CatalogTopic,
+    course_duration_weeks,
     validate_catalog_fits,
     validate_catalog_tools,
 )
@@ -41,6 +46,25 @@ class DeliveryMode(models.TextChoices):
 class CurriculumSource(models.TextChoices):
     CURRENT = "current", "Current"
     GITHUB_ARCHIVE = "github_archive", "GitHub archive"
+
+
+#: A family length's module counts (``Course.prime_duration_weeks``), shared
+#: across workers until a module, homework or edition is written.
+_DURATION_COUNTS_CACHE: SharedTTLCache[
+    tuple[tuple[int, int | None], ...], tuple[dict[int, int], dict[int, int]]
+] = SharedTTLCache(
+    "courses.family_duration_counts",
+    ttl_seconds=3600,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.homework",
+            "courses.sharedmodule",
+            "courses.sharedcurriculum",
+            "courses.cohort",
+            "courses.course",
+        }
+    ),
+)
 
 
 class Course(SourceProvenanceModel):
@@ -194,6 +218,16 @@ class Course(SourceProvenanceModel):
         help_text="The hashtag associated with the course family.",
     )
     visible = models.BooleanField(default=True)
+    embedded_homework = models.BooleanField(
+        default=False,
+        db_default=False,
+        help_text=(
+            "Serve homework questions on the cohort-free module homework page "
+            "(/courses/<course>/<module>/homework) and on anchored lessons, with "
+            "inline autosave, one review-and-submit and practice mode. Off keeps "
+            "the cohort homework pages as the only homework surface."
+        ),
+    )
     source_stable_id = models.CharField(  # noqa: DJ001 -- null identifies DB-managed rows.
         max_length=128,
         null=True,
@@ -205,6 +239,104 @@ class Course(SourceProvenanceModel):
 
     def __str__(self):
         return self.title
+
+    @property
+    def short_title(self) -> str:
+        """The family's short name ("ML Zoomcamp"): its SEO heading without the year.
+
+        Used where the full title does not fit (a lesson's ``<title>``, the
+        homework page's four-level trail on a phone); falls back to ``title``.
+        """
+
+        heading = re.sub(r"\s+\d{4}\s*$", "", self.seo_heading or "").strip()
+        return heading or self.title
+
+    @cached_property
+    def duration_weeks(self) -> int | None:
+        """The family's length in weeks, the one number every surface says.
+
+        ``catalog_facets.course_duration_weeks`` over the records: the modules
+        are the family's published shared curriculum modules (the "Modules"
+        fact on its page), or, for a family without one, the reference
+        cohort's homeworks, each a module; the projects to pass are that
+        cohort's ``min_projects_to_pass``.  The reference cohort is the newest
+        visible edition that has not finished, else the newest one.
+        """
+
+        Course.prime_duration_weeks([(self, Cohort.objects.filter(course=self))])
+        return self.__dict__["duration_weeks"]
+
+    @staticmethod
+    def prime_duration_weeks(families: Iterable[tuple["Course", Iterable["Cohort"]]]) -> None:
+        """Set ``duration_weeks`` on each family from its cohorts, in two reads in all.
+
+        The catalogue passes every family with the cohorts it already holds, so
+        its cost does not grow with the number of families.
+        """
+
+        from courses.models.homework import Homework
+        from courses.models.shared_curriculum import SharedModule
+
+        pairs = [
+            (
+                family,
+                max(
+                    (cohort for cohort in cohorts if cohort.visible),
+                    key=lambda cohort: (
+                        not cohort.finished,
+                        cohort.start_date is not None,
+                        cohort.start_date or date.min,
+                        cohort.pk,
+                    ),
+                    default=None,
+                ),
+            )
+            for family, cohorts in families
+        ]
+        if not pairs:
+            return
+
+        def module_counts() -> tuple[dict[int, int], dict[int, int]]:
+            shared: dict[int, int] = dict(
+                SharedModule.objects.filter(
+                    curriculum__course__in=[family.pk for family, _ in pairs],
+                    published=True,
+                    retired_at__isnull=True,
+                )
+                .values_list("curriculum__course")
+                .annotate(count=Count("id"))
+                .order_by()
+            )
+            homework_cohorts = [
+                cohort.pk
+                for family, cohort in pairs
+                if cohort is not None and not shared.get(family.pk)
+            ]
+            homework: dict[int, int] = (
+                dict(
+                    Homework.objects.filter(course__in=homework_cohorts)
+                    .exclude(title__icontains="[draft]")
+                    .values_list("course")
+                    .annotate(count=Count("id"))
+                    .order_by()
+                )
+                if homework_cohorts
+                else {}
+            )
+            return shared, homework
+
+        # The counts change only with a module, homework or edition write: the
+        # homepage and /courses read them once per change, not per request.
+        shared, homework = _DURATION_COUNTS_CACHE.get_or_compute(
+            tuple(
+                (family.pk, cohort.pk if cohort is not None else None) for family, cohort in pairs
+            ),
+            module_counts,
+        )
+        for family, cohort in pairs:
+            modules = shared.get(family.pk) or (homework.get(cohort.pk, 0) if cohort else 0)
+            projects_to_pass = cohort.min_projects_to_pass if cohort is not None else 1
+            family.__dict__["duration_weeks"] = course_duration_weeks(modules, projects_to_pass)
 
     class Meta:
         db_table = "courses_course_family"
@@ -484,6 +616,18 @@ class Cohort(TimingOwner, SourceProvenanceModel):
     @property
     def canonical_url_path(self) -> str:
         return f"/courses/{self.course.slug}/{self.identifier}"
+
+    @property
+    def legacy_workspace(self) -> bool:
+        """A closed shared-curriculum cohort: its own classic pages, no current rail.
+
+        The cohort-free module and lesson pages are the current edition; a
+        finished cohort's homework and project pages keep the classic
+        one-page form and link to the current edition instead of drawing its
+        lesson rail.  Cohorts of any other curriculum format render as before.
+        """
+
+        return self.finished and self.curriculum_format == CurriculumFormat.SHARED
 
     def save(self, *args, **kwargs):
         # Existing copied fixtures create Cohort rows directly.  Keep that
@@ -766,9 +910,14 @@ class RegistrationCampaign(models.Model):
 
         from courses.services.registration_attach import attach_unlinked_registrations
 
+        from courses.services.self_paced import queue_rollover
+
         with transaction.atomic(using=using):
             super().save(*args, **kwargs)
             attach_unlinked_registrations(self, newly_promoted, apply=True, using=using)
+            # The rolled-over rows get their live enrollment and "the cohort
+            # is announced" email in one durable job (owner decision 2026-12-09).
+            queue_rollover(self, newly_promoted, using=using)
 
 
 class CourseRegistration(models.Model):
@@ -937,6 +1086,21 @@ class CourseRegistration(models.Model):
         help_text="The registration whose success page suggested this one.",
     )
 
+    rollover = models.BooleanField(
+        default=True,
+        help_text=(
+            "For a registration made while the campaign promotes no cohort "
+            "(course empty): move it into the next live cohort when one is "
+            "opened (courses.services.self_paced). Only confirmed rows are "
+            "enrolled and emailed."
+        ),
+    )
+    rolled_over_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When opening a cohort rolled this confirmed registration into it.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -960,7 +1124,10 @@ class CourseRegistration(models.Model):
         raw_email = self.email or ""
         email_stripped = raw_email.strip()
         self.email_normalized = email_stripped.lower()
-        if self.campaign and self.course_id is None:
+        # Only a new row takes the campaign's cohort: a saved row with no
+        # cohort is a "next cohort" registration, which only the rollover job
+        # (or the learner) moves into a cohort.
+        if self._state.adding and self.campaign and self.course_id is None:
             self.course = self.campaign.current_course
         super().save(*args, **kwargs)
 

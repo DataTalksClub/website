@@ -20,7 +20,6 @@ from accounts.tests.relay_fixtures import (
     CONTACTS_URL,
     NEWSLETTER_KEY,
     NO_OPT_OUT,
-    PREFERENCES_URL,
     RELAY_SETTINGS,
     TRANSPORT,
 )
@@ -48,16 +47,30 @@ def export_response(rows):
     return response
 
 
+BATCH_URL = f"{CONTACTS_URL}/preferences/batch"
+
+
 def relay(opt_outs=None):
-    """GET preferences: per-address opt-out overrides; POST contacts: ok."""
+    """Batch preference states and successful contact upserts."""
 
     opt_outs = opt_outs or {}
 
     def reply(method, url, **kwargs):
         response = Mock(status_code=200)
-        if url == PREFERENCES_URL:
-            email = kwargs["params"]["email"]
-            response.json.return_value = {**NO_OPT_OUT, **opt_outs.get(email, {})}
+        if url == BATCH_URL:
+            response.json.return_value = {
+                "results": [
+                    {
+                        **NO_OPT_OUT,
+                        "email": email.casefold(),
+                        "audience": "dtc",
+                        "client": "dtc-newsletter",
+                        "categories": [{"tag": "newsletter", "enabled": True}],
+                        **opt_outs.get(email, {}),
+                    }
+                    for email in kwargs["json"]["emails"]
+                ]
+            }
         else:
             response.json.return_value = {
                 "contact_id": 1,
@@ -85,6 +98,7 @@ def relay(opt_outs=None):
     OPS_ALERT_EMAIL=OPS,
     APPLICATION_NOTIFICATION_OPERATORS=["owner@example.invalid"],
     NEWSLETTER_RECONCILE_APPLY=False,
+    NEWSLETTER_RECONCILE_CALL_INTERVAL=0,
 )
 class NewsletterReconcileTests(RegistrantMailTestCase):
     def setUp(self):
@@ -122,7 +136,9 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
                 csv_row("bounced@example.invalid", hard_bounced=True),
             ]
         )
-        self.opt_outs = {"audience-unsub@example.invalid": {"audience_unsubscribed": True}}
+        self.opt_outs: dict[str, dict[str, object]] = {
+            "audience-unsub@example.invalid": {"audience_unsubscribed": True},
+        }
 
     def registration(self, email, *, ticked=True, confirmed=True, created=None, user=None):
         registration = CourseRegistration.objects.create(
@@ -162,11 +178,19 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         self.assertEqual(counts["excluded_hard_bounce"], 1)
         self.assertEqual(counts["excluded_audience_unsubscribe"], 1)
         self.assertEqual(counts["excluded_site_opt_out"], 1)
+        self.assertEqual(counts["preference_batches"], 1)
         self.assertEqual(counts["gaps"], 3)
         self.assertEqual(counts["gaps_stale"], 2)
         self.assertEqual(counts["remaining_gaps"], 3)
         self.assertEqual(counts["remaining_stale"], 2)
-        self.assertEqual([c for c in request.call_args_list if c.args[0] == "POST"], [])
+        request.assert_called_once()
+        args, kwargs = request.call_args
+        self.assertEqual(args, ("POST", BATCH_URL))
+        self.assertEqual(kwargs["headers"]["Authorization"], f"Bearer {NEWSLETTER_KEY}")
+        self.assertEqual(kwargs["json"]["audience"], "dtc")
+        self.assertEqual(kwargs["json"]["client"], "dtc-newsletter")
+        self.assertEqual(kwargs["json"]["category_tags"], ["newsletter"])
+        self.assertEqual(len(kwargs["json"]["emails"]), 4)
         self.assertEqual(
             get.call_args.kwargs["headers"]["Authorization"], f"Bearer {NEWSLETTER_KEY}"
         )
@@ -180,7 +204,7 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         posts = {
             c.kwargs["json"]["email"]: c.kwargs["json"]
             for c in request.call_args_list
-            if c.args[0] == "POST"
+            if c.args[1] == CONTACTS_URL
         }
         self.assertEqual(
             set(posts),
@@ -189,9 +213,6 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
                 "gap-event@example.invalid",
                 "gap-account@example.invalid",
             },
-        )
-        self.assertTrue(
-            all(c.args[1] == CONTACTS_URL for c in request.call_args_list if c.args[0] == "POST")
         )
         course = posts["gap-course@example.invalid"]
         self.assertEqual(course["status"], "subscribed")
@@ -209,7 +230,7 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
 
     def test_push_failure_is_a_remaining_gap(self):
         def failing(method, url, **kwargs):
-            if method == "POST":
+            if url == CONTACTS_URL:
                 raise RuntimeError("private provider text")
             return relay(self.opt_outs)(method, url, **kwargs)
 
@@ -222,11 +243,169 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         self.assertEqual(run.counts["remaining_gaps"], 3)
         self.assertEqual(run.counts["remaining_stale"], 2)
 
+    def test_edge_403_halts_the_run_and_defers_the_rest(self):
+        calls = []
+
+        def refused(method, url, **kwargs):
+            calls.append(method)
+            return Mock(status_code=403, json=Mock(side_effect=ValueError))
+
+        with (
+            patch("accounts.services.newsletter_reconcile.requests.get", return_value=self.export),
+            patch(TRANSPORT, side_effect=refused),
+        ):
+            run = reconcile(apply=True)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(run.counts["halted"], 1)
+        self.assertEqual(run.counts["deferred"], 4)
+        self.assertEqual(run.counts["remaining_gaps"], 4)
+        self.assertNotIn("pushed", run.counts)
+
+    def test_429_backs_off_then_halts(self):
+        calls = []
+
+        def limited(method, url, **kwargs):
+            calls.append(method)
+            return Mock(status_code=429, headers={"Retry-After": "55"})
+
+        with (
+            patch("accounts.services.newsletter_reconcile.requests.get", return_value=self.export),
+            patch(TRANSPORT, side_effect=limited),
+            patch("accounts.services.newsletter_reconcile.time.sleep") as sleep,
+        ):
+            run = reconcile(apply=True)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list if c.args[0] >= 20], [55.0] * 3)
+        self.assertEqual(run.counts["halted"], 1)
+        self.assertEqual(run.counts["halt_http_429"], 1)
+        self.assertEqual(run.counts["remaining_gaps"], 4)
+
+    def test_calls_are_paced(self):
+        with (
+            override_settings(NEWSLETTER_RECONCILE_CALL_INTERVAL=0.5),
+            patch("accounts.services.newsletter_reconcile.time.sleep") as sleep,
+        ):
+            run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.counts["pushed"], 3)
+        self.assertEqual(request.call_count, 4)
+        # The export opens the budget; with sleep mocked every later call waits.
+        self.assertEqual(run.counts["relay_calls"], 5)
+        self.assertEqual(sleep.call_count, 4)
+
+    def test_default_pacing_keeps_a_third_of_the_relay_edge_budget(self):
+        from accounts.services import newsletter_reconcile as module
+
+        # Relay's edge blocks an IP above 300 requests per 5 minutes; the site
+        # shares that address with live consent pushes and transactional mail.
+        per_window = module.EDGE_WINDOW_SECONDS / module.CALL_INTERVAL_SECONDS
+        self.assertEqual(module.EDGE_REQUESTS_PER_WINDOW, 300)
+        self.assertLessEqual(per_window, module.EDGE_REQUESTS_PER_WINDOW / 3)
+
+    def test_batches_are_bounded_and_category_opt_out_blocks_writes(self):
+        self.opt_outs["gap-event@example.invalid"] = {
+            "categories": [{"tag": "newsletter", "enabled": False}],
+        }
+        # The pacer's clock only moves when it sleeps, so the wait it asks for
+        # does not shrink with the wall time a loaded test runner spends
+        # between the two batch reads.
+        clock = [1000.0]
+        sleep = Mock(side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        fake_time = Mock(monotonic=lambda: clock[0], sleep=sleep)
+        with (
+            patch("accounts.services.newsletter_reconcile.APPLY_BATCH_SIZE", 2),
+            patch("accounts.services.newsletter_reconcile.time", fake_time),
+        ):
+            run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.counts["excluded_newsletter_category_opt_out"], 1)
+        self.assertEqual(run.counts["pushed"], 2)
+        self.assertEqual(run.counts["remaining_gaps"], 0)
+        reads = [
+            c.kwargs["json"]["emails"] for c in request.call_args_list if c.args[1] == BATCH_URL
+        ]
+        self.assertEqual([len(batch) for batch in reads], [2, 2])
+        self.assertGreater(sleep.call_args.args[0], 3)
+
+    def test_incomplete_or_misaligned_batch_never_authorizes_a_write(self):
+        for result in ([], [{"email": "wrong@example.invalid"}] * 4):
+            with (
+                self.subTest(result=result),
+                patch(
+                    "accounts.services.newsletter_reconcile.requests.get", return_value=self.export
+                ),
+                patch(
+                    TRANSPORT,
+                    return_value=Mock(status_code=200, json=Mock(return_value={"results": result})),
+                ) as request,
+            ):
+                run = reconcile(apply=True)
+            request.assert_called_once()
+            self.assertEqual(run.counts["remaining_gaps"], 4)
+            self.assertEqual(run.counts["check_failed"], 4)
+            self.assertNotIn("pushed", run.counts)
+
+    def test_invalid_address_does_not_block_the_batch(self):
+        self.registration("bad@-domain.invalid")
+        run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.counts["invalid_address"], 1)
+        self.assertEqual(run.counts["pushed"], 3)
+        self.assertEqual(run.counts["remaining_gaps"], 1)
+        self.assertNotIn("bad@", str(request.call_args_list))
+
     def test_export_failure_marks_the_run_failed(self):
         self.export = Mock(status_code=503)
         run, _, request = self.run_reconcile(apply=True)
         self.assertEqual(run.status, NewsletterReconcileRun.Status.FAILED)
         request.assert_not_called()
+
+    def test_edge_403_on_the_export_halts_for_a_delayed_continuation(self):
+        self.export = Mock(status_code=403)
+        run, _, request = self.run_reconcile(apply=True)
+        self.assertEqual(run.status, NewsletterReconcileRun.Status.FAILED)
+        self.assertEqual(run.counts["halted"], 1)
+        self.assertEqual(run.counts["halt_http_403"], 1)
+        request.assert_not_called()
+
+    def continuation(self, counts, payload, *, applied=True):
+        from accounts.newsletter_jobs import dispatch_newsletter_reconcile
+
+        run = NewsletterReconcileRun.objects.create(applied=applied, counts=counts)
+        with (
+            patch("accounts.services.newsletter_reconcile.reconcile", return_value=run),
+            patch("accounts.newsletter_jobs.dispatch_after_commit") as dispatch,
+        ):
+            dispatch_newsletter_reconcile(Mock(), payload)
+        return dispatch
+
+    def test_continuations_resume_without_a_human(self):
+        from accounts.newsletter_jobs import CONTINUE_DELAY, HALT_DELAY
+
+        cases = [
+            ("deferred", {"deferred": 5, "remaining_gaps": 5}, CONTINUE_DELAY),
+            ("push halted", {"deferred": 5, "halted": 1, "halt_http_403": 1}, HALT_DELAY),
+            ("export halted", {"error": 1, "halted": 1, "halt_http_403": 1}, HALT_DELAY),
+        ]
+        for name, counts, delay in cases:
+            with self.subTest(name):
+                before = timezone.now()
+                dispatch = self.continuation(counts, {"part": 3})
+                dispatch.assert_called_once()
+                payload = dispatch.call_args.args[2]
+                self.assertEqual(payload["part"], 4)
+                self.assertIsNotNone(payload["chain_started"])
+                available_at = dispatch.call_args.kwargs["available_at"]
+                self.assertGreaterEqual(available_at, before + delay)
+                self.assertLess(available_at, timezone.now() + delay + timedelta(seconds=5))
+
+    def test_a_chain_stops_before_the_next_daily_start(self):
+        old = (timezone.now() - timedelta(hours=21)).isoformat()
+        young = (timezone.now() - timedelta(hours=1)).isoformat()
+        deferred = {"deferred": 5}
+        self.continuation(deferred, {"part": 4, "chain_started": old}).assert_not_called()
+        dispatch = self.continuation(deferred, {"part": 4, "chain_started": young})
+        self.assertEqual(dispatch.call_args.args[2]["chain_started"], young)
+        self.continuation(deferred, {"part": 300}).assert_not_called()
+        self.continuation({}, {"part": 1}).assert_not_called()
+        self.continuation(deferred, {}, applied=False).assert_not_called()
 
     def test_command_prints_counts_only(self):
         output = StringIO()
@@ -255,6 +434,32 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
         self.assertNotIn("@example.invalid", json.dumps(alert.context_data))
         # Paced: a second check the same day sends nothing new.
         health.check_and_alert()
+        self.assertEqual(self.alerts().count(), 1)
+
+    def test_health_run_survives_a_failing_operator_alert_resend(self):
+        from unittest.mock import patch as _patch
+
+        from accounts.newsletter_jobs import dispatch_newsletter_sync_health
+
+        with (
+            _patch("core.operator_alerts.resend_dead_notices", side_effect=RuntimeError("x")),
+            _patch.object(health, "check_and_alert") as newsletter,
+            _patch.object(health, "check_and_alert_transactional") as transactional,
+            self.assertLogs("accounts.newsletter_jobs", level="ERROR") as logs,
+        ):
+            dispatch_newsletter_sync_health(None, {})  # type: ignore[arg-type]
+        newsletter.assert_called_once()
+        transactional.assert_called_once()
+        self.assertIn("operator_alert_resend_failed", logs.output[0])
+
+    def test_changed_counts_in_the_same_period_do_not_crash_the_health_run(self):
+        # Production 7-9 Dec 2026 (intake a7543ac4): the daily gap count
+        # changed between runs, the period key collided with a new context,
+        # MailConflict killed every health run and the transactional check
+        # after it.
+        first = health.send_ops_alert(health.ALERT_KIND, {"gaps": 2}, period="gaps-20261209")
+        again = health.send_ops_alert(health.ALERT_KIND, {"gaps": 7}, period="gaps-20261209")
+        self.assertEqual(getattr(again, "pk", None), getattr(first, "pk", object()))
         self.assertEqual(self.alerts().count(), 1)
 
     def test_push_job_failed_or_pending_over_30_minutes_alerts_ops(self):

@@ -63,6 +63,7 @@ class EventAdminAPITests(TestCase):
             "events.manage.reminders",
             "events.manage.speakers.list",
             "events.manage.speakers.create",
+            "events.series.attach",
         ]
         generated = generate_token()
         APICredential.objects.create(
@@ -79,6 +80,107 @@ class EventAdminAPITests(TestCase):
         self.token = generated.raw
         self.auth_headers = {"Authorization": f"Bearer {self.token}"}
         self.client = Client()
+
+    def test_published_attachment_and_draft_publication_share_series_policy(self) -> None:
+        from allauth.account.models import EmailAddress
+        from community_base.events.models import (
+            Event,
+            EventAudienceInvitation,
+            EventRegistration,
+            EventSeries,
+            SeriesRegistration,
+        )
+        from community_base.jobs.models import JobIntent
+        from community_base.jobs.runner import run_intent
+        from django.urls import reverse
+
+        from courses.models import CourseRegistration, RegistrationCampaign
+        from event_registrants.models import CohortSignupEvents, EventRegistrationMeta
+        from event_registrants.registrant_mail import event_page_url
+        from events.admin_services import create_event, create_speaker
+        from test_support.course_catalog import make_cohort, make_family
+
+        from .test_publication import _payload
+
+        create_speaker({"short": "alexeygrigorev", "name": "Synthetic Speaker"})
+        series = EventSeries.objects.create(name="Synthetic ops series", slug="synthetic-ops")
+        cohort = make_cohort(make_family("synthetic-course", "Synthetic course"), 2027)
+        campaign = RegistrationCampaign.objects.create(
+            slug="synthetic-course", title="Synthetic course", current_course=cohort
+        )
+        CohortSignupEvents.objects.create(cohort=cohort, event_series=series)
+        learner = CourseRegistration.objects.create(
+            campaign=campaign,
+            course=cohort,
+            email="synthetic-course-learner@example.invalid",
+            name="Synthetic learner",
+            country="Germany",
+            region="Europe",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=True,
+        )
+        attendee = User.objects.create_user(
+            username="synthetic-attendee", email="test@example.test"
+        )
+        EmailAddress.objects.create(user=attendee, email=attendee.email, verified=True)
+        SeriesRegistration.objects.create(series=series, user=attendee)
+        published = create_event(_payload(title="Already published session"))["event"]
+        legacy = create_event(_payload(title="Legacy published session"))["event"]
+        Event.objects.filter(content_id=legacy["id"]).update(status="completed")
+        draft = create_event(_payload(title="Draft session", publish=False))["event"]
+
+        api_attach = reverse("api:admin-event-series-attach", kwargs={"series_ref": series.slug})
+        for event_id in (published["id"], legacy["id"], published["id"], legacy["id"]):
+            attached = self.client.post(
+                api_attach,
+                data={"event_id": event_id},
+                content_type="application/json",
+                headers=self.auth_headers,
+            )
+            self.assertEqual(attached.status_code, 200, attached.content)
+        self.assertEqual(Event.objects.get(content_id=legacy["id"]).status, "upcoming")
+
+        self.client.force_login(self.operator)
+        studio_attach = reverse("studio:event-series-attach", kwargs={"series_ref": series.slug})
+        response = self.client.post(studio_attach, {"event_id": draft["id"]})
+        self.assertEqual(response.status_code, 200, response.content)
+        draft_event = Event.objects.get(content_id=draft["id"])
+        self.assertFalse(
+            EventRegistration.objects.filter(event=draft_event, user=attendee).exists()
+        )
+        publish_url = reverse("studio:event-publish", kwargs={"event_id": draft["id"]})
+        response = self.client.post(publish_url)
+        self.assertEqual(response.status_code, 200, response.content)
+
+        seats = EventRegistrationMeta.objects.filter(registration__user=attendee)
+        self.assertEqual(
+            {
+                str(content_id)
+                for content_id in seats.values_list("registration__event__content_id", flat=True)
+            },
+            {published["id"], legacy["id"], draft["id"]},
+        )
+        self.assertEqual(
+            seats.filter(registration__status=EventRegistration.Status.CONFIRMED).count(), 3
+        )
+        jobs = JobIntent.objects.filter(
+            handler="events.invite_audiences", payload__series_id=series.pk
+        )
+        self.assertEqual(jobs.count(), 3)
+        for job in jobs:
+            self.assertEqual(run_intent(job.pk), "succeeded")
+
+        invitations = EventAudienceInvitation.objects.select_related("delivery", "event").filter(
+            event__event_series=series
+        )
+        self.assertEqual(len(invitations), 3)
+        self.assertEqual({invite.recipient_email for invite in invitations}, {learner.email})
+        for invite in invitations:
+            self.assertEqual(
+                invite.delivery.context_data["event_url"], event_page_url(invite.event)
+            )
+        self.assertFalse(EventRegistration.objects.filter(normalized_email=learner.email).exists())
 
     @override_settings(CANONICAL_ORIGIN="https://datatalks.club")
     def test_full_event_lifecycle_speakers_banner_registrants_and_reminders(self) -> None:
@@ -177,14 +279,23 @@ class EventAdminAPITests(TestCase):
             },
         )
         self.assertEqual(reg_resp.status_code, 302)
-        self.assertNotIn("registered=ok", reg_resp["Location"])
-        # The email form holds a pending seat; the emailed link confirms it.
+        # The email form continues to the onboarding questionnaire (issue #670);
+        # the emailed onboarding link takes the seat.
+        self.assertEqual(reg_resp["Location"], "/onboarding/event/")
+        self.client.post(
+            "/onboarding/event/",
+            {"email": "dev+test@dtcdev.click", "who": "A tester", "what": "Tests", "work": "Co"},
+        )
+        import re
+
         from community_base.mail.models import EmailDelivery
 
-        verify_url = EmailDelivery.objects.get(purpose="event-registration-verify").context_data[
-            "verify_url"
+        confirm_url = EmailDelivery.objects.get(purpose="onboarding-verify").context_data[
+            "confirm_url"
         ]
-        verify_resp = self.client.get(verify_url[verify_url.index("/events/") :])
+        match = re.search(r"/onboarding/confirm/[^/]+/", confirm_url)
+        assert match is not None
+        verify_resp = self.client.post(match.group(0))
         self.assertEqual(verify_resp.status_code, 302)
 
         # 5. Export registrants

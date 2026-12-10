@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from django.core.cache.backends.base import DEFAULT_TIMEOUT
@@ -29,6 +29,17 @@ DEFAULT_SOCKET_TIMEOUT = 0.5
 DEFAULT_HEALTH_CHECK_INTERVAL = 30
 _OUTAGE_LOG_INTERVAL_SECONDS = 30.0
 _ALLOWED_REDIS_SCHEMES = frozenset({"redis", "rediss", "unix"})
+MANAGEMENT_RATE_CACHE_ALIAS = "management_rate"
+
+
+#: Stores every (key, value, seconds) triple it is given in one command: one
+#: round trip for any number of entries, each with its own lifetime.
+_SET_MANY_WITH_TTLS_SCRIPT = """
+for index, key in ipairs(KEYS) do
+  redis.call('SET', key, ARGV[2 * index - 1], 'EX', ARGV[2 * index])
+end
+return #KEYS
+"""
 
 
 class FailOpenRedisCache(RedisCache):
@@ -113,6 +124,29 @@ class FailOpenRedisCache(RedisCache):
         except (RedisError, OSError) as exc:
             self._warn_outage("set_many", exc)
             return list(data)
+
+    def set_many_pickled(self, items: dict[str, tuple[bytes, int]]) -> None:
+        """Store ``{key: (pickled value, seconds)}`` in one round trip (intake fa3ac061).
+
+        Django's ``set_many`` is a transaction of ``MSET`` plus one ``EXPIRE``
+        per key, with a single lifetime for all of them; this is one ``EVAL``.
+        The values are ``pickle.dumps`` bytes, which ``get``/``get_many`` read
+        back exactly as values ``set`` stored (Django's Redis serializer
+        unpickles anything that is not a plain integer).
+        """
+
+        if not items:
+            return
+        keys: list[str] = []
+        arguments: list[Any] = []
+        for key, (blob, seconds) in items.items():
+            keys.append(self.make_and_validate_key(key))
+            arguments.extend((blob, max(1, int(seconds))))
+        try:
+            client = cast(Any, self)._cache.get_client(keys[0], write=True)
+            client.eval(_SET_MANY_WITH_TTLS_SCRIPT, len(keys), *keys, *arguments)
+        except (RedisError, OSError) as exc:
+            self._warn_outage("set_many_pickled", exc)
 
     def delete_many(self, keys: Any, version: int | None = None) -> None:
         try:
@@ -234,7 +268,30 @@ def cache_configuration(
             "OPTIONS": {"max_entries": 10000, "CULL_FREQUENCY": 3},
         }
     )
+    # Management API rate counters and verified-credential markers (intake
+    # cc786590).  Plain RedisCache, not fail-open: the caller must see an
+    # outage so it can fall back to the database limiter instead of admitting
+    # everything.  Same Redis database as ``default``, own key prefix.
+    management_rate_cache: dict[str, Any] = (
+        {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": default_url,
+            "KEY_PREFIX": f"dtc:{environment}:management_rate",
+            "OPTIONS": {
+                "socket_connect_timeout": DEFAULT_SOCKET_CONNECT_TIMEOUT,
+                "socket_timeout": DEFAULT_SOCKET_TIMEOUT,
+                "retry_on_timeout": False,
+                "health_check_interval": DEFAULT_HEALTH_CHECK_INTERVAL,
+            },
+        }
+        if default_url
+        else {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "management-rate",
+        }
+    )
     return {
         "default": default_cache,
         "anonymous_pages": anonymous_pages_cache,
+        MANAGEMENT_RATE_CACHE_ALIAS: management_rate_cache,
     }

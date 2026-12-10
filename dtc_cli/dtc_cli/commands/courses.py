@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+
 import click
 
 from dtc_cli.client import get_client
@@ -46,5 +48,405 @@ def assign_peer_reviews_cmd(course_slug: str, cohort: str, project: str, as_json
     data = get_client().post(
         f"{API}/courses/{course_slug}/peer-reviews/assignments",
         json_body=body,
+    )
+    emit(data, "json")
+
+
+@courses.group("instructors")
+def instructors() -> None:
+    """Read or replace a course family's instructor list (the course page's Instructors).
+
+    Each name is matched to its published person profile on the site, which
+    supplies the photo, role and profile link.  The course repository's
+    course.yaml writes the same list on every repository sync: change it
+    there too, or the next sync restores the repository's list.
+    """
+
+
+@instructors.command("show")
+@click.argument("course_slug")
+def instructors_show(course_slug: str) -> None:
+    """Show the ordered instructor list of COURSE_SLUG (e.g. de-zoomcamp)."""
+    emit(get_client().get(f"{API}/courses/{course_slug}/instructors"), "json")
+
+
+def _instructor(value: str) -> dict[str, str]:
+    name, _, url = value.partition("=")
+    return {"name": name.strip(), "url": url.strip()}
+
+
+@instructors.command("set")
+@click.argument("course_slug")
+@click.option(
+    "--instructor",
+    "items",
+    multiple=True,
+    required=True,
+    help='One instructor, in page order: "Name" or "Name=https://link". Repeat per person.',
+)
+def instructors_set(course_slug: str, items: tuple[str, ...]) -> None:
+    """Replace the instructor list of COURSE_SLUG with the given people, in order."""
+    body = {"instructors": [_instructor(item) for item in items]}
+    emit(get_client().put(f"{API}/courses/{course_slug}/instructors", json_body=body), "json")
+
+
+# -- Catalogue fields --------------------------------------------------------
+#
+# A course family's /courses card shows its one-line ``outcome`` under the title
+# and a facts line (level, length, format); the family page shows ``description``.
+# These are database-owned facts: change them here, never in code.
+
+CATALOG_COLUMNS = ["course", "title", "level", "duration_weeks", "outcome"]
+LEVELS = ("beginner", "experienced", "")
+
+
+def _split_list(value: str) -> list[str]:
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+@courses.command("catalog")
+@click.option(
+    "--format", "fmt", type=click.Choice(["json", "table"]), default="table", show_default=True
+)
+@click.option("--missing-outcome", is_flag=True, help="Only families with no card outcome.")
+def catalog_cmd(fmt: str, missing_outcome: bool) -> None:
+    """List every course family's catalogue fields."""
+    rows = get_client().get(f"{API}/course-catalog")["courses"]
+    if missing_outcome:
+        rows = [row for row in rows if not (row.get("outcome") or "").strip()]
+    emit(rows, fmt, columns=CATALOG_COLUMNS)
+
+
+@courses.command("show")
+@click.argument("family_slug")
+def show_cmd(family_slug: str) -> None:
+    """Print one course family's catalogue fields (outcome, description, facts)."""
+    emit(get_client().get(f"{API}/courses/{family_slug}/catalog"), "json")
+
+
+@courses.command("update")
+@click.argument("family_slug")
+@click.option("--outcome", default=None, help="One-line summary shown on the /courses card.")
+@click.option("--description", default=None, help="Family page description.")
+@click.option("--topic", default=None, help="Catalogue topic key, e.g. llm-ai ('' clears).")
+@click.option("--level", type=click.Choice(LEVELS), default=None, help="'' clears.")
+@click.option("--duration-weeks", default=None, help="Typical cohort length; 'none' clears.")
+@click.option("--hours-per-week", default=None, help='Weekly time, e.g. "8–10".')
+@click.option("--tools", default=None, help='Comma-separated key tools, e.g. "Docker,dbt".')
+@click.option("--project", default=None, help='One line shown as "You will build ...".')
+@click.option("--fits", default=None, help="Comma-separated fit keys, e.g. developer,models.")
+def update_cmd(
+    family_slug: str,
+    outcome: str | None,
+    description: str | None,
+    topic: str | None,
+    level: str | None,
+    duration_weeks: str | None,
+    hours_per_week: str | None,
+    tools: str | None,
+    project: str | None,
+    fits: str | None,
+) -> None:
+    """Change only the named catalogue fields of a course family."""
+    body: dict[str, object] = {}
+    for key, value in (
+        ("outcome", outcome),
+        ("description", description),
+        ("topic", topic),
+        ("level", level),
+        ("hours_per_week", hours_per_week),
+        ("project", project),
+    ):
+        if value is not None:
+            body[key] = value
+    if duration_weeks is not None:
+        raw = duration_weeks.strip().lower()
+        if raw in {"", "none", "null"}:
+            body["duration_weeks"] = None
+        elif raw.isdigit() and int(raw) > 0:
+            body["duration_weeks"] = int(raw)
+        else:
+            raise click.BadParameter(
+                "use a positive whole number or 'none'", param_hint="--duration-weeks"
+            )
+    if tools is not None:
+        body["tools"] = _split_list(tools)
+    if fits is not None:
+        body["fits"] = _split_list(fits)
+    if not body:
+        raise click.UsageError("Name at least one field to change.")
+    data = get_client().patch(f"{API}/courses/{family_slug}/catalog", json_body=body)
+    emit(data, "json")
+
+
+# -- One cohort's project ----------------------------------------------------
+#
+# ``<cohort>`` is the cohort identifier (usually its year, e.g. 2026) or its slug.
+
+
+def _project_path(course_slug: str, cohort: str, project_slug: str) -> str:
+    return f"{API}/courses/{course_slug}/cohorts/{cohort}/projects/{project_slug}"
+
+
+@courses.command("project-show")
+@click.argument("course_slug")
+@click.argument("cohort")
+@click.argument("project_slug")
+def project_show_cmd(course_slug: str, cohort: str, project_slug: str) -> None:
+    """Print a cohort project's instructions link and summary."""
+    emit(get_client().get(_project_path(course_slug, cohort, project_slug)), "json")
+
+
+@courses.command("project-update")
+@click.argument("course_slug")
+@click.argument("cohort")
+@click.argument("project_slug")
+@click.option("--instructions-url", default=None, help="Project brief URL ('' clears it).")
+@click.option("--summary", default=None, help="What learners build (Markdown description).")
+def project_update_cmd(
+    course_slug: str,
+    cohort: str,
+    project_slug: str,
+    instructions_url: str | None,
+    summary: str | None,
+) -> None:
+    """Set a cohort project's instructions link and/or summary."""
+    body: dict[str, object] = {}
+    if instructions_url is not None:
+        body["instructions_url"] = instructions_url
+    if summary is not None:
+        body["description"] = summary
+    if not body:
+        raise click.UsageError("Name at least one field to change.")
+    data = get_client().patch(_project_path(course_slug, cohort, project_slug), json_body=body)
+    emit(data, "json")
+
+
+# --- project repository availability (courses.project_repos.*) -----------
+
+REPO_STATUSES = ("available", "not_found", "private", "unknown")
+
+
+@courses.group("repos")
+def repos() -> None:
+    """Project repository availability (available, not_found, private, unknown)."""
+
+
+@repos.command("list")
+@click.option("--status", type=click.Choice(REPO_STATUSES), help="Only this status.")
+@click.option("--course", "course_slug", help="Only this course family slug.")
+@click.option("--format", "fmt", type=click.Choice(["json", "table", "csv"]), default="table")
+def repos_list_cmd(status: str | None, course_slug: str | None, fmt: str) -> None:
+    """List submissions with their repository status, plus counts by status."""
+    params = {key: value for key, value in (("status", status), ("course", course_slug)) if value}
+    data = get_client().get(f"{API}/project-repos", params=params or None)
+    columns = ["id", "course", "cohort", "project", "repo", "repo_status", "repo_status_checked_at"]
+    if fmt == "json":
+        emit(data, "json")
+    elif fmt == "csv":
+        writer = csv.DictWriter(
+            click.get_text_stream("stdout"),
+            fieldnames=[*columns, "github_link"],
+            extrasaction="ignore",
+        )
+        writer.writeheader()
+        writer.writerows(data.get("submissions", []))
+    else:
+        emit(data.get("submissions", []), "table", columns=columns)
+        click.echo(f"counts: {data.get('counts', {})}")
+
+
+@repos.command("set")
+@click.argument("submission_id", type=int)
+@click.argument("status", type=click.Choice(REPO_STATUSES))
+def repos_set_cmd(submission_id: int, status: str) -> None:
+    """Override a repository's status (applies to every submission of that repo)."""
+    data = get_client().patch(
+        f"{API}/project-repos/{submission_id}", json_body={"repo_status": status}
+    )
+    emit(data, "json")
+
+
+# --- course-family sponsors (courses.sponsors.*) --------------------------
+
+
+@courses.group("sponsors")
+def course_sponsors() -> None:
+    """A course family's sponsors (from the sponsor directory) and their notes."""
+
+
+def _sponsors_path(course_slug: str) -> str:
+    return f"{API}/courses/{course_slug}/sponsors"
+
+
+def _current(course_slug: str) -> list[dict[str, str]]:
+    data = get_client().get(_sponsors_path(course_slug))
+    return [
+        {"sponsor": str(item.get("sponsor", "")), "note": str(item.get("note", ""))}
+        for item in data.get("sponsors", [])
+    ]
+
+
+def _replace(course_slug: str, sponsors: list[dict[str, str]]) -> None:
+    data = get_client().post(f"{_sponsors_path(course_slug)}/set", json_body={"sponsors": sponsors})
+    emit(data, "json")
+
+
+@course_sponsors.command("list")
+@click.argument("course_slug")
+def course_sponsors_list_cmd(course_slug: str) -> None:
+    """Show the course family's sponsors in order, with their notes."""
+    emit(get_client().get(_sponsors_path(course_slug)), "json")
+
+
+@course_sponsors.command("add")
+@click.argument("course_slug")
+@click.argument("sponsor_key")
+@click.option("--note", default=None, help="One line on what the sponsor provides.")
+def course_sponsors_add_cmd(course_slug: str, sponsor_key: str, note: str | None) -> None:
+    """Add a directory sponsor to the course family (or update its note)."""
+    sponsors = _current(course_slug)
+    for item in sponsors:
+        if item["sponsor"] == sponsor_key:
+            if note is not None:
+                item["note"] = note
+            break
+    else:
+        sponsors.append({"sponsor": sponsor_key, "note": note or ""})
+    _replace(course_slug, sponsors)
+
+
+@course_sponsors.command("note")
+@click.argument("course_slug")
+@click.argument("sponsor_key")
+@click.argument("note")
+def course_sponsors_note_cmd(course_slug: str, sponsor_key: str, note: str) -> None:
+    """Set the note line for one of the course family's sponsors ("" clears it)."""
+    sponsors = _current(course_slug)
+    for item in sponsors:
+        if item["sponsor"] == sponsor_key:
+            item["note"] = note
+            break
+    else:
+        raise click.ClickException(f"{sponsor_key} is not a sponsor of {course_slug}.")
+    _replace(course_slug, sponsors)
+
+
+@course_sponsors.command("remove")
+@click.argument("course_slug")
+@click.argument("sponsor_key")
+def course_sponsors_remove_cmd(course_slug: str, sponsor_key: str) -> None:
+    """Remove a sponsor from the course family."""
+    sponsors = _current(course_slug)
+    kept = [item for item in sponsors if item["sponsor"] != sponsor_key]
+    if len(kept) == len(sponsors):
+        raise click.ClickException(f"{sponsor_key} is not a sponsor of {course_slug}.")
+    _replace(course_slug, kept)
+
+
+CURRICULUM_FORMATS = ("legacy", "modules", "shared")
+
+
+@courses.command("cohorts")
+@click.argument("course_slug", required=False, default="")
+def cohorts_cmd(course_slug: str) -> None:
+    """List cohorts with their curriculum format (optionally one course's)."""
+    data = get_client().get("/api/courses/")
+    rows = data.get("courses", [])
+    if course_slug:
+        prefix = f"{course_slug}-"
+        rows = [row for row in rows if str(row.get("slug", "")).startswith(prefix)]
+    emit({"cohorts": rows}, "json")
+
+
+@courses.command("set-format")
+@click.argument("cohort_slug")
+@click.argument("curriculum_format", type=click.Choice(CURRICULUM_FORMATS))
+def set_format_cmd(cohort_slug: str, curriculum_format: str) -> None:
+    """Set a cohort's curriculum format (legacy keeps the old page format)."""
+    data = get_client().patch(
+        f"/api/courses/{cohort_slug}/",
+        json_body={"curriculum_format": curriculum_format},
+    )
+    emit(data, "json")
+
+
+@courses.group("self-paced")
+def self_paced() -> None:
+    """A course family's self-paced cohort: what "Start self-paced" enrolls learners in.
+
+    With no live cohort the family page registers learners for the next
+    cohort and, with "Start self-paced", also enrolls them in this cohort so
+    they can start at once (ungraded).  Without a self-paced cohort the page
+    can only offer "Notify me".
+    """
+
+
+@self_paced.command("show")
+@click.argument("course_slug")
+def self_paced_show(course_slug: str) -> None:
+    """Show COURSE_SLUG's self-paced cohort and registration campaign (e.g. llm-zoomcamp)."""
+    emit(get_client().get(f"{API}/courses/{course_slug}/self-paced"), "json")
+
+
+@self_paced.command("open")
+@click.argument("course_slug")
+@click.option(
+    "--self-paced-only",
+    is_flag=True,
+    help=(
+        "No live cohort is planned (e.g. mlops-zoomcamp): the new self-paced cohort sorts "
+        "after the live ones and the form asks 'Tell me if a live cohort is announced'. "
+        "Only used when the cohort is created."
+    ),
+)
+def self_paced_open(course_slug: str, self_paced_only: bool) -> None:
+    """Create or reopen COURSE_SLUG's self-paced cohort; idempotent.
+
+    Also places every published module of the course's shared curriculum in it
+    and, when no registration campaign offers the course, creates one (so the
+    course page shows the registration form) and binds it to the cohort.
+    """
+    body = {"self_paced_only": True} if self_paced_only else {}
+    emit(get_client().post(f"{API}/courses/{course_slug}/self-paced", json_body=body), "json")
+
+
+@courses.command("submission-link")
+@click.argument("cohort_slug")
+@click.argument("project_slug")
+@click.argument("submission_id", type=int)
+@click.argument("github_link")
+def submission_link_cmd(
+    cohort_slug: str, project_slug: str, submission_id: int, github_link: str
+) -> None:
+    """Set a project submission's repository link (staff token).
+
+    Use the URL the learner actually submitted, e.g. the project folder
+    inside a notes repository (https://github.com/<owner>/<repo>/tree/<branch>/<path>).
+    """
+    data = get_client().patch(
+        f"/api/courses/{cohort_slug}/projects/by-slug/{project_slug}/submissions/{submission_id}/",
+        json_body={"github_link": github_link},
+    )
+    emit(data, "json")
+
+
+@courses.command("gallery-titles")
+@click.argument("rows_file", type=click.File("r"))
+@click.option("--dry-run", is_flag=True, help="Validate and report without writing.")
+def gallery_titles_cmd(rows_file, dry_run: bool) -> None:
+    """Create or update project gallery title rows from a JSONL file (staff token).
+
+    One object per line: {"repo": "owner/name[/path]", "title": "...",
+    "title_source": "readme|model|repo", "is_coursework": false,
+    "confidence": "high"}. A row keyed owner/name/<path> names a project
+    folder inside a repository.
+    """
+    import json
+
+    rows = [json.loads(line) for line in rows_file if line.strip()]
+    data = get_client().post(
+        "/api/project-gallery/titles/",
+        json_body={"rows": rows, "dry_run": dry_run},
     )
     emit(data, "json")

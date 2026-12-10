@@ -164,6 +164,18 @@ class Question(SourceProvenanceModel):
 
     scores_for_correct_answer = models.IntegerField(default=1)
 
+    #: The shared lesson this question belongs beside, when the course
+    #: repository anchors it (``lesson:`` in the homework manifest). An
+    #: anchored question also renders on that lesson page; the question text
+    #: itself stays on this one row.
+    lesson = models.ForeignKey(
+        "courses.SharedLesson",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="anchored_questions",
+    )
+
     def clean(self):
         super().clean()
         if self.source_option_ids is not None:

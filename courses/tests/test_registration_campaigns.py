@@ -7,6 +7,7 @@ from courses.models import (
     CourseRegistration,
 )
 from courses.tests.registration_campaign_base import RegistrationCampaignBase
+from onboarding.tests.helpers import answered_member
 
 
 class RegistrationCampaignPublicTests(RegistrationCampaignBase):
@@ -182,7 +183,7 @@ class RegistrationCampaignPublicTests(RegistrationCampaignBase):
 
     def test_logged_in_user_registration_uses_account_email(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         url = self.campaign_url()
         response = self.client.get(url)
@@ -203,7 +204,7 @@ class RegistrationCampaignPublicTests(RegistrationCampaignBase):
 
     def test_logged_in_registration_page_shows_logout_link(self):
         user = self.create_signed_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         url = self.campaign_url()
         response = self.client.get(url)
@@ -227,7 +228,7 @@ class RegistrationCampaignPublicTests(RegistrationCampaignBase):
     )
     def test_logged_in_registration_blank_optional_fields_keeps_profile(self):
         user = self.create_signed_blank_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         url = self.campaign_url()
         payload = self.blank_optional_logged_in_payload()
@@ -243,7 +244,7 @@ class RegistrationCampaignPublicTests(RegistrationCampaignBase):
         self,
     ):
         user = self.create_registered_course_user()
-        self.client.force_login(user)
+        self.client.force_login(answered_member(user))
 
         url = reverse(
             "registration_campaign",

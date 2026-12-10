@@ -4,18 +4,27 @@ name: Promote Website Prod Coolify (Same Digest)
 # GHCR image digest already proven on dev and passed by parallel core-backend +
 # core-playwright gates (AC15, AC16, AC17, AC19).
 #
-# Runs automatically when `Deploy Website Coolify (Contabo)` certifies a new
-# green release on `main` (unless `vars.PROD_PIN_VERSION` is set), and on demand
-# via `workflow_dispatch` for instant manual promote or rollback to any earlier
-# certified `YYYYMMDD-HHMMSS-<7sha>` version.
+# Batched releases (intake 0f5c8c4d): every 30 minutes the schedule promotes
+# the newest certified green release on `main` in one rollout (unless
+# `vars.PROD_PIN_VERSION` is set), so a fix reaches production within about
+# 30 minutes of its certification and production restarts at most twice an
+# hour instead of once per push. Each certified push used to promote on its
+# own (about 6 rollouts an hour, 20-26 gunicorn boots an hour, 9 Dec 2026).
+#
+# The schedule is the Hetzner user timer `dtc-website-promote.timer`
+# (alexeygrigorev/machine-management deployments/), which dispatches this
+# workflow with `scheduled=true` at minutes 07 and 37. GitHub's own cron
+# below is only a backup: for this repository it fired about twice a day.
+#
+# Release at once: `gh workflow run deploy-coolify-prod.yml --ref main`
+# (newest certified release), or `-f target_version=<YYYYMMDD-HHMMSS-<7sha>>`
+# for an exact release or a rollback; see
+# _docs/runbooks/coolify-production-deployments.md.
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
-  workflow_run:
-    workflows: ["Deploy Website Coolify (Contabo)"]
-    branches: [main]
-    types: [completed]
+    # Off the top of the hour, when GitHub's scheduler is busiest.
+    - cron: "7,37 * * * *"
   workflow_dispatch:
     inputs:
       target_version:
@@ -30,6 +39,13 @@ on:
         required: false
         default: false
         type: boolean
+      scheduled:
+        description: >-
+          Set by the 30-minute release timer; runs the lag guard after the
+          promotion. Leave unset for a manual release.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -37,9 +53,12 @@ permissions:
   issues: write
 
 jobs:
+  # Runs after the scheduled promotion, so it alerts only when that promotion
+  # did not bring production up to the newest certified release.
   lag-guard:
-    name: Verify Prod Does Not Lag Newest Green (>15m)
-    if: github.event_name == 'schedule'
+    name: Verify Prod Does Not Lag Newest Green (>45m)
+    needs: promote
+    if: always() && (github.event_name == 'schedule' || inputs.scheduled)
     runs-on: [self-hosted, contabo]
     timeout-minutes: 5
     concurrency:
@@ -56,21 +75,25 @@ jobs:
         run: |
           python3 -m deploy.coolify_promote check-lag \
             --repository "$GITHUB_REPOSITORY" \
-            --max-lag-minutes 15
+            --max-lag-minutes 45
 
   promote:
     name: Promote Certified Image Digest to Production
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_branch == 'main')
+      github.event_name == 'schedule'
     runs-on: [self-hosted, contabo]
-    timeout-minutes: 10
+    # The migrating replica rolls and turns ready before the other one starts.
+    timeout-minutes: 15
     concurrency:
       group: website-coolify-prod-env
       cancel-in-progress: false
     environment: coolify-staging
+    outputs:
+      status: ${{ steps.promote.outputs.status }}
+      source_sha: ${{ steps.promote.outputs.source_sha }}
+      selected_source_sha: ${{ steps.promote.outputs.selected_source_sha }}
+      previous_source_sha: ${{ steps.before.outputs.source_sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -82,7 +105,20 @@ jobs:
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
         run: python3 -m deploy.coolify_token check
 
+      # The edge refresh after promotion compares this source with the promoted
+      # one and only refreshes HTML when the release changed what pages are made
+      # of (deploy/edge_refresh.py, intake 29d35506).  Empty means unknown, and
+      # the refresh then covers every HTML document family.
+      - name: Record the source production serves before promotion
+        id: before
+        run: |
+          live="$(curl --fail --silent --max-time 10 https://datatalks.club/health/ready \
+            | jq -r '.source_sha // ""' || true)"
+          echo "Production serves ${live:-an unknown source} before promotion"
+          echo "source_sha=${live}" >> "$GITHUB_OUTPUT"
+
       - name: Promote exact certified GHCR digest to Coolify production
+        id: promote
         env:
           COOLIFY_URL: ${{ secrets.COOLIFY_URL }}
           COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
@@ -99,14 +135,30 @@ jobs:
           if [[ "${IGNORE_PIN:-false}" == "true" ]]; then
             extra_args+=(--ignore-pin)
           fi
+          selected="$RUNNER_TEMP/selected-release.json"
+          : > "$selected"
+          set +e
           result="$(python3 -m deploy.coolify_promote promote-prod \
             --repository "$GITHUB_REPOSITORY" \
+            --selected-output "$selected" \
             "${extra_args[@]}")"
+          rc=$?
+          set -e
+          # The release this run promotes, known even when the rollout outlives
+          # the convergence wait (the edge refresh then waits for it).
+          if [[ -s "$selected" ]]; then
+            echo "selected_source_sha=$(jq -er '.source_sha' "$selected")" >> "$GITHUB_OUTPUT"
+          fi
           echo "$result"
+          if (( rc != 0 )); then
+            exit "$rc"
+          fi
           status="$(jq -er '.status' <<< "$result")"
+          echo "status=${status}" >> "$GITHUB_OUTPUT"
           if [[ "$status" == "promoted" ]]; then
             ver="$(jq -er '.version' <<< "$result")"
             sha="$(jq -er '.source_sha' <<< "$result")"
+            echo "source_sha=${sha}" >> "$GITHUB_OUTPUT"
             dev_dig="$(jq -er '.dev_image_digest' <<< "$result")"
             prod_dig="$(jq -er '.prod_image_digest' <<< "$result")"
             eq="$(jq -er '.digest_equal' <<< "$result")"
@@ -138,3 +190,29 @@ jobs:
             --status failure \
             --require-email \
             --failed-job "promote-prod"
+
+  # Refresh the edge copy of public HTML once production serves the promoted
+  # release, only if the release changed templates, static asset inputs, the
+  # lock, settings or the image build (intakes 62054647, 29d35506).
+  edge-refresh:
+    name: Refresh Edge After Promotion
+    needs: promote
+    # A promotion whose rollout outlives the promote job's convergence wait is
+    # reported as failed even though production then serves the release; the
+    # refresh still runs for it and invalidates only once every replica serves
+    # the certified source (require_convergence), otherwise nothing.
+    if: >-
+      always() && (
+        needs.promote.outputs.status == 'promoted' ||
+        (needs.promote.result == 'failure' &&
+         (github.event_name == 'schedule' || inputs.scheduled) &&
+         needs.promote.outputs.selected_source_sha != ''))
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/edge-refresh.yml
+    with:
+      reason: promote-${{ needs.promote.outputs.source_sha || needs.promote.outputs.selected_source_sha }}
+      expect_source_sha: ${{ needs.promote.outputs.source_sha || needs.promote.outputs.selected_source_sha }}
+      previous_source_sha: ${{ needs.promote.outputs.previous_source_sha }}
+      require_convergence: ${{ needs.promote.outputs.status != 'promoted' }}

@@ -341,7 +341,18 @@
               {% endcomment %}
               {% if record.cover_path and record.cover_path != record.image_path %}
                 {% small_image record.cover_path 150 "150px" as cover %}
-                <img class="book-cover" src="{{ cover.src }}"{% if cover.srcset %} srcset="{{ cover.srcset }}" sizes="{{ cover.sizes }}"{% endif %} alt="Cover of {{ record.title }}" width="150" height="200" loading="eager" decoding="async">
+                <img
+                  class="book-cover"
+                  src="{{ cover.src }}"
+                {% if cover.srcset %}
+                  srcset="{{ cover.srcset }}" sizes="{{ cover.sizes }}"
+                {% endif %}
+                  alt="Cover of {{ record.title }}"
+                  width="150"
+                  height="200"
+                  loading="eager"
+                  decoding="async"
+                >
               {% endif %}
               <div class="book-head-text">
                 <h1 id="book-heading">{{ record.title }}</h1>
@@ -503,7 +514,7 @@
               <div class="book-closing">
                 <div class="band-head">
                   <div>
-                    <h2>Want the whole story?</h2>
+                    <h2>Read the full book</h2>
                     <p>The answers above are the short version of {{ record.title }}.</p>
                   </div>
                 </div>

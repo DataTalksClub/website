@@ -245,6 +245,7 @@
                       <a href="{{ submission.github_link }}" target="_blank">Repository</a>
                     {% endif %}
                     <a href="{% url 'studio_courses_project_submission_edit' course.slug project.slug submission.id %}">Edit</a>
+                    {% if login_as_enabled %}
                     <form method="post" action="{% url 'loginas-user-login' submission.student.id %}">
                       {% csrf_token %}
                       <input type="hidden"
@@ -256,6 +257,7 @@
                         Log in as
                       </button>
                     </form>
+                    {% endif %}
                   </td>
                 </tr>
               {% endfor %}

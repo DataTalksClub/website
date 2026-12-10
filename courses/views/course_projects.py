@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from django.db.models import Count, Prefetch, Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from courses import coursework_badges
@@ -28,6 +28,53 @@ class ProjectBadgeData:
     score: object = None
 
 
+def project_rows_for_cohorts(cohort_ids: list[int] | tuple[int, ...]) -> list[Project]:
+    """The cohorts' plain project rows, viewer-independent (safe to share across requests)."""
+
+    if not cohort_ids:
+        return []
+    return list(
+        Project.objects.filter(course_id__in=cohort_ids).order_by("submission_due_date", "id")
+    )
+
+
+def projects_by_cohort_for_viewer(
+    projects: list[Project],
+    cohort_ids: list[int] | tuple[int, ...],
+    user: User,
+) -> dict[int, list[Project]]:
+    """Attach the viewer's submissions and badge state to plain project rows.
+
+    One query for a signed-in viewer's own submissions, none for anyone else.
+    ``projects`` must be rows this request owns: they are decorated in place.
+    """
+
+    submissions_by_project: dict[int, list[ProjectSubmission]] = {}
+    if user.is_authenticated and projects:
+        by_id = {project.pk: project for project in projects}
+        for submission in ProjectSubmission.objects.filter(
+            student=user,
+            project_id__in=list(by_id),
+        ).annotate(
+            completed_reviews_count=Count(
+                "reviewers",
+                filter=Q(
+                    reviewers__optional=False,
+                    reviewers__state=PeerReviewState.SUBMITTED.value,
+                ),
+            )
+        ):
+            submission.project = by_id[submission.project_id]
+            submissions_by_project.setdefault(submission.project_id, []).append(submission)
+
+    by_cohort: dict[int, list[Project]] = {cohort_id: [] for cohort_id in cohort_ids}
+    for project in projects:
+        project.submissions = submissions_by_project.get(project.pk, [])
+        update_project_with_additional_info(project)
+        by_cohort[project.course_id].append(project)
+    return by_cohort
+
+
 def get_projects_for_courses(
     cohorts: list[Cohort] | tuple[Cohort, ...],
     user: User,
@@ -37,38 +84,7 @@ def get_projects_for_courses(
     cohort_ids = [cohort.pk for cohort in cohorts]
     if not cohort_ids:
         return {}
-
-    projects_qs = Project.objects.filter(course_id__in=cohort_ids).order_by(
-        "submission_due_date", "id"
-    )
-    if user.is_authenticated:
-        submissions_qs = ProjectSubmission.objects.filter(
-            student=user,
-            project__course_id__in=cohort_ids,
-        ).annotate(
-            completed_reviews_count=Count(
-                "reviewers",
-                filter=Q(
-                    reviewers__optional=False,
-                    reviewers__state=PeerReviewState.SUBMITTED.value,
-                ),
-            )
-        )
-        projects_qs = projects_qs.prefetch_related(
-            Prefetch(
-                "projectsubmission_set",
-                queryset=submissions_qs,
-                to_attr="submissions",
-            )
-        )
-
-    by_cohort: dict[int, list[Project]] = {cohort_id: [] for cohort_id in cohort_ids}
-    for project in projects_qs:
-        if not user.is_authenticated:
-            project.submissions = []
-        update_project_with_additional_info(project)
-        by_cohort[project.course_id].append(project)
-    return by_cohort
+    return projects_by_cohort_for_viewer(project_rows_for_cohorts(cohort_ids), cohort_ids, user)
 
 
 def get_projects_for_course(course: Cohort, user: User) -> list[Project]:

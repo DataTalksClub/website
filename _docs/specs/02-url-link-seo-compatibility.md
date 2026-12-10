@@ -233,7 +233,6 @@ same decision):
 | `/courses/<family>/<identifier>/homework/<slug>/submissions` | assignment submissions |
 | `/courses/<family>/<identifier>/leaderboard` | cohort leaderboard |
 | `/courses/<family>/<identifier>/dashboard` | cohort dashboard |
-| `/courses/<family>/<identifier>/projects` | cohort learner-project gallery (`?project=`, `?sort=`, `?page=` filter inside it) |
 | `/courses/<family>/<identifier>/enrollment` | cohort enrollment |
 | `/courses/<family>/<identifier>/calendar.ics` | cohort calendar feed |
 
@@ -253,23 +252,27 @@ The old `/courses/<family>/cohorts/<identifier>/...` namespace (canonical from 2
 .cohorts_prefix_redirect`) 301s any `.../cohorts/<suffix>` request to the flat shape above,
 preserving the rest of the path and the query string, rather than a manifest of per-route aliases.
 
-The learner-project gallery has one path per level of the hierarchy: `/courses/projects` (every
-course), `/courses/<family>/projects` (one course) and `/courses/<family>/<identifier>/projects`
-(one cohort). What is not hierarchy stays a query: `project=<project slug>` (cohort level only),
-`sort=` and a positive `page=`; database primary keys never appear in generated gallery URLs. The
-trail ends with the page itself ("Courses / <course> / <cohort> / Projects", the cohort crumb
-linking to the cohort page) and the published `BreadcrumbList` names the same levels. The canonical
-link is the clean path. The site and course galleries are indexable and listed in the courses
-sitemap; a cohort gallery, any filtered, sorted or paginated state and an assignment's submission
-list stay `noindex`.
+The learner-project gallery is one page, `/courses/projects` (owner decision 2026-09-17, restated
+2026-12-09: no separate per-course or per-cohort project links or views). A course, cohort or
+project is a query filter on it: `?course=<family>&cohort=<identifier>&project=<project slug>`,
+plus `sort=` and a positive `page=`; database primary keys never appear in generated gallery URLs.
+The filters apply on change (a `<noscript>` button submits the same form without JavaScript). An
+unknown or hidden course or cohort is a `404`. The trail is "Courses / Projects"; the canonical
+link and the courses sitemap entry are the bare `/courses/projects`, which is indexable; any
+filtered, sorted or paginated state and a project's own submission list stay `noindex`. Internal
+links (course pages, cohort pages, dashboards, project pages) emit the query URL through
+`gallery_path()`.
 
-The flat spellings are GET/HEAD-only one-hop permanent redirects to that path:
-`/courses/projects?course=<family>&cohort=<identifier>` (the form a filter submits without
-JavaScript, and the canonical URL until 2026-12-06), `/courses/<family>/projects/all`, and a
-cohort's edition slug `/courses/<family>-<year>/projects`. They validate the visible route objects,
-reject duplicated state, carry over `project` only when the target cohort has it, keep `sort` and a
-positive `page`, and drop unknown query keys (the retired `hide_unavailable` among them). Internal
-links emit the canonical path directly rather than relying on the redirect.
+Older spellings are GET/HEAD-only one-hop permanent redirects to that page, keeping the filters,
+`sort` and a positive `page` and dropping unknown query keys: `/courses/<family>/projects`,
+`/courses/<family>/projects/all`, a cohort's edition slug `/courses/<family>-<year>/projects`,
+and the old filter keys `year=` (now `cohort=`) and `assignment=` (now `project=`). The cohort
+path `/courses/<family>/<identifier>/projects` stays a `404`.
+
+Each row shows the submission's final project score (`ProjectSubmission.project_score`, the
+value pass/fail compares with the cohort's `project_passing_score`) as "score / rubric max" once
+the project's results are final; an unscored row shows none. `sort=score` orders by it
+("Highest score"). Submissions with an empty repository link are not listed or counted.
 
 Other explicit redirect-only aliases (each recorded in
 `_docs/compatibility/course-route-contracts.json` with owner, reason, and status; one hop, raw query

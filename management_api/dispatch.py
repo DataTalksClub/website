@@ -19,7 +19,11 @@ from management_auth.idempotency import (
     hash_management_idempotency_key,
 )
 from management_auth.models import APIRateAdmission
-from management_auth.rate_limits import RateLimitExceeded, RateLimitUnavailable, admit
+from management_auth.rate_limits import (
+    RateLimitExceeded,
+    RateLimitUnavailable,
+    admit_management,
+)
 from management_registry import CAPABILITY_REGISTRY
 
 from .authentication import authenticate, authorize, mark_used
@@ -110,7 +114,7 @@ def admin_capability(
                         else APIRateAdmission.CostClass.WRITE
                     )
                     try:
-                        admit(
+                        admit_management(
                             cost_class=rate_class,
                             cost=capability.admin_api.rate_cost,
                             principal=identity.principal,

@@ -1,0 +1,221 @@
+{% load accessibility %}
+{% comment %}
+  The event page's registration card (intake 7e1c92f6).  The page renders it
+  inline; ``/events/<id>/registration-card`` renders it alone, for a signed-out
+  browser whose own state (a pending or confirmed email registration, the
+  one-click account offer) must never enter the shared, cached page.  Expects
+  ``registered`` (the ``?registered=`` outcome) from the including template.
+{% endcomment %}
+<section
+  class="event-register
+    {% if not request.user.is_authenticated and registered == 'invalid_email' or not request.user.is_authenticated and registered == 'newsletter_required' %}
+      is-email
+    {% endif %}
+"
+  data-signed-in="{{ request.user.is_authenticated|yesno:'true,false' }}"
+  {% if registration_card_url %}
+    data-registration-card-url="{{ registration_card_url }}"
+  {% endif %}
+  {% if zoom_join_url %}
+    data-zoom-join-url="{{ zoom_join_url }}"
+  {% endif %}
+  aria-labelledby="event-register-heading"
+>
+  <div class="event-register-head">
+    <h2 id="event-register-heading">Registration</h2>
+  </div>
+  <div class="event-register-body">
+    {% if registered == "ok" or viewer_registered or email_registration and not email_registration.pending %}
+      <div
+        class="callout callout-info event-register-notice"
+        {% if registered == "ok" or email_registration %}
+          role="alert"
+          tabindex="-1"
+          data-focus-error-summary
+        {% endif %}
+      >
+        <p>
+          <strong>You're registered for this event.</strong>
+        </p>
+      </div>
+      {% if account_ready %}
+        <p class="event-register-account-ready" tabindex="-1">
+          Your account is ready — you're signed in as
+          <strong>{{ request.user.email }}</strong>.
+        </p>
+      {% endif %}
+      {% if not request.user.is_authenticated %}
+        {% comment %}
+          The address was just proved by the emailed link, so this browser
+          may turn the registration into an account in one click
+          (`event_quick_account`; the grant lives in the session for 30
+          minutes and is spent by the first try).  An address that already
+          has an account is never signed in for the visitor: they log in.
+        {% endcomment %}
+        {% if email_registration.quick_account == "offer" %}
+          <form method="post" action="{{ event.public_path }}/register/account" class="cmp-form event-register-quick-account">
+            {% csrf_token %}
+            {% spaceless %}
+            <p class="event-register-quick-title">
+              <strong>Want one-click registration next time?</strong>
+            </p>
+            {% endspaceless %}
+            <button type="submit" class="cta cta-primary cta-compact event-register-submit interactive-lift">Create my free account</button>
+            <p class="event-register-quick-as">
+              as
+              <strong>{{ email_registration.email }}</strong>
+            </p>
+            <p class="a11y-error event-register-quick-error" role="alert" hidden></p>
+            <p class="event-register-offer">
+              By creating an account, you agree to the
+              <a href="{% url 'terms' %}">Terms of Service</a>
+              and acknowledge the
+              <a href="{% url 'privacy' %}">Privacy Policy</a>.
+            </p>
+          </form>
+        {% elif email_registration.quick_account == "exists" %}
+          <p class="event-register-offer">You already have an account.</p>
+          <a
+            class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
+            href="{{ account_login_url }}"
+            aria-haspopup="dialog"
+            data-dialog-title="Log in"
+          >Log in</a>
+        {% else %}
+          <p class="event-register-offer">
+            Want one-click registration next time?
+            <a href="{{ account_entry.create_url }}">Create a free DataTalks.Club account</a>
+          </p>
+        {% endif %}
+      {% endif %}
+    {% elif event_state == "upcoming" and email_registration.pending %}
+      {% comment %}
+        The email form only holds a pending seat: the link we emailed
+        confirms it.  This state must not read as done, so it is an
+        attention callout, not the registered notice, and it says what is
+        left to do.
+      {% endcomment %}
+      <div
+        class="callout callout-attention event-register-pending"
+        role="status"
+        tabindex="-1"
+        data-focus-error-summary
+      >
+        {% spaceless %}
+        <p class="event-register-pending-title">
+          <strong>One last step — we sent you an email.</strong>
+        </p>
+        {% endspaceless %}
+        <p>Please confirm it to finish your registration.</p>
+        <p class="event-register-pending-to">
+          We sent it to
+          <strong>{{ email_registration.email }}</strong>
+        </p>
+        <p class="event-register-pending-hint">Can't find it? Check your spam folder.</p>
+        {% if registered == "resent" %}
+          {% spaceless %}
+          <p class="event-register-pending-hint">
+            <strong>We sent it again.</strong>
+          </p>
+          {% endspaceless %}
+        {% elif registered == "resend_limit" %}
+          {% spaceless %}
+          <p class="event-register-pending-hint">
+            <strong>We can't send more emails for this registration. Check your spam folder, or register again later.</strong>
+          </p>
+          {% endspaceless %}
+        {% endif %}
+        {% if registered != "resend_limit" %}
+          <form method="post" action="{{ event.public_path }}/register/resend" class="event-register-resend">
+            {% csrf_token %}
+            <button type="submit" class="cta cta-secondary cta-compact interactive-lift">Resend email</button>
+          </form>
+        {% endif %}
+      </div>
+      {% if not request.user.is_authenticated %}
+        <p class="event-register-offer">
+          Want one-click registration next time?
+          <a href="{{ account_entry.create_url }}">Create a free DataTalks.Club account</a>
+        </p>
+      {% endif %}
+    {% elif registered == "closed" %}
+      <div
+        class="callout callout-attention event-register-notice"
+        role="alert"
+        tabindex="-1"
+        data-focus-error-summary
+      >
+        <p>
+          <strong>Registration for this event is closed.</strong>
+        </p>
+        {% if request.GET.confirmed == "email" %}
+          <p>Your email address is confirmed.</p>
+        {% endif %}
+      </div>
+    {% elif registered == "not_eligible" or registered == "sign_in_required" %}
+      <div
+        class="callout callout-attention event-register-notice"
+        role="alert"
+        tabindex="-1"
+        data-focus-error-summary
+      >
+        <p>
+          {% if registered == "sign_in_required" %}
+            <strong>Log in to register for this event.</strong>
+          {% else %}
+            <strong>You can't register yet.</strong>
+          {% endif %}
+        </p>
+        {% if registered == "not_eligible" and request.GET.confirmed == "email" %}
+          <p>Your email address is confirmed.</p>
+        {% endif %}
+      </div>
+    {% endif %}
+    {% if event_state == "upcoming" and registered != "ok" and not viewer_registered and not email_registration %}
+      {% if registration_rule %}
+        {% include "public/_event_registration_rule.html" with rule=registration_rule %}
+      {% endif %}
+      {% if registration_rule and not registration_rule.eligible %}
+        {% comment %}The rule above carries this state's one action.{% endcomment %}
+      {% elif request.user.is_authenticated and request.user.email %}
+        {% with viewer_name=request.user.get_full_name|default:request.user.username %}
+          <p class="event-register-greeting">Welcome, {{ request.user.first_name|default:viewer_name }}! To join the event, please register below.</p>
+          <div class="event-register-who">
+            <span class="event-register-avatar" aria-hidden="true">{{ viewer_name|first|upper }}</span>
+            <span class="event-register-who-name">{{ viewer_name }}</span>
+            <span class="event-register-who-email">{{ request.user.email }}</span>
+          </div>
+          {% event_signup_form event as event_form %}{% with register_action=event.public_path|add:"/register" %}
+            {% include "forms/_signup_form.html" with form=event_form action=register_action skip="email,display_name" csrf=True required_note="no" submit_label="Register" form_class="event-register-form event-register-one-click" form_attr="data-register-gate" %}
+          {% endwith %}
+        {% endwith %}
+      {% else %}
+        <p class="event-register-greeting">Register to join the event</p>
+        <div class="event-register-choices">
+          <a
+            class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
+            href="{{ account_login_url }}"
+            aria-haspopup="dialog"
+            data-dialog-title="Log in to register"
+          >Log in to register</a>
+          <button
+            type="button"
+            class="cta cta-secondary cta-compact event-register-submit event-register-email-toggle interactive-lift"
+            aria-controls="event-register-email-form"
+            {% if registered == 'invalid_email' %}
+              aria-expanded="true"
+            {% else %}
+              aria-expanded="false"
+            {% endif %}
+          >Register with email</button>
+        </div>
+        {% event_signup_form event as event_form %}{% with register_action=event.public_path|add:"/register" %}
+          {% include "forms/_signup_form.html" with form=event_form action=register_action submit_label="Register" form_id="event-register-email-form" form_class="event-register-form event-register-email" form_attr="data-register-gate" %}
+        {% endwith %}
+      {% endif %}
+    {% endif %}
+    {% if event_state == "upcoming" and not request.user.is_authenticated %}
+      {% include "public/_event_sign_in_dialog.html" %}
+    {% endif %}
+  </div>
+</section>

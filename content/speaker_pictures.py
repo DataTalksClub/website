@@ -61,6 +61,33 @@ VARIANTS: dict[str, Canvas] = {
 
 _PORTRAIT_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 
+#: Full titles up to this length fit the 1280x720 poster at 52px+ without
+#: clipping; beyond it, a colon-separated series drops its shared prefix so the
+#: differentiating episode topic stays visible.
+_POSTER_MAX_TITLE = 105
+
+
+def poster_headline(title: object) -> str:
+    """The headline for the 1280x720 YouTube poster.
+
+    Preserves the full title whenever it fits the landscape canvas; only when a
+    colon-separated title exceeds ``_POSTER_MAX_TITLE`` does it drop the
+    leading series prefix so the differentiating topic remains legible.
+    """
+
+    text = str(title or "").strip()
+    if len(text) <= _POSTER_MAX_TITLE or ":" not in text:
+        return text
+    _, tail = text.split(":", 1)
+    tail = tail.strip()
+    if len(tail) < 12:
+        return text
+    if len(tail) > _POSTER_MAX_TITLE and ":" in tail:
+        topic = tail.split(":", 1)[0].strip()
+        if len(topic) >= 12:
+            return topic
+    return tail
+
 
 @dataclass(frozen=True, slots=True)
 class PictureSpec:
@@ -76,10 +103,15 @@ class PictureSpec:
 
     def data(self, canvas: Canvas) -> dict[str, str]:
         landscape = canvas.landscape
+        headline = (
+            poster_headline(self.title)
+            if canvas == VARIANTS["poster"]
+            else art_headline(self.title)
+        )
         return {
             "kind": self.kind,
             "title": self.title,
-            "headline": art_headline(self.title),
+            "headline": headline,
             "date_label": self.landscape_date if landscape else self.square_date,
             "time_label": self.landscape_time if landscape else self.square_time,
             "speakers": json.dumps(list(self.speakers)),

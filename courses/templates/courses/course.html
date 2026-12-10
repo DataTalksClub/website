@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo static custom_filters project_gallery %}
+{% load breadcrumbs course_dates course_rail seo static custom_filters project_gallery %}
 
 {% block document_title %}
   {{ course.title }} — DataTalks.Club
@@ -22,7 +22,7 @@
 {% block page_styles %}
       {% include "core/_checklist_styles.html" %}
 
-      /* The learner's "Get set up" card opens the workspace, under its tabs
+      /* The learner's "Your first steps" card opens the workspace, under its tabs
          and above the assignments. */
       .cohort-setup {
         margin-bottom: var(--space-section);
@@ -166,77 +166,88 @@
 
       /* --- the homework and project rows -------------------------------- */
 
-      /* The two tables the page carried before the port, drawn with the design
-         system's dashed row list: one row per assignment, its deadline and its
-         state readable without opening anything.  The column set is stated once
-         on the list because custom properties inherit.  Every row is its own
-         grid, so each column has a fixed width: an `auto` status column sized
-         to each row's own pill and pushed the deadline sideways whenever two
-         rows' state names differed in length (owner audit 2026-12-06).  10rem
-         holds the longest state name, "Review completed", on one line. */
-      /* 14rem holds the longest deadline ("14 September 2026 (Mon), 21:59")
-         on one line; at 11.5rem every September deadline broke its clock onto
-         a second line (owner audit 2026-11-23). */
+      /* The Homework and Projects lists, drawn with the design system's dashed
+         row list: one compact row per assignment, its title with the deadline
+         on a quiet line under it and the learner's status pill at the right
+         edge.  Three columns spread across the 56rem column left the title,
+         the deadline and the pill far apart with empty space between them
+         (owner feedback 2026-12-09), so the row is two columns at every width,
+         a 360px phone included: the pill never drops under the title. */
       .course-rows {
-        --row-cols: minmax(0, 1fr) 14rem 10rem;
-      }
-
-      .course-rows--guest {
-        --row-cols: minmax(0, 1fr) 14rem;
-      }
-
-      /* An edition row is a title and its identifier: the identifier sits at
-         the row's right edge, not in the deadline column of a three-column
-         row it does not have. */
-      .course-editions {
         --row-cols: minmax(0, 1fr) auto;
       }
 
-      .course-rows .list-row {
+      .course-rows .list-row,
+      .course-rows.list-row {
+        align-items: center;
         column-gap: var(--space-4);
+        grid-template-columns: var(--row-cols);
+      }
+
+      .course-row-state {
+        justify-self: end;
       }
 
       /* --- module flow -------------------------------------------------- */
 
-      /* Module cohorts use the same row vocabulary as the legacy assignment
-         lists. The module row opens the module reader; its units stay on that
-         focused page, while the terminal homework remains visible in the flow. */
+      /* "Course modules": one compact row per module -- number, title,
+         homework, deadline -- on one line from a tablet up, so seven modules
+         are one screen and the eye runs down a column.  On a phone the
+         homework and its deadline wrap under the title. */
       .course-flow {
         --row-cols: minmax(0, 1fr);
       }
 
-      .course-flow-module {
-        display: block;
-      }
-
-      .course-flow-module > div {
+      .course-flow .course-flow-module {
+        align-items: baseline;
+        column-gap: var(--space-4);
         display: grid;
-        gap: var(--space-4);
+        grid-template-columns: 1.6rem minmax(0, 1fr);
+        row-gap: 0.15rem;
       }
 
-      .course-flow-module h3 {
-        font-size: 1.2rem;
+      .course-flow-number {
+        color: var(--muted);
+        font-size: 0.85rem;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        text-align: end;
       }
 
-      .course-flow-terminal {
-        margin-top: 0.15rem;
+      .course-flow-title {
+        font-size: 1rem;
+        line-height: 1.35;
       }
 
-      .course-flow-terminal .mono-label {
-        margin-bottom: var(--space-2);
+      .course-flow-homework,
+      .course-flow-when {
+        grid-column: 2;
+        margin: 0;
       }
 
-      /* The homework row nested in a module row already ends on the module
-         row's own dashed rule; drawing its own as well stacked two rules
-         15px apart under every module. */
-      .course-flow-terminal .row-list > :last-child {
-        border-bottom: 0;
+      .course-flow-homework .course-row-title {
+        font-size: 0.9rem;
+        font-weight: 600;
       }
 
-      /* Column captions belong to the wide layout only: below 48rem the row
-         list stacks and each cell reads on its own line. */
-      .course-rows-head {
-        display: none;
+      .course-flow-when .time-left {
+        display: inline;
+        margin-inline-start: var(--space-2);
+      }
+
+      @media (min-width: 48rem) {
+        .course-flow .course-flow-module {
+          grid-template-columns: 1.6rem minmax(0, 5fr) minmax(0, 5fr) minmax(0, 4fr);
+        }
+
+        .course-flow-homework,
+        .course-flow-when {
+          grid-column: auto;
+        }
+
+        .course-flow-when {
+          text-align: end;
+        }
       }
 
       .course-row-title {
@@ -245,16 +256,10 @@
       }
 
       .course-row-when {
-        color: var(--body-text);
-        font-size: 0.85rem;
-      }
-
-      .course-row-note {
         color: var(--muted);
-        display: block;
-        font-family: var(--font-sans);
-        font-size: 0.78rem;
+        font-size: 0.82rem;
         font-variant-numeric: tabular-nums;
+        margin-top: var(--space-1);
       }
 
       .course-more {
@@ -339,20 +344,6 @@
 
       /* --- wide layout -------------------------------------------------- */
 
-      /* 48rem is where the row list becomes a grid, so it is also where the
-         column captions and the right-hand status column start to mean
-         something. */
-      @media (min-width: 48rem) {
-        .course-rows-head {
-          display: grid;
-          padding-block: var(--space-2);
-        }
-
-        .course-row-state {
-          text-align: right;
-        }
-      }
-
       /* On a phone the workspace row scrolls sideways in one line, the way the
          homepage's catalogue does: a pill cut by the screen edge says there is
          more, where three wrapped rows of pills only buried the modules.  The
@@ -434,6 +425,17 @@
           {% endcomment %}
           {% if primary_action %}
             <div class="course-actions">
+              {% comment %}
+                A learner already in the course sees one status pill beside the
+                way in, the same component the family hero draws.
+              {% endcomment %}
+              {% if primary_action.kind == "materials" or primary_action.kind == "homework" %}
+                {% if has_enrollment or has_registration %}
+                  {% if not application_status and not course.requires_registration_approval %}
+                    <span class="status-pill status-pill-mint" role="status">You're registered</span>
+                  {% endif %}
+                {% endif %}
+              {% endif %}
               {% if primary_action.kind == "approval" %}
                 {% include "courses/_registration_approval.html" %}
               {% else %}
@@ -444,7 +446,7 @@
                 button it sits beside; beside any other action it says nothing.
               {% endcomment %}
               {% if signup_count and primary_action.kind == "register" %}
-                <p class="course-registered">{{ signup_count }} people registered</p>
+                <p class="course-registered">{{ signup_count|intcomma }} people registered</p>
               {% endif %}
             </div>
           {% endif %}
@@ -503,12 +505,24 @@
             <a class="filter-pill interactive-lift" href="{{ materials_url }}" target="_blank" rel="noopener noreferrer">Course materials on GitHub</a>
           {% endif %}
         {% endif %}
-        {% url 'cohort_leaderboard' course.course.slug course.identifier as course_leaderboard_url %}
-        <a class="filter-pill interactive-lift" href="{{ course_leaderboard_url }}">Course leaderboard</a>
-        {% url 'cohort_dashboard' course.course.slug course.identifier as course_dashboard_url %}
-        <a class="filter-pill interactive-lift" href="{{ course_dashboard_url }}">Course dashboard</a>
-        {% cohort_projects_url course as project_submissions_url %}
-        <a class="filter-pill interactive-lift" href="{{ project_submissions_url }}">Project submissions</a>
+        {% comment %}
+          A self-paced edition has no cohort of its own: no leaderboard,
+          dashboard, project submissions or deadlines feed.
+        {% endcomment %}
+        {% if not is_self_paced_cohort %}
+          {% url 'cohort_leaderboard' course.course.slug course.identifier as course_leaderboard_url %}
+          <a class="filter-pill interactive-lift" href="{{ course_leaderboard_url }}">Course leaderboard</a>
+        {% endif %}
+        {% if is_authenticated and has_enrollment or is_authenticated and has_registration %}
+          {% url 'cohort_referrals' course.course.slug course.identifier as cohort_referrals_url %}
+          <a class="filter-pill interactive-lift" href="{{ cohort_referrals_url }}" data-cohort-referrals-link>Invite friends</a>
+        {% endif %}
+        {% if not is_self_paced_cohort %}
+          {% url 'cohort_dashboard' course.course.slug course.identifier as course_dashboard_url %}
+          <a class="filter-pill interactive-lift" href="{{ course_dashboard_url }}">Course dashboard</a>
+          {% cohort_projects_url course as project_submissions_url %}
+          <a class="filter-pill interactive-lift" href="{{ project_submissions_url }}">Project submissions</a>
+        {% endif %}
         {% if is_authenticated and has_enrollment %}
           {% url 'cohort_enrollment' course.course.slug course.identifier as enrollment_url %}
           <a class="filter-pill interactive-lift" href="{{ enrollment_url }}">Edit course profile</a>
@@ -542,68 +556,55 @@
                 <ol class="row-list course-flow" role="list">
                   {% for flow_item in curriculum_flow %}
                     {% if flow_item.kind == "module" %}
-                      <li class="list-row course-flow-module">
-                        <div>
-                          <h3>
-                            <a class="band-link" href="{{ flow_item.url }}">{{ flow_item.module.title }}</a>
-                          </h3>
-                          {% if assignments_visible %}
-                          <div class="course-flow-terminal">
-                            <p class="mono-label">Homework</p>
-                            <div
-                              class="row-list course-rows
-                                {% if not is_authenticated %}
-                                  course-rows--guest
-                                {% endif %}"
-                            >
-                              {% with hw=flow_item.homework %}
-                                <div class="list-row">
-                                  <div>
-                                    {% if hw.state == 'CL' %}
-                                      <span class="course-row-title">{{ hw.title }}</span>
-                                    {% else %}
-                                      <a
-                                        class="course-row-title band-link"
-                                        href="{% url 'cohort_homework' course.course.slug course.identifier hw.slug %}"
-                                      >{{ hw.title }}</a>
-                                    {% endif %}
-                                  </div>
-                                  <div class="course-row-when">
-                                    {{ hw.due_date|user_datetime:request }}
-                                    {% if hw.is_scored %}
-                                      {% if is_authenticated %}
-                                        <span class="course-row-note">Already scored</span>
-                                      {% endif %}
-                                    {% elif hw.state == 'CL' %}
-                                      {% comment %}A closed row counts down to nothing.{% endcomment %}
-                                    {% else %}
-                                      <span
-                                        class="time-left"
-                                        data-deadline="{{ hw.due_date|date:"c" }}"
-                                        data-past-tone="muted"
-                                      ></span>
-                                    {% endif %}
-                                  </div>
-                                  {% if is_authenticated %}
-                                    <div class="course-row-state">
-                                      <span class="status-pill {{ hw.badge_pill }}">{{ hw.badge_state_name }}</span>
-                                    </div>
-                                  {% endif %}
-                                </div>
-                              {% endwith %}
-                            </div>
-                          </div>
-                          {% endif %}
-                        </div>
+                      {% comment %}
+                        One row per module, one line on a desktop: its number,
+                        its title (the module page), its homework (the page it
+                        is handed in on) and the deadline.  No status pill
+                        (owner 2026-12-10: "SCORED" on every row is noise): a
+                        signed-in learner's state is quiet text, and only when
+                        it says something -- their score, "Submitted" -- while
+                        an open homework counts down beside its deadline.
+                      {% endcomment %}
+                      <li class="list-row course-flow-module" data-testid="course-flow-module">
+                        <span class="course-flow-number" aria-hidden="true">{{ flow_item.module.slug|module_number:forloop.counter }}</span>
+                        <h3 class="course-flow-title">
+                          <a class="band-link" href="{{ flow_item.url }}">{{ flow_item.module.title|module_title }}</a>
+                        </h3>
+                        {% if assignments_visible and flow_item.homework %}
+                          {% with hw=flow_item.homework %}
+                            <p class="course-flow-homework">
+                              {% if hw.state == 'CL' %}
+                                <span class="course-row-title">{{ hw.title }}</span>
+                              {% else %}
+                                <a
+                                  class="course-row-title band-link"
+                                  href="{% url 'cohort_homework' course.course.slug course.identifier hw.slug %}"
+                                >{{ hw.title }}</a>
+                              {% endif %}
+                            </p>
+                            <p class="course-row-when course-flow-when">
+                              <span class="sr-only">Deadline:</span>
+                              {{ hw.due_date|user_deadline:request }}
+                              {% if is_authenticated and hw.submitted and hw.is_scored %}
+                                <span class="course-row-note">· Score {{ hw.score }}</span>
+                              {% elif is_authenticated and hw.submitted %}
+                                <span class="course-row-note">· Submitted</span>
+                              {% endif %}
+                              {% if not hw.is_scored and hw.state != 'CL' %}
+                                {% comment %}A closed row counts down to nothing.{% endcomment %}
+                                <span
+                                  class="time-left"
+                                  data-deadline="{{ hw.due_date|date:"c" }}"
+                                  data-past-tone="muted"
+                                ></span>
+                              {% endif %}
+                            </p>
+                          {% endwith %}
+                        {% endif %}
                       </li>
                     {% elif flow_item.kind == "project" and assignments_visible %}
                       {% with project=flow_item.project %}
-                        <li
-                          class="list-row course-rows course-flow-project
-                            {% if not is_authenticated %}
-                              course-rows--guest
-                            {% endif %}"
-                        >
+                        <li class="list-row course-rows course-flow-project">
                           <div>
                             {% if project.state == 'CS' %}
                               <a
@@ -623,22 +624,24 @@
                             {% else %}
                               <span class="course-row-title">{{ project.title }}</span>
                             {% endif %}
-                          </div>
-                          <div class="course-row-when">
+                            <p class="course-row-when">
+                              <span class="sr-only">Deadline:</span>
+                              {% if project.state == 'PR' and project.submitted or project.state == 'CO' %}
+                          {{ project.peer_review_due_date|user_deadline:request }}
+                        {% else %}
+                          {{ project.submission_due_date|user_deadline:request }}
+                        {% endif %}
+                        {% if project.state == 'CO' and is_authenticated %}
+                          <span class="course-row-note">· Completed</span>
+                        {% endif %}
+                            </p>
                             {% if project.state == 'PR' and project.submitted %}
-                              {{ project.peer_review_due_date|user_datetime:request }}
                               <span
                                 class="time-left"
                                 data-deadline="{{ project.peer_review_due_date|date:"c" }}"
                                 data-past-tone="muted"
                               ></span>
-                            {% elif project.state == 'CO' %}
-                              {{ project.peer_review_due_date|user_datetime:request }}
-                              {% if is_authenticated %}
-                                <span class="course-row-note">Completed</span>
-                              {% endif %}
-                            {% else %}
-                              {{ project.submission_due_date|user_datetime:request }}
+                            {% elif project.state != 'CO' %}
                               <span
                                 class="time-left"
                                 data-deadline="{{ project.submission_due_date|date:"c" }}"
@@ -678,21 +681,9 @@
                   <h2 id="homework-heading">Homework</h2>
                 </div>
               </div>
-              <div
-                class="row-list course-rows
-                  {% if not is_authenticated %}
-                    course-rows--guest
-                  {% endif %}"
-              >
-                <div class="list-row course-rows-head">
-                  <span class="mono-label">Homework</span>
-                  <span class="mono-label">Deadline</span>
-                  {% if is_authenticated %}
-                    <span class="mono-label course-row-state">Status</span>
-                  {% endif %}
-                </div>
+              <ul class="row-list course-rows" role="list" aria-labelledby="homework-heading">
                 {% for hw in homeworks %}
-                  <div class="list-row">
+                  <li class="list-row">
                     <div>
                       {% if hw.state == 'CL' %}
                         <span class="course-row-title">{{ hw.title }}</span>
@@ -702,19 +693,18 @@
                           href="{% url 'cohort_homework' course.course.slug course.identifier hw.slug %}"
                         >{{ hw.title }}</a>
                       {% endif %}
-                    </div>
-                    <div class="course-row-when">
-                      {{ hw.due_date|user_datetime:request }}
-                      {% if hw.is_scored %}
-                        {% if is_authenticated %}
-                          <span class="course-row-note">Already scored</span>
+                      <p class="course-row-when">
+                        <span class="sr-only">Deadline:</span>
+                        {{ hw.due_date|user_deadline:request }}
+                        {% if hw.is_scored and is_authenticated %}
+                          <span class="course-row-note">· Already scored</span>
                         {% endif %}
-                      {% elif hw.state == 'CL' %}
-                        {% comment %}
-                          A closed row (also a homework not opened yet) shows its date
-                          only: "Closed" beside "2 days left" contradicts itself.
-                        {% endcomment %}
-                      {% else %}
+                      </p>
+                      {% comment %}
+                        A closed row (also a homework not opened yet) shows its date
+                        only: "Closed" beside "2 days left" contradicts itself.
+                      {% endcomment %}
+                      {% if not hw.is_scored and hw.state != 'CL' %}
                         <span
                           class="time-left"
                           data-deadline="{{ hw.due_date|date:"c" }}"
@@ -727,9 +717,9 @@
                         <span class="status-pill {{ hw.badge_pill }}">{{ hw.badge_state_name }}</span>
                       </div>
                     {% endif %}
-                  </div>
+                  </li>
                 {% endfor %}
-              </div>
+              </ul>
             </section>
           {% endif %}
           {% if not homeworks and not projects %}
@@ -750,21 +740,9 @@
                   <h2 id="projects-heading">Projects</h2>
                 </div>
               </div>
-              <div
-                class="row-list course-rows
-                  {% if not is_authenticated %}
-                    course-rows--guest
-                  {% endif %}"
-              >
-                <div class="list-row course-rows-head">
-                  <span class="mono-label">Project</span>
-                  <span class="mono-label">Deadline</span>
-                  {% if is_authenticated %}
-                    <span class="mono-label course-row-state">Status</span>
-                  {% endif %}
-                </div>
+              <ul class="row-list course-rows" role="list" aria-labelledby="projects-heading">
                 {% for project in section_projects %}
-                  <div class="list-row">
+                  <li class="list-row">
                     <div>
                       {% if project.state == 'CS' %}
                         <a
@@ -784,22 +762,24 @@
                       {% else %}
                         <span class="course-row-title">{{ project.title }}</span>
                       {% endif %}
-                    </div>
-                    <div class="course-row-when">
+                      <p class="course-row-when">
+                        <span class="sr-only">Deadline:</span>
+                        {% if project.state == 'PR' and project.submitted or project.state == 'CO' %}
+                          {{ project.peer_review_due_date|user_deadline:request }}
+                        {% else %}
+                          {{ project.submission_due_date|user_deadline:request }}
+                        {% endif %}
+                        {% if project.state == 'CO' and is_authenticated %}
+                          <span class="course-row-note">· Completed</span>
+                        {% endif %}
+                      </p>
                       {% if project.state == 'PR' and project.submitted %}
-                        {{ project.peer_review_due_date|user_datetime:request }}
                         <span
                           class="time-left"
                           data-deadline="{{ project.peer_review_due_date|date:"c" }}"
                           data-past-tone="muted"
                         ></span>
-                      {% elif project.state == 'CO' %}
-                        {{ project.peer_review_due_date|user_datetime:request }}
-                        {% if is_authenticated %}
-                          <span class="course-row-note">Completed</span>
-                        {% endif %}
-                      {% else %}
-                        {{ project.submission_due_date|user_datetime:request }}
+                      {% elif project.state != 'CO' %}
                         <span
                           class="time-left"
                           data-deadline="{{ project.submission_due_date|date:"c" }}"
@@ -812,9 +792,9 @@
                         <span class="status-pill {{ project.badge_pill }}">{{ project.badge_state_name }}</span>
                       </div>
                     {% endif %}
-                  </div>
+                  </li>
                 {% endfor %}
-              </div>
+              </ul>
               {% if has_completed_projects %}
                 <p class="course-more">
                   {% cohort_projects_url course as project_submissions_url %}
@@ -839,14 +819,24 @@
                   <p>Explore previous and other cohorts of {{ course_family.title }}.</p>
                 </div>
               </div>
-              <div class="row-list course-rows course-editions">
-                {% for edition in other_course_editions %}
-                  <div class="list-row">
-                    <a class="course-row-title band-link" href="{% url 'cohort' course_family.slug edition.identifier %}">{{ edition.title }}</a>
-                    <span class="mono-note">{{ edition.identifier }}</span>
-                  </div>
+              {% comment %}
+                One row of editions by year, the one on screen filled: a full-width
+                row per edition only repeated the family's title beside its year.
+              {% endcomment %}
+              <ul class="filter-pills course-editions" role="list" aria-labelledby="other-editions-heading">
+                {% for edition in course_editions %}
+                  <li>
+                    <a
+                      class="filter-pill interactive-lift"
+                      href="{% url 'cohort' course_family.slug edition.identifier %}"
+                      title="{{ edition.title }}"
+                      {% if edition.pk == course.pk %}
+                        aria-current="page"
+                      {% endif %}
+                    >{{ edition.identifier }}</a>
+                  </li>
                 {% endfor %}
-              </div>
+              </ul>
             </section>
           {% endif %}
           <section aria-labelledby="next-heading">
@@ -875,13 +865,23 @@
               {% elif primary_action.kind == "register" %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
                   <h3>Register for {{ course.title }}</h3>
-                  <p>Free, no card. Registration takes a minute and opens the cohort Slack channel.</p>
+                  <p>Free, no card. Registration takes a minute. After registering, you can request to join the DataTalks.Club Slack.</p>
+                  {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True %}
+                </div>
+              {% elif primary_action.kind == "join" %}
+                {% comment %}
+                  This cohort is running and a learner can still join it
+                  (courses/course_state.py): never "closed".
+                {% endcomment %}
+                <div class="panel panel-mint panel-outlined course-register-panel">
+                  <h3>{{ primary_action.label }}</h3>
+                  <p>{{ course_state.hero_line }}</p>
                   {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True %}
                 </div>
               {% elif primary_action.kind == "next_edition" %}
                 <div class="panel panel-mint panel-outlined course-register-panel">
-                  <h3>Register for the next {{ course_family.title }} edition</h3>
-                  <p>This edition is closed. Register and we will let you know when the next cohort is announced.</p>
+                  <h3>{{ primary_action.label }}</h3>
+                  <p>This edition is closed. {{ course_state.hero_line }}</p>
                   {% include "core/_button.html" with href=primary_action.href label=primary_action.label variant="primary" compact=True %}
                 </div>
               {% elif has_registration and not has_enrollment %}
@@ -926,6 +926,12 @@
                   >Course FAQ →</a>
                 </p>
               {% endif %}
+              {% if cohort_events_url %}
+                <p class="course-faq-line" data-testid="cohort-events-link">
+                  Live sessions, Q&amp;As and office hours for this cohort:
+                  <a class="band-link" href="{{ cohort_events_url }}">Course events →</a>
+                </p>
+              {% endif %}
             </div>
             {% comment %}
               The page's last line, as it was before the port: where the times
@@ -942,7 +948,7 @@
                 {% else %}
                   All deadlines are shown in your timezone.
                 {% endif %}
-                {% if course.visible %}
+                {% if course.visible and not is_self_paced_cohort %}
                   <a class="band-link" href="{% url 'cohort_calendar' course.course.slug course.identifier %}">Calendar feed</a>
                 {% endif %}
               </p>

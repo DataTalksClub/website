@@ -560,6 +560,25 @@ class FaqPreRenderCacheTests(TestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(second.content, first.content)
 
+    def test_shared_body_cache_is_keyed_by_the_release(self) -> None:
+        """A deploy that changes the FAQ markup never serves the old body.
+
+        2026-12-09: the FAQ items became <details>, but /faq/<course> kept the
+        open markup from the shared cache, keyed only by the content stamp.
+        """
+        from dataclasses import replace
+
+        from django.conf import settings
+
+        from content.review_views import _faq_detail_cache_key
+
+        stamp = (1, "stamp")
+        before = _faq_detail_cache_key(stamp, "x", "https://datatalks.club")
+        identity = replace(settings.RUNTIME_IDENTITY, source_sha="a" * 40)
+        with self.settings(RUNTIME_IDENTITY=identity):
+            after = _faq_detail_cache_key(stamp, "x", "https://datatalks.club")
+        self.assertNotEqual(before, after)
+
     def test_warm_request_hits_local_cache_within_tight_query_budget(self) -> None:
         slug = "data-engineering-zoomcamp"
         path = f"/faq/{slug}.html"

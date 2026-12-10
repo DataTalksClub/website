@@ -14,12 +14,33 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
+from core.templatetags.design_system import FEATURE_STYLESHEETS
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 
 BAND_PATTERN = re.compile(r'class="band (band-[a-z]+)')
 
 # The page background token, as a page's own stylesheet block sets it.
 PAGE_TOKEN_PATTERN = re.compile(r":root\s*\{[^}]*--page:\s*var\(--lavender\);")
+
+DESIGN_SYSTEM_CSS_TAG = re.compile(r"\{%\s*design_system_css((?:\s+\"[a-z-]+\")*)\s*%\}")
+
+
+def page_stylesheet_sources(template: Path) -> list[str]:
+    """The template's own CSS: its source plus the feature sheets it loads.
+
+    A page whose CSS lives in a feature sheet (`{% design_system_css "x" %}`)
+    rather than a page `<style>` sets the token there instead.
+    """
+
+    source = template.read_text(encoding="utf-8")
+    sources = [source]
+    for match in DESIGN_SYSTEM_CSS_TAG.finditer(source):
+        for feature in re.findall(r"\"([a-z-]+)\"", match.group(1)):
+            sheet = REPOSITORY_ROOT / "core/static" / FEATURE_STYLESHEETS[feature]
+            sources.append(sheet.read_text(encoding="utf-8"))
+    return sources
+
 
 # The first thing a page draws below the seam.  A page whose body slid back up
 # into the warm hero would put one of these ahead of its first lavender band,
@@ -163,11 +184,15 @@ class BandGroundTests(SimpleTestCase):
             if not bands or bands[-1] != "band-lavender" or is_partial(template):
                 continue
             with self.subTest(template=template.name):
-                self.assertIsNotNone(
-                    PAGE_TOKEN_PATTERN.search(template.read_text(encoding="utf-8")),
+                self.assertTrue(
+                    any(
+                        PAGE_TOKEN_PATTERN.search(source)
+                        for source in page_stylesheet_sources(template)
+                    ),
                     f"{template.name} ends on the content ground but never sets "
                     "`--page` to `var(--lavender)` on `:root` in its own stylesheet "
-                    "block, so the tail below its last band snaps back to cream.",
+                    "block or a feature sheet it loads, so the tail below its last band "
+                    "snaps back to cream.",
                 )
 
     def test_the_body_of_a_page_sits_below_the_seam(self) -> None:

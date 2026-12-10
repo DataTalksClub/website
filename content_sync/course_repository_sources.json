@@ -38,6 +38,13 @@
       "branch": "main"
     },
     {
+      "stable_id": "production-ai-agents-generative-media",
+      "display_name": "Production AI Agents for Generative Media",
+      "repository_owner": "DataTalksClub",
+      "repository_name": "production-ai-agents-for-media-generation",
+      "branch": "main"
+    },
+    {
       "stable_id": "sma-zoomcamp",
       "display_name": "Stock Markets Analytics Zoomcamp",
       "repository_owner": "DataTalksClub",

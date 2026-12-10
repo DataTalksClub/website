@@ -90,6 +90,23 @@ def test_signal_cleanup_kills_child_groups_without_waiting(
     ]
 
 
+def test_screenshot_server_serves_staticfiles_with_debug_disabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def spawn(command: list[str], **_kwargs: object) -> FakeProcess:
+        assert command[-4:] == ["runserver", "127.0.0.1:8000", "--noreload", "--insecure"]
+        return FakeProcess()
+
+    monkeypatch.setattr(screenshot_runtime.subprocess, "Popen", spawn)
+    screenshot_runtime._run_server(
+        tmp_path,
+        host="127.0.0.1",
+        port=8000,
+        log_path=tmp_path / "server.log",
+        environment={"DJANGO_SETTINGS_MODULE": "website.settings.test"},
+    )
+
+
 def test_run_capture_keeps_one_owner_across_migration_server_and_capture(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

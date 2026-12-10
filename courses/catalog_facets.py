@@ -123,6 +123,20 @@ def length_bucket(weeks: int | None) -> str:
     return "long"
 
 
+def course_duration_weeks(module_count: int, projects_to_pass: int) -> int | None:
+    """A course family's length in weeks, from its curriculum and its pass rule.
+
+    Owner, 2026-12-09: "(num modules * 1 + 1) + (num projects to pass * 3)" --
+    a week per module plus one, and three weeks for each project a learner
+    must pass for the certificate.  A family with no modules on record has no
+    length to state.
+    """
+
+    if module_count < 1:
+        return None
+    return module_count + 1 + 3 * max(projects_to_pass, 0)
+
+
 def duration_label(weeks: int | None) -> str:
     """``10`` -> ``"10 weeks"``; past twelve weeks, months read better."""
 

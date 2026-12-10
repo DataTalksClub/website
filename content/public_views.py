@@ -5,7 +5,7 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, timedelta
 from functools import wraps
 from io import BytesIO
 from typing import Any
@@ -22,6 +22,7 @@ from django.http import (
     HttpResponse,
     HttpResponseBadRequest,
     HttpResponseNotAllowed,
+    HttpResponseNotModified,
     HttpResponsePermanentRedirect,
     HttpResponseRedirect,
     JsonResponse,
@@ -29,20 +30,30 @@ from django.http import (
 from django.http.response import HttpResponseBase
 from django.shortcuts import render
 from django.utils import timezone
+from django.utils.http import parse_etags
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_safe
 
 from core.breadcrumbs import Trail, trail
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL, request_query_keys
 from core.home_content import wiki_graph as home_wiki_graph
+from core.middleware import mark_cookie_independent
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
+from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
-from courses.models import Cohort, Course, ProjectSubmission, SharedLesson, SharedModule
-from event_registrants.newsletter_contacts import queue_event_newsletter_consent
-from event_registrants.registrant_mail import send_registration_confirmed
+from courses.models import (
+    Cohort,
+    CohortSharedModule,
+    Course,
+    ProjectSubmission,
+    SharedCurriculum,
+    SharedLesson,
+    SharedModule,
+)
+from events import registration as _event_registration
 from events.cohorts import public_qna_link
 from events.identity import (
     EventIdentityNotFound,
@@ -52,7 +63,13 @@ from events.identity import (
     resolve_public_id,
 )
 from events.lifecycle import accepts_registrations
-from events.queries import event_public_record, published_event_records
+from events.queries import (
+    event_public_record,
+    event_series_public_detail,
+    public_event_series_for_sitemap,
+    published_event_records,
+    speaker_titles_by_short,
+)
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
@@ -60,15 +77,25 @@ from .article_content import article_view, render_body_markdown
 from .article_faq import article_faq
 from .book_content import book_threads
 from .docs_reader import docs_pages
-from .event_banners import event_banner_url
-from .event_content import EventGroups, event_date_groups, event_groups
-from .event_speakers import event_speaker_records
+from .event_content import (
+    EventGroups,
+    decorate_event_record,
+    event_date_groups,
+    event_groups,
+)
+from .event_page_values import (
+    ended_event_page,
+    ended_event_qna_link,
+    event_page_parts,
+)
 from .faq_data import faq_courses
 from .media_store import (
     MediaStore,
     MediaStoreError,
     media_store,
     read_media_object,
+    read_media_object_cached,
+    record_checksum,
     record_filename,
     record_key,
 )
@@ -110,6 +137,7 @@ from .sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
 from .social_images import subjects as social_subjects
 from .topic_reading import articles_citing, topic_reading
 from .wiki_content import WIKI_ASSET_ROOT
+from .wiki_person_links import wiki_person_links
 
 WIKI_SPECIAL_CATEGORIES = {
     "guides": "guide",
@@ -613,17 +641,152 @@ def _render_events(
 
 
 @_public_event_route
-def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
-    try:
-        identity = resolve_public_id(event_id)
-        redirect_path = redirect_for_supplied_slug(identity, slug)
-    except EventIdentityNotFound as exc:
-        merged_path = merged_canonical_path(event_id)
-        if merged_path is None:
-            raise Http404 from exc
-        return permanent_public_redirect(request, target=merged_path)
-    if redirect_path is not None:
-        return permanent_public_redirect(request, target=redirect_path)
+def event_series_slash_redirect(request: HttpRequest, slug: str) -> HttpResponse:
+    return permanent_public_redirect(request, target=f"/events/series/{slug}")
+
+
+def _series_seo_description(series: Any, count: int) -> str:
+    raw = str(series.description or "").strip()
+    if raw:
+        plain = re.sub(r"[#*_`>\[\]()]+", " ", raw)
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if len(plain) > 158:
+            plain = plain[:157].rstrip(" ,;:") + "…"
+        if plain:
+            return plain
+    noun = "session" if count == 1 else "sessions"
+    return f"{series.name} — free live event series at DataTalks.Club ({count} {noun})."
+
+
+def _series_course(series) -> dict[str, str] | None:
+    """The course cohort a course series belongs to, for its back-link.
+
+    Read from the authoritative ``CohortSignupEvents`` series -> cohort binding,
+    so a series whose events were discovered by content (no EventCohort rows)
+    still links back to its course.
+    """
+
+    from django.urls import reverse
+
+    from event_registrants.models import CohortSignupEvents
+
+    binding = (
+        CohortSignupEvents.objects.filter(event_series=series)
+        .select_related("cohort__course")
+        .order_by("pk")
+        .first()
+    )
+    if binding is None:
+        return None
+    cohort = binding.cohort
+    return {
+        "title": cohort.title
+        if cohort.course.title in cohort.title
+        else f"{cohort.course.title} {cohort.title}",
+        "url": reverse("cohort", args=(cohort.course.slug, cohort.identifier)),
+    }
+
+
+@_public_event_route
+def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    resolved = event_series_public_detail(slug)
+    if resolved is None:
+        raise Http404("Event series not found.")
+    series, raw_records = resolved
+
+    current = timezone.now()
+    if timezone.is_naive(current):
+        current = timezone.make_aware(current)
+
+    decorated = [decorate_event_record(raw, now=current) for raw in raw_records]
+    upcoming = [item for item in decorated if not item["has_started"]]
+    past = [item for item in decorated if item["has_started"]]
+    upcoming.sort(key=lambda item: (item["starts_at_value"], item["title"].casefold()))
+    past.sort(key=lambda item: (item["starts_at_value"], item["title"].casefold()), reverse=True)
+
+    upcoming_groups = event_date_groups(upcoming, now=current) if upcoming else ()
+    past_groups = (
+        event_date_groups(_with_episodes(past), descending=True, now=current) if past else ()
+    )
+
+    canonical_path = f"/events/series/{series.slug}"
+    social_card = social_subjects.series_card_from_series(series, raw_records)
+    seo_description = _series_seo_description(series, len(raw_records))
+
+    sub_events = []
+    for item in decorated:
+        sub_event: dict[str, Any] = {
+            "@type": "Event",
+            "name": item["title"],
+            "startDate": item["starts_at"],
+            "url": _canonical(item["public_path"]),
+            "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",
+        }
+        if item.get("ends_at"):
+            sub_event["endDate"] = item["ends_at"]
+        sub_events.append(sub_event)
+
+    structured_data = _json_ld(
+        {
+            "@type": "EventSeries",
+            "name": series.name,
+            "url": _canonical(canonical_path),
+            "description": seo_description,
+            "organizer": {
+                "@type": "Organization",
+                "name": "DataTalks.Club",
+                "url": _canonical("/"),
+            },
+            "subEvent": sub_events,
+        },
+        trail(("Events", "/events"), (series.name, canonical_path)),
+    )
+
+    schedule_label = ""
+    if series.cadence == "weekly" and series.day_of_week is not None and series.start_time:
+        schedule_label = (
+            f"Weekly on {series.get_day_of_week_display()} at "
+            f"{series.start_time.strftime('%H:%M')} {series.timezone}"
+        )
+    elif decorated:
+        noun = "session" if len(decorated) == 1 else "sessions"
+        first_date = decorated[0]["display_date"]
+        last_date = decorated[-1]["display_date"]
+        if len(decorated) == 1 or first_date == last_date:
+            schedule_label = f"{len(decorated)} {noun} · {first_date}"
+        else:
+            schedule_label = f"{len(decorated)} {noun} · {first_date} – {last_date}"
+
+    response = _render(
+        request,
+        "public/event_series.html",
+        path=canonical_path,
+        title=f"{series.name} — DataTalks.Club",
+        description=seo_description,
+        context={
+            "series": series,
+            "series_course": _series_course(series),
+            "schedule_label": schedule_label,
+            "upcoming_groups": upcoming_groups,
+            "past_groups": past_groups,
+            "upcoming_count": len(upcoming),
+            "past_count": len(past),
+            "total_count": len(decorated),
+            "next_upcoming_event": upcoming[0] if upcoming else None,
+            "is_noindex": series.is_hidden,
+            "og_image_url": social_subjects.og_image_url("series", series.slug, social_card),
+            "structured_data": structured_data,
+        },
+    )
+    if series.is_hidden:
+        response["X-Robots-Tag"] = "noindex, nofollow"
+    response["Cache-Control"] = "max-age=0, must-revalidate"
+    return response
+
+
+def _event_page_record(identity) -> tuple[dict, str]:
+    """The event's catalogue record as its page shows it, and ``past``/``upcoming``/``""``."""
+
     try:
         projected = event_public_record(identity)
     except EventIdentityNotFound as exc:
@@ -635,23 +798,11 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             for item in (*grouped.upcoming, *grouped.recent)
             if item.get("identity_id") == str(identity.content_id)
         ),
-        {**projected, "identity_id": str(identity.content_id)},
+        None,
     )
-    # The link preview is the in-app card of the record as the catalogue holds
-    # it (before the speaker biographies are joined in below), the same input
-    # ``/events/<id>/social`` draws from, so the two name the same digest.
-    social_card = social_subjects.event_card_from_record(event)
-    canonical_path = canonical_detail_path(identity)
-    event["public_path"] = canonical_path
-    event["banner_url"] = event_banner_url(event)
-    # The credit says who spoke; the biography belongs to that person's own
-    # profile and is joined in here, so the page never carries a copy that can
-    # drift from the profile it came from.
-    event["speakers"] = event_speaker_records(
-        event["speakers"],
-        people_by_slug=catalogue.people_by_slug(),
-        people_by_path=catalogue.people_by_path(),
-    )
+    if event is None:
+        event = {**decorate_event_record(projected), "identity_id": str(identity.content_id)}
+    event["public_path"] = canonical_detail_path(identity)
     # The page states whether the event has happened in a word, using the same split the
     # events index draws its rows from.  An event the grouped catalogue cannot place —
     # the projected fallback record above — reports no state rather than an invented one.
@@ -659,52 +810,123 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         event_state = "past"
     elif any(item.get("identity_id") == str(identity.content_id) for item in grouped.upcoming):
         event_state = "upcoming"
+    elif "has_started" in event:
+        event_state = "past" if event["has_started"] else "upcoming"
     else:
         event_state = ""
-    # A past podcast's next step is the published episode it recorded.
-    episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
-    entity = {
-        "@type": "Event",
-        "url": _canonical(canonical_path),
-        "name": event["title"],
-        "startDate": event["starts_at"],
-        "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",
-        "performer": [
-            {
-                "@type": "Person",
-                "name": speaker["name"],
-                "url": _canonical(speaker["public_path"]),
-            }
-            for speaker in event["speakers"]
-        ],
-    }
-    if event["banner_url"]:
-        entity["image"] = _canonical(event["banner_url"])
-    if event.get("sponsors"):
-        entity["sponsor"] = [
-            {
-                "@type": "Organization",
-                "name": sponsor["name"],
-                **(
-                    {"url": sponsor["url"] if sponsor["external"] else _canonical(sponsor["url"])}
-                    if sponsor["url"]
-                    else {}
-                ),
-            }
-            for sponsor in event["sponsors"]
-        ]
-    if event["ends_at"]:
-        entity["endDate"] = event["ends_at"]
-    # The page's Q&A link: the website's own room -- the cohort's shared one
-    # when the event belongs to a cohort that has one, else the event's own
-    # (``events.cohorts.public_qna_link``).  Never an external Q&A service.
-    qna_link = public_qna_link(identity)
+    return event, event_state
+
+
+@_public_event_route
+def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
+    try:
+        identity = resolve_public_id(event_id)
+        redirect_path = redirect_for_supplied_slug(identity, slug)
+    except EventIdentityNotFound as exc:
+        merged_path = merged_canonical_path(event_id)
+        if merged_path is None:
+            raise Http404 from exc
+        return permanent_public_redirect(request, target=merged_path)
+    if redirect_path is not None:
+        return permanent_public_redirect(request, target=redirect_path)
+    # An event that is over reads its record, composed parts and Q&A link from
+    # the shared cache (``content.event_page_values``, intake fa3ac061); one
+    # that is ahead or under way composes them per request as before.
+    parts = ended_event_page(identity, event_id)
+    ended = parts is not None
+    if parts is not None:
+        event_state = parts["event_state"]
+        qna_link = ended_event_qna_link(identity)
+    else:
+        event, event_state = _event_page_record(identity)
+        parts = event_page_parts(identity, event, event_state, event_id)
+        # Q&A room writes never bump the page-cache generation (``event_qna``
+        # is a non-public app there), so the entry lives one minute, and the
+        # minute bucket keeps an event that just ended from holding its
+        # open-room link (off the prefetch list: a new key every minute).
+        qna_link = shared_public_value(
+            "event-qna-link",
+            lambda: public_qna_link(identity),
+            parts=(identity.pk,),
+            bucket=timezone.now().strftime("%Y-%m-%dT%H:%M"),
+            ttl=60,
+            prefetch=False,
+        )
+    event = parts["event"]
     qna_url = qna_link.path if qna_link is not None else ""
+    # The registration card: a signed-in member's is rendered here (their
+    # pages never reach the shared cache); a signed-out browser's own state is
+    # loaded from ``event_registration_card`` so this page stays the same for
+    # every signed-out visitor (intake 7e1c92f6).
+    card = _registration_card_context(
+        request, identity, event, event_state, personal=request.user.is_authenticated
+    )
+    event_registration_count_url = ""
+    if event_state == "upcoming":
+        from django.urls import reverse
+
+        event_registration_count_url = reverse("public-event-registration-count", args=[event_id])
+    response = _render(
+        request,
+        "public/event_detail.html",
+        path=event["public_path"],
+        title=f"{event['title']} — DataTalks.Club Events",
+        description=f"{event['type'].title()} on {event['display_time']}.",
+        context={
+            "event": event,
+            # The longer speakers section with biographies only exists when a
+            # speaker has one; otherwise the side column's list is the credit.
+            "speaker_bios": parts["speaker_bios"],
+            "event_state": event_state,
+            "event_location": parts["event_location"],
+            "episode": parts["episode"],
+            **card,
+            "event_registration_count_url": event_registration_count_url,
+            "qna_url": qna_url,
+            "qna_shared": bool(qna_link and qna_link.shared),
+            "og_type": "event",
+            "og_image_url": parts["og_image_url"],
+            "structured_data": parts["structured_data"],
+        },
+    )
+    if event_state == "past" and not ended:
+        # Under way: kept at the origin no longer than before (intake fa3ac061
+        # keeps the day-long store to events that are over).
+        from core.page_cache import PAGE_CACHE_TTL_SECONDS, PAGE_TTL_CAP_ATTR
+
+        setattr(request, PAGE_TTL_CAP_ATTR, PAGE_CACHE_TTL_SECONDS)
+    if event_state == "past":
+        # No registration card on a past event: the edge may keep it for the
+        # long quiet window (website.cutover).  Its count no longer moves, so
+        # a registration elsewhere does not re-render it either (intake
+        # 78b03d11: ~470 past event pages re-rendered every 5 minutes).
+        from core.page_cache import COUNT_FREE_RESPONSE_ATTR, QUIET_RESPONSE_ATTR
+
+        setattr(response, QUIET_RESPONSE_ATTR, True)
+        setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
+    return response
+
+
+def _registration_card_context(
+    request: HttpRequest, identity, event: dict, event_state: str, *, personal: bool
+) -> dict:
+    """What ``public/_event_registration_card.html`` needs, for this viewer.
+
+    ``personal=False`` is the card every signed-out visitor shares: it reads
+    nothing from the session and names no address, so the page around it may
+    be stored in the shared page cache and served to any signed-out browser.
+    That page carries ``registration_card_url`` instead, and a browser that
+    registered by email (``EVENT_REGISTRATION_MARKER_COOKIE``) loads its own
+    card from there.  ``personal=True`` (signed-in members, and that
+    fragment) reads the viewer's seat, email registration and one-click
+    account offer.
+    """
+
+    viewer = request.user
     # A signed-in visitor registers in one click with the account's address, so
     # the card needs to know whether that account already holds a seat.
-    viewer = request.user
     viewer_registered = False
-    if event_state == "upcoming" and viewer.is_authenticated and viewer.email:
+    if personal and event_state == "upcoming" and viewer.is_authenticated and viewer.email:
         from community_base.events.models import EventRegistration
         from django.db.models import Q
 
@@ -713,14 +935,29 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             event=identity,
             status=EventRegistration.Status.CONFIRMED,
         ).exists()
-    # A signed-out visitor logs in inside the card: the dialog body (and its
-    # CSRF token) is fetched lazily when the visitor opens the dialog so the
-    # event page itself stays free of session/CSRF cookies at the edge.
-    event_sign_in_dialog_url = ""
     # The email form's outcome for this browser: "pending" until the emailed
     # link is followed, then "confirmed".
     email_registration = None
-    if not viewer.is_authenticated:
+    if personal and event_state == "upcoming" and viewer.is_authenticated and viewer.email:
+        # A member whose address is not confirmed yet holds a pending seat
+        # until the emailed link is clicked (intake 223bd9d8): the card says
+        # so instead of offering the one-click form again.
+        if not viewer_registered:
+            from community_base.events.models import EventRegistration
+            from django.db.models import Q
+
+            waiting = (
+                EventRegistration.objects.filter(
+                    Q(user=viewer) | Q(normalized_email=viewer.email.strip().lower()),
+                    event=identity,
+                    status=EventRegistration.Status.PENDING_VERIFICATION,
+                )
+                .only("original_email")
+                .first()
+            )
+            if waiting is not None:
+                email_registration = {"email": waiting.original_email, "pending": True}
+    elif personal and not viewer.is_authenticated:
         from community_base.events.models import EventRegistration
 
         remembered = _remembered_email_registration(request, identity)
@@ -754,50 +991,87 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         and (viewer_registered or (email_registration and not email_registration["pending"]))
     ):
         zoom_join_url = identity.zoom_join_url
-    event_registration_count_url = ""
-    if event_state == "upcoming":
+    # A referral-gated event states its rule to everyone; a signed-in member
+    # also sees their own verified progress and invite link, which never
+    # reach the anonymous page cache (signed-in requests bypass it).
+    registration_rule = None
+    if event_state == "upcoming" and event.get("referral_rule"):
+        from events.registration_rules import ReferralRule, rule_prompt
+
+        registration_rule = rule_prompt(ReferralRule(**event["referral_rule"]), viewer)
+    # A signed-out visitor logs in inside the card: the dialog body (and its
+    # CSRF token) is fetched lazily when the visitor opens the dialog so the
+    # event page itself stays free of session/CSRF cookies at the edge.
+    event_sign_in_dialog_url = ""
+    registration_card_url = ""
+    if event_state == "upcoming" and not viewer.is_authenticated:
         from django.urls import reverse
 
-        event_registration_count_url = reverse("public-event-registration-count", args=[event_id])
-        if not viewer.is_authenticated:
-            event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[event_id])
-    response = _render(
-        request,
-        "public/event_detail.html",
-        path=event["public_path"],
-        title=f"{event['title']} — DataTalks.Club Events",
-        description=f"{event['type'].title()} on {event['display_time']}.",
-        context={
-            "event": event,
-            # The longer speakers section with biographies only exists when a
-            # speaker has one; otherwise the side column's list is the credit.
-            "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
-            "event_state": event_state,
-            "episode": episode,
-            "viewer_registered": viewer_registered,
-            "zoom_join_url": zoom_join_url,
-            "event_sign_in_dialog_url": event_sign_in_dialog_url,
-            "event_registration_count_url": event_registration_count_url,
-            "email_registration": email_registration,
-            "account_ready": viewer.is_authenticated
-            and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
-            "newsletter_invalid": request.GET.get("registered") == "newsletter_required",
-            "event_asks_newsletter": _event_asks_newsletter(viewer),
-            "newsletter_consent_optional": not _newsletter_consent_required(),
-            # Email + password sign-in, next to the providers, as on the
-            # login page.
-            "inline_password_login": True,
-            "qna_url": qna_url,
-            "qna_shared": bool(qna_link and qna_link.shared),
-            "og_type": "event",
-            "og_image_url": social_subjects.og_image_url("event", event_id, social_card),
-            "structured_data": _json_ld(
-                entity,
-                trail(("Events", "/events"), (event["title"], event["public_path"])),
-            ),
-        },
+        public_id = str(identity.public_id)
+        event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[public_id])
+        if not personal:
+            registration_card_url = reverse("public-event-registration-card", args=[public_id])
+    return {
+        "viewer_registered": viewer_registered,
+        "zoom_join_url": zoom_join_url,
+        "event_sign_in_dialog_url": event_sign_in_dialog_url,
+        "registration_card_url": registration_card_url,
+        "email_registration": email_registration,
+        "registration_rule": registration_rule,
+        "account_ready": viewer.is_authenticated
+        and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
+        "newsletter_invalid": request.GET.get("registered") == "newsletter_required",
+        "event_asks_newsletter": _event_asks_newsletter(viewer),
+        "newsletter_consent_optional": not _newsletter_consent_required(),
+        # Email + password sign-in, next to the providers, as on the
+        # login page.
+        "inline_password_login": True,
+    }
+
+
+#: Session keys a signed-out browser may carry that the event page never reads
+#: (reviewed for intake 81894e85 against this view, its template chain and the
+#: context processors).  Course pages remember a visitor's cohort per course;
+#: an unfinished OAuth sign-in leaves allauth's state for its callback; the
+#: course registration panel keeps its form, pending, flash and completed
+#: markers; course invite links and cross-sell campaigns remember their source.
+#: Since intake 7e1c92f6 the page reads none of the event registration keys
+#: either: a signed-out browser's email registration and one-click account
+#: offer reach it only through ``event_registration_card``.
+_EVENT_PAGE_UNREAD_SESSION_KEYS = frozenset(
+    {
+        "socialaccount_states",
+        "registration_form_data",
+        "registration_pending_new",
+        "registration_flash",
+        "registration_completed",
+        "invite_referrers",
+        "cross_sell_source",
+        "event_email_registrations",
+        "event_quick_account",
+        "event_quick_account_exists",
+        "event_quick_account_ready",
+    }
+)
+_EVENT_PAGE_UNREAD_SESSION_PREFIXES = ("course-context:",)
+
+
+def event_detail_session_is_neutral(request: HttpRequest, session: Any) -> bool:
+    """True when nothing in this signed-out visitor's session changes the event page.
+
+    ``core.page_cache.SESSION_NEUTRAL_VIEWS`` calls this before serving such a
+    visitor the anonymous page.  For a signed-out visitor the page reads no
+    session value at all (its own registration card is a separate fragment),
+    so only keys outside the reviewed list -- flash messages above all, which
+    the page shell renders -- keep the visitor on a full render.
+    """
+
+    del request
+    return all(
+        key in _EVENT_PAGE_UNREAD_SESSION_KEYS
+        or key.startswith(_EVENT_PAGE_UNREAD_SESSION_PREFIXES)
+        for key in session.keys()
     )
-    return response
 
 
 def event_sign_in_dialog(request: HttpRequest, event_id: str) -> HttpResponse:
@@ -861,6 +1135,65 @@ def event_registration_count(request: HttpRequest, event_id: str) -> HttpRespons
     response["Cache-Control"] = (
         "public, max-age=0, s-maxage=30, stale-while-revalidate=15, stale-if-error=300"
     )
+    return response
+
+
+#: Set (readable by the page's script, never by Django) on a browser whose
+#: session remembers an email registration; tells the shared event page to load
+#: that browser's own registration card.  Carries no address, id or state.
+EVENT_REGISTRATION_MARKER_COOKIE = "dtc_event_reg"
+
+
+def _mark_email_registration(response: HttpResponse) -> HttpResponse:
+    response.set_cookie(
+        EVENT_REGISTRATION_MARKER_COOKIE,
+        "1",
+        max_age=settings.SESSION_COOKIE_AGE,
+        secure=settings.SESSION_COOKIE_SECURE,
+        httponly=False,
+        samesite="Lax",
+    )
+    return response
+
+
+def event_registration_card(request: HttpRequest, event_id: str) -> HttpResponse:
+    """This browser's own registration card for an event; never cached anywhere.
+
+    The event page is the same for every signed-out visitor, so it can come
+    from the shared page cache (intake 7e1c92f6).  A browser that registered by
+    email loads its card from here: the pending notice with the address, the
+    confirmed notice with the one-click account offer, and the Zoom link (as
+    ``data-zoom-join-url``) once the seat is confirmed.  Any other viewer gets
+    the card the page already shows.
+    """
+
+    from django.shortcuts import render
+
+    if request.method not in {"GET", "HEAD"}:
+        return HttpResponse(status=405, headers={"Allow": "GET, HEAD"})
+    try:
+        identity = resolve_public_id(event_id)
+    except EventIdentityNotFound as exc:
+        raise Http404 from exc
+    event, event_state = _event_page_record(identity)
+    context = {
+        "event": event,
+        "event_state": event_state,
+        "registered": request.GET.get("registered", ""),
+        **_registration_card_context(request, identity, event, event_state, personal=True),
+    }
+    if event_state == "upcoming" or context["registered"] == "closed":
+        response = render(request, "public/_event_registration_card.html", context)
+    else:
+        response = HttpResponse(status=204)
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    if (
+        not request.user.is_authenticated
+        and EVENT_REGISTRATION_MARKER_COOKIE in request.COOKIES
+        and not request.session.get(EVENT_REGISTRATION_SESSION_KEY)
+    ):
+        # The session that remembered the registration is gone: stop asking.
+        response.delete_cookie(EVENT_REGISTRATION_MARKER_COOKIE, samesite="Lax")
     return response
 
 
@@ -966,6 +1299,68 @@ def _newsletter_consent_required() -> bool:
     return UNDECIDED_REGISTRATION_CONSENT_REQUIRED
 
 
+def event_signup_form(
+    event: dict, *, asks_newsletter: bool, newsletter_required: bool, outcome: str = ""
+):
+    """The event registration fields for ``forms/_signup_form.html``.
+
+    Rendering only: ``event_register`` reads the POST under these exact names
+    (``email``, ``display_name``, ``company``, ``newsletter_consent=true``,
+    ``sponsor_sharing_consent=true``).  The signed-out card draws every field;
+    the signed-in one-click card skips ``email`` and ``display_name``.  The
+    ``?registered=`` refusal is shown on its field.
+    """
+
+    from django import forms
+
+    fields: dict[str, forms.Field] = {
+        "email": forms.EmailField(
+            label="Email",
+            widget=forms.EmailInput(attrs={"class": "form-control", "autocomplete": "email"}),
+        ),
+        "display_name": forms.CharField(
+            label="Name (optional)",
+            required=False,
+            widget=forms.TextInput(
+                attrs={"class": "form-control", "autocomplete": "name", "id": "id_reg_name"}
+            ),
+        ),
+    }
+    if event.get("collect_company"):
+        fields["company"] = forms.CharField(
+            label="Company",
+            required=False,
+            widget=forms.TextInput(attrs={"class": "form-control", "autocomplete": "organization"}),
+        )
+    if asks_newsletter:
+        fields["newsletter_consent"] = forms.BooleanField(
+            label="I agree to subscribe to the newsletter (you can unsubscribe at any time)",
+            required=newsletter_required,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "true"}),
+        )
+    if event.get("sponsor_sharing_enabled"):
+        sponsor = event.get("sponsor_name")
+        fields["sponsor_sharing_consent"] = forms.BooleanField(
+            label="Share my email with the event sponsor" + (f" ({sponsor})" if sponsor else ""),
+            required=False,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "true"}),
+        )
+    form_class = type("EventSignupForm", (forms.Form,), dict(fields))
+    errors = {
+        "invalid_email": ("email", "Please enter a valid email address."),
+        "newsletter_required": (
+            "newsletter_consent",
+            "Please agree to subscribe to the newsletter to register.",
+        ),
+    }
+    form = form_class(auto_id="id_reg_%s")
+    if outcome in errors and errors[outcome][0] in fields:
+        form = form_class({}, auto_id="id_reg_%s")
+        form.errors.clear()
+        form.add_error(*errors[outcome])
+    return form
+
+
 def _event_asks_newsletter(viewer) -> bool:
     """Whether the signed-in one-click event form shows the newsletter box."""
 
@@ -978,14 +1373,12 @@ def _event_asks_newsletter(viewer) -> bool:
 
 @csrf_exempt
 def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
-    from community_base.events.models import EventRegistration
     from django.core.exceptions import ValidationError
     from django.core.validators import validate_email
     from django.middleware.csrf import CsrfViewMiddleware
     from django.shortcuts import redirect
-    from django.utils import timezone
 
-    from event_registrants.models import EventOperatorConfig, EventRegistrationMeta
+    from event_registrants.models import EventOperatorConfig
 
     if request.method != "POST":
         try:
@@ -1008,6 +1401,17 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     canonical = canonical_detail_path(identity)
     if not accepts_registrations(identity):
         return redirect(f"{canonical}?registered=closed")
+    # A referral-gated event (``events.registration_rules``) seats only a
+    # signed-in member who meets its rule, judged by the account's own address:
+    # the email form, and any address posted with it, never reach a seat.
+    from events.registration_rules import may_register, referral_rule
+
+    rule = referral_rule(identity)
+    if rule is not None:
+        if not (request.user.is_authenticated and request.user.email):
+            return redirect(f"{canonical}?registered=sign_in_required")
+        if not may_register(request.user, identity, rule=rule):
+            return redirect(f"{canonical}?registered=not_eligible")
 
     # A signed-in visitor registers in one click: the account supplies the
     # address and the name, and the seat is tied to the account.  Everyone else
@@ -1042,8 +1446,6 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
     if asked and UNDECIDED_REGISTRATION_CONSENT_REQUIRED and not agreed:
         return redirect(f"{canonical}?registered=newsletter_required")
     consent_required = asked and agreed
-    newsletter_consent: bool | None = True if consent_required else None
-    consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
     company = str(request.POST.get("company") or "").strip()[:200]
     try:
         config: EventOperatorConfig | None = identity.operator_config
@@ -1055,159 +1457,54 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         else None
     )
 
-    # An account registers at once: the address is the account's own.  The
-    # email form only holds a pending seat; the link emailed to that address
-    # confirms it (`event_registration_verify`).
-    Status = EventRegistration.Status
-    initial_status = Status.CONFIRMED if account is not None else Status.PENDING_VERIFICATION
-    now = timezone.now()
-    expires_at = None if account is not None else now + EVENT_VERIFICATION_TTL
-    with transaction.atomic():
-        if account is not None and consent_required:
-            # Owner rule (2026-12-06): a ticked box is an opt-in that our own
-            # confirmation click must confirm, also for a provider-verified
-            # account -- the account gets the newsletter-confirm email (an email +
-            # password account already clicked its verification link and is
-            # active at once).  Never subscribed directly here.
-            from accounts.services.newsletter_consent import record_signup_email_choice
+    # The shared onboarding entrance (issue #670): a visitor, or a member who
+    # has not answered the questionnaire yet, answers it once and confirms the
+    # address there; the seat is taken when that completes
+    # (``onboarding.handlers.event``).  A member with saved answers and a
+    # verified address keeps the one-click seat below.
+    from onboarding import entry as onboarding_entry
 
-            record_signup_email_choice(account, subscribe=True, source="event registration")
-
-        registration, created = EventRegistration.objects.select_for_update().get_or_create(
-            event=identity,
-            normalized_email=normalized_email,
-            defaults={
-                "user": account,
-                "original_email": email,
+    if onboarding_entry.needs_questionnaire(request.user):
+        return onboarding_entry.begin(
+            request,
+            "event",
+            context={"event": str(identity.pk)},
+            answers={
                 "display_name": display_name,
-                "status": initial_status,
-                "verified_at": now if account is not None else None,
-                "verification_expires_at": expires_at,
-                "newsletter_consent": newsletter_consent,
-                "newsletter_consent_version": consent_version,
-                "newsletter_consent_source": "event-registration" if newsletter_consent else "",
-                "newsletter_consented_at": now if newsletter_consent else None,
-                "abuse_metadata": {"verification_sends": 1} if account is None else {},
+                "company": company,
+                "sponsor_sharing_consent": sponsor_consent,
             },
+            email=email,
+            newsletter=consent_required,
         )
-        registration.event = identity
-        confirmed_before = not created and registration.status == Status.CONFIRMED
-        if not created and registration.status in {Status.CANCELLED, Status.EXPIRED}:
-            registration.version += 1
-            registration.status = initial_status
-            registration.original_email = email
-            registration.display_name = display_name
-            registration.cancelled_at = None
-            registration.verified_at = now if account is not None else None
-            registration.verification_expires_at = expires_at
-            registration.newsletter_consent = newsletter_consent
-            registration.newsletter_consent_version = consent_version
-            registration.newsletter_consent_source = (
-                "event-registration" if newsletter_consent else ""
-            )
-            registration.newsletter_consented_at = now if newsletter_consent else None
-            registration.save()
-        elif not created and registration.status == Status.PENDING_VERIFICATION:
-            if account is not None:
-                registration.status = Status.CONFIRMED
-                registration.verified_at = now
-                registration.verification_expires_at = None
-            else:
-                registration.display_name = display_name or registration.display_name
-                registration.verification_expires_at = expires_at
-            registration.save()
-        if not created and newsletter_consent and not registration.newsletter_consent:
-            registration.newsletter_consent = True
-            registration.newsletter_consent_version = consent_version
-            registration.newsletter_consent_source = "event-registration"
-            registration.newsletter_consented_at = now
-            registration.save()
-        if account is not None and registration.user_id is None:
-            registration.user = account
-            registration.save(update_fields=["user", "updated_at"])
 
-        meta_defaults = {
-            "company": company if (config is not None and config.collect_company) else "",
-            "sponsor_sharing_consent": sponsor_consent,
-            "sponsor_sharing_consented_at": now if sponsor_consent is not None else None,
-        }
-        if created:
-            EventRegistrationMeta.objects.create(registration=registration, **meta_defaults)
-        else:
-            EventRegistrationMeta.objects.update_or_create(
-                registration=registration,
-                defaults=meta_defaults,
-            )
-        if account is None and registration.status == Status.PENDING_VERIFICATION:
-            _send_event_registration_verification(
-                registration, identity, canonical, already_counted=created
-            )
-        if confirmed_before is not True and registration.status == Status.CONFIRMED:
-            send_registration_confirmed(registration)
-        # A confirmed seat with the box ticked is newsletter consent; Relay is
-        # told after commit (once per registration version).
-        queue_event_newsletter_consent(registration)
-    if account is not None:
-        return redirect(f"{canonical}?registered=ok")
+    # First touch (intake 223bd9d8), the course registration's rule
+    # (``courses.services.email_verification``): the address, not the account
+    # or the form, decides (``events.registration.register_seat``).
+    from events.registration import register_seat
+
+    seat = register_seat(
+        identity,
+        account=account,
+        email=email,
+        display_name=display_name,
+        newsletter_consent=consent_required,
+        company=company,
+        sponsor_consent=sponsor_consent,
+    )
+    registration = seat.registration
     _remember_email_registration(request, registration)
-    return redirect(canonical)
+    if seat.confirmed:
+        if account is not None:
+            return redirect(f"{canonical}?registered=ok")
+    return _mark_email_registration(redirect(canonical))
 
 
-#: How long the link in an email registration's confirmation message works.
-EVENT_VERIFICATION_TTL = timedelta(hours=24)
-#: Confirmation emails one pending registration may trigger (form submits and
-#: "Resend email" together), so the form cannot be used to flood an inbox.
-EVENT_VERIFICATION_MAX_SENDS = 5
+#: Kept under their old names for the resend view (``events.registration``).
+EVENT_VERIFICATION_TTL = _event_registration.EVENT_VERIFICATION_TTL
+EVENT_VERIFICATION_MAX_SENDS = _event_registration.EVENT_VERIFICATION_MAX_SENDS
 EVENT_REGISTRATION_SESSION_KEY = "event_email_registrations"
-
-
-def _send_event_registration_verification(
-    registration, identity, canonical: str, *, already_counted: bool = False
-) -> bool:
-    """Queue the "confirm your registration" email; False once the cap is hit."""
-
-    from community_base.events.tokens import generate_registration_token
-
-    from course_management.package_mail import mail_idempotency_key, send_package_mail
-    from event_registrants.sender import mail_sender_kwargs
-
-    if already_counted:
-        send_number = int((registration.abuse_metadata or {}).get("verification_sends", 1))
-    else:
-        sends = int((registration.abuse_metadata or {}).get("verification_sends", 0))
-        if sends >= EVENT_VERIFICATION_MAX_SENDS:
-            return False
-        send_number = sends + 1
-        registration.abuse_metadata = {
-            **(registration.abuse_metadata or {}),
-            "verification_sends": send_number,
-        }
-        registration.save(update_fields=["abuse_metadata", "updated_at"])
-    site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
-    token = generate_registration_token(
-        registration,
-        action="verify",
-        expiry_hours=int(EVENT_VERIFICATION_TTL.total_seconds() // 3600),
-    )
-    send_package_mail(
-        purpose="event-registration-verify",
-        to=registration.normalized_email,
-        context={
-            "event_title": identity.title,
-            "event_url": f"{site}{canonical}",
-            "verify_url": f"{site}/events/registration/verify?{urlencode({'token': token})}",
-        },
-        idempotency_key=mail_idempotency_key(
-            "event-registration-verify",
-            str(registration.pk),
-            str(registration.version),
-            str(send_number),
-        ),
-        category="events",
-        user=registration.user,
-        **mail_sender_kwargs(identity),
-    )
-    return True
+_send_event_registration_verification = _event_registration.send_seat_verification
 
 
 def _remember_email_registration(request: HttpRequest, registration) -> None:
@@ -1252,6 +1549,19 @@ def event_register_resend(request: HttpRequest, event_id: str, slug: str) -> Htt
     if request.method != "POST":
         return redirect(canonical)
     remembered = _remembered_email_registration(request, identity)
+    if remembered is None and request.user.is_authenticated and request.user.email:
+        # A member's pending seat (unconfirmed address), from any browser.
+        from django.db.models import Q
+
+        remembered = (
+            EventRegistration.objects.filter(
+                Q(user=request.user) | Q(normalized_email=request.user.email.strip().lower()),
+                event=identity,
+                status=EventRegistration.Status.PENDING_VERIFICATION,
+            )
+            .only("id")
+            .first()
+        )
     outcome = "resent"
     with transaction.atomic():
         registration = (
@@ -1287,10 +1597,19 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
                 status=400,
             )
         )
+    from courses.services import email_verification
+
     with transaction.atomic():
+        # Only the seat is locked here: the address is confirmed (and what
+        # waits on it cascaded) by the seat's follow-up job, which takes the
+        # address lock first, then the seats (``courses.services.email_verification``).
+        # One locked read brings everything the confirmation needs: the event
+        # (redirect target, mail context), its series (mail sender) and the
+        # account (mail recipient, timezone), instead of a lazy round trip to
+        # the primary for each.  ``of=("self",)`` locks only the seat row.
         registration = (
-            EventRegistration.objects.select_for_update()
-            .select_related("event")
+            EventRegistration.objects.select_for_update(of=("self",))
+            .select_related("event", "event__event_series", "event__operator_config", "user")
             .filter(pk=payload["registration_id"])
             .first()
         )
@@ -1300,20 +1619,26 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
                     request, "public/event_registration_link.html", {"expired": False}, status=400
                 )
             )
-        if registration.status == EventRegistration.Status.PENDING_VERIFICATION:
-            registration.status = EventRegistration.Status.CONFIRMED
-            registration.verified_at = timezone.now()
-            registration.verification_expires_at = None
-            registration.save(
-                update_fields=["status", "verified_at", "verification_expires_at", "updated_at"]
-            )
-            send_registration_confirmed(registration)
-            # The click confirmed the address, so its consent now counts.
-            queue_event_newsletter_consent(registration)
+        # A seat pending since before the event took a referral rule is
+        # confirmed only for an account that meets it (``events.registration_rules``).
+        from events.registration_rules import may_register
+
+        pending = registration.status == EventRegistration.Status.PENDING_VERIFICATION
+        if pending and not may_register(registration.user, registration.event):
+            return redirect(f"{canonical_detail_path(registration.event)}?registered=not_eligible")
+        if pending:
+            # One durable intent, committed with the seat: the worker confirms
+            # the address -- and with it every other first touch waiting on it
+            # (intake 223bd9d8) -- then queues the "you're registered" mail and
+            # the newsletter consent.  The cascade costs about ten statements,
+            # so it runs there, not on this primary-bound click (intake
+            # 2a3f03c4), as the course confirm click's job does.
+            email_verification.confirm_event_seat(registration)
     _remember_email_registration(request, registration)
     if registration.status == EventRegistration.Status.CONFIRMED:
         _grant_quick_account(request, registration)
-    return redirect(canonical_detail_path(registration.event.content_id))
+    # The event row is already loaded with the seat: no second identity read.
+    return _mark_email_registration(redirect(canonical_detail_path(registration.event)))
 
 
 #: How long after following the confirmation link this browser may create an
@@ -1679,8 +2004,23 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
         )
     # The article's FAQ section, if it publishes one, comes from its own
     # document row alongside the body.  An article without one gets `None`, and
-    # the page then draws no FAQ region.
-    faq = article_faq(slug)
+    # the page then draws no FAQ region.  The composed reading view is identical
+    # for every viewer, so signed-in readers (who bypass the anonymous page
+    # cache) take it from the shared cache instead of re-reading the FAQ row and
+    # rebuilding the prose sections on every request.
+    composed_article = shared_public_value(
+        "article-view",
+        # The byline needs portraits only: the chip index reads no events, so
+        # an event edit leaves stored articles alone (intake 78b03d11).  The
+        # article, its FAQ and the people are synced documents, which move
+        # only the global generation: no family is read, so an event, course
+        # or knowledge-base write keeps the rendered body (Markdown plus the
+        # sanitizer, intake fa3ac061), and it lives a day.
+        lambda: article_view(article, catalogue.chip_people_by_slug(), article_faq(slug)),
+        parts=(slug,),
+        families=(),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
     article_trail = trail(("Blog", "/blog"), (article["title"], article["public_path"]))
     if social_subjects.article_uses_in_app_social_card(article):
         og_image = social_subjects.og_image_url(
@@ -1701,7 +2041,7 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
             # The design system reading page (issue #179) renders this composed value:
             # the byline joined to the people records, the publication date and
             # reading estimate the design writes, and the body as prose sections.
-            "article": article_view(article, catalogue.people_by_slug(), faq),
+            "article": composed_article,
             "og_type": "article",
             # In-app event-style card unless the article carries a real designed landscape image.
             "og_image_url": og_image,
@@ -1736,16 +2076,10 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
 HEAD_TOPICS = 4
 
 
-def _start_seconds(request: HttpRequest) -> int | None:
-    """The ``?t=`` start an episode link asks for, or None when absent or invalid."""
-
-    raw = request.GET.get("t", "")
-    return int(raw) if re.fullmatch(r"[0-9]{1,6}", raw) else None
-
-
-#: The only reviewed query selector on the podcast pages: ``?t=`` changes just
-#: the player's start offset, so a cued render stays shareable (keyed by the
-#: exact query, as the page cache does).  Any other query keeps the response
+#: The only reviewed query selector on the podcast pages: ``?t=`` cues the
+#: player, which reads it from the address in the browser, so the server
+#: renders the same bytes with or without it and a cued request stays
+#: shareable (the page cache serves it the canonical entry).  Any other query keeps the response
 #: out of every shared store.
 _PLAYER_QUERY_KEYS = frozenset({"t"})
 
@@ -1756,7 +2090,7 @@ def _player_query_is_shareable(request: HttpRequest) -> bool:
     return request_query_keys(request.META.get("QUERY_STRING", "")) <= _PLAYER_QUERY_KEYS
 
 
-def _player_context(record: dict, episode_page, start_seconds: int | None) -> dict:
+def _player_context(record: dict, episode_page) -> dict:
     """What `public/_podcast_player.html` reads, for the episode and its transcript page."""
 
     audio = episode_page.audio
@@ -1766,15 +2100,11 @@ def _player_context(record: dict, episode_page, start_seconds: int | None) -> di
         "audio" if audio and (audio.shares_clock or episode_page.video is None) else "video"
     )
     return {
-        # ``?t=<seconds>``: a chapter or transcript time's own link starts the
-        # player there (and, without JavaScript, the YouTube link).
-        "start_seconds": start_seconds,
-        # Without JavaScript, Play opens the episode on its platform (at the
-        # asked-for second on YouTube).
+        # Without JavaScript, Play opens the episode on its platform.  A
+        # ``?t=`` cue is read by the player script from the address, never
+        # here, so every cue shares one rendered (and cached) page.
         "play_href": (
-            episode_page.video.watch_url + (f"&t={start_seconds}" if start_seconds else "")
-            if episode_page.video
-            else episode_page.watch_url
+            episode_page.video.watch_url if episode_page.video else episode_page.watch_url
         ),
         "player_mode": player_mode,
         "player_duration": (
@@ -1793,9 +2123,6 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         "podcast", episode["slug"], social_subjects.episode_card_from_record(episode)
     )
     events = event_index()
-    start_seconds = (
-        _start_seconds(request) if episode.get("video") or episode.get("audio_url") else None
-    )
     try:
         related_matches = wiki_content.related_episode_matches(episode)
     except ImproperlyConfigured:
@@ -1886,11 +2213,14 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             "record": episode,
             "episode": episode_page,
             "guest_cards": guest_cards(
-                episode_page.guests, records=podcasts, current_slug=episode["slug"]
+                episode_page.guests,
+                records=podcasts,
+                current_slug=episode["slug"],
+                speaker_titles=speaker_titles_by_short(guest.key for guest in episode_page.guests),
             ),
             "previous_episode": previous_episode,
             "next_episode": next_episode,
-            **_player_context(episode, episode_page, start_seconds),
+            **_player_context(episode, episode_page),
             "related": related,
             # The head's fact line: the publication date (else the recording
             # day, as the hub card dates it) and the length the transcript runs.
@@ -1990,11 +2320,6 @@ def podcast_transcript(
     episode_page = episode_view(record, people_by_slug=catalogue.chip_people_by_slug())
     if not episode_page.transcript:
         raise Http404
-    # A transcript time's own link (``?t=``) cues the player there, as on the
-    # episode page.
-    start_seconds = (
-        _start_seconds(request) if record.get("video") or record.get("audio_url") else None
-    )
     # "Podcast / Season 25 / <episode>": the trail stops at the episode, the
     # page this one belongs to.
     page_trail = trail(
@@ -2012,7 +2337,7 @@ def podcast_transcript(
         context={
             "record": record,
             "episode": episode_page,
-            **_player_context(record, episode_page, start_seconds),
+            **_player_context(record, episode_page),
             "og_type": "article",
             "structured_data": _json_ld(
                 {
@@ -2296,7 +2621,7 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
         or (profile.guest_intro.summary if profile.guest_intro else "")
         or f"{person['title']} — DataTalks.Club"
     )
-    return _render(
+    response = _render(
         request,
         "public/person_detail.html",
         path=person["public_path"],
@@ -2324,6 +2649,12 @@ def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "breadcrumbs": person_trail,
         },
     )
+    if not any(item.state_label for group in profile.groups for item in group.items):
+        # Only past events: no count on this page can still move.
+        from core.page_cache import COUNT_FREE_RESPONSE_ATTR
+
+        setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
+    return response
 
 
 @csrf_exempt
@@ -2416,6 +2747,8 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
         )
         blocks, closing = blocks[:start], blocks[end:]
     citations = wiki_content.wiki_citations(blocks, closing)
+    # Guests and speakers the prose names link to their person pages, in a new tab.
+    people_linked = wiki_person_links(page, citations.body, citations.closing)
     further = wiki_content.wiki_relation_groups(page).further
     return _render(
         request,
@@ -2425,8 +2758,8 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
         description=page["summary"],
         context={
             "record": page,
-            "body_blocks": citations.body,
-            "closing_blocks": citations.closing,
+            "body_blocks": people_linked.body,
+            "closing_blocks": people_linked.closing,
             "wiki_sources": citations.sources,
             "related_cards": related_cards,
             "topic_chips": related_cards[:WIKI_TOPIC_CHIPS],
@@ -2639,7 +2972,38 @@ def wiki_asset(request: HttpRequest, asset: str) -> FileResponse:
     return FileResponse(path.open("rb"), content_type="image/png")
 
 
-PUBLIC_MEDIA_CACHE_CONTROL = "public, max-age=3600, s-maxage=3600"
+#: An original may be replaced under the same URL (a re-synced file gets a new
+#: checksum but keeps its path), so it is not immutable: browsers and the edge
+#: keep it an hour, then revalidate with ``If-None-Match``, which the view
+#: answers with a ``304`` from the record alone -- no object-store read.  The
+#: stale windows let CloudFront serve the old copy while that runs.
+PUBLIC_MEDIA_CACHE_CONTROL = (
+    "public, max-age=3600, s-maxage=3600, stale-while-revalidate=86400, stale-if-error=86400"
+)
+
+
+def _media_etag(checksum: str, suffix: str = "") -> str:
+    """A strong ETag from the record's stored sha256 (intake ba090043)."""
+
+    return f'"{checksum}{suffix}"'
+
+
+def _etag_matches(request: HttpRequest, etag: str) -> bool:
+    """Whether ``If-None-Match`` names ``etag`` (weak comparison, RFC 9110 13.1.2)."""
+
+    header = request.META.get("HTTP_IF_NONE_MATCH", "")
+    if not header:
+        return False
+    tags = parse_etags(header)
+    return "*" in tags or any(tag.removeprefix("W/") == etag for tag in tags)
+
+
+def _image_response(
+    response: HttpResponseBase, *, etag: str, cache_control: str
+) -> HttpResponseBase:
+    response["ETag"] = etag
+    response["Cache-Control"] = cache_control
+    return mark_cookie_independent(response)
 
 
 @require_safe
@@ -2651,25 +3015,57 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
     still an ordinary ``404``; a *recorded* object that cannot be retrieved and verified
     fails closed as an uncacheable ``502`` so an edge cache can never memorise an origin
     outage as "not found".
+
+    The ETag is the record's checksum, so a conditional request that still holds
+    those bytes gets a ``304`` without any object-store read, and verified bytes are
+    reused from ``read_media_object_cached`` instead of being fetched and re-hashed
+    on every request.
     """
 
     public_path = f"/images/{media_path}"
     record = catalogue.media_at(public_path)
     if record is None:
         raise Http404
-    store = media_store()
+    # A disk-tier hit (and a conditional request for it) is answered from the
+    # record's stored checksum alone.  ``media_store()`` resolves its configuration from
+    # the runtime-settings registry, which costs 1-15 SQL statements on a cold
+    # or expired read, so it is only built when the bytes must come from the
+    # store (intake fb007a68: originals showed db_n 1/15 after the tier shipped).
+    # The tier file is re-hashed against the record's checksum, so a hit is
+    # exactly the bytes the store would verify and serve.
+    from content import media_disk_tier
+
+    payload: bytes | None = None
     try:
-        payload = read_media_object(store, record)
-    except MediaStoreError as error:
-        _record_media_failure(request, store=store, record=record, error=error)
-        return _media_unavailable()
+        checksum = record_checksum(record)
+    except MediaStoreError:
+        checksum = ""
+    if checksum:
+        payload = media_disk_tier.read_original(checksum)
+    if payload is not None:
+        etag = _media_etag(checksum)
+        if _etag_matches(request, etag):
+            return _image_response(
+                HttpResponseNotModified(), etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL
+            )
+    else:
+        store = media_store()
+        try:
+            etag = _media_etag(store.expected_checksum(record))
+            if _etag_matches(request, etag):
+                return _image_response(
+                    HttpResponseNotModified(), etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL
+                )
+            payload = read_media_object_cached(store, record)
+        except MediaStoreError as error:
+            _record_media_failure(request, store=store, record=record, error=error)
+            return _media_unavailable()
     response = FileResponse(
         BytesIO(payload),
         content_type=record["content_type"],
         filename=record_filename(record),
     )
-    response["Cache-Control"] = PUBLIC_MEDIA_CACHE_CONTROL
-    return response
+    return _image_response(response, etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL)
 
 
 @require_safe
@@ -2681,7 +3077,8 @@ def media_variant(
     Unknown widths, non-raster records and widths at or above the original's are
     an ordinary ``404``.  A digest that no longer names the published original
     redirects (uncached) to the current variant; an unreadable original fails
-    closed exactly like the original's own route.
+    closed exactly like the original's own route.  A conditional request whose
+    ``If-None-Match`` names the variant gets a ``304`` before any cache or store read.
     """
 
     public_path = f"/images/{media_path}"
@@ -2695,15 +3092,24 @@ def media_variant(
         redirect["Cache-Control"] = "no-store"
         return redirect
     try:
+        etag = _media_etag(record_checksum(record), f"-w{width}")
+        if _etag_matches(request, etag):
+            return _image_response(
+                HttpResponseNotModified(),
+                etag=etag,
+                cache_control=media_variants.VARIANT_CACHE_CONTROL,
+            )
         payload = media_variants.render_variant(record, width)
     except media_variants.VariantTooWide:
         raise Http404 from None
     except MediaStoreError as error:
         _record_media_failure(request, store=media_store(), record=record, error=error)
         return _media_unavailable()
-    response = HttpResponse(payload, content_type="image/webp")
-    response["Cache-Control"] = media_variants.VARIANT_CACHE_CONTROL
-    return response
+    return _image_response(
+        HttpResponse(payload, content_type="image/webp"),
+        etag=etag,
+        cache_control=media_variants.VARIANT_CACHE_CONTROL,
+    )
 
 
 def _media_unavailable() -> HttpResponse:
@@ -2744,6 +3150,17 @@ def _record_media_failure(
     )
 
 
+def _downloads_entries() -> tuple[tuple[str, str], ...]:
+    """/resources and each resource page, while the catalogue is released."""
+
+    if not getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
+        return ()
+    return (
+        ("/resources", ""),
+        *((f"/resources/{record['slug']}", "") for record in catalogue.download_worksheets()),
+    )
+
+
 def _section_records(section: str) -> tuple[tuple[str, str], ...]:
     # /slack is a database-owned page: it is listed when a row publishes it and
     # absent when none does, rather than being a permanent entry that 404s.
@@ -2754,6 +3171,7 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             ("/newsletter", ""),
             # The legal pages (/terms, /privacy, /impressum) carry noindex, so they stay out.
             *slack_entries,
+            *_downloads_entries(),
         ),
     }
     if section in static_sections:
@@ -2778,9 +3196,14 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (record["public_path"], record["published"][:10]) for record in catalogue.articles()
         )
     if section == "podcast":
-        return (("/podcast", ""),) + tuple(
-            (record["public_path"], record["published"][:10]) for record in catalogue.podcasts()
-        )
+        # An episode with a transcript also publishes the transcript page: its
+        # own indexable URL with a self canonical (intake a76a3764).
+        podcast_entries: list[tuple[str, str]] = [("/podcast", "")]
+        for record in catalogue.podcasts():
+            podcast_entries.append((record["public_path"], record["published"][:10]))
+            if record.get("has_transcript"):
+                podcast_entries.append((f"{str(record['public_path']).rstrip('/')}/transcript", ""))
+        return tuple(podcast_entries)
     if section == "books":
         return (("/books", ""),) + tuple(
             (record["public_path"], record["published"][:10]) for record in catalogue.books()
@@ -2790,10 +3213,13 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (record["public_path"], "") for record in catalogue.people()
         )
     if section == "events":
-        return (("/events", ""), ("/events/past", "")) + tuple(
+        event_entries = tuple(
             (record["public_path"], record["starts_at"][:10])
             for record in published_event_records()
+            if not (record.get("series") and record["series"].get("is_hidden"))
         )
+        series_entries = public_event_series_for_sitemap()
+        return (("/events", ""), ("/events/past", "")) + series_entries + event_entries
     if section == "courses":
         family_slugs = (
             Cohort.objects.filter(visible=True, course__visible=True)
@@ -2801,25 +3227,30 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .values_list("course__slug", flat=True)
             .distinct()
         )
+        # A family with a shared current curriculum is as fresh as its last
+        # curriculum import; its family, module and lesson entries carry
+        # that date as lastmod (what the IndexNow ping diffs on).
+        curriculum_lastmod = {
+            slug: updated_at.date().isoformat()
+            for slug, updated_at in SharedCurriculum.objects.filter(
+                course__visible=True
+            ).values_list("course__slug", "updated_at")
+            if updated_at is not None
+        }
         entries = [("/courses", "")]
-        entries.extend((f"/courses/{slug}", "") for slug in family_slugs)
-        # The learner-project galleries: the site-wide one and each course's
-        # own, for a course with passed public work to show. Cohort galleries
-        # and filtered or paginated states stay out.
-        gallery_slugs = tuple(
-            ProjectSubmission.objects.filter(
-                passed=True,
-                volunteer_review_only=False,
-                project__course__visible=True,
-                project__course__course__visible=True,
-            )
-            .order_by("project__course__course__slug")
-            .values_list("project__course__course__slug", flat=True)
-            .distinct()
+        entries.extend(
+            (f"/courses/{slug}", curriculum_lastmod.get(slug, "")) for slug in family_slugs
         )
-        if gallery_slugs:
+        # The one learner-project gallery, when any course has passed public
+        # work to show. Filtered or paginated states stay out.
+        has_gallery = ProjectSubmission.objects.filter(
+            passed=True,
+            volunteer_review_only=False,
+            project__course__visible=True,
+            project__course__course__visible=True,
+        ).exists()
+        if has_gallery:
             entries.append(("/courses/projects", ""))
-            entries.extend((f"/courses/{slug}/projects", "") for slug in gallery_slugs)
         # Families with a shared current curriculum also publish their
         # cohort-free module and lesson paths.  Query-context URLs, cohort
         # landings, homework/operations, and GitHub archives stay out.
@@ -2831,7 +3262,10 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .order_by("curriculum__course__slug", "position", "id")
             .values_list("curriculum__course__slug", "slug")
         )
-        entries.extend((f"/courses/{course}/{module}", "") for course, module in shared_modules)
+        entries.extend(
+            (f"/courses/{course}/{module}", curriculum_lastmod.get(course, ""))
+            for course, module in shared_modules
+        )
         shared_lessons = (
             SharedLesson.objects.filter(
                 published=True,
@@ -2842,9 +3276,35 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             .values_list("module__curriculum__course__slug", "module__slug", "slug")
         )
         entries.extend(
-            (f"/courses/{course}/{module}/{lesson}", "")
+            (f"/courses/{course}/{module}/{lesson}", curriculum_lastmod.get(course, ""))
             for course, module, lesson in shared_lessons
         )
+        # Every shared course also publishes each module's cohort-free
+        # homework page (the homework as course content), dated by its
+        # curriculum's last import (a rollover to the next cohort's homework
+        # is such an import).
+        homework_modules = (
+            CohortSharedModule.objects.filter(
+                terminal_homework__isnull=False,
+                cohort__visible=True,
+                shared_module__published=True,
+                shared_module__retired_at__isnull=True,
+                shared_module__curriculum__course__visible=True,
+            )
+            .order_by("shared_module__curriculum__course__slug", "shared_module__position", "id")
+            .values_list(
+                "shared_module__curriculum__course__slug",
+                "shared_module__slug",
+                "shared_module__curriculum__updated_at",
+            )
+        )
+        seen_homework: set[str] = set()
+        for course, module, updated_at in homework_modules:
+            path = f"/courses/{course}/{module}/homework"
+            if path in seen_homework:
+                continue
+            seen_homework.add(path)
+            entries.append((path, updated_at.date().isoformat() if updated_at else ""))
         return tuple(entries)
     if section == "wiki":
         discovery = (
@@ -2857,11 +3317,108 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
     raise Http404
 
 
+def _w3c_datetime(value: Any) -> str:
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+00:00")
+
+
+#: Section -> path prefix of the synced rows that render its pages.
+_SITEMAP_ROW_PREFIXES = {
+    "blog": "/blog/",
+    "podcast": "/podcast/",
+    "books": "/books/",
+    "people": "/people/",
+    "faq": "/faq/",
+}
+
+
+def _content_lastmods(section: str) -> dict[str, str]:
+    """When each page of ``section`` last changed, by public path.
+
+    The sync writers save a row only when its checksum moved
+    (``content.sync_parsers.base``), so a row's ``updated_at`` is when the
+    content it renders last changed -- not when the sync last ran.  Events are
+    database-owned rows with the same column; their date used to be the event
+    date, in the future for upcoming events (intake a76a3764).  Sections whose
+    pages have no content timestamp (the course catalogue, the static main
+    pages) return nothing.
+    """
+
+    from community_base.knowledge_base.models import KnowledgeBasePage
+
+    from content.models import SyncedDocument
+
+    stamps: dict[str, Any] = {}
+    if section in _SITEMAP_ROW_PREFIXES:
+        rows = SyncedDocument.objects.filter(
+            source__is_enabled=True,
+            is_published=True,
+            public_path__startswith=_SITEMAP_ROW_PREFIXES[section],
+        ).values_list("public_path", "updated_at")
+        for path, updated_at in rows:
+            if path and updated_at and (path not in stamps or updated_at > stamps[path]):
+                stamps[path] = updated_at
+        if section == "podcast":
+            for path, updated_at in list(stamps.items()):
+                stamps.setdefault(f"{path.rstrip('/')}/transcript", updated_at)
+    elif section in {"wiki", "docs"}:
+        prefix = "/wiki/" if section == "wiki" else "/docs/"
+        for path, updated_at in KnowledgeBasePage.objects.filter(
+            public_path__startswith=prefix
+        ).values_list("public_path", "updated_at"):
+            if path and updated_at:
+                stamps[path] = updated_at
+    elif section == "events":
+        from community_base.events.models import Event, EventSeries
+
+        by_public_id = dict(Event.objects.values_list("public_id", "updated_at"))
+        for record in published_event_records():
+            event_updated_at = by_public_id.get(record.get("public_id"))
+            if not event_updated_at:
+                continue
+            stamps[str(record["public_path"])] = event_updated_at
+            # A series page lists its events: it changed when one of them did
+            # (or the series row itself), never at its next occurrence's date.
+            series = record.get("series") or {}
+            series_path = str(series.get("path") or "")
+            if series_path:
+                stamps[series_path] = max(
+                    stamps.get(series_path, event_updated_at), event_updated_at
+                )
+        for slug, series_updated_at in EventSeries.objects.values_list("slug", "updated_at"):
+            series_path = f"/events/series/{slug}"
+            if series_path in stamps and series_updated_at > stamps[series_path]:
+                stamps[series_path] = series_updated_at
+    return {path: _w3c_datetime(value) for path, value in stamps.items()}
+
+
+def _sitemap_entries(section: str) -> list[tuple[str, str]]:
+    """The section's URLs with the real last change of each one's content.
+
+    A page with a content timestamp carries it; a hub or list page carries
+    the newest change among the pages below it; anything else keeps what
+    ``_section_records`` gave it.
+    """
+
+    records = _section_records(section)
+    lastmods = _content_lastmods(section)
+    entries: list[tuple[str, str]] = []
+    for path, fallback in records:
+        lastmod = lastmods.get(path, "")
+        if not lastmod and lastmods:
+            prefix = path.rstrip("/") + "/"
+            lastmod = max(
+                (value for key, value in lastmods.items() if key.startswith(prefix)),
+                default="",
+            )
+        entries.append((path, lastmod or fallback))
+    return entries
+
+
 @require_safe
 def section_sitemap(request: HttpRequest, section: str) -> HttpResponse:
     del request
     urls = []
-    for path, lastmod in _section_records(section):
+    for path, lastmod in _sitemap_entries(section):
         lastmod_xml = f"<lastmod>{xml_escape(lastmod)}</lastmod>" if lastmod else ""
         urls.append(f"<url><loc>{xml_escape(_canonical(path))}</loc>{lastmod_xml}</url>")
     return _xml_response(

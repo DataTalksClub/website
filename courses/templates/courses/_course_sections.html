@@ -6,10 +6,23 @@
   (courses.course_page_content.family_course_sections): the intro first, then one section
   per heading of the source, a dated list as a schedule, a bold-led list
   as titled rows, and the rest as prose.  The words are all the source's.
+  The family page's records give one "program_schedule" section instead of
+  separate dates and program: the numbered-steps list's schedule variant
+  (core/_steps.html), one row per module, project and milestone.
 {% endcomment %}
 {% if marketing.intro_html or video_embed_url %}
-  <section class="registration-section registration-intro" aria-labelledby="registration-about-heading">
+  <section class="registration-section registration-intro{% if marketing.facts %} registration-intro-with-facts{% endif %}" aria-labelledby="registration-about-heading">
     <h2 id="registration-about-heading" class="sr-only">About {{ course_title }}</h2>
+    {% if marketing.facts %}
+      <dl class="card course-facts">
+        {% for fact in marketing.facts %}
+          <div class="course-fact">
+            <dt>{{ fact.label }}</dt>
+            <dd>{{ fact.value }}</dd>
+          </div>
+        {% endfor %}
+      </dl>
+    {% endif %}
     {% if marketing.intro_html %}
       <div class="prose registration-intro-copy">{{ marketing.intro_html }}</div>
     {% endif %}
@@ -44,10 +57,12 @@
           </div>
         {% endfor %}
       </dl>
+    {% elif section.kind == "program_schedule" %}
+      {% include "core/_steps.html" with steps=section.rows variant="schedule" heading_level=3 %}
     {% elif section.kind == "features" %}
       {% steps %}
         {% for row in section.rows %}
-          {% step title=row.label %}
+          {% step title=row.label url=row.url %}
             {{ row.value }}
           {% endstep %}
         {% endfor %}

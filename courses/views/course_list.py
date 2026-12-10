@@ -255,8 +255,69 @@ def _unconfirmed_registrations(user):
     return user_unconfirmed_registrations(user)
 
 
+#: ``core.shared_public_cache`` name of the catalogue's public half.
+COURSE_LIST_SHARED_NAME = "course-list"
+
+#: Registration counts on the cards move with count-only writes, which never
+#: bump the generation; this lifetime matches the anonymous page's count
+#: freshness (``core.page_cache.COUNT_FRESHNESS_SECONDS``).
+COURSE_LIST_SHARED_TTL_SECONDS = 300
+
+
+def _course_list_bucket() -> str:
+    # Course status (active / open registration / finished) follows the date.
+    return timezone.localdate().isoformat()
+
+
 def course_list_context(request):
-    course_groups = prepare_course_list_courses(request.user)
+    """The /courses context: a shared public catalogue plus the viewer's own state.
+
+    The catalogue -- cohorts, family cards, counts, stats -- is identical for
+    every viewer, so it is built once per generation in the shared public
+    cache (a signed-in warm render used to spend 12 statements on it).  Only
+    the enrolled / registered marks and the unconfirmed-registration banner
+    are computed per request, on the request's own unpickled copy.
+    """
+
+    from core.shared_public_cache import shared_public_value
+
+    context, courses = shared_public_value(
+        COURSE_LIST_SHARED_NAME,
+        public_course_list_context,
+        bucket=_course_list_bucket(),
+        ttl=COURSE_LIST_SHARED_TTL_SECONDS,
+    )
+    user = request.user
+    mark_enrolled_courses(courses, user)
+    mark_registered_courses(courses, user)
+    # Registrations still waiting for their confirm link (CMP 972b661).
+    context["unconfirmed_registrations"] = _unconfirmed_registrations(user)
+    return context
+
+
+def refresh_course_list_public_entry() -> str:
+    """Rebuild the catalogue's shared public half; return the page path.
+
+    Run by the background refresher (``core.public_page_refresh``) so neither
+    a signed-in request nor an anonymous miss pays the cold build.
+    """
+
+    from core.shared_public_cache import store_shared_public_value
+
+    store_shared_public_value(
+        COURSE_LIST_SHARED_NAME,
+        public_course_list_context,
+        bucket=_course_list_bucket(),
+        ttl=COURSE_LIST_SHARED_TTL_SECONDS,
+    )
+    return reverse("course_list")
+
+
+def public_course_list_context():
+    """The viewer-independent half of /courses and the cohorts its cards carry."""
+
+    course_groups = prepare_course_list_courses(None, include_user_state=False)
+    attach_registration_campaigns(course_groups.courses)
     today = timezone.localdate()
     for course in course_groups.courses:
         add_course_index_info(course, today)
@@ -319,15 +380,13 @@ def course_list_context(request):
             displayed_active_family_cards,
             open_registration_family_cards,
         ),
-        # Registrations still waiting for their confirm link (CMP 972b661).
-        "unconfirmed_registrations": _unconfirmed_registrations(request.user),
         "all_projects_url": optional_all_projects_url(),
         "show_active_courses": True,
         "show_open_registration": True,
         "show_finished": True,
         "wrapped_year": wrapped_entry_year(),
     }
-    return context
+    return context, list(course_groups.courses)
 
 
 def course_list(request):

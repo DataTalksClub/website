@@ -1,5 +1,5 @@
 {% extends 'projects/_base.html' %}
-{% load breadcrumbs %}
+{% load breadcrumbs custom_filters %}
 {% comment %}
   A learner's own project result, on the design system (issue #179).
 
@@ -86,10 +86,8 @@
 
 {% block page_head %}
   <div class="project-head">
-    <h1>Project Results</h1>
-    <p class="project-lede">
-      Review your submission outcome, score components, and peer feedback.
-    </p>
+    <h1>{{ project.title }} results</h1>
+    <p class="project-lede">{{ course_family.title }} · {{ course.identifier }}</p>
     <div class="project-toolbar">
       {% if user.is_staff %}
         <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_project_submissions' course.course.slug course.identifier project.slug %}">
@@ -112,7 +110,7 @@
 {% block project_content %}
   {% if not is_authenticated %}
     <p class="notice info">
-      Please <a href="{% url 'login' %}">log in</a> to see your project results.
+      Please <a href="{% login_next_url %}">log in</a> to see your project results.
     </p>
   {% elif not submission %}
     <p class="project-empty">
@@ -141,7 +139,7 @@
     </section>
     <section class="project-section" aria-labelledby="criteria-breakdown-heading">
       <div class="project-section-head">
-        <h2 id="criteria-breakdown-heading">Criteria Breakdown</h2>
+        <h2 id="criteria-breakdown-heading">Criteria breakdown</h2>
       </div>
       {% if yaml_result %}
         <div class="row-list">
@@ -194,7 +192,7 @@
     </section>
     <section class="project-section" aria-labelledby="score-components-heading">
       <div class="project-section-head">
-        <h2 id="score-components-heading">Score Components</h2>
+        <h2 id="score-components-heading">Score components</h2>
       </div>
       <dl class="score-components">
         <div class="score-component">
@@ -249,7 +247,7 @@
     {% if feedback %}
       <section class="project-section" aria-labelledby="peer-feedback-heading">
         <div class="project-section-head">
-          <h2 id="peer-feedback-heading">Peer Feedback</h2>
+          <h2 id="peer-feedback-heading">Peer feedback</h2>
         </div>
         <div class="row-list">
           {% for review in feedback %}

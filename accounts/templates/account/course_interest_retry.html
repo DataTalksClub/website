@@ -1,0 +1,31 @@
+{% extends "account/auth_page.html" %}
+{% load design_system %}
+{% comment %}
+  The course download's Weekly form again, with what to fix.
+{% endcomment %}
+
+{% block title %}
+  <title>Get DataTalks.Club Weekly · DataTalks.Club</title>
+{% endblock %}
+
+{% block metadata %}
+  <meta name="robots" content="noindex">
+{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "course-download" %}
+{% endblock %}
+
+{% block auth_header %}
+  <h1 id="auth-heading">Get DataTalks.Club Weekly</h1>
+  <p class="entrance-lede">
+    One email a week with community news, events, and free courses.
+  </p>
+{% endblock %}
+
+{% block auth_content %}
+  {% include "account/_course_interest_form.html" %}
+  <p class="entrance-alternative">
+    <a class="band-link" href="{{ download.pdf_path }}" download>Download the PDF without subscribing</a>
+  </p>
+{% endblock %}

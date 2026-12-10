@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 from django.test import Client, override_settings
 
+from academy.tests import content as academy_fixture
 from courses.tests.test_shared_course_routes import SharedWorldTestCase
 from events.identity import create_event_identity
 from test_support.event_pictures import TEST_EVENT_PICTURE
@@ -46,6 +47,8 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
             description="What happened.",
             starts_at=datetime(2021, 1, 7, 16, tzinfo=UTC),
         )
+        # The Academy sitemap is walked too: its listed pages must answer 200.
+        academy_fixture.publish()
 
     def get(self, path: str):
         # A crawler carries no cookies: a fresh client per request, never a shared jar.
@@ -58,7 +61,7 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
         for child in LOC.findall(index.content.decode()):
             response = self.get(urlsplit(child).path)
             if response.status_code == 404:
-                continue  # a section with nothing published (the fixtures carry no Academy)
+                continue  # a section with nothing published
             self.assertEqual(response.status_code, 200, child)
             for loc in LOC.findall(response.content.decode()):
                 parts = urlsplit(loc)
@@ -71,6 +74,7 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
         self.assertIn(f"/events/{self.event.public_id}/{self.event.slug}", paths)
         self.assertIn(f"/events/{self.past_event.public_id}/{self.past_event.slug}", paths)
         self.assertIn(self.module_url(), paths)
+        self.assertIn("/academy/guides/synthetic/", paths)
         for path in paths:
             with self.subTest(path=path):
                 response = self.get(path)
@@ -78,6 +82,22 @@ class SitemapUrlsAreIndexableTests(SharedWorldTestCase):
                 self.assertNotIn("noindex", response.get("X-Robots-Tag", "").lower())
                 if response.get("Content-Type", "").startswith("text/html"):
                     self.assertIsNone(NOINDEX_META.search(response.content.decode()))
+
+    def test_slashless_academy_spellings_redirect_once_to_the_sitemap_url(self) -> None:
+        """Production crawl (2026-12-09): ``/academy/<page>`` without the slash was a 404."""
+
+        academy = [path for path in self.sitemap_paths() if path.startswith("/academy/")]
+        pages = [path for path in academy if path.endswith("/") and path != "/academy/"]
+        self.assertIn("/academy/guides/synthetic/", pages)
+        for path in pages:
+            with self.subTest(path=path):
+                response = self.get(path.rstrip("/"))
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response["Location"], path)
+                self.assertEqual(self.get(response["Location"]).status_code, 200)
+        self.assertEqual(self.get("/academy/guides/unknown").status_code, 404)
+        query = self.get("/academy/guides/synthetic?utm_source=x")
+        self.assertEqual(query["Location"], "/academy/guides/synthetic/?utm_source=x")
 
     def test_repeat_event_fetch_stays_indexable(self) -> None:
         # The second anonymous fetch can be answered without a fresh CSRF cookie.

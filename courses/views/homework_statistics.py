@@ -1,12 +1,90 @@
-from django.contrib import messages
-from django.http import HttpRequest
-from django.shortcuts import get_object_or_404, redirect, render
+from dataclasses import dataclass, replace
 
-from courses.assignment_statistics import calculate_homework_statistics
-from courses.homework_question_stats import homework_question_stats
+from django.contrib import messages
+from django.db.models import Count, OuterRef, Subquery
+from django.db.models.functions import Coalesce
+from django.http import HttpRequest
+from django.shortcuts import redirect, render
+from django.urls import reverse
+
+from core.page_cache import PAGE_DEPENDENCIES_ATTR, PAGE_TTL_CAP_ATTR
+from core.seo import PRODUCTION_CANONICAL_HOST
+from courses.assignment_statistics import homework_statistics_preview
+from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
-from courses.models.homework import Homework
-from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
+from courses.models.homework import Homework, HomeworkStatistics, Submission
+from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
+from courses.views.homework_context import _savepoint_scope, homework_detail_objects
+from courses.views.url_utils import canonical_cohort_url_kwargs
+
+
+@dataclass(frozen=True)
+class HomeworkStatsPageData:
+    stats: HomeworkStatistics
+    question_stats: list[QuestionStat]
+
+
+class _DegradedStatistics(Exception):
+    """Carries a page built without a question's answer key, which is never stored.
+
+    The key comes back with configuration, not with a database write, so a
+    stored entry would hide it for the whole TTL; and every such view must
+    still log (``report_unavailable_answer``).
+    """
+
+    def __init__(self, page_data: HomeworkStatsPageData) -> None:
+        super().__init__()
+        self.page_data = page_data
+
+
+def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
+    return homework_stats_page_entry(homework)[0]
+
+
+def homework_stats_page_entry(homework: Homework) -> tuple[HomeworkStatsPageData, dict]:
+    """The page's statistics, read without a single write (intake 5dc7f3e2).
+
+    A homework with no statistics row yet, or one written before its
+    submissions arrived ("0 submissions" over a breakdown counting 969),
+    shows the row computed in memory from its submissions; the worker stores
+    it (``courses.homework_statistics_jobs``), and that write replaces this
+    cache's generation.  The first view used to create the row on the
+    primary inside the GET.
+
+    Returns the data and the page-cache dependency read before it was built:
+    the homework's own version (``courses.versioned_cache``), so a write
+    to another homework leaves this page stored (intake 8885c3d4).
+    """
+
+    def compute() -> HomeworkStatsPageData:
+        # The row and its homework's current submission count in one statement.
+        submissions = (
+            Submission.objects.filter(homework_id=OuterRef("homework_id"))
+            .order_by()
+            .values("homework_id")
+            .annotate(count=Count("id"))
+            .values("count")
+        )
+        stats = (
+            HomeworkStatistics.objects.filter(homework=homework)
+            .annotate(current_submissions=Coalesce(Subquery(submissions), 0))
+            .first()
+        )
+        if stats is None or stats.total_submissions != stats.current_submissions:
+            stats = homework_statistics_preview(homework)
+        page_data = HomeworkStatsPageData(
+            stats=stats,
+            question_stats=homework_question_stats(homework),
+        )
+        if any(stat.answer_key_unavailable for stat in page_data.question_stats):
+            raise _DegradedStatistics(page_data)
+        return page_data
+
+    key = (homework.pk, _savepoint_scope())
+    try:
+        return HOMEWORK_STATS_PAGE_CACHE.get_or_compute_for(homework.pk, key, compute)
+    except _DegradedStatistics as degraded:
+        return degraded.page_data, {}
 
 
 def unscored_homework_statistics_response(
@@ -27,19 +105,53 @@ def unscored_homework_statistics_response(
     return response
 
 
+def _without_answer_key(stat: QuestionStat) -> QuestionStat:
+    """A question's statistics for a signed-out visitor: correct answers are login-only.
+
+    The option shares stay; no option is marked correct, and the free-form
+    answer table (whose most common value is usually the expected answer)
+    is left out.
+    """
+
+    options = (
+        [replace(option, is_correct=False) for option in stat.choice_options]
+        if stat.choice_options
+        else stat.choice_options
+    )
+    return replace(stat, choice_options=options, free_form_values=None)
+
+
 def scored_homework_statistics_response(
     request: HttpRequest,
     course: Cohort,
     homework: Homework,
 ):
-    stats = calculate_homework_statistics(homework, force=False)
-    question_stats = homework_question_stats(homework)
+    page_data, dependency = homework_stats_page_entry(homework)
+    if not request.user.is_authenticated:
+        # The anonymous render joins the page cache (intake 5dc7f3e2): it is
+        # the same for every visitor (no answer key) and is served only while
+        # this homework's statistics are current: the dependency was read
+        # before the statistics, so a rescoring during the render leaves it
+        # stale.  A degraded render (no answer key) has none and is not stored.
+        if dependency:
+            setattr(request, PAGE_DEPENDENCIES_ATTR, dependency)
+        else:
+            setattr(request, PAGE_TTL_CAP_ATTR, 0)
+    question_stats = page_data.question_stats
+    if not request.user.is_authenticated:
+        question_stats = [_without_answer_key(stat) for stat in question_stats]
     context = {
         "course": course,
         "course_family": course.course,
         "homework": homework,
-        "stats": stats,
+        "stats": page_data.stats,
         "question_stats": question_stats,
+        # Self-canonical on the cohort path; the page stays ``noindex`` (its template).
+        "canonical_url": f"https://{PRODUCTION_CANONICAL_HOST}"
+        + reverse(
+            "cohort_homework_statistics",
+            kwargs={**canonical_cohort_url_kwargs(course), "homework_slug": homework.slug},
+        ),
     }
 
     response = render(request, "homework/stats.html", context)
@@ -52,12 +164,10 @@ def homework_statistics(
     homework_slug: str,
     cohort_identifier: str | int | None = None,
 ):
-    course = get_cohort_or_404(course_slug, cohort_identifier)
-    homework = get_object_or_404(
-        Homework,
-        course=course,
-        slug=homework_slug,
-    )
+    # The cohort and homework rows come from the homework page's shared cache.
+    detail_objects = homework_detail_objects(course_slug, homework_slug, cohort_identifier)
+    course = detail_objects.course
+    homework = detail_objects.homework
 
     if not homework.is_scored():
         response = unscored_homework_statistics_response(

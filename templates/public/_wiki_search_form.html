@@ -14,7 +14,7 @@
 {% endcomment %}
 <div class="wiki-search" data-wiki-search data-live-url="{% url 'wiki-search-live' %}">
   {% url 'wiki-search' as wiki_search_url %}
-  {% include "core/_search_row.html" with action=wiki_search_url input_id="wiki-query" label="Search the wiki" placeholder="Try RAG, dbt or career switch" value=query classes="wiki-search-form" listbox_id="wiki-search-results" %}
+  {% include "core/_search_row.html" with action=wiki_search_url input_id="wiki-query" label="Search the wiki" placeholder="e.g. RAG or dbt" value=query classes="wiki-search-form" listbox_id="wiki-search-results" %}
   <div class="wiki-search-results" id="wiki-search-results" role="listbox" aria-label="Matching topics" hidden></div>
   <p class="sr-only" data-wiki-search-status aria-live="polite"></p>
 </div>

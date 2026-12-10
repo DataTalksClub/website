@@ -22,12 +22,13 @@ class UnknownEventSponsor(ValueError):
     """A sponsor key that names no row in the sponsor directory."""
 
 
-def sponsor_links_prefetch() -> Prefetch:
-    """Prefetch an event's sponsor links with what :func:`sponsor_entries` reads."""
+def sponsor_link_queryset(link_model: type[Any]) -> Any:
+    """``link_model`` rows (a ``sponsor`` FK and a ``position``) in order, with
+    what :func:`sponsor_entry` reads joined -- events' ``EventSponsor`` and the
+    course families' ``courses.CourseSponsor`` alike."""
 
-    return Prefetch(
-        "event_sponsors",
-        queryset=EventSponsor.objects.select_related("sponsor")
+    return (
+        link_model.objects.select_related("sponsor")
         .prefetch_related(
             Prefetch(
                 "sponsor__assignments",
@@ -36,8 +37,14 @@ def sponsor_links_prefetch() -> Prefetch:
                 ),
             )
         )
-        .order_by("position", "id"),
+        .order_by("position", "id")
     )
+
+
+def sponsor_links_prefetch() -> Prefetch:
+    """Prefetch an event's sponsor links with what :func:`sponsor_entries` reads."""
+
+    return Prefetch("event_sponsors", queryset=sponsor_link_queryset(EventSponsor))
 
 
 def _page_url(sponsor: Sponsor) -> str:

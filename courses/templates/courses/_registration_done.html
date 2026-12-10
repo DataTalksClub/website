@@ -9,12 +9,14 @@
   An unverified member's registration still waits for its confirmation link:
   that is the one state with resend / fix-the-address controls.
 {% endcomment %}
+{% load course_dates %}
 <div class="registration-submitted" data-registration-done>
   {% if not registration.email_confirmed %}
     <div data-pending-confirmation>
       <p class="registration-note">
         We sent a confirmation email to <strong>{{ registration.email }}</strong>.
         You MUST click the confirmation link in that email to complete your registration.
+        One click confirms every course you signed up for with this address.
       </p>
       <div data-confirmation-help>
         <p class="registration-note"><strong>Can't find it? Check these places:</strong></p>
@@ -44,8 +46,8 @@
       {% endif %}
       {% if registration_requires_approval %}
         <p class="registration-note">
-          After confirming your email, your application will be reviewed. Only approved
-          applicants join the full course path.
+          After you confirm your email, we review your application. Only approved
+          applicants get the full course.
         </p>
       {% endif %}
     </div>
@@ -58,7 +60,7 @@
     </p>
   {% else %}
     <p class="registration-note">
-      {% if registration_start_date %}The course starts on {{ registration_start_date|date:"F j, Y" }}. {% endif %}We will send course updates to {{ registration.email_normalized }}.
+      {% if registration_start_date %}The course starts on {% if registration_requires_approval %}{{ registration_start_date|date:"F j, Y" }}{% else %}{{ registration_start_date|course_date }}{% endif %}. {% endif %}We will send course updates to {{ registration.email_normalized }}.
     </p>
   {% endif %}
   {% if registration_signed_in_elsewhere %}
@@ -66,12 +68,33 @@
       This address already has an account: <a href="{{ registration_login_url }}">sign in</a> to see the course in it.
     </p>
   {% endif %}
+  {% if registration_self_paced_start_url %}
+    <p class="registration-note" data-registration-self-paced>
+      You can start now, at your own pace.{% if registration.rollover %} We'll move you into the next live cohort when it's announced.{% endif %}
+    </p>
+    <div class="registration-actions">
+      <a class="cta cta-primary interactive-lift" href="{{ registration_self_paced_start_url }}">Start module 1</a>
+    </div>
+  {% endif %}
   {% if registration_start_course_url and registration.email_confirmed and registration.status != "rejected" %}
     {% if registration.status == "approved" or not registration_requires_approval %}
       <div class="registration-actions">
         <a class="cta cta-primary interactive-lift" href="{{ registration_start_course_url }}">Go to the course</a>
       </div>
     {% endif %}
+  {% elif registration_self_paced_url and not registration_self_paced_start_url and registration.status != "rejected" and not registration_requires_approval %}
+    {% comment %}
+      A registration with no cohort to go to is the self-paced path: the
+      materials are open, so the next step is the first module.
+    {% endcomment %}
+    <div class="registration-actions">
+      <a class="cta cta-primary interactive-lift" href="{{ registration_self_paced_url }}">Start module 1</a>
+    </div>
+  {% endif %}
+  {% if registration_invite_url %}
+    <p class="registration-fineprint" data-registration-invite>
+      Bring a friend: <a href="{{ registration_invite_url }}">get your invite link</a>, see the rewards and the invite leaderboard.
+    </p>
   {% endif %}
   {% if registration_also_open %}
     <p class="registration-fineprint registration-also-open" data-registration-also-open>

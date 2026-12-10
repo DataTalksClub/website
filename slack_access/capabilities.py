@@ -9,6 +9,7 @@ from core.capabilities import (
     staff_or_active_principal,
 )
 
+from . import branch_management
 from . import management_services as services
 
 
@@ -28,6 +29,7 @@ def _capability(
     request_schema=None,
     fields=(),
     ban=False,
+    permission=None,
 ):
     method = "POST" if command else "GET"
     filters = (
@@ -42,7 +44,8 @@ def _capability(
         description=description,
         service_kind=ServiceKind.COMMAND if command else ServiceKind.QUERY,
         service=service,
-        django_permission=f"slack_access.{'ban_members' if ban else 'review_applications'}",
+        django_permission=permission
+        or f"slack_access.{'ban_members' if ban else 'review_applications'}",
         studio=AdapterMetadata(
             route=studio, method=method, operation_id=f"{key}.html", writable_fields=fields
         ),
@@ -75,6 +78,10 @@ def _capability(
             "redirect_digest",
             "vouch_key",
             "scope_token",
+            "invite_url",
+            "dtc_display_name",
+            "profile_url",
+            "post_url",
         ),
         test_factory=_factory,
         function_policy=staff_or_active_principal,
@@ -101,25 +108,48 @@ APPLICATION_REVIEW = _capability(
     request_schema="SlackReviewRequest",
     fields=("action", "expected_state"),
 )
-BAN_PREVIEW = _capability(
-    "slack.members.preview",
-    "Preview the accountable membership ban cascade",
-    services.ban_preview,
+LINKEDIN_REVIEW = _capability(
+    "slack.applications.linkedin_review",
+    "Verify or mark mismatched one application's LinkedIn ownership evidence",
+    services.review_linkedin_evidence,
+    "studio:slack-linkedin-review",
+    "applications/{application_id}/linkedin-review",
+    "SlackLinkedInReviewResult",
+    command=True,
+    request_schema="SlackLinkedInReviewRequest",
+    fields=("outcome", "issue", "checklist", "expected_status"),
+)
+BRANCH_PREVIEW = _capability(
+    "slack.branches.preview",
+    "Preview the invitation branch of a confirmed Slack incident",
+    branch_management.branch_preview,
     "studio:slack-moderation",
-    "members/{member_id}/ban",
-    "SlackBanPreview",
+    "branches/{slack_user_id}/",
+    "SlackBranchPreview",
     ban=True,
 )
-MEMBER_BAN = _capability(
-    "slack.members.ban",
-    "Confirm a reviewed website accountability ban cascade",
-    services.ban_member,
+BRANCH_SUSPEND = _capability(
+    "slack.branches.suspend",
+    "Confirm website suspension of exactly the previewed invitation branch",
+    branch_management.branch_suspend,
     "studio:slack-moderation-action",
-    "members/{member_id}/ban",
-    "SlackBanResult",
+    "branches/{slack_user_id}/suspend",
+    "SlackBranchSuspendResult",
     command=True,
-    request_schema="SlackBanRequest",
-    fields=("confirmed", "expected_count", "scope_token"),
+    request_schema="SlackBranchSuspendRequest",
+    fields=("confirmed", "expected_count", "scope_token", "moderator_ref"),
+    ban=True,
+)
+SLACK_STATUS = _capability(
+    "slack.members.slack_status",
+    "Record the confirmed Slack account outcome for one member",
+    branch_management.record_slack_status,
+    "studio:slack-member-status",
+    "members/{slack_user_id}/slack-status",
+    "SlackStatusResult",
+    command=True,
+    request_schema="SlackStatusRequest",
+    fields=("slack_state", "moderator_ref"),
     ban=True,
 )
 JOIN_REPORT = _capability(
@@ -130,4 +160,35 @@ JOIN_REPORT = _capability(
     "joins",
     "SlackJoinReport",
 )
-SLACK_CAPABILITIES = (APPLICATION_LIST, APPLICATION_REVIEW, BAN_PREVIEW, MEMBER_BAN, JOIN_REPORT)
+DESTINATION_STATUS = _capability(
+    "slack.destination.status",
+    "See whether the protected upstream Slack invite is configured, never its value",
+    services.destination_status,
+    "studio:slack-destination",
+    "destination",
+    "SlackDestinationStatus",
+    permission="slack_access.manage_invite_destination",
+)
+DESTINATION_ROTATE = _capability(
+    "slack.destination.rotate",
+    "Set or rotate the protected upstream Slack invite (write-only, encrypted)",
+    services.rotate_destination,
+    "studio:slack-destination-rotate",
+    "destination",
+    "SlackDestinationRotateResult",
+    command=True,
+    request_schema="SlackDestinationRequest",
+    fields=("invite_url",),
+    permission="slack_access.manage_invite_destination",
+)
+SLACK_CAPABILITIES = (
+    APPLICATION_LIST,
+    APPLICATION_REVIEW,
+    LINKEDIN_REVIEW,
+    BRANCH_PREVIEW,
+    BRANCH_SUSPEND,
+    SLACK_STATUS,
+    JOIN_REPORT,
+    DESTINATION_STATUS,
+    DESTINATION_ROTATE,
+)

@@ -16,9 +16,11 @@ from community_base.coursework.attempt_flow import (
     learner_attempt_phases,
     phase_row,
 )
+from django.db import connection
 from django.urls import reverse
 from django.utils import timezone
 
+from core.ttl_cache import SharedTTLCache
 from courses.models.project import (
     PeerReview,
     PeerReviewState,
@@ -70,14 +72,32 @@ class LearnerAttempts:
     phases: dict
 
 
+#: Every page with the course rail (module, lesson, homework, project) lists
+#: the cohort's attempts; the list is the same for every reader, so it lives
+#: in the shared cache and a project, cohort or criteria-set write replaces it.
+_COHORT_PROJECTS_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], list] = SharedTTLCache(
+    "courses.cohort_attempt_projects",
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"courses.project", "courses.cohort", "courses.course", "cb_coursework.reviewcriteriaset"}
+    ),
+)
+
+
 def cohort_projects(cohort):
     """The cohort's attempts learners can see: closed projects are hidden."""
-    return list(
-        Project.objects.filter(course=cohort)
-        .exclude(state=ProjectState.CLOSED.value)
-        .select_related("course__course", "criteria_set")
-        .order_by("submission_due_date", "pk")
-    )
+
+    def compute() -> list:
+        return list(
+            Project.objects.filter(course=cohort)
+            .exclude(state=ProjectState.CLOSED.value)
+            .select_related("course__course", "criteria_set")
+            .order_by("submission_due_date", "pk")
+        )
+
+    savepoints = getattr(connection, "savepoint_ids", None)
+    scope = tuple(savepoints) if savepoints else ()
+    return _COHORT_PROJECTS_CACHE.get_or_compute((cohort.pk, scope), compute)
 
 
 def learner_attempts(user, cohort, projects=None) -> LearnerAttempts:
@@ -155,7 +175,6 @@ def criteria_page(user, cohort) -> dict | None:
 def project_rail_context(project, *, page: str, current_review_id=None) -> dict:
     """What a project page needs to show its module rail, or nothing when unplaced."""
     from courses.models.shared_curriculum import SharedLesson
-    from courses.services.course_context import context_query
 
     module = project.shared_module
     if module is None:
@@ -165,7 +184,7 @@ def project_rail_context(project, *, page: str, current_review_id=None) -> dict:
         "shared_project_module_lessons": list(
             SharedLesson.objects.filter(module=module, published=True).order_by("position", "id")
         ),
-        "context_q": context_query(project.course),
+        "legacy_workspace": project.course.legacy_workspace,
         "attempt_page": page,
         "current_review_id": current_review_id,
     }

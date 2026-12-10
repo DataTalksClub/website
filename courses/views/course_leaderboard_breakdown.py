@@ -101,11 +101,19 @@ def _breakdown_cache_key(enrollment) -> str:
     )
 
 
-def _cached_enrollment_breakdown(enrollment) -> dict:
-    cache_key = _breakdown_cache_key(enrollment)
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
+def _cached_enrollment_breakdown(enrollment, *, use_cache: bool = True) -> dict:
+    """The serialized breakdown, through the shared cache when ``use_cache``.
+
+    Anonymous requests pass ``use_cache=False`` (intake 2a615bbd): a harvester
+    asks for most records once, so the version reads and the write cost three
+    Redis round trips for a value nobody reads again.
+    """
+
+    cache_key = _breakdown_cache_key(enrollment) if use_cache else ""
+    if cache_key:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     # The four public-profile fields the template renders moved onto the
     # learner's LearnerProfile row (plan D3.1), so the opted-in record handed
@@ -135,7 +143,8 @@ def _cached_enrollment_breakdown(enrollment) -> dict:
         "submissions": submissions,
         "project_submissions": project_submissions,
     }
-    cache.set(cache_key, payload, BREAKDOWN_CACHE_TTL)
+    if cache_key:
+        cache.set(cache_key, payload, BREAKDOWN_CACHE_TTL)
     return payload
 
 
@@ -147,7 +156,9 @@ def leaderboard_score_breakdown_context(enrollment, user):
     show_public_profile_settings_link = (
         is_own_record and not enrollment.display_public_profile
     )
-    breakdown = _cached_enrollment_breakdown(enrollment)
+    breakdown = _cached_enrollment_breakdown(
+        enrollment, use_cache=bool(user.is_authenticated)
+    )
 
     return {
         "enrollment": enrollment,

@@ -1,6 +1,6 @@
-"""People parser: public profiles from the legacy main-site repository.
+"""People parser: public profiles from the editorial content repository.
 
-The record rules are the projection builder's ``_people`` rules; the frozen
+The record rules are the projection builder's ``people`` rules; the frozen
 source-inventory assertion is deliberately not carried, so the parser follows
 the repository across commits instead of pinning one checked count.
 """
@@ -17,16 +17,17 @@ from . import base
 from .media import (
     MEDIA_KIND,
     PEOPLE_CONTENT_TYPES,
+    PEOPLE_MEDIA_PREFIX,
     PEOPLE_REPOSITORY,
     is_media_item,
     media_item,
     upsert_media_item,
 )
 
-SOURCE_SLUG = "dtc-main-site"
+SOURCE_SLUG = "dtc-content"
 CONTENT_KIND = "people"
-REPOSITORY = "DataTalksClub/datatalksclub.github.io"
-PEOPLE_DIRECTORY = "_people"
+REPOSITORY = "DataTalksClub/content"
+PEOPLE_DIRECTORY = "people"
 
 #: Profiles whose text the website itself owns.  The legacy repository also
 #: builds the old live site, so a profile that must read differently on this
@@ -116,7 +117,7 @@ class PeopleParser:
         # The profiles and their published pictures withdraw together: a
         # picture no synced profile declares is no longer published.
         return base.delete_missing(source, CONTENT_KIND, seen_keys) + base.delete_missing(
-            source, MEDIA_KIND, seen_keys
+            source, MEDIA_KIND, seen_keys, key_prefixes=(PEOPLE_MEDIA_PREFIX,)
         )
 
     def _item(self, checkout, path) -> SourceItem:

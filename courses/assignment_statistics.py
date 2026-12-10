@@ -1,4 +1,9 @@
 import statistics
+from functools import partial
+
+from django.db import transaction
+
+from core.ttl_cache import invalidate_ttl_caches_for_model
 
 from .models.homework import (
     HomeworkState,
@@ -102,24 +107,99 @@ def calculate_raw_homework_statistics(homework):
     )
 
 
+def _stats_are_stale(stats, submissions):
+    """A stored summary that no longer counts the submissions it describes.
+
+    The summary row is computed once and kept; a row written before the
+    submissions arrived (a homework scored or imported before its
+    submissions were copied in) said "0 submissions" forever while the
+    question breakdown, read live from the same submissions, counted
+    hundreds. Recomputing whenever the counts disagree keeps the two halves
+    of the statistics page reading the same data.
+    """
+    return stats.total_submissions != submissions.count()
+
+
 def calculate_homework_statistics(homework, force=False):
     if homework.state != HomeworkState.SCORED.value:
         raise ValueError(
             f"Cannot calculate statistics for unscored homework {homework}"
         )
 
+    if not force:
+        # A page view reads the stored row from the standby; only the first
+        # view of a freshly scored homework goes to the primary to create it.
+        stats = HomeworkStatistics.objects.filter(homework=homework).first()
+        submissions = Submission.objects.filter(homework=homework)
+        if stats is not None and not _stats_are_stale(stats, submissions):
+            return stats
+
     stats, created = HomeworkStatistics.objects.get_or_create(
         homework=homework
     )
+    submissions = Submission.objects.filter(homework=homework)
 
-    if force or created:
+    if force or created or _stats_are_stale(stats, submissions):
         calculated_stats = calculate_raw_homework_statistics(homework)
         _persist_field_stats(
             stats, calculated_stats, HOMEWORK_STAT_FIELDS
         )
         stats.save()
+        # The save replaced the shared stats-page entry at once, but a page
+        # view that read the pre-commit rows meanwhile may have stored them
+        # again; replace it once more when the rescoring commits.
+        transaction.on_commit(
+            partial(invalidate_ttl_caches_for_model, HomeworkStatistics)
+        )
 
     return stats
+
+
+def homework_statistics_preview(homework):
+    """The row ``calculate_homework_statistics`` would store, computed without a write.
+
+    The stats page shows it while a homework has no row yet (or a row that
+    predates its submissions): a page view never writes (intake 5dc7f3e2).
+    The worker stores the row (``backfill_homework_statistics``).
+    """
+    # By id: assigning the related object to an unsaved row asks the router
+    # for the write database.
+    stats = HomeworkStatistics(homework_id=homework.pk)
+    HomeworkStatistics.homework.field.set_cached_value(stats, homework)
+    _persist_field_stats(
+        stats, calculate_raw_homework_statistics(homework), HOMEWORK_STAT_FIELDS
+    )
+    return stats
+
+
+#: Most homeworks one backfill run stores rows for.
+BACKFILL_LIMIT = 200
+
+
+def homeworks_needing_statistics():
+    """Scored homeworks with no statistics row, or one that miscounts their submissions."""
+    from django.db.models import Count, F, Q
+
+    from .models.homework import Homework
+
+    return (
+        Homework.objects.filter(state=HomeworkState.SCORED.value)
+        .annotate(submission_count=Count("submission"))
+        .filter(
+            Q(statistics__isnull=True)
+            | ~Q(statistics__total_submissions=F("submission_count"))
+        )
+        .order_by("pk")
+    )
+
+
+def backfill_homework_statistics(limit=BACKFILL_LIMIT):
+    """Store the missing or stale statistics rows; return how many were written."""
+    written = 0
+    for homework in list(homeworks_needing_statistics()[:limit]):
+        calculate_homework_statistics(homework, force=False)
+        written += 1
+    return written
 
 
 def calculate_raw_project_statistics(project):
@@ -135,6 +215,33 @@ def calculate_raw_project_statistics(project):
     )
 
 
+def project_statistics_preview(project):
+    """The row ``calculate_project_statistics`` would store, computed without a write.
+
+    The anonymous stats page shows it while a project has no row yet (or one
+    that miscounts its submissions): its GET never writes (intake 14588913).
+    """
+    stats = ProjectStatistics(project_id=project.pk)
+    ProjectStatistics.project.field.set_cached_value(stats, project)
+    _persist_field_stats(
+        stats, calculate_raw_project_statistics(project), PROJECT_STAT_FIELDS
+    )
+    return stats
+
+
+def stored_or_preview_project_statistics(project):
+    """The stored row when it counts the project's submissions, else the preview.
+
+    Reads only: no ``get_or_create`` (a primary transaction on every GET).
+    """
+    stats = ProjectStatistics.objects.filter(project=project).first()
+    if stats is None or _stats_are_stale(
+        stats, ProjectSubmission.objects.filter(project=project)
+    ):
+        return project_statistics_preview(project)
+    return stats
+
+
 def calculate_project_statistics(project, force=False):
     if project.state != ProjectState.COMPLETED.value:
         raise ValueError(
@@ -144,8 +251,9 @@ def calculate_project_statistics(project, force=False):
     stats, created = ProjectStatistics.objects.get_or_create(
         project=project
     )
+    submissions = ProjectSubmission.objects.filter(project=project)
 
-    if force or created:
+    if force or created or _stats_are_stale(stats, submissions):
         calculated_stats = calculate_raw_project_statistics(project)
         _persist_field_stats(
             stats, calculated_stats, PROJECT_STAT_FIELDS

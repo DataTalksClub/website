@@ -1,0 +1,32 @@
+{% extends "public/text_page.html" %}
+{% comment %}
+  The result of a completed onboarding request (issue #670), shown on DTC.
+  Primary goal: the next step.  A Slack request's owner who is not signed in
+  signs in to see it; an event, course or worksheet opens its result (the
+  event or course page, the file); the newsletter offers the Slack request
+  page, which only opens the request flow and never approves anything.
+{% endcomment %}
+{% block document_title %}<title>Your email is confirmed · DataTalks.Club</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}Your email is confirmed{% endblock %}
+{% block content %}
+<p data-onboarding-result="{{ intent.action }}">{{ intent.result_message }}</p>
+{% if handler.kind != "newsletter" %}<p>We also sent you an email with this confirmation.</p>{% endif %}
+{% if handler.kind != "slack" %}
+  <p>Want to talk to the community? Joining Slack is a separate request that our team reviews.</p>
+{% endif %}
+{% endblock %}
+{% block actions %}
+{% if handler.kind == "slack" %}
+  {% if signed_in_owner %}
+    <a class="cta cta-primary interactive-lift" href="{{ intent.result_url }}">Open your Slack request</a>
+  {% else %}
+    <a class="cta cta-primary interactive-lift" href="{{ login_url }}">Sign in to see your request</a>
+  {% endif %}
+{% elif handler.result_label and intent.result_url %}
+  <a class="cta cta-primary interactive-lift" href="{{ intent.result_url }}" data-onboarding-result-link>{{ handler.result_label }}</a>
+  <a class="cta cta-secondary interactive-lift" href="{{ slack_url }}">Join DataTalks.Club Slack</a>
+{% else %}
+  <a class="cta cta-primary interactive-lift" href="{{ slack_url }}">Join DataTalks.Club Slack</a>
+{% endif %}
+{% endblock %}

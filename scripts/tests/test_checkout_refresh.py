@@ -43,7 +43,17 @@ def _git(root: Path, *arguments: str) -> str:
 def _commit(root: Path, filename: str, content: str, message: str) -> str:
     (root / filename).write_text(content, encoding="utf-8")
     _git(root, "add", filename)
-    _git(root, "commit", "-q", "-m", message)
+    _git(
+        root,
+        "-c",
+        "user.email=fixture@example.invalid",
+        "-c",
+        "user.name=Fixture",
+        "commit",
+        "-q",
+        "-m",
+        message,
+    )
     return _git(root, "rev-parse", "HEAD")
 
 

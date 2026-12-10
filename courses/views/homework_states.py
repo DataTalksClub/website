@@ -45,32 +45,48 @@ def learner_homework_states(
     *,
     enrollment=None,
     enrollment_loaded: bool = False,
+    questions_by_homework=None,
+    submissions=None,
+    drafts=None,
+    answers_by_submission=None,
 ) -> dict:
-    """``{homework.pk: LearnerHomeworkState}`` for one learner in one cohort."""
+    """``{homework.pk: LearnerHomeworkState}`` for one learner in one cohort.
+
+    A page that has already read some of these rows passes them in:
+    ``questions_by_homework`` (``{homework.pk: [Question]}``), ``submissions``
+    (``{homework.pk: Submission}``, a missing key meaning no submission) and
+    ``drafts`` (``{assignment_key: HomeworkDraft}``) each replace their query.
+    """
 
     homeworks = [homework for homework in homeworks if homework.course_id == course.pk]
     if not getattr(user, "is_authenticated", False) or not homeworks:
         return {}
-    questions_by_homework = defaultdict(list)
-    for question in Question.objects.filter(homework__in=homeworks).order_by("id"):
-        questions_by_homework[question.homework_id].append(question)
-    submissions: dict[int, Submission] = {}
-    for row in Submission.objects.filter(student=user, homework__in=homeworks).order_by("id"):
-        submissions.setdefault(row.homework_id, row)
-    answers_by_submission = defaultdict(list)
-    if submissions:
-        for answer in Answer.objects.filter(submission__in=list(submissions.values())):
-            answers_by_submission[answer.submission_id].append(answer)
+    if questions_by_homework is None:
+        questions_by_homework = defaultdict(list)
+        for question in Question.objects.filter(homework__in=homeworks).order_by("id"):
+            questions_by_homework[question.homework_id].append(question)
+    if submissions is None:
+        submissions = {}
+        for row in Submission.objects.filter(student=user, homework__in=homeworks).order_by("id"):
+            submissions.setdefault(row.homework_id, row)
+    else:
+        submissions = {pk: row for pk, row in submissions.items() if row is not None}
+    if answers_by_submission is None:
+        answers_by_submission = defaultdict(list)
+        if submissions:
+            for answer in Answer.objects.filter(submission__in=list(submissions.values())):
+                answers_by_submission[answer.submission_id].append(answer)
     if not enrollment_loaded:
         enrollment = Enrollment.objects.filter(student=user, course=course).first()
     disable_lip = learning_in_public_disabled(enrollment)
-    drafts = {
-        draft.assignment_key: draft
-        for draft in HomeworkDraft.objects.filter(
-            user=user,
-            assignment_key__in=[assignment_key(homework) for homework in homeworks],
-        ).only("assignment_key", "answers", "final_fields")
-    }
+    if drafts is None:
+        drafts = {
+            draft.assignment_key: draft
+            for draft in HomeworkDraft.objects.filter(
+                user=user,
+                assignment_key__in=[assignment_key(homework) for homework in homeworks],
+            ).only("assignment_key", "answers", "final_fields")
+        }
     states = {}
     for homework in homeworks:
         questions = questions_by_homework.get(homework.pk, [])
@@ -100,8 +116,20 @@ def learner_homework_state(
     course=None,
     enrollment=None,
     enrollment_loaded: bool = False,
+    questions=None,
+    submission=None,
+    submission_loaded: bool = False,
+    draft=None,
+    draft_loaded: bool = False,
+    answers=None,
 ):
-    """One learner's state for one homework, or None for an anonymous reader."""
+    """One learner's state for one homework, or None for an anonymous reader.
+
+    The homework page passes the questions, submission, enrollment and draft it
+    has already read (each with its ``*_loaded`` flag where ``None`` is a real
+    answer), so the state costs no further query.  ``answers`` are the loaded
+    submission's ``Answer`` rows, when the caller has read them.
+    """
 
     target_course = course if course is not None else homework.course
     return learner_homework_states(
@@ -110,4 +138,14 @@ def learner_homework_state(
         [homework],
         enrollment=enrollment,
         enrollment_loaded=enrollment_loaded,
+        questions_by_homework={homework.pk: list(questions)} if questions is not None else None,
+        submissions={homework.pk: submission} if submission_loaded else None,
+        drafts=(
+            ({draft.assignment_key: draft} if draft is not None else {}) if draft_loaded else None
+        ),
+        answers_by_submission=(
+            {submission.pk: list(answers)}
+            if answers is not None and submission_loaded and submission is not None
+            else None
+        ),
     ).get(homework.pk)

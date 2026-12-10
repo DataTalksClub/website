@@ -2,16 +2,15 @@ import statistics
 
 from django.utils import timezone
 
-from courses.models.cohort import CourseRegistration, Enrollment
+from courses.models.cohort import CourseRegistration, DeliveryMode, Enrollment
 from courses.models.homework import Submission
 from courses.models.project import Project
 from courses.views.dashboard_engagement import (
     dashboard_engagement_chart,
-    dashboard_engagement_trend,
+    dashboard_engagement_trend_from_rows,
 )
 from courses.views.dashboard_homeworks import (
     dashboard_homework_stats,
-    dashboard_homework_submissions,
     dashboard_homeworks,
 )
 from courses.views.dashboard_metrics import quartile_fields, safe_pct
@@ -21,48 +20,56 @@ from courses.views.dashboard_questions import (
     dashboard_question_difficulty,
 )
 from courses.views.dashboard_timing import (
-    dashboard_submission_timing,
     dashboard_submission_timing_deadline_pct,
+    dashboard_submission_timing_from_rows,
     dashboard_submission_timing_is_degenerate,
 )
 
 
 def dashboard_context(course):
-    total_enrollments = (
-        Enrollment.objects.filter(course=course).values("student_id").distinct().count()
-    )
+    """Everything the cohort dashboard shows, in about eight statements.
+
+    Intake 2a615bbd: one scan of the cohort's submissions feeds the homework
+    table, the submitting-learner count, the timing buckets and the weekly
+    trend, and one scan of its enrollments feeds the registration count, the
+    score distribution and the graduate count (14 statements before).
+    """
+
     registered_count = (
         CourseRegistration.objects.filter(course=course)
         .values("email_normalized")
         .distinct()
         .count()
     )
-    enrolled_count = (
-        Submission.objects.filter(
-            homework__course=course,
-            enrollment__course=course,
-        )
-        .values("student_id")
-        .distinct()
-        .count()
+    submission_rows = dashboard_cohort_submission_rows(course)
+    enrollment_rows = dashboard_cohort_enrollment_rows(course)
+    total_enrollments = len({row[0] for row in enrollment_rows})
+    enrolled_count = len(
+        {row["student_id"] for row in submission_rows if row["enrollment__course_id"] == course.pk}
     )
     homeworks = dashboard_homeworks(course)
-    homework_submissions = dashboard_homework_submissions(course)
     homework_stats, homework_difficulty_stats = dashboard_homework_stats(
         homeworks,
-        homework_submissions,
+        submission_rows,
         enrolled_count,
     )
-    raw_avg_total_score = dashboard_avg_total_score(course)
+    total_scores = [row[1] for row in enrollment_rows if row[1] is not None]
+    raw_avg_total_score = statistics.mean(total_scores) if total_scores else 0
     avg_total_score = round(raw_avg_total_score, 1)
     overall_completion_rate = dashboard_overall_completion_rate(homework_stats)
-    total_score_distribution = dashboard_total_score_distribution(course, raw_avg_total_score)
+    total_score_distribution = dashboard_score_distribution_fields(
+        total_scores, raw_avg_total_score
+    )
     question_difficulty = dashboard_question_difficulty(course)
     hardest_questions = dashboard_hardest_questions(question_difficulty)
-    submission_timing = dashboard_submission_timing(course)
-    engagement_trend, engagement_dropped_count = dashboard_engagement_trend(course)
+    submission_timing = dashboard_submission_timing_from_rows(
+        (row["submitted_at"], row["homework__due_date"]) for row in submission_rows
+    )
+    engagement_trend, engagement_dropped_count = dashboard_engagement_trend_from_rows(
+        course, [row["submitted_at"] for row in submission_rows]
+    )
     engagement_chart = dashboard_engagement_chart(engagement_trend)
-    graduates_count = dashboard_graduates_count(course)
+    graduates_count = sum(1 for row in enrollment_rows if row[2])
     project_stats = dashboard_project_stats(course, enrolled_count)
     homework_total_submissions = sum(hw_stat["submissions_count"] for hw_stat in homework_stats)
     has_time_data, has_score_data = dashboard_homework_column_flags(homework_stats)
@@ -110,6 +117,7 @@ def dashboard_context(course):
         "engagement_span_start": engagement_span[0] if engagement_span else None,
         "engagement_span_end": engagement_span[1] if engagement_span else None,
         "lifecycle_status": dashboard_lifecycle_status(course),
+        "is_self_paced": course.delivery_mode == DeliveryMode.SELF_PACED.value,
         **total_score_distribution,
         **project_stats,
     }
@@ -122,12 +130,44 @@ def dashboard_overall_completion_rate(homework_stats):
     return round(statistics.mean(completion_rates), 1)
 
 
+def dashboard_cohort_submission_rows(course):
+    """Every homework submission of the cohort, once, with what each panel reads."""
+
+    return list(
+        Submission.objects.filter(homework__course=course).values(
+            "homework_id",
+            "student_id",
+            "enrollment__course_id",
+            "time_spent_lectures",
+            "time_spent_homework",
+            "questions_score",
+            "total_score",
+            "submitted_at",
+            "homework__due_date",
+        )
+    )
+
+
+def dashboard_cohort_enrollment_rows(course):
+    """``(student_id, total_score, certificate_url)`` for every enrollment, once."""
+
+    return list(
+        Enrollment.objects.filter(course=course).values_list(
+            "student_id", "total_score", "certificate_url"
+        )
+    )
+
+
 def dashboard_total_score_distribution(course, avg_total_score):
     total_scores = list(
         Enrollment.objects.filter(course=course, total_score__isnull=False).values_list(
             "total_score", flat=True
         )
     )
+    return dashboard_score_distribution_fields(total_scores, avg_total_score)
+
+
+def dashboard_score_distribution_fields(total_scores, avg_total_score):
     fields = quartile_fields("total_score", total_scores)
     fields["total_score_range"] = dashboard_score_range(
         total_scores,
@@ -220,9 +260,12 @@ def dashboard_lifecycle_status(course):
     already gives an edition card -- finished cohorts read against
     ``finished``, everything else reads against ``start_date`` -- but for one
     cohort rather than a strip of them, so there is no registration-campaign
-    override or self-paced branch to carry.
+    override to carry. A self-paced cohort has no dates to read, so it says
+    what it is rather than "in progress".
     """
 
+    if course.delivery_mode == DeliveryMode.SELF_PACED.value:
+        return {"words": "self-paced", "variant": "open"}
     if course.finished:
         return {"words": "finished cohort", "variant": "wait"}
     today = timezone.localdate()

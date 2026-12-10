@@ -1,0 +1,10 @@
+{% comment %}
+  The event series an event belongs to, as a link chip to the series' public
+  page (`events.queries.series_entry`: `name`, `path`).  The event card and the
+  event page both draw it, so the two cannot drift.
+
+      {% include "public/_event_series_chip.html" with series=event.series only %}
+{% endcomment %}
+<a class="chip chip-plain chip-link event-series-chip" href="{{ series.path }}" data-testid="event-series-chip">
+  <span class="sr-only">Part of the series </span>Series: {{ series.name }}
+</a>

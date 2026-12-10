@@ -83,6 +83,11 @@ def test_absolute_internal_links_become_root_relative_with_query_and_fragment() 
     )
 
 
+@pytest.mark.skipif(
+    not PROJECTION_ROOT.exists(),
+    reason="the reviewed public projection lives outside this checkout, at "
+    "~/prod/dtc-data/content-staging/ (see _docs/architecture/database-only-content.md)",
+)
 def test_bridge_accepts_root_relative_internal_links() -> None:
     validate_description_html(
         '<p class="mt-4 leading-7"><a class="app-link" href="/events">Events</a></p>'
@@ -132,6 +137,11 @@ def test_checked_plan_fails_closed_on_description_source_drift() -> None:
         apply_event_speaker_bio_normalization(events, people)
 
 
+@pytest.mark.skipif(
+    not PROJECTION_ROOT.exists(),
+    reason="the reviewed public projection lives outside this checkout, at "
+    "~/prod/dtc-data/content-staging/ (see _docs/architecture/database-only-content.md)",
+)
 def test_plan_digest_and_coverage_are_checked() -> None:
     plan = load_normalization_plan()
 

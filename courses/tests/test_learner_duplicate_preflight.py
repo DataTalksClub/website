@@ -113,6 +113,8 @@ class DuplicateDetectionTests(ProjectEvaluationTestBase):
         self.assertEqual(sorted(groups[0]["record_ids"]), sorted([first.pk, second.pk]))
 
     def test_duplicate_homework_submissions_and_answers_are_grouped(self) -> None:
+        from django.db import connection
+
         from courses.models import Homework
 
         homework = Homework.objects.create(
@@ -128,6 +130,12 @@ class DuplicateDetectionTests(ProjectEvaluationTestBase):
         enrollment = make_enrollment(student, self.course)
         first = Submission.objects.create(homework=homework, student=student, enrollment=enrollment)
         Submission.objects.create(homework=homework, student=student, enrollment=enrollment)
+        # Migration 0055 enforces one answer per (submission, question); the
+        # preflight's answer bucket exists to surface legacy rows that
+        # predate it, so seed those rows with the enforcement index lifted
+        # (rolled back with the test transaction).
+        with connection.cursor() as cursor:
+            cursor.execute("DROP INDEX IF EXISTS courses_answer_submission_question_uq")
         answer_one = Answer.objects.create(submission=first, question=question, answer_text="one")
         answer_two = Answer.objects.create(submission=first, question=question, answer_text="two")
 

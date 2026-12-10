@@ -2,6 +2,7 @@
 
 from django import template
 
+from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from courses import coursework_badges
 from courses.services.attempt_flow import (
     LearnerAttempts,
@@ -34,7 +35,15 @@ def cohort_attempts_for_request(request, user, cohort) -> LearnerAttempts:
     cache_map = getattr(request, "_rail_cohort_attempts", None) if request is not None else None
     if cache_map is not None and key in cache_map:
         return cache_map[key]
-    attempts = learner_attempts(user, cohort, cohort_projects(cohort))
+    # The cohort's visible projects are public; only the learner's own
+    # submissions and reviews are read per request (``learner_attempts``).
+    projects = shared_public_value(
+        "cohort-projects",
+        lambda: cohort_projects(cohort),
+        parts=(cohort.pk,),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
+    attempts = learner_attempts(user, cohort, projects)
     if request is not None:
         if cache_map is None:
             cache_map = {}

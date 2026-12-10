@@ -202,7 +202,7 @@ def parse_database_url(
     *,
     environment: RuntimeEnvironment,
     allow_sqlite: bool = False,
-    conn_max_age: int = 600,
+    conn_max_age: int | None = None,
     conn_health_checks: bool = False,
 ) -> dict[str, Any]:
     """Parse a database URL and require PostgreSQL for deployed environments.
@@ -242,17 +242,82 @@ def parse_database_url(
     return database
 
 
+#: ``DATABASE_POOL_MODE`` values: empty for a direct connection, or
+#: ``transaction`` for PgBouncer in transaction pooling mode.
+POOL_MODE_TRANSACTION = "transaction"
+POOL_MODES = ("", POOL_MODE_TRANSACTION)
+#: Seconds a pooled client connection (Django -> local PgBouncer) is reused.
+POOLED_CONN_MAX_AGE = 600
+#: PgBouncer database alias suffix for the session-mode pool that deploy
+#: migrations use, so their longer timeout stays on their own session.
+MIGRATION_POOL_SUFFIX = "_session"
+#: Serving timeouts.  Direct connections send them as startup options;
+#: behind PgBouncer they are role defaults with the same values.
+POOLED_ROLE_TIMEOUTS = {
+    "statement_timeout": "30s",
+    "lock_timeout": "5s",
+    "idle_in_transaction_session_timeout": "1min",
+}
+DIRECT_STARTUP_OPTIONS = (
+    "-c statement_timeout=30000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=60000"
+)
+
+
+def database_pool_mode(value: object, name: str = "DATABASE_POOL_MODE") -> str:
+    """Validate a pool mode setting (unset or empty means a direct connection).
+
+    ``DATABASE_POOL_MODE`` describes ``DATABASE_URL``; ``READ_DATABASE_POOL_MODE``
+    describes ``READ_DATABASE_URL`` independently, so reads can move behind the
+    PgBouncer read alias (``<db>_replica``) in their own rolling deploy.
+    """
+
+    if value is None:
+        return ""
+    mode = _text(name, value, allow_empty=True).strip()
+    if mode not in POOL_MODES:
+        _fail(name, "invalid-pool-mode")
+    return mode
+
+
 def database_configuration(
     *,
     environment: RuntimeEnvironment,
     database_url: object,
     sqlite_fallback: str | Path | None = None,
     name: str = "DATABASE_URL",
-    conn_max_age: int = 600,
+    conn_max_age: int | None = None,
     conn_health_checks: bool = False,
+    pool_mode: str = "",
 ) -> dict[str, Any]:
-    """Build a database setting while keeping SQLite an explicit local/test choice."""
+    """Build a database setting while keeping SQLite an explicit local/test choice.
 
+    Connections persist for the worker's lifetime (``CONN_MAX_AGE=None``).  A
+    new connection to the production primary costs ~115 ms at the median and
+    up to ~370 ms (measured 8 Dec 2026 from the web host; the replica ~25 ms),
+    and most requests are replica-routed GETs, so with a 600 s cap the rare
+    write in a thread -- the emailed event confirmation link, a registration
+    POST, a sign-in -- kept paying that reconnect.  TCP keepalives below detect
+    a dead peer, and Django still drops a connection that errored.
+
+    ``pool_mode="transaction"`` is for a URL that points at PgBouncer in
+    transaction pooling mode (intake 2c77c9e3).  Consecutive transactions of
+    one Django connection may then run on different server connections, so:
+
+    * server-side cursors are disabled (``QuerySet.iterator()`` would
+      otherwise open a named cursor that outlives its transaction);
+    * no ``options`` startup parameter is sent.  PgBouncer rejects startup
+      parameters it cannot track, and PostgreSQL does not report these
+      timeouts, so it could not re-apply them per client.  The same
+      timeouts are role defaults instead (``ALTER ROLE ... SET``, see
+      ``POOLED_ROLE_TIMEOUTS``), which every server connection receives;
+    * the client connection is local to the web host and cheap to reopen,
+      so it is recycled every ``POOLED_CONN_MAX_AGE`` seconds and checked
+      before reuse.  A PgBouncer restart or a cutover that drops clients
+      then costs a reconnect instead of a failed request.
+    """
+
+    if pool_mode not in POOL_MODES:
+        _fail("DATABASE_POOL_MODE", "invalid-pool-mode")
     if database_url is not None:
         database = parse_database_url(
             name,
@@ -274,12 +339,14 @@ def database_configuration(
             options.setdefault("keepalives_idle", 30)
             options.setdefault("keepalives_interval", 10)
             options.setdefault("keepalives_count", 3)
-            options.setdefault(
-                "options",
-                "-c statement_timeout=30000 "
-                "-c lock_timeout=5000 "
-                "-c idle_in_transaction_session_timeout=60000",
-            )
+            if pool_mode == POOL_MODE_TRANSACTION:
+                if "options" in options:
+                    _fail(name, "pooled-database-startup-options")
+                database["DISABLE_SERVER_SIDE_CURSORS"] = True
+                database["CONN_MAX_AGE"] = POOLED_CONN_MAX_AGE
+                database["CONN_HEALTH_CHECKS"] = True
+            else:
+                options.setdefault("options", DIRECT_STARTUP_OPTIONS)
         return database
     if environment not in {RuntimeEnvironment.LOCAL, RuntimeEnvironment.TEST}:
         _fail(name, "missing")

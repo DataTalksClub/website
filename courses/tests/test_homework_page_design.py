@@ -117,7 +117,7 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
         header = self.header_html(self.get_homework_response())
         heading = header.index("submission-heading")
         deadline = header.index("homework-deadline")
-        hint = header.index("field-hint")
+        hint = header.index("submission-meta-note")
         instructions = header.index("Instructions on GitHub")
 
         self.assertLess(heading, deadline)
@@ -249,8 +249,9 @@ class HomeworkSharedModuleRailTests(HomeworkDetailViewTestBase):
         assert breadcrumb is not None
         self.assertIn(module.title, breadcrumb.group(1))
         self.assertNotIn("aria-current", breadcrumb.group(1))
-        module_url = f"/{self.course.course.slug}/{module.slug}?cohort={self.course.identifier}"
-        self.assertIn(module_url, breadcrumb.group(1))
+        module_url = f"/{self.course.course.slug}/{module.slug}"
+        self.assertIn(f'{module_url}"', breadcrumb.group(1))
+        self.assertNotIn("cohort=", breadcrumb.group(1))
 
         # The course rail, open on this module: the module's lesson and this homework's
         # own row, both navigable, the way `shared_module.html`/
@@ -302,8 +303,8 @@ class HomeworkStateMatrixTests(HomeworkDetailViewTestBase):
             self.get_homework_response(),
             "info",
             "Log in to submit this homework.",
-            "You can preview the questions below; submissions are saved only "
-            "for logged-in students.",
+            "You can preview the questions here, but only logged-in students "
+            "can save submissions.",
             "Log in to submit",
         )
 
@@ -333,8 +334,8 @@ class HomeworkStateMatrixTests(HomeworkDetailViewTestBase):
         self.assert_single_notice(
             self.get_homework_response(),
             "info",
-            "Correct answers are shown below.",
-            "Log in to see your own submission, score, and feedback.",
+            "This homework has been scored.",
+            "Log in to see the correct answers and your own submission, score, and feedback.",
             "Log in to view my results",
         )
 

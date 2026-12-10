@@ -31,7 +31,7 @@ from core.settings_batch import (
     scope_settings_factory,
     update_settings,
 )
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 
 ANNOUNCEMENT_ENABLED_KEY = "site.announcement.enabled"
 ANNOUNCEMENT_MESSAGE_KEY = "site.announcement.message"
@@ -160,15 +160,30 @@ def update_site_settings(
     )
 
 
+_ANNOUNCEMENT_LABELS = frozenset({"core.operationalsetting", "cb_config.setting"})
+
+#: Every HTML render reads the banner through ``core.context_processors``.  The
+#: process-local entry lives 5 s, and at real traffic a Gunicorn worker sees
+#: one request every few seconds, so most renders refilled it from the primary
+#: (two settings queries over the WireGuard link, intake fd400b73).  The shared
+#: tier (local Redis) holds the same public value for every worker; a settings
+#: write replaces its generation at once and again on commit, so the banner
+#: still changes within the 5 s process-local window.
+_ANNOUNCEMENT_SHARED_CACHE: SharedTTLCache[str, JsonObject | None] = SharedTTLCache(
+    "site-announcement",
+    ttl_seconds=300,
+    invalidated_by_labels=_ANNOUNCEMENT_LABELS,
+)
 _ANNOUNCEMENT_CACHE: MonotonicTTLCache[str, JsonObject | None] = MonotonicTTLCache(
-    invalidated_by_labels=frozenset({"core.operationalsetting", "cb_config.setting"}),
+    invalidated_by_labels=_ANNOUNCEMENT_LABELS,
 )
 
 
 def reset_public_announcement_cache() -> None:
-    """Drop the process-local public announcement cache."""
+    """Drop the public announcement cache, the process-local and the shared tier."""
 
     _ANNOUNCEMENT_CACHE.clear()
+    _ANNOUNCEMENT_SHARED_CACHE.clear()
 
 
 def _load_public_announcement(*, using: str) -> JsonObject | None:
@@ -197,7 +212,10 @@ def public_announcement(*, using: str = "default") -> JsonObject | None:
 
     return _ANNOUNCEMENT_CACHE.get_or_compute(
         using,
-        lambda: _load_public_announcement(using=using),
+        lambda: _ANNOUNCEMENT_SHARED_CACHE.get_or_compute(
+            using,
+            lambda: _load_public_announcement(using=using),
+        ),
     )
 
 

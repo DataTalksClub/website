@@ -17,6 +17,7 @@ PUBLIC_TEMPLATE_PATHS = (
     # reset request and its outcomes, and the inactive-account notice.  They are
     # public pages a signed-out visitor meets, so they read the same contract.
     *(sorted((REPOSITORY_ROOT / "accounts/templates/account").glob("*.html"))),
+    *(sorted((REPOSITORY_ROOT / "accounts/templates/account/downloads").glob("*.html"))),
     # `templates/core/base.html` was read here until issue #179 finished porting the
     # site to the design system: it was the public shell every page extended.  Design system pages
     # are complete documents that include the two shell partials below instead, so the

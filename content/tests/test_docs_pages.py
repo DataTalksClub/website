@@ -17,6 +17,7 @@ from django.test import TestCase
 
 from content.docs_presentation import (
     docs_guide_sequence,
+    docs_home_course_groups,
     docs_hub,
     docs_rail,
     docs_search_results,
@@ -117,40 +118,71 @@ def page_body(client, path: str) -> str:
 
 
 class DocsHubTests(TestCase):
-    def test_the_hub_puts_every_page_but_the_two_indexes_one_click_away(self) -> None:
+    def test_every_page_is_on_the_hub_or_one_click_from_a_page_that_is(self) -> None:
         body = hub_body(self.client)
         linked = set(re.findall(r'href="(/docs/[^"]*)"', body))
         tree = docs_navigation_tree()
-
-        unreachable = [
-            item.public_path for item in tree.documents if item.public_path not in linked
-        ]
-        # The only pages the hub may leave unlinked are the area indexes whose
-        # whole content is the list of children the hub now draws itself, and each
-        # of those is still one crumb from every page beneath it.  Before this, 21
-        # of 105 pages were one click from the hub and the certification page --
-        # the most linked-to page in the corpus -- was three.
+        _families, support = docs_home_course_groups(tree)
+        # A flat support guide (the course platform pages, the course FAQ pointer)
+        # has no hub entry: its pages are being merged into Zoomcamp Logistics,
+        # and the FAQ is linked from "Start here".
+        retired = {
+            item.public_path
+            for guide in support
+            if not any(child.children for child in guide.children)
+            for item in (guide, *guide.children)
+        }
         areas = {item.public_path for item in tree.root.children}
-        self.assertEqual([path for path in unreachable if path not in areas], [])
-        self.assertGreaterEqual(len(tree.documents) - len(unreachable), len(tree.documents) - 2)
+        stranded = [
+            item.public_path
+            for item in tree.documents
+            if item.public_path not in linked
+            and item.public_path not in areas
+            and item.public_path not in retired
+            and str(item.page.get("parent_path")) not in linked
+        ]
+        # A course card links the same core pages on every guide; the guide's
+        # extras are one click further, from the guide the card links to.
+        self.assertEqual(stranded, [])
 
-    def test_course_families_are_illustrated_cards_with_their_real_pages(self) -> None:
-        hub = docs_hub(docs_navigation_tree())
+    def test_course_cards_link_the_declared_pages_in_the_declared_order(self) -> None:
+        tree = docs_navigation_tree()
+        hub = docs_hub(tree)
         body = hub_body(self.client)
+        listed = tuple(tree.by_path["/docs/courses/"].page["hub_card_pages"])
 
         self.assertTrue(hub.families)
-        self.assertEqual(body.count("docs-course-card"), len(hub.families))
+        self.assertEqual(body.count('docs-course-card"'), len(hub.families))
+        card_classes = re.findall(r'<article class="([^"]*docs-(?:course|section)-card)"', body)
+        self.assertTrue(card_classes)
+        for classes in card_classes:
+            self.assertNotIn("interactive-card", classes)
+            self.assertNotIn("interactive-lift", classes)
         for guide in hub.families:
             with self.subTest(public_path=guide.public_path):
-                self.assertEqual(guide.page_count, len(guide.pages))
+                titles = [page.title for page in guide.card_pages]
+                self.assertEqual(titles, [title for title in listed if title in titles])
                 self.assertIn(f'href="{guide.public_path}"', body)
-                for page in guide.pages:
+                for page in guide.card_pages:
                     self.assertIn(f'href="{page.public_path}"', body)
+        ml = next(guide for guide in hub.families if guide.public_path == FAMILY)
+        self.assertNotIn("FAQ", [page.title for page in ml.card_pages])
+        self.assertIn('href="/docs/courses/ml-zoomcamp/faq/"', page_body(self.client, FAMILY))
         # Every card carries a drawing: the hub used to be the one index page on
         # the site with no illustration at all, while the six course files sat on
         # disk for the homepage, the tour and the catalogue to draw.
         self.assertEqual(body.count("docs-course-figure"), len(hub.families))
         self.assertIn("doodle-dark", body)
+
+    def test_course_cards_are_declared_by_the_source_not_by_their_title(self) -> None:
+        tree = docs_navigation_tree()
+        cards = {guide.public_path for guide in docs_hub(tree).families}
+        courses = tree.by_path["/docs/courses/"]
+        self.assertEqual(
+            cards,
+            {item.public_path for item in courses.children if item.page.get("hub_card")},
+        )
+        self.assertNotIn("/docs/courses/zoomcamp-logistics/", cards)
 
     def test_each_family_card_draws_its_own_course_illustration(self) -> None:
         # The join between the two corpora is the course title, so it survives a
@@ -184,9 +216,7 @@ class DocsHubTests(TestCase):
                 self.assertIn(f">{guide.title}</h2>", body)
                 for section in guide.sections:
                     self.assertIn(f'href="{section.public_path}"', body)
-        for guide in hub.platform:
-            with self.subTest(public_path=guide.public_path):
-                self.assertFalse(any(section.pages for section in guide.sections))
+                    self.assertTrue(section.pages)
 
     def test_chapters_use_the_shared_band_head_not_a_local_restatement(self) -> None:
         body = hub_body(self.client)
@@ -195,16 +225,38 @@ class DocsHubTests(TestCase):
         self.assertIn('class="band-head"', body)
         self.assertNotIn("docs-section-head", body)
 
-    def test_an_area_holding_guides_becomes_one_row_for_each_of_them(self) -> None:
+    def test_community_and_activities_are_two_chapters_of_their_own_rows(self) -> None:
         hub = docs_hub(docs_navigation_tree())
-        titles = [row.title for row in hub.community]
+        body = hub_body(self.client)
 
-        # Activities is six flat pages, so it stays one row with its pages beside
-        # it; General holds guides of its own, so drawing it as a single row would
-        # hide their pages behind two titles.
-        self.assertIn("Activities", titles)
-        self.assertNotIn("General", titles)
-        self.assertIn("Community Guidelines", titles)
+        community = [row.title for row in hub.community]
+        activities = [row.title for row in hub.activities]
+        self.assertIn("Community Guidelines", community)
+        self.assertIn("Slack", community)
+        self.assertIn("Podcast", activities)
+        self.assertNotIn("General", community)
+        self.assertNotIn("Activities", activities)
+        self.assertIn(">Community</h2>", body)
+        self.assertIn(">Events and activities</h2>", body)
+        self.assertNotIn("Course platform and FAQ", body)
+        # A row with no pages of its own says what it is in one line.
+        for row in (*hub.community, *hub.activities):
+            if not row.pages:
+                with self.subTest(public_path=row.public_path):
+                    self.assertTrue(row.summary)
+
+    def test_the_hero_holds_the_standfirst_and_start_here_is_its_own_row(self) -> None:
+        body = hub_body(self.client)
+        hero = body.split('class="docs-home-header"', 1)[1].split('class="hero-art"', 1)[0]
+
+        self.assertIn("How our free courses and community work", hero)
+        self.assertNotIn("Start here", hero)
+        self.assertNotIn("/docs/general/slack/", hero)
+        self.assertIn('id="docs-start-heading"', body)
+        self.assertEqual(body.count('docs-start-card"'), 3)
+        start = body.split('id="docs-start-heading"', 1)[1].split('id="docs-courses-heading"', 1)[0]
+        self.assertIn('href="/docs/general/slack/"', start)
+        self.assertIn('href="/faq/"', start)
 
     def test_the_hero_draws_the_reading_illustration_beside_the_title(self) -> None:
         body = hub_body(self.client)
@@ -276,7 +328,7 @@ class DocsSearchTests(TestCase):
         response = self.client.get(DOCS_ROOT_PATH)
 
         self.assertContains(response, 'class="field-label" for="docs-query"')
-        self.assertContains(response, 'placeholder="e.g. certificate, GCP credits"')
+        self.assertContains(response, 'placeholder="e.g. GCP credits"')
         self.assertNotContains(response, '<label class="sr-only" for="docs-query">')
 
 

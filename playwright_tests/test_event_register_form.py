@@ -9,11 +9,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 from pathlib import Path
-from urllib.parse import urlencode
 
 import pytest
 from community_base.events.models import EventRegistration
-from community_base.events.tokens import generate_registration_token
+from community_base.mail.models import EmailDelivery
 from django.utils import timezone
 from playwright.sync_api import Page, ViewportSize, expect
 
@@ -83,13 +82,14 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     page.get_by_role("button", name="Register with email").click()
     expect(form).to_be_visible()
     _settle(page, dark, f"empty-{suffix}-{theme}")
-    # The shared `.field-input` treatment, not the browser default control.
+    # The shared signup form's `.form-control` treatment, not the browser default control.
     assert email.evaluate("e => getComputedStyle(e).borderTopWidth") == "1px"
     assert email.evaluate("e => e.getBoundingClientRect().height") >= 40
     assert email.evaluate("e => e.getBoundingClientRect().width") >= 200
-    assert form.locator(".form-check-input").first.evaluate(
+    # The shared signup form's 24px consent square (forms/_signup_form.html).
+    assert form.locator(".checkbox-row input[type=checkbox]").first.evaluate(
         "e => e.getBoundingClientRect().width"
-    ) == pytest.approx(17.6, abs=1)
+    ) == pytest.approx(24, abs=1)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert_accessible_page(page, f"event register empty {suffix} {theme}")
 
@@ -127,31 +127,44 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     _settle(page, dark, f"newsletter-required-{suffix}-{theme}")
     assert_accessible_page(page, f"event register newsletter {suffix} {theme}")
 
-    # A valid email with the agreement holds a pending seat: the registration is
-    # not done until the emailed link is followed.
+    # A valid email with the agreement goes on to the onboarding questionnaire
+    # (issue #670); the seat is taken only when its emailed link is confirmed.
     email.fill("event-form@example.com")
     form.locator("#id_reg_newsletter_consent").check()
     form.get_by_role("button", name="Register").click()
-    pending = page.locator(".event-register-pending")
-    expect(pending).to_contain_text("One last step")
-    expect(pending).to_contain_text("event-form@example.com")
-    expect(pending).to_be_focused()
-    expect(page.locator(".event-register-notice")).to_have_count(0)
-    expect(form).to_have_count(0)
-    _settle(page, dark, f"pending-{suffix}-{theme}")
-    assert_accessible_page(page, f"event register pending {suffix} {theme}")
+    page.wait_for_url("**/onboarding/event/")
+    expect(page.locator("#id_email")).to_have_value("event-form@example.com")
+    page.get_by_label("Who are you?").fill("A synthetic attendee")
+    page.get_by_label("What do you do?").fill("Synthetic work")
+    page.get_by_label("Where do you work or study?").fill("Synthetic University")
+    page.get_by_role("button", name="Register", exact=True).click()
+    expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
+    assert not EventRegistration.objects.filter(normalized_email="event-form@example.com").exists()
 
-    # Following the emailed link (built here the way the email builds it)
-    # confirms the seat and replaces the form with the registered notice.
-    registration = EventRegistration.objects.get(normalized_email="event-form@example.com")
-    assert registration.status == EventRegistration.Status.PENDING_VERIFICATION
-    token = generate_registration_token(registration, action="verify", expiry_hours=24)
-    page.goto(f"{live_server.url}/events/registration/verify?{urlencode({'token': token})}")
+    # Following the emailed link takes the seat and returns to the event page
+    # with the registered notice in place of the form.
+    delivery = EmailDelivery.objects.filter(
+        purpose="onboarding-verify", recipient_email="event-form@example.com"
+    ).latest("pk")
+    confirm_url = delivery.context_data["confirm_url"]
+    page.goto(f"{live_server.url}{confirm_url[confirm_url.index('/onboarding/') :]}")
+    page.get_by_role("button", name="Confirm my email", exact=True).click()
+    page.wait_for_url("**registered=ok")
     notice = page.get_by_role("alert").filter(has_text="You're registered")
     expect(notice).to_be_visible()
     expect(notice).to_be_focused()
     expect(page.locator(".a11y-error-summary")).to_have_count(0)
-    expect(form).to_have_count(0)
+    expect(page.locator("#event-register-email-form")).to_have_count(0)
+    registration = EventRegistration.objects.get(normalized_email="event-form@example.com")
+    assert registration.status == EventRegistration.Status.CONFIRMED
+    # The confirm click signed the new member in; a member's theme is an
+    # account setting (there is no theme pill), so set it there.
+    from courses.models.learner_profile import ensure_learner_profile
+
+    profile = ensure_learner_profile(registration.user)
+    profile.dark_mode = dark
+    profile.save(update_fields=["dark_mode"])
+    page.reload()
     _settle(page, dark, f"registered-{suffix}-{theme}")
     assert_accessible_page(page, f"event register ok {suffix} {theme}")
 

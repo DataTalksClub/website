@@ -25,21 +25,31 @@ from community_base.kernel.services import ServiceContext
 
 from content.event_content import event_groups
 from content.speaker_pictures import VARIANTS, event_spec, render
+from core.audit import AuditWriteContext, record_audit_event
 from core.banner_generator import BannerGeneratorError
+from core.models import AuditEvent
 
-from .admin_services import EventAdminError, _resolve_event, upload_event_banner
+from .admin_services import (
+    EVENT_AUDIT_TARGET_TYPE,
+    EventAdminError,
+    _resolve_event,
+    upload_event_banner,
+)
+
+DOWNLOAD_FORMATS: dict[str, str] = {
+    "meetup": "card",
+    "youtube": "poster",
+}
 
 
-def _published_record(content_id: uuid.UUID) -> dict[str, Any]:
+def published_picture_record(content_id: uuid.UUID) -> dict[str, Any] | None:
+    """Find the authoritative public record used by the picture renderer."""
+
     groups = event_groups()
     for record in (*groups.upcoming, *groups.recent):
         if record.get("identity_id") == str(content_id):
             return record
-    raise EventAdminError(
-        "Only a published event has a picture to render; publish it first.",
-        status=409,
-        code="event_not_published",
-    )
+    return None
 
 
 def _variants(raw: Any) -> list[str]:
@@ -68,7 +78,13 @@ def generate_event_pictures(
     if target is None:
         raise EventAdminError("event_id is required.")
     event = _resolve_event(target)
-    record = _published_record(event.content_id)
+    record = published_picture_record(event.content_id)
+    if record is None:
+        raise EventAdminError(
+            "Only a published event has a picture to render; publish it first.",
+            status=409,
+            code="event_not_published",
+        )
     variants = _variants(data.get("variants"))
     store = data.get("store", True) not in (False, "false", "0", "")
     try:
@@ -101,5 +117,73 @@ def generate_event_pictures(
                 "image_base64": base64.b64encode(image).decode("ascii"),
             }
             for name, image in pictures.items()
+        },
+    }
+
+
+def download_event_picture(
+    payload: Mapping[str, Any],
+    *,
+    event_id: uuid.UUID | str | int | None = None,
+    context: ServiceContext | None = None,
+) -> dict[str, Any]:
+    """Render one published event picture for download without storing or mutating."""
+
+    data = dict(payload or {})
+    target = event_id if event_id is not None else data.get("event_id")
+    if target is None:
+        raise EventAdminError("event_id is required.")
+    raw_format = data.get("format")
+    platform = str(raw_format).strip().lower() if isinstance(raw_format, str) else ""
+    variant = DOWNLOAD_FORMATS.get(platform)
+    if variant is None:
+        raise EventAdminError(
+            "format must be meetup or youtube.",
+            status=400,
+            code="unknown_picture_format",
+        )
+    event = _resolve_event(target)
+    record = published_picture_record(event.content_id)
+    if record is None:
+        raise EventAdminError(
+            "Only a published event has a picture to render; publish it first.",
+            status=409,
+            code="event_not_published",
+        )
+    try:
+        pictures = render(event_spec(record), [variant])
+    except BannerGeneratorError as exc:
+        raise EventAdminError(str(exc), status=502, code=exc.code) from exc
+    image = pictures[variant]
+    record_audit_event(
+        action="events.pictures.downloaded",
+        target_type=EVENT_AUDIT_TARGET_TYPE,
+        target_id=event.content_id,
+        target_label=event.slug,
+        outcome=AuditEvent.Outcome.SUCCEEDED,
+        context=AuditWriteContext.for_actor_ref(context or ServiceContext.from_current()),
+        changes={},
+        metadata={
+            "public_id": event.public_id,
+            "format": platform,
+            "variant": variant,
+        },
+    )
+    return {
+        "event_id": str(event.content_id),
+        "public_id": event.public_id,
+        "template": "dtc-event-speaker",
+        "format": platform,
+        "variant": variant,
+        "stored": [],
+        "pictures": {
+            variant: {
+                "width": VARIANTS[variant].width,
+                "height": VARIANTS[variant].height,
+                "content_type": "image/png",
+                "size_bytes": len(image),
+                "sha256": hashlib.sha256(image).hexdigest(),
+                "image_base64": base64.b64encode(image).decode("ascii"),
+            }
         },
     }

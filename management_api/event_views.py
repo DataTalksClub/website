@@ -2,20 +2,26 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
 
 from events.admin_services import DataOpsCardKey, EventAdminError
+from events.picture_services import download_event_picture
 from events.pictures import EventPictureRequired
-from management_api.authentication import authorize
-from management_api.dispatch import admin_capability
-from management_api.errors import APIError, permission_denied
+from management_api.authentication import authenticate, authorize, mark_used
+from management_api.dispatch import _classify_unhandled_error, admin_capability
+from management_api.errors import APIError, error_response, permission_denied, strip_cors
 from management_api.json_input import parse_json_object
-from management_auth.models import APIPrincipal
+from management_auth.models import APIPrincipal, APIRateAdmission
+from management_auth.rate_limits import RateLimitExceeded, RateLimitUnavailable, admit_management
 from management_registry import CAPABILITY_REGISTRY
+
+logger = logging.getLogger(__name__)
 
 BANNER_MAX_JSON_BYTES = 7 * 1024 * 1024
 
@@ -25,7 +31,9 @@ def _invoke(
     key: str,
     payload: dict[str, Any],
     *,
-    event_id: uuid.UUID | None = None,
+    event_id: uuid.UUID | str | None = None,
+    series_ref: str | None = None,
+    short: str | None = None,
     status: int = 200,
 ) -> JsonResponse:
     capability = CAPABILITY_REGISTRY.require(key)
@@ -37,6 +45,10 @@ def _invoke(
     try:
         if event_id is not None:
             result = capability.service(payload, event_id=event_id, context=context)
+        elif series_ref is not None:
+            result = capability.service(payload, series_ref=series_ref, context=context)
+        elif short is not None:
+            result = capability.service(payload, short=short, context=context)
         else:
             result = capability.service(payload, context=context)
     except EventAdminError as exc:
@@ -93,34 +105,34 @@ def _dataops_card_key(request: Any, raw: Any) -> DataOpsCardKey:
 
 
 @admin_capability("events.manage.detail")
-def event_detail(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_detail(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.detail", {}, event_id=event_id)
 
 
 @admin_capability("events.manage.update")
-def event_update(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_update(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.update", parse_json_object(request), event_id=event_id)
 
 
 @admin_capability("events.manage.publish")
-def event_publish(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_publish(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.publish", {}, event_id=event_id)
 
 
 @admin_capability("events.manage.cancel")
-def event_cancel(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_cancel(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.cancel", payload, event_id=event_id)
 
 
 @admin_capability("events.manage.complete")
-def event_complete(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_complete(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.complete", payload, event_id=event_id)
 
 
 @admin_capability("events.manage.banner")
-def event_banner(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_banner(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request, max_bytes=BANNER_MAX_JSON_BYTES)
     if request.headers.get("X-Banner-Upload-Chunk") == "1":
         payload = {**payload, "_is_continuation_chunk": True}
@@ -128,33 +140,88 @@ def event_banner(request: Any, event_id: uuid.UUID) -> JsonResponse:
 
 
 @admin_capability("events.manage.pictures")
-def event_pictures(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_pictures(request: Any, event_id: str) -> JsonResponse:
     """Render the event's off-site picture variants now and return them inline."""
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.pictures", payload, event_id=event_id)
 
 
+@csrf_exempt
+def event_picture_download(request: Any, event_id: str) -> HttpResponse:
+    """Read-only published artwork download authorized by ``events.manage.detail``."""
+    try:
+        identity = authenticate(request)
+        authorize(identity, CAPABILITY_REGISTRY.require("events.manage.detail"))
+        if request.method != "GET":
+            raise APIError(
+                405,
+                "method_not_allowed",
+                "The request method is not allowed.",
+                headers={"Allow": "GET"},
+            )
+        try:
+            admit_management(
+                cost_class=APIRateAdmission.CostClass.WRITE,
+                cost=1,
+                principal=identity.principal,
+            )
+        except (RateLimitExceeded, RateLimitUnavailable) as error:
+            retry_after = error.retry_after if isinstance(error, RateLimitExceeded) else 60
+            raise APIError(
+                429,
+                "rate_limited",
+                "The management API rate limit was reached.",
+                headers={"Retry-After": str(retry_after)},
+            ) from error
+        context = ServiceContext.from_current(
+            actor_ref=f"api_principal:{identity.principal.pk}",
+        )
+        try:
+            result = download_event_picture(
+                {"format": request.GET.get("format", "")},
+                event_id=event_id,
+                context=context,
+            )
+        except EventAdminError as exc:
+            raise APIError(exc.status, exc.code, str(exc)) from exc
+        response = JsonResponse(result, status=200)
+        mark_used(identity)
+        strip_cors(response)
+        return response
+    except APIError as error:
+        return error_response(request, error)
+    except Exception as exc:
+        logger.exception(
+            "Unhandled exception in event_picture_download request_id=%s",
+            getattr(request, "request_id", ""),
+        )
+        return error_response(request, _classify_unhandled_error(exc, "events.manage.detail"))
+
+
+event_picture_download.management_api_exempt = True  # type: ignore[attr-defined]
+
+
 @admin_capability("events.manage.registrants.export")
-def event_registrants(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_registrants(request: Any, event_id: str) -> JsonResponse:
     return _invoke(
         request, "events.manage.registrants.export", request.GET.dict(), event_id=event_id
     )
 
 
 @admin_capability("events.manage.attendance.import")
-def event_attendance(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_attendance(request: Any, event_id: str) -> JsonResponse:
     return _invoke(
         request, "events.manage.attendance.import", parse_json_object(request), event_id=event_id
     )
 
 
 @admin_capability("events.manage.message")
-def event_message(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_message(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.message", parse_json_object(request), event_id=event_id)
 
 
 @admin_capability("events.manage.reminders")
-def event_reminders(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_reminders(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.reminders", payload, event_id=event_id)
 
@@ -167,3 +234,46 @@ def speaker_list(request: Any) -> JsonResponse:
 @admin_capability("events.manage.speakers.create")
 def speaker_create(request: Any) -> JsonResponse:
     return _invoke(request, "events.manage.speakers.create", parse_json_object(request), status=201)
+
+
+@admin_capability("events.manage.speakers.update")
+def speaker_update(request: Any, short: str) -> JsonResponse:
+    return _invoke(
+        request, "events.manage.speakers.update", parse_json_object(request), short=short
+    )
+
+
+@admin_capability("events.series.list")
+def series_list(request: Any) -> JsonResponse:
+    return _invoke(request, "events.series.list", request.GET.dict())
+
+
+@admin_capability("events.series.create")
+def series_create(request: Any) -> JsonResponse:
+    return _invoke(request, "events.series.create", parse_json_object(request), status=201)
+
+
+@admin_capability("events.series.detail")
+def series_detail(request: Any, series_ref: str) -> JsonResponse:
+    return _invoke(request, "events.series.detail", {}, series_ref=series_ref)
+
+
+@admin_capability("events.series.update")
+def series_update(request: Any, series_ref: str) -> JsonResponse:
+    return _invoke(
+        request, "events.series.update", parse_json_object(request), series_ref=series_ref
+    )
+
+
+@admin_capability("events.series.attach")
+def series_attach(request: Any, series_ref: str) -> JsonResponse:
+    return _invoke(
+        request, "events.series.attach", parse_json_object(request), series_ref=series_ref
+    )
+
+
+@admin_capability("events.series.detach")
+def series_detach(request: Any, series_ref: str) -> JsonResponse:
+    return _invoke(
+        request, "events.series.detach", parse_json_object(request), series_ref=series_ref
+    )

@@ -17,9 +17,15 @@ from courses.votes import PROJECT_VOTES_PER_PROJECT
 PROJECT_SUBMISSIONS_PAGE_SIZE = 25
 
 
-def project_submissions_page(request, project, viewer_state):
-    submissions = _project_submissions_queryset(project)
-    submissions_list = list(submissions)
+def project_submissions_page(request, project, viewer_state, submissions_list=None):
+    """Decorate, sort and paginate the assignment's submissions for this viewer.
+
+    ``submissions_list`` is the public row list when the caller already has it
+    (the anonymous list page reads it from the shared cache); every viewer
+    flag is applied here, per request, on top of it.
+    """
+    if submissions_list is None:
+        submissions_list = project_submission_rows(project)
     decoration_data = ProjectSubmissionsDecorationData(
         submissions_list=submissions_list,
         project=project,
@@ -61,6 +67,11 @@ def paginate_project_submissions(request, submissions):
     paginator = Paginator(submissions, PROJECT_SUBMISSIONS_PAGE_SIZE)
     page_number = request.GET.get("page")
     return paginator.get_page(page_number)
+
+
+def project_submission_rows(project) -> list:
+    """The assignment's public submission rows, before any viewer decoration."""
+    return list(_project_submissions_queryset(project))
 
 
 def _project_submissions_queryset(project):

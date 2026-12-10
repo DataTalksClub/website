@@ -78,10 +78,40 @@ CORE_DJANGO_TEST_MODULES: Final[tuple[str, ...]] = (
 #: PostgreSQL-only regression modules run in ``deploy-coolify.yml``'s
 #: ``core-postgres`` job so SQLite-invisible ``SELECT ... FOR UPDATE``
 #: outer-join bugs and event completeness constraint triggers remain gated.
+#: The signup-event modules race real jobs on PostgreSQL row locks
+#: (one seat per event, one mail per course registration).
 CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_registration_email_confirmation",
+    # The confirm link's conditional UPDATE and its locked fallback
+    # (intake 8fe34533).
+    "courses.tests.test_registration_confirm_latency",
     "courses.tests.test_registration_flow",
     "events.tests.test_event_completeness",
+    # The course series backfill against the real completeness triggers
+    # (intake 5e92fca7).
+    "events.tests.test_course_event_series_backfill",
+    "event_registrants.tests.test_signup_events",
+    "event_registrants.tests.test_signup_events_concurrency",
+    # The Slack rate counter's raw ON CONFLICT upsert and the one-read
+    # standing check run on the deployed engine too (intake 1c6399a0).
+    "slack_access.tests.test_post_round_trips",
+    # Overlapping course-download Weekly signups race on the row lock: one
+    # confirmation token and email per cooldown (intake ac98c9c5).
+    "accounts.tests.test_course_interest",
+    # The registration POST's one-statement address claim, job intent and
+    # profile upserts, and two simultaneous claims for one address (intake
+    # 921b7eb3).
+    "courses.tests.test_registration_primary_statements",
+    # The reminder send's row lock (its seat's account is an outer join
+    # PostgreSQL refuses to lock), the default hosts' seats and their scoped
+    # reminder claim (intake 6b7301bf).
+    "event_registrants.tests.test_registrant_mail",
+    # The sign-in session write as one data-modifying WITH, the sign-up and
+    # first-link budgets and their takeover guards (intake 921b7eb3).
+    "accounts.tests.test_signin_primary_statements",
+    # The onboarding confirm's address and answers upserts, its statement
+    # budgets and two parallel confirms of one link (intake 3ce11420).
+    "onboarding.tests.test_primary_statements",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s
@@ -91,6 +121,7 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
 CORE_PYTEST_CONTRACT_MODULES: Final[tuple[str, ...]] = (
     "ci/tests/test_deploy_ci_gate.py",
     "ci/tests/test_coolify_token_guard.py",
+    "ci/tests/test_pgbouncer_service.py",
     "ci/tests/test_heavy_failure_alert.py",
     "ci/tests/test_coolify_promote.py",
     "tests_ci/test_prepush_gate.py",

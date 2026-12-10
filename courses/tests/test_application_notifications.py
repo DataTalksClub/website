@@ -3,7 +3,7 @@
 Mirror of CMP intake 4d0452a8: operator recipients, applicant email on
 operator approve/reject (single and bulk admin actions), idempotent per
 decision, pending vs approved confirmation copy, and a loud Relay failure
-path. The operator side is the daily digest in ``test_application_digest``.
+path. The operator side is the daily digest in ``test_registration_digest``.
 """
 
 from typing import cast
@@ -289,7 +289,7 @@ class ConfirmationCopyTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(self.campaign_url(), application_payload())
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "your application will be reviewed")
+        self.assertContains(response, "we review your application")
         self.assertNotContains(response, "You are registered")
 
     def test_open_post_submit_screen_has_no_review_copy(self):
@@ -300,7 +300,7 @@ class ConfirmationCopyTests(RegistrationCampaignBase):
             response = self.client.post(self.campaign_url(), self.registration_payload())
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Check your inbox to finish registering")
-        self.assertNotContains(response, "will be reviewed")
+        self.assertNotContains(response, "we review your application")
 
     def test_confirmed_pending_state_says_application_received(self):
         user = self.create_signed_user()
@@ -311,7 +311,7 @@ class ConfirmationCopyTests(RegistrationCampaignBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Application received")
-        self.assertContains(response, "acceptance is not automatic")
+        self.assertContains(response, "Acceptance is not automatic")
         self.assertNotContains(response, "You are registered")
 
     def test_confirmed_approved_state_says_you_are_registered(self):

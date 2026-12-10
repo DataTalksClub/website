@@ -1,5 +1,8 @@
 from dataclasses import dataclass
 
+from django.utils import timezone
+
+from accounts.services.timezones import format_user_datetime
 from courses.models.cohort import Cohort, Enrollment, User
 from courses.models.project import (
     Project,
@@ -7,8 +10,8 @@ from courses.models.project import (
     ProjectSubmission,
 )
 from courses.registration_wall import registration_wall_blocks_user, registration_wall_context
-from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
+from courses.services.project_description import project_description_html
 from courses.services.project_form_adapter import build_project_submission_form
 from courses.services.registration_campaigns import active_campaign_for_cohort
 
@@ -20,12 +23,17 @@ class ProjectContextUserDetails:
     certificate_name: str | None
 
 
-def project_build_context(request, course: Cohort, project: Project) -> dict:
+def project_build_context(
+    request, course: Cohort, project: Project, *, practice: bool = False
+) -> dict:
+    """``practice``: a self-paced reader (``self_paced.practice_notice``) is never enrolled."""
+
     user = request.user
     is_authenticated = user.is_authenticated
-    accepting_submissions = project_accepting_submissions(project)
+    accepting_submissions = project_accepting_submissions(project) and not practice
     wall_blocked = registration_wall_blocks_user(course, user)
-    if is_authenticated and not wall_blocked:
+    viewer_rows_loaded = is_authenticated and not wall_blocked and not practice
+    if viewer_rows_loaded:
         user_details = project_context_user_details(user, course, project)
     else:
         user_details = ProjectContextUserDetails(None, None, None)
@@ -42,12 +50,17 @@ def project_build_context(request, course: Cohort, project: Project) -> dict:
         "is_authenticated": is_authenticated,
         "disabled": not accepting_submissions or wall_blocked,
         "accepting_submissions": accepting_submissions,
+        **project_timing_context(project, request),
+        "project_description_html": project_description_html(project),
+        **project_instructions_context(course, project),
         "certificate_name": user_details.certificate_name,
         "disable_learning_in_public": disable_learning_in_public,
         "project_form": build_project_submission_form(
             project,
             user=user,
             enrollment=user_details.enrollment,
+            viewer_rows_loaded=viewer_rows_loaded,
+            submission=user_details.submission,
         ),
     }
 
@@ -56,13 +69,64 @@ def project_accepting_submissions(project: Project) -> bool:
     return project.state == ProjectState.COLLECTING_SUBMISSIONS.value
 
 
+def project_timing_context(project: Project, request) -> dict[str, bool | str]:
+    """Which side of the submission deadline the project page is on.
+
+    A project still in ``CLOSED`` before its deadline has not opened yet; one
+    past its deadline (or already in review/completed) has closed.  The page
+    says which, rather than offering a login to submit into a closed form.
+    """
+
+    deadline_passed = project.submission_due_date <= timezone.now()
+    not_open_yet = project.state == ProjectState.CLOSED.value and not deadline_passed
+    closed_title = (
+        f"Submissions closed on {format_user_datetime(project.submission_due_date, request)}"
+        if deadline_passed
+        else "Submissions are closed"
+    )
+    return {
+        "deadline_passed": deadline_passed,
+        "submissions_not_open_yet": not_open_yet,
+        "submissions_closed_title": closed_title,
+    }
+
+
+def project_instructions_context(course: Cohort, project: Project) -> dict[str, str]:
+    """The project's instructions link, falling back to the cohort's repository folder.
+
+    A project imported without its own ``instructions_url`` still has its
+    requirements in the course repository, under ``cohorts/<identifier>``
+    (the folder every course repository keeps per cohort), so the page links
+    there instead of promising requirements it cannot show.
+    """
+
+    if project.instructions_url:
+        return {
+            "project_instructions_url": project.instructions_url,
+            "project_instructions_label": "Instructions",
+        }
+    family = course.course
+    repository_url = (family.github_repo_url if family else "") or course.github_repo_url
+    if not repository_url or not course.identifier:
+        return {"project_instructions_url": "", "project_instructions_label": ""}
+    return {
+        "project_instructions_url": (
+            f"{repository_url.rstrip('/')}/tree/HEAD/cohorts/{course.identifier}"
+        ),
+        "project_instructions_label": "Course materials on GitHub",
+    }
+
+
 def project_context_user_details(
     user: User,
     course: Cohort,
     project: Project,
 ) -> ProjectContextUserDetails:
     project_submission = project_context_submission(user, project)
-    enrollment, _ = enroll_learner(user, course)
+    # A page view never enrolls (and so never writes to the primary): the
+    # submit POST creates the enrollment inside its save transaction
+    # (``ProjectSubmissionForm._save_enrollment``), like a homework submit.
+    enrollment = Enrollment.objects.filter(student=user, course=course).first()
     certificate_name = project_context_certificate_name(user, enrollment)
     return ProjectContextUserDetails(
         submission=project_submission,
@@ -84,7 +148,7 @@ def project_context_submission(
 
 def project_context_certificate_name(
     user: User,
-    enrollment: Enrollment,
+    enrollment: Enrollment | None,
 ) -> str | None:
     from courses.models.learner_profile import learner_profile_for, profile_field_default
 

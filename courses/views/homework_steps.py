@@ -2,6 +2,7 @@
 
 from copy import copy
 from dataclasses import replace
+from functools import lru_cache
 
 from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
 from community_base.homework_steps.types import (
@@ -16,12 +17,14 @@ from community_base.homework_steps.types import (
     Question as StepQuestion,
 )
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import QueryDict
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.utils.safestring import mark_safe
 
 from courses.homework_answer_checks import is_answer_correct
+from courses.homework_answer_resolution import report_unavailable_answer
 from courses.models.cohort import Enrollment
 from courses.models.homework import (
     Answer,
@@ -56,15 +59,6 @@ def homework_step_url(course, homework, step):
             "homework_step": step,
         },
     )
-
-
-def step_context_query_params(request, course):
-    """Keep only a valid explicit cohort context on child-step URLs."""
-
-    values = request.GET.getlist("cohort")
-    if values == [str(course.identifier)]:
-        return {"cohort": course.identifier}
-    return {}
 
 
 def question_key(question):
@@ -208,8 +202,12 @@ def question_result(question, answer):
             correct_answer = ""
         else:
             correct_answer = (question.resolved_correct_answer() or "").strip()
-    except (HomeworkAnswerCryptoError, ValueError):
-        # An unavailable or malformed key never leaks an error to a learner.
+    except HomeworkAnswerCryptoError as error:
+        # An unavailable key never leaks an error to a learner, but operators hear of it.
+        report_unavailable_answer(question, error)
+        correct_answer = ""
+    except ValueError:
+        # A malformed stored index never leaks an error to a learner.
         correct_answer = ""
     return QuestionResult(correct=correct, correct_answer=correct_answer)
 
@@ -256,6 +254,18 @@ def build_state_assignment(*, course, homework, questions, submission, answers, 
     )
 
 
+@lru_cache(maxsize=128)
+def rendered_instructions(markdown_text: str) -> str:
+    """Sanitized HTML for a homework's instructions, rendered once per text.
+
+    Every stepper request (each question GET and each save POST) carried the
+    Markdown render and bleach pass of the whole instructions document; the
+    result depends only on the text, so a process keeps it per distinct text.
+    """
+
+    return render_markdown(markdown_text)
+
+
 def build_assignment(
     *,
     request,
@@ -299,7 +309,7 @@ def build_assignment(
         if question.answer_type == AnswerTypes.FLOAT.value
     ]
     context["stepper_instructions_html"] = (
-        mark_safe(render_markdown(homework.instructions_markdown))
+        mark_safe(rendered_instructions(homework.instructions_markdown))
         if homework.instructions_markdown
         else ""
     )
@@ -335,18 +345,24 @@ class DtcHomeworkStepsAdapter:
         self.homework = homework
         self.questions = questions
         self.wall_checked_clear = wall_checked_clear
+        # The homework as eligibility re-read it inside the submit transaction.
+        self._homework_read_in_transaction = None
+
+    def _fresh_homework(self):
+        return type(self.homework).objects.select_related("course__course").get(pk=self.homework.pk)
 
     def eligibility(self, request, assignment):
         if request.method == "GET":
             current = self.homework
             course = self.course
         else:
-            current = (
-                type(self.homework)
-                .objects.select_related("course__course")
-                .get(pk=self.homework.pk)
-            )
+            current = self._fresh_homework()
             course = current.course
+            # submit_draft checks eligibility and then submits inside one
+            # transaction; submit reuses this read instead of repeating it.
+            self._homework_read_in_transaction = (
+                current if transaction.get_connection().in_atomic_block else None
+            )
         is_open = current.state == HomeworkState.OPEN.value
         if not (request.method == "GET" and self.wall_checked_clear):
             if registration_wall_blocks_user(course, request.user):
@@ -365,9 +381,9 @@ class DtcHomeworkStepsAdapter:
         return Eligibility(read=True, write=is_open, submit=is_open, reason=reason)
 
     def submit(self, request, assignment, answers, final_fields):
-        current_homework = (
-            type(self.homework).objects.select_related("course__course").get(pk=self.homework.pk)
-        )
+        current_homework = self._homework_read_in_transaction
+        if current_homework is None or not transaction.get_connection().in_atomic_block:
+            current_homework = self._fresh_homework()
         require_registration_approval(current_homework.course, request.user)
         if current_homework.state != HomeworkState.OPEN.value:
             raise ValidationError("This homework is not open for submissions.")
@@ -415,11 +431,9 @@ class DtcHomeworkStepsAdapter:
             homework=current_homework,
             questions=self.questions,
             submission=submission,
-            enrollment=(
-                None
-                if submission is not None
-                else Enrollment.objects.filter(student=request.user, course=self.course).first()
-            ),
+            # process_homework_submission enrolls through enroll_learner and
+            # never reads this; only the classic form's preview does.
+            enrollment=None,
         )
         response = process_homework_submission(data)
         if response.status_code in (301, 302, 303):

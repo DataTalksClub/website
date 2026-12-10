@@ -18,7 +18,7 @@ from django.conf import settings
 from django.test import SimpleTestCase
 
 CREATION = re.compile(
-    r"\bEvent\(|\bEvent\.objects\.(?:create|bulk_create|get_or_create|update_or_create)\("
+    r"(?<![.\w])Event\(|\bEvent\.objects\.(?:create|bulk_create|get_or_create|update_or_create)\("
 )
 THE_ONE_PATH = Path("events/identity.py")
 SKIPPED_PARTS = {

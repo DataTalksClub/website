@@ -13,7 +13,8 @@ header, cookie value or user id reaches the log.
     ``session`` -- it carried a session or CSRF cookie but no user (a stale or
                    anonymous session);
     ``anon``    -- neither.
-``pcache`` (set by ``core.page_cache``): ``hit``, ``miss`` or ``bypass``.
+``pcache`` (set by ``core.page_cache``): ``hit``, ``miss`` or ``bypass``;
+``limited`` when ``core.anonymous_rate_limit`` refused the request with 429.
 
 Requests answered before this middleware runs (static files, health probes,
 apex redirects) log ``-`` for both.
@@ -31,11 +32,35 @@ latency into logged-in vs anonymous:
     ``true`` when the request resolved to an authenticated user, else ``false``.
     For requests that never reach this middleware (static files) the logger
     falls back to the presence of a session cookie, as no user is resolved.
+
+Three more make crawler traffic measurable (intake a76a3764):
+
+``ua``:
+    the coarse client family from ``core.redirect_usage.classify_user_agent``
+    (``googlebot``, ``bingbot``, ``dotbot``, ``chrome``, ``other-bot`` ...),
+    never the raw User-Agent.
+``edge``:
+    the CloudFront partition the edge function chose (``public`` or
+    ``private``; ``none`` when the request did not come through it), never the
+    per-request private id.  ``private`` explains why a request could not be
+    an edge hit.
+``qs``:
+    ``1`` when the request carried a query string, else ``0`` -- never the
+    query itself.
+``qk`` (intake 9da950e8):
+    the query parameter *names*, sorted and comma-joined (``cohort,utm_source``),
+    never a value; ``-`` without a query.  A name that could itself carry data
+    (a bare ``?token``, too long, digit-heavy, anything but letters, digits
+    and ``_``) is logged as ``?``, and more than
+    eight names end in ``+``.  It shows which parameters push anonymous
+    requests past the page cache and the edge.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
+from urllib.parse import unquote_plus
 
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
@@ -45,6 +70,12 @@ AUTH_ENVIRON_KEY = "dtc.auth"
 PAGE_CACHE_ENVIRON_KEY = "dtc.pcache"
 ROUTE_ENVIRON_KEY = "dtc.route"
 AUTHENTICATED_ENVIRON_KEY = "dtc.authenticated"
+USER_AGENT_FAMILY_ENVIRON_KEY = "dtc.ua"
+EDGE_PARTITION_ENVIRON_KEY = "dtc.edge"
+QUERY_PRESENT_ENVIRON_KEY = "dtc.qs"
+QUERY_NAMES_ENVIRON_KEY = "dtc.qk"
+QUERY_NAMES_LIMIT = 8
+_SAFE_QUERY_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,23}")
 UNMATCHED_ROUTE = "unmatched"
 
 
@@ -52,6 +83,8 @@ def route_template(request: HttpRequest) -> str:
     """The matched URL pattern, with a leading slash; no concrete values."""
 
     match = getattr(request, "resolver_match", None)
+    if match is None and request.META.get("dtc.unresolved"):
+        return UNMATCHED_ROUTE  # core.page_cache already failed to resolve it
     if match is None:
         # A page-cache hit answers before URL resolution; resolve for the label.
         try:
@@ -76,6 +109,60 @@ def viewer_class(request: HttpRequest) -> str:
     return "session" if has_session_cookie else "anon"
 
 
+def edge_partition(request: HttpRequest) -> str:
+    """``public``, ``private`` or ``none``: the edge function's cache partition."""
+
+    value = request.META.get("HTTP_X_DTC_CACHE_PARTITION", "")
+    if not value:
+        return "none"
+    if value.startswith("public-"):
+        return "public"
+    if value.startswith("private-"):
+        return "private"
+    return "other"
+
+
+def _loggable_name(raw: str) -> str:
+    name = unquote_plus(raw)
+    if _SAFE_QUERY_NAME.fullmatch(name) and sum(char.isdigit() for char in name) < 4:
+        return name
+    return "?"
+
+
+def query_names(query_string: str) -> str:
+    """The parameter names of ``query_string`` for the ``qk`` label; never values."""
+
+    if not query_string:
+        return "-"
+    # A bare ``?token`` has no ``=``: its "name" is data, so it is masked.
+    names = sorted(
+        {
+            _loggable_name(pair.split("=", 1)[0]) if "=" in pair else "?"
+            for pair in query_string.replace(";", "&").split("&")
+            if pair
+        }
+    )
+    if not names:
+        return "?"
+    if len(names) > QUERY_NAMES_LIMIT:
+        return ",".join(names[:QUERY_NAMES_LIMIT]) + ",+"
+    return ",".join(names)
+
+
+def crawler_labels(request: HttpRequest) -> dict[str, str]:
+    """The ``ua``, ``edge``, ``qs`` and ``qk`` labels; coarse and non-identifying."""
+
+    from core.redirect_usage import classify_user_agent
+
+    _ua_class, family = classify_user_agent(request.META.get("HTTP_USER_AGENT"))
+    return {
+        USER_AGENT_FAMILY_ENVIRON_KEY: family,
+        EDGE_PARTITION_ENVIRON_KEY: edge_partition(request),
+        QUERY_PRESENT_ENVIRON_KEY: "1" if request.META.get("QUERY_STRING") else "0",
+        QUERY_NAMES_ENVIRON_KEY: query_names(request.META.get("QUERY_STRING", "")),
+    }
+
+
 class AccessLogContextMiddleware:
     """Label each request's viewer class for the access log."""
 
@@ -94,4 +181,8 @@ class AccessLogContextMiddleware:
             request.META[ROUTE_ENVIRON_KEY] = route_template(request)
         except Exception:
             request.META[ROUTE_ENVIRON_KEY] = UNMATCHED_ROUTE
+        try:
+            request.META.update(crawler_labels(request))
+        except Exception:  # Logging context must never fail a response.
+            pass
         return response

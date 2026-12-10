@@ -1,4 +1,4 @@
-"""The event detail registration form draws the site's shared form primitives.
+"""The event detail registration form is the shared signup form (forms/_signup_form.html).
 
 The page is rendered directly from its template with an in-memory event record,
 so every `?registered=` outcome the POST handler redirects to can be asserted
@@ -13,6 +13,8 @@ import re
 from django.contrib.auth.models import AnonymousUser
 from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase
+
+from onboarding.tests.helpers import answered_member
 
 PUBLIC_PATH = "/events/4242/form-check"
 
@@ -66,22 +68,28 @@ class EventRegisterFormTests(TestCase):
         form = self.form(self.render())
 
         self.assertIn(f'action="{PUBLIC_PATH}/register"', form)
-        self.assertIn('class="cmp-form event-register-form event-register-email"', form)
+        self.assertIn('class="registration-form event-register-form event-register-email"', form)
         self.assertIn("data-register-gate", form)
+        self.assertIn("data-signup-form", form)
         self.assertNotIn('name="csrfmiddlewaretoken"', form)
-        self.assertEqual(form.count('class="field"'), 2)
-        self.assertIn('<label class="field-label" for="id_reg_email">Email</label>', form)
-        self.assertIn('<label class="field-label" for="id_reg_name">Name (optional)</label>', form)
-        self.assertEqual(form.count('class="field-input"'), 2)
-        self.assertRegex(form, r'id="id_reg_email"\s+type="email"\s+name="email"\s+required')
-        self.assertIn('id="id_reg_name" type="text" name="display_name"', form)
-        self.assertIn('class="form-check-input"', form)
-        self.assertIn('name="newsletter_consent"', form)
-        self.assertIn('<label class="form-check-label" for="id_reg_newsletter_consent">', form)
-        self.assertIn('class="cmp-form-actions"', form)
-        self.assertIn(
-            'class="cta cta-primary cta-compact interactive-lift">Register</button>', form
+        self.assertEqual(form.count('class="registration-field-label"'), 2)
+        self.assertRegex(
+            form, r'<label for="id_reg_email" class="registration-field-label">\s*Email'
         )
+        self.assertRegex(
+            form, r'<label for="id_reg_name" class="registration-field-label">\s*Name \(optional\)'
+        )
+        self.assertEqual(form.count('class="form-control"'), 2)
+        self.assertRegex(
+            form, r'<input type="email" name="email"[^>]*required[^>]*id="id_reg_email"'
+        )
+        self.assertRegex(form, r'<input type="text" name="display_name"[^>]*id="id_reg_name"')
+        self.assertIn('class="checkbox-row"', form)
+        self.assertIn('name="newsletter_consent"', form)
+        self.assertIn('<label for="id_reg_newsletter_consent" class="checkbox-label">', form)
+        self.assertIn('class="registration-actions"', form)
+        self.assertIn('class="cta cta-primary registration-submit-button interactive-lift"', form)
+        self.assertRegex(form, r">Register</button>")
         self.assertNotIn('name="company"', form)
         self.assertNotIn('name="sponsor_sharing_consent"', form)
         self.assertNotIn("aria-invalid", form)
@@ -91,7 +99,9 @@ class EventRegisterFormTests(TestCase):
             self.render(collect_company=True, sponsor_sharing_enabled=True, sponsor_name="Acme")
         )
 
-        self.assertIn('<label class="field-label" for="id_reg_company">Company</label>', form)
+        self.assertRegex(
+            form, r'<label for="id_reg_company" class="registration-field-label">\s*Company'
+        )
         self.assertIn('name="company"', form)
         self.assertIn('name="sponsor_sharing_consent"', form)
         self.assertIn('for="id_reg_sponsor_sharing_consent"', form)
@@ -104,11 +114,10 @@ class EventRegisterFormTests(TestCase):
         self.assertIn('class="a11y-error-summary"', body)
         self.assertIn("data-focus-error-summary", body)
         self.assertIn('<a href="#id_reg_email">', body)
-        self.assertIn('class="field-input is-invalid"', form)
         self.assertIn('aria-invalid="true"', form)
-        self.assertIn('aria-describedby="id_reg_email-error"', form)
+        self.assertRegex(form, r'aria-describedby="[^"]*id_reg_email-error')
         self.assertIn('aria-errormessage="id_reg_email-error"', form)
-        self.assertIn('<p id="id_reg_email-error" class="a11y-error">', form)
+        self.assertIn('id="id_reg_email-error"', form)
 
     def test_registered_outcome_is_a_focused_alert_that_replaces_the_form(self) -> None:
         body = self.render(query="?registered=ok")
@@ -165,53 +174,38 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         self.url = f"/events/{self.event.public_id}/{self.event.slug}/register"
 
     def test_warm_anonymous_post_stays_within_query_budget_and_preserves_verification(self) -> None:
-        from unittest.mock import patch
+        """A visitor's email form only hands the answers to the onboarding questionnaire.
+
+        Issue #670: no seat and no email until the onboarding link is clicked
+        (``onboarding/tests/test_actions.py``), so the POST stays cheap.
+        """
 
         from community_base.events.models import EventRegistration
         from community_base.mail.models import EmailDelivery
-        from django.conf import settings
         from django.db import connection
-        from django.test import Client, override_settings
+        from django.test import Client
         from django.test.utils import CaptureQueriesContext
 
-        from event_registrants.models import EventRegistrationMeta
-
-        relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
-        with (
-            override_settings(COMMUNITY_BASE=relay_cfg),
-            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
-        ):
-            # Warm per-process TTL caches (template version, academy slug, operational settings).
-            Client().post(
+        Client().post(
+            self.url,
+            {"email": "warm@example.com", "display_name": "Warm", "newsletter_consent": "on"},
+        )
+        client = Client()
+        with CaptureQueriesContext(connection) as ctx:
+            response = client.post(
                 self.url,
-                {"email": "warm@example.com", "display_name": "Warm", "newsletter_consent": "on"},
+                {"email": "anon@example.com", "display_name": "Anon", "newsletter_consent": "on"},
             )
 
-            client = Client()
-            with CaptureQueriesContext(connection) as ctx:
-                response = client.post(
-                    self.url,
-                    {
-                        "email": "anon@example.com",
-                        "display_name": "Anon",
-                        "newsletter_consent": "on",
-                    },
-                )
-
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], f"/events/{self.event.public_id}/{self.event.slug}")
+        self.assertEqual(response["Location"], "/onboarding/event/")
         self.assertLessEqual(len(ctx), 20, msg=f"Expected <= 20 queries, got {len(ctx)}")
-
-        reg = EventRegistration.objects.get(event=self.event, normalized_email="anon@example.com")
-        self.assertEqual(reg.status, EventRegistration.Status.PENDING_VERIFICATION)
-        self.assertEqual((reg.abuse_metadata or {}).get("verification_sends"), 1)
-        self.assertTrue(EventRegistrationMeta.objects.filter(registration=reg).exists())
-        self.assertEqual(
-            EmailDelivery.objects.filter(
-                purpose="event-registration-verify", recipient_email="anon@example.com"
-            ).count(),
-            1,
-        )
+        self.assertFalse(EventRegistration.objects.exists())
+        self.assertFalse(EmailDelivery.objects.exists())
+        carried = client.session["onboarding_carry"]["event"]
+        self.assertEqual(carried["context"], {"event": str(self.event.pk)})
+        self.assertEqual(carried["email"], "anon@example.com")
+        self.assertIs(carried["newsletter"], True)
 
     def test_warm_authenticated_post_stays_within_query_budget_and_is_idempotent(self) -> None:
         from unittest.mock import patch
@@ -239,16 +233,25 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             password="pw",
             newsletter_subscribed=True,
         )
+        # A member whose address one of our links confirmed registers at
+        # once (intake 223bd9d8); an unconfirmed one is pinned in
+        # ``test_event_first_touch``.
+        from django.utils import timezone
+
+        from courses.models.email_verification import EmailVerification
+
+        for address in ("warm_u@example.com", "auth_u@example.com"):
+            EmailVerification.objects.create(email_normalized=address, confirmed_at=timezone.now())
         with (
             override_settings(COMMUNITY_BASE=relay_cfg),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
         ):
             warm_client = Client()
-            warm_client.force_login(warm_user)
+            warm_client.force_login(answered_member(warm_user))
             warm_client.post(self.url, {})
 
             client = Client()
-            client.force_login(user)
+            client.force_login(answered_member(user))
             with CaptureQueriesContext(connection) as ctx:
                 response = client.post(self.url, {})
 

@@ -1,0 +1,52 @@
+{% extends "public/text_page.html" %}
+{% block title %}Appeal your Slack suspension{% endblock %}
+{% block content %}
+{% if status == "open" %}
+  <p>You joined the DataTalks.Club Slack before your request was approved, so your Slack account is suspended. To appeal, give us the same evidence we ask for on every new request. When the community team approves your appeal, we reactivate the same Slack account and email you.</p>
+  {% if not application %}
+    <h2>Tell us about yourself</h2>
+    <p>Answer these questions to start your appeal. Your answers stay private.</p>
+    <form method="post" class="cmp-form" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="action" value="appeal_start">
+      {% include "accessibility/error_summary.html" with form=form %}
+      <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+      <div class="cmp-form-fields">
+        {% for field in form %}{% include "slack_access/_field.html" with field=field %}{% endfor %}
+      </div>
+      <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Start my appeal</button></div>
+    </form>
+  {% elif application.sponsor_id %}
+    <div class="callout callout-info" role="status">
+      <strong>A member has vouched for you</strong>
+      <p>Your appeal is awaiting review. The community team reviews appeals once a day.</p>
+    </div>
+  {% elif evidence.status == "verified" %}
+    <div class="callout callout-info" role="status">
+      <strong>Your LinkedIn post is verified</strong>
+      <p>Your appeal is awaiting review. The community team reviews appeals once a day.</p>
+    </div>
+  {% else %}
+    {% include "slack_access/_approval_routes.html" %}
+  {% endif %}
+{% elif status == "approved" %}
+  {% if reinstated %}
+    <div class="callout callout-info" role="status">
+      <strong>Your Slack account is active again</strong>
+      <p>Your appeal was approved. Sign in to the DataTalks.Club Slack with the same account as before.</p>
+    </div>
+  {% else %}
+    <div class="callout callout-info" role="status">
+      <strong>Your appeal was approved</strong>
+      <p>A Slack admin is reactivating your Slack account. We will email you once it is active again.</p>
+    </div>
+  {% endif %}
+{% elif status == "declined" %}
+  <p>Your appeal was declined, and your Slack account stays suspended. <a href="mailto:{{ contact_email }}">Contact the community team</a> if you have questions.</p>
+{% elif status == "moderation" %}
+  <p>Your Slack access was suspended under the community's moderation policy. This page handles only suspensions for joining Slack before a request was approved, so this suspension cannot be appealed here. <a href="mailto:{{ contact_email }}">Contact the community team</a> if you have questions.</p>
+{% else %}
+  <p>There is no Slack suspension to appeal on this account.</p>
+  <p><a href="{% url 'slack-access:application' %}">See your Slack request</a></p>
+{% endif %}
+{% endblock %}

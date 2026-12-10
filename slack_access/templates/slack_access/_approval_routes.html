@@ -1,0 +1,63 @@
+{% comment %}
+  The two ways a pending request gets approved (#670): a Slack member vouches,
+  or the applicant proves ownership of a verified LinkedIn profile. The post
+  template is the owner's exact text, with the request's one-time code on the
+  final line. A join-flow appeal (``route_subject="appeal"``) uses the same two
+  routes and wording, naming the appeal instead of the request.
+{% endcomment %}
+<p>To keep spam and scams out of Slack, every {% firstof route_subject "request" %} needs one of these before the community team approves it.</p>
+<h2>Option 1: ask a member to vouch for you</h2>
+<p>Share this link with a DataTalks.Club Slack member who knows you. Your answers stay private.</p>
+<p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>
+<h2>Option 2: prove you own a verified LinkedIn profile</h2>
+{% if not evidence %}
+  <p>If you don't know a member, publish a short public post from your verified LinkedIn profile. Get a one-time code for your post first.</p>
+  <form method="post" class="cmp-form">
+    {% csrf_token %}
+    <input type="hidden" name="action" value="linkedin_code">
+    <div class="cmp-form-actions"><button type="submit" class="cta cta-secondary interactive-lift">Get my verification code</button></div>
+  </form>
+{% elif evidence.status == 'submitted' %}
+  <div class="callout callout-info" role="status">
+    <strong>Your LinkedIn post is awaiting review</strong>
+    <p>The community team reviews applications once a day. We check that the post is public, that your verified profile published it, and that it matches the template with your code {{ evidence.code }} on the final line. Leave the post public until your {% firstof route_subject "request" %} is approved; you may delete it after that.</p>
+  </div>
+{% else %}
+  {% if evidence.status == 'mismatched' %}
+    <div class="callout callout-attention" role="alert">
+      <strong>Your LinkedIn post needs another look: {{ evidence.get_issue_display|lower }}</strong>
+      {% if evidence.issue == 'missing' %}
+        <p>Check that the link opens your published post, then submit it again.</p>
+      {% elif evidence.issue == 'private' %}
+        <p>Set the post's audience to Anyone, or publish it again with that audience, then submit it again.</p>
+      {% else %}
+        <p>Publish the post from your verified profile (the one you submit, if you add it), use the template below with your code on the final line, then submit it again.</p>
+      {% endif %}
+    </div>
+  {% else %}
+    <p>If you don't know a member, publish a short public post from your verified LinkedIn profile.</p>
+  {% endif %}
+  <ol>
+    <li>Copy this post. Replace the text in brackets with what you want to learn or discuss, and keep the last line as it is.</li>
+    <li>When you type @DataTalksClub, select the DataTalksClub company page from LinkedIn's suggestions, so the mention becomes a link.</li>
+    <li>Set the audience to Anyone.</li>
+    <li>Publish it from your own LinkedIn profile. The profile must show LinkedIn's verification badge.</li>
+    <li>Paste the link to the published post below.</li>
+  </ol>
+  <p>The community team reviews applications once a day. Leave the post public until your {% firstof route_subject "request" %} is approved; you may delete it after that.</p>
+  {# One paragraph with blank lines, so a copy keeps the template's exact shape. #}
+  <blockquote data-linkedin-post>
+    <p>{% for line in linkedin_post_lines %}{% if not forloop.first %}<br><br>{% endif %}{{ line }}{% endfor %}</p>
+  </blockquote>
+  <p class="fineprint">Your one-time code is <code>{{ evidence.code }}</code>. Don't include your email address or anything private in the post.</p>
+  <form method="post" class="cmp-form" novalidate>
+    {% csrf_token %}
+    <input type="hidden" name="action" value="linkedin">
+    {% include "accessibility/error_summary.html" with form=linkedin_form %}
+    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+    <div class="cmp-form-fields">
+      {% for field in linkedin_form %}{% include "slack_access/_field.html" with field=field %}{% endfor %}
+    </div>
+    <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">{% if evidence.status == 'mismatched' %}Submit again{% else %}Submit for review{% endif %}</button></div>
+  </form>
+{% endif %}
