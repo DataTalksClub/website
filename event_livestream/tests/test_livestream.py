@@ -336,6 +336,22 @@ class LivestreamApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
 
+    def test_bearer_put_and_retry_pass_csrf_enforcement(self) -> None:
+        # The production stack enforces CSRF; a Bearer client never has a cookie token.
+        client = Client(enforce_csrf_checks=True)
+        headers = self._headers(["events.livestream.write", "events.livestream.retry"])
+        response = client.put(
+            self.url,
+            data=json.dumps({"mode": "manual"}),
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        response = client.post(
+            self.url + "/retry", content_type="application/json", headers=headers
+        )
+        self.assertNotEqual(response.status_code, 403, response.content)
+
     def test_other_scopes_and_anonymous_are_refused(self) -> None:
         self.assertIn(self.client.get(self.url).status_code, {401, 403})
         headers = self._headers(["events.manage.list"])
