@@ -142,12 +142,12 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
 def test_required_homework_url_allows_draft_save_but_blocks_blank_submit(page: Page, live_server):
     homework, member = _open_homework(page, live_server, require_url=True)
     homework_url = page.locator('input[name="homework_url"]')
-    draft = HomeworkDraft.objects.get(user=member, assignment_key=assignment_key(homework))
-    revision_before_save = draft.revision
+    drafts = HomeworkDraft.objects.filter(user=member, assignment_key=assignment_key(homework))
+    assert not drafts.exists()
     page.get_by_role("button", name="Save answers").click()
     expect(page.get_by_text("Your answers are saved.", exact=True)).to_be_visible()
-    draft.refresh_from_db()
-    assert draft.revision > revision_before_save
+    draft = drafts.get()
+    assert draft.revision > 0
     assert draft.final_fields.get("homework_url", "") == ""
     assert not Submission.objects.filter(student=member, homework=homework).exists()
 

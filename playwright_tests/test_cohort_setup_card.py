@@ -22,6 +22,7 @@ from playwright.sync_api import Page, ViewportSize, expect
 
 from accounts.models import User
 from courses.models import Cohort, CourseRegistration, Enrollment, RegistrationCampaign
+from courses.services.invite_links import create_missing_invite_codes
 from playwright_tests.accessibility_support import assert_accessible_page
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
@@ -54,6 +55,7 @@ def _cohort_page(*, dark: bool) -> tuple[str, User]:
         email_confirmed=True,
     )
     Enrollment.objects.create(student=user, course=cohort)
+    create_missing_invite_codes()
     return reverse("cohort", args=[cohort.course.slug, cohort.identifier]), user
 
 
