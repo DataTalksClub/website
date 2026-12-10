@@ -18,6 +18,11 @@ def dashboard_submission_timing(course):
         .filter(homework__course=course)
         .values_list("submitted_at", "homework__due_date")
     )
+    return dashboard_submission_timing_from_rows(submissions)
+
+
+def dashboard_submission_timing_from_rows(submissions):
+    """Timing buckets from ``(submitted_at, due_date)`` pairs already loaded."""
 
     counts = {label: 0 for _, label in TIMING_BUCKETS}
     total = 0

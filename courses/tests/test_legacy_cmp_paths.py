@@ -295,13 +295,13 @@ class LegacyCmpAliasParityTests(TestCase):
         self.assertEqual(r_2026.status_code, 301)
         self.assertEqual(
             r_2026.headers["Location"],
-            "/courses/llm-zoomcamp-2026/homework/homework-01?utm_source=mail",
+            "/courses/llm-zoomcamp/2026/homework/homework-01?utm_source=mail",
         )
 
         # 2024 actually has hw1, so it must NOT be rewritten to homework-01.
         r_2024 = self.client.get("/llm-zoomcamp-2024/homework/hw1", follow=False)
         self.assertEqual(r_2024.status_code, 301)
-        self.assertEqual(r_2024.headers["Location"], "/courses/llm-zoomcamp-2024/homework/hw1")
+        self.assertEqual(r_2024.headers["Location"], "/courses/llm-zoomcamp/2024/homework/hw1")
 
         # Nonexistent homework on a cohort with homeworks stays a true 404.
         r_missing = self.client.get("/llm-zoomcamp-2026/homework/nonexistent", follow=False)
@@ -312,7 +312,7 @@ class LegacyCmpAliasParityTests(TestCase):
         self.assertEqual(r_hw_lb.status_code, 200)
         self.assertEqual(
             r_hw_lb.redirect_chain,
-            [("/courses/de-zoomcamp-2024/homework/leaderboard", 301)],
+            [("/courses/de-zoomcamp/2024/homework/leaderboard", 301)],
         )
 
         r_projects = self.client.get("/de-zoomcamp-2024/projects", follow=True)

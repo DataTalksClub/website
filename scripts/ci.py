@@ -530,6 +530,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_signed_in_shared_cache_family.py",
     # Background refresh of family pages and shared halves (intake 8b1768de).
     "courses/tests/test_family_page_refresh.py",
+    # Cohort page costs: dashboard, module homework, homework page cache (intake 2a615bbd).
+    "courses/tests/test_cohort_page_costs.py",
     # Personal invite links on every course (CMP referral program, generalised).
     "courses/models/invite.py",
     "courses/services/invite_links.py",

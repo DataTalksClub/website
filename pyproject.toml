@@ -605,6 +605,8 @@ module = [
     "api.views.course_package_mail",
     "api.openapi.package_mail",
     "api.tests.test_course_package_mail",
+    # Cohort page costs (intake 2a615bbd).
+    "courses.tests.test_cohort_page_costs",
 ]
 ignore_errors = false
 

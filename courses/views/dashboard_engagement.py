@@ -1,8 +1,10 @@
 import math
+from collections import Counter
 from datetime import timedelta
 
 from django.db.models import Count
 from django.db.models.functions import TruncWeek
+from django.utils import timezone
 
 from courses.models.homework import Submission
 
@@ -49,6 +51,31 @@ def dashboard_engagement_trend(course):
         for row in weekly
         if row["week"] is not None
     ]
+    return _engagement_weeks(course, rows)
+
+
+def dashboard_engagement_trend_from_rows(course, submitted_ats):
+    """``dashboard_engagement_trend`` from submission times already loaded.
+
+    Weeks are truncated as ``TruncWeek`` does: the Monday of the local date
+    in the current time zone.
+    """
+
+    counts = Counter()
+    for submitted_at in submitted_ats:
+        if submitted_at is None:
+            continue
+        local_date = (
+            timezone.localtime(submitted_at).date()
+            if timezone.is_aware(submitted_at)
+            else submitted_at.date()
+        )
+        counts[local_date - timedelta(days=local_date.weekday())] += 1
+    rows = [{"week": week, "count": counts[week]} for week in sorted(counts)]
+    return _engagement_weeks(course, rows)
+
+
+def _engagement_weeks(course, rows):
     if not rows:
         return [], 0
 
