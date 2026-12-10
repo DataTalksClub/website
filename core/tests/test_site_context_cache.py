@@ -137,8 +137,12 @@ class StampTTLGuardTests(TestCase):
                 self.assertEqual(catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG), second)
 
             # _published_records_stamp also reuses its aggregates within the TTL:
-            # the six table stamps in one statement, the people stamp in another.
-            with self.assertNumQueries(2):
+            # the six table stamps in one statement (the people stamp shares the
+            # editorial source already warmed above when both live in dtc-content).
+            expected_queries = (
+                1 if catalogue.PEOPLE_SOURCE_SLUG == catalogue.EDITORIAL_SOURCE_SLUG else 2
+            )
+            with self.assertNumQueries(expected_queries):
                 events_stamp = _published_records_stamp()
             with self.assertNumQueries(0):
                 self.assertEqual(_published_records_stamp(), events_stamp)

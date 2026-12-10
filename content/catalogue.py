@@ -1075,12 +1075,12 @@ def _synced_collection_counts(
                 counts["books"] += total
             elif kind == MEDIA_KIND:
                 counts["media"] += total
-        elif slug == PEOPLE_SOURCE_SLUG:
+        if slug == PEOPLE_SOURCE_SLUG:
             if kind == PEOPLE_KIND:
                 counts["people"] += total
-            elif kind == MEDIA_KIND:
+            elif kind == MEDIA_KIND and slug != EDITORIAL_SOURCE_SLUG:
                 counts["media"] += total
-        elif slug in course_slugs and kind == COURSE_KIND:
+        if slug in course_slugs and kind == COURSE_KIND:
             counts["courses"] += total
     return counts
 
