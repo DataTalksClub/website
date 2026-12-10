@@ -105,11 +105,22 @@ class NewsletterSignupTests(TestCase):
 
     def test_newsletter_page_is_its_synced_row_with_one_form_pairing(self) -> None:
         from content.models import SyncedDocument
+        from core.site_stats import SITE_STATS
 
         record = SyncedDocument.objects.get(content_kind="newsletter_page").record
         body = self.client.get(reverse("newsletter")).content.decode()
-        for text in (record["title"], record["lead"], record["proof"], record["close_title"]):
+        self.assertIn("<h1>Everything happening in the Club</h1>", body)
+        for text in (record["lead"], record["close_title"]):
             self.assertIn(escape(text), body)
+        self.assertIn(
+            f"Read by {SITE_STATS.newsletter_subscribers} data and AI practitioners.", body
+        )
+        self.assertIn(f"Join {SITE_STATS.newsletter_subscribers} data and AI practitioners.", body)
+        self.assertIn(escape(SITE_STATS.newsletter_archive_url), body)
+        self.assertIn(escape(SITE_STATS.newsletter_sample_issue_url), body)
+        self.assertIn("Inside a real issue", body)
+        self.assertIn("newsletter-issue-top.webp", body)
+        self.assertIn("newsletter-issue-events.webp", body)
         for part in record["issue_parts"]:
             self.assertIn(escape(part["title"]), body)
         # The hero and the closing panel carry the same shared signup form,

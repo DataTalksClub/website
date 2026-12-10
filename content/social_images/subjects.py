@@ -24,6 +24,7 @@ from typing import Any
 from django.utils import timezone
 
 from content.templatetags.event_art import art_headline
+from core.site_stats import SITE_STATS
 
 from .cards import CardPerson, SocialCard
 
@@ -42,7 +43,7 @@ PAGES: dict[str, tuple[str, str, str, str, str, str, str]] = {
         "webinar",
         "DataTalks.Club",
         "Free courses for data and AI engineers",
-        "Zoomcamps · Live events · Podcast · 100k+ Slack",
+        f"Zoomcamps · Live events · Podcast · {SITE_STATS.slack_members_short} Slack",
         "datatalks.club",
         "core/illustrations/home-hero.webp",
         "",

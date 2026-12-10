@@ -386,7 +386,12 @@ def newsletter_signup_form(*, input_id: str, email: str = ""):
         email = forms.EmailField(
             label="Email",
             widget=forms.EmailInput(
-                attrs={"class": "form-control", "autocomplete": "email", "id": input_id}
+                attrs={
+                    "class": "form-control",
+                    "autocomplete": "email",
+                    "id": input_id,
+                    "placeholder": "you@example.com",
+                }
             ),
         )
 

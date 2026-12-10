@@ -10,6 +10,7 @@ from core.navigation import group_primary_navigation, public_primary_navigation
 from core.robots import is_cohort_route, request_is_cohort_page
 from core.sensitive_query import has_sensitive_query_key
 from core.site_settings import public_announcement
+from core.site_stats import SITE_STATS
 from core.source_policy import UMAMI_HOSTS, UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
 from courses.models import Cohort, Course, RegistrationCampaign
 from courses.services.registration_campaigns import campaign_family
@@ -198,6 +199,7 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
         "downloads_catalog_enabled": bool(getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False)),
         "primary_navigation_loose": primary_navigation_loose,
         "site_announcement": announcement,
+        "site_stats": SITE_STATS,
         # Every shared-view canonical is an explicit mapping, never host/path inference.
         "canonical_url": canonical_url,
         # Cohort pages carry <meta name="robots" content="noindex, follow">

@@ -457,20 +457,35 @@ def _wants_json_response(request: HttpRequest) -> bool:
 
 
 def _newsletter_courses(today: date) -> tuple[dict[str, Any], ...]:
-    """The course launches an issue would carry: the cohorts still to start,
-    soonest first, or -- when none is scheduled -- the one that started last."""
+    """Up to 3 courses for the /newsletter preview card: upcoming cohorts
+    soonest first, padded with the most recently started cohorts and then
+    self-paced courses so the middle column never looks half-empty."""
 
-    dated = sorted(
-        ((entry.start_date, entry) for entry in course_catalog() if entry.start_date is not None),
+    entries = list(course_catalog())
+    upcoming = sorted(
+        (
+            (entry.start_date, entry)
+            for entry in entries
+            if entry.start_date is not None and entry.start_date >= today
+        ),
         key=lambda pair: pair[0],
     )
-    upcoming = [pair for pair in dated if pair[0] >= today][:2]
-    chosen = upcoming or [pair for pair in dated if pair[0] < today][-1:]
+    recent = sorted(
+        (
+            (entry.start_date, entry)
+            for entry in entries
+            if entry.start_date is not None and entry.start_date < today
+        ),
+        key=lambda pair: pair[0],
+        reverse=True,
+    )
+    undated = [(None, entry) for entry in entries if entry.start_date is None]
+    chosen = (upcoming + recent + undated)[:3]
     return tuple(
         {
             "title": entry.title,
             "public_path": entry.public_path,
-            "starts": start >= today,
+            "starts": start is not None and start >= today,
             "start_date": start,
         }
         for start, entry in chosen

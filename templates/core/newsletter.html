@@ -4,15 +4,9 @@
 {% comment %}
   The newsletter landing page.  One goal -- subscribe -- and one action, the
   signup form, drawn identically in the hero and the closing panel
-  (_docs/design/page-goals.md).  The skeleton is the Slack page's: hero with
-  a drawing and a proof line, chapters on the lavender ground, a closing mint
-  panel.
-
-  Every word is the synced ``newsletter_page`` row (DataTalksClub/content
-  ``newsletter.yaml``).  Under each issue part the page lists what the site
-  holds for it right now -- upcoming events, course launches, the latest
-  articles -- from the same reads the homepage uses; nothing describes a
-  particular issue.  Both forms post through core/newsletter_signup.js.
+  (_docs/design/page-goals.md).  Shows real screenshots of a recent issue and
+  links to the public archive, alongside what is live on the site right now.
+  Both forms post through core/newsletter_signup.js.
 {% endcomment %}
 
 {% block document_title %}{{ seo_title }}{% endblock %}
@@ -34,15 +28,53 @@
 
   /* --- hero: the shared .landing-hero (design-system.css), with the form
          where its actions are. */
-  .newsletter-hero-form { margin-top: var(--space-head); }
+  .newsletter-hero-form { margin-top: var(--space-head); max-width: 32rem; }
+  .newsletter-hero-meta {
+    align-items: baseline;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
+    margin-top: var(--space-4);
+  }
   .newsletter-proof {
     color: var(--ink);
+    font-size: 0.92rem;
     font-weight: 700;
+    margin: 0;
   }
-  /* --- chapters: the shared .page-chapter seam. */
+  .newsletter-archive-link {
+    color: var(--indigo);
+    font-size: 0.92rem;
+    font-weight: 700;
+    text-decoration: none;
+  }
+  .newsletter-archive-link:hover,
+  .newsletter-archive-link:focus-visible {
+    text-decoration: underline;
+  }
 
-  /* --- what's in an issue: one card per part, what the site holds for it
-         right now listed under the part's own line. */
+  /* --- inside a real issue: two framed screenshots from Weekly #301 plus
+         links to the full issue and public archive. */
+  .newsletter-preview-grid {
+    display: grid;
+    gap: var(--space-5);
+  }
+  .newsletter-preview-figure { margin: 0; }
+  .newsletter-preview-frame { overflow: hidden; padding: 0; }
+  .newsletter-preview-frame img { height: auto; width: 100%; }
+  .newsletter-preview-caption {
+    color: var(--muted);
+    font-size: 0.88rem;
+    margin-top: var(--space-3);
+  }
+  .newsletter-preview-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3) var(--space-5);
+    margin-top: var(--space-5);
+  }
+
+  /* --- what's in an issue: three balanced columns with aligned headers. */
   .newsletter-parts {
     display: grid;
     gap: var(--space-grid);
@@ -51,19 +83,23 @@
     padding: 0;
   }
   .newsletter-part {
-    align-content: start;
-    display: grid;
-    gap: var(--space-3);
+    display: flex;
+    flex-direction: column;
     padding: var(--space-5);
   }
-  .newsletter-part h3 { font-size: 1.1rem; }
-  .newsletter-part > p { color: var(--body-text); font-size: 0.95rem; margin: 0; }
+  .newsletter-part-head {
+    display: grid;
+    gap: var(--space-2);
+    margin-bottom: var(--space-4);
+  }
+  .newsletter-part h3 { font-size: 1.1rem; margin: 0; }
+  .newsletter-part-head p { color: var(--body-text); font-size: 0.93rem; margin: 0; }
   .newsletter-feed {
-    border-top: var(--seam);
+    border-top: var(--border-soft);
     display: grid;
     gap: var(--space-4);
     list-style: none;
-    margin: var(--space-2) 0 0;
+    margin: 0;
     padding: var(--space-4) 0 0;
   }
   .newsletter-feed a {
@@ -98,10 +134,12 @@
   .newsletter-close-panel p { color: var(--body-text); margin-top: var(--space-2); }
 
   @media (min-width: 48rem) {
-    .newsletter-close-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 26rem); }
+    .newsletter-preview-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .newsletter-close-panel { grid-template-columns: minmax(0, 1fr) minmax(0, 28rem); }
   }
   @media (min-width: 62rem) {
     .newsletter-parts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .newsletter-part-head { min-height: 6.5rem; align-content: start; }
   }
 
   /* --- narrow: reshape, not reflow */
@@ -118,12 +156,20 @@
 {% block page_header %}
   <div class="newsletter-hero-inner landing-hero-inner">
     <div>
-      <h1>{{ newsletter.title }}</h1>
+      <h1>Everything happening in the Club</h1>
       <p class="newsletter-lede landing-lede">{{ newsletter.lead }}</p>
       <div class="newsletter-hero-form">
         {% include "core/_newsletter_signup_form.html" with input_id="newsletter-page-email" hide_hint=True %}
       </div>
-      <p class="cta-hint newsletter-proof">{{ newsletter.proof }}</p>
+      <div class="newsletter-hero-meta">
+        <p class="newsletter-proof">Read by {{ site_stats.newsletter_subscribers }} data and AI practitioners.</p>
+        <a
+          class="newsletter-archive-link"
+          href="{{ site_stats.newsletter_archive_url }}"
+          target="_blank"
+          rel="noopener noreferrer"
+        >Browse past issues →</a>
+      </div>
     </div>
     <div class="newsletter-hero-art landing-hero-art">
       {% include "core/_hero_illustration.html" with art="newsletter-hero" only %}
@@ -132,18 +178,69 @@
 {% endblock %}
 
 {% block page_content %}
+  <section class="newsletter-chapter page-chapter" aria-labelledby="newsletter-preview-heading">
+    <div class="band-head">
+      <div>
+        <h2 id="newsletter-preview-heading">Inside a real issue</h2>
+        <p>One scannable Monday email — upcoming live events, free course launches, and community highlights.</p>
+      </div>
+    </div>
+    <div class="newsletter-preview-grid">
+      <figure class="newsletter-preview-figure">
+        <div class="card newsletter-preview-frame">
+          <img
+            src="{% static 'core/images/newsletter-issue-top.webp' %}"
+            alt="Screenshot of DataTalks.Club Weekly issue #301 header, weekly summary, and featured highlight"
+            width="960"
+            height="1203"
+            loading="lazy"
+          >
+        </div>
+        <figcaption class="newsletter-preview-caption">Issue #301 · Header, summary &amp; featured highlight</figcaption>
+      </figure>
+      <figure class="newsletter-preview-figure">
+        <div class="card newsletter-preview-frame">
+          <img
+            src="{% static 'core/images/newsletter-issue-events.webp' %}"
+            alt="Screenshot of DataTalks.Club Weekly issue #301 upcoming live events schedule"
+            width="960"
+            height="1203"
+            loading="lazy"
+          >
+        </div>
+        <figcaption class="newsletter-preview-caption">Issue #301 · Upcoming live events schedule</figcaption>
+      </figure>
+    </div>
+    <div class="newsletter-preview-actions">
+      <a
+        class="newsletter-archive-link"
+        href="{{ site_stats.newsletter_sample_issue_url }}"
+        target="_blank"
+        rel="noopener noreferrer"
+      >Read full issue #301 →</a>
+      <a
+        class="newsletter-archive-link"
+        href="{{ site_stats.newsletter_archive_url }}"
+        target="_blank"
+        rel="noopener noreferrer"
+      >Browse the public archive →</a>
+    </div>
+  </section>
+
   <section class="newsletter-chapter page-chapter" aria-labelledby="newsletter-issue-heading">
     <div class="band-head">
       <div>
         <h2 id="newsletter-issue-heading">What's in an issue</h2>
-        <p>{{ newsletter.issue_intro }}</p>
+        <p>Every Monday issue covers three core sections — here is what is live on the site right now.</p>
       </div>
     </div>
     <ul class="newsletter-parts">
       {% for part in newsletter.issue_parts %}
         <li class="card newsletter-part">
-          <h3>{{ part.title }}</h3>
-          <p>{{ part.body }}</p>
+          <div class="newsletter-part-head">
+            <h3>{{ part.title }}</h3>
+            <p>{{ part.body }}</p>
+          </div>
           {% if part.items %}
             <ul class="newsletter-feed" aria-label="{{ part.title }} right now">
               {% for item in part.items %}
@@ -152,7 +249,11 @@
                   {% if part.part == "events" %}
                     <p>{{ item.display_weekday }}, {{ item.display_date }} · {{ item.kind_label|capfirst }}</p>
                   {% elif part.part == "courses" %}
-                    <p>{% if item.starts %}Starts{% else %}Started{% endif %} {{ item.start_date|date:"M j, Y" }}</p>
+                    {% if item.start_date %}
+                      <p>{% if item.starts %}Starts{% else %}Started{% endif %} {{ item.start_date|date:"M j, Y" }}</p>
+                    {% else %}
+                      <p>Self-paced · Free</p>
+                    {% endif %}
                   {% elif part.part == "articles" %}
                     <p>{{ item.dateline }}</p>
                   {% endif %}
@@ -174,7 +275,7 @@
     <div class="panel panel-mint panel-outlined newsletter-close-panel">
       <div>
         <h2 id="newsletter-close-heading">{{ newsletter.close_title }}</h2>
-        <p>{{ newsletter.close_text }}</p>
+        <p>Join {{ site_stats.newsletter_subscribers }} data and AI practitioners. Free every Monday, unsubscribe anytime.</p>
       </div>
       {% include "core/_newsletter_signup_form.html" with input_id="newsletter-closing-email" newsletter_result=None submitted_email="" hide_hint=True %}
     </div>

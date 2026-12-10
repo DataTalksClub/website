@@ -4987,6 +4987,35 @@ select.form-control.is-invalid {
   padding-top: var(--space-5);
 }
 
+/* Single-field newsletter signup: drop the multi-field dashed seam and place
+   the Email input and Subscribe button on one aligned row when room allows. */
+.newsletter-form {
+  gap: var(--space-3);
+}
+
+.newsletter-form .registration-actions {
+  border-top: 0;
+  padding-top: 0;
+}
+
+@media (min-width: 30rem) {
+  .newsletter-form {
+    align-items: end;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .newsletter-form > .a11y-error,
+  .newsletter-form > .a11y-error-summary,
+  .newsletter-form > .registration-fineprint {
+    grid-column: 1 / -1;
+  }
+
+  .newsletter-form .registration-submit-button {
+    min-height: 2.95rem;
+    white-space: nowrap;
+  }
+}
+
 
 .signup-honeypot {
   height: 1px;

@@ -12,14 +12,14 @@
     {% canonical_link canonical_url %}
     <meta
       name="description"
-      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from 100,000+ people in Slack."
+      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack."
     >
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="DataTalks.Club">
     <meta property="og:title" content="DataTalks.Club — free courses for data and AI engineers">
     <meta
       property="og:description"
-      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from 100,000+ people in Slack."
+      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack."
     >
     <meta property="og:url" content="{{ canonical_url }}">
     {% social_image og_image_url %}
@@ -27,7 +27,7 @@
     <meta name="twitter:title" content="DataTalks.Club — free courses for data and AI engineers">
     <meta
       name="twitter:description"
-      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from 100,000+ people in Slack."
+      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack."
     >
     <meta name="jam-challenge" content="jam-444e28b0f5">
     {% design_system_css "event-art" %}
@@ -678,7 +678,7 @@
               <p class="hero-lede about-intro">{{ tour_content.hero_intro }}</p>
             {% endif %}
             <p class="hero-lede">
-              Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from 100,000+ people in Slack.
+              Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack.
             </p>
             <div class="hero-actions">
               <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Explore free courses</a>
@@ -1010,15 +1010,15 @@
           <div>
             <h2 id="newsletter-heading">Get the weekly DataTalks.Club digest</h2>
             <p>
-              Join 155,000+ subscribers to our weekly newsletter. We'll keep you informed
+              Join {{ site_stats.newsletter_subscribers }} subscribers to our weekly newsletter. We'll keep you informed
               about our events, articles, courses, and everything else happening in the Club.
             </p>
             <p class="band-more newsletter-more">
-              <a class="band-link" href="{% url 'newsletter' %}">or open the newsletter page →</a>
+              <a class="band-link" href="{% url 'newsletter' %}">Open the newsletter page →</a>
             </p>
           </div>
           <div class="newsletter-card">
-            {% include "core/_newsletter_signup_form.html" with input_id="home-newsletter-email" %}
+            {% include "core/_newsletter_signup_form.html" with input_id="home-newsletter-email" hide_hint=True %}
           </div>
         </div>
       </section>
@@ -1039,16 +1039,11 @@
         <div class="shell closing">
           <div>
             <h2 id="closing-heading">
-              {% if course_family_count %}
-                {{ course_family_word|capfirst }} free course{{ course_family_count|pluralize }}, 155,000+ subscribers and 100,000+ people in Slack
-              {% else %}
-                155,000+ subscribers and 100,000+ people in Slack
-              {% endif %}
+              Free courses, {{ site_stats.newsletter_subscribers }} subscribers and {{ site_stats.slack_members }} people in Slack
             </h2>
             <p>
-              Homework, leaderboards, weekly events — and
-              <a class="closing-link" href="{% url 'slack' %}">the Slack</a>
-              whenever you want it.
+              Homework, leaderboards, weekly events, and
+              <a class="closing-link" href="{% url 'slack' %}">Slack</a>.
             </p>
           </div>
           <a class="cta cta-ink interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
