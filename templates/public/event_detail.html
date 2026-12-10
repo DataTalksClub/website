@@ -664,7 +664,11 @@
                       </span>
                       <span class="event-fact-text">
                         {% if event_location.url %}
-                          <strong>{% if event_location.youtube %}Live on YouTube{% else %}Online{% endif %}</strong>
+                          {% if event_location.youtube %}
+                            <strong>Live on YouTube</strong>
+                          {% else %}
+                            <strong>Online</strong>
+                          {% endif %}
                           <a class="band-link" href="{{ event_location.url }}" target="_blank" rel="noopener noreferrer">
                             {{ event_location.label }}<span class="sr-only"> (opens in a new tab)</span>
                           </a>

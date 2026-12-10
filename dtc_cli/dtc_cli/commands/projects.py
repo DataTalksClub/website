@@ -13,12 +13,45 @@ from typing import Any
 
 import click
 
+from dtc_cli import facet_evidence
 from dtc_cli.client import get_client
 from dtc_cli.output import emit
 
 API = "/api/v1/admin/project-enrichment"
-#: Records per import request (the server takes at most 500).
-IMPORT_CHUNK = 200
+#: The site's edge refuses request bodies over 8 KB; stay under it.
+MAX_REQUEST_BYTES = 7000
+#: Items per request the server accepts at most (enrichment 500, facets 100).
+MAX_ITEMS = 100
+
+
+def _size(value: Any) -> int:
+    return len(json.dumps(value).encode("utf-8"))
+
+
+def byte_chunks(
+    items: list[dict[str, Any]], *, key: str = "items", extra: dict[str, Any] | None = None
+) -> list[list[dict[str, Any]]]:
+    """Split ``items`` into requests whose JSON body stays under ``MAX_REQUEST_BYTES``."""
+
+    base = _size({key: [], **(extra or {})})
+    chunks: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = []
+    size = base
+    for item in items:
+        item_size = _size(item) + 2
+        if base + item_size > MAX_REQUEST_BYTES:
+            raise click.ClickException(
+                f"{item.get('repo') or item.get('submission')}: one record is "
+                f"{item_size} bytes, over the {MAX_REQUEST_BYTES}-byte request limit."
+            )
+        if current and (size + item_size > MAX_REQUEST_BYTES or len(current) >= MAX_ITEMS):
+            chunks.append(current)
+            current, size = [], base
+        current.append(item)
+        size += item_size
+    if current:
+        chunks.append(current)
+    return chunks
 
 
 @click.group()
@@ -122,8 +155,8 @@ def _import(records: list[dict[str, Any]], *, dry_run: bool) -> dict[str, Any]:
         "errors": [],
         "results": [],
     }
-    for start in range(0, len(records), IMPORT_CHUNK):
-        chunk = records[start : start + IMPORT_CHUNK]
+    start = 0
+    for chunk in byte_chunks(records, key="records", extra={"dry_run": dry_run}):
         data = client.post(f"{API}/import", json_body={"records": chunk, "dry_run": dry_run})
         for key in ("created", "updated", "unchanged"):
             total[key] += int(data.get(key, 0))
@@ -131,6 +164,7 @@ def _import(records: list[dict[str, Any]], *, dry_run: bool) -> dict[str, Any]:
             {**error, "line": int(error.get("line", 0)) + start} for error in data.get("errors", [])
         ]
         total["results"] += data.get("results", [])
+        start += len(chunk)
     return total
 
 
@@ -204,8 +238,6 @@ def enrichment_missing_cmd(
 # --- facets (courses.project_facets.*) -------------------------------------
 
 FACETS_API = f"{API}/facets"
-#: Facet records per import request: one prepare batch (each carries its brief).
-FACETS_CHUNK = 25
 
 
 @projects.group("facets")
@@ -264,28 +296,40 @@ def facets_import_cmd(path: Path, briefs: Path | None, dry_run: bool) -> None:
         sibling = path.with_name(f"{stem}.briefs.jsonl")
         briefs = sibling if sibling.exists() else None
     by_repo = _briefs(briefs)
-    items = []
-    for record in _read_jsonl(path):
+    items: list[dict[str, Any]] = []
+    local: list[dict[str, Any]] = []
+    for line, record in enumerate(_read_jsonl(path), start=1):
         brief = by_repo.get(str(record.get("repo") or "").lower())
-        if brief is not None:
-            record = {
-                **record,
-                "brief": brief.get("brief", ""),
-                "file_facets": brief.get("file_facets", {}),
-            }
-        items.append(record)
+        if brief is None:
+            items.append(record)
+            continue
+        if "file_facets" not in record:
+            record = {**record, "file_facets": brief.get("file_facets", {})}
+        sent, problems = facet_evidence.check(record, str(brief.get("brief") or ""))
+        if problems:
+            local.append(
+                {
+                    "line": line,
+                    "repo": record.get("repo", ""),
+                    "result": "rejected",
+                    "problems": problems,
+                    "warnings": [],
+                }
+            )
+            continue
+        items.append(sent)
     client = get_client()
     total: dict[str, Any] = {
         "dry_run": dry_run,
-        "total": len(items),
+        "total": len(items) + len(local),
         "created": 0,
         "updated": 0,
         "unchanged": 0,
-        "rejected": 0,
-        "results": [],
+        "rejected": len(local),
+        "results": list(local),
     }
-    for start in range(0, len(items), FACETS_CHUNK):
-        chunk = items[start : start + FACETS_CHUNK]
+    start = 0
+    for chunk in byte_chunks(items, extra={"dry_run": dry_run}):
         data = client.post(f"{FACETS_API}/import", json_body={"items": chunk, "dry_run": dry_run})
         for key in ("created", "updated", "unchanged", "rejected"):
             total[key] += int(data.get(key, 0))
@@ -293,6 +337,7 @@ def facets_import_cmd(path: Path, briefs: Path | None, dry_run: bool) -> None:
             {**result, "line": int(result.get("line", 0)) + start}
             for result in data.get("results", [])
         ]
+        start += len(chunk)
     emit(total, "json")
     if total["rejected"]:
         raise click.ClickException(f"{total['rejected']} record(s) rejected (see results).")

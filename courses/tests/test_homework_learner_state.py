@@ -200,6 +200,8 @@ class RailHomeworkStateTests(SharedWorldTestCase):
         )
 
     def test_lesson_rail_shows_the_homework_status_for_a_signed_in_learner(self):
+        # The status belongs to a running cohort; the self-paced page has none.
+        self.run_cohort()
         anonymous = self.client.get(self.lesson_url() + "?cohort=2026")
         self.assertNotContains(anonymous, 'data-homework-state="')
 
@@ -213,6 +215,16 @@ class RailHomeworkStateTests(SharedWorldTestCase):
 
         self.assertContains(response, 'class="rail-unit-status"')
         self.assertContains(response, state_label("submitted", "Submitted"))
+
+    def test_self_paced_lesson_rail_shows_no_homework_status(self):
+        self.end_cohort()
+        self.client.force_login(self.user)
+        self.cohort_2026.enrollment_set.create(student=self.user)
+        response = self.client.get(self.lesson_url())
+
+        self.assertContains(response, 'data-testid="rail-homework"')
+        self.assertNotContains(response, 'class="rail-unit-status"')
+        self.assertNotContains(response, 'data-homework-state="')
 
 
 class RailHomeworkSubstepTests(RailHomeworkStateTests):

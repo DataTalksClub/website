@@ -124,6 +124,16 @@ class ProjectRepoEnrichment(models.Model):
         help_text="Facet schema the facet rows were extracted with; blank = never extracted.",
     )
     facets_extracted_at = models.DateTimeField(null=True, blank=True)
+    facets_evidence_checked = models.CharField(
+        max_length=10,
+        blank=True,
+        help_text="Who checked the facet evidence against the brief: server or client (the CLI).",
+    )
+    facets_brief_sha256 = models.CharField(
+        max_length=64,
+        blank=True,
+        help_text="SHA-256 (prefix) of the brief a client-checked record was read from.",
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

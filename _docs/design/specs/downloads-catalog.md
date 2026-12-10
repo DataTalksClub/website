@@ -16,8 +16,11 @@ each of which opens the corresponding landing page. Use that page's URL in
 articles, course pages, and promotional copy.
 
 Every resource page uses the same single-column layout. It presents the title,
-description, what's inside, and a small crop of the actual worksheet above the
-form. It uses the course form's field components, including the country picker
+description and what's inside above the form. "What's inside" is drawn from the
+synced worksheet: its counts (concepts, checklist items, mini tasks) and its
+first two blocks as real text, the way the PDF prints them. The page shows no
+picture of the PDF and no caption; an optional `preview_image` set through the
+CLI replaces the blocks with that image, whole. It uses the course form's field components, including the country picker
 and consent checkboxes. Keep promotional course information in the optional
 cohort checkbox.
 

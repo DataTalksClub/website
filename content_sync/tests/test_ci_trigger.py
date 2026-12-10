@@ -210,6 +210,36 @@ class CITriggerTests(TestCase):
         self.assertEqual(seen, ["d" * 40])
         self.assertNotIn("DataTalksClub/content", getattr(ci_trigger._pinned, "commits", {}))
 
+    def test_a_failed_sync_logs_an_error_and_queues_an_ops_alert(self):
+        """2026-12-09: GitHub 403s failed every sync for an hour with no alert."""
+
+        failed = SyncLog.objects.create(
+            source=self.source,
+            status=SyncStatus.FAILED,
+            errors=[{"error": "GitHub request failed with status 403 (rate limited)"}],
+        )
+        with (
+            patch.object(ci_trigger, "sync_content_source", return_value=failed),
+            patch.object(ci_trigger.connections, "close_all"),
+            patch("core.operator_alerts.notify_operator_alert") as alert,
+            self.assertLogs(ci_trigger.logger, level="ERROR") as logs,
+        ):
+            ci_trigger.run_sync(self.source.pk, False)
+
+        alert.assert_called_once_with("content_sync_failed", {"sync_log_id": failed.pk})
+        self.assertIn("rate limited", logs.output[0])
+
+    def test_a_successful_sync_queues_no_alert(self):
+        done = SyncLog.objects.create(source=self.source, status=SyncStatus.SKIPPED)
+        with (
+            patch.object(ci_trigger, "sync_content_source", return_value=done),
+            patch.object(ci_trigger.connections, "close_all"),
+            patch("core.operator_alerts.notify_operator_alert") as alert,
+        ):
+            ci_trigger.run_sync(self.source.pk, False)
+
+        alert.assert_not_called()
+
     def _running_log(self, *, age_seconds, lock_age_seconds):
         from django.utils import timezone
 

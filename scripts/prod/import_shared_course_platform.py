@@ -901,8 +901,17 @@ def _mapping() -> dict[
             "passed": _COPIED,
             "volunteer_review_only": _COPIED,
             "invalid_repository_flagged": "not copied (site-side flag on legacy non-GitHub links)",
+            # Site-side repository availability (39cfd42c): the gallery's own
+            # checker state, not coursework the package stores.
+            "repo_status": "not copied (site-side repository availability check)",
+            "repo_status_checked_at": "not copied (site-side repository availability check)",
+            "repo_status_failed_at": "not copied (site-side repository availability check)",
         },
-        written(site.ProjectSubmission, {"description"}) | {"review_state"},
+        written(
+            site.ProjectSubmission,
+            {"description", "repo_status", "repo_status_checked_at", "repo_status_failed_at"},
+        )
+        | {"review_state"},
         frozenset(),
     )
 

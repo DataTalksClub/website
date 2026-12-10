@@ -1886,8 +1886,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
                     if present
                 ).capitalize(),
                 cohort=schedule_cohort,
-                duration_weeks=family.duration_weeks,
-                hours_per_week=family.catalog_hours_per_week,
+                today=today,
                 module_count=len(program_modules),
                 project_count=len(program_projects),
                 certificate=certificate_cohort is not None,

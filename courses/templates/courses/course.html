@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs course_dates seo static custom_filters project_gallery %}
+{% load breadcrumbs course_dates course_rail seo static custom_filters project_gallery %}
 
 {% block document_title %}
   {{ course.title }} — DataTalks.Club
@@ -190,39 +190,64 @@
 
       /* --- module flow -------------------------------------------------- */
 
-      /* Module cohorts use the same row vocabulary as the legacy assignment
-         lists. The module row opens the module reader; its units stay on that
-         focused page, while the terminal homework remains visible in the flow. */
+      /* "Course modules": one compact row per module -- number, title,
+         homework, deadline -- on one line from a tablet up, so seven modules
+         are one screen and the eye runs down a column.  On a phone the
+         homework and its deadline wrap under the title. */
       .course-flow {
         --row-cols: minmax(0, 1fr);
       }
 
-      .course-flow-module {
-        display: block;
-      }
-
-      .course-flow-module > div {
+      .course-flow .course-flow-module {
+        align-items: baseline;
+        column-gap: var(--space-4);
         display: grid;
-        gap: var(--space-4);
+        grid-template-columns: 1.6rem minmax(0, 1fr);
+        row-gap: 0.15rem;
       }
 
-      .course-flow-module h3 {
-        font-size: 1.2rem;
+      .course-flow-number {
+        color: var(--muted);
+        font-size: 0.85rem;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        text-align: end;
       }
 
-      .course-flow-terminal {
-        margin-top: 0.15rem;
+      .course-flow-title {
+        font-size: 1rem;
+        line-height: 1.35;
       }
 
-      .course-flow-terminal .mono-label {
-        margin-bottom: var(--space-2);
+      .course-flow-homework,
+      .course-flow-when {
+        grid-column: 2;
+        margin: 0;
       }
 
-      /* The homework row nested in a module row already ends on the module
-         row's own dashed rule; drawing its own as well stacked two rules
-         15px apart under every module. */
-      .course-flow-terminal .row-list > :last-child {
-        border-bottom: 0;
+      .course-flow-homework .course-row-title {
+        font-size: 0.9rem;
+        font-weight: 600;
+      }
+
+      .course-flow-when .time-left {
+        display: inline;
+        margin-inline-start: var(--space-2);
+      }
+
+      @media (min-width: 48rem) {
+        .course-flow .course-flow-module {
+          grid-template-columns: 1.6rem minmax(0, 5fr) minmax(0, 5fr) minmax(0, 4fr);
+        }
+
+        .course-flow-homework,
+        .course-flow-when {
+          grid-column: auto;
+        }
+
+        .course-flow-when {
+          text-align: end;
+        }
       }
 
       .course-row-title {
@@ -531,53 +556,51 @@
                 <ol class="row-list course-flow" role="list">
                   {% for flow_item in curriculum_flow %}
                     {% if flow_item.kind == "module" %}
-                      <li class="list-row course-flow-module">
-                        <div>
-                          <h3>
-                            <a class="band-link" href="{{ flow_item.url }}">{{ flow_item.module.title }}</a>
-                          </h3>
-                          {% if assignments_visible and flow_item.homework %}
-                          <div class="course-flow-terminal">
-                            <p class="mono-label">Homework</p>
-                            <ul class="row-list course-rows" role="list">
-                              {% with hw=flow_item.homework %}
-                                <li class="list-row">
-                                  <div>
-                                    {% if hw.state == 'CL' %}
-                                      <span class="course-row-title">{{ hw.title }}</span>
-                                    {% else %}
-                                      <a
-                                        class="course-row-title band-link"
-                                        href="{% url 'cohort_homework' course.course.slug course.identifier hw.slug %}"
-                                      >{{ hw.title }}</a>
-                                    {% endif %}
-                                    <p class="course-row-when">
-                                      <span class="sr-only">Deadline:</span>
-                                      {{ hw.due_date|user_deadline:request }}
-                                      {% if hw.is_scored and is_authenticated %}
-                                        <span class="course-row-note">· Already scored</span>
-                                      {% endif %}
-                                    </p>
-                                    {% if not hw.is_scored and hw.state != 'CL' %}
-                                      {% comment %}A closed row counts down to nothing.{% endcomment %}
-                                      <span
-                                        class="time-left"
-                                        data-deadline="{{ hw.due_date|date:"c" }}"
-                                        data-past-tone="muted"
-                                      ></span>
-                                    {% endif %}
-                                  </div>
-                                  {% if is_authenticated %}
-                                    <div class="course-row-state">
-                                      <span class="status-pill {{ hw.badge_pill }}">{{ hw.badge_state_name }}</span>
-                                    </div>
-                                  {% endif %}
-                                </li>
-                              {% endwith %}
-                            </ul>
-                          </div>
-                          {% endif %}
-                        </div>
+                      {% comment %}
+                        One row per module, one line on a desktop: its number,
+                        its title (the module page), its homework (the page it
+                        is handed in on) and the deadline.  No status pill
+                        (owner 2026-12-10: "SCORED" on every row is noise): a
+                        signed-in learner's state is quiet text, and only when
+                        it says something -- their score, "Submitted" -- while
+                        an open homework counts down beside its deadline.
+                      {% endcomment %}
+                      <li class="list-row course-flow-module" data-testid="course-flow-module">
+                        <span class="course-flow-number" aria-hidden="true">{{ flow_item.module.slug|module_number:forloop.counter }}</span>
+                        <h3 class="course-flow-title">
+                          <a class="band-link" href="{{ flow_item.url }}">{{ flow_item.module.title|module_title }}</a>
+                        </h3>
+                        {% if assignments_visible and flow_item.homework %}
+                          {% with hw=flow_item.homework %}
+                            <p class="course-flow-homework">
+                              {% if hw.state == 'CL' %}
+                                <span class="course-row-title">{{ hw.title }}</span>
+                              {% else %}
+                                <a
+                                  class="course-row-title band-link"
+                                  href="{% url 'cohort_homework' course.course.slug course.identifier hw.slug %}"
+                                >{{ hw.title }}</a>
+                              {% endif %}
+                            </p>
+                            <p class="course-row-when course-flow-when">
+                              <span class="sr-only">Deadline:</span>
+                              {{ hw.due_date|user_deadline:request }}
+                              {% if is_authenticated and hw.submitted and hw.is_scored %}
+                                <span class="course-row-note">· Score {{ hw.score }}</span>
+                              {% elif is_authenticated and hw.submitted %}
+                                <span class="course-row-note">· Submitted</span>
+                              {% endif %}
+                              {% if not hw.is_scored and hw.state != 'CL' %}
+                                {% comment %}A closed row counts down to nothing.{% endcomment %}
+                                <span
+                                  class="time-left"
+                                  data-deadline="{{ hw.due_date|date:"c" }}"
+                                  data-past-tone="muted"
+                                ></span>
+                              {% endif %}
+                            </p>
+                          {% endwith %}
+                        {% endif %}
                       </li>
                     {% elif flow_item.kind == "project" and assignments_visible %}
                       {% with project=flow_item.project %}

@@ -121,14 +121,18 @@ def test_catalogue_detail_and_download(
         expect(page.get_by_role("link", name=sheet["title"], exact=True)).to_be_visible()
     _check(page, f"index-{label}-{theme}.png")
 
-    # One column: the lede, a small crop of the real sheet, the form.  No
-    # module list, no meta line; one primary action.
+    # One column: the lede, the worksheet's counts and its first blocks as
+    # real text, the form.  No full module list, no meta line; one primary
+    # action.
     de = sheets[DE]
     page.get_by_role("link", name=de["title"], exact=True).click()
     expect(page).to_have_url(f"{live_server.url}/resources/{DE}")
     expect(page.get_by_role("heading", level=1)).to_have_text(de["title"])
-    expect(page.locator(".resource-sample img")).to_be_visible()
-    for module in de["modules"][1:]:
+    expect(page.locator(".resource-block")).to_have_count(min(2, len(de["modules"])))
+    expect(page.locator(".resource-block").first).to_contain_text(de["modules"][0]["checks"][0])
+    expect(page.locator("main img")).to_have_count(0)
+    expect(page.locator("main")).not_to_contain_text("A detail from the PDF")
+    for module in de["modules"][2:]:
         expect(page.locator("main")).not_to_contain_text(module["title"])
     expect(page.locator("main")).not_to_contain_text("Free PDF ·")
     expect(page.locator("main")).not_to_contain_text("certificate")

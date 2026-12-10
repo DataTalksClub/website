@@ -11,11 +11,13 @@ preview, the post-confirmation handoff and the staff command.
 from __future__ import annotations
 
 import io
+import re
 import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
 from community_base.events.models import Event
+from django.core import signing
 from django.core.management import call_command
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -24,6 +26,7 @@ from django.utils import timezone
 from accounts.models import User
 from courses.models import Cohort, CourseRegistration, Enrollment, RegistrationCampaign
 from courses.models.referral_rewards import ReferralReward, ReferralRewardSet
+from courses.registration_confirmation import MANAGEMENT_TOKEN_SALT
 from courses.services.invite_links import invite_code_for
 from courses.services.referral_progress import (
     HIDDEN_NAME,
@@ -379,7 +382,14 @@ class PageTests(ReferralBase):
         self.assertIn('data-referral-link-state="unconfirmed"', body)
         self.assertIn("Resend confirmation email", body)
         self.assertIn(reverse("registration_confirmation_resend"), body)
-        self.assertIn(unconfirmed.confirmation_management_token, body)
+        # The token is timestamped (signing.dumps), so a render one second after
+        # the test computed its own differs; check what the page's token means.
+        token = re.search(r'name="token" value="([^"]+)"', body)
+        assert token is not None, "the resend form carries no token"
+        self.assertEqual(
+            signing.loads(token.group(1), salt=MANAGEMENT_TOKEN_SALT),
+            [unconfirmed.pk, unconfirmed.email_normalized],
+        )
         self.assertNotIn("data-invite-copy", body)
         self.assertNotIn("data-referral-track", body)
         self.assertEqual(body.count("cta-primary"), 1)

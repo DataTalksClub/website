@@ -471,6 +471,20 @@
   margin: 0;
 }
 
+/* Beside the facts card the copy's pull question is the intro's lede in
+   plain type, not a second box next to the card (owner 2026-12-10: a facts
+   card, a meta line, a quote box and an outcome read as four blocks). */
+.registration-intro-with-facts blockquote {
+  background: none;
+  border: 0;
+  font-size: 1.25rem;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 1.4;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+}
+
 /* --- editions: one dashed row per edition --------------------------- */
 
 .family-edition-row {

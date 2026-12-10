@@ -1005,6 +1005,16 @@ class ProviderKeepWarmTests(TestCase):
         }
         self.assertLessEqual(called, warmed)
 
+    def test_keep_warm_never_spends_the_anonymous_github_api_quota(self) -> None:
+        """2026-12-09: ``HEAD https://api.github.com/`` from every worker used
+        up the host's 60 anonymous REST calls an hour and content sync got 403.
+        ``/rate_limit`` is the only API path GitHub does not charge."""
+
+        from accounts.auth import PROVIDER_KEEPWARM_URLS
+
+        api = [url for url in PROVIDER_KEEPWARM_URLS if urlsplit(url).hostname == "api.github.com"]
+        self.assertEqual(api, ["https://api.github.com/rate_limit"])
+
     def test_off_unless_enabled(self) -> None:
         from accounts.auth import start_provider_keepwarm
 

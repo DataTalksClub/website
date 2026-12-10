@@ -1820,32 +1820,43 @@ deadline, every row is past and the subline says "finished". A family with no da
 cohort draws the plain *Program*: no dates, projects as link-only rows.
 
 **A shared module page** (`courses/shared_module.html`) is the AISL module layout in
-the site's design: the course rail beside the module's syllabus, in the same
+the site's design: the module rail beside the module's syllabus, in the same
 `.module-layout` the lesson pages use, so module → lesson keeps one frame. The cream
 header (at the rail-and-column width, like a lesson's) holds the trail stopping at the
 course, the title, the summary, one fact line (lesson count, total length when every
-lesson has one, homework due), the signed-in learner's progress bar and the one
+lesson has one, and the homework's due date while a cohort runs), the signed-in
+learner's progress bar and the one
 primary action: *Start lesson 1* → *Continue with lesson N* → *Continue to module
 N+1*, or *Register to start lesson 1* for a visitor while the course has an open
 registration. No `Module N of M` line, no `Next module` label. The syllabus column:
 *What you'll build* and the outcomes, the lessons grouped into the module's parts
-with each lesson's description and length, the homework card (and any project attempt
-placed in the module) with its status, then recordings, code and community notes.
-Every section is drawn only when the import stored its data.
+with each lesson's description and length, the homework card, then recordings, code
+and community notes. Every section is drawn only when the import stored its data.
 
-**The course rail** (`courses/_shared_module_rail.html`, data from
-`courses.services.course_rail`) is every module of the course, the current one open
-into its lessons (mint checks for a signed-in reader's read lessons, `read/total` on
-the module row), its homework (one row: title, the learner's status, due date; its
-steps -- Introduction, Question N, Learning in Public, Review & submit -- open on the
-homework page itself) and its project attempts. A module of more than eight lessons
-shows three read lessons, the current or next one and two after, behind a *Show all N
-lessons* button, so the whole course fits a 1366×768 screen; attempts no module carries close the
-list. The homework belongs to the reader's own delivery, or the newest cohort's when
-none is resolved. The module, lesson, homework and project pages all draw it. It is
-sticky on a desktop; up to `52rem` it becomes a *Course contents* fold above the
-content, collapsed, naming the current module. There is no "choose your delivery"
-step; the delivery notice is drawn only for an archived delivery.
+**Self-paced or cohort** (owner, 2026-12-10). `/courses/<course>/<module>`, its
+lessons and `/courses/<course>/<module>/homework` are the course itself: the
+self-paced pages. They show a cohort's deadlines, the learner's homework status and
+project attempts only while that cohort is running today
+(`courses.course_state.cohort_runs_today`). At any other time the homework is content:
+its card and its rail row carry no status pill and no date, and open the module's own
+homework page (questions for everyone, ungraded practice for a signed-in reader). A
+cohort is reached by its path, `/courses/<course>/<year>/...`, which keeps the classic
+view with its forms and answer keys. There is no cohort switch and no cohort kept in
+the session.
+
+**The module rail** (`courses/_shared_module_rail.html`, data from
+`courses.services.course_rail`) is ONE module, scoped the way AI Shipping Labs scopes
+its reader sidebar: a link back to the course, `Module N · M lessons` with the previous
+and next module as two arrow links, the module title, then every lesson of the module
+(mint checks for a signed-in reader's read lessons) and its homework as the last row.
+No other module is listed and no lesson is folded away: the course page's program is
+the list of modules. On the self-paced page the homework row is its title only; while
+a cohort runs it adds the learner's status and the due date, opens into its steps on
+the homework page itself, and is followed by the project attempts placed in the
+module. The module, lesson, homework and project pages all draw it. It is sticky on a
+desktop; up to `52rem` it becomes a *Module contents* fold above the content,
+collapsed, naming the module. The delivery notice is drawn only for an archived
+delivery.
 
 The registration page keeps the ordinary content width. Its campaign copy is one
 editor-owned Markdown field, presented as sections by

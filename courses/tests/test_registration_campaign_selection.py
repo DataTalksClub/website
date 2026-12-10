@@ -214,8 +214,36 @@ class RegistrationSurfaceTests(TestCase):
         self.assertContains(response, 'href="#register-notify"')
         self.assertContains(response, 'action="/courses/register/de-zoomcamp/"')
         self.assertContains(response, "Start self-paced")
-        self.assertContains(response, "Just notify me about the next cohort")
+        self.assertContains(response, ">Notify me about the next cohort</a>", count=1)
+        self.assertNotContains(response, "Just notify")
         self.assertNotContains(response, "Register interest")
+
+    def test_the_form_heading_sentence_and_button_say_one_thing(self) -> None:
+        """Owner 2026-12-10: a "Start self-paced" heading over a "Notify me" button,
+        and a lone "Free" line under it."""
+
+        import re
+
+        def panel(query: str = "") -> tuple[str, str, list[str], str]:
+            body = self.client.get(f"/courses/de-zoomcamp{query}").content.decode()
+            heading = re.search(r'id="registration-form-heading"[^>]*>([^<]*)</h2>', body)
+            sentence = re.search(r"data-registration-state-sentence[^>]*>([^<]*)</p>", body)
+            buttons = re.findall(r"data-registration-submit\s*>([^<]*)<", body)
+            intent = re.search(r'name="intent" value="([a-z_]*)"', body)
+            assert heading and sentence and intent
+            return heading.group(1), sentence.group(1), buttons, intent.group(1)
+
+        heading, sentence, buttons, intent = panel()
+        self.assertEqual(heading, "Start self-paced")
+        self.assertEqual(set(buttons), {"Start self-paced"})
+        self.assertEqual(intent, "self_paced")
+        self.assertEqual(sentence, "All course materials are open now. No deadlines, no grading.")
+
+        heading, sentence, buttons, intent = panel("?intent=notify")
+        self.assertEqual(heading, "Notify me about the next cohort")
+        self.assertEqual(set(buttons), {"Notify me about the next cohort"})
+        self.assertEqual(intent, "notify")
+        self.assertEqual(sentence, "We email you when the next cohort is announced.")
 
     def test_the_family_page_with_no_successor_offers_no_registration(self) -> None:
         response = self.client.get("/courses/mlops-zoomcamp")

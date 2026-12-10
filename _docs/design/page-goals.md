@@ -170,16 +170,17 @@ first-time visitors.
 - **Primary CTA:** One `.cta-primary` in the header, from the reader's
   progress: `Start lesson 1`, `Continue with lesson N`, `Continue to module
   N+1`; `Register to start lesson 1` for a visitor while registration is open.
-- **What is secondary:** the course rail (navigation to every module, lesson,
-  the homework and attempts), the homework card's link, recordings, code and
-  notes.
+- **What is secondary:** the module rail (this module's lessons and homework,
+  the previous and next module, the way back to the course), the homework
+  card's link, recordings, code and notes.
 - **Roles the page plays:**
   1. **Syllabus:** what you'll build, the outcomes, the lessons grouped into
      parts with descriptions and lengths.
-  2. **Place in the course:** the course rail (AISL layout), with progress for
-     a signed-in learner.
-  3. **Assignments:** the homework (status, due date, steps) and any project
-     attempt placed in the module.
+  2. **Place in the course:** the module rail (AISL layout: one module), with
+     progress for a signed-in learner.
+  3. **Homework:** part of the content on the self-paced page (no status, no
+     date); a running cohort's status, due date and project attempts only
+     while that cohort runs.
   4. **Further material:** workshop recordings, the code link, community notes.
 
 ---
