@@ -39,12 +39,13 @@ OWNER_PARAGRAPHS = (
     "public post that mentions @DataTalksClub, includes the community join link and ends "
     "with your verification code. Paste the link to your published post into your request. "
     "We review posts daily. You can delete yours after we approve your request.",
-    "Someone you already know might be in Slack. You can ask around on social media with a "
-    "post like this:",
-    "Hey everyone! I'm [name], and I [say a little about what you do]. I'd like to join the "
-    "DataTalks.Club Slack to [say what you want to learn or discuss]. If you're already a "
-    "member and feel comfortable vouching for me, would you use my vouch link? "
-    "[Paste your vouch link here]",
+    "Someone you already know might be in Slack. You can use the template below to ask "
+    "around on social media.",
+    "Hey everyone! I'm [name], and I [say a little about what you do].",
+    "I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].",
+    "If you're already a member and feel comfortable vouching for me, could you use the "
+    "link below?",
+    "[Paste your personal vouch link here]",
     "See you in Slack,",
     "The DataTalks.Club team",
 )
@@ -72,7 +73,11 @@ class PendingReminderCopyTests(SimpleTestCase):
         # The two ways as a list, and the sample post quoted once.
         self.assertEqual(rendered.body_html.count("<ol>"), 1)
         self.assertEqual(rendered.body_html.count("<li>"), 2)
-        self.assertEqual(rendered.body_html.count("<blockquote>"), 1)
+        # Each way links to its own explanation on the Slack page.
+        for anchor in ("member-vouch", "linkedin-verification"):
+            link = f"https://datatalks.club/slack#{anchor}"
+            self.assertIn(f'href="{link}"', rendered.body_html)
+            self.assertIn(f"({link})", rendered.plain_text)
 
 
 class PendingReminderTests(TestCase):

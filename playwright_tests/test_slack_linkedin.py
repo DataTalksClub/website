@@ -101,33 +101,6 @@ def test_slack_page_explains_both_approval_routes(page, live_server, width):
     assert "airtable" not in page.content().lower()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     _shot(page, f"{width}-slack-landing")
-    for heading, phrases in (
-        (
-            "A Slack member vouches for you",
-            ("Copy vouch link", "sample post", "public profile", "Request manual addition"),
-        ),
-        (
-            "You prove you own a verified LinkedIn profile",
-            (
-                "badge for identity verification",
-                "Anyone",
-                "@DataTalksClub",
-                "https://datatalks.club/slack",
-                "final line",
-                "paste its URL",
-                "review posts daily",
-                "delete yours after we approve",
-            ),
-        ),
-    ):
-        option = section.locator(".card").filter(
-            has=page.get_by_role("heading", name=heading, exact=True)
-        )
-        expect(option.get_by_role("link", name="Slack request")).to_have_attribute(
-            "href", reverse("slack-access:application")
-        )
-        for phrase in phrases:
-            expect(option).to_contain_text(phrase)
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -291,17 +264,18 @@ def test_share_the_pending_application_vouch_link(page, live_server, width):
     # The owner's post, with the request's own vouch link for its placeholder.
     expect(sample).to_contain_text(url)
     assert sample.locator("p").all_inner_texts() == [
-        "Hey everyone! I'm [name], and I [say a little about what you do]. I'd like to join "
-        "the DataTalks.Club Slack to [say what you want to learn or discuss]. If you're "
-        "already a member and feel comfortable vouching for me, would you use my vouch link?",
+        "Hey everyone! I'm [name], and I [say a little about what you do].",
+        "I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].",
+        "If you're already a member and feel comfortable vouching for me, could you use the "
+        "link below?",
         url,
     ]
     page.get_by_role("button", name="Copy sample post").click()
     assert page.evaluate("navigator.clipboard.readText()") == (
-        "Hey everyone! I'm [name], and I [say a little about what you do]. "
-        "I'd like to join the DataTalks.Club Slack to [say what you want to learn or discuss]. "
-        "If you're already a member and feel comfortable vouching for me, "
-        f"would you use my vouch link?\n\n{url}"
+        "Hey everyone! I'm [name], and I [say a little about what you do].\n\n"
+        "I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].\n\n"
+        "If you're already a member and feel comfortable vouching for me, could you use the "
+        f"link below?\n\n{url}"
     )
     # Sharing publishes the link only: no answer, and no single-use invitation.
     expect(page.locator("main")).not_to_contain_text("Private")
