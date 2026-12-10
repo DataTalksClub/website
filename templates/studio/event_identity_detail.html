@@ -117,18 +117,21 @@
       </div>
       {% if livestream.mode == "manual" %}
         <p>Automation is paused. Stream from Zoom with “Stream on YouTube” and paste the link above.</p>
+      {% elif livestream.state == "failed" %}
+        <p>Automatic livestream could not prepare YouTube. Fix the cause below, then retry. Switching to manual keeps the Zoom and paste route available.</p>
       {% elif livestream.state == "sent" %}
-        <p>Live on YouTube. Attendees were emailed the stream link.</p>
+        <p>It went live on YouTube and attendees were emailed the stream link. Saving a different link above would email them again.</p>
       {% elif livestream.state == "live" %}
         <p>Live on YouTube. Emailing attendees now.</p>
       {% else %}
-        <p>Prepares YouTube at <time datetime="{{ livestream.prepare_when|date:'c' }}">{{ livestream.prepare_label }}</time>, starts when the host starts the Zoom meeting, and emails attendees once YouTube is live. The opt-in is set on the DataOps Card.</p>
+        <p>Scheduled: YouTube is prepared at <time datetime="{{ livestream.prepare_when|date:'c' }}">{{ livestream.prepare_label }}</time>, the stream starts once the host starts the Zoom meeting, and attendees are emailed when YouTube is live. Opted in on the event’s DataOps Card.</p>
       {% endif %}
       {% if livestream_error %}
         <p class="admin-notice admin-notice-error" role="alert">{{ livestream_error }}</p>
       {% elif livestream.last_error %}
         <p class="admin-notice admin-notice-error" role="alert">{{ livestream.last_error.message }}</p>
       {% endif %}
+      {% if livestream.mode != "manual" %}
       <dl class="admin-facts">
         <div>
           <dt>Zoom meeting</dt>
@@ -146,6 +149,7 @@
           </dd>
         </div>
       </dl>
+      {% endif %}
       {% if livestream.can_retry or livestream.can_manual or livestream.can_resume %}
         <div class="admin-toolbar">
           {% if livestream.can_retry %}

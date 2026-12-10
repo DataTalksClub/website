@@ -19,7 +19,12 @@ from accounts.studio_test_support import make_studio_user
 from event_livestream import dapier
 from event_livestream.dapier import DapierError
 from event_livestream.models import EventLivestream
-from event_livestream.services import configure_livestream, reconcile_due, retry_livestream
+from event_livestream.services import (
+    _safe_error_text,
+    configure_livestream,
+    reconcile_due,
+    retry_livestream,
+)
 from events.launch_mail import HANDLER
 from events.tests.cohort_fixtures import make_event
 from management_auth.constants import DEFAULT_CREDENTIAL_LIFETIME, DIGEST_ALGORITHM, DIGEST_VERSION
@@ -422,3 +427,48 @@ class LivestreamStudioPanelTests(TestCase):
         )
         self.assertEqual(response.status_code, 302)
         self.assertEqual(EventLivestream.objects.get(event=self.event).state, "waiting")
+
+
+class LivestreamPanelWordingTests(TestCase):
+    def setUp(self) -> None:
+        self.event = make_event("Synthetic livestream wording event")
+        self.client.force_login(make_studio_user(username="ls-wording", roles=("site_admin",)))
+        self.detail = reverse("studio:event-identity-detail", args=[self.event.content_id])
+
+    def _state(self, **fields: Any) -> None:
+        configure_livestream(
+            {"mode": "auto", "zoom_meeting_id": ZOOM}, event_id=self.event.content_id
+        )
+        EventLivestream.objects.filter(event=self.event).update(**fields)
+
+    def test_failed_state_does_not_promise_a_prepare_time(self) -> None:
+        self._state(
+            state="failed", last_error_code="missing_scopes", last_error_message="Reconnect"
+        )
+        response = self.client.get(self.detail)
+        self.assertContains(response, "could not prepare YouTube")
+        self.assertNotContains(response, "YouTube is prepared at")
+        self.assertContains(response, "Retry")
+
+    def test_waiting_state_reads_as_scheduled(self) -> None:
+        self._state(state="waiting")
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Scheduled")
+        self.assertNotContains(response, "Waiting for prepare time")
+
+    def test_sent_state_warns_that_saving_another_link_emails_again(self) -> None:
+        self._state(state="sent")
+        response = self.client.get(self.detail)
+        self.assertContains(response, "Went live, attendees emailed")
+        self.assertContains(response, "would email them again")
+
+    def test_manual_state_hides_the_provider_facts(self) -> None:
+        self._state(mode="manual", state="manual")
+        response = self.client.get(self.detail)
+        self.assertNotContains(response, "Not prepared yet")
+
+    def test_provider_error_text_loses_urls_and_token_like_strings(self) -> None:
+        text = _safe_error_text("bad https://x.example/a?key=abc and " + "A" * 40 + " end")
+        self.assertNotIn("https://", text)
+        self.assertNotIn("A" * 32, text)
+        self.assertIn("[redacted]", text)
