@@ -13,6 +13,7 @@ say so in the log instead of propagating.  Visibility is enforced in one place: 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from datetime import date
 
 from django.db import DatabaseError, models
@@ -39,6 +40,25 @@ def _cohort_relation_count(model: type[models.Model], fk_field: str) -> Coalesce
         ),
         0,
     )
+
+
+def distinct_project_counts(cohort_ids: Iterable[int]) -> dict[int, int]:
+    """Distinct projects per cohort, attempts of one project counted once.
+
+    The "Program and schedule" list on the family page collapses rows whose
+    titles differ only by their attempt words (``merge_syllabus_rows_with_projects``);
+    this applies the same grouping so a card never calls two attempts of one
+    capstone two projects.  One query for all the cohorts asked about.
+    """
+
+    from courses.course_page_content import project_base_title
+
+    bases: dict[int, set[str]] = {}
+    for cohort_id, title in Project.objects.filter(course_id__in=list(cohort_ids)).values_list(
+        "course_id", "title"
+    ):
+        bases.setdefault(cohort_id, set()).add(project_base_title(title).casefold())
+    return {cohort_id: len(titles) for cohort_id, titles in bases.items()}
 
 
 def visible_course_list_queryset(*, prefetch_assignments: bool = True):
