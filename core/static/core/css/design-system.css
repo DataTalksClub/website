@@ -5071,9 +5071,13 @@ select.form-control.is-invalid {
   gap: var(--space-3);
 }
 
-/* A grid stretches its children to the column; the label hugs its words. */
+/* A grid stretches its children to the column; the label hugs its words
+   in clean sentence case (no wide-tracked uppercase fake-mono). */
 .featured-main > .chip {
+  font-size: 0.78rem;
   justify-self: start;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .featured-main h3 {
@@ -5091,7 +5095,7 @@ select.form-control.is-invalid {
 }
 
 .featured-desc {
-  max-width: 44ch;
+  max-width: 56ch;
 }
 
 .featured-meta {
@@ -5141,8 +5145,8 @@ select.form-control.is-invalid {
 .featured-art {
   align-self: center;
   display: none;
-  justify-self: center;
-  max-width: 15rem;
+  justify-self: end;
+  max-width: 16rem;
   width: 100%;
 }
 

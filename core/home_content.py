@@ -284,7 +284,7 @@ def course_catalog() -> tuple[CatalogCourse, ...]:
                 cohort_title=str(cohort.title),
                 start_date=cohort.start_date,
                 delivery_format=str(cohort.delivery_format),
-                promo_summary=str(cohort.promo_summary),
+                promo_summary=str(cohort.promo_summary or cohort.course.outcome or ""),
                 # ``visible_course_list_queryset`` prefetches ``build_items`` in
                 # position order, so reading the cached relation costs no extra
                 # query per family.  Calling ``order_by`` here would bypass the

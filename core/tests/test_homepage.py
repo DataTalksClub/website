@@ -799,17 +799,17 @@ class MemberStoriesCarouselTests(TestCase):
         self.assertIn("justify-content: flex-end", body)
 
     def test_homepage_stories_widen_without_touching_family_density(self) -> None:
-        """Homepage cards go wide (phone peek, two-up from tablet).
+        """Homepage stories use phone peek, two-up on tablet, and three-up on desktop.
 
-        The widening is scoped to #stories-scroller so the course family
-        page keeps its own one-up/three-up graduate-stories density and its
-        heading-side controls.
+        The responsive column rules are scoped to #stories-scroller so the
+        course family page keeps its own density and heading-side controls.
         """
 
         body = self.client.get(reverse("home")).content.decode()
         self.assertIn("#stories-scroller", body)
         self.assertIn("grid-auto-columns: 90%", body)
         self.assertIn("calc((100% - var(--space-grid)) / 2)", body)
+        self.assertIn("calc((100% - 2 * var(--space-grid)) / 3)", body)
         self.assertIn("scroller.id === 'stories-scroller'", body)
 
         # The family landing's stories band lives in its public chapters
@@ -1265,6 +1265,14 @@ class PodcastStalenessTests(TestCase):
             self._heading_for(published + timedelta(days=30)), "Latest podcast episode"
         )
         self.assertEqual(self._heading_for(published + timedelta(days=31)), "From the podcast")
+
+    def test_the_homepage_podcast_card_omits_platform_links_and_topics(self) -> None:
+        body = self.client.get(reverse("home")).content.decode()
+        start = body.index("data-podcast-episode")
+        card = body[start : body.index("</article>", start)]
+        self.assertNotIn("event-item-meta", card)
+        self.assertNotIn("podcast-listen", card)
+        self.assertNotIn("podcast-topics", card)
 
 
 class HomepageSchemaTests(TestCase):

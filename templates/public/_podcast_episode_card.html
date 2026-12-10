@@ -15,6 +15,9 @@
     rail the episode's description follows, clamped to two lines like the
     article card beside it on the homepage.
 
+  * `compact` — omits the platform links and topic tags footer (used on the
+    homepage so "Latest podcast episode" balances "Latest article" beside it).
+
   The picture is the speaker tile drawn in HTML from the episode's title and
   guests (`public/_event_art.html`), so it is always current; no stored image
   is read for it.
@@ -49,47 +52,49 @@
           {% endfor %}
         </p>
       {% endif %}
-      {% if item.listen_links or item.topics %}
-        <ul class="event-item-meta">
-          {% if item.listen_links %}
-            <li>
-              {% spaceless %}
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                <rect x="2" y="9" width="3" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
-                <rect x="11" y="9" width="3" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
-              </svg>
-              {% endspaceless %}
-              <span class="podcast-listen">
-                <span class="podcast-listen-label">Listen on</span>
-                {% for link in item.listen_links %}
-                  <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
-                    {% include "public/_podcast_platform_icon.html" with provider=link.provider dot=link.dot only %}
-                    {{ link.label }}<span class="sr-only"> (opens in a new tab)</span>
-                  </a>
-                {% endfor %}
-              </span>
-            </li>
-          {% endif %}
-          {% if item.topics %}
-            <li>
-              {% spaceless %}
-              <svg viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M2.5 2.5h5.2l6 6-5.2 5.2-6-6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
-                <circle cx="5.3" cy="5.3" r="1" fill="currentColor"/>
-              </svg>
-              {% endspaceless %}
-              <span class="podcast-topics">
-                {% for topic in item.topics %}
-                  {% if not forloop.first %}
-                    <span class="podcast-sep" aria-hidden="true"> · </span>
-                  {% endif %}
-                  <a href="{{ topic.url }}">{{ topic.label }}</a>
-                {% endfor %}
-              </span>
-            </li>
-          {% endif %}
-        </ul>
+      {% if not compact %}
+        {% if item.listen_links or item.topics %}
+          <ul class="event-item-meta">
+            {% if item.listen_links %}
+              <li>
+                {% spaceless %}
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2.5 10V8a5.5 5.5 0 0 1 11 0v2" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                  <rect x="2" y="9" width="3" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                  <rect x="11" y="9" width="3" height="4.5" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
+                </svg>
+                {% endspaceless %}
+                <span class="podcast-listen">
+                  <span class="podcast-listen-label">Listen on</span>
+                  {% for link in item.listen_links %}
+                    <a href="{{ link.url }}" target="_blank" rel="noopener noreferrer">
+                      {% include "public/_podcast_platform_icon.html" with provider=link.provider dot=link.dot only %}
+                      {{ link.label }}<span class="sr-only"> (opens in a new tab)</span>
+                    </a>
+                  {% endfor %}
+                </span>
+              </li>
+            {% endif %}
+            {% if item.topics %}
+              <li>
+                {% spaceless %}
+                <svg viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2.5 2.5h5.2l6 6-5.2 5.2-6-6z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+                  <circle cx="5.3" cy="5.3" r="1" fill="currentColor"/>
+                </svg>
+                {% endspaceless %}
+                <span class="podcast-topics">
+                  {% for topic in item.topics %}
+                    {% if not forloop.first %}
+                      <span class="podcast-sep" aria-hidden="true"> · </span>
+                    {% endif %}
+                    <a href="{{ topic.url }}">{{ topic.label }}</a>
+                  {% endfor %}
+                </span>
+              </li>
+            {% endif %}
+          </ul>
+        {% endif %}
       {% endif %}
     </div>
     {% include "public/_event_art.html" with kind="podcast" pill="podcast" people=item.people title=episode.title tile_class="event-item-thumb" only %}

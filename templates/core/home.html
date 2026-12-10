@@ -236,12 +236,9 @@
         }
       }
 
-      /* Homepage stories read two generous cards from the tablet tier up. */
-      @media (min-width: 48rem) {
-        #stories-scroller {
-          grid-auto-columns: calc((100% - var(--space-grid)) / 2);
-        }
-      }
+      /* Homepage stories and events both read two cards on tablets and three
+         cards on desktop (restoring the pre-3f4ff3b6 three-up desktop density
+         for member stories, matching the shared `.stories-scroller` rule). */
 
       /* Both strips are scroll containers, and `overflow-x: auto` clips on both
          axes -- a neighbouring `overflow-y: visible` computes to `auto` -- so a
@@ -396,17 +393,19 @@
         width: 1rem;
       }
 
-      /* Homepage events read two cards on tablets, and three whole cards
-         with the fourth reachable by scrolling on wide desktop (the phone
-         width is the shared swipe rule above). */
+      /* Homepage events and member stories read two cards on tablets, and
+         three whole cards on wide desktop (the phone width is the shared swipe
+         rule above). */
       @media (min-width: 48rem) {
-        #events-scroller {
+        #events-scroller,
+        #stories-scroller {
           grid-auto-columns: calc((100% - var(--space-grid)) / 2);
         }
       }
 
       @media (min-width: 62rem) {
-        #events-scroller {
+        #events-scroller,
+        #stories-scroller {
           grid-auto-columns: calc((100% - 2 * var(--space-grid)) / 3);
         }
       }
@@ -636,6 +635,11 @@
           grid-template-columns: minmax(0, 1.45fr) minmax(15rem, 1fr);
         }
 
+        .featured:has(> .featured-art) {
+          align-items: center;
+          grid-template-columns: minmax(0, 1fr) 16rem;
+        }
+
       }
 
       @media (min-width: 75rem) {
@@ -745,6 +749,11 @@
                 certificate of completion
               </p>
               <div class="featured-actions">
+                {% if featured_catalog_entry.family_path %}
+                  <a class="cta cta-ink interactive-lift" href="{{ featured_catalog_entry.family_path }}">
+                    Register free
+                  </a>
+                {% endif %}
                 <a class="cta cta-secondary interactive-lift" href="{{ featured_cohort_path }}">
                   View the syllabus
                 </a>
@@ -886,7 +895,7 @@
                 {% endif %}
               </div>
               {% if podcast %}
-                {% include "public/_podcast_episode_card.html" with item=podcast only %}
+                {% include "public/_podcast_episode_card.html" with item=podcast compact=True only %}
               {% endif %}
               <p class="band-more">
                 <a class="band-link" href="{% url 'podcast' %}">all episodes →</a>
