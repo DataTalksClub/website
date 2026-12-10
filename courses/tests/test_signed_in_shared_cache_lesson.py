@@ -20,7 +20,7 @@ from unittest import mock
 from django.contrib.auth import get_user_model
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.db import connection, router
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -424,3 +424,50 @@ class SharedCacheRoundTripTests(SharedWorldTestCase):
         self.assertEqual(int(warm.wsgi_request.META[SPC_MISS_KEY]), 0)
         self.assertGreater(int(warm.wsgi_request.META[SPC_HIT_KEY]), 0)
         self.assertGreaterEqual(int(warm.wsgi_request.META[VIEW_MS_KEY]), 0)
+
+
+class SeedTokensRaceTests(SimpleTestCase):
+    """A cold cache seeds each generation token with one write and no read-back.
+
+    Guards the cold-cache half of the once-per-request generation read
+    (intake 633ca85c): only the loser of a seeding race reads the token back,
+    and it adopts the winner's token rather than its own.
+    """
+
+    class _Backend:
+        def __init__(self, stored: dict[str, str], add_wins: bool) -> None:
+            self.stored = stored
+            self.add_wins = add_wins
+            self.calls: list[tuple[str, str]] = []
+
+        def add(self, key: str, value: str, timeout: int) -> bool:
+            self.calls.append(("add", key))
+            if self.add_wins:
+                self.stored[key] = value
+            return self.add_wins
+
+        def get(self, key: str) -> str | None:
+            self.calls.append(("get", key))
+            return self.stored.get(key)
+
+    def _seed(self, backend: _Backend, found: dict[str, str], keys: list[str]):
+        with mock.patch.object(page_cache, "_backend", lambda: backend):
+            return page_cache._seed_tokens(found, keys)
+
+    def test_the_winner_writes_once_and_reads_nothing_back(self) -> None:
+        backend = self._Backend({}, add_wins=True)
+        tokens = self._seed(backend, {"present": "kept"}, ["present", "absent"])
+        self.assertEqual(backend.calls, [("add", "absent")])
+        self.assertEqual(tokens, {"present": "kept", "absent": backend.stored["absent"]})
+
+    def test_the_loser_adopts_the_winners_token(self) -> None:
+        backend = self._Backend({"absent": "winner"}, add_wins=False)
+        tokens = self._seed(backend, {}, ["absent"])
+        self.assertEqual(backend.calls, [("add", "absent"), ("get", "absent")])
+        self.assertEqual(tokens, {"absent": "winner"})
+
+    def test_a_token_lost_and_gone_means_no_generation(self) -> None:
+        # add refused yet nothing stored: the backend is misbehaving, so the
+        # caller must not trust or store anything this request.
+        backend = self._Backend({}, add_wins=False)
+        self.assertIsNone(self._seed(backend, {}, ["absent"]))
