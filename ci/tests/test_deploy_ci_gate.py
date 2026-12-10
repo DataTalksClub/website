@@ -206,6 +206,24 @@ def test_release_docs_say_fixes_reach_production_within_30_minutes() -> None:
     assert "scheduled=true" in runbook
 
 
+def test_release_docs_reserve_manual_dispatch_for_urgent_releases() -> None:
+    # Manual promotions by sessions verifying ordinary fixes added 4 gunicorn
+    # boots each (16 and 12 boots in 23Z/00Z on 9-10 Dec 2026 against a cap of
+    # 8, intake 0f5c8c4d). The docs tell agents to wait for the next tick.
+    agents = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert "Do not dispatch a promotion just to verify your own fix" in agents
+    assert "minutes 07 and 37 UTC" in agents
+    assert "only for an urgent fix, a rollback or an owner request" in agents
+    runbook = " ".join(
+        (ROOT / "_docs/runbooks/coolify-production-deployments.md")
+        .read_text(encoding="utf-8")
+        .split()
+    )
+    assert "### Release immediately" in runbook
+    assert "Release at once only for an urgent fix, a rollback or an owner request" in runbook
+    assert "wait for the next tick (minutes 07 and 37 UTC)" in runbook
+
+
 def test_a_superseded_staging_run_builds_and_deploys_nothing() -> None:
     coolify = workflow("deploy-coolify.yml")
     deploy = coolify["jobs"]["deploy"]
