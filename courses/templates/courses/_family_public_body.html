@@ -71,17 +71,7 @@
               <p>Where you start, what you practice, and the project you finish with.</p>
             </div>
           </div>
-          <ol class="card stage-list" role="list">
-            {% for step in family_transformation %}
-              {% if forloop.counter == 1 %}
-                {% include "core/_stage_card.html" with as_row=True step_index=1 heading=step.heading description=step.description illustration_template="core/_course_journey_start.html" %}
-              {% elif forloop.counter == 2 %}
-                {% include "core/_stage_card.html" with as_row=True step_index=2 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
-              {% else %}
-                {% include "core/_stage_card.html" with as_row=True step_index=3 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
-              {% endif %}
-            {% endfor %}
-          </ol>
+          {% include "core/_stage_cards.html" with stages=family_transformation breakout=True %}
         </section>
       {% endif %}
 

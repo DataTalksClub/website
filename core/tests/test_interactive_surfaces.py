@@ -165,20 +165,22 @@ class InteractiveSurfaceContractTests(SimpleTestCase):
         # The climb card itself is the shared stage-card component (issue: the
         # two pages' hand-copied step-number badges drifted apart), drawn once
         # in core/_stage_card.html rather than inline in home.html.
+        stage_cards = (REPOSITORY_ROOT / "templates/core/_stage_cards.html").read_text(
+            encoding="utf-8"
+        )
         stage_card = (REPOSITORY_ROOT / "templates/core/_stage_card.html").read_text(
             encoding="utf-8"
         )
 
-        self.assertIn('{% include "core/_stage_card.html"', homepage)
+        self.assertIn('{% include "core/_stage_cards.html"', homepage)
+        self.assertIn('{% include "core/_stage_card.html"', stage_cards)
         # The funnel redesign dissolved dashboard-card into the overview
         # grid's plain cards; the grid stays unmarked and the retired
         # class stays retired.
         self.assertIn('class="dashboard-overview-grid"', dashboard)
         self.assertNotIn("dashboard-card", dashboard)
         self.assertIn('class="card stage-card"', stage_card)
-        self.assertIn('class="card stage-card stage-card-rail"', stage_card)
         self.assertNotIn('class="card stage-card interactive-', stage_card)
-        self.assertNotIn('class="card stage-card stage-card-rail interactive-', stage_card)
 
     def test_direct_link_card_inventory_uses_both_primitives(self) -> None:
         expected = {

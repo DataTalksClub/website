@@ -133,6 +133,28 @@ def podcast_is_stale(published: date | None, today: date) -> bool:
     return today - published > timedelta(days=PODCAST_STALE_AFTER_DAYS)
 
 
+HOME_STAGES: tuple[dict[str, str], ...] = (
+    {
+        "heading": "Pick an area to learn",
+        "description": (
+            "You want to learn a new area of data or AI, and tutorials alone haven't been enough."
+        ),
+    },
+    {
+        "heading": "Practice each lesson",
+        "description": (
+            "You do the homework for each lesson, and people in Slack help when you get stuck."
+        ),
+    },
+    {
+        "heading": "Finish with a working project",
+        "description": (
+            "You finish with a working project you can show, and you can pick the next course."
+        ),
+    },
+)
+
+
 @require_safe
 def home(request: HttpRequest):
     if request.user.is_authenticated:
@@ -201,6 +223,7 @@ def home(request: HttpRequest):
             "counts": catalogue.collection_counts(),
             "sponsors": public_home_sponsors(),
             "tour_content": tour_content,
+            "home_stages": HOME_STAGES,
         },
     )
     if events_unavailable:

@@ -132,25 +132,29 @@ class CourseFamilyLandingTests(TestCase):
 
         transformation = response.context["family_transformation"]
         self.assertEqual(transformation, self.family.progression)
-        # The journey is the shared stage component (core/_stage_card.html)
-        # drawn as three stacked rows of one card: no side-by-side cards
-        # whose headings wrap to three lines, and no rail.
-        self.assertContains(response, '<ol class="card stage-list" role="list">', count=1)
-        self.assertContains(response, '<li class="stage-row">', count=3)
-        self.assertNotContains(response, 'class="card stage-card')
-        # Every badge is the same lavender step badge: no filled stage 3.
+        # The journey uses the shared three-stage cards include
+        # (core/_stage_cards.html -> core/_stage_card.html), with only the
+        # 3-card grid breaking out to the wider landing shell width while the
+        # rest of the course page stays in the normal content column.
+        self.assertContains(
+            response, '<div class="card-grid card-grid-3 stage-cards shell-breakout">', count=1
+        )
+        self.assertContains(response, '<article class="card stage-card">', count=3)
+        self.assertNotContains(response, 'class="card stage-list"')
+        # Progressive numbered circle badges (1, 2, 3).
         section = self.journey_section(response)
-        self.assertEqual(section.count('<span class="step-number" aria-hidden="true">'), 3)
-        self.assertNotIn("step-number-2", section)
-        self.assertNotIn("step-number-3", section)
+        self.assertIn('<span class="step-number" aria-hidden="true">1</span>', section)
+        self.assertIn(
+            '<span class="step-number step-number-2" aria-hidden="true">2</span>', section
+        )
+        self.assertIn(
+            '<span class="step-number step-number-3" aria-hidden="true">3</span>', section
+        )
         for step in self.family.progression:
             self.assertContains(response, step["heading"])
             self.assertContains(response, step["description"])
         self.assertNotIn("Attempt 1", section)
-        # The stages sit in the page's one content column, on its own
-        # lavender ground; the section introduces no band or width of its own.
         self.assertContains(response, 'class="family-chapter family-transformation"', count=1)
-        self.assertNotContains(response, 'shell-breakout"')
 
     def journey_section(self, response) -> str:
         """The rendered three-stage section, markup only."""
@@ -205,8 +209,8 @@ class CourseFamilyLandingTests(TestCase):
         self.assertNotIn("Peer-reviewed", section)
         self.assertNotIn('href="#built-heading"', section)
         # Every stage ends on its own <p> description; nothing follows it
-        # (the closing </li> is the shared stage template's own).
-        self.assertEqual(section.count("</p>\n  </li>"), 3)
+        # (the closing </article> is the shared stage template's own).
+        self.assertEqual(section.count("</p>\n</article>"), 3)
 
     def test_prerequisites_answer_who_it_is_for_and_the_hero_has_no_facts_strip(self):
         self.family.weekly_commitment = "10–15 hours a week"

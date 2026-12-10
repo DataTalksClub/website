@@ -1,0 +1,35 @@
+{% comment %}
+  Shared three-stage illustrated card sequence, rendered once so the homepage
+  ("Three stages of a course") and every course family landing ("Three stages
+  of the course") share the exact same markup and styles instead of repeating
+  themselves.
+
+  Required:
+    stages        -- iterable of three stage mappings/objects with `heading`
+                     and `description`.
+
+  Optional:
+    breakout      -- boolean, default false. True adds `.shell-breakout` to
+                     the card grid so only the 3-card sequence widens to the
+                     homepage shell width (`--shell-content`) inside a
+                     narrower content column without widening the rest of the
+                     page.
+    start_variant -- optional `core/_home_illustration.html` variant for
+                     stage 1 (e.g. "stuck" on the homepage). Omit to draw the
+                     neutral `core/_course_journey_start.html` illustration.
+{% endcomment %}
+<div class="card-grid card-grid-3 stage-cards{% if breakout %} shell-breakout{% endif %}">
+  {% for step in stages %}
+    {% if forloop.counter == 1 %}
+      {% if start_variant %}
+        {% include "core/_stage_card.html" with step_index=1 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant=start_variant %}
+      {% else %}
+        {% include "core/_stage_card.html" with step_index=1 heading=step.heading description=step.description illustration_template="core/_course_journey_start.html" %}
+      {% endif %}
+    {% elif forloop.counter == 2 %}
+      {% include "core/_stage_card.html" with step_index=2 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
+    {% else %}
+      {% include "core/_stage_card.html" with step_index=3 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
+    {% endif %}
+  {% endfor %}
+</div>

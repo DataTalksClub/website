@@ -103,9 +103,10 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         expect(page.locator(".family-audience")).to_contain_text("Good fit if")
         expect(page.locator(".family-audience")).to_contain_text(family.prerequisites)
         expect(page.locator(".family-prerequisites")).to_have_count(0)
-        # The journey is the shared stage component (core/_stage_card.html)
-        # drawn as three stacked rows of one content-width card.
-        journey = page.locator(".stage-list .stage-row")
+        # The journey uses the shared three-stage cards include
+        # (core/_stage_cards.html -> core/_stage_card.html), with only the
+        # card grid breaking out to the wider landing shell width.
+        journey = page.locator(".stage-cards .stage-card")
         expect(journey).to_have_count(3)
         # The cards carry no dashed-divider proof block any more -- the same
         # clean shape as the home page's climb cards.
@@ -127,14 +128,14 @@ def test_course_value_precedes_route_choice_and_anchors_work(
             expect(page.locator(".course-hero-art")).to_be_hidden()
         # The family's own scene is drawn once, by the hero: the stages draw
         # the shared journey artwork instead of repeating it.
-        journey_art = page.locator(".stage-list .stage-row img:visible")
+        journey_art = page.locator(".stage-cards .stage-card img:visible")
         expect(journey_art).to_have_count(3)
         for index in range(3):
             source = journey_art.nth(index).get_attribute("src")
             assert "course-learning" not in source
-        # Each stage carries its numbered disc beside its heading, so the
+        # Each stage carries its progressive numbered badge (1, 2, 3), so the
         # three stages read as a sequence.
-        expect(page.locator(".stage-list .stage-row-head .step-number")).to_have_count(3)
+        expect(page.locator(".stage-cards .stage-card .step-number")).to_have_count(3)
         # One "Program and schedule" list: the course start, four modules
         # (linked to their public module pages; a summary that is only a link
         # is not drawn as a summary) and the project with its own dates. No

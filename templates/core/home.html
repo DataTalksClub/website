@@ -695,11 +695,7 @@
               <p>Take a free course in data or AI, learn alongside others, and put your skills into a project of your own.</p>
             </div>
           </div>
-          <div class="card-grid card-grid-3">
-            {% include "core/_stage_card.html" with step_index=1 heading="Pick an area to learn" description="You want to learn a new area of data or AI, and tutorials alone haven't been enough." illustration_template="core/_home_illustration.html" illustration_variant="stuck" %}
-            {% include "core/_stage_card.html" with step_index=2 heading="Practice each lesson" description="You do the homework for each lesson, and people in Slack help when you get stuck." illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
-            {% include "core/_stage_card.html" with step_index=3 heading="Finish with a working project" description="You finish with a working project you can show, and you can pick the next course." illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
-          </div>
+          {% include "core/_stage_cards.html" with stages=home_stages start_variant="stuck" %}
         </div>
       </section>
 
