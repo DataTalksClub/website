@@ -759,6 +759,11 @@
                           class="course-row-title band-link"
                           href="{% url 'cohort_project_results' course.course.slug course.identifier project.slug %}"
                         >{{ project.title }}</a>
+                      {% elif project.description %}
+                        <a
+                          class="course-row-title band-link"
+                          href="{% url 'cohort_project' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug %}"
+                        >{{ project.title }}</a>
                       {% else %}
                         <span class="course-row-title">{{ project.title }}</span>
                       {% endif %}

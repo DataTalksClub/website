@@ -1353,6 +1353,19 @@ class _CurriculumImporter:
             _save_if_changed(project)
             self.counts["projects"] += 1
 
+        default_instructions = self.command.source.course.project_instructions_markdown
+        if default_instructions:
+            explicit_description_slugs = {
+                item.slug
+                for item in source.projects
+                if not item.placement_only and item.description_markdown
+            }
+            for project in Project.objects.filter(course=cohort).exclude(
+                slug__in=explicit_description_slugs
+            ):
+                project.description = default_instructions
+                _save_if_changed(project, update_fields=["description"])
+
     def _import_archive_cohort(self, cohort: Cohort, source: CohortSource) -> None:
         """An archive cohort never creates shared rows or placements.
 

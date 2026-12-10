@@ -1380,6 +1380,7 @@ def _family_program_inputs(
             )
             for project in projects
         ],
+        include_external_brief_url=schedule_cohort.curriculum_format == CurriculumFormat.LEGACY,
     )
     return modules, extra, project_rows
 
@@ -1719,7 +1720,11 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             for project in front_projects
         ]
         syllabus_rows = merge_syllabus_rows_with_projects(
-            syllabus_rows, unit_due_dates, front_projects, project_urls
+            syllabus_rows,
+            unit_due_dates,
+            front_projects,
+            project_urls,
+            include_external_brief_url=front_cohort.curriculum_format == CurriculumFormat.LEGACY,
         )
     cohorts = [edition.cohort for edition in editions]
     submission_count, gallery_submissions = _family_gallery_preview(family, cohorts)

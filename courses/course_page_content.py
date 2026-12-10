@@ -332,7 +332,12 @@ def family_syllabus_rows(
     return tuple(rows)
 
 
-def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
+def _project_group_row(
+    projects: list,
+    urls: list[str],
+    *,
+    include_external_brief_url: bool = True,
+) -> FamilySyllabusRow:
     """Collapse the attempts of one project into a single syllabus row."""
 
     first = projects[0]
@@ -346,10 +351,13 @@ def _project_group_row(projects: list, urls: list[str]) -> FamilySyllabusRow:
     if len(summary.split()) < 2:
         # A one-word placeholder ("TBA") says nothing about the project.
         summary = ""
-    instruction_urls = [getattr(project, "instructions_url", "") or "" for project in projects]
-    brief_url = next((url for url in instruction_urls if url), "") or (
-        description if _BARE_URL.match(description) else ""
-    )
+    if include_external_brief_url:
+        instruction_urls = [getattr(project, "instructions_url", "") or "" for project in projects]
+        brief_url = next((url for url in instruction_urls if url), "") or (
+            description if _BARE_URL.match(description) else ""
+        )
+    else:
+        brief_url = ""
     attempts = tuple(
         FamilyProjectAttempt(
             title=project.title,
@@ -377,6 +385,8 @@ def merge_syllabus_rows_with_projects(
     unit_due_dates: list,
     projects: list,
     project_urls: list[str],
+    *,
+    include_external_brief_url: bool = True,
 ) -> tuple[FamilySyllabusRow, ...]:
     """Interleave the family's real projects into the numbered unit list.
 
@@ -408,7 +418,11 @@ def merge_syllabus_rows_with_projects(
     last_index = len(unit_rows) - 1
     insert_after: dict[int, list[FamilySyllabusRow]] = {}
     for members, urls in groups.values():
-        row = _project_group_row(members, urls)
+        row = _project_group_row(
+            members,
+            urls,
+            include_external_brief_url=include_external_brief_url,
+        )
         due = getattr(members[0], "submission_due_date", None)
         if due is None or not dated_units:
             after_index = last_index
