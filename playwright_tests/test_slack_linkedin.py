@@ -117,9 +117,10 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
     )
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, applicant)
-    # No request yet: /community/slack/ hands over to the onboarding questionnaire (W2a).
+    # No request yet: /community/slack/ sends the person to the Join Slack
+    # section on /slack, where the request form lives (intake 2955fb98).
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
-    expect(page).to_have_url(re.compile(r"/onboarding/"))
+    expect(page).to_have_url(re.compile(r"/slack\?join=1#join$"))
     _shot(page, f"{width}-application-no-request")
     services.apply(applicant, who="Synthetic", work="Synthetic workplace", what="Study data")
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
