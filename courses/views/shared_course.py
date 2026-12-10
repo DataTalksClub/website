@@ -17,7 +17,7 @@ from django.shortcuts import render
 from django.urls import reverse
 
 from core.shared_public_cache import shared_public_value
-from courses.course_state import cohort_runs_today
+from courses.course_state import cohort_runs_today, homework_is_live
 from courses.models import (
     Cohort,
     CohortSharedModule,
@@ -271,25 +271,27 @@ def _rail_delivery(course: Course, module: SharedModule, panel: dict[str, object
     """Resolve the module's homework placement for a cohort-free page.
 
     The reader's own cohort decides while it is running (even when it sets no
-    homework for this module); otherwise the newest visible cohort that sets
-    homework for the module, whose homework is live only while it runs.
+    homework for this module) or while its homework for the module is open;
+    otherwise the newest visible cohort that sets homework for the module,
+    whose homework is live only while that cohort runs or the homework is open.
     """
 
     own = panel["delivery_cohort"]
-    if (
-        isinstance(own, Cohort)
-        and own.visible
-        and own.curriculum_format == "shared"
-        and cohort_runs_today(own)
-    ):
+    if isinstance(own, Cohort) and own.visible and own.curriculum_format == "shared":
+        own_placement = None
         for placement in panel["delivery_placements"]:  # type: ignore[attr-defined]
             if placement.shared_module_id == module.pk:
                 placement.cohort = own
-                return RailDelivery(placement, self_paced=False)
-        return RailDelivery(None, self_paced=False)
+                own_placement = placement
+        if own_placement is not None and homework_is_live(own, own_placement.terminal_homework):
+            return RailDelivery(own_placement, self_paced=False)
+        if own_placement is None and cohort_runs_today(own):
+            return RailDelivery(None, self_paced=False)
     placement = rail_placement(course, module, None)
-    running = placement is not None and cohort_runs_today(placement.cohort)
-    return RailDelivery(placement, self_paced=not running)
+    live = placement is not None and homework_is_live(
+        placement.cohort, placement.terminal_homework
+    )
+    return RailDelivery(placement, self_paced=not live)
 
 
 def _homework_url(course: Course, module: SharedModule, delivery: RailDelivery) -> str:

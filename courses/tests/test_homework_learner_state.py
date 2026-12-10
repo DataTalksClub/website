@@ -217,6 +217,7 @@ class RailHomeworkStateTests(SharedWorldTestCase):
         self.assertContains(response, state_label("submitted", "Submitted"))
 
     def test_self_paced_lesson_rail_shows_no_homework_status(self):
+        self.end_cohort()
         self.client.force_login(self.user)
         self.cohort_2026.enrollment_set.create(student=self.user)
         response = self.client.get(self.lesson_url())

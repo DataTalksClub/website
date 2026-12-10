@@ -202,6 +202,9 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
 
     def setUp(self) -> None:
         super().setUp()
+        # A running cohort: the page shows the learner's status only while one runs.
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=14)
+        self.cohort_2026.save()
         self.enrollment = Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
         self.client.force_login(self.learner)
 

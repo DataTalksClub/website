@@ -103,6 +103,12 @@ class SharedWorldTestCase(TestCase):
         self.cohort_self_paced.shared_curriculum = self.shared
         self.cohort_self_paced.save()
 
+    def end_cohort(self) -> None:
+        """The 2026 cohort is over: its homework is scored, nothing is open."""
+
+        self.homework.state = "SC"
+        self.homework.save(update_fields=["state"])
+
     def run_cohort(self) -> None:
         """Make the 2026 cohort a running one: started a week ago, homework due ahead."""
 
@@ -161,6 +167,7 @@ class DeliveryContextTests(SharedWorldTestCase):
 
 class SharedRouteTests(SharedWorldTestCase):
     def test_shared_module_page_renders_anonymously(self) -> None:
+        self.end_cohort()
         response = self.client.get(self.module_url())
 
         self.assertEqual(response.status_code, 200)
@@ -343,6 +350,7 @@ class SharedRouteTests(SharedWorldTestCase):
         self.assertNotIn("no-store", response.get("Cache-Control", ""))
 
     def test_self_paced_page_promises_no_deadlines(self) -> None:
+        self.end_cohort()
         user = get_user_model().objects.create_user(username="self-paced-reader")
         Enrollment.objects.create(student=user, course=self.cohort_self_paced)
         self.client.force_login(user)
@@ -670,6 +678,7 @@ class ModulePageCourseRailTests(SharedWorldTestCase):
     def test_self_paced_page_homework_row_is_content(self) -> None:
         """No cohort running: the row is the title, linking the module's own homework page."""
 
+        self.end_cohort()
         user = self.sign_in()
         self.assertTrue(user.is_authenticated)
         response = self.client.get(self.module_url())

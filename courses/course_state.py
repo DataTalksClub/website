@@ -157,6 +157,18 @@ def cohort_runs_today(cohort) -> bool:
     return live_cohort_is_running(cohort, today, last_deadline)
 
 
+def homework_is_live(cohort, homework) -> bool:
+    """Whether a cohort-free page shows ``homework`` as its cohort's live work.
+
+    While the cohort runs, or while this homework is open for submissions
+    (a deadline a learner can still meet).  Otherwise the homework is content.
+    """
+
+    if homework is not None and getattr(homework, "state", "") == "OP":
+        return True
+    return cohort_runs_today(cohort)
+
+
 def live_cohort_is_upcoming(cohort, today: date) -> bool:
     return (
         cohort.delivery_mode == _LIVE

@@ -387,7 +387,7 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
     if request.method == "POST":
         return _submit(request, found)
 
-    from courses.course_state import cohort_runs_today
+    from courses.course_state import homework_is_live
     from courses.services.course_rail import course_rail, lessons_of
 
     lessons = lessons_of(module)
@@ -396,8 +396,9 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
     request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
     homework = found.homework
     previous_lesson = lessons[-1] if lessons else None
-    # The self-paced page (no cohort running): the rail row is content only.
-    self_paced = not cohort_runs_today(found.cohort)
+    # The self-paced page (no cohort running, the homework not open): the
+    # rail row is content only.
+    self_paced = not homework_is_live(found.cohort, homework)
     return render(
         request,
         "courses/module_homework.html",
