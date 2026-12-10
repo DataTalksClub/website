@@ -54,7 +54,7 @@ def _matching_accounts(email: str) -> list:
     )
 
 
-@transaction.atomic
+@transaction.atomic(savepoint=False)
 def account_for_confirmed_email(email: str, *, first_name: str = "") -> tuple[Any | None, bool]:
     """``(user, created)`` for an address its owner just confirmed by a click."""
 

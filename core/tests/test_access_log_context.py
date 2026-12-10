@@ -136,6 +136,16 @@ class ResponseTimeFieldsTests(TestCase):
         line = self._line_for(self.client.get("/sponsors"), status="500 Internal Server Error")
         self.assertIn("status=500 duration_ms=1234 ", line)
 
+    def test_onboarding_confirm_token_is_redacted_but_outcome_is_logged(self) -> None:
+        line = _render(
+            {"dtc.onboarding": "confirmed"},
+            status="302 Found",
+            path="/onboarding/confirm/synthetic-token/",
+        )
+        self.assertIn("onboarding=confirmed", line)
+        self.assertIn("/onboarding/confirm/[token]/", line)
+        self.assertNotIn("synthetic-token", line)
+
     def test_homepage_route_is_labelled_root_not_unmatched(self) -> None:
         response = self.client.get("/")
         self.assertEqual(response.wsgi_request.META[ROUTE_ENVIRON_KEY], "/")

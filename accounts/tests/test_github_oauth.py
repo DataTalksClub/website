@@ -9,7 +9,9 @@ pair once, as the wall time the request waited.
 
 from __future__ import annotations
 
+import re
 import threading
+import time
 from typing import Any
 from unittest.mock import patch
 
@@ -139,9 +141,7 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         the request's ``ext_ms`` is the wall time it waited on them (intake
         3ce11420: the access log missed about 400 ms per GitHub callback)."""
 
-        import time
-
-        from core import request_phases
+        from core.tests.test_access_log_context import _render
 
         routes = self.github_routes(
             uid="47", profile_email=None, emails=(("c@example.com", True, True),)
@@ -151,19 +151,21 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         def slow_get(
             self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
         ) -> _FakeResponse:
-            time.sleep(0.08)
+            # The address request outlasts the profile request so the
+            # assertion detects timing only the first future.
+            if url == GITHUB_EMAILS_URL:
+                time.sleep(0.08)
             return plain_get(self, url, headers=headers, **kwargs)
 
-        phases = request_phases._Phases()
-        token = request_phases._current.set(phases)
-        try:
-            with patch.object(_FakeProviderSession, "get", slow_get):
-                self._complete(_FakeProviderSession(routes))
-        finally:
-            request_phases._current.reset(token)
-        self.assertEqual(phases.ext_n, 2)
-        self.assertGreaterEqual(phases.ext_ms, 75)
-        self.assertEqual(phases.ext_depth, 0)
+        with patch.object(_FakeProviderSession, "get", slow_get):
+            _, response = self.sign_in(provider="github", routes=routes, follow=False)
+        self.assertEqual(response.status_code, 302)
+        meta = {k: v for k, v in response.wsgi_request.META.items() if k.startswith("dtc.")}
+        line = _render(meta, path=response.wsgi_request.path, status="302 Found")
+        match = re.search(r" ext_n=2 ext_ms=(\d+) ", line)
+        self.assertIsNotNone(match, line)
+        assert match is not None
+        self.assertGreaterEqual(int(match.group(1)), 75)
 
 
 class GitHubApiKeepWarmTests(ImportedAccountSignInTestCase):
@@ -176,10 +178,16 @@ class GitHubApiKeepWarmTests(ImportedAccountSignInTestCase):
 
         open_now: dict[str, int] = {}
         most_open: dict[str, int] = {}
+        reusable: dict[str, int] = {}
 
         class _Response:
             def __init__(self, host: str) -> None:
                 self.host = host
+
+            @property
+            def content(self) -> bytes:
+                reusable[self.host] = reusable.get(self.host, 0) + 1
+                return b""
 
             def close(self) -> None:
                 open_now[self.host] -= 1
@@ -195,5 +203,6 @@ class GitHubApiKeepWarmTests(ImportedAccountSignInTestCase):
         self.assertEqual(most_open["api.github.com"], 2)
         self.assertEqual(most_open["github.com"], 1)
         self.assertEqual(most_open["oauth2.googleapis.com"], 1)
+        self.assertEqual(reusable, most_open)
         # Every connection goes back to the shared pool.
         self.assertEqual(set(open_now.values()), {0})
