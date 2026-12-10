@@ -285,8 +285,8 @@ wheels = [
 
 [[package]]
 name = "community-base"
-version = "0.5.48"
-source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.48#f430d482448cf1b0d3e9d13035f443225f2426e1" }
+version = "0.5.48.1"
+source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.48.1#c6be5b8ea49cf9c5dc19392934cd7130923576e6" }
 dependencies = [
     { name = "apispec" },
     { name = "cryptography" },
@@ -501,7 +501,7 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=23.1,<26" },
     { name = "bleach", specifier = ">=6.2,<7" },
     { name = "boto3", specifier = ">=1.43.33,<2" },
-    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.48" },
+    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.48.1" },
     { name = "cryptography", specifier = ">=50,<51" },
     { name = "dj-database-url", specifier = ">=3.0,<4" },
     { name = "django", specifier = ">=6.0,<6.1" },
