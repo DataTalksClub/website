@@ -7,9 +7,9 @@
         "version": "0.5.21"
     },
     "runtime": {
-        "commit": "1985049e96f91d3d9f3351d94e043f705eb156ff",
-        "tag": "v0.5.45",
-        "version": "0.5.45"
+        "commit": "7e9c0a627619dacdf66d5cdfe4ee472c6c4912ac",
+        "tag": "v0.5.46",
+        "version": "0.5.46"
     },
     "schema_version": 1
 }
