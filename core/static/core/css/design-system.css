@@ -6296,6 +6296,12 @@ select.form-control.is-invalid {
   border-bottom: 0;
 }
 
+/* A select in a table cell keeps room for its longest short label plus the
+   chevron, so a narrow column never clips it ("Not recorded"). */
+.prose td select.field-input {
+  min-width: 11rem;
+}
+
 .prose th {
   color: var(--ink);
   font-weight: 800;

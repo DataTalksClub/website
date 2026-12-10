@@ -96,7 +96,7 @@ def current_mode() -> JoinMode:
 def set_mode(mode: str, *, expected_revision: int, source: str, context: AuditWriteContext):
     """Compare-and-swap the mode; raises ``RevisionConflict`` when it moved."""
 
-    if mode == ENFORCE and not enforcement.CONNECTED:
+    if mode == ENFORCE and not enforcement.connected():
         raise enforcement.EnforcementNotConnected(enforcement.NOT_CONNECTED_MESSAGE)
     with transaction.atomic():
         services._lock()  # Serializes with join ingestion and other Slack decisions.

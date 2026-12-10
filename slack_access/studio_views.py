@@ -15,8 +15,9 @@ from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial, capability_required
 
 from .management_services import SlackManagementError
+from .models import Application, Suspension
 from .rate_limits import business_rate
-from .services import LINKEDIN_CHECKLIST
+from .services import LINKEDIN_CHECKLIST, appealing
 from .views import private
 
 
@@ -167,6 +168,12 @@ def linkedin_review_action(request):
         _invoke(request, "slack.applications.linkedin_review", payload)
     except _ACTION_ERRORS as error:
         return _error(error, request)
+    # Evidence on a join-flow appeal is reviewed from the appeals page: return there.
+    application = Application.objects.filter(
+        public_id=payload["application_id"], suspension=Suspension.JOIN_FLOW
+    ).first()
+    if application is not None and appealing(application):
+        return redirect("studio:slack-appeals")
     return redirect("studio:slack-review")
 
 

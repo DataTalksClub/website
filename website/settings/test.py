@@ -41,6 +41,9 @@ DATAMAILER_URL = ""
 DATAMAILER_API_KEY = ""
 DATAMAILER_CLIENT = ""
 DATAMAILER_FROM_EMAIL = ""
+# Tests never reach the real Moderator; they opt in with a fake transport.
+MOD_API_URL = ""
+MOD_API_TOKEN = ""
 DATAMAILER_STRICT = False
 DATAMAILER_TRANSACTIONAL_DRY_RUN = True
 DATAMAILER_SYNC_ON_USER_CREATE = False

@@ -65,6 +65,11 @@ def _row(join: MemberJoinEvent) -> dict[str, Any]:
         "redeliveries": join.redeliveries,
         "outcome": join.outcome,
         "outcome_recorded_at": _iso(join.outcome_recorded_at),
+        "moderator_item": bool(join.moderator_id),
+        "moderator_error": join.moderator_error,
+        "suspension": join.suspension,
+        "slack_status": join.slack_status,
+        "notice": join.notice,
     }
 
 
@@ -112,9 +117,12 @@ def agreement() -> dict[str, int]:
 
 def mode_status() -> dict[str, Any]:
     mode = join_settings.current_mode()
+    connected = enforcement.connected()
     return {
-        "enforcement_connected": enforcement.CONNECTED,
+        "enforcement_connected": connected,
         "mode": mode.mode,
+        # What ingestion actually does: enforce acts only while Moderator is configured.
+        "effective_mode": mode.mode if connected else join_settings.OBSERVE,
         "enforced_since": _iso(mode.enforced_since),
         "revision": mode.revision,
     }
@@ -201,7 +209,7 @@ def set_mode(payload, *, context: ServiceContext):
     if not isinstance(mode, str) or mode not in join_settings.MODES:
         raise SlackManagementError(400, "invalid_mode", "Use observe or enforce.")
     expected = _integer(payload.get("expected_revision"), minimum=0)
-    if mode == join_settings.ENFORCE and not enforcement.CONNECTED:
+    if mode == join_settings.ENFORCE and not enforcement.connected():
         raise SlackManagementError(
             409, "enforcement_not_connected", enforcement.NOT_CONNECTED_MESSAGE
         )

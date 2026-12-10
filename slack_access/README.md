@@ -159,14 +159,59 @@ Mode is the operational setting `slack_join_enforcement` (`observe` default,
 `enforce`), switched at `/studio/slack/joins/callback/` or
 `POST /api/v1/admin/slack/member-joins/mode` with explicit
 `slack_access.manage_join_enforcement`. Observe records the intended action
-(`none`/`review`/`moderator_ban`) and acts on nothing. Until W4b sets
-`slack_access.enforcement.CONNECTED = True`, selecting `enforce` is refused (409
-`enforcement_not_connected`) and Studio shows the switch disabled. Once connected, enforce calls
-`slack_access.enforcement.enqueue` (a no-op until W4b) once, only for outside-flow
-joins with `event_time` at or after the moment the setting became `enforce`.
-The same page and `/api/v1/admin/slack/member-joins` show totals, recent joins and
-agreement with the operator-recorded outcome
-(`POST .../member-joins/<id>/outcome`).
+(`none`/`review`/`moderator_ban`) and acts on nothing. `enforce` can be selected
+only while the Moderator client is configured (`MOD_API_URL`, https, and
+`MOD_API_TOKEN`, the `website` client token; otherwise 409
+`enforcement_not_connected`). The callback reports the effective `mode`: a
+stored `enforce` without Moderator configuration is handled, and reported, as
+`observe`. Studio always offers **Switch back to observe** while `enforce` is
+stored. The same page and `/api/v1/admin/slack/member-joins` show totals,
+recent joins with their enforcement progress, and agreement with the
+operator-recorded outcome (`POST .../member-joins/<id>/outcome`).
+
+## Join-flow enforcement and appeals (#670 W4b)
+
+`slack_access.enforcement` owns the flow; Moderator is `slack_access.moderator`
+(timeouts, three attempts on 503 or connection failure, no redirects, fixed error
+codes, the token only in the request header).
+
+1. In enforce mode, an `outside_flow` join whose `event_time` is at or after the
+   enforcement start writes one durable job (`slack_access.join-flow-enqueue`,
+   key per workspace and member) inside the ingest transaction. After commit the
+   job `POST`s `/api/v1/join-flow-bans` with an opaque `website_ref`
+   (`dtc-join-<id>`) and flat evidence (IDs and classifications, never an email)
+   and records the item ID on `MemberJoinEvent.moderator_id`. Duplicate or
+   delayed events never enqueue again; a 503 retries through the job and then the
+   sync; a 422 (protected member) or other refusal is recorded and not retried.
+2. A Slack admin deactivates by hand. The `slack_access.join-enforcement-sync`
+   schedule (every 10 minutes, in the worker's `WORKER_LOCAL_SCHEDULES`; a no-op
+   while Moderator is unconfigured) reads open items back. Once `slack_status` is
+   `deactivated`, one transaction records the result on the join, suspends the
+   website membership and Slack request with `suspension="join_flow"`, records the
+   roster state `deactivated` (source `moderator`), opens a `JoinFlowAppeal`, and
+   only then records one `slack-join-suspended` email to the matched account's
+   verified address. No DTC identity, no verified address, or an existing abuse
+   ban sends nothing; `notice` records why.
+3. The signed-in person appeals at `/community/slack/appeal/` with the same two
+   routes as a request: a member vouch (suspended or deactivated members cannot
+   vouch) or LinkedIn ownership evidence with the request's code. Without a
+   request they answer the questionnaire first; that request stays suspended and
+   never enters the pending queue. Staff review at `/studio/slack/appeals/` or
+   `GET /api/v1/admin/slack/appeals` and decide with
+   `POST /api/v1/admin/slack/appeals/<id>/decision` (`slack.appeals.decide`,
+   `slack_access.review_applications`). LinkedIn evidence uses the daily-review
+   checklist (`slack.applications.linkedin_review`).
+4. Approval needs a valid vouch or verified LinkedIn evidence. It restores the
+   membership and request (`joined`, `approval_source="appeal"`), records the
+   voucher edge (never for LinkedIn), and writes one durable reinstate job
+   (`slack_access.join-flow-reinstate`) that calls `.../reinstate` with
+   `appeal_ref` `dtc-appeal-<id>` once. The sync records the reactivation when
+   Moderator reports `slack_status` `active` (or the reinstatement
+   `reactivated`) and then sends one `slack-appeal-approved` email. A decline
+   sends one `slack-appeal-declined` email at once.
+
+Abuse bans (`services.ban`, `suspension="abuse"`) are never appealable here, and
+an abuse ban on a join-flow suspended member closes its appeal.
 
 Issue the Dapier token with
 `uv run --frozen python manage.py slack_join_callback_credential [--revoke-previous]`:

@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from . import join_management
+from . import appeal_management, join_management
 from .capabilities import _capability
 
 MEMBER_JOIN_REPORT = _capability(
@@ -42,4 +42,33 @@ MEMBER_JOIN_MODE = _capability(
     fields=("mode", "expected_revision"),
     permission=join_management.MODE_PERMISSION,
 )
-MEMBER_JOIN_CAPABILITIES = (MEMBER_JOIN_REPORT, MEMBER_JOIN_OUTCOME, MEMBER_JOIN_MODE)
+APPEAL_LIST = _capability(
+    "slack.appeals.list",
+    "Review appeals of join-flow Slack suspensions and their evidence",
+    appeal_management.list_appeals,
+    "studio:slack-appeals",
+    "appeals",
+    "SlackAppeals",
+)
+APPEAL_LIST = replace(
+    APPEAL_LIST,
+    admin_api=replace(APPEAL_LIST.admin_api, filter_fields=("state",), paginated=True),
+)
+APPEAL_DECIDE = _capability(
+    "slack.appeals.decide",
+    "Approve (reinstate in Slack) or decline one join-flow suspension appeal",
+    appeal_management.decide_appeal,
+    "studio:slack-appeal-decide",
+    "appeals/{appeal_id}/decision",
+    "SlackAppealDecision",
+    command=True,
+    request_schema="SlackAppealDecisionRequest",
+    fields=("action", "expected_state"),
+)
+MEMBER_JOIN_CAPABILITIES = (
+    MEMBER_JOIN_REPORT,
+    MEMBER_JOIN_OUTCOME,
+    MEMBER_JOIN_MODE,
+    APPEAL_LIST,
+    APPEAL_DECIDE,
+)

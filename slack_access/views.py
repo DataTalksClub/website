@@ -12,7 +12,7 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
-from . import services
+from . import appeals, services
 from .forms import (
     VOUCH_WARNING,
     ApplicationForm,
@@ -20,7 +20,7 @@ from .forms import (
     VouchForm,
     linkedin_post_lines,
 )
-from .models import Application, LinkedInEvidence, Membership
+from .models import Application, LinkedInEvidence, MemberJoinEvent, Membership, Suspension
 from .rate_limits import business_rate
 
 
@@ -125,6 +125,13 @@ def _application_page(request, current, *, form=None, linkedin_form=None, error=
         {
             "application": current,
             "invite_status": current.invite_status() if current else "",
+            # A suspended person (join-flow or abuse) cannot invite anyone.
+            "suspended": (current is not None and current.state == Application.State.BANNED)
+            or Membership.objects.filter(user=request.user, banned_at__isnull=False).exists(),
+            # A join-flow suspension links to its appeal; an abuse ban does not.
+            "join_flow_suspended": current is not None
+            and current.state == Application.State.BANNED
+            and current.suspension == Suspension.JOIN_FLOW,
             # The site's published contact address (also on the legal pages).
             "contact_email": settings.SITE_CONTACT_EMAIL,
             # Only the no-application page shows the questionnaire.
@@ -140,6 +147,75 @@ def _application_page(request, current, *, form=None, linkedin_form=None, error=
             else "",
         },
         status=status,
+    )
+
+
+@private
+@login_required
+@business_rate
+@require_http_methods(["GET", "HEAD", "POST"])
+def appeal(request):
+    """The signed-in person's appeal of a join-flow suspension (#670 W4b).
+
+    The same two evidence routes as a new request: a member vouch through the
+    request's vouch link, or LinkedIn ownership evidence. An account without a
+    Slack request answers the questionnaire first. Abuse bans are not appealable.
+    """
+
+    action = request.POST.get("action") if request.method == "POST" else None
+    form = linkedin_form = None
+    if action == "appeal_start":
+        form = ApplicationForm(request.POST)
+        if form.is_valid():
+            appeals.start(request.user, **form.cleaned_data)
+            return redirect("slack-access:appeal")
+    elif action == "linkedin_code":
+        services.linkedin_code(request.user)
+        return redirect("slack-access:appeal")
+    elif action == "linkedin":
+        linkedin_form = LinkedInEvidenceForm(request.POST)
+        if linkedin_form.is_valid():
+            services.submit_linkedin(request.user, **linkedin_form.cleaned_data)
+            return redirect("slack-access:appeal")
+    elif request.method == "POST":
+        raise PermissionDenied("Unsupported appeal action.")
+    current = appeals.status(request.user)
+    application = current.application
+    evidence = (
+        LinkedInEvidence.objects.filter(application=application).first()
+        if current.state == "open" and application is not None
+        else None
+    )
+    if linkedin_form is None and evidence is not None:
+        linkedin_form = LinkedInEvidenceForm(
+            initial={"post_url": evidence.post_url, "profile_url": evidence.profile_url}
+        )
+    reinstated = (
+        current.appeal is not None
+        and current.appeal.join.suspension == MemberJoinEvent.Suspension.REINSTATED
+    )
+    return render(
+        request,
+        "slack_access/appeal.html",
+        {
+            "status": current.state,
+            "appeal": current.appeal,
+            "application": application,
+            "reinstated": reinstated,
+            "contact_email": settings.SITE_CONTACT_EMAIL,
+            "form": form
+            if form is not None
+            else (ApplicationForm() if current.state == "open" and application is None else None),
+            "evidence": evidence,
+            "linkedin_form": linkedin_form,
+            "linkedin_post_lines": linkedin_post_lines(evidence.code) if evidence else (),
+            "vouch_url": request.build_absolute_uri(
+                reverse("slack-access:vouch", args=[application.vouch_key])
+            )
+            if application is not None
+            else "",
+            "route_subject": "appeal",
+        },
     )
 
 
@@ -163,7 +239,7 @@ def vouch(request, key):
             "form": form,
             "warning": VOUCH_WARNING,
             "confirmed": confirmed,
-            "pending": current.state == Application.State.PENDING,
+            "pending": current.state == Application.State.PENDING or services.appealing(current),
             "applicant_id": current.user_id,
             "requested_at": current.created_at,
         },

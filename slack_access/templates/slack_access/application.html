@@ -46,6 +46,8 @@
     {% endif %}
   {% elif application.state == 'joined' %}
     <p>You have joined Slack. Your invitation is deactivated.</p>
+  {% elif application.state == 'banned' and join_flow_suspended %}
+    <p>Your Slack account is suspended because you joined before your request was approved. <a href="{% url 'slack-access:appeal' %}">Appeal the suspension</a></p>
   {% elif application.state == 'banned' %}
     <p>Your Slack website access has been revoked.</p>
   {% else %}
@@ -62,5 +64,5 @@
     <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Request access</button></div>
   </form>
 {% endif %}
-<p><a href="{% url 'slack-access:invite' %}">Already a Slack member? Invite someone you know</a></p>
+{% if not suspended %}<p><a href="{% url 'slack-access:invite' %}">Already a Slack member? Invite someone you know</a></p>{% endif %}
 {% endblock %}

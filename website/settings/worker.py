@@ -31,6 +31,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "courses.genmedia-nightly-approval,"
             "courses.project-repo-status,"
             "slack_access.rate-limit-purge,"
+            # Join-flow enforcement read-back (#670 W4b): a no-op until
+            # MOD_API_URL and MOD_API_TOKEN are set.
+            "slack_access.join-enforcement-sync,"
             "event_registrants.plan_host_reminders.every_minute,"
             # Attendee reminders through the shared community-base planner
             # (intake 5e92fca7); host and attendee rows dedupe per seat,
