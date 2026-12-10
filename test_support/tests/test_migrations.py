@@ -151,15 +151,14 @@ class IsolatedMigrationExecutorTests(unittest.TestCase):
         "management_auth",
     )
 
-    # Reviewed deliberately irreversible migrations. courses.0006_source_content_id_compound
-    # rebuilds source_content_id from UUID to compound slug form; compound IDs
-    # have no UUID representation, so the migration refuses unapplication up
-    # front instead of failing part way through the schema dance -- its
-    # docstring records that decision. Reversal plans that transitively cross
-    # it (any app whose tables courses depends on) stop there too; every other
-    # obstacle must still fail this test.
+    # Reviewed deliberately irreversible migrations. Reversal plans that
+    # transitively cross one of these may stop there.
     DELIBERATELY_IRREVERSIBLE = {
+        # Compound source IDs have no UUID representation.
         ("courses", "0006_source_content_id_compound"),
+        # Series rooms and their questions have no occurrence-only equivalent.
+        # Production rolls back the application image with the expanded schema.
+        ("event_qna", "0002_series_rooms"),
     }
 
     def setUp(self) -> None:
@@ -210,15 +209,47 @@ class IsolatedMigrationExecutorTests(unittest.TestCase):
                     )
                     self.assertTrue(
                         any(
-                            f"{app}.{name}" in str(error)
+                            str(error).endswith(f" in {app}.{name} is not reversible")
                             for app, name in self.DELIBERATELY_IRREVERSIBLE
                         ),
                         f"an unreviewed irreversible migration blocks {app_label}"
                         f" (reviewed: {reviewed}): {error}",
                     )
-                    return
+                    continue
                 applied = MigrationExecutor(self.connection).loader.applied_migrations
                 self.assertFalse(
                     [node for node in applied if node[0] == app_label],
                     f"{app_label} did not reverse to zero",
                 )
+
+    def test_refused_series_room_downgrade_preserves_room_and_question(self) -> None:
+        before = ("event_qna", "0001_initial")
+        after = ("event_qna", "0002_series_rooms")
+        executor = MigrationExecutor(self.connection)
+        old_state = executor.migrate([before])
+        series = old_state.apps.get_model("events", "EventSeries").objects.create(
+            name="Migration regression series",
+            slug="migration-regression-series",
+        )
+
+        new_state = MigrationExecutor(self.connection).migrate([after])
+        rooms = new_state.apps.get_model("event_qna", "EventQnaSession").objects
+        questions = new_state.apps.get_model("event_qna", "EventQnaQuestion").objects
+        room = rooms.get(series_id=series.pk, event_id=None)
+        question = questions.create(
+            question_id="01ARZ3NDEKTSV4RRFFQ69G5FAV",
+            session_id=room.pk,
+            text="What should we cover in the next session?",
+            participant_digest="a" * 64,
+        )
+        room_row = rooms.values().get(pk=room.pk)
+        question_row = questions.values().get(pk=question.pk)
+
+        with self.assertRaisesRegex(
+            IrreversibleError, r" in event_qna\.0002_series_rooms is not reversible$"
+        ):
+            MigrationExecutor(self.connection).migrate([before])
+
+        self.assertIn(after, MigrationExecutor(self.connection).loader.applied_migrations)
+        self.assertEqual(rooms.values().get(pk=room.pk), room_row)
+        self.assertEqual(questions.values().get(pk=question.pk), question_row)
