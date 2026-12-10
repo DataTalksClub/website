@@ -112,6 +112,7 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "events.manage.detail",
         "events.manage.registrants.export",
         "events.qna.read",
+        "events.livestream.read",
         "events.series.detail",
         "site.sponsors.detail",
         "courses.certificate_template.read",
