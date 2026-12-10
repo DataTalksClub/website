@@ -115,7 +115,13 @@ def test_warm_requests_are_their_own_crawler_family() -> None:
 def test_workflows_warm_after_each_refresh_and_twice_a_day() -> None:
     warm_flow = workflow("sitemap-warm.yml")
     crons = [entry["cron"] for entry in warm_flow["on"]["schedule"]]
-    assert crons == ["23 5,17 * * *"]
+    assert crons == ["23 3,11 * * *"]
+    # Twice a day, never in contabo-a's slow hours (14:00-21:00 UTC; the
+    # 17:23 pass ran in them until intake e232976d).
+    hours = crons[0].split()[1]
+    hours_run = [int(hour) for hour in hours.split(",")]
+    assert len(hours_run) == 2
+    assert not [hour for hour in hours_run if 14 <= hour <= 21]
     assert "workflow_call" in warm_flow["on"]
     assert warm_flow["concurrency"]["cancel-in-progress"] is True
     run = warm_flow["jobs"]["warm"]["steps"][-1]["run"]

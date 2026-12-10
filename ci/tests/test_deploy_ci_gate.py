@@ -255,6 +255,8 @@ def test_staging_web_is_cpu_capped_and_never_warms_or_refreshes_the_page_cache()
     worker = compose["services"]["worker"]
     assert worker["cpus"] == "1.0"
     assert "PAGE_CACHE_WARM_ON_BOOT" not in worker.get("environment", {})
+    # Production runs the refresher in the worker by default; staging none.
+    assert worker["environment"]["PAGE_CACHE_REFRESH"] == "false"
 
 
 def test_retired_aws_prod_workflow_stays_disabled_and_keeps_its_ci_gate() -> None:
