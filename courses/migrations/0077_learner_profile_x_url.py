@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('courses', '0075_project_review_deadline_rescheduled_from'),
+        ('courses', '0076_course_catalog_duration_from_cohort_dates'),
     ]
 
     operations = [
