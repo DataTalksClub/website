@@ -22,6 +22,7 @@ from playwright.sync_api import Page, ViewportSize, expect
 
 from accounts.models import User
 from courses.models import Cohort, CourseRegistration, Enrollment, RegistrationCampaign
+from courses.services.invite_links import invite_code_for
 from playwright_tests.accessibility_support import assert_accessible_page
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
@@ -53,6 +54,7 @@ def _cohort_page(*, dark: bool) -> tuple[str, User]:
         role=CourseRegistration.Role.DATA_ENGINEER,
         email_confirmed=True,
     )
+    invite_code_for(user)
     Enrollment.objects.create(student=user, course=cohort)
     return reverse("cohort", args=[cohort.course.slug, cohort.identifier]), user
 
