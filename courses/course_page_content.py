@@ -774,6 +774,9 @@ class ProgramUnit:
     # The module's own number (a shared module's slug prefix: 08-deep-learning
     # is module 8 even with no 07 folder); empty counts in teaching order.
     number: str = ""
+    # False for an empty closed shell (no questions): its date still orders
+    # the row but is no deadline anyone can meet, so none is shown.
+    show_due: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -976,7 +979,7 @@ def family_program_schedule(
                 )
             )
             continue
-        due = _as_date(item.due) if dated else None
+        due = _as_date(item.due) if dated and item.show_due else None
         rows.append(
             (
                 ProgramScheduleRow(

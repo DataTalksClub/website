@@ -61,7 +61,7 @@ from courses.models.cohort import (
     Enrollment,
     RegistrationCampaign,
 )
-from courses.models.homework import HomeworkState
+from courses.models.homework import HomeworkState, Question
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.models.shared_curriculum import CohortSharedModule, SharedModule
@@ -1411,10 +1411,22 @@ def _family_program_inputs(
                     number=str(module_number(module.slug, position)),
                 )
             )
+        unclaimed = [homework for homework in homeworks if homework.pk not in claimed]
+        with_questions = set(
+            Question.objects.filter(homework__in=unclaimed).values_list("homework_id", flat=True)
+        )
         extra = [
-            ProgramUnit(title=row.title, summary=row.summary, due=homework.due_date)
-            for homework in homeworks
-            if homework.pk not in claimed
+            ProgramUnit(
+                title=row.title,
+                summary=row.summary,
+                due=homework.due_date,
+                # An empty closed shell has no deadline to meet.
+                show_due=not (
+                    homework.state == HomeworkState.CLOSED.value
+                    and homework.pk not in with_questions
+                ),
+            )
+            for homework in unclaimed
             for row in family_syllabus_rows([homework])
         ]
     else:

@@ -563,6 +563,18 @@ class FamilyProgramScheduleTests(SimpleTestCase):
             [row.number for row in section.rows if row.kind == "module"], ["1", "2", "3"]
         )
 
+    def test_an_empty_closed_shell_keeps_its_slot_but_shows_no_deadline(self):
+        section = self.build(
+            extra=(ProgramUnit("Closed shell", due=date(2026, 10, 7), show_due=False),)
+        )
+
+        titles = [row.title for row in section.rows]
+        self.assertEqual(titles.index("Closed shell"), 3)
+        shell = section.rows[3]
+        self.assertEqual(
+            (shell.kind, shell.when, shell.when_label, shell.done), ("homework", None, "", False)
+        )
+
     def test_a_module_badge_is_the_modules_own_number(self):
         # ML Zoomcamp has no 07 module: 08-deep-learning is module 8 on the
         # rail, the module page and its homework, so the badge says 8 too.
