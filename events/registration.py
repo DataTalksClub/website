@@ -18,12 +18,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    from community_base.events.models import EventSeries
 
 #: How long the link in an email registration's confirmation message works.
 EVENT_VERIFICATION_TTL = timedelta(hours=24)
@@ -124,6 +127,7 @@ def register_seat(
     """
 
     from community_base.events.models import EventRegistration
+    from community_base.events.registration import clear_series_seat_source
 
     from accounts.services.newsletter_consent import record_signup_email_choice
     from courses.services import email_verification
@@ -173,6 +177,7 @@ def register_seat(
         registration.event = identity
         confirmed_before = not created and registration.status == Status.CONFIRMED
         if not created and registration.status in {Status.CANCELLED, Status.EXPIRED}:
+            clear_series_seat_source(registration)
             registration.version += 1
             registration.status = initial_status
             registration.original_email = email.strip()
@@ -236,3 +241,29 @@ def register_seat(
         # told after commit (once per registration version).
         queue_event_newsletter_consent(registration)
     return Seat(registration, created, confirmed_before)
+
+
+@transaction.atomic
+def skip_series_session(series: EventSeries, user: Any, public_id: int) -> bool:
+    """Cancel this series seat and record the per-session opt-out together."""
+
+    from community_base.events.models import EventRegistration, EventSeries, SeriesRegistration
+    from community_base.events.registration import is_series_seat, unregister_from_event
+
+    series = EventSeries.objects.select_for_update(of=("self",), no_key=True).get(pk=series.pk)
+    if not SeriesRegistration.objects.filter(series=series, user=user).exists():
+        return False
+    event = (
+        series.events.select_for_update(of=("self",))
+        .filter(public_id=public_id, start_datetime__gt=timezone.now(), status="upcoming")
+        .first()
+    )
+    if event is None:
+        return False
+    seat = EventRegistration.objects.filter(
+        event=event, user=user, status=EventRegistration.Status.CONFIRMED
+    ).first()
+    if seat is None or not is_series_seat(seat):
+        return False
+    _, changed = unregister_from_event(event, user)
+    return changed

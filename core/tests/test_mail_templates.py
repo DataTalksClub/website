@@ -42,6 +42,7 @@ EXPECTED_KEYS = frozenset(
         "application-rejected",
         "certificate-ready",
         "course-announcement",
+        "cohort-session-invitation",
         "course-interest-confirm",
         "course-cohort-announced",
         "course-registered",
@@ -70,6 +71,8 @@ EXPECTED_KEYS = frozenset(
         "slack-join-suspended",
         "survey-tree",
         "service_announcement",
+        "series-registration-confirmed",
+        "series-session-added",
     }
 )
 

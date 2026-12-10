@@ -1,6 +1,6 @@
 """The action-handler registry every onboarding signup goes through.
 
-Each action kind (``slack``, ``newsletter``, ``event``, ``course``,
+Each action kind (``slack``, ``newsletter``, ``event``, ``series``, ``course``,
 ``download``, and later ``partner``) registers one handler:
 
 * ``validate(context) -> dict`` cleans the opaque context when the intent is
@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from .models import PendingIntent
 
 #: The action kinds the engine knows about.  Only registered kinds can start.
-KNOWN_ACTIONS = ("slack", "newsletter", "event", "course", "download", "partner")
+KNOWN_ACTIONS = ("slack", "newsletter", "event", "series", "course", "download", "partner")
 
 
 @dataclass(frozen=True)

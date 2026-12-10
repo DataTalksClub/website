@@ -30,10 +30,9 @@ retryable job keyed per registration and trigger stage, so a retry or a
 repeated click never creates a second seat or a second email, and a failure
 here never fails the signup itself.
 
-Events added to the series *after* a learner signed up are not back-filled
-here: the package's series fan-out (``SeriesRegistration``) is deliberately not
-used -- it re-confirms explicitly cancelled seats and bypasses this site's
-seat metadata -- so a later occurrence is joined on that event's own page.
+Events published or attached to the series after a learner signed up are
+handled by the separate cohort invitation, even if this signup job runs late.
+Standing series registration is independent of these course signup seats.
 """
 
 from __future__ import annotations
@@ -42,8 +41,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from community_base.events.audiences import INVITE_AUDIENCES_HANDLER
 from community_base.events.models import Event, EventRegistration
 from community_base.jobs import dispatch_after_commit
+from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import RetryableJobError
 from community_base.kernel.access import can_access
@@ -240,7 +241,9 @@ def _send_one_confirmation(seat: Any, registration_id: int) -> None:
     )
 
 
-def register_signup_events(registration_id: int, *, now=None) -> SignupEventsResult:
+def register_signup_events(
+    registration_id: int, *, now=None, signup_cutoff=None
+) -> SignupEventsResult:
     """Give a confirmed signup its seats; idempotent, one event at a time.
 
     A failure on one event is logged and recorded in ``failed``; the other
@@ -265,8 +268,27 @@ def register_signup_events(registration_id: int, *, now=None) -> SignupEventsRes
     if link is None:
         return SignupEventsResult(reason="no_linked_events")
     result = SignupEventsResult(reason="done")
+    events = linked_events(link)
+    if signup_cutoff is not None:
+        # A newly joined occurrence can have an older publication date when
+        # the operator attaches it already published. Its invitation intent
+        # records when it joined the cohort's series.
+        newly_joined = set(
+            JobIntent.objects.filter(
+                handler=INVITE_AUDIENCES_HANDLER,
+                payload__series_id=link.event_series_id,
+                payload__event_id__in=[event.pk for event in events],
+                created_at__gt=signup_cutoff,
+            ).values_list("payload__event_id", flat=True)
+        )
+        events = [
+            event
+            for event in events
+            if event.pk not in newly_joined
+            and (event.published_at is None or event.published_at <= signup_cutoff)
+        ]
     new_seats = []
-    for event in sorted(linked_events(link), key=lambda item: (item.start_datetime, item.pk)):
+    for event in sorted(events, key=lambda item: (item.start_datetime, item.pk)):
         try:
             outcome, seat = _create_seat(event, user, registration.pk, now)
         except Exception:
@@ -339,12 +361,14 @@ def queue_signup_events_for_ids(registration_ids, *, stage: str) -> None:
 
 
 def run_signup_events_job(context: JobContext, payload: JobPayload) -> None:
-    del context
     registration_id = payload.get("registration_id")
     if not isinstance(registration_id, int) or isinstance(registration_id, bool):
         raise ValueError("invalid_registration_id")
+    cutoff = None
+    if context is not None:
+        cutoff = JobIntent.objects.values_list("created_at", flat=True).get(pk=context.job_id)
     with transaction.atomic():
-        result = register_signup_events(registration_id)
+        result = register_signup_events(registration_id, signup_cutoff=cutoff)
     if result.failed:
         raise RetryableJobError("cohort_signup_events_failed")
 

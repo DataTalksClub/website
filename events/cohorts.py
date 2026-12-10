@@ -167,6 +167,7 @@ def ensure_cohort_series(cohort: Any, event: Event) -> None:
     """
 
     from community_base.events.series_sync import reconcile_package_cohort_events
+    from community_base.events.services import series_occurrence_joined
 
     from event_registrants.models import CohortSignupEvents
     from events.publication import completeness_gaps
@@ -191,6 +192,10 @@ def ensure_cohort_series(cohort: Any, event: Event) -> None:
     if signup.event_series_id is None:
         CohortSignupEvents.objects.filter(pk=signup.pk).update(event_series_id=report.series_id)
     event.refresh_from_db(fields=("event_series", "series_position"))
+    # This is the live assignment path. The historical backfill calls the
+    # reconciliation helper directly, without triggering invitations.
+    if event.pk in report.linked_event_ids and event.event_series_id == report.series_id:
+        series_occurrence_joined(event)
 
 
 def _touch(event: Event) -> None:

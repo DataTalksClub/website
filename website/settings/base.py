@@ -675,6 +675,10 @@ COMMUNITY_BASE: dict[str, Any] = {
     # D4.1: canonical event routes carry the public ID, as they always
     # have on this site; slug-only spellings redirect.
     "EVENT_URL_STYLE": "public_id",
+    "EVENT_ENROLLMENT_GATE": "events.series_registration.may_enroll_series_member",
+    "EVENT_ENROLLMENT_SEATER": "events.series_registration.seat_series_member",
+    "EVENT_SERIES_AUDIENCE_PROVIDER": "events.series_mail.course_audience",
+    "EVENT_AUDIENCE_INVITATION_MAILER": "events.series_mail.invite_course_recipients",
     # Speakers are package Host rows; the site people catalogue owns
     # their profile pages, so the package resolves the path through
     # this hook at read time instead of storing a copy.

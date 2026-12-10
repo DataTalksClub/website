@@ -7,11 +7,17 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from allauth.account.models import EmailAddress
 from community_base.events.models import VISIBILITY_PUBLIC, Event, EventHost, EventSeries, Host
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
 from events.queries import _cached_published_records
+from onboarding.models import EntranceAnswers
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
@@ -69,6 +75,9 @@ def _seed_series_fixture() -> tuple[EventSeries, Event, Event]:
 
 def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -> None:
     series, upcoming, past = _seed_series_fixture()
+    page.context.add_cookies(
+        [{"name": "dtc_analytics_consent", "value": "v1.deny", "url": live_server.url}]
+    )
     screenshots_dir = Path(".tmp/event-series-review")
     screenshots_dir.mkdir(parents=True, exist_ok=True)
 
@@ -77,7 +86,11 @@ def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -
     page.goto(f"{live_server.url}/events/series/{series.slug}", wait_until="networkidle")
 
     expect(page.get_by_role("heading", level=1, name=series.name)).to_be_visible()
-    expect(page.get_by_test_id("series-next-cta")).to_be_visible()
+    register = page.get_by_role("link", name="Register for all sessions")
+    expect(register).to_be_visible()
+    expect(register).to_have_attribute(
+        "href", f"{reverse('login')}?next=%2Fevents%2Fseries%2F{series.slug}"
+    )
     expect(page.get_by_test_id("series-upcoming-section")).to_contain_text(upcoming.title)
     expect(page.get_by_test_id("series-past-section")).to_contain_text(past.title)
     page.screenshot(path=str(screenshots_dir / "series-desktop.png"), full_page=True)
@@ -113,3 +126,49 @@ def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -
     assert chip_box is not None and card_box is not None
     assert chip_box["x"] + chip_box["width"] <= card_box["x"] + card_box["width"] + 1
     page.screenshot(path=str(screenshots_dir / "events-list-badge-mobile-360.png"), full_page=False)
+
+
+def test_signed_in_series_registration_design_and_cancel(page: Page, live_server) -> None:
+    series, upcoming, _past = _seed_series_fixture()
+    member = get_user_model().objects.create_user(
+        username="synthetic-series-member", email="synthetic-series-member@example.test"
+    )
+    EmailAddress.objects.create(user=member, email=member.email, verified=True)
+    EntranceAnswers.objects.create(
+        user=member,
+        who="Synthetic member",
+        what="Study data engineering",
+        not_working=True,
+        answered_at=timezone.now(),
+    )
+    client = Client()
+    client.force_login(member)
+    cookie = settings.SESSION_COOKIE_NAME
+    page.context.add_cookies(
+        [
+            {"name": cookie, "value": client.cookies[cookie].value, "url": live_server.url},
+            {"name": "dtc_analytics_consent", "value": "v1.deny", "url": live_server.url},
+        ]
+    )
+    series_url = f"{live_server.url}/events/series/{series.slug}"
+    page.goto(series_url)
+    page.get_by_role("button", name="Register for all sessions").click()
+    expect(page.get_by_test_id("series-registration-active")).to_be_visible()
+    expect(page.get_by_role("button", name=f"Skip this session: {upcoming.title}")).to_be_visible()
+
+    screenshots_dir = Path(".tmp/event-series-review")
+    screenshots_dir.mkdir(parents=True, exist_ok=True)
+    for width, height in ((1440, 900), (1920, 1080), (390, 844), (360, 800)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        page.screenshot(
+            path=str(screenshots_dir / f"series-registered-{width}.png"), full_page=True
+        )
+        if width in (1440, 360):
+            page.screenshot(
+                path=str(screenshots_dir / f"series-registered-{width}x{height}-viewport.png")
+            )
+
+    page.get_by_role("button", name="Cancel series registration").click()
+    expect(page.get_by_role("button", name="Register for all sessions")).to_be_visible()
+    expect(page.get_by_test_id("series-registration-active")).to_have_count(0)

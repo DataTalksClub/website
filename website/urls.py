@@ -23,6 +23,7 @@ from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
 from courses.views.module_homework import save_embedded_answer
 from courses.views.shared_course_assets import shared_course_asset
+from events import series_registration_views
 from onboarding import views as onboarding_views
 from slack_access import join_views as slack_join_views
 from studio_courses import urls as studio_course_urls
@@ -219,6 +220,21 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": MEDIA_KIT_URL},
         name="media-kit-slash-redirect",
+    ),
+    path(
+        "events/series/<slug:slug>/register",
+        series_registration_views.register,
+        name="event-series-register",
+    ),
+    path(
+        "events/series/<slug:slug>/cancel",
+        series_registration_views.cancel,
+        name="event-series-cancel",
+    ),
+    path(
+        "events/series/<slug:slug>/sessions/<int:public_id>/skip",
+        series_registration_views.skip,
+        name="event-series-skip",
     ),
     path("", include("content.public_urls")),
     # Managed shared-curriculum lesson assets (schema-2 imports).  The path is

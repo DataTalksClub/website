@@ -185,11 +185,15 @@ class EventSeriesPublicAndAdminTests(TestCase):
         with Image.open(io.BytesIO(social_png.content)) as img:
             self.assertEqual(img.size, (1200, 630))
 
-    def test_empty_and_inactive_series_return_404_and_hidden_returns_noindex(self) -> None:
+    def test_empty_hidden_and_inactive_series_return_404_and_hidden_returns_noindex(self) -> None:
         EventSeries.objects.create(
-            name="Empty Series", slug="empty-series", cadence="none", is_active=True
+            name="Empty Hidden Series",
+            slug="empty-hidden-series",
+            cadence="none",
+            is_active=True,
+            visibility=VISIBILITY_HIDDEN,
         )
-        self.assertEqual(self.client.get("/events/series/empty-series").status_code, 404)
+        self.assertEqual(self.client.get("/events/series/empty-hidden-series").status_code, 404)
 
         inactive = EventSeries.objects.create(
             name="Inactive Series", slug="inactive-series", cadence="none", is_active=False

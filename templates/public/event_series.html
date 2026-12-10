@@ -1,4 +1,4 @@
-{% load breadcrumbs seo static people design_system %}
+{% load breadcrumbs seo static people design_system series_signup %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -43,6 +43,7 @@
     {% endif %}
   >
     {% include "core/_site_shell_head.html" %}
+    {% series_signup series user upcoming_groups as signup %}
     <main id="main-content" tabindex="-1">
       <section class="band band-cream series-hero" aria-labelledby="series-heading">
         <div class="shell shell-reading">
@@ -61,13 +62,31 @@
             </div>
           {% endif %}
           <div class="series-actions">
-            {% if next_upcoming_event %}
+            {% url 'event-series-register' slug=series.slug as register_url %}
+            {% if signup.registered %}
+              <div class="callout callout-info series-registration" data-testid="series-registration-active">
+                <p><strong>You're registered for this series.</strong></p>
+                <p>New sessions you're eligible for are added to your registration automatically.</p>
+                <form method="post" action="{% url 'event-series-cancel' slug=series.slug %}">
+                  {% csrf_token %}
+                  <button type="submit" class="cta cta-secondary cta-compact interactive-lift">
+                    Cancel series registration
+                  </button>
+                </form>
+              </div>
+            {% elif user.is_authenticated %}
+              {% if signup.can_register %}
+                {% include "forms/_signup_form.html" with form=signup.form action=register_url csrf=True required_note="no" form_class="series-register-form" form_id="series-register-cta" submit_label="Register for all sessions" %}
+              {% else %}
+                <p>Registration for this series requires additional access.</p>
+              {% endif %}
+            {% else %}
               <a
                 class="cta cta-primary cta-compact interactive-lift"
-                href="{{ next_upcoming_event.public_path }}"
-                data-testid="series-next-cta"
+                href="{{ account_login_url }}"
+                data-testid="series-register-cta"
               >
-                Register for next session
+                Register for all sessions
               </a>
             {% endif %}
             {% if series_course %}
@@ -84,22 +103,30 @@
                 {{ upcoming_count }} upcoming · {{ past_count }} past
               {% elif upcoming_count %}
                 {{ upcoming_count }} upcoming {{ upcoming_count|pluralize:"session,sessions" }} · Free &amp; live online
-              {% else %}
+              {% elif past_count %}
                 {{ past_count }} past {{ past_count|pluralize:"session,sessions" }}
               {% endif %}
             </p>
           </div>
+          {% if signup.can_register and not signup.registered %}
+            <p class="series-registration-help">Sign up once for eligible upcoming sessions and any new sessions added to the series.</p>
+          {% endif %}
         </div>
       </section>
 
       <section class="band band-lavender series-sessions" aria-label="Series sessions">
         <div class="shell shell-reading">
-          {% if upcoming_groups %}
+          {% if signup.upcoming_groups %}
             <div class="series-group" data-testid="series-upcoming-section">
               <h2 class="series-section-heading" id="series-upcoming-heading">
                 Upcoming sessions <span class="series-count">({{ upcoming_count }})</span>
               </h2>
-              {% include "public/_event_timeline.html" with groups=upcoming_groups event_view="series-upcoming" hide_series_chip=True show_registration_state=True only %}
+              {% include "public/_event_timeline.html" with groups=signup.upcoming_groups event_view="series-upcoming" hide_series_chip=True show_registration_state=True series=series csrf_token=csrf_token only %}
+            </div>
+          {% else %}
+            <div class="series-group" data-testid="series-upcoming-section">
+              <h2 class="series-section-heading">Upcoming sessions</h2>
+              <p>No upcoming sessions are scheduled yet.</p>
             </div>
           {% endif %}
 

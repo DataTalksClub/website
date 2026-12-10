@@ -247,8 +247,8 @@ wheels = [
 
 [[package]]
 name = "community-base"
-version = "0.5.48.1"
-source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.48.1#c6be5b8ea49cf9c5dc19392934cd7130923576e6" }
+version = "0.5.51"
+source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.51#0ef64fc6a4640a900bed68c4c1e9625f0886742a" }
 dependencies = [
     { name = "apispec" },
     { name = "cryptography" },
@@ -366,7 +366,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "click", specifier = ">=8.1.0" },
-    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.48.1" },
+    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.51" },
     { name = "httpx", specifier = ">=0.27.0" },
 ]
 

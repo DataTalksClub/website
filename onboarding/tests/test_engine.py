@@ -81,7 +81,9 @@ class ModelAndRegistryTests(TestCase):
         self.assertEqual(answers.work_answer, "Not currently working (career break)")
 
     def test_builtin_handlers_are_registered_and_unknown_kinds_refused(self):
-        self.assertEqual(registered_kinds(), ("slack", "newsletter", "event", "course", "download"))
+        self.assertEqual(
+            registered_kinds(), ("slack", "newsletter", "event", "series", "course", "download")
+        )
 
         class Bogus:
             kind = "bogus"

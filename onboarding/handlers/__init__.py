@@ -7,6 +7,7 @@ from .course import CourseHandler
 from .download import DownloadHandler
 from .event import EventHandler
 from .newsletter import NewsletterHandler
+from .series import SeriesHandler
 from .slack import SlackHandler
 
 
@@ -15,6 +16,7 @@ def register_builtin_handlers() -> None:
         SLACK_HANDLER,
         NEWSLETTER_HANDLER,
         EVENT_HANDLER,
+        SERIES_HANDLER,
         COURSE_HANDLER,
         DOWNLOAD_HANDLER,
     ):
@@ -24,5 +26,6 @@ def register_builtin_handlers() -> None:
 SLACK_HANDLER = SlackHandler()
 NEWSLETTER_HANDLER = NewsletterHandler()
 EVENT_HANDLER = EventHandler()
+SERIES_HANDLER = SeriesHandler()
 COURSE_HANDLER = CourseHandler()
 DOWNLOAD_HANDLER = DownloadHandler()

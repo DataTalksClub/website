@@ -38,5 +38,5 @@ def resolve_mail_preference(*, purpose: str, category: str, to: str, user):
         return True
 
     if getattr(user, field, None) is False:
-        return f"opted out of {category}"
+        return "preference_suppressed"
     return True

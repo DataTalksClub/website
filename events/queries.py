@@ -838,10 +838,10 @@ def event_series_public_detail(
 ) -> tuple[EventSeries, tuple[dict[str, Any], ...]] | None:
     """Return ``(series, records)`` for a publicly reachable active series, or ``None``.
 
-    An inactive series or a series with no published events returns ``None``
-    (public route answers 404).  A hidden series (``visibility='hidden'``) that
-    is active and has published events is still returned so direct links work;
-    the view marks it ``noindex``.
+    An active public series accepts standing signup even before its first
+    session is published. An inactive or empty hidden series returns ``None``.
+    A hidden series with published events still works by direct link and the
+    page is marked ``noindex``.
     """
 
     series = EventSeries.objects.filter(slug=slug, is_active=True).first()
@@ -852,7 +852,7 @@ def event_series_public_detail(
         for record in published_event_records()
         if record.get("series") is not None and record["series"]["id"] == series.pk
     )
-    if not records:
+    if not records and series.is_hidden:
         return None
     # Sort chronologically (oldest first) for the series schedule, breaking ties
     # by series_position then public_id.

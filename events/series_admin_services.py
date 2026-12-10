@@ -15,7 +15,7 @@ from community_base.events.models import (
     EventSeries,
 )
 from community_base.events.series_lookup import EventSeriesLookupStatus, resolve_event_series
-from community_base.events.services import detach_event_from_series
+from community_base.events.services import attach_event_to_series, detach_event_from_series
 from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -306,20 +306,10 @@ def attach_event_to_series_admin(
     series = _require_series(series_ref)
     event = _require_event(payload.get("event_id") or payload.get("event"))
     position = _parse_optional_int(payload.get("position"), field="position")
-    with transaction.atomic():
-        locked = Event.objects.get(pk=event.pk)
-        if position is None and locked.event_series_id != series.pk:
-            taken = list(
-                Event.objects.filter(
-                    event_series=series, series_position__isnull=False
-                ).values_list("series_position", flat=True)
-            )
-            position = (max(taken) + 1) if taken else 1
-        locked.event_series = series
-        if position is not None:
-            locked.series_position = position
-        locked.save(update_fields=["event_series", "series_position", "updated_at"])
-        event = locked
+    try:
+        event = attach_event_to_series(event, series, position=position)
+    except DjangoValidationError as exc:
+        raise EventAdminError("; ".join(exc.messages), status=400, code="validation_error") from exc
     _audit(
         "events.series.event_attached",
         series,

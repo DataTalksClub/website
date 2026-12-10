@@ -1,0 +1,69 @@
+"""Complete a standing event-series signup after the entrance questionnaire."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from community_base.events.models import EventSeries
+from community_base.events.registration import register_for_series
+from community_base.kernel.access import can_access
+from django.core.exceptions import ValidationError
+from django.urls import reverse
+
+from ..models import PendingIntent
+from ..registry import CompletionResult, HandlerBase, PageCopy
+
+SERIES_KEY = "series"
+
+
+def _active_series(context: Mapping[str, Any]) -> EventSeries | None:
+    raw = context.get(SERIES_KEY)
+    if not isinstance(raw, str) or not raw.isdigit():
+        return None
+    from events.series_registration import series_signup_available
+
+    series = EventSeries.objects.filter(pk=int(raw), is_active=True).first()
+    return series if series is not None and series_signup_available(series) else None
+
+
+class SeriesHandler(HandlerBase):
+    kind = SERIES_KEY
+    title = "register for an event series"
+    return_to_result = True
+    result_label = "Open the series page"
+    requires_context = True
+    requires_confirmed_address = True
+
+    def validate(self, context: Mapping[str, Any]) -> dict[str, Any]:
+        series = _active_series(context)
+        if series is None:
+            raise ValidationError("This event series is unavailable.")
+        return {SERIES_KEY: str(series.pk)}
+
+    def describe(self, context: Mapping[str, Any]) -> str:
+        series = _active_series(context)
+        return f"register for {series.name}" if series else self.title
+
+    def page_copy(self, context: Mapping[str, Any]) -> PageCopy:
+        series = _active_series(context)
+        return PageCopy(
+            title=f"Register for {series.name}" if series else "Register for an event series",
+            lede="Tell us a little about yourself, then confirm your email to register.",
+            submit="Register for all sessions",
+        )
+
+    def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
+        series = _active_series(intent.context or {})
+        if series is None or not can_access(user, series):
+            return CompletionResult(
+                url=reverse("events"),
+                message="This event series is no longer available.",
+                followup=False,
+            )
+        register_for_series(series, user)
+        return CompletionResult(
+            url=reverse("event-series-detail", kwargs={"slug": series.slug}),
+            message=f"You're registered for {series.name}.",
+            followup=False,
+        )

@@ -12,8 +12,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import mistune
-from community_base.events import registration as _package_registration
-from community_base.events import services as _package_services
 from community_base.events.models import Event, EventHost, EventRegistration, EventReminder, Host
 from community_base.events.services import cancel_event, publish_event
 from community_base.kernel.services import ServiceContext
@@ -390,46 +388,6 @@ def _publish(event: Event) -> Event:
     except EventNotPublishable as exc:
         raise EventAdminError(exc.messages[0], code="event_not_publishable") from exc
     return publish_event(event)
-
-
-def _enroll_series_registrants_without_outer_join_lock(event: Event) -> Any:
-    """Series enrolment for a site that has no event series.
-
-    ``community_base``'s ``publish_event`` ends with
-    ``enroll_series_registrants_in_event``, which runs
-    ``select_for_update().select_related("event_series")``.  PostgreSQL refuses
-    ``FOR UPDATE`` over the nullable side of that outer join, so on production
-    every publish failed with ``internal_error`` (SQLite, which the tests use,
-    ignores ``FOR UPDATE``).  Lock the event row alone and, when it belongs to no
-    series (every event on this site), return the package's own "nothing to do"
-    summary; only a series event falls through to the package implementation.
-    """
-
-    series_id = (
-        Event.objects.select_for_update()
-        .filter(pk=event.pk)
-        .values_list("event_series_id", flat=True)
-        .first()
-    )
-    if series_id is None:
-        return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
-    # A referral-gated event seats people only through its own page
-    # (``events.registration_rules``); a series subscription is no side door.
-    from events.registration_rules import is_gated
-
-    if is_gated(event):
-        return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
-    from community_base.events.models import SeriesRegistration
-
-    # SeriesRegistration has no status: a row is a live subscription.
-    if not SeriesRegistration.objects.filter(series_id=series_id).exists():
-        return _package_registration.SeriesEnrollmentSummary(0, 0, 0, 0, 1)
-    return _package_registration.enroll_series_registrants_in_event(event)
-
-
-_package_services.enroll_series_registrants_in_event = (
-    _enroll_series_registrants_without_outer_join_lock
-)
 
 
 def _sync_event_speakers(event: Event, speaker_shorts: list[str]) -> None:
@@ -891,8 +849,8 @@ def _create_event(
     _consume_staged_picture(data.get("picture"))
     if data.get("sponsors") is not None:
         _apply_sponsors(event, data["sponsors"])
-    _apply_cohort(event, data)
     _apply_registration_rule(event, data)
+    _apply_cohort(event, data)
 
     if publish_now:
         event = _publish(event)
@@ -1029,10 +987,6 @@ def update_event(
     if "sponsors" in data and data["sponsors"] is not None:
         _apply_sponsors(event, data["sponsors"])
         _forget_loaded_relations(event, "sponsors")
-    if "cohort" in data or data.get("cohort_qna_host") is not None:
-        _apply_cohort(event, data)
-        _forget_loaded_relations(event, "cohort")
-
     config = _operator_config(event)
     stored_config = _field_values(config)
     if "reminder_intervals" in data:
@@ -1048,6 +1002,9 @@ def update_event(
     if _field_values(config) != stored_config:
         config.save()
     _apply_registration_rule(event, data)
+    if "cohort" in data or data.get("cohort_qna_host") is not None:
+        _apply_cohort(event, data)
+        _forget_loaded_relations(event, "cohort")
 
     if data.get("publish") is True and event.status == "draft":
         event = _publish(event)

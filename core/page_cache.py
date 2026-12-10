@@ -860,6 +860,7 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         "courses.wrappedshare",
         "courses.leaderboardcomplaint",
         "cb_curriculum.unitprogress",
+        "events.eventaudienceinvitation",
         "events.eventintegrationattempt",
         # A lazily rendered social card: pages name its URL from their own
         # content, so storing the picture never changes a page's bytes.
