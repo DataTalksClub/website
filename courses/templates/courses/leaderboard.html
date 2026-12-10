@@ -247,7 +247,7 @@
           {% endif %}
           {% if current_student_enrollment %}
             <aside class="panel panel-mint panel-outlined leaderboard-you" aria-labelledby="your-record-heading">
-              <h2 id="your-record-heading">Your Record</h2>
+              <h2 id="your-record-heading">Your record</h2>
               <p class="leaderboard-you-score">
                 <a class="band-link" href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=current_student_enrollment.id %}">Your total score: {{ current_student_enrollment.total_score }}</a>
                 {% if current_student_position %}

@@ -268,7 +268,7 @@ class CourseLeaderboardViewTestBase(TestCase):
         self.assertEqual(current_enrollment_id, self.enrollment.id)
 
     def assert_current_student_record_visible(self, response):
-        self.assertContains(response, "Your Record")
+        self.assertContains(response, "Your record")
         self.assertContains(response, "Your total score: 95")
         self.assertContains(response, "Position: 2")
         self.assertContains(response, "Display name: TestUser")
@@ -353,7 +353,7 @@ class CourseLeaderboardViewTestBase(TestCase):
         self.assertIsNone(current_enrollment_id)
 
     def assert_no_current_record_visible(self, response):
-        self.assertNotContains(response, "Your Record")
+        self.assertNotContains(response, "Your record")
         self.assertNotContains(response, "Your total score")
         self.assertNotContains(response, "Display name")
         self.assertNotContains(response, "Jump to your record")

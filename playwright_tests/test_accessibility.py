@@ -1232,7 +1232,7 @@ def _learner_scenario(recorder: ScenarioRecorder) -> set[str]:
             "Already have an account?",
         ),
         ("learner.dashboard", "dashboard", None),
-        ("learner.enrollment", "enrollment", "Edit Enrollment Details"),
+        ("learner.enrollment", "enrollment", "Edit enrollment details"),
         ("learner.homework", "homework", None),
         ("learner.project", "project", None),
         ("learner.peer-review", "peer-review", None),
