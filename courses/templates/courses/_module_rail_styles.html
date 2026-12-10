@@ -421,14 +421,44 @@
         padding-inline: var(--space-2);
       }
 
+      .course-rail-top {
+        align-items: center;
+        display: flex;
+        gap: var(--space-2);
+        justify-content: space-between;
+        margin-bottom: var(--space-2);
+      }
+
       .course-rail-back {
+        align-items: center;
         color: var(--muted);
+        display: inline-flex;
         font-size: 0.85rem;
         font-weight: 700;
-        margin-bottom: var(--space-2);
+        gap: 0.25rem;
         min-height: 1.75rem;
+        min-width: 0;
         overflow-wrap: anywhere;
         text-decoration: none;
+      }
+
+      .course-rail-toggle {
+        border: var(--border-soft);
+        border-radius: var(--radius-control);
+        color: var(--muted);
+        height: 2rem;
+        width: 2rem;
+      }
+
+      .course-rail-toggle:hover {
+        background: var(--lavender-deep);
+        color: var(--ink);
+      }
+
+      .course-rail-toggle svg {
+        height: 1.05rem;
+        stroke-width: 1.75;
+        width: 1.05rem;
       }
 
       .course-rail-back:hover {

@@ -1,0 +1,11 @@
+<script>
+  (function () {
+    var collapsed = false;
+    try {
+      collapsed = localStorage.getItem('moduleRailCollapsed') === 'true';
+    } catch (error) {}
+    document.documentElement.setAttribute(
+      'data-module-rail', collapsed ? 'collapsed' : 'expanded'
+    );
+  })();
+</script>

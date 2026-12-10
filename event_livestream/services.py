@@ -233,10 +233,18 @@ def retry_livestream(
 # --- reconcile -------------------------------------------------------------
 
 
+_SECRET_LIKE = re.compile(r"https?://\S+|[A-Za-z0-9_\-]{32,}")
+
+
+def _safe_error_text(message: str) -> str:
+    """Provider text for the operator: no URLs and no long token-like strings."""
+    return _SECRET_LIKE.sub("[redacted]", message)[:300]
+
+
 def _record_error(row: EventLivestream, error: DapierError, now: datetime) -> None:
     row.attempts += 1
     row.last_error_code = error.code
-    row.last_error_message = error.message[:300]
+    row.last_error_message = _safe_error_text(error.message)
     row.last_error_at = now
     if error.code == "missing_scopes":
         row.provider_ready = False

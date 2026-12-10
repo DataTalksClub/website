@@ -15,6 +15,10 @@
   <meta name="robots" content="noindex">
 {% endblock %}
 
+{% block head_extra %}
+  {% if shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_prepaint.html" %}{% endif %}
+{% endblock %}
+
 {% block extra_styles %}
   {{ block.super }}
   {% if shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_styles.html" %}{% endif %}

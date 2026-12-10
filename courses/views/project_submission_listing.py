@@ -1,4 +1,6 @@
-from django.core.paginator import Paginator
+from typing import cast
+
+from django.core.paginator import Page, Paginator
 from django.db.models import Count, Q
 
 from courses.models.project import (
@@ -17,13 +19,89 @@ from courses.votes import PROJECT_VOTES_PER_PROJECT
 PROJECT_SUBMISSIONS_PAGE_SIZE = 25
 
 
-def project_submissions_page(request, project, viewer_state, submissions_list=None):
+class _CountOnlySequence:
+    """Stands in for the paginated list when only one page's rows are hydrated."""
+
+    def __init__(self, count: int) -> None:
+        self._count = count
+
+    def count(self) -> int:
+        return self._count
+
+    def __len__(self) -> int:
+        return self._count
+
+
+class _PublicEnrollmentRef:
+    """Lightweight enrollment stand-in for cached anonymous project list rows."""
+
+    __slots__ = ("display_name", "id", "pk")
+
+    def __init__(self, enrollment_id: int, display_name: str) -> None:
+        self.id = enrollment_id
+        self.pk = enrollment_id
+        self.display_name = display_name
+
+
+class _PublicProjectSubmissionRow:
+    """Lightweight submission stand-in built only for the requested page's rows."""
+
+    def __init__(self, row: tuple) -> None:
+        (
+            pk,
+            github_link,
+            passed,
+            project_score,
+            repo_status,
+            vote_count,
+            review_count,
+            enrollment_id,
+            enrollment_display_name,
+        ) = row
+        self.id = pk
+        self.pk = pk
+        self.github_link = github_link
+        self.passed = passed
+        self.project_score = project_score
+        self.repo_status = repo_status
+        self.vote_count = vote_count
+        self.review_count = review_count
+        self.enrollment_id = enrollment_id
+        self.enrollment = _PublicEnrollmentRef(enrollment_id, enrollment_display_name)
+
+
+def project_submissions_page(
+    request,
+    project,
+    viewer_state,
+    submissions_list=None,
+    *,
+    public_row_tuples: list[tuple] | None = None,
+):
     """Decorate, sort and paginate the assignment's submissions for this viewer.
 
-    ``submissions_list`` is the public row list when the caller already has it
-    (the anonymous list page reads it from the shared cache); every viewer
-    flag is applied here, per request, on top of it.
+    ``public_row_tuples`` is the ordered list of plain value tuples for
+    anonymous visitors (cached per project version): only the requested page's
+    25 rows are wrapped and decorated, avoiding pickling and iterating every
+    Django ORM model instance.
     """
+    if public_row_tuples is not None and not viewer_state.is_authenticated:
+        tuple_page = paginate_project_submissions(request, public_row_tuples)
+        page_rows = [_PublicProjectSubmissionRow(row) for row in tuple_page.object_list]
+        decoration_data = ProjectSubmissionsDecorationData(
+            submissions_list=page_rows,
+            project=project,
+            viewer_state=viewer_state,
+        )
+        decorate_project_submissions(decoration_data)
+        paginator: Paginator = Paginator(
+            cast(list, _CountOnlySequence(len(public_row_tuples))),
+            PROJECT_SUBMISSIONS_PAGE_SIZE,
+        )
+        submissions_page = Page(page_rows, tuple_page.number, paginator)
+        apply_project_group_headings(submissions_page)
+        return submissions_page
+
     if submissions_list is None:
         submissions_list = project_submission_rows(project)
     decoration_data = ProjectSubmissionsDecorationData(
@@ -67,6 +145,23 @@ def paginate_project_submissions(request, submissions):
     paginator = Paginator(submissions, PROJECT_SUBMISSIONS_PAGE_SIZE)
     page_number = request.GET.get("page")
     return paginator.get_page(page_number)
+
+
+def project_submission_row_tuples(project) -> list[tuple]:
+    """Ordered public submission value tuples for an assignment, without ORM hydration."""
+    return list(
+        _project_submissions_queryset(project).values_list(
+            "pk",
+            "github_link",
+            "passed",
+            "project_score",
+            "repo_status",
+            "vote_count",
+            "review_count",
+            "enrollment_id",
+            "enrollment__display_name",
+        )
+    )
 
 
 def project_submission_rows(project) -> list:

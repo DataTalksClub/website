@@ -191,6 +191,13 @@ def module_homework_path(course: Course, module: SharedModule) -> str:
     )
 
 
+def module_homework_step_path(course: Course, module: SharedModule, step: str) -> str:
+    return reverse(
+        "shared_module_homework_step",
+        kwargs={"course_slug": course.slug, "module_slug": module.slug, "homework_step": step},
+    )
+
+
 @dataclass(frozen=True)
 class ReaderEnrollments:
     """The signed-in reader's enrollments in one course family."""
@@ -328,6 +335,78 @@ def archive_placement(module: SharedModule) -> CohortSharedModule | None:
 _QUESTION_HEADING = re.compile(r"^(#{2,3})\s+(?:Question\s+|Q)(\d+)\b", re.IGNORECASE)
 _ANY_HEADING = re.compile(r"^(#{1,6})\s+")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+_SUBMIT_RESULTS_HEADING = re.compile(
+    r"^(#{1,6})\s+(?:Submit(?:\s+the\s+results|\s+your\s+results)?|Submitting\s+the\s+solutions?)\b",
+    re.IGNORECASE,
+)
+
+CLOSEST_MATCH_NOTE = (
+    "If your answer doesn't match any option exactly, select the closest one. "
+    "If it's exactly in between two options, select the higher value."
+)
+
+
+def is_closest_match_question(question: PublicQuestion) -> bool:
+    """Whether ``question`` is a numerical choice question where rounding can vary.
+
+    Float/decimal multiple-choice options (e.g. ``21.2``, ``0.369``) can differ
+    slightly across library versions or rounding, so they carry the closest-match
+    guidance inline.  Exact small integer counts (e.g. ``1, 2, 3, 4``) do not.
+    """
+
+    if question.kind != "choice" or len(question.options) < 2:
+        return False
+    has_decimal = False
+    for option in question.options:
+        cleaned = option.label.strip().strip("`").replace(",", "").rstrip("%").strip()
+        if not cleaned:
+            return False
+        try:
+            float(cleaned)
+        except ValueError:
+            return False
+        if "." in cleaned:
+            has_decimal = True
+    return has_decimal
+
+
+def strip_submit_results_section(markdown: str) -> tuple[str, bool]:
+    """Remove legacy 'Submit the results' sections from inline homework closing prose.
+
+    Inline homework submits directly on the page, so the old GitHub-only
+    'Submit your results here: https://...' block is redundant.  Returns
+    ``(cleaned_markdown, had_closest_match_hint)``.
+    """
+
+    if not markdown.strip():
+        return "", False
+    kept: list[str] = []
+    stripped: list[str] = []
+    skip_level: int | None = None
+    fence: str | None = None
+    for line in markdown.splitlines(keepends=True):
+        fenced = _FENCE.match(line)
+        if fenced:
+            marker = fenced.group(1)[0]
+            fence = None if fence == marker else (fence or marker)
+        if fence is None and not fenced:
+            submit_heading = _SUBMIT_RESULTS_HEADING.match(line)
+            any_heading = _ANY_HEADING.match(line)
+            if submit_heading:
+                skip_level = len(submit_heading.group(1))
+                stripped.append(line)
+                continue
+            if skip_level is not None and any_heading and len(any_heading.group(1)) <= skip_level:
+                skip_level = None
+        if skip_level is not None:
+            stripped.append(line)
+        else:
+            kept.append(line)
+    stripped_text = "".join(stripped).casefold()
+    had_closest_hint = "closest" in stripped_text and (
+        "match" in stripped_text or "between" in stripped_text or "option" in stripped_text
+    )
+    return "".join(kept).strip(), had_closest_hint
 
 
 @dataclass(frozen=True)
@@ -348,6 +427,8 @@ class HomeworkSections:
     #: which becomes the question's label instead of being drawn twice.
     labels: dict[str, str] = field(default_factory=dict)
     leads: dict[str, str] = field(default_factory=dict)
+    #: Guidance shown on the intro step when numerical options may need closest-match selection.
+    closest_match_note: str = ""
 
 
 def split_question_sections(markdown: str) -> tuple[str, list[tuple[int, str, str]], str]:
@@ -552,7 +633,22 @@ def homework_sections(homework: Homework) -> HomeworkSections:
             or len(sections) > len(questions)
         ):
             # Nothing to bind safely: the instructions stay one document.
-            return HomeworkSections(intro_html=render_markdown(rewritten))
+            cleaned_doc, had_closest_hint = strip_submit_results_section(rewritten)
+            note = (
+                CLOSEST_MATCH_NOTE
+                if had_closest_hint or any(is_closest_match_question(q) for q in questions)
+                else ""
+            )
+            return HomeworkSections(
+                intro_html=render_markdown(cleaned_doc) if cleaned_doc else "",
+                closest_match_note=note,
+            )
+        cleaned_closing, had_closest_hint = strip_submit_results_section(closing)
+        note = (
+            CLOSEST_MATCH_NOTE
+            if had_closest_hint or any(is_closest_match_question(q) for q in questions)
+            else ""
+        )
         prompts: dict[str, str] = {}
         labels: dict[str, str] = {}
         leads: dict[str, str] = {}
@@ -566,9 +662,10 @@ def homework_sections(homework: Homework) -> HomeworkSections:
         return HomeworkSections(
             intro_html=render_markdown(intro) if intro else "",
             prompts=prompts,
-            closing_html=render_markdown(closing) if closing else "",
+            closing_html=render_markdown(cleaned_closing) if cleaned_closing else "",
             labels=labels,
             leads=leads,
+            closest_match_note=note,
         )
 
-    return shared_public_value("embedded-homework-sections", build, parts=(homework_id,))
+    return shared_public_value("embedded-homework-sections-v2", build, parts=(homework_id,))

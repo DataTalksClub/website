@@ -4,10 +4,9 @@
  * on a lesson page.  Loaded only by those pages
  * ({% design_system_css "embedded-homework" %}).
  *
- * The homework reads as ONE prose document, like a lesson: the intro, then
- * each authored "Question N" section with its answer directly below its text,
- * then the closing notes.  The answer is a quiet inset under the section, not
- * a card per question, and options are a plain list of radios/checkboxes.
+ * The module homework page splits the assignment into subparts (Introduction,
+ * one step per question with inline answer controls directly inside the prompt,
+ * and Review / Review & submit), with the left module rail listing every step.
  */
 
 .eh-section {
@@ -24,7 +23,11 @@
 }
 
 .eh-main > .callout,
-.eh-form {
+.eh-form,
+.eh-review,
+.eh-step-pills,
+.eh-progress,
+.eh-step-actions {
   max-width: var(--measure);
 }
 
@@ -39,19 +42,71 @@
   min-width: 0;
 }
 
-/* One compact, sticky progress line instead of a row of step pills. */
-.eh-progress {
-  background: var(--page);
-  border-bottom: var(--rule);
+/* Mobile-only compact step pills; on wider screens the left rail lists the steps. */
+.eh-step-pills {
+  margin-top: var(--space-4);
+}
+
+.eh-step-pill-list {
+  display: flex;
+  gap: var(--space-1);
+  list-style: none;
   margin: 0;
-  padding: var(--space-2) 0;
-  position: sticky;
-  top: 0;
-  z-index: 2;
+  overflow-x: auto;
+  padding: 0;
+  scrollbar-width: none;
+}
+
+.eh-step-pill-list::-webkit-scrollbar {
+  display: none;
+}
+
+.eh-step-pill-list > li {
+  flex: 1 0 2.25rem;
+}
+
+.eh-step-pill {
+  align-items: center;
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  display: flex;
+  font-size: 0.85rem;
+  font-weight: 700;
+  gap: 0.2rem;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0 var(--space-2);
+  text-decoration: none;
+}
+
+.eh-step-pill.is-done {
+  background: var(--mint);
+  border-color: var(--green-deep);
+  color: var(--green-deep);
+}
+
+.eh-step-pill.is-current {
+  background: var(--indigo);
+  border-color: var(--indigo);
+  color: var(--cream);
+}
+
+@media (min-width: 52.01rem) {
+  .eh-step-pills {
+    display: none;
+  }
+}
+
+.eh-progress {
+  border-bottom: var(--rule);
+  margin: var(--space-4) 0 0;
+  padding: 0 0 var(--space-2);
 }
 
 .eh-doc {
-  margin-top: var(--space-5);
+  margin-top: var(--space-4);
 }
 
 .eh-q {
@@ -81,6 +136,90 @@
   white-space: pre-line;
 }
 
+/* Inline choice/checkbox options transformed in-place from authored Markdown lists. */
+.prose [data-eh-option-list],
+[data-eh-option-list] {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: var(--space-4) 0;
+  padding: 0;
+}
+
+.prose [data-eh-option],
+[data-eh-option] {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.eh-inline-option {
+  align-items: center;
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  display: flex;
+  gap: var(--space-3);
+  line-height: 1.5;
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.eh-inline-option:hover {
+  border-color: var(--line);
+}
+
+.eh-inline-option:has(input:checked) {
+  background: var(--lavender-deep);
+  border-color: var(--indigo);
+}
+
+.eh-inline-option:has(input:disabled) {
+  cursor: default;
+}
+
+.eh-inline-control {
+  accent-color: var(--indigo);
+  flex: none;
+  height: 1.125rem;
+  margin: 0;
+  width: 1.125rem;
+}
+
+.eh-inline-option-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.eh-inline-option-content > p:first-child {
+  margin-top: 0;
+}
+
+.eh-inline-option-content > p:last-child {
+  margin-bottom: 0;
+}
+
+.eh-q-meta {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0 0;
+}
+
+.eh-closest-note {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: var(--space-4) 0 0;
+  padding: var(--space-2) var(--space-3);
+}
+
 /* The answer stands apart from the question text with the system's rule
    above it, never a single-side accent rail (core.tests.test_design_accent_borders). */
 .eh-answer {
@@ -88,7 +227,7 @@
   border-top: var(--rule);
   display: grid;
   gap: var(--space-2);
-  margin: var(--space-3) 0 var(--space-5);
+  margin: var(--space-3) 0 var(--space-4);
   min-inline-size: 0;
   padding: var(--space-3) 0 var(--space-1);
 }
@@ -100,20 +239,6 @@
 
 .eh-q[data-answered="true"] .eh-status {
   color: var(--ink);
-}
-
-.eh-option {
-  align-items: center;
-  cursor: pointer;
-  display: flex;
-  gap: var(--space-2);
-  line-height: 1.5;
-  min-height: 2.75rem;
-}
-
-.eh-option input {
-  accent-color: var(--green);
-  flex: none;
 }
 
 .eh-short {
@@ -130,6 +255,47 @@
   margin: 0;
 }
 
+.eh-review {
+  display: grid;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+
+.eh-review-list {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.eh-review-item {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-control);
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+}
+
+.eh-review-link {
+  font-weight: 700;
+}
+
+.eh-review-answer {
+  color: var(--ink);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
+.eh-review-answer.is-empty {
+  color: var(--muted);
+}
+
+.eh-closing {
+  margin-top: var(--space-3);
+}
+
 .eh-final {
   border-top: var(--seam);
   display: grid;
@@ -142,5 +308,5 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3) var(--space-4);
-  margin-top: var(--space-2);
+  margin-top: var(--space-4);
 }

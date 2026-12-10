@@ -96,6 +96,46 @@ class UnitCodeLink:
     url: str
 
 
+def shared_lesson_edit_url(course, module, lesson, *, cohort=None) -> str:
+    """Return the GitHub edit URL for a shared lesson, or the repo URL as fallback."""
+
+    repository_url = (
+        getattr(cohort, "github_repo_url", "") or getattr(course, "github_repo_url", "") or ""
+    ).strip()
+    if not repository_url:
+        return ""
+
+    parsed = urlsplit(repository_url)
+    repository_path = parsed.path.strip("/").removesuffix(".git")
+    if not parsed.scheme or not parsed.netloc or not repository_path:
+        return ""
+
+    base_url = urlunsplit((parsed.scheme, parsed.netloc, f"/{repository_path}", "", ""))
+    source_path = (getattr(lesson, "source_path", "") or "").strip("/")
+    if not source_path:
+        return base_url
+
+    branch = ""
+    code_url = (getattr(module, "code_url", "") or "").strip()
+    if code_url.startswith(f"{base_url}/"):
+        tail = code_url[len(base_url) + 1 :].split("/")
+        if len(tail) >= 2 and tail[0] in ("tree", "blob") and tail[1]:
+            branch = tail[1]
+    if not branch:
+        branch = (
+            getattr(cohort, "repository_branch", "")
+            or getattr(course, "repository_branch", "")
+            or DEFAULT_REPOSITORY_BRANCH
+        )
+    return UnitRepository(
+        base_url=base_url,
+        repository_path=repository_path,
+        branch=str(branch),
+        source_path=source_path,
+        is_github=parsed.netloc.lower() in _GITHUB_HOSTS,
+    ).edit_url()
+
+
 def unit_repository(unit: Unit) -> UnitRepository | None:
     """Return the upstream repository for a unit, or ``None`` when unknown."""
 

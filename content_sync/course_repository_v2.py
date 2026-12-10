@@ -73,6 +73,30 @@ HOMEWORK_MANIFEST_NAME = "homework.yaml"
 MODULE_OVERVIEW_NAME = "README.md"
 
 
+_DEFAULT_PROJECT_INSTRUCTIONS_PATHS: tuple[str, ...] = (
+    "projects/README.md",
+    "project/README.md",
+    "project.md",
+)
+
+
+def _find_project_instructions(
+    snapshot: dict[str, bytes],
+    *,
+    limits: CourseRepositoryLimits,
+) -> tuple[str, str | None]:
+    """Return ``(markdown, source_path)`` for a repo-level project brief, if present."""
+
+    for candidate in _DEFAULT_PROJECT_INSTRUCTIONS_PATHS:
+        raw = snapshot.get(candidate)
+        if raw is None:
+            continue
+        text = _decode_utf8(raw, path=candidate, limits=limits).strip()
+        if text:
+            return text, candidate
+    return "", None
+
+
 class SharedCurriculumParserV2:
     """Parse one schema-2 repository snapshot into the shared source graph."""
 
@@ -224,6 +248,9 @@ class SharedCurriculumParserV2:
         hashtag = _string(mapping["hashtag"], path=path, pointer="/hashtag", maximum=100)
         if hashtag.startswith("#") or re.fullmatch(r"[A-Za-z0-9_]+", hashtag) is None:
             _fail("invalid_hashtag", path, "/hashtag")
+        project_instructions_markdown, project_instructions_source_path = (
+            _find_project_instructions(self.snapshot, limits=self.limits)
+        )
         return CourseSource(
             content_id=content_id,
             slug=_slug(mapping["slug"], path=path, pointer="/slug"),
@@ -297,6 +324,8 @@ class SharedCurriculumParserV2:
                 if "weekly_commitment" in mapping
                 else None
             ),
+            project_instructions_markdown=project_instructions_markdown,
+            project_instructions_source_path=project_instructions_source_path,
         )
 
     def _parse_instructors(self, path: str, raw: Any) -> tuple[InstructorSource, ...]:

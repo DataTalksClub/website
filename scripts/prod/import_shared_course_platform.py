@@ -460,6 +460,7 @@ def _mapping() -> dict[
             "catalog_topic": _STAYS,
             "catalog_level": _STAYS,
             "catalog_duration_weeks": _STAYS,
+            "catalog_duration_from_cohort_dates": _STAYS,
             "catalog_hours_per_week": _STAYS,
             "catalog_tools": _STAYS,
             "catalog_project": _STAYS,
@@ -847,6 +848,7 @@ def _mapping() -> dict[
             "state": _COPIED,
             "criteria_set": "not copied (DTC standalone ReviewCriteriaSet FK)",
             "shared_module": "not copied (site-side placement in the shared curriculum)",
+            "peer_review_opened_at": "not copied (site-side assignment timestamp, #705)",
             "review_deadline_rescheduled_from": (
                 "not copied (site-side deadline automation, #704)"
             ),
@@ -854,7 +856,13 @@ def _mapping() -> dict[
         },
         written(
             site.Project,
-            {"course", "criteria_set", "shared_module", "review_deadline_rescheduled_from"},
+            {
+                "course",
+                "criteria_set",
+                "shared_module",
+                "peer_review_opened_at",
+                "review_deadline_rescheduled_from",
+            },
         )
         | {"cohort"},
         # Decision 18: DTC has no pooled review window; deriving one from a past due date

@@ -71,6 +71,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/deadline_automation.py",
     "courses/services/deadline_availability.py",
     "courses/services/deadline_notices.py",
+    "courses/services/deadline_reminders.py",
+    "courses/tests/test_deadline_reminder_automation.py",
     "courses/tests/test_deadline_automation.py",
     "courses/tests/test_zoomcamp_certificate_template_migration.py",
     # `dtc courses instructors`: a course family's instructor list (2026-12-09).
@@ -306,6 +308,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_site_project_gallery.py",
     "courses/views/project_gallery_groups.py",
     # Homework stepper navigation (answered-step marks).
+    "courses/templatetags/embedded_homework_tags.py",
     "courses/templatetags/homework_steps_nav.py",
     # Learner attempt flow, homework states, project criteria and the
     # cohort.yaml projects import.

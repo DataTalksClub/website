@@ -89,7 +89,7 @@ class DraftGetWritesNothingTests(EmbeddedHomeworkTestCase):
         )
         Answer.objects.create(submission=submission, question=self.free_form, answer_text="mine")
 
-        response = self._get_without_primary(self.homework_page())
+        response = self._get_without_primary(self.homework_step_page(self.key(self.free_form)))
 
         self.assertEqual(
             response.context["embedded_draft"].answers[self.key(self.free_form)], "mine"
@@ -130,7 +130,7 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         again = self._autosave(unsaved, "forty-three", revision=1)
         self.assertEqual(again.json(), {"revision": 2, "saved": True})
 
-        reloaded = self.client.get(self.homework_page())
+        reloaded = self.client.get(self.homework_step_page(self.key(self.free_form)))
         draft = reloaded.context["embedded_draft"]
         self.assertEqual((draft.pk, draft.token, draft.revision), (row.pk, row.token, 2))
         self.assertContains(reloaded, 'value="forty-three"')
@@ -226,7 +226,7 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             },
         )
 
-        reloaded = self.client.get(self.homework_page())
+        reloaded = self.client.get(self.homework_step_page(self.key(self.free_form)))
         self.assertContains(reloaded, 'value="kept"')
         self.assertEqual(reloaded.context["embedded_draft"].token, unsaved.token)
         self.assertFalse(Submission.objects.exists())

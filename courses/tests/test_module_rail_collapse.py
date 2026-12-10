@@ -16,7 +16,17 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.models import Cohort, Course, CurriculumFormat, Homework, Module, Unit
+from courses.models import (
+    Cohort,
+    Course,
+    CurriculumFormat,
+    Homework,
+    Module,
+    SharedCurriculum,
+    SharedLesson,
+    SharedModule,
+    Unit,
+)
 
 
 class ModuleRailCollapseTests(TestCase):
@@ -149,3 +159,75 @@ class ModuleRailCollapseTests(TestCase):
         self.assertNotIn('id="module-rail-collapse"', html)
         self.assertNotIn('id="module-rail-restore"', html)
         self.assertNotIn("moduleRailCollapsed", html)
+
+
+class SharedCourseRailCollapseTests(TestCase):
+    def setUp(self):
+        sha = "a" * 40
+        checksum = "b" * 64
+        self.course_family = Course.objects.create(
+            slug="ml-zoomcamp-collapse",
+            title="ML Zoomcamp",
+        )
+        self.curriculum = SharedCurriculum.objects.create(
+            course=self.course_family,
+            parser_version="course-repository-v2",
+            source_content_id="11111111-1111-4111-8111-111111111111",
+            source_path="course.yaml",
+            source_commit_sha=sha,
+            source_checksum=checksum,
+        )
+        self.module = SharedModule.objects.create(
+            curriculum=self.curriculum,
+            position=1,
+            slug="01-intro",
+            title="Introduction to Machine Learning",
+            source_content_id="22222222-2222-4222-8222-222222222222",
+            source_path="01-intro/module.yaml",
+            source_commit_sha=sha,
+            source_checksum=checksum,
+        )
+        self.lesson = SharedLesson.objects.create(
+            module=self.module,
+            position=1,
+            slug="01-intro",
+            title="Introduction to Machine Learning",
+            rendered_html="<p>Lesson body.</p>",
+            source_content_id="33333333-3333-4333-8333-333333333333",
+            source_path="01-intro/01-intro.md",
+            source_commit_sha=sha,
+            source_checksum=checksum,
+        )
+
+    def _assert_collapsible_rail(self, url: str) -> None:
+        html = self.client.get(url).content.decode()
+        head = html[: html.index("<body")]
+        self.assertIn("moduleRailCollapsed", head)
+        self.assertIn("data-module-rail", head)
+        self.assertIn('id="module-rail-collapse"', html)
+        self.assertIn('id="module-rail-restore"', html)
+        self.assertEqual(html.count('id="module-rail"'), 1)
+        self.assertEqual(html.count('aria-controls="module-rail"'), 2)
+        self.assertIn('aria-label="Hide course menu"', html)
+        self.assertIn('aria-label="Show course menu"', html)
+
+    def test_shared_lesson_page_offers_collapsible_course_rail(self):
+        url = reverse(
+            "shared_lesson",
+            kwargs={
+                "course_slug": self.course_family.slug,
+                "module_slug": self.module.slug,
+                "lesson_slug": self.lesson.slug,
+            },
+        )
+        self._assert_collapsible_rail(url)
+
+    def test_shared_module_page_offers_collapsible_course_rail(self):
+        url = reverse(
+            "shared_module",
+            kwargs={
+                "course_slug": self.course_family.slug,
+                "module_slug": self.module.slug,
+            },
+        )
+        self._assert_collapsible_rail(url)

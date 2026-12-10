@@ -42,7 +42,7 @@ def score_homework_job(context: JobContext, payload: JobPayload) -> None:
         raise PermanentJobError("invalid_force")
     # Idempotent: already-scored without force returns FAIL inside, scored
     # state persists; retries overwrite the same totals.
-    score_homework_submissions(str(homework_id), force=force)
+    score_homework_submissions(str(homework_id), force=force, notify=True)
 
 
 @register_handler(PROJECT_SCORE_HANDLER)
@@ -58,13 +58,13 @@ def score_project_job(context: JobContext, payload: JobPayload) -> None:
         raise PermanentJobError("project_not_found") from error
     # Idempotent: non-PEER_REVIEWING state returns FAIL without writes;
     # completed scoring overwrites the same totals on retry.
-    score_project(project)
+    score_project(project, notify=True)
 
 
 @register_handler(HOMEWORK_NOTIFY_HANDLER)
 def notify_homework_scores_job(context: JobContext, payload: JobPayload) -> None:
     del context
-    from courses.models.homework import Homework
+    from courses.models.homework import Homework, HomeworkState
     from courses.package_notifications import send_homework_score_notification
 
     homework_id = _payload_int(payload, "homework_id")
@@ -73,13 +73,14 @@ def notify_homework_scores_job(context: JobContext, payload: JobPayload) -> None
     except Homework.DoesNotExist as error:
         raise PermanentJobError("homework_not_found") from error
     # Idempotent per recipient via send_package_mail idempotency keys.
-    send_homework_score_notification(homework)
+    if homework.state == HomeworkState.SCORED.value:
+        send_homework_score_notification(homework)
 
 
 @register_handler(PROJECT_NOTIFY_HANDLER)
 def notify_project_scores_job(context: JobContext, payload: JobPayload) -> None:
     del context
-    from courses.models.project import Project
+    from courses.models.project import Project, ProjectState
     from courses.package_notifications import send_project_score_notification
 
     project_id = _payload_int(payload, "project_id")
@@ -87,7 +88,8 @@ def notify_project_scores_job(context: JobContext, payload: JobPayload) -> None:
         project = Project.objects.get(pk=project_id)
     except Project.DoesNotExist as error:
         raise PermanentJobError("project_not_found") from error
-    send_project_score_notification(project)
+    if project.state == ProjectState.COMPLETED.value:
+        send_project_score_notification(project)
 
 
 def enqueue_homework_score(homework_id: int, *, force: bool = False):

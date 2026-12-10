@@ -1,6 +1,6 @@
 from datetime import timedelta
-from unittest.mock import patch
 
+from community_base.jobs.models import JobIntent
 from django.urls import reverse
 from django.utils import timezone
 
@@ -32,7 +32,7 @@ class ProjectActionViewTests(ProjectStudioCoursesViewTestBase):
         self.assertTrue(
             JobIntent.objects.filter(handler=PROJECT_SCORE_HANDLER).exists()
         )
-        self.assertTrue(
+        self.assertFalse(
             JobIntent.objects.filter(handler=PROJECT_NOTIFY_HANDLER).exists()
         )
 
@@ -68,12 +68,8 @@ class ProjectActionViewTests(ProjectStudioCoursesViewTestBase):
         message_count = len(messages)
         self.assertEqual(message_count, 1)
 
-    @patch(
-        "studio_courses.views.projects.send_peer_review_assignment_notification"
-    )
     def test_project_assign_reviews_can_redirect_back_to_project_submissions(
         self,
-        send_assignment_notification,
     ):
         next_url = self.studio_courses_project_submissions_url()
         url = self.studio_courses_project_assign_reviews_url()
@@ -84,14 +80,10 @@ class ProjectActionViewTests(ProjectStudioCoursesViewTestBase):
         )
 
         self.assertRedirects(response, next_url)
-        send_assignment_notification.assert_not_called()
+        self.assertFalse(JobIntent.objects.filter(handler="coursework.deadline_action").exists())
 
-    @patch(
-        "studio_courses.views.projects.send_peer_review_assignment_notification"
-    )
     def test_project_assign_reviews_blocked_without_review_criteria(
         self,
-        send_assignment_notification,
     ):
         # CMP 0eccff9.
         ReviewCriteria.objects.filter(course=self.course).delete()
@@ -107,7 +99,7 @@ class ProjectActionViewTests(ProjectStudioCoursesViewTestBase):
         messages = [m.message for m in response.context["messages"]]
         self.assertEqual(len(messages), 1)
         self.assertIn("no review criteria", messages[0].lower())
-        send_assignment_notification.assert_not_called()
+        self.assertFalse(JobIntent.objects.filter(handler="coursework.deadline_action").exists())
         self.assertEqual(PeerReview.objects.count(), 0)
         self.project.refresh_from_db()
         self.assertEqual(

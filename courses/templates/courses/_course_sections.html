@@ -58,7 +58,7 @@
         {% endfor %}
       </dl>
     {% elif section.kind == "program_schedule" %}
-      {% include "core/_steps.html" with steps=section.rows variant="schedule" heading_level=3 %}
+      {% include "courses/_syllabus_timeline.html" with steps=section.rows heading_level=3 %}
     {% elif section.kind == "features" %}
       {% steps %}
         {% for row in section.rows %}

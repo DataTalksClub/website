@@ -193,6 +193,11 @@ urlpatterns = [
         name="shared_module_homework",
     ),
     path(
+        "<slug:course_slug>/<slug:module_slug>/homework/<str:homework_step>",
+        module_homework.module_homework_view,
+        name="shared_module_homework_step",
+    ),
+    path(
         "<slug:course_slug>/<slug:module_slug>/<slug:lesson_slug>",
         shared_course.shared_lesson_view,
         name="shared_lesson",
@@ -434,7 +439,10 @@ def _route_group(pattern: str) -> int:
     if "/cohorts/" in pattern:
         return 0
     literal = _has_literal_segment(pattern)
-    if pattern == "<slug:course_slug>/<slug:cohort_identifier>":
+    if pattern in {
+        "<slug:course_slug>/<slug:cohort_identifier>",
+        "<slug:course_slug>/<slug:module_slug>/homework/<str:homework_step>",
+    }:
         return 3
     if "<slug:cohort_" in pattern:
         return 2 if literal else 4

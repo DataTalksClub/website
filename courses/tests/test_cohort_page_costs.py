@@ -302,7 +302,7 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         response, queries = self._measured_get()
         self.assertLessEqual(len(queries), 13, queries)
         self._assert_state_matches_a_fresh_read(response)
-        self.assertContains(response, "Submit homework")
+        self.assertContains(response, "Save &amp; continue")
 
     def test_draft(self) -> None:
         draft = self.client.get(self.homework_page()).context["embedded_draft"]
@@ -314,7 +314,9 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         response, queries = self._measured_get()
         self.assertLessEqual(len(queries), 13, queries)
         self._assert_state_matches_a_fresh_read(response)
-        self.assertContains(response, "forty-two")
+        self.assertEqual(
+            response.context["embedded_draft"].answers[self.key(self.free_form)], "forty-two"
+        )
 
     def test_submitted(self) -> None:
         submission = Submission.objects.create(

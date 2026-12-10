@@ -73,7 +73,7 @@
         {% if project.needs_review_assignment %}
           <form method="post"
                 action="{% url 'studio_courses_project_assign_reviews' course.slug project.slug %}"
-                data-confirm-message="Assign peer reviews for {{ project.title }}?">
+                data-confirm-message="Assign peer reviews for {{ project.title }} and notify reviewers?">
             {% csrf_token %}
             <input type="hidden"
                    name="next"
@@ -84,7 +84,7 @@
         {% if project.needs_scoring %}
           <form method="post"
                 action="{% url 'studio_courses_project_score' course.slug project.slug %}"
-                data-confirm-message="Score all submissions for {{ project.title }}?">
+                data-confirm-message="Score all submissions for {{ project.title }} and notify learners?">
             {% csrf_token %}
             <input type="hidden"
                    name="next"

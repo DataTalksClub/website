@@ -8,6 +8,8 @@ from community_base.jobs.models import JobIntent
 from django.db import transaction
 from django.test import SimpleTestCase, TestCase
 
+from courses.models.homework import HomeworkState
+from courses.models.project import ProjectState
 from courses.scoring_jobs import (
     HOMEWORK_SCORE_HANDLER,
     PROJECT_NOTIFY_HANDLER,
@@ -68,7 +70,7 @@ class ScoringEnqueueTests(TestCase):
             # Retry re-runs the same overwrite-style scoring without doubling.
             score_homework_job(None, {"homework_id": 5, "force": False})
         self.assertEqual(scoring.call_count, 2)
-        scoring.assert_called_with("5", force=False)
+        scoring.assert_called_with("5", force=False, notify=True)
 
     def test_worker_project_handler_calls_scoring(self):
         with patch("courses.project_scoring.score_project") as scoring:
@@ -77,7 +79,7 @@ class ScoringEnqueueTests(TestCase):
             with patch("courses.models.project.Project.objects.get") as project_get:
                 score_project_job(None, {"project_id": 42})
         project_get.assert_called_once_with(pk=42)
-        scoring.assert_called_once_with(project_get.return_value)
+        scoring.assert_called_once_with(project_get.return_value, notify=True)
 
     def test_worker_notify_handlers_call_fan_out(self):
         with (
@@ -86,6 +88,7 @@ class ScoringEnqueueTests(TestCase):
             ) as homework_notify,
             patch("courses.models.homework.Homework.objects.get") as homework_get,
         ):
+            homework_get.return_value.state = HomeworkState.SCORED.value
             notify_homework_scores_job(None, {"homework_id": 7})
         homework_notify.assert_called_once_with(homework_get.return_value)
         with (
@@ -94,6 +97,7 @@ class ScoringEnqueueTests(TestCase):
             ) as project_notify,
             patch("courses.models.project.Project.objects.get") as project_get,
         ):
+            project_get.return_value.state = ProjectState.COMPLETED.value
             notify_project_scores_job(None, {"project_id": 8})
         project_notify.assert_called_once_with(project_get.return_value)
 

@@ -15,6 +15,7 @@ class RelayClientContractTest(TestCase):
         for rel in (
             "courses/services/launch_transport.py",
             "courses/management/commands/send_deadline_reminders.py",
+            "courses/services/deadline_reminders.py",
             "courses/package_notifications.py",
         ):
             tree = ast.parse((root / rel).read_text(encoding="utf-8"))

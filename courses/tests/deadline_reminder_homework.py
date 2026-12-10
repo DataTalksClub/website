@@ -107,7 +107,7 @@ def create_homework_reminder_fixture(test_case, now):
 def assert_homework_reminder_deliveries(test_case, expectation, submit_mock):
     submit_mock.assert_called_once()
     kwargs = submit_mock.call_args.kwargs
-    test_case.assertEqual(kwargs["category"], "email_deadline_reminders")
+    test_case.assertEqual(kwargs["category"], "deadline-reminders")
     members = {m["email"]: m for m in kwargs["members"]}
     test_case.assertEqual(
         set(members),

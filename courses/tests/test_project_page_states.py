@@ -174,3 +174,69 @@ class ProjectDeadlineStateTests(ProjectViewTestBase):
             f"{self.course.identifier}",
         )
         self.assertContains(response, "Course materials on GitHub")
+
+    def test_new_format_project_hides_github_instructions_and_leads_with_brief(self):
+        family = self.course.course
+        family.github_repo_url = "https://github.com/DataTalksClub/machine-learning-zoomcamp"
+        family.save()
+        self.course.curriculum_format = "shared"
+        self.course.save(update_fields=["curriculum_format"])
+        self.project.state = ProjectState.CLOSED.value
+        self.project.submission_due_date = timezone.now() + timedelta(days=30)
+        self.project.instructions_url = "https://github.com/DataTalksClub/machine-learning-zoomcamp/blob/main/projects/README.md"
+        self.project.description = "# Projects\n\n## Deliverables\n\nShip a model in Docker."
+        self.project.save()
+
+        response = self.client.get(self.project_url())
+        content = response.content.decode()
+
+        self.assertEqual(response.status_code, 200)
+        # No external GitHub Instructions button for new-format courses.
+        self.assertNotContains(response, ">Instructions<")
+        self.assertNotContains(response, "Course materials on GitHub")
+        # Actual instructions render on-site, with no duplicate h1.
+        self.assertContains(response, "<h2>Projects</h2>", html=True)
+        self.assertContains(response, "<h2>Deliverables</h2>", html=True)
+        self.assertNotContains(response, "<h1>Projects</h1>", html=True)
+        # Instructions appear before the "Submissions are not open yet" notice.
+        self.assertLess(
+            content.index("<h2>Projects</h2>"),
+            content.index("Submissions are not open yet"),
+        )
+
+    def test_new_format_project_without_instructions_url_never_falls_back_to_github(self):
+        family = self.course.course
+        family.github_repo_url = "https://github.com/DataTalksClub/machine-learning-zoomcamp"
+        family.save()
+        self.course.curriculum_format = "shared"
+        self.course.save(update_fields=["curriculum_format"])
+        self.project.instructions_url = ""
+        self.project.description = "## Capstone\n\nBuild an end-to-end system."
+        self.project.save()
+
+        response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Course materials on GitHub")
+        self.assertNotContains(response, "tree/HEAD/cohorts/")
+        self.assertContains(response, "<h2>Capstone</h2>", html=True)
+
+    def test_cohort_page_links_closed_project_with_onsite_instructions(self):
+        self.course.curriculum_format = "shared"
+        self.course.save(update_fields=["curriculum_format"])
+        self.project.state = ProjectState.CLOSED.value
+        self.project.submission_due_date = timezone.now() + timedelta(days=30)
+        self.project.description = "## Capstone\n\nBuild an end-to-end system."
+        self.project.save()
+
+        cohort_url = reverse(
+            "cohort",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+            },
+        )
+        response = self.client.get(cohort_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f'href="{self.project_url()}"')

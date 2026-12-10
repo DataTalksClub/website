@@ -190,6 +190,7 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         self.assertNotEqual(response.headers.get("X-Page-Cache"), "HIT")
         queries = _app_queries(captured)
         self.assertLessEqual(len(queries), 4, "\n".join(sql[:160] for sql in queries))
+        self.assertEqual([sql for sql in queries if '"courses_course"' in sql], [])
         self.assertEqual(loaded, [])
         self.assertEqual(primary, [])
         answer_reads = [sql for sql in queries if '"courses_answer"' in sql]

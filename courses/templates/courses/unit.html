@@ -27,17 +27,7 @@
   chrome preference read during one sitting is the right side of the trade.
 {% endcomment %}
 {% block head_extra %}
-    <script>
-      (function () {
-        var collapsed = false;
-        try {
-          collapsed = localStorage.getItem('moduleRailCollapsed') === 'true';
-        } catch (error) {}
-        document.documentElement.setAttribute(
-          'data-module-rail', collapsed ? 'collapsed' : 'expanded'
-        );
-      })();
-    </script>
+    {% include "courses/_module_rail_prepaint.html" %}
 {% endblock %}
 
 {% block page_styles %}
@@ -234,35 +224,5 @@
 {% endblock %}
 
 {% block page_scripts %}
-    <script>
-      (function () {
-        var root = document.documentElement;
-        var collapse = document.getElementById('module-rail-collapse');
-        var restore = document.getElementById('module-rail-restore');
-        if (!collapse || !restore) {
-          return;
-        }
-        function apply(collapsed, moveFocusTo) {
-          root.setAttribute('data-module-rail', collapsed ? 'collapsed' : 'expanded');
-          collapse.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-          restore.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
-          try {
-            localStorage.setItem('moduleRailCollapsed', collapsed ? 'true' : 'false');
-          } catch (error) {}
-          // The button that was just pressed is the one CSS removes, so focus
-          // has to be handed to its counterpart or a keyboard reader is
-          // dropped back at the top of the document.
-          if (moveFocusTo) {
-            moveFocusTo.focus();
-          }
-        }
-        apply(root.getAttribute('data-module-rail') === 'collapsed', null);
-        collapse.addEventListener('click', function () {
-          apply(true, restore);
-        });
-        restore.addEventListener('click', function () {
-          apply(false, collapse);
-        });
-      })();
-    </script>
+    {% include "courses/_module_rail_script.html" %}
 {% endblock %}

@@ -8,6 +8,10 @@
     <meta name="description" content="{{ lesson_description }}">
 {% endblock %}
 
+{% block head_extra %}
+    {% include "courses/_module_rail_prepaint.html" %}
+{% endblock %}
+
 {% block design_system_css %}
     {% if embedded_rows %}
       {% design_system_css "embedded-homework" %}
@@ -44,6 +48,12 @@
 
       .delivery-panel-link {
         font-size: 0.9rem;
+        margin-top: var(--space-5);
+      }
+
+      .lesson-edit-note {
+        color: var(--muted);
+        font-size: 0.88rem;
         margin-top: var(--space-5);
       }
 
@@ -103,6 +113,18 @@
             {% endif %}
 
             {% include "courses/_delivery_panel.html" with terminal_homework=terminal_homework %}
+
+            {% if lesson_edit_url %}
+              <p class="lesson-edit-note" data-testid="lesson-edit-pr">
+                See an error?
+                <a
+                  class="band-link"
+                  href="{{ lesson_edit_url }}"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >Send a PR to update this lesson</a>.
+              </p>
+            {% endif %}
 
             <nav class="lesson-nav" aria-label="Module reading navigation">
                 {% if previous_lesson %}

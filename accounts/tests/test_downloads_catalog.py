@@ -330,6 +330,44 @@ class PageStructureAndSignedOutTests(DownloadsBase):
         self.assertIn("Know which data engineering skills you still miss.", page)
         self.assertNotIn("A synthetic lead.", page)
 
+    @override_settings(
+        ALLOWED_HOSTS=["datatalks.club"],
+        NOINDEX=True,
+        APEX_CUTOVER_ENABLED=True,
+    )
+    def test_apex_anonymous_resources_are_edge_cacheable_while_query_and_signed_in_stay_private(
+        self,
+    ) -> None:
+        for path in ("/resources", f"/resources/{DE}"):
+            with self.subTest(path=path):
+                response = self.client.get(path, HTTP_HOST="datatalks.club", secure=True)
+                self.assertEqual(response.status_code, 200)
+                directives = [d.strip() for d in response["Cache-Control"].split(",")]
+                self.assertNotIn("must-revalidate", directives)
+                for directive in (
+                    "public",
+                    "max-age=0",
+                    "s-maxage=3600",
+                    "stale-while-revalidate=82800",
+                    "stale-if-error=86400",
+                ):
+                    self.assertIn(directive, directives)
+                self.assertFalse(response.cookies)
+
+        query_open = self.client.get(
+            f"/resources/{DE}?email=1", HTTP_HOST="datatalks.club", secure=True
+        )
+        self.assertEqual(query_open.status_code, 200)
+        self.assertIn("private", query_open["Cache-Control"])
+        self.assertIn("no-store", query_open["Cache-Control"])
+
+        user = self._create_member()
+        self.client.force_login(user)
+        signed_in = self.client.get(f"/resources/{DE}", HTTP_HOST="datatalks.club", secure=True)
+        self.assertEqual(signed_in.status_code, 200)
+        self.assertIn("private", signed_in["Cache-Control"])
+        self.assertIn("no-store", signed_in["Cache-Control"])
+
 
 class SignedInMemberDownloadTests(DownloadsBase):
     def test_signed_in_complete_profile_shows_unticked_cohort_and_newsletter_boxes(self) -> None:

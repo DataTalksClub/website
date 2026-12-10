@@ -14,7 +14,6 @@ from courses.models.project import (
     ProjectState,
     ProjectSubmission,
 )
-from courses.package_notifications import send_peer_review_assignment_notification
 from courses.project_assignment import (
     ProjectActionStatus,
     assign_peer_reviews_for_project,
@@ -156,9 +155,8 @@ def assign_course_peer_reviews(
     for item in qs.order_by("submission_due_date", "pk"):
         if item.state != ProjectState.COLLECTING_SUBMISSIONS.value:
             continue
-        status, _message = assign_peer_reviews_for_project(item)
+        status, _message = assign_peer_reviews_for_project(item, notify=True)
         if status == ProjectActionStatus.OK:
-            send_peer_review_assignment_notification(item)
             batched += ProjectSubmission.objects.filter(
                 project=item, volunteer_review_only=False
             ).count()

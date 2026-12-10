@@ -63,7 +63,7 @@ def assert_project_reminder_deliveries(test_case, submit_mock):
     test_case.assertEqual(reminder_keys, {"24h", "7d"})
     for call in submit_mock.call_args_list:
         kwargs = call.kwargs
-        test_case.assertEqual(kwargs["category"], "email_deadline_reminders")
+        test_case.assertEqual(kwargs["category"], "deadline-reminders")
         test_case.assertTrue(
             kwargs["list_key"].startswith("deadline-reminders:project-submission:"),
         )

@@ -17,7 +17,7 @@ from events.tests.cohort_fixtures import make_event
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
 
-SHOTS = Path(".tmp/9571d53a/screenshots")
+SHOTS = Path(".tmp/9571d53a/screenshots-r2")
 WATCH = "https://www.youtube.com/watch?v=abcDeFG1234"
 STATES = {
     "waiting": {"mode": "auto", "state": "waiting"},
@@ -35,6 +35,18 @@ STATES = {
         "studio_url": "https://studio.youtube.com/video/abcDeFG1234/livestreaming",
     },
     "manual": {"mode": "manual", "state": "manual"},
+    "live": {
+        "mode": "auto",
+        "state": "live",
+        "broadcast_id": "abcDeFG1234",
+        "watch_url": WATCH,
+    },
+    "failedlong": {
+        "mode": "auto",
+        "state": "failed",
+        "last_error_code": "provider_error",
+        "last_error_message": " ".join(["YouTube refused the broadcast update"] * 8)[:300],
+    },
 }
 
 
@@ -66,15 +78,16 @@ def test_studio_livestream_panel(page: Page, live_server, width, scheme, state) 
     panel = page.locator("#event-livestream")
     expect(panel.get_by_role("heading", name="Automatic livestream")).to_be_visible()
     expect(page.get_by_role("button", name="Save and email attendees")).to_be_visible()
-    if state == "failed":
+    if state in {"failed", "failedlong"}:
         expect(panel.get_by_role("button", name="Retry")).to_be_visible()
+        expect(panel).not_to_contain_text("YouTube is prepared at")
     if state == "manual":
         expect(panel.get_by_role("button", name="Resume automatic")).to_be_visible()
     if state == "sent":
         expect(panel.get_by_role("link", name=WATCH)).to_be_visible()
     if state == "waiting":
         # The prepare time is shown in the event's own zone, not UTC.
-        expect(panel).to_contain_text(" CET, starts when the host starts")
+        expect(panel).to_contain_text(" CET, the stream starts once the host starts")
     assert page.evaluate(
         "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
     )

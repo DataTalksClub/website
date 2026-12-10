@@ -444,7 +444,7 @@ class CoursePageCurriculumRenderingTests(TestCase):
             ),
         )
         # Closed project is listed with its deadline, without a submission link.
-        self.assertContains(response, '<span class="course-row-title">Capstone 1</span>')
+        self.assertContains(response, '<h3 class="steps-title">Capstone 1</h3>')
         self.assertContains(response, capstone1.submission_due_date.strftime("%Y-%m-%d"))
         # "See all submitted projects" is rendered once (inside Projects), not duplicated.
         self.assertEqual(main.count("See all submitted projects"), 1)

@@ -83,9 +83,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "course_platform_templates/socialaccount/login_cancelled.html": 3,
     "course_platform_templates/socialaccount/signup.html": 3,
     "courses/templates/courses/_lesson_video_styles.html": 1,
-    "courses/templates/courses/_module_rail_styles.html": 10,
+    "courses/templates/courses/_module_rail_styles.html": 8,
     "courses/templates/courses/_submission_page.html": 3,
-    "courses/templates/courses/course.html": 6,
+    "courses/templates/courses/course.html": 5,
     "courses/templates/courses/course_list.html": 2,
     "courses/templates/courses/dashboard.html": 8,
     "courses/templates/courses/enrollment.html": 3,
@@ -96,7 +96,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/courses/registration_confirm.html": 1,
     "courses/templates/courses/registration_fix_email_status.html": 1,
     "courses/templates/courses/registration_resend_status.html": 1,
-    "courses/templates/courses/shared_module.html": 5,
+    "courses/templates/courses/shared_module.html": 1,
     "courses/templates/courses/shared_wrapped.html": 3,
     "courses/templates/courses/user_wrapped.html": 5,
     "courses/templates/courses/wrapped.html": 6,
@@ -123,7 +123,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/wiki_special.html": 1,
     # b778ce05's docs hub adds one small body-text rule (Start here cards and
     # index row summaries share it), the same block as .family-proof-byline.
-    "templates/review/_docs_styles.html": 8,
+    "templates/review/_docs_styles.html": 6,
     "templates/review/faq_detail.html": 2,
     "templates/review/faq_home.html": 1,
     "templates/review/slack.html": 6,
@@ -356,6 +356,10 @@ class CssGuardrailTests(SimpleTestCase):
         self.assertEqual(css_audit.colour_literals_in_value("var(--ink) transparent"), [])
         self.assertIsNotNone(css_audit.SHARED_COMPONENT.match(".card"))
         self.assertIsNone(css_audit.SHARED_COMPONENT.match(".home-card"))
+        self.assertIsNotNone(css_audit._MULTILINE_MIN_HEIGHT.search("2.5em"))
+        self.assertIsNotNone(css_audit._MULTILINE_MIN_HEIGHT.search("2lh"))
+        self.assertIsNotNone(css_audit._MULTILINE_MIN_HEIGHT.search("calc(2 * 1.22em)"))
+        self.assertIsNone(css_audit._MULTILINE_MIN_HEIGHT.search("2.75rem"))
 
     def test_wide_prose_tables_do_not_break_out_inside_module_layout(self) -> None:
         css = css_audit.stylesheet_text("core/static/core/css/design-system.css")
@@ -369,3 +373,30 @@ class CssGuardrailTests(SimpleTestCase):
         self.assertEqual(decls.get("margin-inline"), "0")
         self.assertEqual(decls.get("max-width"), "100%")
         self.assertEqual(decls.get("width"), "auto")
+
+    def test_cards_stack_with_consistent_spacing_across_the_site(self) -> None:
+        violations = {
+            path: found
+            for path in css_audit.css_sources()
+            if (found := css_audit.card_spacing_violations(path))
+        }
+        self.assertEqual(
+            violations,
+            {},
+            "cards must stack text blocks from the top with consistent gap (only bottom "
+            "actions pin with margin-top: auto) — do not use vertical space-between or "
+            "multi-line em/lh min-height reservations",
+        )
+
+    def test_no_monospace_fonts_outside_code_blocks(self) -> None:
+        violations = {
+            path: found
+            for path in css_audit.css_sources()
+            if (found := css_audit.monospace_ui_violations(path))
+        }
+        self.assertEqual(
+            violations,
+            {},
+            "monospace fonts (--font-code / monospace) are restricted to genuine code "
+            "elements; UI labels, dates, badges and counters must use --font-sans",
+        )

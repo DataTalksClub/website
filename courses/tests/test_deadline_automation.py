@@ -19,6 +19,7 @@ from courses.models.project import (
     ProjectSubmission,
 )
 from courses.project_assignment import PEER_REVIEW_WINDOW
+from courses.scoring_jobs import score_homework_job
 from courses.services.deadline_automation import DeadlineBackend
 from courses.services.deadline_availability import (
     homework_accepting_submissions,
@@ -94,6 +95,19 @@ class DeadlineAutomationTests(TestCase):
             JobIntent.objects.filter(
                 handler="coursework.deadline_action",
                 payload={"action": "homework_results", "target_id": due.pk},
+            ).count(),
+            1,
+        )
+
+    def test_staff_homework_score_and_rescore_share_the_scheduled_followup(self) -> None:
+        homework = self.homework("manual", GRACE_CUTOFF)
+        score_homework_job(None, {"homework_id": homework.pk})
+        score_homework_job(None, {"homework_id": homework.pk, "force": True})
+        self.assertEqual(close_due_deadlines()[DeadlineStage.HOMEWORK], 0)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler="coursework.deadline_action",
+                payload={"action": "homework_results", "target_id": homework.pk},
             ).count(),
             1,
         )

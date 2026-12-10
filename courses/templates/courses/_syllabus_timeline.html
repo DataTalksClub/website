@@ -1,0 +1,9 @@
+{% comment %}
+  The shared course syllabus and schedule timeline used by both the course
+  landing page (/courses/<family>) and the cohort page (/courses/<family>/<year>/).
+
+  Delegates to the design system's numbered-steps schedule component
+  (core/_steps.html, variant="schedule") so both pages render one consistent
+  timeline component and stylesheet.
+{% endcomment %}
+{% include "core/_steps.html" with steps=steps variant="schedule" heading_level=heading_level|default:3 %}

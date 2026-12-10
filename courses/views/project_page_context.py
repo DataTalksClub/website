@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from community_base.coursework.deadlines import effective_deadline
 from django.utils import timezone
@@ -41,6 +42,8 @@ def project_build_context(
         user_details = ProjectContextUserDetails(None, None, None)
     disable_learning_in_public = learning_in_public_disabled(user_details.enrollment)
 
+    description_html = project_description_html(project)
+
     return {
         "course": course,
         **registration_wall_context(course, user),
@@ -53,8 +56,12 @@ def project_build_context(
         "disabled": not accepting_submissions or wall_blocked,
         "accepting_submissions": accepting_submissions,
         **project_timing_context(project, request),
-        "project_description_html": project_description_html(project),
-        **project_instructions_context(course, project),
+        "project_description_html": description_html,
+        **project_instructions_context(
+            course,
+            project,
+            has_onsite_instructions=bool(description_html),
+        ),
         "certificate_name": user_details.certificate_name,
         "disable_learning_in_public": disable_learning_in_public,
         "project_form": build_project_submission_form(
@@ -91,14 +98,34 @@ def project_timing_context(project: Project, request) -> dict[str, bool | str]:
     }
 
 
-def project_instructions_context(course: Cohort, project: Project) -> dict[str, str]:
-    """The project's instructions link, falling back to the cohort's repository folder.
+def _is_github_url(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host == "github.com" or host.endswith(".github.com")
 
-    A project imported without its own ``instructions_url`` still has its
-    requirements in the course repository, under ``cohorts/<identifier>``
-    (the folder every course repository keeps per cohort), so the page links
-    there instead of promising requirements it cannot show.
+
+def project_instructions_context(
+    course: Cohort,
+    project: Project,
+    *,
+    has_onsite_instructions: bool = False,
+) -> dict[str, str]:
+    """The project's external instructions link (legacy courses only).
+
+    New-format courses (``curriculum_format`` in ``shared`` / ``modules``)
+    render the actual project instructions directly on-site instead of sending
+    learners out to GitHub.  Only legacy cohorts keep the GitHub instructions
+    link and cohort-folder fallback.
     """
+
+    if course.curriculum_format != Cohort.CurriculumFormat.LEGACY:
+        if has_onsite_instructions:
+            return {"project_instructions_url": "", "project_instructions_label": ""}
+        if project.instructions_url and not _is_github_url(project.instructions_url):
+            return {
+                "project_instructions_url": project.instructions_url,
+                "project_instructions_label": "Instructions",
+            }
+        return {"project_instructions_url": "", "project_instructions_label": ""}
 
     if project.instructions_url:
         return {

@@ -274,7 +274,8 @@ class MainHomepageRoutingTests(TestCase):
         self.assertNotContains(response, "data-academy-cta")
         self.assertContains(response, "Three stages of a course")
         self.assertContains(response, "Pick an area to learn")
-        self.assertContains(response, "Practice each lesson with help from the community")
+        self.assertContains(response, "Practice each lesson")
+        self.assertNotContains(response, "Practice each lesson with help from the community")
         self.assertContains(response, "Finish with a working project")
         self.assertContains(response, "Courses")
         self.assertContains(response, "AI Dev Tools Zoomcamp")
@@ -1415,8 +1416,10 @@ class HomepageDesignReviewTests(TestCase):
             html=True,
         )
 
-    def test_course_cards_keep_their_facts_level_and_never_end_a_line_on_a_dot(self) -> None:
-        self.assertIn("min-height: 2lh;", self.rule(self.home, ".course-cohort"))
+    def test_course_cards_stack_consistently_and_never_end_a_line_on_a_dot(self) -> None:
+        self.assertNotIn("min-height:", self.rule(self.home, ".course-card h3"))
+        self.assertNotIn("min-height:", self.rule(self.home, ".course-cohort"))
+        self.assertIn("margin-top: auto;", self.rule(self.home, ".course-link"))
         self.assertIn(
             'content: "· " / "";', self.rule(self.home, ".course-facts span + span::before")
         )

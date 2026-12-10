@@ -48,6 +48,7 @@ from courses.registration_wall import registration_wall_blocks_user
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.module_homework import (
     BLOCKED,
+    CLOSEST_MATCH_NOTE,
     LIVE,
     PRACTICE,
     PUBLIC,
@@ -60,8 +61,10 @@ from courses.services.module_homework import (
     embedded_homework_enabled,
     homework_github_url,
     homework_sections,
+    is_closest_match_question,
     module_homework_path,
     module_homework_placement,
+    module_homework_step_path,
     next_cohort_start,
     practice_assignment,
     public_questions,
@@ -95,6 +98,21 @@ class QuestionRow:
     #: The authored section already lists every option, so the public view
     #: draws no second list.
     options_in_prompt: bool = False
+    #: Closest-match guidance shown inline on numerical/float choice questions.
+    closest_match_note: str = ""
+
+
+@dataclass(frozen=True)
+class HomeworkStep:
+    """One navigable subpart of a module homework page."""
+
+    key: str
+    title: str
+    url: str
+    kind: str  # "intro" | "question" | "review"
+    current: bool = False
+    done: bool = False
+    row: QuestionRow | None = None
 
 
 @dataclass
@@ -292,6 +310,9 @@ def embedded_homework(
         row.options_in_prompt = bool(row.prompt_html) and all(
             escape(option.label) in row.prompt_html for option in row.question.options
         )
+        row.closest_match_note = (
+            CLOSEST_MATCH_NOTE if is_closest_match_question(row.question) else ""
+        )
     return found
 
 
@@ -466,7 +487,85 @@ def _rail_homework_state(request: HttpRequest, found: EmbeddedHomework):
     )
 
 
-def module_homework_view(request: HttpRequest, course_slug: str, module_slug: str) -> HttpResponse:
+def _build_steps(found: EmbeddedHomework) -> list[HomeworkStep]:
+    """Ordered subparts for a module homework: intro (when present), each question, review."""
+
+    steps: list[HomeworkStep] = []
+    if found.sections.intro_html.strip():
+        steps.append(
+            HomeworkStep(
+                key="intro",
+                title="Introduction",
+                url=module_homework_step_path(found.course, found.module, "intro"),
+                kind="intro",
+            )
+        )
+    for row in found.rows:
+        done = found.mode not in {PUBLIC, BLOCKED} and bool(row.value or row.selected)
+        steps.append(
+            HomeworkStep(
+                key=row.question.key,
+                title=row.prompt_label or f"Question {row.question.number}",
+                url=module_homework_step_path(found.course, found.module, row.question.key),
+                kind="question",
+                done=done,
+                row=row,
+            )
+        )
+    steps.append(
+        HomeworkStep(
+            key="review",
+            title="Review & submit" if found.mode == LIVE else "Review",
+            url=module_homework_step_path(found.course, found.module, "review"),
+            kind="review",
+        )
+    )
+    return steps
+
+
+def _default_step_key(found: EmbeddedHomework, steps: list[HomeworkStep]) -> str:
+    """The step shown on the bare ``/courses/<course>/<module>/homework`` URL."""
+
+    if found.mode == SUBMITTED:
+        return "review"
+    if found.mode in {LIVE, PRACTICE}:
+        if found.submission is not None:
+            return "review"
+        if found.draft is not None and found.draft.pk is not None:
+            for step in steps:
+                if step.kind == "question" and not step.done:
+                    return step.key
+            return "review"
+    return steps[0].key
+
+
+def _row_answer_display(row: QuestionRow) -> str:
+    if row.question.kind in {"choice", "checkbox"}:
+        labels = [option.label for option in row.question.options if option.key in row.selected]
+        return ", ".join(labels)
+    return row.value.strip()
+
+
+def _review_rows(found: EmbeddedHomework) -> list[dict[str, object]]:
+    return [
+        {
+            "key": row.question.key,
+            "title": row.prompt_label or f"Question {row.question.number}",
+            "url": module_homework_step_path(found.course, found.module, row.question.key),
+            "answer": _row_answer_display(row),
+            "answered": bool(row.value or row.selected),
+            "result": row.result,
+        }
+        for row in found.rows
+    ]
+
+
+def module_homework_view(
+    request: HttpRequest,
+    course_slug: str,
+    module_slug: str,
+    homework_step: str | None = None,
+) -> HttpResponse:
     course, module = _module_or_404(course_slug, module_slug)
     if request.user.is_authenticated:
         request.private_response_required = True  # type: ignore[attr-defined]
@@ -477,8 +576,25 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
         return redirect(
             "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
         )
+    steps = _build_steps(found)
     if request.method == "POST":
-        return _submit(request, found)
+        return _submit(request, found, steps)
+
+    step_keys = {step.key for step in steps}
+    if homework_step is not None:
+        if homework_step not in step_keys:
+            return redirect(
+                module_homework_step_path(course, module, _default_step_key(found, steps))
+            )
+        active_key = homework_step
+    else:
+        active_key = _default_step_key(found, steps)
+
+    resolved_steps = [replace(step, current=(step.key == active_key)) for step in steps]
+    active_index = next(i for i, step in enumerate(resolved_steps) if step.current)
+    active_step = resolved_steps[active_index]
+    previous_step = resolved_steps[active_index - 1] if active_index > 0 else None
+    next_step = resolved_steps[active_index + 1] if active_index + 1 < len(resolved_steps) else None
 
     from courses.course_state import homework_is_live
     from courses.services.course_rail import course_rail, lessons_of
@@ -517,6 +633,14 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
             "rail_cohort": found.cohort,
             "rail_homework": homework,
             "current_homework": homework,
+            "rail_homework_steps": resolved_steps,
+            "homework_steps": resolved_steps,
+            "active_step": active_step,
+            "active_step_index": active_index + 1,
+            "previous_step": previous_step,
+            "next_step": next_step,
+            "active_rows": [active_step.row] if active_step.row is not None else [],
+            "review_rows": _review_rows(found),
             "rail_homework_state": (
                 _rail_homework_state(request, found)
                 if request.user.is_authenticated and not self_paced
@@ -619,11 +743,16 @@ def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
     return redirect(destination)
 
 
-def _submit(request: HttpRequest, found: EmbeddedHomework) -> HttpResponse:
+def _submit(
+    request: HttpRequest,
+    found: EmbeddedHomework,
+    steps: list[HomeworkStep] | None = None,
+) -> HttpResponse:
     """Save the posted answers; with ``intent=submit``, then submit the draft once."""
 
     page = module_homework_path(found.course, found.module)
-    intent = request.POST.get("intent", "submit")
+    next_step = request.POST.get("next_step", "").strip()
+    intent = request.POST.get("intent", "save" if next_step else "submit")
     if found.mode == BLOCKED:
         raise PermissionDenied("Registration approval is required before submitting.")
     if found.mode not in EDITABLE_MODES or found.draft is None or found.assignment is None:
@@ -639,6 +768,9 @@ def _submit(request: HttpRequest, found: EmbeddedHomework) -> HttpResponse:
     try:
         draft = _save_posted(request, found, found.draft)
         if intent != "submit":
+            valid_keys = {step.key for step in (steps or ())}
+            if next_step and next_step in valid_keys:
+                return redirect(module_homework_step_path(found.course, found.module, next_step))
             messages.success(request, "Your answers are saved.", extra_tags="homework")
             return redirect(_return_path(request, page))
         adapter = DtcHomeworkStepsAdapter(

@@ -4672,18 +4672,16 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   }
 }
 
-/* The schedule variant (`variant="schedule"`): the course family's one
-   "Program and schedule" list (courses.course_page_content.
-   family_program_schedule).  The same badge, title and body, one row per
-   module, project and milestone, never abreast.  A module's badge is its
-   number in the list's lavender; a project's is the same drawn shape in
-   --green with a diamond; a milestone (course start and end) and a
-   homework no module carries draw an empty badge on the card colour.  The
-   row's date is a plain chip under the title on a phone and a date column
-   (--timeline-day-col, the label over the date) once the frame is 36rem.
-   The one "Next deadline" row takes the mint ground and the live status
-   pill; a past row keeps its title and body at full contrast and mutes
-   only its dates, each behind a check. */
+/* The schedule variant (`variant="schedule"`): shared by the course family's
+   "Program and schedule" list and the cohort page's "Course modules" and
+   "Projects" timelines (courses/_syllabus_timeline.html).  The same badge,
+   title and body, one row per module, project and milestone, never abreast.
+   A module's badge is its number in the list's lavender; projects, milestones
+   and unnumbered homeworks draw a clean empty circle on the card colour.
+   Each row's date sits under the title on a phone and right-aligned in a date
+   column once the frame is 36rem.  The one "Next deadline" row takes the mint
+   ground and the live status pill; a past row keeps its title and body at full
+   contrast and mutes only its date. */
 .steps-schedule {
   --steps-gap: 0;
 }
@@ -4699,94 +4697,79 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   background: var(--mint);
 }
 
-.steps-project > .steps-badge {
-  background: var(--green);
-  color: var(--on-green);
-}
-
+.steps-project > .steps-badge,
 .steps-milestone > .steps-badge,
 .steps-homework > .steps-badge {
   background: var(--card);
 }
 
-.steps-schedule .steps-title a,
-.steps-attempt-title {
+.steps-schedule .steps-title a {
   color: var(--ink);
   text-decoration: none;
 }
 
 .steps-schedule .steps-title a:hover,
 .steps-schedule .steps-title a:focus-visible,
-a.steps-attempt-title:hover,
-a.steps-attempt-title:focus-visible {
+.steps-secondary a:hover,
+.steps-secondary a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
+.steps-secondary,
 .steps-next,
-.steps-attempt,
+.steps-status,
 .steps-when {
   grid-column: 2;
   margin: 0;
 }
 
-.steps-attempt {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
+.steps-secondary {
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.steps-secondary a {
+  color: var(--indigo);
+  text-decoration: none;
+}
+
+.steps-secondary span {
+  color: var(--body-text);
+}
+
+.steps-status {
   padding-top: var(--space-1);
 }
 
-.steps-attempt-title {
-  font-size: 0.92rem;
-  font-weight: 700;
-}
-
-.steps-schedule .chip {
+.steps-when {
+  color: var(--body-text);
+  font-size: 0.88rem;
   font-variant-numeric: tabular-nums;
-  gap: var(--space-1);
-  letter-spacing: 0.02em;
+  line-height: 1.45;
 }
 
-.steps-schedule .chip.is-past,
 .steps-when.is-past {
   color: var(--muted);
 }
 
-/* On a phone the date column's job is done by the attempt chips. */
-.steps-project > .steps-when {
-  display: none;
+.steps-when-note {
+  color: var(--muted);
 }
 
 @container steps (min-width: 36rem) {
   .steps-schedule > .steps-item {
-    grid-template-columns: var(--steps-badge) minmax(0, 1fr) var(--timeline-day-col);
+    grid-template-columns: var(--steps-badge) minmax(0, 1fr) minmax(var(--timeline-day-col), auto);
   }
 
   .steps-schedule .steps-when {
     align-self: start;
-    display: block;
     grid-column: 3;
-    grid-row: 1;
-  }
-
-  .steps-when > .chip {
-    border: 0;
-    display: grid;
-    gap: 0;
-    font-size: 0.9rem;
-    letter-spacing: 0;
-    padding: 0;
-    white-space: normal;
-  }
-
-  .steps-when-label {
-    color: var(--muted);
-    font-size: 0.66rem;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
+    grid-row: 1 / span 3;
+    padding-top: calc((var(--steps-badge) - 1lh) / 2);
+    text-align: end;
+    white-space: nowrap;
   }
 }
 
@@ -5983,42 +5966,50 @@ select.form-control.is-invalid {
    longest label the control ever carries ("Try again") plus its offset. */
 .code-block-gutter {
   float: right;
-  height: 2.4rem;
+  height: 1.75rem;
   pointer-events: none;
-  width: 5rem;
+  width: 2rem;
 }
 
-/* At rest this is a fully transparent control sitting a little below the
-   block's top corner, so the sample looks exactly as it does with no
-   JavaScript at all.  `opacity` is the whole mechanism on purpose:
-   `display: none` or `visibility: hidden` would take the button out of the
-   tab order and out of the accessibility tree, which is what makes the
-   common "reveal on hover" pattern unusable from a keyboard.  It stays
-   2rem tall — comfortably past the 24px target-size floor — because being
-   quieter must not mean being harder to hit. */
+/* At rest this is a fully transparent icon control sitting in the block's top
+   corner, so the sample looks exactly as it does with no JavaScript at all.
+   `opacity` is the whole mechanism on purpose: `display: none` or
+   `visibility: hidden` would take the button out of the tab order and out of
+   the accessibility tree, which is what makes the common "reveal on hover"
+   pattern unusable from a keyboard.  It stays 1.75rem (28px) square — past the
+   24px target-size floor — while staying subtle and leaving code lines full
+   width. */
 .code-block-copy {
   align-items: center;
-  background: var(--card);
-  border: var(--border-soft);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
-  color: var(--ink);
+  color: var(--muted);
   cursor: pointer;
   display: inline-flex;
-  font-family: var(--font-sans);
-  font-size: 0.72rem;
-  font-weight: 700;
+  height: 1.75rem;
   justify-content: center;
-  min-height: 2rem;
-  min-width: 3rem;
+  min-height: 1.75rem;
+  min-width: 1.75rem;
   opacity: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 0;
   position: absolute;
-  right: 0.6rem;
-  top: 0.9rem;
+  right: 0.5rem;
+  top: 0.5rem;
   transition: background-color 0.15s ease, border-color 0.15s ease,
     color 0.15s ease, opacity 0.15s ease;
-  white-space: nowrap;
+  width: 1.75rem;
   z-index: 1;
+}
+
+.code-block-copy svg {
+  fill: none;
+  height: 0.95rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  width: 0.95rem;
 }
 
 /* Pointing at the sample, or focusing anything inside the frame, is the
@@ -6047,7 +6038,8 @@ select.form-control.is-invalid {
 @media (hover: none) {
   .code-block-copy {
     opacity: 1;
-    top: 0.6rem;
+    right: 0.45rem;
+    top: 0.45rem;
   }
 
   .code-block-gutter {
@@ -6055,23 +6047,22 @@ select.form-control.is-invalid {
   }
 
   .prose .code-block pre {
-    padding-top: var(--space-7);
+    padding-top: var(--space-6);
   }
 }
 
 .code-block-copy:hover,
 .code-block-copy:focus-visible {
   background: var(--lavender-deep);
-  border-color: var(--indigo);
+  border-color: transparent;
+  color: var(--ink);
 }
 
 .code-block-copy.is-copied {
-  border-color: var(--code-success);
   color: var(--code-success);
 }
 
 .code-block-copy.is-error {
-  border-color: var(--code-error);
   color: var(--code-error);
 }
 

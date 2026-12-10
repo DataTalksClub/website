@@ -80,7 +80,7 @@ def send_reminder_event(event, users=None):
                 "deadline": context["deadline_at"],
             },
             members=members,
-            category="email_deadline_reminders",
+            category="deadline-reminders",
         )
     except RelayCampaignError as error:
         return [(member, str(error)) for member in event.members]

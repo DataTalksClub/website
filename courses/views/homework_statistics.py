@@ -174,6 +174,7 @@ def homework_statistics(
     detail_objects = homework_detail_objects(course_slug, homework_slug, cohort_identifier)
     course = detail_objects.course
     homework = detail_objects.homework
+    request._resolved_cohort = course  # type: ignore[attr-defined]
 
     if not homework.is_scored():
         response = unscored_homework_statistics_response(

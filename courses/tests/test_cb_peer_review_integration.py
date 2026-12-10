@@ -459,21 +459,25 @@ class CommunityBasePeerReviewIntegrationTests(TestCase):
         self.assertEqual(read_resp.status_code, 200)
         self.assertEqual(read_resp.json()["projects"][0]["submissions_count"], 3)
 
-        with patch(
-            "courses.services.peer_review_admin.send_peer_review_assignment_notification",
-            return_value=3,
-        ) as mock_notify:
-            assign_resp = self.client.post(
-                f"/api/v1/admin/courses/{self.course.slug}/peer-reviews/assignments",
-                data="{}",
-                content_type="application/json",
-                headers=headers,
-            )
+        from community_base.jobs.models import JobIntent
+
+        assign_resp = self.client.post(
+            f"/api/v1/admin/courses/{self.course.slug}/peer-reviews/assignments",
+            data="{}",
+            content_type="application/json",
+            headers=headers,
+        )
         self.assertEqual(assign_resp.status_code, 200)
         body = assign_resp.json()
         self.assertEqual(body["batched"], 3)
         self.assertEqual(body["reviews_assigned"], 3)
-        mock_notify.assert_called_once_with(project)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler="coursework.deadline_action",
+                payload={"action": "peer_assignments", "target_id": project.pk},
+            ).count(),
+            1,
+        )
 
     def test_git_yaml_synced_review_criteria_sets_shared_and_distinct_per_project(self):
         with tempfile.TemporaryDirectory() as tmpdir:

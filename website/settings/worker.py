@@ -9,7 +9,7 @@ from .production import *  # noqa: F403
 COMMUNITY_BASE = {
     **COMMUNITY_BASE,  # noqa: F405
     "JOBS_BACKEND": "sync",
-    "JOBS_PARALLEL_HANDLERS": ("coursework.deadline_action",),
+    "JOBS_PARALLEL_HANDLERS": ("coursework.deadline_action", "coursework.deadline_reminder"),
 }
 
 # Relay hosts the site's schedules only where the boot step syncs them
@@ -44,6 +44,7 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # live check, then the one launch batch (intake 9571d53a).
             "events.livestream-reconcile,"
             "coursework.close_due_deadlines,"
+            "coursework.queue_deadline_reminders,"
             "slack_access.rate-limit-purge,"
             # Unconfirmed onboarding intents past their resend window
             # (intake 3ce11420); a submit no longer purges them.

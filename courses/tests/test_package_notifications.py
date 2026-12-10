@@ -260,7 +260,7 @@ class PeerReviewAssignmentNotificationTest(PackageNotificationBase):
         with patch("course_management.relay_campaigns.submit_transient_list") as submit_mock:
             sent = send_peer_review_assignment_notification(project)
 
-        self.assertEqual(sent, 2)
+        self.assertEqual(sent, 1)
         submit_mock.assert_called_once()
         kwargs = submit_mock.call_args.kwargs
         self.assertEqual(kwargs["template_key"], "peer-review-assignment")
@@ -271,14 +271,11 @@ class PeerReviewAssignmentNotificationTest(PackageNotificationBase):
         by_key = {m["source_object_key"]: m for m in kwargs["members"]}
         reviewer_member = by_key[f"peer-review-{reviewer_submission.pk}"]
         context = reviewer_member["metadata"]
-        self.assertEqual(context["number_of_peers_to_evaluate"], 2)
+        self.assertEqual(context["number_of_peers_to_evaluate"], 1)
         self.assertEqual(len(context["assigned_reviews"]), 1)
         self.assertIn("/eval", context["assigned_reviews"][0]["eval_url"])
         self.assertIn("deadline_summary", context)
-        author_member = next(
-            m for k, m in by_key.items() if k != f"peer-review-{reviewer_submission.pk}"
-        )
-        self.assertEqual(author_member["metadata"]["assigned_reviews"], [])
+        self.assertEqual(len(by_key), 1)
 
 
 class PreviewCommandTest(PackageNotificationBase):

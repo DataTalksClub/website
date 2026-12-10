@@ -75,6 +75,11 @@ class CourseSource:
     # Cost and weekly time, one short factual sentence, from course.yaml.
     # ``None`` keeps the stored value when the optional key is absent.
     weekly_commitment: str | None = None
+    # Schema-2 repository-level project instructions (e.g. ``projects/README.md``,
+    # ``project/README.md``, or ``project.md``), used for current-cohort projects
+    # that do not declare their own ``description`` file in ``cohort.yaml``.
+    project_instructions_markdown: str = ""
+    project_instructions_source_path: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -143,7 +143,8 @@ def test_course_value_precedes_route_choice_and_anchors_work(
         expect(program.locator(".steps-title")).to_have_count(6)
         expect(program.locator(".steps-module .steps-title a")).to_have_count(4)
         expect(program.locator(".steps-body")).to_have_count(3)
-        expect(program.locator(".steps-project .steps-attempt .chip")).to_have_count(2)
+        expect(program.locator(".steps-project .steps-when")).to_have_count(1)
+        expect(program.locator(".steps-attempt")).to_have_count(0)
         expect(page.locator("section[aria-labelledby=project-heading]")).to_have_count(0)
         audience = page.locator(".family-audience").bounding_box()
         value = page.locator(".family-transformation").bounding_box()
@@ -295,7 +296,9 @@ def test_program_and_schedule_is_one_list_without_horizontal_scroll(
             "Kubernetes and TensorFlow Serving"
         )
         expect(program.locator(".steps-milestone")).to_have_count(2)
-        expect(program.locator(".steps-project .steps-attempt-title")).to_have_count(2)
+        expect(program.locator(".steps-attempt")).to_have_count(0)
+        expect(program.locator(".steps-project .steps-when")).to_be_visible()
+        expect(program.locator(".steps-project .steps-badge")).to_have_text("")
         title = program.locator(".steps-module .steps-title").first.bounding_box()
         box = when.bounding_box()
         assert title is not None and box is not None
@@ -305,7 +308,6 @@ def test_program_and_schedule_is_one_list_without_horizontal_scroll(
         else:
             # A phone has no second column: the date is a chip under the title.
             assert box["y"] >= title["y"] + title["height"] - 1
-            expect(program.locator(".steps-project .steps-when")).to_be_hidden()
     else:
         expect(program.locator("h2")).to_have_text("Program")
         expect(program.locator(".steps-when")).to_have_count(0)

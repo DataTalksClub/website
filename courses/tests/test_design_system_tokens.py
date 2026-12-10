@@ -229,7 +229,7 @@ class DesignSystemTokenTests(SimpleTestCase):
         self.assertNotRegex(code_block, LITERAL_COLOR)
 
         copy_button = _rule_body(stylesheet, ".code-block-copy")
-        for token in ("--card", "--border-soft", "--ink"):
+        for token in ("--muted", "--radius-control"):
             with self.subTest(token=token):
                 self.assertIn(f"var({token})", copy_button)
         self.assertNotRegex(copy_button, LITERAL_COLOR)
@@ -291,8 +291,8 @@ class DesignSystemTokenTests(SimpleTestCase):
         self.assertNotIn("display: none", copy_button)
         self.assertNotIn("visibility: hidden", copy_button)
         # WCAG 2.2 target size (24px).  Quieter must not mean harder to hit.
-        self.assertIn("min-height: 2rem;", copy_button)
-        self.assertIn("min-width: 3rem;", copy_button)
+        self.assertIn("min-height: 1.75rem;", copy_button)
+        self.assertIn("min-width: 1.75rem;", copy_button)
 
         reveal_selector = ".prose .code-block:hover .code-block-copy"
         reveal = _rule_body(stylesheet, reveal_selector)
@@ -318,8 +318,8 @@ class DesignSystemTokenTests(SimpleTestCase):
         # covers: no strip above the first line, and no reflow on reveal.
         gutter = _rule_body(stylesheet, ".code-block-gutter")
         self.assertIn("float: right;", gutter)
-        self.assertIn("width: 5rem;", gutter)
-        self.assertIn("height: 2.4rem;", gutter)
+        self.assertIn("width: 2rem;", gutter)
+        self.assertIn("height: 1.75rem;", gutter)
         # It must never swallow a click meant for the sample underneath it.
         self.assertIn("pointer-events: none;", gutter)
 
@@ -332,7 +332,7 @@ class DesignSystemTokenTests(SimpleTestCase):
         coarse = stylesheet[coarse_start : stylesheet.index("\n}", coarse_start)]
         self.assertIn("opacity: 1;", coarse)
         self.assertIn(".prose .code-block pre {", coarse)
-        self.assertIn("padding-top: var(--space-7);", coarse)
+        self.assertIn("padding-top: var(--space-6);", coarse)
         self.assertIn(".code-block-gutter {", coarse)
         self.assertEqual(stylesheet.count(".prose .code-block pre {"), 1)
 

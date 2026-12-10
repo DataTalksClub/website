@@ -44,6 +44,7 @@ from courses.services.lesson_page_meta import (
 from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
+from courses.services.unit_assets import shared_lesson_edit_url
 from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
 from courses.views.homework_states import learner_homework_state
 
@@ -512,6 +513,9 @@ def shared_lesson_view(
                 or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
             ),
             "lesson_html": lesson_body_html(lesson.rendered_html, lesson.title),
+            "lesson_edit_url": shared_lesson_edit_url(
+                course, module, lesson, cohort=panel["delivery_cohort"]
+            ),
             "lessons": siblings,
             "previous_lesson": previous_lesson,
             "next_lesson": next_lesson,

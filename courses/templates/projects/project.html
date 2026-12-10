@@ -11,6 +11,10 @@
   {{ project.title }} — {{ course.title }} — DataTalks.Club
 {% endblock %}
 
+{% block head_extra %}
+  {% if shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_prepaint.html" %}{% endif %}
+{% endblock %}
+
 {% block extra_styles %}
   {% if shared_project_module and not legacy_workspace %}{% include "courses/_module_rail_styles.html" %}{% endif %}
   .project-description {
@@ -27,9 +31,14 @@
   }
 
   /* The brief is the repository's project document, so its own h2/h3 sit
-     under the page h1; it is followed by the form, never wedged against it. */
+     under the page h1; it is followed by the form (or the not-open-yet notice),
+     never wedged against it. */
   .project-brief {
     margin-top: var(--space-5);
+  }
+
+  .project-brief:first-child {
+    margin-top: 0;
   }
 
   .project-brief + .submission-target {
@@ -289,7 +298,9 @@
         {% endif %}
       {% endif %}
     {% elif submissions_not_open_yet %}
-      {% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message="The submission form opens here before the deadline." %}
+      {% if not project_description_html %}
+        {% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message="The submission form opens here before the deadline." %}
+      {% endif %}
     {% else %}
       {% if has_submission %}
         {% if project.state == 'PR' %}
@@ -315,7 +326,7 @@
 
 {% block submission_content %}
   {% if project_description_html %}
-    <section class="project-brief" aria-label="Project brief">
+    <section class="project-brief" aria-label="Project instructions">
       <div class="prose project-description">
         {{ project_description_html }}
       </div>
@@ -326,6 +337,10 @@
     <div class="submission-target">
       {# The shared community-base form (issue #456): one field contract with AI Shipping Labs; the site shell stays local. #}
       {% include "coursework/_project_submission_form.html" with project_form=project_form %}
+    </div>
+  {% elif submissions_not_open_yet and project_description_html %}
+    <div class="submission-target">
+      {% include "core/_callout.html" with tone="info" title="Submissions are not open yet" message="The submission form opens here before the deadline." %}
     </div>
   {% endif %}
   {% endif %}

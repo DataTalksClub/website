@@ -34,7 +34,7 @@ from api.views.homework_upsert import (
 
 
 def _homework_score_response(homework):
-    status, message = score_homework_submissions(homework.id)
+    status, message = score_homework_submissions(homework.id, notify=True)
     homework.refresh_from_db()
     submissions_count = homework.submission_set.count()
     if status == HomeworkScoringStatus.OK:

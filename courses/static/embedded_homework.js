@@ -40,12 +40,33 @@
     return inputs.length ? inputs[0].value : "";
   }
 
+  function syncStepIndicators(key, answered) {
+    if (!key) {
+      return;
+    }
+    document.querySelectorAll('.rail-substep[data-step="' + key + '"]').forEach(function (el) {
+      el.classList.toggle("is-done", answered);
+      var mark = el.querySelector(".rail-substep-mark");
+      if (mark) {
+        mark.textContent = answered ? "✓" : "";
+      }
+    });
+    document.querySelectorAll('[data-step-pill="' + key + '"]').forEach(function (el) {
+      el.classList.toggle("is-done", answered);
+    });
+  }
+
   function markAnswered(root, item, answer) {
+    var wasAnswered = item.getAttribute("data-answered") === "true";
     var answered = Array.isArray(answer) ? answer.length > 0 : answer.trim() !== "";
     item.setAttribute("data-answered", answered ? "true" : "false");
-    var count = root.querySelector("[data-answered-count]");
+    syncStepIndicators(item.getAttribute("data-question-key"), answered);
+    var count = document.querySelector("[data-answered-count]");
     if (count) {
-      count.textContent = String(root.querySelectorAll('.eh-q[data-answered="true"]').length);
+      var current = parseInt(count.textContent, 10);
+      if (!isNaN(current) && wasAnswered !== answered) {
+        count.textContent = String(Math.max(0, current + (answered ? 1 : -1)));
+      }
     }
   }
 

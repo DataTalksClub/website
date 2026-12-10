@@ -8,11 +8,24 @@ module whose write-up has not been imported yet simply draws fewer sections.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
+
+from courses.registration import render_markdown
 
 if TYPE_CHECKING:
     from courses.models import SharedLesson
+
+_MD_LINK = re.compile(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)(\s+\"[^\"]*\")?\)")
+_SKIPPED_SECTION_HEADINGS = frozenset({"license", "licence"})
+
+
+@dataclass
+class SyllabusSection:
+    heading: str
+    html: str
 
 
 @dataclass
@@ -43,7 +56,9 @@ class SyllabusPart:
 @dataclass
 class ModuleSyllabus:
     intro: str = ""
+    intro_html: str = ""
     outcomes: list[str] = field(default_factory=list)
+    sections: list[SyllabusSection] = field(default_factory=list)
     parts: list[SyllabusPart] = field(default_factory=list)
     recordings: list[dict] = field(default_factory=list)
     further: list[dict] = field(default_factory=list)
@@ -52,18 +67,16 @@ class ModuleSyllabus:
     total_minutes: int | None = None
 
     @property
+    def has_overview(self) -> bool:
+        return bool(self.intro_html or self.intro or self.outcomes or self.sections)
+
+    @property
     def has_extras(self) -> bool:
-        return bool(self.recordings or self.further or self.notes or self.code_url)
+        return bool(self.recordings or self.further or self.code_url)
 
     @property
     def extras_heading(self) -> str:
-        """The extras band's heading, naming only what the module has.
-
-        A fixed "Recordings, code and notes" over a band that held only
-        community notes promised two things that were not there.  One kind
-        is named on its own; two or more read as "Recordings, code and
-        notes" in the order the band draws them.
-        """
+        """The extras band's heading, naming only what the module has."""
 
         kinds = [
             name
@@ -71,7 +84,6 @@ class ModuleSyllabus:
                 ("recordings", self.recordings),
                 ("further reading", self.further),
                 ("code", self.code_url),
-                ("community notes" if not self.recordings else "notes", self.notes),
             )
             if present
         ]
@@ -116,6 +128,49 @@ def _links(value) -> list[dict]:
     return links
 
 
+def _lesson_link_map(lessons, lesson_url) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    for lesson in lessons:
+        url = lesson_url(lesson)
+        source_path = getattr(lesson, "source_path", "") or ""
+        if source_path:
+            mapping[PurePosixPath(source_path).name] = url
+        slug = getattr(lesson, "slug", "") or ""
+        if slug:
+            mapping.setdefault(f"{slug}.md", url)
+    return mapping
+
+
+def _render_overview_markdown(markdown_text: str, link_map: dict[str, str]) -> str:
+    if not markdown_text or not markdown_text.strip():
+        return ""
+
+    def replace(match: re.Match[str]) -> str:
+        label, target, title = match.group(1), match.group(2), match.group(3) or ""
+        path, sep, fragment = target.partition("#")
+        resolved = link_map.get(path.removeprefix("./"))
+        if not resolved:
+            return match.group(0)
+        return f"[{label}]({resolved}{sep}{fragment}{title})"
+
+    rewritten = _MD_LINK.sub(replace, markdown_text) if link_map else markdown_text
+    return render_markdown(rewritten)
+
+
+def _overview_sections(module, link_map: dict[str, str]) -> list[SyllabusSection]:
+    sections: list[SyllabusSection] = []
+    for item in _first(module, "overview_sections", default=[]) or []:
+        if not isinstance(item, dict):
+            continue
+        heading = str(item.get("heading") or "").strip()
+        if heading.casefold() in _SKIPPED_SECTION_HEADINGS:
+            continue
+        rendered = _render_overview_markdown(str(item.get("markdown") or ""), link_map)
+        if rendered:
+            sections.append(SyllabusSection(heading=heading, html=rendered))
+    return sections
+
+
 def module_syllabus(module, lessons, *, lesson_url, read_ids=frozenset()) -> ModuleSyllabus:
     """Gather the module's imported write-up and its lessons into one syllabus."""
 
@@ -131,6 +186,7 @@ def module_syllabus(module, lessons, *, lesson_url, read_ids=frozenset()) -> Mod
         for index, lesson in enumerate(lessons, start=1)
     ]
     by_slug = {row.lesson.slug: row for row in rows}
+    link_map = _lesson_link_map(lessons, lesson_url)
     parts: list[SyllabusPart] = []
     placed: set[str] = set()
     for part in _first(module, "overview_parts", "parts", default=[]) or []:
@@ -157,13 +213,15 @@ def module_syllabus(module, lessons, *, lesson_url, read_ids=frozenset()) -> Mod
     if not parts or len(placed) != len(rows):
         parts = [SyllabusPart(title="", summary="", lessons=rows)] if rows else []
     known = [row.minutes for row in rows if row.minutes]
+    intro_md = _first(module, "overview_intro_markdown", default="")
     return ModuleSyllabus(
         intro=_first(module, "intro", "build_summary", "description", default=""),
+        intro_html=_render_overview_markdown(intro_md, link_map),
         outcomes=[str(item) for item in (_first(module, "outcomes", default=[]) or [])],
+        sections=_overview_sections(module, link_map),
         parts=parts,
         recordings=_links(_first(module, "workshop_recordings", "recordings")),
         further=_links(_first(module, "further_reading", "optional_links")),
-        notes=_links(_first(module, "community_notes", "notes")),
         code_url=_first(module, "code_url", default=""),
         total_minutes=sum(known) if rows and len(known) == len(rows) else None,
     )

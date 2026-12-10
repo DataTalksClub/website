@@ -23,7 +23,10 @@ from courses import urls as course_urls
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
 from courses.views.module_homework import save_embedded_answer
-from courses.views.shared_course_assets import shared_course_asset
+from courses.views.shared_course_assets import (
+    shared_course_asset,
+    shared_course_asset_variant,
+)
 from events import series_registration_views
 from onboarding import views as onboarding_views
 from slack_access import join_views as slack_join_views
@@ -241,6 +244,16 @@ urlpatterns = [
         "events/series/<slug:slug>/sessions/<int:public_id>/skip",
         series_registration_views.skip,
         name="event-series-skip",
+    ),
+    # Responsive WebP variants of managed shared-curriculum lesson images.
+    # Mounted under /images/_course/* so CloudFront's /images/* static-asset
+    # cache behavior caches them at the edge for every viewer.
+    re_path(
+        r"^images/_course/(?P<width>480|800|1200|1600)/"
+        r"(?P<lesson_id>[0-9a-f-]{36})/(?P<checksum>[0-9a-f]{64})/"
+        r"(?P<filename>[A-Za-z0-9][A-Za-z0-9._-]*)\.webp$",
+        shared_course_asset_variant,
+        name="shared-course-asset-variant",
     ),
     path("", include("content.public_urls")),
     # Managed shared-curriculum lesson assets (schema-2 imports).  The path is

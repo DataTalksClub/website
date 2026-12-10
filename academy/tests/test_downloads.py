@@ -362,6 +362,25 @@ class OverviewPdfViewTests(TestCase):
                     response["Link"], f'<https://datatalks.club{path}>; rel="canonical"'
                 )
                 self.assertNotIn("X-Robots-Tag", response)
+                directives = [d.strip() for d in response["Cache-Control"].split(",")]
+                for directive in (
+                    "public",
+                    "max-age=300",
+                    "s-maxage=3600",
+                    "stale-while-revalidate=82800",
+                    "stale-if-error=86400",
+                ):
+                    self.assertIn(directive, directives)
+                self.assertNotIn("Cookie", response.get("Vary", ""))
+
+        session_pdf = self.client.get(
+            "/academy/ai-engineering/overview.pdf",
+            HTTP_HOST="datatalks.club",
+            secure=True,
+            HTTP_COOKIE="sessionid=opaque",
+        )
+        self.assertEqual(session_pdf.status_code, 200)
+        self.assertEqual(session_pdf["Cache-Control"], "private, no-store, max-age=0")
 
         academy_views._overview_cache.clear()
         client = Client(raise_request_exception=False)
