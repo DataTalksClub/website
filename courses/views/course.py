@@ -13,6 +13,7 @@ from courses.services.invite_links import (
     remember_invite_visit,
 )
 from courses.views.course_page_context import (
+    cohort_public_or_none,
     course_family_page_context,
     course_family_page_data,
     course_page_context,
@@ -37,14 +38,20 @@ def course_view(
     cohort page.
     """
 
+    public = None
     if cohort_identifier is not None:
         from .shared_course import dispatch_two_segment_path
 
-        dispatched = dispatch_two_segment_path(request, course_slug, str(cohort_identifier))
-        if dispatched is not None:
-            return dispatched
+        # A module slug never equals a cohort identifier of the same family,
+        # so the cohort's own shared value answers first: a cohort page then
+        # costs one shared value instead of two (intake 2a615bbd).
+        public = cohort_public_or_none(course_slug, cohort_identifier)
+        if public is None:
+            dispatched = dispatch_two_segment_path(request, course_slug, str(cohort_identifier))
+            if dispatched is not None:
+                return dispatched
 
-    return _render_cohort_page(request, course_slug, cohort_identifier)
+    return _render_cohort_page(request, course_slug, cohort_identifier, public)
 
 
 def cohort_series_path(cohort) -> str:
@@ -80,10 +87,11 @@ def _render_cohort_page(
     request: HttpRequest,
     course_slug: str,
     cohort_identifier: str | int | None,
+    public: dict | None = None,
 ) -> HttpResponse:
     from .shared_course import remember_path_cohort
 
-    data = course_page_data(course_slug, request.user, cohort_identifier)
+    data = course_page_data(course_slug, request.user, cohort_identifier, public=public)
     # A signed-in learner on this cohort's page now views this cohort.
     remember_path_cohort(request, data.course.course.slug, data.course.identifier)
     # The canonical-URL context processor reads the routed cohort from here

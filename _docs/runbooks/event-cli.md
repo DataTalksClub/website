@@ -446,6 +446,14 @@ dtc courses project-update <family-slug> <cohort> <project-slug> \
 and `courses.project.{read,update}` (Django `courses.view_course`/`change_course`,
 `view_project`/`change_project`); device login grants them to an approver holding
 those permissions.
+## Project gallery descriptions and tags
+
+`dtc projects enrichment get|set|import|missing` reads and writes a submitted
+repository's gallery description and tags, with no model calls. Usage,
+validation and the protected-row rule: `project-enrichment.md` section 0a.
+`dtc projects facets queue|show|import|vocab` manages the filterable facets
+(section 0c there).
+
 ## Resource landing pages and delivery
 
 Install or refresh the CLI from the website repository, then use a device credential

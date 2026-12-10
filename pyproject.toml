@@ -292,6 +292,18 @@ module = [
     "courses.services.course_sponsors_admin",
     "courses.sponsor_capabilities",
     "courses.tests.test_course_family_sponsors",
+    "courses.project_enrichment_capabilities",
+    "courses.services.project_enrichment_admin",
+    "courses.services.project_facets",
+    "courses.services.project_facets_admin",
+    "courses.services.project_gallery_facets",
+    "courses.tests.test_project_gallery_facets",
+    "courses.tests.test_project_facets",
+    "scripts.project_facets_prepare",
+    "scripts.tests.test_project_facets_prepare",
+    "courses.tests.test_project_enrichment_admin",
+    "management_api.project_enrichment_views",
+    "studio.project_enrichment_views",
     "courses.tests.test_course_catalog_feedback",
     "courses.tests.test_course_duration_formula",
     "scripts.tests.test_import_event_duplicate_merges",
@@ -577,6 +589,7 @@ module = [
     "courses.self_paced_capabilities",
     "courses.services.self_paced_admin",
     "courses.tests.test_self_paced_admin",
+    "courses.tests.test_curriculum_import_unchanged",
     "courses.services.instructors_admin",
     "courses.tests.test_course_instructors_admin",
     "courses.services.project_titles",
@@ -595,6 +608,8 @@ module = [
     "api.views.course_package_mail",
     "api.openapi.package_mail",
     "api.tests.test_course_package_mail",
+    # Cohort page costs (intake 2a615bbd).
+    "courses.tests.test_cohort_page_costs",
 ]
 ignore_errors = false
 

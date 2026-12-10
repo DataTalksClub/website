@@ -4,7 +4,18 @@ from dtc_cli.commands.auth import login_cmd, logout_cmd, whoami_cmd
 from dtc_cli.commands.certificates import certificates
 from dtc_cli.commands.courses import courses
 from dtc_cli.commands.events import events
+from dtc_cli.commands.projects import projects
 from dtc_cli.commands.resources import resources
 from dtc_cli.commands.sponsors import sponsors
 
-commands = [login_cmd, logout_cmd, whoami_cmd, courses, events, certificates, sponsors, resources]
+commands = [
+    login_cmd,
+    logout_cmd,
+    whoami_cmd,
+    courses,
+    events,
+    certificates,
+    sponsors,
+    resources,
+    projects,
+]

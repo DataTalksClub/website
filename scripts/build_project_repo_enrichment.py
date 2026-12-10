@@ -975,7 +975,13 @@ def refresh_one(client: ZaiClient, row: dict[str, Any], snapshot, cache_dir: Pat
 
 
 def load_refresh_rows(repos_from: Path | None) -> list[dict[str, Any]]:
-    """Existing rows to refresh: from a JSONL export, or the target database."""
+    """Existing rows to refresh: from a JSONL export, or the target database.
+
+    Rows a person or an agent wrote through the management API (``source``
+    ``manual`` / ``agent*``) are never refreshed.
+    """
+
+    from courses.models.project_repo_enrichment import is_protected_source
 
     if repos_from is not None:
         exported = [
@@ -983,7 +989,13 @@ def load_refresh_rows(repos_from: Path | None) -> list[dict[str, Any]]:
             for line in repos_from.read_text(encoding="utf-8").splitlines()
             if line.strip()
         ]
-        return [row for row in exported if isinstance(row, dict) and row.get("repo")]
+        return [
+            row
+            for row in exported
+            if isinstance(row, dict)
+            and row.get("repo")
+            and not is_protected_source(str(row.get("source") or ""))
+        ]
     from courses.models import ProjectRepoEnrichment
 
     rows: list[dict[str, Any]] = []
@@ -996,8 +1008,12 @@ def load_refresh_rows(repos_from: Path | None) -> list[dict[str, Any]]:
         "is_unavailable",
         "topics",
         "structured",
+        "source",
     ):
         row = dict(stored)
+        if is_protected_source(str(row.pop("source") or "")):
+            # Written by a person or an agent through the management API.
+            continue
         structured = row.pop("structured") or {}
         title = structured.get("title") if isinstance(structured, dict) else None
         row["readme_title"] = (title or {}).get("value") if isinstance(title, dict) else ""

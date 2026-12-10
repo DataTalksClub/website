@@ -144,6 +144,10 @@ PAGE_CACHE_TABLE = "django_anonymous_page_cache"
 #: ``/`` branch (public home) is covered by ``core.views.home``; the
 #: authenticated branch never reaches lookup or store because its requests
 #: are credential-bearing.
+#: One learner's score breakdown is deliberately *not* stored (intake
+#: 2a615bbd): a harvester requests 87% of these URLs once, so 99.7% of stored
+#: pages were never read.  Its anonymous traffic is capped route-wide in
+#: ``core.anonymous_rate_limit`` instead.
 BREAKDOWN_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_score_breakdown_view"
 FEED_VIEW_PATH = "content.feeds.site_feed"
 SECTION_SITEMAP_VIEW_PATH = "content.public_views.section_sitemap"
@@ -184,6 +188,13 @@ CACHEABLE_VIEWS = frozenset(
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
         "courses.views.module_homework.module_homework_view",
+        # A cohort homework page's anonymous render (intake 2a615bbd): the
+        # questions without the answer key, the same for every visitor and
+        # never a CSRF form.  Signed-in readers and POSTs are credentialed or
+        # private and never reach lookup; ``?homework_view=`` is in no query
+        # grammar, so it bypasses.  The deadline notice is time-dependent:
+        # the view caps the entry's lifetime at the deadline (PAGE_TTL_CAP_ATTR).
+        "courses.views.homework.homework_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
         # Scores live in private learner rows that never bump the generation;
@@ -191,12 +202,6 @@ CACHEABLE_VIEWS = frozenset(
         # drops the cohort's stored pages instead (intake 633ca85c).  Only the
         # canonical path is stored: ``?page=`` is in no query grammar.
         "courses.views.course_leaderboard.leaderboard_view",
-        # One learner's score breakdown (intake 9da950e8: a crawler walks
-        # thousands of them).  Its data lives in learner rows that never bump
-        # the generation; the stored page names the leaderboard version keys
-        # it was rendered under (PAGE_DEPENDENCIES_ATTR) and a hit re-checks
-        # them, so a score, enrollment or profile change shows at once.
-        BREAKDOWN_VIEW_PATH,
         # Public GETs that reached the origin cold every time (intake
         # 9da950e8): the Academy pages (the edge keeps them only for clean
         # anonymous requests), the FAQ JSON exports and the sitemap sections.
@@ -291,7 +296,17 @@ EVENTS_FAMILY = "events"
 COURSE_CATALOGUE_FAMILY = "course-catalogue"
 #: Every other course, curriculum and coursework row.
 COURSES_FAMILY = "courses"
-FAMILIES: tuple[str, ...] = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, COURSES_FAMILY)
+#: Documentation and wiki pages (``cb_knowledge_base``) and the wiki's synced
+#: singletons (graph, search corpus, assets, course archive).  On 9 Dec 2026
+#: one docs push re-saved ~110 pages and, with no family, each save orphaned
+#: every stored page (intake 78b03d11).
+KNOWLEDGE_BASE_FAMILY = "knowledge-base"
+FAMILIES: tuple[str, ...] = (
+    EVENTS_FAMILY,
+    COURSE_CATALOGUE_FAMILY,
+    COURSES_FAMILY,
+    KNOWLEDGE_BASE_FAMILY,
+)
 
 #: Models (``label_lower``) of a family, checked before the app-level map.
 _FAMILY_BY_MODEL: dict[str, str] = {
@@ -310,6 +325,21 @@ _FAMILY_BY_APP: dict[str, str] = {
     "cb_coursework": COURSES_FAMILY,
     "cb_homework_steps": COURSES_FAMILY,
     "academy": COURSES_FAMILY,
+    "cb_knowledge_base": KNOWLEDGE_BASE_FAMILY,
+}
+
+#: ``content.synceddocument`` rows by ``content_kind``: the kinds only the
+#: wiki reads join the knowledge-base family.  Any other kind -- and a write
+#: whose row is unknown (a queryset update) -- still bumps the global
+#: generation, because catalogue kinds (articles, episodes, books, people)
+#: reach nearly every page.  Pinned against the podwiki parser's kinds by
+#: ``core.tests.test_page_cache_families``.
+SYNCED_DOCUMENT_MODEL = "content.synceddocument"
+_FAMILY_BY_DOCUMENT_KIND: dict[str, str] = {
+    "wiki_graph": KNOWLEDGE_BASE_FAMILY,
+    "wiki_search": KNOWLEDGE_BASE_FAMILY,
+    "wiki_assets": KNOWLEDGE_BASE_FAMILY,
+    "wiki_course_archive": KNOWLEDGE_BASE_FAMILY,
 }
 
 #: Cacheable views that read fewer than all families.  The value lists the
@@ -324,9 +354,39 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     # Person and wiki pages credit event speakers (catalogue.people,
     # wiki_person_links), whose records carry their course.
     "content.public_views.book_detail": (),
-    "content.public_views.wiki_hub": (),
+    "content.public_views.wiki_hub": (KNOWLEDGE_BASE_FAMILY,),
     "content.public_views.person_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    "content.public_views.wiki_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.public_views.wiki_detail": (
+        EVENTS_FAMILY,
+        COURSE_CATALOGUE_FAMILY,
+        KNOWLEDGE_BASE_FAMILY,
+    ),
+    "content.public_views.wiki_graph": (KNOWLEDGE_BASE_FAMILY,),
+    "content.public_views.wiki_search": (
+        EVENTS_FAMILY,
+        COURSE_CATALOGUE_FAMILY,
+        KNOWLEDGE_BASE_FAMILY,
+    ),
+    # Intake 78b03d11: unlisted, lessons, episodes, docs, blog, Academy and
+    # FAQ pages were orphaned by every event edit (and, once the knowledge
+    # base had a family, by every docs sync).  The cold-render test lists the
+    # families each one reads.
+    "content.public_views.collection_hub": (),
+    "content.public_views.article_detail": (),
+    "content.public_views.podcast_hub": (EVENTS_FAMILY,),
+    "content.public_views.podcast_detail": (EVENTS_FAMILY, KNOWLEDGE_BASE_FAMILY),
+    "content.review_views.docs_home": (
+        COURSE_CATALOGUE_FAMILY,
+        COURSES_FAMILY,
+        KNOWLEDGE_BASE_FAMILY,
+    ),
+    "content.review_views.docs_page": (KNOWLEDGE_BASE_FAMILY,),
+    "content.review_views.faq_home": (),
+    "content.review_views.faq_course": (COURSE_CATALOGUE_FAMILY,),
+    "academy.views.page": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    # Module pages resolve to ``courses.views.course.course_view`` (it owns
+    # the two-segment shape) and keep every family.
+    "courses.views.shared_course.shared_lesson_view": (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY),
     "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
@@ -412,19 +472,24 @@ def _generation_tokens(families: tuple[str, ...]) -> dict[str, str] | None:
         return None
 
 
-def cache_generation() -> str | None:
-    """A token that changes on every invalidating write, of any family.
+def cache_generation(families: tuple[str, ...] | None = None) -> str | None:
+    """A token that changes on every invalidating write of ``families``.
 
     Callers outside the page cache (``core.shared_public_cache``,
-    ``core.public_page_refresh``) key public values on it and are not scoped,
-    so it combines the global generation with every family's.  ``None`` means
-    the backend is failing right now; callers treat that as "do not trust
-    stored values".
+    ``core.public_page_refresh``, the member home) key public values on it.
+    Without ``families`` it combines the global generation with every
+    family's; with them, the global generation and only those families, so a
+    value that never reads, say, events survives an event write (intake
+    78b03d11).  ``None`` means the backend is failing right now; callers treat
+    that as "do not trust stored values".
     """
 
     tokens = _request_tokens()
     if tokens is None:
         return None
+    if families is not None:
+        wanted = {_GENERATION_KEY, *(_family_key(family) for family in families)}
+        tokens = {key: value for key, value in tokens.items() if key in wanted}
     return hashlib.sha256("|".join(tokens[key] for key in sorted(tokens)).encode()).hexdigest()[:32]
 
 
@@ -807,7 +872,6 @@ COUNT_FRESHNESS_SECONDS = 300
 #: unreviewed view is count-sensitive by default.
 COUNT_FREE_VIEWS = frozenset(
     {
-        BREAKDOWN_VIEW_PATH,
         # Machine documents and resource pages list content, never a count
         # (intake 3d5da444): unlisted, every registration re-rendered them.
         FEED_VIEW_PATH,
@@ -872,10 +936,13 @@ COUNT_FREE_RESPONSE_ATTR = "dtc_count_free_page"
 #: data never bumps the generation (one extra cache read, no database).
 PAGE_DEPENDENCIES_ATTR = "page_cache_dependencies"
 
-#: Per-view TTL overrides, seconds.  The score breakdown also renders a few
-#: enrollment fields (display name) that bump no version key; ten minutes
-#: bounds how long such an edit can lag.
-VIEW_TTL_SECONDS: dict[str, int] = {BREAKDOWN_VIEW_PATH: 600}
+#: Request attribute a view sets to an ``int`` number of seconds when its
+#: page turns stale at a known moment (a homework's deadline notice): the
+#: stored entry lives no longer than that.  Zero or less stores nothing.
+PAGE_TTL_CAP_ATTR = "page_cache_ttl_cap"
+
+#: Per-view TTL overrides, seconds.
+VIEW_TTL_SECONDS: dict[str, int] = {}
 
 
 def view_ttl(view_path: str | None) -> int:
@@ -947,6 +1014,47 @@ def count_mark_deferred() -> Iterator[None]:
         _COUNT_MARK_DEFERRED.reset(token)
 
 
+#: Set inside ``coalesced_invalidations``: ``{family: model label}`` of the
+#: content writes the block made, bumped once each when the block ends.
+_COALESCED: ContextVar[dict[str | None, str] | None] = ContextVar(
+    "page_cache_coalesced_invalidations", default=None
+)
+
+
+@contextmanager
+def coalesced_invalidations() -> Iterator[None]:
+    """Bump each written family once when the block ends, not once per commit.
+
+    A content sync commits each page in its own transaction (the shared
+    package's upsert), so the per-commit dedupe in ``_handle_model_write``
+    still bumped once per changed row: 112 knowledge-base bumps for one docs
+    push on 9 Dec 2026 (intake 78b03d11).  Inside this block a content write
+    only records its family; on exit (also on an error, since earlier rows
+    may have committed) every recorded family is bumped once, after the
+    enclosing transaction commits if there is one.  A page rendered while the
+    block runs is orphaned by that final bump, so nothing stale outlives the
+    sync.  Count-only and private writes behave as outside the block.
+    """
+
+    if _COALESCED.get() is not None:
+        yield
+        return
+    written: dict[str | None, str] = {}
+    token = _COALESCED.set(written)
+    try:
+        yield
+    finally:
+        _COALESCED.reset(token)
+        if written:
+            from django.db import transaction
+
+            def bump() -> None:
+                for family, label in written.items():
+                    invalidate_anonymous_page_cache(reason=label, family=family)
+
+            transaction.on_commit(bump)
+
+
 def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     """Bump the generation on any content-affecting database write while enabled.
 
@@ -957,7 +1065,7 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     writes still invalidate immediately on commit.
     """
 
-    del kwargs
+    instance = kwargs.get("instance")
     if not _enabled():
         return
     kind = _write_kind(sender)
@@ -978,7 +1086,11 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     # to run for a family bumps it.  On 9 Dec 2026 each course-repo curriculum
     # import saved ~500 lessons and assets in one transaction and bumped the
     # generation ~500 times.
-    family = _write_family(sender)
+    family = _write_family(sender, instance)
+    coalesced = _COALESCED.get()
+    if coalesced is not None:
+        coalesced.setdefault(family, model_label)
+        return
     batch = getattr(connection, "_page_cache_invalidation_batch", None)
     if batch is None or batch["closed"]:
         batch = {"closed": False, "done": set()}
@@ -994,12 +1106,14 @@ def _handle_model_write(sender: Any = None, **kwargs: Any) -> None:
     connection.on_commit(callback)
 
 
-def _write_family(sender: Any) -> str | None:
+def _write_family(sender: Any, instance: Any = None) -> str | None:
     """The family a content write belongs to, or ``None`` for the global generation."""
 
     meta = getattr(sender, "_meta", None)
     if meta is None:
         return None
+    if meta.label_lower == SYNCED_DOCUMENT_MODEL:
+        return _FAMILY_BY_DOCUMENT_KIND.get(str(getattr(instance, "content_kind", "") or ""))
     return _FAMILY_BY_MODEL.get(meta.label_lower) or _FAMILY_BY_APP.get(meta.app_label)
 
 
@@ -1135,17 +1249,15 @@ QUERY_READ_KEYS: dict[str, frozenset[str]] = {
     "courses.views.shared_course.shared_lesson_view": frozenset({"cohort"}),
     "courses.views.shared_course.shared_module_view": frozenset({"cohort"}),
     "courses.views.course_leaderboard.leaderboard_view": frozenset({"page"}),
-    BREAKDOWN_VIEW_PATH: frozenset(),
 }
 
 #: Views on a private route name (``core.middleware.PRIVATE_ROUTE_NAMES``:
 #: never shared at the edge, ``private, no-store`` on the way out) whose
 #: *anonymous* rendering is still the same bytes for every anonymous visitor.
 #: The origin page cache may share it among anonymous visitors only; the outer
-#: response policy keeps the edge directive private.  The score breakdown
-#: shows what the learner chose to publish on the public leaderboard; only
-#: its owner and staff see more, and they are never anonymous.
-ORIGIN_SHARED_PRIVATE_VIEWS = frozenset({BREAKDOWN_VIEW_PATH})
+#: response policy keeps the edge directive private.  Empty since the score
+#: breakdown left the page cache (intake 2a615bbd).
+ORIGIN_SHARED_PRIVATE_VIEWS: frozenset[str] = frozenset()
 
 
 def _origin_shares_private_route(request: HttpRequest, view_path: str) -> bool:
@@ -1621,13 +1733,17 @@ class AnonymousPageCacheMiddleware:
         session_written = carried_session and getattr(
             getattr(request, "session", None), "modified", True
         )
-        if not request.META.get("CSRF_COOKIE_USED") and not session_written:
+        ttl = view_ttl(view_path)
+        ttl_cap = getattr(request, PAGE_TTL_CAP_ATTR, None)
+        if isinstance(ttl_cap, int):
+            ttl = min(ttl, ttl_cap)
+        if not request.META.get("CSRF_COOKIE_USED") and not session_written and ttl > 0:
             store_response(
                 key,
                 response,
                 families=families,
                 dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),
-                ttl=view_ttl(view_path),
+                ttl=ttl,
             )
         return response
 

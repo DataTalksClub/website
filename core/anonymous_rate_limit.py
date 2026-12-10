@@ -18,6 +18,15 @@ The client is ``CloudFront-Viewer-Address`` when CloudFront forwards it, else
 the only one); the access log's ``vip=`` names which one was used.  ``REMOTE_ADDR`` is
 the proxy here, not the visitor.  The counter lives in the shared default
 cache (Redis in production) in a fixed window; a cache outage admits.
+
+Route-wide entry budget (intake 2a615bbd): the per-client counter barely bites
+when the app sees only a CloudFront address (``vip=xff1``) and a harvester
+spreads one walk over many edge addresses.  Anonymous requests to one
+learner's score breakdown (``.../leaderboard/<enrollment_id>/``) therefore
+also share one counter for the whole route, independent of any address
+(``ANONYMOUS_LEADERBOARD_ENTRY_RATE``, 4 per minute).  Over it the reply
+is the same 429 with ``Retry-After``; signed-in members never reach either
+counter, and a cache outage admits.
 """
 
 from __future__ import annotations
@@ -43,6 +52,19 @@ LEADERBOARD_PATH = re.compile(r"^/courses/[^/]+/(?:[^/]+/)?leaderboard(?:/|$)")
 DEFAULT_LIMIT = 30
 DEFAULT_WINDOW_SECONDS = 60
 _KEY_PREFIX = "anon-rate:leaderboard"
+
+#: One learner's score breakdown, the page a harvester walks (intake 2a615bbd).
+ENTRY_PATH = re.compile(r"^/courses/[^/]+/(?:[^/]+/)?leaderboard/\d+/?$")
+
+#: Anonymous breakdown renders admitted per window for the whole route, all
+#: clients together (at most 240 an hour).  Replayed against the 9 Dec 2026
+#: log, 10 per 10 s would have refused 26% of that day's renders and 10% in
+#: its quietest hours, because the harvester also walks steadily between its
+#: bursts; 4 per minute refuses 40-81% in every hour.  A reader opens one or
+#: two records, and a refused one is told when to retry (under a minute).
+DEFAULT_ENTRY_LIMIT = 4
+DEFAULT_ENTRY_WINDOW_SECONDS = 60
+_ENTRY_KEY = "anon-rate:leaderboard-entry:route"
 
 
 def _limit() -> tuple[int, int]:
@@ -106,13 +128,37 @@ def _is_limited_request(request: HttpRequest) -> bool:
     return not _is_credential_bearing_request(request)
 
 
+def _entry_limit() -> tuple[int, int]:
+    limit, window = getattr(
+        settings,
+        "ANONYMOUS_LEADERBOARD_ENTRY_RATE",
+        (DEFAULT_ENTRY_LIMIT, DEFAULT_ENTRY_WINDOW_SECONDS),
+    )
+    return int(limit), int(window)
+
+
 def admit(identity: str, *, now: float | None = None) -> int | None:
     """Count one request; ``None`` admits, else the seconds until the window resets."""
 
     limit, window = _limit()
+    return _count(f"{_KEY_PREFIX}:{identity}", limit, window, now)
+
+
+def admit_entry(*, now: float | None = None) -> int | None:
+    """Count one anonymous breakdown request against the route-wide budget.
+
+    Not keyed by any client address, so it holds behind CloudFront.  ``None``
+    admits, else the seconds until the window resets.
+    """
+
+    limit, window = _entry_limit()
+    return _count(_ENTRY_KEY, limit, window, now)
+
+
+def _count(prefix: str, limit: int, window: int, now: float | None) -> int | None:
     moment = time.time() if now is None else now
     bucket = int(moment // window)
-    key = f"{_KEY_PREFIX}:{identity}:{bucket}"
+    key = f"{prefix}:{bucket}"
     backend = caches["default"]
     try:
         if backend.add(key, 1, window + 5):
@@ -148,6 +194,8 @@ class AnonymousLeaderboardRateLimitMiddleware:
         if _is_limited_request(request):
             identity = client_identity(request)
             retry_after = admit(identity) if identity else None
+            if retry_after is None and ENTRY_PATH.match(request.path_info):
+                retry_after = admit_entry()
             if retry_after is not None:
                 return too_many_requests(retry_after)
         return self.get_response(request)

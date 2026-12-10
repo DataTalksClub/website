@@ -34,6 +34,7 @@ from courses.certificate_generation_capabilities import CERTIFICATE_GENERATION_C
 from courses.instructor_capabilities import COURSE_INSTRUCTOR_CAPABILITIES
 from courses.launch_capabilities import LAUNCH_CAPABILITIES
 from courses.peer_review_capabilities import PEER_REVIEW_ADMIN_CAPABILITIES
+from courses.project_enrichment_capabilities import PROJECT_ENRICHMENT_CAPABILITIES
 from courses.self_paced_capabilities import COURSE_SELF_PACED_CAPABILITIES
 from courses.sponsor_capabilities import COURSE_SPONSOR_CAPABILITIES
 from event_qna.capabilities import QNA_CAPABILITIES
@@ -189,6 +190,7 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *COURSE_INSTRUCTOR_CAPABILITIES,
         *COURSE_SELF_PACED_CAPABILITIES,
         *COURSE_SPONSOR_CAPABILITIES,
+        *PROJECT_ENRICHMENT_CAPABILITIES,
         *CERTIFICATE_TEMPLATE_CAPABILITIES,
         *COURSE_CATALOG_CAPABILITIES,
         *PROJECT_REPO_CAPABILITIES,

@@ -456,3 +456,12 @@ class ProjectGalleryScoreTests(FamilyProjectGalleryTestBase):
             [row.id for row in response.context["submissions"]],
             [self.submission_2023.id, self.submission.id],
         )
+
+
+class ProjectGalleryTotalsTests(FamilyProjectGalleryTestBase):
+    def test_a_course_filter_drops_the_course_count_from_the_totals(self):
+        filtered = self.get_gallery()
+        unfiltered = self.client.get(reverse("all_projects"))
+
+        self.assertNotContains(filtered, "across <strong>")
+        self.assertContains(unfiltered, "across <strong>")

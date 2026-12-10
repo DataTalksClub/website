@@ -6,6 +6,7 @@ from community_base.homework_steps.services import clear_draft
 from community_base.homework_steps.views import handle_stepper
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
+from django.utils import timezone
 
 from courses.models.cohort import Cohort, DeliveryMode
 from courses.models.homework import (
@@ -165,6 +166,37 @@ def embedded_homework_destination(request, course, homework, homework_step) -> s
     return module_homework_path(family, placement.shared_module)
 
 
+def legacy_homework_destination(request, course, homework, cohort_identifier) -> str:
+    """The canonical URL a GET of the legacy ``/courses/<slug>-<year>/homework/...`` moves to.
+
+    The edition-slug shape answered 200 next to the canonical
+    ``/courses/<family>/<cohort>/homework/<slug>`` and doubled the crawl
+    surface (intake 2a615bbd).  A GET (or HEAD) of it, step URLs included,
+    now moves permanently to the canonical page with its query; a POST from a
+    form opened on the old URL is still accepted where it is.
+    """
+
+    if cohort_identifier is not None or request.method not in {"GET", "HEAD"}:
+        return ""
+    if getattr(course, "course_id", None) is None:
+        return ""
+    destination = cohort_url(course, "cohort_homework", homework_slug=homework.slug)
+    query = request.META.get("QUERY_STRING", "")
+    return f"{destination}?{query}" if query else destination
+
+
+def _cap_page_cache_at_deadline(request: HttpRequest, homework: Homework) -> None:
+    """A stored anonymous copy must not outlive the deadline its notice reads."""
+
+    from core.page_cache import PAGE_TTL_CAP_ATTR
+
+    if homework.due_date is None:
+        return
+    remaining = int((homework.due_date - timezone.now()).total_seconds())
+    if remaining > 0:
+        setattr(request, PAGE_TTL_CAP_ATTR, remaining)
+
+
 def homework_view(
     request: HttpRequest,
     course_slug: str,
@@ -187,10 +219,15 @@ def homework_view(
     if embedded_destination:
         return redirect(embedded_destination)
 
+    legacy_destination = legacy_homework_destination(request, course, homework, cohort_identifier)
+    if legacy_destination:
+        return redirect(legacy_destination, permanent=True)
+
     if request.method == "POST":
         require_registration_approval(course, user)
 
     if not user.is_authenticated:
+        _cap_page_cache_at_deadline(request, homework)
         context = homework_detail_build_context_not_authenticated(
             course=course, homework=homework, questions=questions
         )

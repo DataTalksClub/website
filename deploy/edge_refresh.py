@@ -16,8 +16,11 @@ This module narrows the refresh to what can have changed:
   templates and template tags, the static asset inputs that decide hashed
   names, the dependency lock (shared templates and Django's static pipeline),
   the rendering settings (templates, static, apps, middleware) and the image
-  build — refreshes the HTML document families. Changes to the Resources route
-  handlers refresh the catalogue and its sitemap. Other Python changes, tests,
+  build — refreshes the exact hub pages (``HUB_PATHS``: home, editorial
+  pages, section indexes); every other page picks the release up on its
+  origin ``s-maxage`` through the edge's stale-while-revalidate window.
+  Changes to the Resources route handlers refresh the catalogue and its
+  sitemap. Other Python changes, tests,
   CI and docs wait for the page's origin ``s-maxage`` (300-600 s).
 * **Content sync**: compare the content repository's last synced commit with
   the synced head and refresh only the URL families those files render
@@ -37,6 +40,10 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+
+# Standard library only, like this module: the private-template and settings
+# rules are shared so the edge and the origin page cache agree (intake 78b03d11).
+from core.render_fingerprint import NON_PRODUCTION_SETTINGS, is_private_template
 
 #: Every public HTML document family the CloudFront function
 #: (aws-infra main/edge-live/website-cache.js ``isPublicPath``) lets into the
@@ -76,6 +83,27 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     *PODCAST_PATHS,
     *RESOURCE_PATHS,
     "/wiki*",
+)
+#: Exact hub pages a template or static release refreshes (intake 78b03d11):
+#: the home page, the editorial pages and each section's index.  Purging
+#: every family made the warm walk all ~2,300 sitemap URLs after each such
+#: release (7 walks in 95 minutes on 9 Dec 2026), each a cold origin render.
+#: The long tail picks up the release through its origin ``s-maxage`` and the
+#: edge's stale-while-revalidate window: one visit after expiry refreshes it.
+HUB_PATHS: tuple[str, ...] = (
+    HOME_PATH,
+    *EDITORIAL_PATHS,
+    "/academy/",
+    "/blog",
+    "/books",
+    "/courses",
+    "/docs/",
+    "/events",
+    "/faq/",
+    "/people",
+    "/podcast",
+    "/resources",
+    "/wiki",
 )
 
 #: Path prefixes an invalidation must never touch: hashed release assets and
@@ -182,7 +210,11 @@ def _is_test_path(parts: Sequence[str]) -> bool:
 def release_file_changes_html(path: str) -> bool:
     """Whether a changed source file can change anonymous HTML or hashed asset names."""
 
-    if path.startswith(_RELEASE_IGNORED_PREFIXES) or path.startswith(_PRIVATE_TEMPLATE_PREFIXES):
+    if (
+        path.startswith(_RELEASE_IGNORED_PREFIXES)
+        or path.startswith(_PRIVATE_TEMPLATE_PREFIXES)
+        or is_private_template(path)
+    ):
         return False
     parts = PurePosixPath(path).parts
     if not parts or _is_test_path(parts):
@@ -221,6 +253,7 @@ def _is_settings_module(path: str) -> bool:
         path.startswith(SETTINGS_PREFIX)
         and path.endswith(".py")
         and path not in _RELEASE_HTML_FILES
+        and path not in NON_PRODUCTION_SETTINGS
         and not _is_test_path(PurePosixPath(path).parts)
     )
 
@@ -276,8 +309,9 @@ def plan_release(
             f"pages refresh on their origin s-maxage",
         )
     return RefreshPlan(
-        validate_paths(HTML_DOCUMENT_PATHS),
-        f"release changes {len(matched)} template/static/build files",
+        validate_paths(HUB_PATHS),
+        f"release changes {len(matched)} template/static/build files; "
+        f"refreshing {len(HUB_PATHS)} hub pages, the long tail refreshes on its s-maxage",
         matched,
     )
 

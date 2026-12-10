@@ -101,31 +101,19 @@ def _breakdown_cache_key(enrollment) -> str:
     )
 
 
-def breakdown_page_dependencies(enrollment) -> dict:
-    """The version keys an anonymous breakdown page is rendered under.
+def _cached_enrollment_breakdown(enrollment, *, use_cache: bool = True) -> dict:
+    """The serialized breakdown, through the shared cache when ``use_cache``.
 
-    ``core.page_cache`` stores them with the page and serves a hit only while
-    each still holds the same value, so the page drops with the leaderboard
-    (cohort version), the learner's record (enrollment version) and their
-    public profile (profile version), exactly like the breakdown data cache.
-    Read before the data so a concurrent bump can only make the page stale
-    on arrival, never keep it.
+    Anonymous requests pass ``use_cache=False`` (intake 2a615bbd): a harvester
+    asks for most records once, so the version reads and the write cost three
+    Redis round trips for a value nobody reads again.
     """
 
-    keys = [
-        _course_version_key(enrollment.course_id),
-        _enrollment_version_key(enrollment.id),
-        _profile_version_key(enrollment.student_id),
-    ]
-    versions = cache.get_many(keys)
-    return {key: versions.get(key) for key in keys}
-
-
-def _cached_enrollment_breakdown(enrollment) -> dict:
-    cache_key = _breakdown_cache_key(enrollment)
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
+    cache_key = _breakdown_cache_key(enrollment) if use_cache else ""
+    if cache_key:
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
 
     # The four public-profile fields the template renders moved onto the
     # learner's LearnerProfile row (plan D3.1), so the opted-in record handed
@@ -155,7 +143,8 @@ def _cached_enrollment_breakdown(enrollment) -> dict:
         "submissions": submissions,
         "project_submissions": project_submissions,
     }
-    cache.set(cache_key, payload, BREAKDOWN_CACHE_TTL)
+    if cache_key:
+        cache.set(cache_key, payload, BREAKDOWN_CACHE_TTL)
     return payload
 
 
@@ -167,7 +156,9 @@ def leaderboard_score_breakdown_context(enrollment, user):
     show_public_profile_settings_link = (
         is_own_record and not enrollment.display_public_profile
     )
-    breakdown = _cached_enrollment_breakdown(enrollment)
+    breakdown = _cached_enrollment_breakdown(
+        enrollment, use_cache=bool(user.is_authenticated)
+    )
 
     return {
         "enrollment": enrollment,
