@@ -5069,6 +5069,11 @@
           "expected_state": {
             "const": "pending",
             "type": "string"
+          },
+          "reason": {
+            "description": "Applicant-facing email reason when rejecting a request.",
+            "maxLength": 400,
+            "type": "string"
           }
         },
         "required": [

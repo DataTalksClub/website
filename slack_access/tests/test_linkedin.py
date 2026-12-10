@@ -330,9 +330,9 @@ class SubmitAndReviewTests(Base):
             list(Decision.objects.filter(application=application).values_list("action", flat=True)),
             ["apply", "linkedin_submit", "linkedin_mismatch"],
         )
-        # A correction is not an approval: no invitation and no email.
+        # A correction queues one decision email and leaves access pending.
         self.assertEqual(application.redirect_digest, "")
-        self.assertFalse(EmailDelivery.objects.exists())
+        self.assertEqual(EmailDelivery.objects.get().template_key, "slack-application-decision")
 
         body = self.page().content.decode()
         self.assertIn(
@@ -544,7 +544,7 @@ class StudioAndApiTests(Base):
                 outcome=AuditEvent.Outcome.SUCCEEDED,
             ).exists()
         )
-        self.assertEqual(EmailDelivery.objects.count(), 0)
+        self.assertEqual(EmailDelivery.objects.get().template_key, "slack-application-decision")
         # The queue reads the reason back and still waits for the applicant.
         self.assertContains(
             self.studio.get(reverse("studio:slack-review")),
@@ -667,7 +667,7 @@ class StudioAndApiTests(Base):
         ).json()["applications"][0]
         self.assertEqual(listed["state"], "pending")
         self.assertEqual(listed["linkedin"]["issue"], "unverified")
-        self.assertEqual(EmailDelivery.objects.count(), 0)
+        self.assertEqual(EmailDelivery.objects.get().template_key, "slack-application-decision")
 
 
 class ModerationCopyTests(Base):

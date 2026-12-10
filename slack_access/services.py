@@ -20,7 +20,7 @@ from accounts.studio_authorization import has_explicit_permission
 from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
-from . import graph
+from . import graph, moderator_decisions
 from .invitation_delivery import invite_digest, issue_invite, mint_invite
 from .models import (
     Application,
@@ -178,26 +178,10 @@ def _evidence_application(user):
 def active_member(user):
     _verified_unbanned(user)
     # One query: a member whose Slack account is recorded as deactivated cannot vouch.
-    member = (
-        Membership.objects.filter(user=user, banned_at__isnull=True, present=True)
-        .exclude(roster_account__slack_state=RosterMember.SlackState.DEACTIVATED)
-        .first()
-    )
+    member = moderator_decisions.confirmed_memberships().filter(user=user).first()
     if member is None:
         raise PermissionDenied("Verified Slack membership is required.")
     return member
-
-
-def _record_approval(application, actor, *, source):
-    application.state = Application.State.APPROVED
-    application.approval_source = source
-    application.approved_by = _actor_user(actor)
-    application.approved_at = timezone.now()
-    application.save()
-    Decision.objects.create(
-        application=application, actor=_actor_user(actor), action=f"approve_{source}"
-    )
-    return application
 
 
 @transaction.atomic
@@ -274,41 +258,14 @@ def vouch(user, key):
         application.save(update_fields=["sponsor"])
         return application
     _verified_unbanned(application.user)
-    _require_not_joined(application)
-    _record_approval(application, user, source=Application.VOUCH_APPROVAL)
+    moderator_decisions.require_not_joined(application)
+    moderator_decisions.record_approval(application, user, source=Application.VOUCH_APPROVAL)
     issue_invite(application)
     return application
 
 
-def _require_not_joined(application):
-    if (
-        application.joined_at
-        or Membership.objects.filter(user_id=application.user_id, present=True).exists()
-    ):
-        raise PermissionDenied("This applicant has already joined Slack.")
-
-
-def _review_source(application):
-    if application.sponsor_id:
-        if (
-            application.sponsor.banned_at
-            or not application.sponsor.present
-            or _suspended_in_slack(application.sponsor_id)
-        ):
-            raise PermissionDenied("Sponsor access has been revoked.")
-        if application.awaiting_manual_renewal:
-            _require_not_joined(application)
-            return Application.VOUCH_RENEWAL
-        return "staff"
-    if LinkedInEvidence.objects.filter(
-        application=application, status=LinkedInEvidence.Status.VERIFIED
-    ).exists():
-        return "linkedin"
-    raise PermissionDenied("A member vouch or verified LinkedIn evidence is required.")
-
-
 @transaction.atomic
-def review(user, application_id, *, approve):
+def review(user, application_id, *, approve, reason=""):
     """A staff decision applies to a pending application or renewal."""
 
     _lock()
@@ -319,16 +276,11 @@ def review(user, application_id, *, approve):
     _verified(application.user)
     if application.state != Application.State.PENDING:
         raise PermissionDenied("This application is no longer pending.")
+    actor = _actor_user(user)
     if approve:
         _unbanned(application.user)
-        _record_approval(application, user, source=_review_source(application))
-        issue_invite(application)
-        return application
-    application.state = Application.State.REJECTED
-    application.redirect_digest = ""
-    application.save()
-    Decision.objects.create(application=application, actor=_actor_user(user), action="reject")
-    return application
+        return moderator_decisions.approve_or_confirm(application, actor)
+    return moderator_decisions.decline(application, actor, reason=reason)
 
 
 # --- LinkedIn ownership evidence -------------------------------------------
@@ -493,7 +445,9 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
 
     _lock()
     reviewer(user)
-    application = Application.objects.select_for_update().get(pk=application_id)
+    application = (
+        Application.objects.select_for_update().select_related("user").get(pk=application_id)
+    )
     if application.state != Application.State.PENDING and not appealing(application):
         raise PermissionDenied("This application is no longer pending.")
     evidence = LinkedInEvidence.objects.select_for_update().filter(application=application).first()
@@ -511,13 +465,12 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
         evidence.issue = issue
     else:
         raise ValueError("Choose verify or mismatch.")
-    evidence.reviewed_by = _actor_user(user)
-    evidence.reviewed_at = timezone.now()
-    evidence.save(update_fields=["status", "issue", "reviewed_by", "reviewed_at"])
-    Decision.objects.create(
-        application=application, actor=_actor_user(user), action=f"linkedin_{outcome}"
+    send_correction = outcome == "mismatch" and application.state == Application.State.PENDING
+    if send_correction:
+        _verified(application.user)
+    return moderator_decisions.save_linkedin_review(
+        application, evidence, _actor_user(user), outcome=outcome, send_correction=send_correction
     )
-    return evidence
 
 
 # --- The site-owned DTC invite -------------------------------------------------
@@ -553,7 +506,7 @@ def request_manual_renewal(user):
         return application
     if not application.can_request_manual_renewal:
         raise PermissionDenied("Only an expired, unused vouch invitation can enter manual review.")
-    _require_not_joined(application)
+    moderator_decisions.require_not_joined(application)
     application.state = Application.State.PENDING
     application.redirect_digest = ""
     application.save(update_fields=["state", "redirect_digest"])

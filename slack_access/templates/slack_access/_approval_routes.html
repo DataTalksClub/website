@@ -5,6 +5,9 @@
   final line. A join-flow appeal (``route_subject="appeal"``) uses the same two
   routes and wording, naming the appeal instead of the request.
 {% endcomment %}
+{% if correction_only %}
+<h2>Correct your LinkedIn post</h2>
+{% else %}
 {% if route_subject == 'appeal' %}
   <p>The community team reviews every appeal. To keep spam and scams out of Slack, every appeal needs one of these forms of evidence.</p>
 {% else %}
@@ -14,6 +17,7 @@
 <p>Share this link with a DataTalks.Club Slack member who knows you. Your answers stay private.</p>
 <p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>
 <h2>Option 2: prove you own a verified LinkedIn profile</h2>
+{% endif %}
 {% if not evidence %}
   <p>If you don't know a member, publish a short public post from your verified LinkedIn profile. Get a one-time code for your post first.</p>
   <form method="post" class="cmp-form">

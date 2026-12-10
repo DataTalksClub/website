@@ -45,6 +45,23 @@ def _application(public_id, state="pending"):
     }
 
 
+def test_review_sends_an_applicant_facing_rejection_reason(invoke):
+    reason = "We couldn't verify the original vouch for your renewal request."
+
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url.path == f"{API}/{TARGET}/review"
+        assert json.loads(request.content) == {
+            "action": "reject",
+            "expected_state": "pending",
+            "reason": reason,
+        }
+        return httpx.Response(200, json={"application": {"id": TARGET, "state": "rejected"}})
+
+    result = invoke(handler, "review", TARGET, "reject", "--reason", reason)
+    assert result.exit_code == 0, result.output
+
+
 def test_list_returns_summaries_and_cursor(invoke):
     def handler(request):
         assert request.method == "GET"

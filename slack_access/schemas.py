@@ -2,6 +2,7 @@
 
 from .join_schemas import member_join_parameters, member_join_schemas
 from .models import Application
+from .moderator_decisions import MAX_DECLINE_REASON_LENGTH
 
 #: The reviewer checklist's author item, worded the same in Studio and the API.
 #: The profile URL is optional, so the check is never "the author is the author".
@@ -161,7 +162,13 @@ def slack_schemas():
             {
                 "action": {"type": "string", "enum": ["approve", "reject"]},
                 "expected_state": {"type": "string", "const": "pending"},
-            }
+                "reason": {
+                    "type": "string",
+                    "maxLength": MAX_DECLINE_REASON_LENGTH,
+                    "description": "Applicant-facing email reason when rejecting a request.",
+                },
+            },
+            required=["action", "expected_state"],
         ),
         "SlackReviewResult": _object(
             {

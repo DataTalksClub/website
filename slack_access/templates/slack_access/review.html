@@ -21,9 +21,24 @@
       <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
       <input type="hidden" name="expected_state" value="pending">
       <input type="hidden" name="application_id" value="{{ application.id }}">
-      {% if not application.sponsor_id and application.linkedin.status != 'verified' %}<p class="fineprint">Approval needs a member vouch or verified LinkedIn evidence.</p>{% endif %}
+      {% if application.user_id in confirmed_user_ids %}
+        <p>Slack membership is on record. Approval checks membership again before emailing the applicant.</p>
+      {% elif not application.sponsor_id and application.linkedin.status != 'verified' %}
+        <p class="fineprint">Approval needs a member vouch or verified LinkedIn evidence.</p>
+      {% endif %}
+      <div class="cmp-form-fields">
+        <div class="field">
+          <label class="field-label" for="decline-reason-{{ application.id }}">Reason to email if declined</label>
+          <input class="field-input" id="decline-reason-{{ application.id }}" name="reason" type="text"
+                 maxlength="{{ decline_reason_max_length }}">
+        </div>
+      </div>
       <div class="cmp-form-actions">
-        {% if application.sponsor_id or application.linkedin.status == 'verified' %}<button class="cta cta-primary interactive-lift" name="action" value="approve" type="submit">Approve</button>{% endif %}
+        {% if application.user_id in confirmed_user_ids %}
+          <button class="cta cta-primary interactive-lift" name="action" value="approve" type="submit">Approve or confirm membership</button>
+        {% elif application.sponsor_id or application.linkedin.status == 'verified' %}
+          <button class="cta cta-primary interactive-lift" name="action" value="approve" type="submit">Approve</button>
+        {% endif %}
         <button class="cta cta-subtle interactive-lift" name="action" value="reject" type="submit">Decline</button>
       </div>
     </form>
