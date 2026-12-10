@@ -1,0 +1,254 @@
+"""The event page's viewer-independent parts and their shared values (intake fa3ac061).
+
+On 10 Dec 2026 a past event's page miss ran 4 statements and 33 ms of CPU:
+the event's host titles (one statement), its Q&A link keyed by the minute
+(two statements, rebuilt on nearly every miss) and the composed record --
+speaker biographies, social card digest, JSON-LD -- built per request.
+
+An event that is over now reads:
+
+* its composed record as one shared value (``past_event_parts``);
+* the host titles of every event as one site-wide value, so a crawler
+  sweeping past events after an events write pays that statement once, not
+  per event;
+* its Q&A link from one site-wide map of every ended event's link.
+
+The builders live here, not in ``content.public_views``, because a shared
+value is keyed by its builder's source file (``core.shared_public_cache``)
+and that file changes in most releases; this one rarely does.  The values
+live three days -- longer than the day a past event's page is stored -- so a
+page that expires finds them still there; every events, course-catalogue or
+catalogue write re-keys them at once.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from urllib.parse import urlsplit
+
+from core.page_cache import COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
+from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+from events.lifecycle import has_ended
+from events.stream_location import effective_location
+
+#: The families an event page's shared values read: the event rows (and its
+#: hosts) and the cohorts it may name.  Catalogue records (speakers' people
+#: pages, podcast episodes) move with the global generation every key carries.
+EVENT_VALUE_FAMILIES = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY)
+
+#: Longer than a past event page's day at the origin, so the values outlive it.
+PAST_EVENT_VALUE_TTL_SECONDS = 3 * 24 * 3600
+
+_YOUTUBE_HOSTS = frozenset({"youtube.com", "youtu.be", "m.youtube.com"})
+
+
+def event_has_ended(event: dict[str, Any]) -> bool:
+    """Whether the event's effective end has passed (``events.lifecycle``)."""
+
+    start = event.get("starts_at_value")
+    if not isinstance(start, datetime):
+        return False
+    raw_end = event.get("ends_at")
+    end = datetime.fromisoformat(raw_end) if raw_end else None
+    return has_ended(start, end)
+
+
+def event_location(event: dict[str, Any]) -> dict[str, Any] | None:
+    """Where the event page says the event happens, or ``None`` for nowhere to say.
+
+    A URL (the default stream URL included) is a link, labelled by its host and
+    path; anything else is a venue, shown as text.
+    """
+
+    place = effective_location(event.get("location"), platform=event.get("platform"))
+    if not place:
+        return None
+    parts = urlsplit(place)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        return {"url": "", "label": place, "youtube": False}
+    host = parts.netloc.casefold().removeprefix("www.")
+    label = f"{host}{parts.path}".rstrip("/")
+    return {"url": place, "label": label, "youtube": host in _YOUTUBE_HOSTS}
+
+
+def host_titles() -> dict[int, str]:
+    """Every host's title by id: one statement per events write, shared by all pages."""
+
+    def build() -> dict[int, str]:
+        from community_base.events.models import Host
+
+        return dict(Host.objects.values_list("pk", "title"))
+
+    return shared_public_value(
+        "event-host-titles",
+        build,
+        families=EVENT_VALUE_FAMILIES,
+        ttl=PAST_EVENT_VALUE_TTL_SECONDS,
+    )
+
+
+def event_page_parts(
+    identity: Any,
+    event: dict[str, Any],
+    event_state: str,
+    event_id: str,
+    *,
+    titles: dict[int, str] | None = None,
+) -> dict[str, Any]:
+    """The event page's viewer-independent parts: the record with its speakers, and its heads.
+
+    ``titles`` are the host titles by id; without them the event's own hosts
+    are read.
+    """
+
+    from content import catalogue
+    from content.event_banners import event_banner_url
+    from content.event_speakers import event_speaker_records
+    from content.podcast_hub import event_episodes
+    from content.public_views import _canonical, _json_ld
+    from content.social_images import subjects as social_subjects
+    from core.breadcrumbs import trail
+    from events.queries import speaker_titles_by_id
+
+    event = dict(event)
+    # The link preview is the in-app card of the record as the catalogue holds
+    # it (before the speaker biographies are joined in below), the same input
+    # ``/events/<id>/social`` draws from, so the two name the same digest.
+    social_card = social_subjects.event_card_from_record(event)
+    canonical_path = event["public_path"]
+    event["banner_url"] = event_banner_url(event)
+    host_ids = [speaker["host_id"] for speaker in event["speakers"] if "host_id" in speaker]
+    # The credit says who spoke; the biography belongs to that person's own
+    # profile and is joined in here, so the page never carries a copy that can
+    # drift from the profile it came from.
+    event["speakers"] = event_speaker_records(
+        event["speakers"],
+        people_by_slug=catalogue.people_by_slug(),
+        people_by_path=catalogue.people_by_path(),
+        speaker_titles=(
+            {pk: titles[pk] for pk in host_ids if pk in titles}
+            if titles is not None
+            else speaker_titles_by_id(host_ids)
+        ),
+    )
+    # A past podcast's next step is the published episode it recorded.
+    episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
+    entity: dict[str, Any] = {
+        "@type": "Event",
+        "url": _canonical(canonical_path),
+        "name": event["title"],
+        "startDate": event["starts_at"],
+        "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",
+        "performer": [
+            {
+                "@type": "Person",
+                "name": speaker["name"],
+                "url": _canonical(speaker["public_path"]),
+            }
+            for speaker in event["speakers"]
+        ],
+    }
+    if event["banner_url"]:
+        entity["image"] = _canonical(event["banner_url"])
+    if event.get("sponsors"):
+        entity["sponsor"] = [
+            {
+                "@type": "Organization",
+                "name": sponsor["name"],
+                **(
+                    {"url": sponsor["url"] if sponsor["external"] else _canonical(sponsor["url"])}
+                    if sponsor["url"]
+                    else {}
+                ),
+            }
+            for sponsor in event["sponsors"]
+        ]
+    if event["ends_at"]:
+        entity["endDate"] = event["ends_at"]
+    place = event_location(event)
+    if place is not None and place["url"]:
+        entity["location"] = {"@type": "VirtualLocation", "url": place["url"]}
+    # The page names the place while the event is ahead.  A Zoom event keeps
+    # its own row (the join link stays behind a confirmed seat), and a place
+    # already listed among the event's links is not repeated.
+    shown_location = (
+        place
+        if place is not None
+        and event_state == "upcoming"
+        and not event.get("online_on_zoom")
+        and not (place["url"] and any(link["url"] == place["url"] for link in event["links"]))
+        else None
+    )
+    return {
+        "event": event,
+        "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
+        "event_location": shown_location,
+        "episode": episode,
+        "og_image_url": social_subjects.og_image_url("event", event_id, social_card),
+        "structured_data": _json_ld(
+            entity,
+            trail(("Events", "/events"), (event["title"], event["public_path"])),
+        ),
+    }
+
+
+def past_event_parts(
+    identity: Any, event: dict[str, Any], event_state: str, event_id: str
+) -> dict[str, Any]:
+    """``event_page_parts`` of an event that is over, from the shared cache."""
+
+    record = dict(event)
+    return shared_public_value(
+        "event-page-past",
+        lambda: event_page_parts(identity, record, event_state, event_id, titles=host_titles()),
+        parts=(identity.pk, event_id),
+        families=EVENT_VALUE_FAMILIES,
+        ttl=PAST_EVENT_VALUE_TTL_SECONDS,
+    )
+
+
+def _ended_qna_links() -> dict[int, Any]:
+    """Every published ended event's public Q&A link (or ``None``), by event id."""
+
+    def build() -> dict[int, Any]:
+        from community_base.events.models import Event
+
+        from events.cohorts import public_qna_links
+        from events.lifecycle import PUBLISHED_STATUSES
+
+        events = [
+            event
+            for event in Event.objects.filter(
+                status__in=PUBLISHED_STATUSES, public_id__isnull=False
+            ).select_related("cohort_link__cohort")
+            if has_ended(event.start_datetime, event.end_datetime)
+        ]
+        return public_qna_links(events)
+
+    # Q&A room writes never bump a generation (``event_qna`` is a non-public
+    # app), so a room's questions on an ended event show within a day.
+    return shared_public_value(
+        "ended-event-qna-links",
+        build,
+        families=EVENT_VALUE_FAMILIES,
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
+
+
+def ended_event_qna_link(identity: Any) -> Any:
+    """The Q&A link of an event that is over: from the site-wide map, else its own value."""
+
+    links = _ended_qna_links()
+    if identity.pk in links:
+        return links[identity.pk]
+    # Ended after the map was built: its own day-long value.
+    from events.cohorts import public_qna_link
+
+    return shared_public_value(
+        "event-qna-link-ended",
+        lambda: public_qna_link(identity),
+        parts=(identity.pk,),
+        families=EVENT_VALUE_FAMILIES,
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )

@@ -143,7 +143,8 @@ class EventPageRenderCostTests(TestCase):
         path = self._ended_event()["public_path"]
         first, cold_statements, recorder = self._miss(path)
         self.assertIn("event-page-past", recorder.built)
-        self.assertIn("event-qna-link-ended", recorder.built)
+        self.assertIn("ended-event-qna-links", recorder.built)
+        self.assertIn("event-host-titles", recorder.built)
         # A later miss (the page expired, or a family it does not read moved):
         # the composed record and the Q&A link come from the shared cache.
         invalidate_anonymous_page_cache(family=COURSES_FAMILY)
@@ -159,6 +160,35 @@ class EventPageRenderCostTests(TestCase):
         self.assertNotIn(
             ("event-qna-link", timezone.now().strftime("%Y-%m-%dT%H:%M")), recorder.keys
         )
+
+    def _ended_events(self) -> list[dict[str, Any]]:
+        from datetime import datetime
+
+        return [
+            record
+            for record in published_event_records()
+            if has_ended(
+                datetime.fromisoformat(record["starts_at"]),
+                datetime.fromisoformat(record["ends_at"]) if record.get("ends_at") else None,
+            )
+        ]
+
+    def test_a_sweep_of_ended_events_pays_the_site_wide_reads_once(self) -> None:
+        # After an events write every past page and its values are cold; a
+        # crawler then walks them.  The host titles and Q&A links are read
+        # once for all of them, so each later page builds its record from
+        # the event row alone.
+        ended = self._ended_events()[:4]
+        if len(ended) < 3:
+            self.skipTest("the fixture catalogue has fewer than three ended events")
+        self._miss(ended[0]["public_path"])
+        for record in ended[1:]:
+            with self.subTest(path=record["public_path"]):
+                _, statements, recorder = self._miss(record["public_path"])
+                self.assertIn("event-page-past", recorder.built)
+                self.assertNotIn("event-host-titles", recorder.built)
+                self.assertNotIn("ended-event-qna-links", recorder.built)
+                self.assertLessEqual(len(statements), 2, statements)
 
     def test_an_event_edit_refreshes_the_page(self) -> None:
         from community_base.events.models import Event

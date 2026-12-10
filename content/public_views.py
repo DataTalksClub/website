@@ -9,7 +9,7 @@ from datetime import UTC, timedelta
 from functools import wraps
 from io import BytesIO
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 from xml.sax.saxutils import escape as xml_escape
 
 from django.conf import settings
@@ -38,7 +38,6 @@ from core.breadcrumbs import Trail, trail
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL, request_query_keys
 from core.home_content import wiki_graph as home_wiki_graph
 from core.middleware import mark_cookie_independent
-from core.page_cache import COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
@@ -63,16 +62,14 @@ from events.identity import (
     redirect_for_supplied_slug,
     resolve_public_id,
 )
-from events.lifecycle import accepts_registrations, has_ended
+from events.lifecycle import accepts_registrations
 from events.queries import (
     event_public_record,
     event_series_public_detail,
     public_event_series_for_sitemap,
     published_event_records,
-    speaker_titles_by_id,
     speaker_titles_by_short,
 )
-from events.stream_location import effective_location
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
@@ -80,14 +77,18 @@ from .article_content import article_view, render_body_markdown
 from .article_faq import article_faq
 from .book_content import book_threads
 from .docs_reader import docs_pages
-from .event_banners import event_banner_url
 from .event_content import (
     EventGroups,
     decorate_event_record,
     event_date_groups,
     event_groups,
 )
-from .event_speakers import event_speaker_records
+from .event_page_values import (
+    ended_event_qna_link,
+    event_has_ended,
+    event_page_parts,
+    past_event_parts,
+)
 from .faq_data import faq_courses
 from .media_store import (
     MediaStore,
@@ -817,128 +818,6 @@ def _event_page_record(identity) -> tuple[dict, str]:
     return event, event_state
 
 
-_YOUTUBE_HOSTS = frozenset({"youtube.com", "youtu.be", "m.youtube.com"})
-
-
-def _event_location(event: dict[str, Any]) -> dict[str, Any] | None:
-    """Where the event page says the event happens, or ``None`` for nowhere to say.
-
-    A URL (the default stream URL included) is a link, labelled by its host and
-    path; anything else is a venue, shown as text.
-    """
-
-    place = effective_location(event.get("location"), platform=event.get("platform"))
-    if not place:
-        return None
-    parts = urlsplit(place)
-    if parts.scheme not in {"http", "https"} or not parts.netloc:
-        return {"url": "", "label": place, "youtube": False}
-    host = parts.netloc.casefold().removeprefix("www.")
-    label = f"{host}{parts.path}".rstrip("/")
-    return {"url": place, "label": label, "youtube": host in _YOUTUBE_HOSTS}
-
-
-#: The families an event page's shared values read: the event rows (and its
-#: hosts) and the cohorts it may name.  Catalogue records (speakers' people
-#: pages, podcast episodes) move with the global generation every key carries.
-_EVENT_VALUE_FAMILIES = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY)
-
-
-def _event_has_ended(event: dict[str, Any]) -> bool:
-    """Whether the event's effective end has passed (``events.lifecycle``)."""
-
-    from datetime import datetime
-
-    start = event.get("starts_at_value")
-    if not isinstance(start, datetime):
-        return False
-    raw_end = event.get("ends_at")
-    end = datetime.fromisoformat(raw_end) if raw_end else None
-    return has_ended(start, end)
-
-
-def _event_page_parts(identity, event: dict, event_state: str, event_id: str) -> dict[str, Any]:
-    """The event page's viewer-independent parts: the record with its speakers, and its heads."""
-
-    event = dict(event)
-    # The link preview is the in-app card of the record as the catalogue holds
-    # it (before the speaker biographies are joined in below), the same input
-    # ``/events/<id>/social`` draws from, so the two name the same digest.
-    social_card = social_subjects.event_card_from_record(event)
-    canonical_path = event["public_path"]
-    event["banner_url"] = event_banner_url(event)
-    # The credit says who spoke; the biography belongs to that person's own
-    # profile and is joined in here, so the page never carries a copy that can
-    # drift from the profile it came from.
-    event["speakers"] = event_speaker_records(
-        event["speakers"],
-        people_by_slug=catalogue.people_by_slug(),
-        people_by_path=catalogue.people_by_path(),
-        speaker_titles=speaker_titles_by_id(
-            speaker["host_id"] for speaker in event["speakers"] if "host_id" in speaker
-        ),
-    )
-    # A past podcast's next step is the published episode it recorded.
-    episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
-    entity = {
-        "@type": "Event",
-        "url": _canonical(canonical_path),
-        "name": event["title"],
-        "startDate": event["starts_at"],
-        "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",
-        "performer": [
-            {
-                "@type": "Person",
-                "name": speaker["name"],
-                "url": _canonical(speaker["public_path"]),
-            }
-            for speaker in event["speakers"]
-        ],
-    }
-    if event["banner_url"]:
-        entity["image"] = _canonical(event["banner_url"])
-    if event.get("sponsors"):
-        entity["sponsor"] = [
-            {
-                "@type": "Organization",
-                "name": sponsor["name"],
-                **(
-                    {"url": sponsor["url"] if sponsor["external"] else _canonical(sponsor["url"])}
-                    if sponsor["url"]
-                    else {}
-                ),
-            }
-            for sponsor in event["sponsors"]
-        ]
-    if event["ends_at"]:
-        entity["endDate"] = event["ends_at"]
-    place = _event_location(event)
-    if place is not None and place["url"]:
-        entity["location"] = {"@type": "VirtualLocation", "url": place["url"]}
-    # The page names the place while the event is ahead.  A Zoom event keeps
-    # its own row (the join link stays behind a confirmed seat), and a place
-    # already listed among the event's links is not repeated.
-    event_location = (
-        place
-        if place is not None
-        and event_state == "upcoming"
-        and not event.get("online_on_zoom")
-        and not (place["url"] and any(link["url"] == place["url"] for link in event["links"]))
-        else None
-    )
-    return {
-        "event": event,
-        "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
-        "event_location": event_location,
-        "episode": episode,
-        "og_image_url": social_subjects.og_image_url("event", event_id, social_card),
-        "structured_data": _json_ld(
-            entity,
-            trail(("Events", "/events"), (event["title"], event["public_path"])),
-        ),
-    }
-
-
 @_public_event_route
 def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
@@ -952,44 +831,19 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     if redirect_path is not None:
         return permanent_public_redirect(request, target=redirect_path)
     event, event_state = _event_page_record(identity)
-    ended = event_state == "past" and _event_has_ended(event)
+    # An event that is over reads its composed record and Q&A link from the
+    # shared cache (``content.event_page_values``, intake fa3ac061); one that
+    # is ahead or under way composes them per request as before.
+    ended = event_state == "past" and event_has_ended(event)
     if ended:
-        # An event that is over: its composed record (speaker biographies,
-        # social card digest, JSON-LD) is the same for every viewer and changes
-        # only with an event, course-catalogue or catalogue write, each of
-        # which bumps its key; built once, not on every page miss (intake
-        # fa3ac061: 33 ms of CPU per miss, 5 of them in the template).
-        record = dict(event)
-        parts = shared_public_value(
-            "event-page-past",
-            lambda: _event_page_parts(identity, record, event_state, event_id),
-            parts=(identity.pk, event_id),
-            families=_EVENT_VALUE_FAMILIES,
-            ttl=CONTENT_VALUE_TTL_SECONDS,
-        )
+        parts = past_event_parts(identity, event, event_state, event_id)
+        qna_link = ended_event_qna_link(identity)
     else:
-        parts = _event_page_parts(identity, event, event_state, event_id)
-    event = parts["event"]
-    # The page's Q&A link: the website's own room -- the cohort's shared one
-    # when the event belongs to a cohort that has one, else the event's own
-    # (``events.cohorts.public_qna_link``).  Never an external Q&A service.
-    # The link is the same for every viewer but costs two to four queries, so
-    # it comes from the shared cache.  Q&A room writes never bump the page-cache
-    # generation (``event_qna`` is a non-public app there).  Until the event is
-    # over the entry lives one minute, and the minute bucket keeps an event
-    # that just ended from holding its open-room link (off the prefetch list:
-    # a new key every minute).  Once it is over the link changes only with a
-    # room's questions, so it lives a day (intake fa3ac061: it was rebuilt,
-    # two statements, on nearly every past-event miss).
-    if ended:
-        qna_link = shared_public_value(
-            "event-qna-link-ended",
-            lambda: public_qna_link(identity),
-            parts=(identity.pk,),
-            families=_EVENT_VALUE_FAMILIES,
-            ttl=CONTENT_VALUE_TTL_SECONDS,
-        )
-    else:
+        parts = event_page_parts(identity, event, event_state, event_id)
+        # Q&A room writes never bump the page-cache generation (``event_qna``
+        # is a non-public app there), so the entry lives one minute, and the
+        # minute bucket keeps an event that just ended from holding its
+        # open-room link (off the prefetch list: a new key every minute).
         qna_link = shared_public_value(
             "event-qna-link",
             lambda: public_qna_link(identity),
@@ -998,6 +852,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             ttl=60,
             prefetch=False,
         )
+    event = parts["event"]
     qna_url = qna_link.path if qna_link is not None else ""
     # The registration card: a signed-in member's is rendered here (their
     # pages never reach the shared cache); a signed-out browser's own state is
