@@ -168,7 +168,9 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # labels, consent rows, fineprint and actions) moved here out of
     # course-registration.css so every lead form loads it (2026-12-09:
     # +1.6 kB minified, +60 B gzipped; course-registration.css -1.7 kB).
-    "design-system.css": (85_300, 16_180),
+    # The sticky footer and the consent-banner room moved into the footer
+    # (2026-12-10: nothing below the site footer, ~+220 B minified).
+    "design-system.css": (85_600, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (1820, 590),
     # The downloads catalogue, resource and reply pages' rules, moved out of

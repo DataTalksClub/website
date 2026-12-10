@@ -3225,17 +3225,40 @@ def media(request: HttpRequest, media_path: str) -> HttpResponseBase:
     record = catalogue.media_at(public_path)
     if record is None:
         raise Http404
-    store = media_store()
+    # A disk-tier hit (and a conditional request for it) is answered from the
+    # record's stored checksum alone.  ``media_store()`` resolves its configuration from
+    # the runtime-settings registry, which costs 1-15 SQL statements on a cold
+    # or expired read, so it is only built when the bytes must come from the
+    # store (intake fb007a68: originals showed db_n 1/15 after the tier shipped).
+    # The tier file is re-hashed against the record's checksum, so a hit is
+    # exactly the bytes the store would verify and serve.
+    from content import media_disk_tier
+
+    payload: bytes | None = None
     try:
-        etag = _media_etag(store.expected_checksum(record))
+        checksum = record_checksum(record)
+    except MediaStoreError:
+        checksum = ""
+    if checksum:
+        payload = media_disk_tier.read_original(checksum)
+    if payload is not None:
+        etag = _media_etag(checksum)
         if _etag_matches(request, etag):
             return _image_response(
                 HttpResponseNotModified(), etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL
             )
-        payload = read_media_object_cached(store, record)
-    except MediaStoreError as error:
-        _record_media_failure(request, store=store, record=record, error=error)
-        return _media_unavailable()
+    else:
+        store = media_store()
+        try:
+            etag = _media_etag(store.expected_checksum(record))
+            if _etag_matches(request, etag):
+                return _image_response(
+                    HttpResponseNotModified(), etag=etag, cache_control=PUBLIC_MEDIA_CACHE_CONTROL
+                )
+            payload = read_media_object_cached(store, record)
+        except MediaStoreError as error:
+            _record_media_failure(request, store=store, record=record, error=error)
+            return _media_unavailable()
     response = FileResponse(
         BytesIO(payload),
         content_type=record["content_type"],

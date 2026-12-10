@@ -142,3 +142,16 @@ def test_byte_chunks_stay_under_the_edge_limit() -> None:
     assert sum(len(chunk) for chunk in chunks) == 200
     for chunk in chunks:
         assert len(json.dumps({"records": chunk, "dry_run": False}).encode()) <= MAX_REQUEST_BYTES
+
+
+def test_local_live_url_is_rejected_before_sending() -> None:
+    from dtc_cli import facet_evidence
+
+    record = {
+        "repo": "a/b",
+        "facets": {"deployment": "live", "live_url": "http://localhost:8000"},
+        "evidence": {},
+    }
+    _sent, problems = facet_evidence.check(record, "Open http://localhost:8000 to use it.")
+    assert "live_url:local_address_use_deployment_local_only" in problems
+    assert not facet_evidence.is_local_url("https://18.197.170.116.sslip.io/app")

@@ -776,6 +776,27 @@ class MediaIndexOffTheRequestTests(_DiskTierMixin, TestCase):
             response = self.client.get(self.IMAGE_PATH)
         self.assertEqual(response.status_code, 200)
 
+    def test_a_tier_hit_or_304_never_resolves_the_store_configuration(self) -> None:
+        # media_store() reads the runtime-settings registry (SQL in production);
+        # a tier hit and a conditional request are answered without it.
+        from content import media_disk_tier
+
+        record = dict(catalogue.media_at(self.IMAGE_PATH) or {})
+        payload = self.store.fetch(record).payload
+        real = hashlib.sha256(payload).hexdigest()
+        record["provenance"] = {**dict(record.get("provenance") or {}), "checksum": real}
+        media_disk_tier.write_original(real, payload)
+        with (
+            patch("content.public_views.catalogue.media_at", return_value=record),
+            patch("content.public_views.media_store", side_effect=AssertionError("store resolved")),
+            self.assertNumQueries(0),
+        ):
+            response = self.client.get(self.IMAGE_PATH)
+            self.assertEqual(response.status_code, 200)
+            etag = response.headers["ETag"]
+            conditional = self.client.get(self.IMAGE_PATH, HTTP_IF_NONE_MATCH=etag)
+            self.assertEqual(conditional.status_code, 304)
+
     def test_a_social_card_write_does_not_make_the_next_image_request_query(self) -> None:
         # A web replica stores social cards (and episode pictures) on requests;
         # such a write in the same process must not force an inline rebuild.
