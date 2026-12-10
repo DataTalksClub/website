@@ -452,6 +452,10 @@ per-page widths:
   `content-shell` on course pages, the full shell only on `/courses`, whose
   chapters compose on it. A page whose chapters break out to the shell breaks its
   hero out too (`/about`), so title and chapters share one left edge.
+- **Nothing sits below the site footer.** A page shorter than the window grows its
+  `main` (the body is a full-height flex column), and the room kept for the
+  undecided consent banner is the footer's own bottom padding, not body padding that
+  left a bare 367px band under the footer on every page (2026-12-10).
 - **Nothing scrolls sideways unless it is a scroller by design** (code blocks, snap
   carousels). A table that needs a scrollbar at a desktop width is too wide for
   its column; fix the column, not the scrollbar.

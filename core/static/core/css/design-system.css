@@ -448,6 +448,25 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* The footer closes the window, never floats above a bare strip of page
+   colour: on a page shorter than the window the main column takes the
+   slack, so nothing shows below the site footer (owner, 2026-12-10).
+   Children keep min-width 0 so a wide table cannot widen the page.
+   Enforced by playwright_tests/test_layout_fill_guard.py. */
+body:has(> .site-footer) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+body:has(> .site-footer) > * {
+  min-width: 0;
+}
+
+body:has(> .site-footer) > main {
+  flex: 1 0 auto;
+}
+
 h1,
 h2,
 h3,
@@ -3094,7 +3113,18 @@ html.has-consent-banner {
   scroll-padding-bottom: var(--consent-banner-space, 0px);
 }
 
-html.has-consent-banner body {
+/* The room kept under the page for the undecided banner is the footer's
+   own: it grows by the banner's height, so the last footer control still
+   scrolls clear of the card while the space reads as footer.  Padding on
+   the body instead left a bare 367px page-coloured band below the cream
+   footer on every page at desktop widths, where the banner is only a
+   corner card (owner, 2026-12-10).  A page without the site footer keeps
+   the reservation on the body. */
+html.has-consent-banner body > .site-footer {
+  padding-bottom: var(--consent-banner-space, 0px);
+}
+
+html.has-consent-banner body:not(:has(> .site-footer)) {
   padding-bottom: var(--consent-banner-space, 0px);
 }
 

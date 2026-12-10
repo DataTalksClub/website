@@ -24,7 +24,9 @@ What fails, at 1440 and 1920:
   section -- not a small card, whose length follows its record) leaving more
   than 35% of its width empty on one side;
 * any element other than a code block or snap carousel scrolling sideways;
-* the Academy stripe above the footer on a different column from the page.
+* the Academy stripe above the footer on a different column from the page;
+* any empty page below the site footer (the consent banner's reserved room
+  belongs to the footer).
 
 A band's content column is measured by the audit probe but not failed here:
 on the sparse reference data a section with one record is legitimately
@@ -80,6 +82,14 @@ VIEWPORTS: tuple[ViewportSize, ...] = (
     {"width": 1440, "height": 900},
     {"width": 1920, "height": 1080},
 )
+
+
+# Nothing sits under the site footer: the room kept for the undecided consent
+# banner is the footer's own padding, not a bare band below it (2026-12-10).
+FOOTER_GAP = """() => { const f = document.querySelector("body > .site-footer");
+  if (!f) return 0;
+  const bottom = f.getBoundingClientRect().bottom + scrollY;
+  return Math.round(document.documentElement.scrollHeight - bottom); }"""
 
 
 def _open(page: Page, url: str) -> int:
@@ -153,6 +163,9 @@ def test_no_section_leaves_its_box_half_empty(page: Page, site, viewport: Viewpo
             failures.append(f"{path}: HTTP {status}")
             continue
         result = page.evaluate(PROBE, {"share": SHARE, "minPx": MIN_PX})
+        below = page.evaluate(FOOTER_GAP)
+        if below > 1:
+            failures.append(f"{path}: {below}px of empty page below the site footer")
         for finding in result["findings"]:
             if _accepted(finding):
                 continue
