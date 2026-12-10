@@ -28,6 +28,18 @@
        * Page-specific rules.
        * ------------------------------------------------------------------ */
 
+      /* Keep statistics at the same comfortable reading width as the homework
+         page itself (`--form-measure`) and give every content section a clear
+         vertical separation. */
+      .stats-hero > .content-shell,
+      .stats-band > .content-shell {
+        max-width: var(--form-measure);
+      }
+
+      .stats-band > .content-shell > section + section {
+        margin-top: var(--space-section);
+      }
+
       /* The breadcrumb links carry the system's 2.75rem target height, so the
          row brings its own air; fold most of it into the band's top padding. */
       .stats-hero .breadcrumbs {
@@ -50,6 +62,10 @@
       .stats-headline {
         margin-top: var(--space-2);
         width: 100%;
+      }
+
+      .stats-table-card {
+        padding: var(--space-3) var(--space-4);
       }
 
       /* --- distribution tables --------------------------------------------- *
@@ -132,11 +148,13 @@
 
       .stats-question h3 {
         font-size: 1.05rem;
+        line-height: 1.45;
       }
 
       .stats-question-main {
+        align-content: start;
         display: grid;
-        gap: var(--space-2);
+        gap: var(--space-3);
         min-width: 0;
       }
 
@@ -153,7 +171,7 @@
 
       .stats-options {
         display: grid;
-        gap: var(--space-2);
+        gap: var(--space-3);
       }
 
       /* One answer option: its index, its text, the share that chose it drawn
@@ -164,10 +182,20 @@
       }
 
       .stats-option-label {
+        align-items: baseline;
         color: var(--body-text);
+        display: grid;
+        gap: var(--space-2);
+        grid-template-columns: auto minmax(0, 1fr);
+      }
+
+      .stats-option-body {
+        align-items: center;
         display: flex;
         flex-wrap: wrap;
-        gap: var(--space-2) var(--space-2);
+        gap: var(--space-1) var(--space-2);
+        min-width: 0;
+        overflow-wrap: anywhere;
       }
 
       .stats-option-index {
@@ -211,9 +239,14 @@
 
       /* --- narrow layout ------------------------------------------------- */
 
-      /* Reshape rather than reflow: the headline tiles keep two columns and
-         the option share drops its trailing count column under the bar. */
+      /* Reshape rather than reflow: the headline tiles keep two columns with a
+         full-width odd tile via `.stat-tiles-row`, and the option share drops
+         its trailing count column under the bar. */
       @media (max-width: 47.99rem) {
+        .stats-table-card {
+          padding: var(--space-2) var(--space-3);
+        }
+
         .stats-option-share {
           grid-template-columns: minmax(0, 1fr);
         }
@@ -222,15 +255,10 @@
           text-align: left;
         }
       }
-
-      @media (min-width: 62rem) {
-        .stats-headline {
-          grid-template-columns: repeat(3, minmax(0, 1fr));
-        }
-      }
 {% endblock %}
 
 {% block header_band_class %}stats-hero{% endblock %}
+{% block content_band_class %}stats-band{% endblock %}
 {% block header_attributes %}aria-labelledby="stats-heading"{% endblock %}
 
 {% block page_header %}
@@ -242,7 +270,7 @@
         <div class="stats-hero-inner">
           <h1 id="stats-heading">{{ homework.title }} Statistics</h1>
           <p class="stats-lede">{{ course.title }}</p>
-          <div class="stat-tiles stats-headline">
+          <div class="stat-tiles stat-tiles-row stats-headline">
             <div class="stat-tile">
               <strong>{{ stats.total_submissions|thousands }}</strong>
               <span>submissions</span>
@@ -275,6 +303,7 @@
               <p>All values are points.</p>
             </div>
           </div>
+          <div class="card stats-table-card">
           <div
             class="stats-scroll"
             tabindex="0"
@@ -324,6 +353,7 @@
               </tbody>
             </table>
           </div>
+          </div>
       </section>
 
       <section aria-labelledby="time-distribution-heading">
@@ -333,6 +363,7 @@
               <p>All values are hours reported by students.</p>
             </div>
           </div>
+          <div class="card stats-table-card">
           <div
             class="stats-scroll"
             tabindex="0"
@@ -373,6 +404,7 @@
               </tbody>
             </table>
           </div>
+          </div>
       </section>
 
       {% if question_stats %}
@@ -387,7 +419,7 @@
               {% for q in question_stats %}
                 <article class="list-row stats-question" style="--row-cols: minmax(0,1fr)">
                   <div class="stats-question-main">
-                    <h3>{{ forloop.counter }}. {{ q.text }}</h3>
+                    <h3>{{ forloop.counter }}. {{ q.text|inline_code }}</h3>
                     {% if q.pct_correct is not None %}
                       <p class="stats-question-count">
                         {{ q.correct|thousands }} / {{ q.total|thousands }} correct
@@ -409,10 +441,12 @@
                           {% endif %}
                             <p class="stats-option-label">
                               <span class="stats-option-index">{{ opt.index }}</span>
-                              <span class="stats-option-text">{{ opt.label }}</span>
-                              {% if opt.is_correct %}
-                                <span class="status-pill status-pill-mint">correct answer</span>
-                              {% endif %}
+                              <span class="stats-option-body">
+                                <span class="stats-option-text">{{ opt.label|inline_code }}</span>
+                                {% if opt.is_correct %}
+                                  <span class="status-pill status-pill-mint">correct answer</span>
+                                {% endif %}
+                              </span>
                             </p>
                             <div class="stats-option-share">
                               <div

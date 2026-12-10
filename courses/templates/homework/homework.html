@@ -89,20 +89,6 @@
         <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
       {% endif %}
     </p>
-    {% if instructions_url or solution_url %}
-      <div class="submission-meta-links">
-        {% if instructions_url %}
-          {% if "github.com" in instructions_url %}
-            {% include "core/_button.html" with href=instructions_url label="Instructions on GitHub" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
-          {% else %}
-            {% include "core/_button.html" with href=instructions_url label="Instructions" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
-          {% endif %}
-        {% endif %}
-        {% if solution_url %}
-          {% include "core/_button.html" with href=solution_url label="View solution and answers" variant="subtle" compact=True %}
-        {% endif %}
-      </div>
-    {% endif %}
   </div>
 {% endblock %}
 
@@ -114,10 +100,22 @@
 {% endblock %}
 
 {% block hero_actions %}
-  {% if homework.is_scored %}
+  {% if instructions_url and not course.finished or solution_url or homework.is_scored %}
     <div class="submission-actions">
-      {% url 'cohort_homework_statistics' course.course.slug course.identifier homework.slug as homework_statistics_url %}
-      {% include "core/_button.html" with href=homework_statistics_url label="View public statistics" variant="secondary" compact=True %}
+      {% if instructions_url and not course.finished %}
+        {% if "github.com" in instructions_url %}
+          {% include "core/_button.html" with href=instructions_url label="Instructions on GitHub" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+        {% else %}
+          {% include "core/_button.html" with href=instructions_url label="Instructions" variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}
+        {% endif %}
+      {% endif %}
+      {% if solution_url %}
+        {% include "core/_button.html" with href=solution_url label="View solution and answers" variant="subtle" compact=True %}
+      {% endif %}
+      {% if homework.is_scored %}
+        {% url 'cohort_homework_statistics' course.course.slug course.identifier homework.slug as homework_statistics_url %}
+        {% include "core/_button.html" with href=homework_statistics_url label="View public statistics" variant="secondary" compact=True %}
+      {% endif %}
     </div>
   {% endif %}
 {% endblock %}
@@ -191,6 +189,15 @@
 
 {% block extra_styles %}
   {% include "courses/_module_rail_styles.html" %}
+
+  /* Keep standalone/finished homework pages at the same comfortable form
+     measure as their form and notices, centered cleanly instead of sitting
+     left-aligned inside a wider 56rem shell.  Active shared-curriculum pages
+     with `.module-layout.shell-breakout` keep the module rail width. */
+  .submission-hero:not(:has(+ .content-page-content .module-layout.shell-breakout)) > .content-shell,
+  .submission-band:not(:has(.module-layout.shell-breakout)) > .content-shell {
+    max-width: var(--form-measure);
+  }
 
   /* A shared-curriculum homework nests the progress rail's own breakout
      (below) inside the module rail's `.module-main` column, which is capped
@@ -289,13 +296,33 @@
     font-weight: 700;
   }
 
-  /* Questions read as units through space, never through boxes. */
+  /* Questions read as units through space and a subtle divider, never heavy boxes. */
   .homework-questions {
-    gap: var(--space-6);
+    gap: var(--space-5);
+  }
+
+  .homework-questions > li + li {
+    border-top: var(--rule);
+    padding-top: var(--space-5);
   }
 
   .homework-form .submission-support {
     margin-bottom: var(--space-5);
+  }
+
+  /* Keep disabled text inputs, textareas, and read-only answer notes visually
+     consistent with the crisp `--card` radio/checkbox option surfaces above them. */
+  .homework-form .field-input[disabled],
+  .homework-form .form-control[disabled],
+  .homework-form .readonly-value {
+    background: var(--card);
+    border: var(--border-soft);
+    color: var(--body-text);
+    cursor: default;
+  }
+
+  .homework-form textarea.form-control[disabled] {
+    resize: none;
   }
 
   .question {
@@ -368,17 +395,20 @@
     flex: 1 1 22rem;
     font-size: 1.08rem;
     font-weight: 700;
+    line-height: 1.45;
     overflow-wrap: anywhere;
     padding: 0;
   }
 
-  /* The point value is metadata about the question, so it is said in the same
-     mono label voice as the deadline instead of competing with the wording.
-     Pinned to the title row's far end instead of trailing inline text, so it
-     no longer lands in three different places depending on how the question
-     wraps. */
+  /* The point value is quiet sentence-case metadata pinned to the title row's
+     far end so it sits consistently across wrapping prompts without noisy
+     all-caps eyebrows. */
   .question-note {
+    color: var(--muted);
     flex: none;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
     white-space: nowrap;
   }
 

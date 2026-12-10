@@ -1,14 +1,32 @@
+import re
 from urllib.parse import quote, urlsplit
 
 from django import template
 from django.template.defaultfilters import stringfilter
 from django.urls import reverse
+from django.utils.html import escape
 from django.utils.html import urlize as urlize_impl
 from django.utils.safestring import mark_safe
 
 from accounts.services.timezones import format_user_datetime, format_user_timezone
 
 register = template.Library()
+
+
+INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+
+
+@register.filter(is_safe=True)
+@stringfilter
+def inline_code(value):
+    """Render backtick-delimited inline code spans safely as `<code class="inline-code">`.
+
+    Escapes the entire string first so arbitrary HTML in question text or
+    option labels is never interpreted, then wraps `` `...` `` spans in
+    ``<code class="inline-code">``.
+    """
+    escaped = escape(value)
+    return mark_safe(INLINE_CODE_RE.sub(r'<code class="inline-code">\1</code>', escaped))
 
 
 @register.filter(is_safe=True, needs_autoescape=True)

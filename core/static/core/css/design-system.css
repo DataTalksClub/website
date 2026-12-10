@@ -5741,7 +5741,8 @@ select.form-control.is-invalid {
   margin-top: var(--space-3);
 }
 
-.prose code {
+.prose code,
+.inline-code {
   background: var(--lavender-deep);
   border: var(--border-soft);
   border-radius: var(--radius-sm);

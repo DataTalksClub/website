@@ -58,11 +58,11 @@
               <legend class="question-head">
                 <span class="question-number" data-answered="{{ question_answered|yesno:'true,false' }}" aria-hidden="true">{{ forloop.counter }}</span>
                 <span class="question-title">
-                  <span class="question-text" id="question-label-{{ question.id }}">{{ question.text }}</span>
+                  <span class="question-text" id="question-label-{{ question.id }}">{{ question.text|inline_code }}</span>
                   {% if question.scores_for_correct_answer != 0 %}
-                    <span class="question-note mono-label">{{ question.scores_for_correct_answer }} {{ question.scores_for_correct_answer|pluralize:"point,points" }}</span>
+                    <span class="question-note">{{ question.scores_for_correct_answer }} {{ question.scores_for_correct_answer|pluralize:"point,points" }}</span>
                   {% else %}
-                    <span class="question-note mono-label">not graded</span>
+                    <span class="question-note">Not graded</span>
                   {% endif %}
                 </span>
               </legend>
@@ -88,7 +88,7 @@
                     {% if question.question_type == 'MC' %}{% firstof "radio" as type %}{% else %}{% firstof "checkbox" as type %}{% endif %}
                     {% with id_prefix=type|add:"-" label_prefix=type|add:"-label-" %}
                     {% for option in answer.options %}
-                      {% with value=option.index label=option.value index=forloop.counter row_class=option.correctly_selected_class %}
+                      {% with value=option.index label=option.value|inline_code index=forloop.counter row_class=option.correctly_selected_class %}
                         {% if option.is_selected %}
                           {% include "forms/_choice_row.html" with checked=True %}
                         {% else %}
@@ -133,7 +133,7 @@
                   >{{ answer.text|default:'' }}</textarea>
                 {% endif %}
                 {% if answer.answers_unavailable %}
-                  <p class="question-note mono-label">Answers unavailable</p>
+                  <p class="question-note">Answers unavailable</p>
                 {% elif answer.correctly_selected_class == 'option-answer-correct' %}
                   <p><span class="status-pill status-pill-mint">Correct</span></p>
                 {% elif answer.correctly_selected_class == 'option-answer-incorrect' %}

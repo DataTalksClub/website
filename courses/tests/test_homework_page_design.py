@@ -124,11 +124,34 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
         self.assertLess(deadline, hint)
         self.assertLess(hint, instructions)
 
-    def test_question_metadata_uses_the_mono_label_voice(self) -> None:
+    def test_header_hides_instructions_for_finished_cohort(self) -> None:
+        self.course.finished = True
+        self.course.save(update_fields=["finished"])
+        self.homework.instructions_url = "https://github.com/DataTalksClub/llm-zoomcamp"
+        self.homework.save(update_fields=["instructions_url"])
+
+        header = self.header_html(self.get_homework_response())
+        self.assertNotIn("Instructions on GitHub", header)
+        self.assertNotIn(self.homework.instructions_url, header)
+
+    def test_question_metadata_uses_quiet_sentence_case_voice(self) -> None:
         response = self.get_homework_response()
 
-        self.assertContains(response, 'class="question-note mono-label"')
+        self.assertContains(response, 'class="question-note"')
+        self.assertNotContains(response, 'class="question-note mono-label"')
         self.assertNotContains(response, "(not graded)")
+
+    def test_question_prompt_renders_backticks_as_inline_code_safely(self) -> None:
+        self.question1.text = "Write a `SELECT count(*)` query for `<script>x</script>`"
+        self.question1.save(update_fields=["text"])
+
+        response = self.get_homework_response()
+
+        self.assertContains(
+            response,
+            'Write a <code class="inline-code">SELECT count(*)</code> query for '
+            '<code class="inline-code">&lt;script&gt;x&lt;/script&gt;</code>',
+        )
 
 
 class HomeworkModuleTrailTests(HomeworkDetailViewTestBase):
