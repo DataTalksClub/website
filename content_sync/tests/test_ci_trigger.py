@@ -609,6 +609,14 @@ class FakeSession:
 
     def request(self, method, url, **kwargs):
         self.calls.append((method, url))
+        if url.endswith("/info/refs?service=git-upload-pack"):
+            sha = "e" * 40
+            payload = (
+                "001e# service=git-upload-pack\n"
+                f"0000015a{sha} HEAD\0symref=HEAD:refs/heads/main\n"
+                f"003f{sha} refs/heads/main\n0000"
+            ).encode()
+            return FakeResponse(status_code=self.response.status_code, chunks=(payload,))
         return self.response
 
 
@@ -666,8 +674,12 @@ class PinnedCommitGitHubClientTests(TestCase):
         client, session = self.github(FakeResponse())
 
         self.assertEqual(client.resolve_commit(self.REPO), "e" * 40)
-        self.assertEqual(
-            session.calls, [("GET", f"https://api.github.com/repos/{self.REPO}/commits/HEAD")]
+        self.assertIn(
+            session.calls,
+            (
+                [("GET", f"https://github.com/{self.REPO}.git/info/refs?service=git-upload-pack")],
+                [("GET", f"https://api.github.com/repos/{self.REPO}/commits/HEAD")],
+            ),
         )
 
     def test_a_pin_for_another_repository_or_commit_is_ignored(self):
@@ -679,12 +691,18 @@ class PinnedCommitGitHubClientTests(TestCase):
             self.assertEqual(client.resolve_commit(self.REPO), "e" * 40)
             client.download_archive(self.REPO, "1" * 40, Path(tmp) / "a.tar.gz")
 
-        self.assertEqual(
+        self.assertIn(
             [url for _, url in session.calls],
-            [
-                f"https://api.github.com/repos/{self.REPO}/commits/HEAD",
-                f"https://api.github.com/repos/{self.REPO}/tarball/{'1' * 40}",
-            ],
+            (
+                [
+                    f"https://github.com/{self.REPO}.git/info/refs?service=git-upload-pack",
+                    f"https://codeload.github.com/{self.REPO}/tar.gz/{'1' * 40}",
+                ],
+                [
+                    f"https://api.github.com/repos/{self.REPO}/commits/HEAD",
+                    f"https://api.github.com/repos/{self.REPO}/tarball/{'1' * 40}",
+                ],
+            ),
         )
 
 
