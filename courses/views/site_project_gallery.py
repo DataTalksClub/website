@@ -2,20 +2,32 @@ import json
 from typing import cast
 from urllib.parse import unquote, urlencode, urlsplit
 
+from community_base.coursework.project_criteria import max_points
 from django import forms
 from django.core.paginator import Page, Paginator
+from django.db.models import F, FilteredRelation, Q
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
 from django.views.decorators.http import require_http_methods
 
+from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.breadcrumbs import trail
 from core.middleware import apply_private_no_store
 from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, Course
-from courses.models.project import Project
+from courses.models.project import (
+    UNAVAILABLE_REPO_STATUSES,
+    Project,
+    RepoStatus,
+    criteria_for_project,
+    project_yaml_criteria,
+)
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
-from courses.views.project_gallery_groups import paginate_submissions, site_project_submissions
+from courses.services import project_gallery_facets
+from courses.services.project_facets import CHIP_KEYS, scope_for_family
+from courses.services.project_gallery_links import folder_url, github_location, project_key
+from courses.views.project_gallery_groups import site_project_submissions
 from courses.views.project_submission_listing import (
     project_submission_rows,
     project_submissions_page,
@@ -28,19 +40,19 @@ SITE_PROJECT_SUBMISSIONS_PAGE_SIZE = 25
 #: Vote counts and new submissions move with writes that may not bump the
 #: page-cache generation promptly, so a shared gallery page lives one minute.
 GALLERY_SHARED_TTL_SECONDS = 60
-GALLERY_SORTS = frozenset({"cohort", "recent", "votes"})
+GALLERY_SORTS = frozenset({"cohort", "recent", "votes", "score"})
+#: The gallery's filters, in the order the form and every generated URL use.
+GALLERY_FILTER_KEYS = ("course", "cohort", "project", "sort", "repos")
+#: Facet keys a gallery card reads: its chips and the live-demo link.
+CARD_FACET_KEYS = (*CHIP_KEYS, "deployment", "live_url")
+#: Query keys an older gallery URL used, and the filter each one became.
+LEGACY_FILTER_KEYS = {"year": "cohort", "assignment": "project"}
 
 
 class ProjectGalleryFilters(forms.Form):
     course = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
-    year = forms.ChoiceField(
-        label="Cohort", required=False, widget=forms.Select(attrs={"class": "field-input"})
-    )
-    assignment = forms.ChoiceField(
-        label="Assignment",
-        required=False,
-        widget=forms.Select(attrs={"class": "field-input"}),
-    )
+    cohort = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
+    project = forms.ChoiceField(required=False, widget=forms.Select(attrs={"class": "field-input"}))
     sort = forms.ChoiceField(
         label="Sort by",
         required=False,
@@ -49,8 +61,20 @@ class ProjectGalleryFilters(forms.Form):
             ("cohort", "Newest cohorts"),
             ("recent", "Recently submitted"),
             ("votes", "Most voted"),
+            ("score", "Highest score"),
         ),
         widget=forms.Select(attrs={"class": "field-input"}),
+    )
+    # Off by default: a removed repository is still part of its cohort's
+    # history (title, author, result), so the gallery lists it -- badged,
+    # unlinked and after every available one -- unless the reader hides it.
+    repos = forms.ChoiceField(
+        label="Repositories",
+        required=False,
+        choices=(("", "Show all"), ("available", "Hide unavailable")),
+        # Rendered by hand as the "Hide unavailable repositories" checkbox
+        # under the filter grid; the hidden widget keeps it out of the grid.
+        widget=forms.HiddenInput,
     )
 
 
@@ -164,6 +188,15 @@ def _choice_rows(submissions):
     )
 
 
+def project_option_label(title: str) -> str:
+    """A project's option text under the "Project" label: "Attempt 1", not
+    "Project Attempt 1". A title that is only "Project" stays as it is."""
+
+    rest = title[len("project ") :].strip() if title.casefold().startswith("project ") else ""
+    # Only a word follows: "Project 1" stays "Project 1", never a bare "1".
+    return rest[:1].upper() + rest[1:] if rest[:1].isalpha() else title
+
+
 def _filter_choices(
     rows,
     *,
@@ -173,12 +206,12 @@ def _filter_choices(
     cohort=None,
     project=None,
 ):
-    """Compute the Course/Cohort/Assignment option lists, each narrowed by
+    """Compute the Course/Cohort/Project option lists, each narrowed by
     what was already picked -- selecting a course should not still offer
     every other course's cohorts, and selecting a cohort (or a course with
-    only one) should not still offer every other cohort's assignments.
+    only one) should not still offer every other cohort's projects.
     ``selected_course``/``selected_cohort`` come from the submitted filter
-    values (or the route's own scope, for the family/cohort-scoped pages),
+    values (or the scope of a project's own submission list),
     the same request round trip this filter bar already uses for every
     other filter -- there is no separate client-side cascade to keep in
     sync.
@@ -205,18 +238,14 @@ def _filter_choices(
         else []
     )
     projects = {
-        (
-            row["project__slug"],
-            row["project__title"],
-        )
-        for row in project_rows
+        (row["project__slug"], project_option_label(row["project__title"])) for row in project_rows
     }
     if family:
         courses.add((family.slug, family.title))
     if cohort:
         cohorts.add((cohort.identifier, cohort.identifier))
     if project:
-        projects.add((project.slug, project.title))
+        projects.add((project.slug, project_option_label(project.title)))
     return (
         sorted(courses, key=lambda item: (item[1].casefold(), item[0])),
         sorted(cohorts, key=lambda item: item[1].casefold(), reverse=True),
@@ -224,11 +253,11 @@ def _filter_choices(
     )
 
 
-def _gallery_filters(request, rows, family=None, cohort=None, project=None):
-    """The filter form: ``course`` (site page), ``year``, ``assignment``, ``sort``.
+def _gallery_filters(request, rows, family=None, cohort=None, project=None, picked_family=None):
+    """The filter form: ``course``, ``cohort``, ``project`` and ``sort``.
 
-    ``cohort``/``project`` are the fixed scope of an assignment's own list
-    page; on a gallery every filter is a plain GET parameter.
+    ``family``/``cohort``/``project`` are the fixed scope of a project's own
+    submission list; on the gallery every filter is a plain GET parameter.
     """
 
     data = request.GET.copy()
@@ -236,15 +265,15 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None):
     if family:
         data["course"] = family.slug
     if cohort:
-        data["year"] = cohort.identifier
+        data["cohort"] = cohort.identifier
     if project:
-        data["assignment"] = project.slug
-    # A year only means something inside a course, an assignment only inside
-    # a year: a stale lower filter is dropped, never refused.
+        data["project"] = project.slug
+    # A cohort only means something inside a course, a project only inside
+    # a cohort: a stale lower filter is dropped, never refused.
     if not data.get("course"):
-        data.pop("year", None)
-    if not data.get("year"):
-        data.pop("assignment", None)
+        data.pop("cohort", None)
+    if not data.get("cohort"):
+        data.pop("project", None)
     if "sort" not in data:
         data["sort"] = "cohort"
 
@@ -252,37 +281,100 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None):
     courses, cohorts, projects = _filter_choices(
         rows,
         selected_course=data.get("course", ""),
-        selected_cohort=data.get("year", ""),
-        family=family,
+        selected_cohort=data.get("cohort", ""),
+        # A picked course with no listed work is still a valid choice.
+        family=family or picked_family,
         cohort=cohort,
         project=project,
     )
     cast(forms.ChoiceField, filters.fields["course"]).choices = [("", "All courses"), *courses]
-    cast(forms.ChoiceField, filters.fields["year"]).choices = [("", "All cohorts"), *cohorts]
-    cast(forms.ChoiceField, filters.fields["assignment"]).choices = [
-        ("", "All assignments"),
-        *projects,
-    ]
+    cast(forms.ChoiceField, filters.fields["cohort"]).choices = [("", "All cohorts"), *cohorts]
+    cast(forms.ChoiceField, filters.fields["project"]).choices = [("", "All projects"), *projects]
     # The dependency is strict, including without JavaScript: Course unlocks
-    # Cohort, and a valid Cohort unlocks Assignment.
+    # Cohort, and a valid Cohort unlocks Project.
     if not data.get("course"):
-        cast(forms.ChoiceField, filters.fields["year"]).widget.attrs.update(
-            {"disabled": True, "aria-describedby": "id_year-help"}
+        cast(forms.ChoiceField, filters.fields["cohort"]).widget.attrs.update(
+            {"disabled": True, "aria-describedby": "id_cohort-help"}
         )
-    if not data.get("year"):
-        cast(forms.ChoiceField, filters.fields["assignment"]).widget.attrs.update(
-            {"disabled": True, "aria-describedby": "id_assignment-help"}
+    if not data.get("cohort"):
+        cast(forms.ChoiceField, filters.fields["project"]).widget.attrs.update(
+            {"disabled": True, "aria-describedby": "id_project-help"}
         )
-    duplicate_fields = [
-        name
-        for name in ("course", "year", "assignment", "sort")
-        if len(request.GET.getlist(name)) > 1
-    ]
+    duplicate_fields = [name for name in GALLERY_FILTER_KEYS if len(request.GET.getlist(name)) > 1]
     if duplicate_fields:
         filters.is_valid()
         for name in duplicate_fields:
             filters.add_error(name, "Choose one value.")
     return filters, courses
+
+
+#: Filters a shared gallery page may carry (``core.cache_policy.QUERY_ALLOWLISTS``).
+_SHARED_FILTER_KEYS = GALLERY_FILTER_KEYS
+
+
+def _keep_unbounded_filters_private(request, filters) -> None:
+    """Make a filtered page private unless every filter it carries was accepted as-is.
+
+    The galleries' filters are page-cache keys (intake 949f18e6).  An unknown
+    project or sort renders an empty, invalid form and a stale filter is
+    dropped silently -- both are 200s whose value is arbitrary text, so storing
+    them would let any visitor mint new cache entries.  Only a valid form whose
+    cleaned value equals every supplied value (a real course, cohort, project
+    or sort) may be shared.
+    """
+
+    supplied = {key: request.GET.getlist(key) for key in _SHARED_FILTER_KEYS if key in request.GET}
+    if not supplied:
+        return
+    if not filters.is_valid() or any(
+        values != [str(filters.cleaned_data.get(key) or "")] for key, values in supplied.items()
+    ):
+        request.private_response_required = True
+
+
+def _facet_selection(request, scope: str) -> dict[str, str]:
+    """The facet filters a gallery request carries, validated for ``scope``.
+
+    One value per facet; an unknown, duplicated or out-of-scope value is
+    ignored and makes the response private (it is never a shared cache key).
+    """
+
+    selected: dict[str, str] = {}
+    for param in project_gallery_facets.FACET_PARAMS:
+        values = request.GET.getlist(param)
+        if not values:
+            continue
+        if len(values) == 1 and project_gallery_facets.valid_value(param, values[0], scope):
+            selected[param] = values[0]
+        else:
+            request.private_response_required = True
+    return selected
+
+
+def _facet_filters(submissions, filters, scope, selected, *, family) -> list[dict]:
+    """The facet selects for the scope's projects (shared across viewers)."""
+
+    def build() -> list[dict]:
+        keys = {
+            key
+            for link in _apply_filters(submissions, filters)
+            .order_by()
+            .values_list("github_link", flat=True)
+            .distinct()
+            if (key := project_key(link))
+        }
+        return [
+            {"param": item.param, "label": item.label, "choices": item.choices}
+            for item in project_gallery_facets.facet_filters(keys, scope)
+        ]
+
+    shown = shared_public_value(
+        "project-gallery-facet-options",
+        build,
+        parts=(family.pk if family is not None else "", scope, _gallery_selectors(filters)),
+        ttl=GALLERY_SHARED_TTL_SECONDS,
+    )
+    return [{**item, "selected": selected.get(item["param"], "")} for item in shown]
 
 
 def _apply_filters(submissions, filters):
@@ -291,23 +383,81 @@ def _apply_filters(submissions, filters):
     values = filters.cleaned_data
     if values["course"]:
         submissions = submissions.filter(project__course__course__slug=values["course"])
-    if values["year"]:
-        submissions = submissions.filter(project__course__identifier=values["year"])
-    if values["assignment"]:
-        submissions = submissions.filter(project__slug=values["assignment"])
+    if values["cohort"]:
+        submissions = submissions.filter(project__course__identifier=values["cohort"])
+    if values["project"]:
+        submissions = submissions.filter(project__slug=values["project"])
+    if values.get("repos") == "available":
+        submissions = submissions.filter(repo_gone=False)
     if values["sort"] == "recent":
         return submissions.order_by("repo_gone", "-submitted_at", "-pk")
     if values["sort"] == "votes":
         return submissions.order_by("repo_gone", "-vote_count", "-submitted_at", "-pk")
+    if values["sort"] == "score":
+        # ``display_score`` is the final project score once scoring has run,
+        # else -1, so unscored rows sort after every scored one.
+        return submissions.order_by("repo_gone", "-display_score", "-submitted_at", "-pk")
     return submissions.order_by(*submissions.query.order_by, "pk")
+
+
+def project_max_score(project: Project) -> int | None:
+    """The most ``project_score`` points the project's rubric can give, or None.
+
+    The same rubric scoring uses: the criteria set (or inline YAML criteria),
+    else the project's ReviewCriteria, each criterion at its best option.
+    """
+
+    yaml_criteria = project_yaml_criteria(project)
+    if yaml_criteria:
+        return sum(max_points(criterion) for criterion in yaml_criteria) or None
+    total = 0
+    for options in criteria_for_project(project).values_list("options", flat=True):
+        scores = [
+            option.get("score")
+            for option in (options if isinstance(options, list) else [])
+            if isinstance(option, dict)
+        ]
+        total += max((score for score in scores if isinstance(score, int)), default=0)
+    return total or None
+
+
+def _score_label(submission, max_scores: dict[int, int | None]) -> str:
+    """``"21 / 24"``: the submission's final project score (the one pass/fail
+    uses), never a single reviewer's. Empty before scoring has run and for a
+    zero score, which means nothing was scored."""
+
+    assignment = submission.assignment
+    if not assignment.results_final or submission.project_score <= 0:
+        return ""
+    if assignment.pk not in max_scores:
+        max_scores[assignment.pk] = project_max_score(assignment)
+    maximum = max_scores[assignment.pk]
+    return f"{submission.project_score} / {maximum}" if maximum else str(submission.project_score)
+
+
+def repo_unavailable(submission, enrichment: ProjectRepoEnrichment | None) -> bool:
+    """Whether a row's repository is gone, as ``repo_gone`` decides in SQL.
+
+    The availability checker's verdict (``repo_status``) wins; before its
+    first verdict the enrichment's ``is_unavailable`` flag decides.
+    """
+
+    status = getattr(submission, "repo_status", RepoStatus.UNKNOWN)
+    if status in UNAVAILABLE_REPO_STATUSES:
+        return True
+    if status == RepoStatus.AVAILABLE:
+        return False
+    return bool(enrichment is not None and enrichment.is_unavailable)
 
 
 def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
     slugs: dict[str, ProjectRepoEnrichment | None] = {}
+    max_scores: dict[int, int | None] = {}
     for submission in submissions:
         submission.cohort = cohort or submission.project.course
         submission.family = family or submission.cohort.course
         submission.assignment = project or submission.project
+        submission.score_label = _score_label(submission, max_scores)
         submission.repository_label, submission.repository_url = _repository_identity(
             submission.github_link
         )
@@ -328,18 +478,64 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         )
         slug = _github_repo_slug(submission.github_link)
         submission.repo_slug = slug
+        # A folder inside a bigger repository (``/tree/<ref>/<path>``) is the
+        # project: its enrichment is keyed by ``owner/name/<path>``, never by
+        # the repository around it (often the learner's course notes).
+        location = github_location(submission.github_link)
+        submission.project_location = location
+        submission.project_key = location.project_key if location else ""
         if slug:
             slugs.setdefault(slug, None)
+        if submission.project_key:
+            slugs.setdefault(submission.project_key, None)
+    # One read for every card's enrichment, facet chips and live-demo link,
+    # whatever the page holds: the card facets come in on a LEFT JOIN, one
+    # result row per (enrichment, facet), so the page stays at two statements
+    # with its rows (intake d981bebb).
+    facet_rows: dict[int, list[tuple[str, str]]] = {}
     if slugs:
-        for found_enrichment in ProjectRepoEnrichment.objects.filter(repo_lower__in=slugs):
-            slugs[found_enrichment.repo_lower] = found_enrichment
+        for found_enrichment in (
+            ProjectRepoEnrichment.objects.filter(repo_lower__in=slugs)
+            .annotate(
+                card_facet=FilteredRelation(
+                    "facet_rows", condition=Q(facet_rows__key__in=CARD_FACET_KEYS)
+                )
+            )
+            .annotate(card_key=F("card_facet__key"), card_value=F("card_facet__value"))
+            .order_by("pk", "card_facet__id")
+        ):
+            known = slugs.get(found_enrichment.repo_lower)
+            if known is None:
+                known = slugs[found_enrichment.repo_lower] = found_enrichment
+            rows = facet_rows.setdefault(known.pk, [])
+            if found_enrichment.card_key is not None:
+                rows.append((found_enrichment.card_key, found_enrichment.card_value))
     for submission in submissions:
-        enrichment = slugs.get(submission.repo_slug)
+        repo_enrichment = slugs.get(submission.repo_slug)
+        location = submission.project_location
+        in_folder = location is not None and bool(location.path)
+        # The repository row describes a whole-repository submission only.
+        enrichment = slugs.get(submission.project_key) if in_folder else repo_enrichment
         submission.repo_enrichment = enrichment
-        if enrichment is not None and not enrichment.is_unavailable and enrichment.effective_url:
+        rows = facet_rows.get(enrichment.pk, []) if enrichment is not None else []
+        submission.facet_chips = project_gallery_facets.card_chips(rows)
+        live = dict(rows).get("deployment") == "live"
+        submission.live_demo_url = next(
+            (value for key, value in rows if key == "live_url" and live), ""
+        )
+        # Availability is per repository (owner/name), whatever folder was submitted.
+        submission.repo_unavailable = repo_unavailable(submission, repo_enrichment)
+        if submission.repo_unavailable:
+            # Deleted, private or otherwise gone: no link to a GitHub 404.
+            submission.repository_url = ""
+        elif repo_enrichment is not None and repo_enrichment.effective_url:
             # The repository was renamed after submission; link its current
-            # location while the card keeps the slug the cohort knows.
-            submission.repository_url = enrichment.effective_url
+            # location -- the submitted folder inside it, not its root --
+            # while the card keeps the slug the cohort knows.
+            if not in_folder or location is None:
+                submission.repository_url = repo_enrichment.effective_url
+            elif _github_repo_slug(repo_enrichment.effective_url) != location.repo_key:
+                submission.repository_url = folder_url(location, repo_enrichment.effective_url)
 
 
 def _one_query_value(request, name: str) -> str:
@@ -352,88 +548,124 @@ def _one_query_value(request, name: str) -> str:
 def gallery_path(
     family: Course | None = None, cohort: Cohort | None = None, project: Project | None = None
 ) -> str:
-    """The gallery URL for a scope: the site gallery, or one course's gallery.
+    """The gallery URL for a scope: ``/courses/projects``, filtered by query.
 
-    There is one gallery per course (``/courses/<course>/projects``); a cohort
-    or an assignment is a plain GET filter on it
-    (``/courses/de-zoomcamp/projects?year=2026&assignment=project3``).
+    There is one project gallery on the site (owner, 2026-12-09: no separate
+    per-course links or views); a course, cohort or project is a plain GET
+    filter on it (``/courses/projects?course=de-zoomcamp&cohort=2026``).
     """
 
+    query: dict[str, str] = {}
     if cohort is not None:
-        query = {"year": cohort.identifier}
+        query = {"course": cohort.course.slug, "cohort": cohort.identifier}
         if project is not None:
-            query["assignment"] = project.slug
-        return _with_query(reverse("family_projects", args=[cohort.course.slug]), query)
-    if family is not None:
-        return reverse("family_projects", args=[family.slug])
-    return reverse("all_projects")
+            query["project"] = project.slug
+    elif family is not None:
+        query = {"course": family.slug}
+    return _with_query(reverse("all_projects"), query)
 
 
-def _check_scope_query(request, family: Course | None = None) -> None:
-    """Validate the ``?course=``/``?year=`` filters a gallery page carries.
+def _with_query(path: str, query: dict[str, str]) -> str:
+    return f"{path}?{urlencode(query)}" if query else path
 
-    Filtering never changes the page: the filters are plain GET parameters
-    on the path the reader is on. A course or cohort that does not exist, is
-    hidden, or contradicts the page's own course is a 404 rather than a
-    guess; a year with no course on the site-wide page names nothing and is
-    ignored.
+
+def _forwarded_query(request, **fixed: str) -> dict[str, str]:
+    """The gallery query an old URL carries over: the filters (old key names
+    renamed), ``sort`` and ``page``, in the gallery's own order; ``fixed``
+    values win. Unknown keys are dropped; a duplicated key is a 404."""
+
+    found: dict[str, str] = {}
+    for old, new in LEGACY_FILTER_KEYS.items():
+        if value := _one_query_value(request, old):
+            found[new] = value
+    for key in (*GALLERY_FILTER_KEYS, "page"):
+        if value := _one_query_value(request, key):
+            found[key] = value
+    found.update(fixed)
+    return {key: found[key] for key in (*GALLERY_FILTER_KEYS, "page") if key in found}
+
+
+def _check_scope_query(request) -> None:
+    """Validate the ``?course=``/``?cohort=`` filters of the gallery.
+
+    A course or cohort that does not exist or is hidden is a 404 rather than
+    a guess; a cohort with no course names nothing and is ignored.
     """
 
     supplied_course = _one_query_value(request, "course")
-    supplied_year = _one_query_value(request, "year")
-    if family is None:
-        if supplied_course:
-            family = get_object_or_404(Course, slug=supplied_course, visible=True)
-    elif supplied_course and supplied_course != family.slug:
-        raise Http404
-    if supplied_year and family is not None:
-        if not Cohort.objects.filter(
-            course=family, identifier=supplied_year, visible=True
-        ).exists():
+    supplied_cohort = _one_query_value(request, "cohort")
+    if supplied_course:
+        family, cohort_known = _picked_scope(supplied_course, supplied_cohort)
+        if family is None or (supplied_cohort and not cohort_known):
             raise Http404
+
+
+def _picked_scope(course_slug: str, cohort_identifier: str) -> tuple[Course | None, bool]:
+    """The visible course ``?course=`` names and whether ``?cohort=`` is one of its cohorts.
+
+    Shared for a minute per (course, cohort): a gallery miss walking a
+    course's pages reads it from the cache instead of running two or three
+    lookups per page (intake d981bebb).  Off the path's prefetch list, like
+    every other value keyed by the query.
+    """
+
+    def build() -> tuple[Course | None, bool]:
+        family = Course.objects.filter(slug=course_slug, visible=True).first()
+        if family is None or not cohort_identifier:
+            return family, False
+        known = Cohort.objects.filter(
+            course=family, identifier=cohort_identifier, visible=True
+        ).exists()
+        return family, known
+
+    return shared_public_value(
+        "project-gallery-picked-scope",
+        build,
+        parts=(course_slug, cohort_identifier),
+        ttl=GALLERY_SHARED_TTL_SECONDS,
+        prefetch=False,
+    )
 
 
 @require_http_methods(["GET", "HEAD"])
 def site_project_gallery_view(request) -> HttpResponse:
-    """``/courses/projects``: every learner project, across every course."""
+    """``/courses/projects``: every learner project, filtered by query.
 
+    An old filter spelling (``?year=``, ``?assignment=``) 301s once to the
+    current one (``?cohort=``, ``?project=``).
+    """
+
+    if any(key in request.GET for key in LEGACY_FILTER_KEYS):
+        return HttpResponsePermanentRedirect(
+            _with_query(reverse("all_projects"), _forwarded_query(request))
+        )
     _check_scope_query(request)
     return _shared_cache_policy(request, _render_gallery(request))
 
 
 @require_http_methods(["GET", "HEAD"])
-def family_projects_view(request, course_slug: str) -> HttpResponse:
-    """``/courses/<course>/projects``: one course's learner projects.
+def family_projects_redirect(request, course_slug: str) -> HttpResponse:
+    """``/courses/<course>/projects``: a 301 to ``/courses/projects?course=<course>``.
 
-    The same path once meant one cohort, looked up by its cohort slug
-    (``/courses/de-zoomcamp-2024/projects``); such a path 301s to the
-    course's gallery filtered to that cohort. Family and cohort slugs never
-    coincide.
+    The query (filters, ``sort``, ``page``) is kept. The same path once named
+    one cohort by its edition slug (``/courses/de-zoomcamp-2024/projects``);
+    that 301s to the gallery filtered to the cohort. Family and cohort slugs
+    never coincide.
     """
 
     family = Course.objects.filter(slug=course_slug, visible=True).first()
-    if family is None:
+    if family is not None:
+        fixed = {"course": family.slug}
+    else:
         cohort = get_object_or_404(Cohort, slug=course_slug, visible=True, course__visible=True)
-        return HttpResponsePermanentRedirect(gallery_path(cohort=cohort))
-    _check_scope_query(request, family)
-    return _shared_cache_policy(request, _render_gallery(request, family))
-
-
-@require_http_methods(["GET", "HEAD"])
-def family_projects_all_redirect(request, course_slug: str) -> HttpResponse:
-    """``/courses/<course>/projects/all``, the old family gallery path."""
-
-    family, _cohort, _project = _scope_objects(course_slug, None, None)
-    query = {
-        key: value
-        for key in ("year", "assignment", "sort")
-        if (value := _one_query_value(request, key))
-    }
-    return HttpResponsePermanentRedirect(_with_query(gallery_path(family), query))
-
-
-def _with_query(path: str, query: dict[str, str]) -> str:
-    return f"{path}?{urlencode(query)}" if query else path
+        fixed = {"course": cohort.course.slug, "cohort": cohort.identifier}
+    query = _forwarded_query(request, **fixed)
+    if family is not None and query.get("cohort"):
+        if not Cohort.objects.filter(
+            course=family, identifier=query["cohort"], visible=True
+        ).exists():
+            raise Http404
+    return HttpResponsePermanentRedirect(_with_query(reverse("all_projects"), query))
 
 
 def project_gallery_view(
@@ -468,9 +700,9 @@ def _render_gallery(
 ):
     """Render a gallery scope through the one filterable gallery template.
 
-    The scope is the path (the site, one course, or one assignment's list
-    page); ``?course=``/``?year=``/``?assignment=``/``?sort=`` narrow it in
-    place (``_check_scope_query`` has already validated them).
+    The scope is the path: the site gallery, or one project's submission
+    list; ``?course=``/``?cohort=``/``?project=``/``?sort=`` narrow the
+    gallery in place (``_check_scope_query`` has already validated them).
     """
 
     all_public_submissions = site_project_submissions()
@@ -504,8 +736,16 @@ def _render_gallery(
             ttl=GALLERY_SHARED_TTL_SECONDS,
         )
     )
-    filters, courses = _gallery_filters(request, facet_rows, family, cohort, project)
-    year_picked = bool(filters.is_valid() and filters.cleaned_data.get("year"))
+    picked_family = (
+        _picked_scope(selected_course, _one_query_value(request, "cohort"))[0]
+        if family is None and selected_course
+        else None
+    )
+    filters, courses = _gallery_filters(
+        request, facet_rows, family, cohort, project, picked_family=picked_family
+    )
+    _keep_unbounded_filters_private(request, filters)
+    cohort_picked = bool(filters.is_valid() and filters.cleaned_data.get("cohort"))
 
     context = {}
     public_rows_decorated = False
@@ -525,14 +765,23 @@ def _render_gallery(
         )
         context.update(projects_list_context(cohort, project, submissions_page, viewer_state))
     else:
-        # One cohort (a picked year) lists its passed and
-        # not-passed rows, with their status. Wider discovery is passed-only.
+        # One picked cohort lists its passed and not-passed rows, with their
+        # status. Wider discovery is passed-only.
+        scoped = all_public_submissions if cohort_picked else eligible_submissions
+        facet_scope = scope_for_family(selected_course) if selected_course else ""
+        facets = _facet_selection(request, facet_scope)
+        context["gallery_facet_filters"] = _facet_filters(
+            scoped, filters, facet_scope, facets, family=family
+        )
+        context["gallery_facets"] = facets
         submissions_page = _shared_gallery_page(
-            all_public_submissions if year_picked else eligible_submissions,
+            request,
+            scoped,
             filters,
             request.GET.get("page"),
             family=family,
             cohort=cohort,
+            facets=facets,
         )
         paginator = submissions_page.paginator
         requested_pages = request.GET.getlist("page")
@@ -554,20 +803,22 @@ def _render_gallery(
         # The non-assignment page and the anonymous assignment rows arrive
         # decorated from the shared cache.
         decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
+    picked_values = filters.cleaned_data if filters.is_valid() else {}
     # A page link carries what the reader picked on this page.
     query = ""
     if filters.is_valid() and project is None:
-        picked = {"year", "assignment", "sort"}
-        if family is None:
-            picked.add("course")
+        picked = set(GALLERY_FILTER_KEYS)
         query = urlencode(
             {
-                key: value
-                for key, value in filters.cleaned_data.items()
-                if key in picked and value and not (key == "sort" and value == "cohort")
+                **{
+                    key: value
+                    for key, value in filters.cleaned_data.items()
+                    if key in picked and value and not (key == "sort" and value == "cohort")
+                },
+                **context.get("gallery_facets", {}),
             }
         )
-    scope_path = gallery_path(family)
+    scope_path = reverse("all_projects")
     context.update(
         {
             "course_family": family,
@@ -577,15 +828,18 @@ def _render_gallery(
             "gallery_total": submissions_page.paginator.count,
             "gallery_course_count": len(courses),
             "gallery_has_filters": bool(family or project or query or filters.errors),
+            "gallery_hide_unavailable": picked_values.get("repos") == "available",
+            # A picked course (or cohort) names every row's course (cohort):
+            # its column would repeat one value, so it is left out.
+            "gallery_show_course": not (family or picked_values.get("course")),
+            "gallery_show_cohort": not (cohort or picked_values.get("cohort")),
             "gallery_empty_is_filtered": bool(
-                filters.errors or {"course", "year", "assignment", "sort"}.intersection(request.GET)
+                filters.errors or set(GALLERY_FILTER_KEYS).intersection(request.GET)
             ),
             "gallery_url": optional_all_projects_url() or request.path,
-            # Filters are GET parameters on the course's (or the site's) one
-            # gallery path; the form never navigates anywhere else.
+            # Filters are GET parameters on the one gallery path; the form
+            # never navigates anywhere else.
             "gallery_scope_url": scope_path,
-            # The page's own course is its path, not a filter.
-            "gallery_scope_fields": ["course"] if family else [],
             # A filtered variant is noindex and canonical to the unfiltered page.
             "gallery_is_indexable": project is None and not request.GET,
             "pagination_querystring": f"&{query}" if query else "",
@@ -594,7 +848,7 @@ def _render_gallery(
     )
     if project is None:
         context["canonical_url"] = f"https://datatalks.club{scope_path}"
-        context["breadcrumb_json_ld"] = _breadcrumb_json_ld(family, None, scope_path)
+        context["breadcrumb_json_ld"] = _breadcrumb_json_ld(None, None, scope_path)
     return render(request, "projects/site_gallery.html", context)
 
 
@@ -612,6 +866,7 @@ def _shared_project_rows(family, cohort, project) -> list:
             build,
             parts=(project.pk,),
             ttl=GALLERY_SHARED_TTL_SECONDS,
+            prefetch=False,
         )
     )
 
@@ -629,7 +884,54 @@ class _CountOnly:
         return self._count
 
 
-def _shared_gallery_page(submissions, filters, raw_page, *, family, cohort) -> Page:
+def _gallery_selectors(filters) -> tuple:
+    if filters.is_valid():
+        return tuple(sorted((key, str(value)) for key, value in filters.cleaned_data.items()))
+    return ("invalid",)
+
+
+def _ordered_gallery_pks(
+    submissions, filters, *, family, cohort, selectors, facets: dict[str, str] | None = None
+) -> list[int]:
+    """Every gallery row's primary key in display order, shared for one minute per filter set.
+
+    Sorting the whole gallery (about 5,400 passed rows site-wide, each with a
+    correlated ``repo_gone`` check) and counting it used to run on every page
+    of a walk through ``?page=N``; the ordered list is about 30 KB, so one
+    build serves every page of the same selection, and the count is its length.
+    Read on its own (``prefetch=False``): one path carries many filter sets.
+    """
+
+    facets = facets or {}
+
+    def build() -> list[int]:
+        ordered = _apply_filters(submissions, filters)
+        if not facets:
+            return list(ordered.values_list("pk", flat=True))
+        # Facets belong to the project key (a folder's own key, never the
+        # repository around it), which is computed from the submitted link.
+        keys = project_gallery_facets.matching_project_keys(facets)
+        return [
+            pk for pk, link in ordered.values_list("pk", "github_link") if project_key(link) in keys
+        ]
+
+    return shared_public_value(
+        "project-gallery-pks",
+        build,
+        parts=(
+            family.pk if family is not None else "",
+            cohort.pk if cohort is not None else "",
+            selectors,
+            tuple(sorted(facets.items())),
+        ),
+        ttl=GALLERY_SHARED_TTL_SECONDS,
+        prefetch=False,
+    )
+
+
+def _shared_gallery_page(
+    request, submissions, filters, raw_page, *, family, cohort, facets: dict[str, str] | None = None
+) -> Page:
     """One public gallery page (rows decorated, total count) shared across viewers.
 
     Nothing here depends on the viewer: the scope comes from the path, the
@@ -637,31 +939,43 @@ def _shared_gallery_page(submissions, filters, raw_page, *, family, cohort) -> P
     key holds only those public selectors; the cached value holds the page
     number, the total and the decorated rows, and the ``Page`` is rebuilt per
     request around them.
+
+    The page is cut from the shared ordered primary keys (no ``COUNT``, no
+    sort) and hydrated with one ``in_bulk``.  An anonymous request that the
+    page cache is about to store builds the page directly: the stored HTML is
+    what the next reader gets, so a second ~120 KB copy of the rows would only
+    be written, never read (intake d981bebb).
     """
 
-    selectors: tuple = ("invalid",)
-    if filters.is_valid():
-        selectors = tuple(sorted((key, str(value)) for key, value in filters.cleaned_data.items()))
+    selectors = _gallery_selectors(filters)
 
     def build() -> tuple[int, int, list]:
-        page = paginate_submissions(
-            _apply_filters(submissions, filters), raw_page, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
+        pks = _ordered_gallery_pks(
+            submissions, filters, family=family, cohort=cohort, selectors=selectors, facets=facets
         )
-        rows = list(page.object_list)
+        page = Paginator(pks, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE).get_page(raw_page)
+        page_ids = list(page.object_list)
+        found = submissions.order_by().filter(pk__in=page_ids).in_bulk() if page_ids else {}
+        rows = [found[pk] for pk in page_ids if pk in found]
         decorate_gallery_rows(rows, family, cohort)
-        return page.number, page.paginator.count, rows
+        return page.number, len(pks), rows
 
-    number, total, rows = shared_public_value(
-        "project-gallery-page",
-        build,
-        parts=(
-            family.pk if family is not None else "",
-            cohort.pk if cohort is not None else "",
-            selectors,
-            "" if raw_page is None else str(raw_page),
-        ),
-        ttl=GALLERY_SHARED_TTL_SECONDS,
-    )
+    if request.META.get(PAGE_CACHE_ENVIRON_KEY) == "miss":
+        number, total, rows = build()
+    else:
+        number, total, rows = shared_public_value(
+            "project-gallery-page",
+            build,
+            parts=(
+                family.pk if family is not None else "",
+                cohort.pk if cohort is not None else "",
+                selectors,
+                tuple(sorted((facets or {}).items())),
+                "" if raw_page is None else str(raw_page),
+            ),
+            ttl=GALLERY_SHARED_TTL_SECONDS,
+            prefetch=False,
+        )
     paginator: Paginator = Paginator(
         cast(list, _CountOnly(total)), SITE_PROJECT_SUBMISSIONS_PAGE_SIZE
     )

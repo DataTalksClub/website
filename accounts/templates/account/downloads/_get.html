@@ -1,0 +1,14 @@
+{% comment %}
+  The resource page's "Get the PDF" block: the slot the page layout leaves
+  for the form (owned by the forms work, not the page design).  Signed out:
+  the shared signup form (forms/_signup_form.html) with the course
+  registration contact fields, the cohort box when the course has an
+  upcoming cohort, and the newsletter box.  No CSRF token on purpose: this
+  render stays cacheable (accounts.views.downloads).
+{% endcomment %}
+{% if resource.has_custom_target %}
+  {% firstof "Confirm your email to open the resource." as resource_footnote %}
+{% else %}
+  {% firstof "Confirm your email to get the PDF." as resource_footnote %}
+{% endif %}
+{% include "forms/_signup_form.html" with form=form action=resource.path consents="enroll,newsletter" skip="accepted_newsletter,intent" honeypot="company" form_error=form_error submit_label="Send confirmation email" busy_label="Sending…" footnote=resource_footnote form_class="resource-form" novalidate=True %}

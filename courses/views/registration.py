@@ -390,9 +390,23 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
         # A download's cohort link (intake 223bd9d8): the click on this
         # emailed token is the proof that hands over the file, including a
         # replay and a row another of our links already completed.
-        download_url = _pending_download_url(pending)
-        if download_url:
-            context.update(campaign=pending.campaign, download_url=download_url)
+        # The emailed token lasts as long as the row's ``expires_at``; a
+        # replay after that mints no fresh file link.
+        slug = _pending_download_slug(pending)
+        if slug and pending.expires_at <= timezone.now():
+            context.update(
+                campaign=pending.campaign,
+                download_page=reverse("download_detail", args=[slug]),
+            )
+            return render(
+                request,
+                "courses/registration_pending_confirm.html",
+                {**context, "outcome": "expired"},
+                status=410,
+            )
+        download_context = _pending_download_context(pending)
+        if download_context:
+            context.update(campaign=pending.campaign, **download_context)
             return render(
                 request,
                 "courses/registration_pending_confirm.html",
@@ -420,6 +434,9 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
             request, "courses/registration_pending_confirm.html", {**context, "outcome": "done"}
         )
     if not flow.pending_is_usable(pending):
+        slug = _pending_download_slug(pending)
+        if slug:
+            context["download_page"] = reverse("download_detail", args=[slug])
         return render(
             request,
             "courses/registration_pending_confirm.html",
@@ -436,17 +453,27 @@ def registration_pending_confirm_view(request: HttpRequest, token: str) -> HttpR
         login(request, completion.user, backend="accounts.backends.DurableAccountBackend")
     set_flash(request, campaign, FLASH_CONFIRMED)
     remember_completed(request, campaign, completion.registration)
-    download_url = _pending_download_url(pending)
-    if download_url:
-        context["download_url"] = download_url
+    download_context = _pending_download_context(pending)
+    if download_context:
+        context.update(download_context)
         return render(
-            request, "courses/registration_pending_confirm.html", {**context, "outcome": "confirmed"}
+            request,
+            "courses/registration_pending_confirm.html",
+            {**context, "outcome": "confirmed"},
         )
     return redirect(f"{page_path}#register")
 
 
-def _pending_download_url(pending) -> str:
-    from accounts.services import downloads_catalog
+def _pending_download_slug(pending) -> str:
+    return str((pending.payload or {}).get(flow.DOWNLOAD_PAYLOAD_KEY) or "")
 
-    slug = str((pending.payload or {}).get(flow.DOWNLOAD_PAYLOAD_KEY) or "")
-    return downloads_catalog.file_url_for_proven_email(slug, pending.email_normalized)
+
+def _pending_download_context(pending) -> dict[str, str | bool]:
+    from accounts.services import downloads_catalog
+    from content.resource_page_settings import download_target
+
+    slug = _pending_download_slug(pending)
+    url = downloads_catalog.file_url_for_proven_email(slug, pending.email_normalized)
+    if not url:
+        return {}
+    return {"download_url": url, "custom_resource_target": bool(download_target(slug))}

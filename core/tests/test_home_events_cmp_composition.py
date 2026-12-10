@@ -116,7 +116,7 @@ class HomeEventsCmpRenderingTests(TestCase):
             self.assertContains(response, '<link rel="canonical" href="https://datatalks.club/">')
             self.assertContains(
                 response,
-                "Learn the fundamentals. Build real projects. Share your work.",
+                "Free courses and a community for learning data and AI",
             )
             self.assertContains(response, "Create free account")
             self.assertContains(response, "Events")

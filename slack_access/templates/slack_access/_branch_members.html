@@ -1,0 +1,28 @@
+<div class="prose-scroll" tabindex="0" role="region" aria-label="Branch members">
+  <table>
+    <thead>
+      <tr>
+        <th scope="col">Slack member</th>
+        <th scope="col">Depth</th>
+        <th scope="col">Invited by</th>
+        <th scope="col">Evidence</th>
+        <th scope="col">DTC name</th>
+        <th scope="col">Slack state</th>
+        <th scope="col">Website</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for member in members %}
+        <tr>
+          <td>{{ member.slack_user_id }}{% if member.slack_user_id == incident %} <span class="chip chip-plain">Incident</span>{% elif member.slack_user_id == root and root_relation == "direct_voucher" %} <span class="chip chip-plain">Direct voucher</span>{% endif %}</td>
+          <td data-label="Depth">{{ member.depth }}</td>
+          <td data-label="Invited by">{{ member.invited_by|default:"Root" }}</td>
+          <td data-label="Evidence">{% if member.slack_user_id == root %}Root (not walked up){% elif member.edge_source == "vouch" %}Vouch{% elif member.edge_source == "historical_evidence" %}Historical evidence{% else %}None{% endif %}</td>
+          <td data-label="DTC name">{{ member.dtc_display_name|default:"No matched account" }}</td>
+          <td data-label="Slack state">{{ member.slack_state|capfirst }}</td>
+          <td data-label="Website">{{ member.website_banned|yesno:"Suspended,Active" }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>

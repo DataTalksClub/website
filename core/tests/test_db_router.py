@@ -137,6 +137,23 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             ReadReplicaMiddleware(lambda _request: HttpResponse("ok"))(self.factory.get("/"))
         self.assertEqual(connections["default"].execute_wrappers, before)
 
+    def test_parenthesised_union_read_is_not_a_write(self) -> None:
+        """PostgreSQL wraps UNION parts in parentheses; that read must not pin (921b7eb3)."""
+
+        for sql in (
+            '(SELECT "a"."id" FROM "a" WHERE x) UNION (SELECT "b"."id" FROM "b")',
+            " ( SELECT 1",
+            "SELECT 1",
+        ):
+            self.assertFalse(db_router._is_write_sql(sql), sql)
+        for sql in (
+            'INSERT INTO "a" VALUES (1)',
+            'UPDATE "a" SET x = 1',
+            'DELETE FROM "a"',
+            'WITH retired AS (DELETE FROM "a") INSERT INTO "a" VALUES (1)',
+        ):
+            self.assertTrue(db_router._is_write_sql(sql), sql)
+
     def test_post_that_writes_routes_to_primary_and_sets_cookie(self) -> None:
         observed: list[str] = []
 
@@ -154,10 +171,12 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
 
     def test_post_that_writes_nothing_reads_primary_but_does_not_pin(self) -> None:
-        """A rejected POST (e.g. a 400 timezone update) has no write to read back.
+        """A rejected POST (e.g. a 400 settings form) has no write to read back.
 
         Pinning it sent the visitor's next page views to the remote primary
-        for 5 s (intake fd400b73).
+        for 5 s (intake fd400b73).  The timezone update, the original example,
+        now reads the standby until it writes (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``,
+        intake 3503a4c2), so the case is held by a route that reads the primary.
         """
 
         observed: list[str] = []
@@ -169,7 +188,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
         middleware = ReadReplicaMiddleware(view)
         with override_settings(DATABASES=_databases_with_replica()):
-            response = middleware(self.factory.post("/accounts/settings/timezone/"))
+            response = middleware(self.factory.post("/accounts/settings/"))
 
         self.assertEqual(observed, ["default"])
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
@@ -291,7 +310,6 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
     def test_other_posts_stay_on_primary(self) -> None:
         for path in (
             "/courses/llm-zoomcamp/2026/homework/hw1",
-            "/courses/register/llm-zoomcamp/",
             "/accounts/login/",
             "/no/such/route/at/all/here/x",
         ):

@@ -22,6 +22,7 @@ No secret values are recorded — this inventory is structural only.
 | `datamailer.timeout_seconds` | datamailer | int | `60` | site callable | site adapter | `DATAMAILER_TIMEOUT_SECONDS` | `DATAMAILER_TIMEOUT_SECONDS` |
 | `datamailer.transactional_dry_run` | datamailer | bool | `False` | - | none needed | `DATAMAILER_TRANSACTIONAL_DRY_RUN` | `DATAMAILER_TRANSACTIONAL_DRY_RUN` |
 | `datamailer.url` | datamailer | str | `''` | site callable | site adapter | `DATAMAILER_URL` | `DATAMAILER_URL` |
+| `events.default_stream_url` | events | str | `'https://www.youtube.com/@DataTalksClub/'` | site callable | site adapter | `EVENT_DEFAULT_STREAM_URL` | `EVENT_DEFAULT_STREAM_URL` |
 | `observability.cloudwatch_metric_namespace` | observability | str | `'CourseManagement/App'` | site callable | site adapter | `CLOUDWATCH_APP_METRIC_NAMESPACE` | `CLOUDWATCH_APP_METRIC_NAMESPACE` |
 | `observability.cloudwatch_metric_region` | observability | str | `''` | site callable | site adapter | `CLOUDWATCH_APP_METRIC_REGION` | `CLOUDWATCH_APP_METRIC_REGION` |
 | `observability.event_schema_version` | observability | str | `'1'` | site callable | site adapter | `OBSERVABILITY_EVENT_SCHEMA_VERSION` | `OBSERVABILITY_EVENT_SCHEMA_VERSION` |

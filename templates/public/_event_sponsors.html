@@ -6,7 +6,9 @@
   (courses.views.course_page_context._family_sponsors).  ``hide_label`` drops
   the "Sponsored by" label where a heading already names the block.
 {% endcomment %}
-{% if not hide_label %}<span class="event-sponsors-label">Sponsored by</span>{% endif %}
+{% if not hide_label %}
+  <span class="event-sponsors-label">Sponsored by</span>
+{% endif %}
 {% for sponsor in sponsors %}
   {% if sponsor.url %}
     <a

@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -72,10 +73,15 @@ def test_course_art_preserves_theme_geometry_and_course_actions(
         assert page.evaluate(
             "document.documentElement.scrollWidth <= document.documentElement.clientWidth"
         )
-        # The course page hosts the registration: its buttons jump to #register.
-        registration_url = "#register"
-        action = page.locator(f".registration-hero-actions a[href='{registration_url}']")
+        # The course page hosts the registration: its buttons jump to #register,
+        # or to the #register-<intent> anchor inside it that presets the form.
+        action = page.locator(".registration-hero-actions .cta-primary")
         expect(action).to_be_visible()
+        expect(action).to_have_attribute("href", re.compile(r"^#register(-[a-z_]+)?$"))
+        registration_url = action.get_attribute("href")
+        expect(
+            page.locator(f"section#register {registration_url}, section{registration_url}")
+        ).to_have_count(1)
         action.focus()
         expect(action).to_be_focused()
         expect(page.locator(f".family-register a[href='{registration_url}']")).to_be_visible()

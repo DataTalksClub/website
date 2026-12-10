@@ -35,6 +35,27 @@ class CourseIdentifierAPITestCase(CourseAPITestBase):
         self.course.refresh_from_db()
         self.assertEqual(self.course.identifier, "spring-2026")
 
+    def test_patch_course_sets_curriculum_format(self):
+        response = self.client.patch(
+            "/api/courses/ml-zoomcamp/",
+            json.dumps({"curriculum_format": "legacy"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["curriculum_format"], "legacy")
+        self.course.refresh_from_db()
+        self.assertEqual(self.course.curriculum_format, "legacy")
+
+    def test_patch_course_rejects_unknown_curriculum_format(self):
+        response = self.client.patch(
+            "/api/courses/ml-zoomcamp/",
+            json.dumps({"curriculum_format": "flat"}),
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+
     def test_course_responses_expose_identifier(self):
         response = self.client.get("/api/courses/ml-zoomcamp/")
 

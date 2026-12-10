@@ -3,11 +3,12 @@
 A crawler opens every learner's score breakdown and the same URLs without the
 trailing slash.  Three things keep that cheap:
 
-* the anonymous breakdown page is page-cached and re-checked against the
-  leaderboard version keys, so a repeat is a hit and a score change shows;
+* the anonymous breakdown is rendered without storing a page or a breakdown
+  value (most URLs are asked for once; intake 2a615bbd);
 * an unmatched leaderboard URL (a 404) runs no database statement and no
   template render;
-* one anonymous client over its budget gets 429 with ``Retry-After`` while a
+* one anonymous client over its budget, or all anonymous clients together over
+  the route-wide breakdown budget, get 429 with ``Retry-After`` while a
   signed-in learner is never limited.
 """
 
@@ -18,7 +19,7 @@ from typing import Any
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -59,31 +60,31 @@ class LeaderboardFixture(TestCase):
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class BreakdownPageCacheTests(LeaderboardFixture):
-    def test_repeat_anonymous_breakdown_is_a_hit_without_database(self) -> None:
-        first = self.client.get(self.breakdown, **VIEWER)
-        self.assertEqual(first.status_code, 200)
-        self.assertNotEqual(first.headers.get("X-Page-Cache"), "HIT")
-        self.assertNotIn(b"csrfmiddlewaretoken", first.content)
-        with CaptureQueriesContext(connection) as captured:
-            second = self.client.get(self.breakdown, **VIEWER)
-        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
-        self.assertContains(second, "Quiet Otter")
-        self.assertLessEqual(len(captured), 2, [q["sql"] for q in captured.captured_queries])
+    """The anonymous breakdown is rendered, never stored (intake 2a615bbd)."""
 
-    def test_score_and_record_changes_drop_the_stored_breakdown(self) -> None:
+    def test_anonymous_breakdown_writes_no_page_or_breakdown_value(self) -> None:
+        from test_support.cache_calls import count_cache_calls
+
+        self.client.get("/sponsors", **VIEWER)  # warm process-level stamps
+        with count_cache_calls() as calls:
+            first = self.client.get(self.breakdown, **VIEWER)
+        self.assertEqual(first.status_code, 200)
+        self.assertContains(first, "Quiet Otter")
+        self.assertNotIn(b"csrfmiddlewaretoken", first.content)
+        writes = [call for call in calls.calls if call.endswith((".set", ".set_many"))]
+        self.assertEqual(writes, [], calls)
+        self.assertNotIn("anonymous_pages.set", calls.calls)
+        self.assertLessEqual(calls.total, 5, calls)
+        second = self.client.get(self.breakdown, **VIEWER)
+        self.assertNotEqual(second.headers.get("X-Page-Cache"), "HIT")
+
+    def test_score_and_record_changes_show_at_once(self) -> None:
         self.client.get(self.breakdown, **VIEWER)
         Enrollment.objects.filter(pk=self.enrollment.pk).update(display_name="Loud Heron")
+        self.assertContains(self.client.get(self.breakdown, **VIEWER), "Loud Heron")
         invalidate_leaderboard_cache(self.cohort.id)
-        fresh = self.client.get(self.breakdown, **VIEWER)
-        self.assertNotEqual(fresh.headers.get("X-Page-Cache"), "HIT")
-        self.assertContains(fresh, "Loud Heron")
-
-        self.assertEqual(
-            self.client.get(self.breakdown, **VIEWER).headers.get("X-Page-Cache"), "HIT"
-        )
-        Enrollment.objects.filter(pk=self.enrollment.pk).update(display_name="Calm Lynx")
         invalidate_enrollment_breakdown_cache(self.enrollment.id)
-        self.assertContains(self.client.get(self.breakdown, **VIEWER), "Calm Lynx")
+        self.assertContains(self.client.get(self.breakdown, **VIEWER), "Loud Heron")
 
     def test_signed_in_reader_gets_the_flag_dialog_and_never_the_stored_page(self) -> None:
         self.client.get(self.breakdown, **VIEWER)
@@ -124,6 +125,27 @@ class UnmatchedLeaderboardNotFoundTests(LeaderboardFixture):
         )
         self.assertNotContains(response, "dtc-404-sentinel", status_code=404)
 
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_anonymous_unmatched_path_is_resolved_once(self) -> None:
+        from unittest import mock
+
+        from django.core.handlers.base import BaseHandler
+
+        path = f"/courses/{self.family.slug}/2026/leaderboard/{self.enrollment.id}"
+        self.client.get(path)  # The first 404 of a process renders once.
+        original = BaseHandler.resolve_request
+        with mock.patch.object(
+            BaseHandler, "resolve_request", autospec=True, side_effect=original
+        ) as second_resolve:
+            anonymous = self.client.get(path, **VIEWER)
+            with_cookie = self.client.get(path, HTTP_COOKIE="theme=dark", **VIEWER)
+        self.assertEqual(anonymous.status_code, 404)
+        self.assertEqual(with_cookie.status_code, 404)
+        self.assertEqual(anonymous.content, with_cookie.content)
+        self.assertIn("public", anonymous.headers.get("Cache-Control", ""))
+        # Only the request with a cookie went down the stack to Django's resolve.
+        self.assertEqual(second_resolve.call_count, 1)
+
     def test_cached_404_body_matches_a_fresh_render(self) -> None:
         from core import views
 
@@ -163,3 +185,96 @@ class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
     def test_other_paths_are_never_counted(self) -> None:
         for _ in range(8):
             self.assertNotEqual(self.client.get("/sponsors", **VIEWER).status_code, 429)
+
+
+@override_settings(ANONYMOUS_LEADERBOARD_RATE=(1000, 60), ANONYMOUS_LEADERBOARD_ENTRY_RATE=(3, 10))
+class LeaderboardEntryRouteBudgetTests(LeaderboardFixture):
+    """One budget for the whole breakdown route, whatever the address (intake 2a615bbd)."""
+
+    def _viewer(self, n: int) -> dict[str, Any]:
+        # A different visitor each time, and behind CloudFront only the edge hop.
+        return {"HTTP_X_FORWARDED_FOR": f"198.51.100.{n}"}
+
+    def test_route_budget_holds_across_client_addresses(self) -> None:
+        statuses = [
+            self.client.get(self.breakdown, **self._viewer(n)).status_code for n in range(5)
+        ]
+        self.assertEqual(statuses, [200, 200, 200, 429, 429])
+        refused = self.client.get(self.breakdown, HTTP_CLOUDFRONT_VIEWER_ADDRESS="203.0.113.9:443")
+        self.assertEqual(refused.status_code, 429)
+        self.assertGreaterEqual(int(refused["Retry-After"]), 1)
+        self.assertLessEqual(int(refused["Retry-After"]), 11)
+        self.assertEqual(refused["Cache-Control"], "no-store")
+
+    def test_window_resets(self) -> None:
+        from core.anonymous_rate_limit import admit_entry
+
+        self.assertEqual([admit_entry(now=1000.0) for _ in range(3)], [None, None, None])
+        self.assertEqual(admit_entry(now=1005.0), 6)
+        self.assertIsNone(admit_entry(now=1010.0))
+
+    def test_leaderboard_and_other_paths_do_not_spend_the_entry_budget(self) -> None:
+        leaderboard = reverse(
+            "cohort_leaderboard",
+            kwargs={"course_slug": self.family.slug, "cohort_identifier": self.cohort.identifier},
+        )
+        for n in range(6):
+            self.assertEqual(self.client.get(leaderboard, **self._viewer(n)).status_code, 200)
+        self.assertEqual(self.client.get(self.breakdown, **VIEWER).status_code, 200)
+
+    def test_signed_in_members_are_never_limited(self) -> None:
+        for n in range(4):
+            self.client.get(self.breakdown, **self._viewer(n))
+        self.assertEqual(self.client.get(self.breakdown, **VIEWER).status_code, 429)
+        self.client.force_login(self.learner)
+        for n in range(8):
+            self.assertEqual(self.client.get(self.breakdown, **self._viewer(n)).status_code, 200)
+
+    def test_cache_outage_admits(self) -> None:
+        from unittest import mock
+
+        from django.core.cache import caches
+        from redis.exceptions import ConnectionError as RedisConnectionError
+
+        backend = caches["default"]
+        with mock.patch.object(backend, "add", side_effect=RedisConnectionError("down")):
+            statuses = [
+                self.client.get(self.breakdown, **self._viewer(n)).status_code for n in range(6)
+            ]
+        self.assertEqual(statuses, [200] * 6)
+
+
+class ClientIdentityTests(SimpleTestCase):
+    def _source(self, **meta: str) -> tuple[str, str]:
+        from core.anonymous_rate_limit import client_identity
+
+        request = RequestFactory().get("/courses/x/2026/leaderboard/1/")
+        request.META.update(meta)
+        return client_identity(request), request.META["dtc.vip"]
+
+    def test_cloudfront_viewer_address_wins_and_ignores_the_port(self) -> None:
+        first, source = self._source(
+            HTTP_CLOUDFRONT_VIEWER_ADDRESS="203.0.113.7:51234",
+            HTTP_X_FORWARDED_FOR="198.51.100.1",
+        )
+        second, _ = self._source(HTTP_CLOUDFRONT_VIEWER_ADDRESS="203.0.113.7:40000")
+        self.assertEqual(source, "cfva")
+        self.assertEqual(first, second)
+        ipv6, _ = self._source(HTTP_CLOUDFRONT_VIEWER_ADDRESS="2001:db8::7:443")
+        self.assertEqual(ipv6, self._source(HTTP_CLOUDFRONT_VIEWER_ADDRESS="2001:db8::7:80")[0])
+
+    def test_forwarded_for_fallbacks(self) -> None:
+        self.assertEqual(self._source(HTTP_X_FORWARDED_FOR="203.0.113.7, 198.51.100.1")[1], "xff2")
+        self.assertEqual(self._source(HTTP_X_FORWARDED_FOR="198.51.100.1")[1], "xff1")
+        self.assertEqual(self._source()[1], "remote")
+
+
+class NotFoundWarmupTests(TestCase):
+    def test_worker_warmup_primes_the_anonymous_404_body(self) -> None:
+        from core import views
+
+        views._anonymous_404_memo = None
+        self.addCleanup(setattr, views, "_anonymous_404_memo", None)
+        with override_settings(ALLOWED_HOSTS=[".example.invalid", "testserver"]):
+            views.warm_not_found()
+        self.assertIsNotNone(views._anonymous_404_memo)

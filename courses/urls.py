@@ -1,7 +1,8 @@
-from courses.views.homework_solution import homework_solution
 import re
 
 from django.urls import path
+
+from courses.views.homework_solution import homework_solution
 
 from .views import (
     course,
@@ -179,16 +180,11 @@ urlpatterns = [
         name="cohort_projects_eval_delete",
     ),
     path(
-        "<slug:course_slug>/viewing-as",
-        shared_course.viewing_as_view,
-        name="course_viewing_as",
-    ),
-    path(
         "<slug:course_slug>/<slug:module_slug>",
         shared_course.shared_module_view,
         name="shared_module",
     ),
-    # The cohort-free module homework page (``Course.embedded_homework``).
+    # The cohort-free module homework page: the homework as course content.
     # Its literal ``homework`` segment ranks it ahead of the generic lesson
     # shape, so a lesson can never be routed at this path.
     path(
@@ -253,10 +249,22 @@ urlpatterns = [
     ),
     path("wrapped/<int:year>/", wrapped.wrapped_view, name="wrapped"),
     path("wrapped/<int:year>/<int:student_id>/", wrapped.user_wrapped_view, name="user_wrapped"),
-    path("wrapped/<int:year>/share/create/", wrapped.wrapped_share_create_view, name="wrapped_share_create"),
-    path("wrapped/<int:year>/share/revoke/", wrapped.wrapped_share_revoke_view, name="wrapped_share_revoke"),
+    path(
+        "wrapped/<int:year>/share/create/",
+        wrapped.wrapped_share_create_view,
+        name="wrapped_share_create",
+    ),
+    path(
+        "wrapped/<int:year>/share/revoke/",
+        wrapped.wrapped_share_revoke_view,
+        name="wrapped_share_revoke",
+    ),
     path("wrapped/<int:year>/s/<str:token>/", wrapped.shared_wrapped_view, name="wrapped_shared"),
-    path("wrapped/<int:year>/s/<str:token>/card.png", wrapped.shared_wrapped_card_view, name="wrapped_shared_card"),
+    path(
+        "wrapped/<int:year>/s/<str:token>/card.png",
+        wrapped.shared_wrapped_card_view,
+        name="wrapped_shared_card",
+    ),
     # The bare two-segment shape is ambiguous on its face -- its second
     # segment could name either a cohort or a shared-curriculum module -- so
     # this one route owns both: ``course.course_view`` tries a cohort first
@@ -288,17 +296,17 @@ urlpatterns = [
         course.course_view,
         name="course",
     ),
-    # The course's learner projects. The same path once named one cohort by
-    # its cohort slug; family_projects_view 301s such a path to the cohort's
-    # gallery. "projects/all" was the family gallery's old spelling.
+    # There is one project gallery, /courses/projects, filtered by query
+    # (owner, 2026-12-09). A course's old gallery path, its older
+    # "projects/all" spelling and a cohort's edition-slug path 301 there.
     path(
         "<slug:course_slug>/projects/all",
-        site_project_gallery.family_projects_all_redirect,
+        site_project_gallery.family_projects_redirect,
         name="family_projects_all",
     ),
     path(
         "<slug:course_slug>/projects",
-        site_project_gallery.family_projects_view,
+        site_project_gallery.family_projects_redirect,
         name="family_projects",
     ),
     path(

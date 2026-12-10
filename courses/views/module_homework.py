@@ -1,10 +1,17 @@
 """The cohort-free module homework page and its per-question draft endpoint.
 
 ``/courses/<course>/<module>/homework`` is the one canonical, indexable page
-of a shared module's homework on a course with ``Course.embedded_homework``
-on.  Which cohort's homework it shows and what the reader may do with it are
-decided in :mod:`courses.services.module_homework`; this module renders and
-accepts the inline answers, the review-and-submit, and the practice drafts.
+of a shared module's homework: the homework as course content.  Which
+cohort's homework it shows and what the reader may do with it are decided in
+:mod:`courses.services.module_homework`; this module renders and accepts the
+inline answers, the review-and-submit, and the practice drafts.
+
+Every shared course has the page (owner 2026-12-10: between cohorts the
+cohort-free pages are the self-paced course and homework is part of the
+content): anonymous readers see the questions, signed-in readers practise.
+``Course.embedded_homework`` decides one thing only -- whether a *running*
+cohort's open homework is answered and submitted here.  Without it that
+homework keeps its cohort page, and this page sends its learner there.
 
 An anonymous response is the same for every visitor and carries only the
 public question serializer's output, so it is page-cacheable.  Anything a
@@ -30,10 +37,11 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from courses.models import CohortSharedModule, Course, SharedLesson, SharedModule
+from courses.models import CohortSharedModule, Course, Enrollment, SharedLesson, SharedModule
 from courses.models.homework import Answer, Homework, Question, Submission
 from courses.registration_wall import registration_wall_blocks_user
 from courses.services.enrollment_flags import learning_in_public_disabled
@@ -76,8 +84,15 @@ class QuestionRow:
     selected: frozenset[str] = frozenset()
     result: QuestionResult | None = None
     save_url: str = ""
-    #: The authored ``Question N`` section of the instructions, rendered.
+    #: The authored ``Question N`` section of the instructions, rendered,
+    #: and its heading, which labels the question.
     prompt_html: str = ""
+    prompt_label: str = ""
+    #: Authored text between the previous question and this one.
+    lead_html: str = ""
+    #: The authored section already lists every option, so the public view
+    #: draws no second list.
+    options_in_prompt: bool = False
 
 
 @dataclass
@@ -95,6 +110,12 @@ class EmbeddedHomework:
     learning_in_public: dict[str, object] | None = None
     submission: Submission | None = None
     sections: HomeworkSections = field(default_factory=HomeworkSections)
+    #: Rows already read for a signed-in reader, handed to the rail's
+    #: ``learner_homework_state`` so it reads none of them again (intake
+    #: 2a615bbd).  ``None`` means "not read".
+    enrollment: Enrollment | None = None
+    full_questions: list[Question] | None = None
+    answers: list[Answer] | None = None
 
     @property
     def cohort(self):
@@ -143,8 +164,11 @@ def _full_questions(homework: Homework) -> list[Question]:
     return list(Question.objects.filter(homework=homework).order_by("id"))
 
 
-def _live_assignment(placement, homework, questions, submission, enrollment) -> Assignment:
-    answers = list(Answer.objects.filter(submission=submission)) if submission else []
+def _live_assignment(
+    placement, homework, questions, submission, enrollment, answers=None
+) -> Assignment:
+    if answers is None:
+        answers = list(Answer.objects.filter(submission=submission)) if submission else []
     lip_cap = learning_in_public_cap(homework, learning_in_public_disabled(enrollment))
     state = build_state_assignment(
         course=placement.cohort,
@@ -177,6 +201,11 @@ def embedded_homework(
     found.sections = homework_sections(found.homework)
     for row in found.rows:
         row.prompt_html = found.sections.prompts.get(row.question.key, "")
+        row.prompt_label = found.sections.labels.get(row.question.key, "")
+        row.lead_html = found.sections.leads.get(row.question.key, "")
+        row.options_in_prompt = bool(row.prompt_html) and all(
+            escape(option.label) in row.prompt_html for option in row.question.options
+        )
     return found
 
 
@@ -217,6 +246,7 @@ def _embedded_homework(
         mode=mode,
         rows=[QuestionRow(question=question) for question in questions],
         submission=submission,
+        enrollment=enrollments.by_cohort.get(placement.cohort_id),
     )
     if mode == PRACTICE:
         assignment = practice_assignment(module, questions)
@@ -228,8 +258,14 @@ def _embedded_homework(
         )
     elif mode in {LIVE, SUBMITTED}:
         full = _full_questions(homework)
-        enrollment = enrollments.by_cohort.get(placement.cohort_id)
-        assignment = _live_assignment(placement, homework, full, submission, enrollment)
+        submission_answers = (
+            list(Answer.objects.filter(submission=submission)) if submission else []
+        )
+        assignment = _live_assignment(
+            placement, homework, full, submission, found.enrollment, submission_answers
+        )
+        found.full_questions = full
+        found.answers = submission_answers
         found.assignment = assignment
         if mode == LIVE:
             draft = get_or_seed_draft(user, assignment)
@@ -242,10 +278,7 @@ def _embedded_homework(
             fields = dict(assignment.existing_final_fields)
             results = None
             if homework.is_scored() and submission is not None:
-                by_question = {
-                    answer.question_id: answer
-                    for answer in Answer.objects.filter(submission=submission)
-                }
+                by_question = {answer.question_id: answer for answer in submission_answers}
                 results = {
                     row.key: question_result(row_question, by_question.get(row_question.pk))
                     for row, row_question in zip(questions, full, strict=True)
@@ -271,12 +304,20 @@ def _module_or_404(course_slug: str, module_slug: str) -> tuple[Course, SharedMo
     from courses.views.shared_course import _course_or_404, _published_module
 
     course = _course_or_404(course_slug)
-    if not embedded_homework_enabled(course):
-        raise Http404("This course serves homework on its cohort pages.")
     module = _published_module(course, module_slug)
     if module is None:
         raise Http404(f"No shared module named {module_slug!r}.")
     return course, module
+
+
+def _answered_on_cohort_page(course: Course, found: EmbeddedHomework) -> bool:
+    """A running cohort's open homework on a course that answers on the cohort page.
+
+    Without ``Course.embedded_homework`` the learner submits on their cohort's
+    homework page; here the same homework is only ever content or practice.
+    """
+
+    return not embedded_homework_enabled(course) and found.mode in {LIVE, BLOCKED}
 
 
 def _practice_context(found: EmbeddedHomework) -> dict[str, object]:
@@ -299,9 +340,37 @@ def embedded_questions_context(found: EmbeddedHomework, rows=None) -> dict[str, 
         "embedded_mode": found.mode,
         "embedded_editable": found.editable,
         "embedded_draft": found.draft,
+        "embedded_answered": sum(
+            1 for row in (found.rows if rows is None else rows) if row.value or row.selected
+        ),
         "embedded_homework_url": module_homework_path(found.course, found.module),
         **_practice_context(found),
     }
+
+
+def _rail_homework_state(request: HttpRequest, found: EmbeddedHomework):
+    """The rail's state of the reader's homework, from the rows already read.
+
+    The submission and the enrollment are always read by ``_embedded_homework``;
+    the questions, the submission's answers and the homework's own draft only
+    in the live and submitted modes (a practice draft has another key).
+    """
+
+    from courses.views.homework_states import learner_homework_state
+
+    return learner_homework_state(
+        request.user,
+        found.homework,
+        course=found.cohort,
+        enrollment=found.enrollment,
+        enrollment_loaded=True,
+        questions=found.full_questions,
+        submission=found.submission,
+        submission_loaded=True,
+        answers=found.answers,
+        draft=found.draft if found.mode == LIVE else None,
+        draft_loaded=found.mode == LIVE,
+    )
 
 
 def module_homework_view(request: HttpRequest, course_slug: str, module_slug: str) -> HttpResponse:
@@ -311,11 +380,15 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
     found = embedded_homework(request, course, module)
     if found is None:
         raise Http404("This module sets no homework.")
+    if _answered_on_cohort_page(course, found):
+        return redirect(
+            "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
+        )
     if request.method == "POST":
         return _submit(request, found)
 
+    from courses.course_state import homework_is_live
     from courses.services.course_rail import course_rail, lessons_of
-    from courses.views.homework_states import learner_homework_state
 
     lessons = lessons_of(module)
     canonical_path = module_homework_path(course, module)
@@ -323,6 +396,9 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
     request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
     homework = found.homework
     previous_lesson = lessons[-1] if lessons else None
+    # The self-paced page (no cohort running, the homework not open): the
+    # rail row is content only.
+    self_paced = not homework_is_live(found.cohort, homework)
     return render(
         request,
         "courses/module_homework.html",
@@ -335,11 +411,11 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
             "rail_homework": homework,
             "current_homework": homework,
             "rail_homework_state": (
-                learner_homework_state(request.user, homework, course=found.cohort)
-                if request.user.is_authenticated
+                _rail_homework_state(request, found)
+                if request.user.is_authenticated and not self_paced
                 else None
             ),
-            "context_q": "",
+            "rail_self_paced": self_paced,
             "homework": homework,
             "module_url": reverse("shared_module", args=[course.slug, module.slug]),
             "previous_lesson": previous_lesson,
@@ -489,9 +565,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         )
         .first()
     )
-    if placement is None or not embedded_homework_enabled(
-        placement.shared_module.curriculum.course
-    ):
+    if placement is None:
         return JsonResponse({"error": "Homework not found"}, status=404)
     course = placement.shared_module.curriculum.course
     module = placement.shared_module
@@ -507,7 +581,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         submission=submission,
         wall_blocked=registration_wall_blocks_user(placement.cohort, request.user),
     )
-    if mode == LIVE:
+    if mode == LIVE and embedded_homework_enabled(course):
         enrollment = enrollments.by_cohort.get(placement.cohort_id)
         assignment = _live_assignment(
             placement, homework, _full_questions(homework), submission, enrollment
@@ -555,29 +629,34 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
 
 
 def lesson_embedded_questions(
-    request: HttpRequest, course: Course, module: SharedModule, lesson: SharedLesson
+    request: HttpRequest,
+    course: Course,
+    module: SharedModule,
+    lesson: SharedLesson,
+    homework: Homework | None = None,
 ) -> dict[str, object]:
     """The anchored-question block of one lesson page, or nothing.
 
-    Only on a course with embedded homework, and only the questions of the
-    reader's homework that the course repository anchored to this lesson.
+    Only the questions of the reader's homework that the course repository
+    anchored to this lesson, and never a running cohort's open homework on a
+    course that answers on the cohort page.
     """
 
-    if not embedded_homework_enabled(course):
+    # A cheap check first (the cached public questions of the homework the
+    # page already resolved for its rail, else the reader's placement), so a
+    # lesson with no anchored question never seeds a draft or reads the
+    # reader's enrollments and submission.
+    if homework is None:
+        placement = module_homework_placement(
+            course, module, reader_enrollments(request.user, course)
+        )
+        homework = placement.terminal_homework if placement is not None else None
+    if homework is None:
         return {}
-    # A cheap check first (the placement and the cached public questions),
-    # so a lesson with no anchored question never seeds a draft or reads the
-    # reader's submission.
-    placement = module_homework_placement(course, module, reader_enrollments(request.user, course))
-    if placement is None or placement.terminal_homework is None:
-        return {}
-    if not any(
-        question.lesson_id == lesson.pk
-        for question in public_questions(placement.terminal_homework)
-    ):
+    if not any(question.lesson_id == lesson.pk for question in public_questions(homework)):
         return {}
     found = embedded_homework(request, course, module)
-    if found is None:
+    if found is None or _answered_on_cohort_page(course, found):
         return {}
     rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]
     if not rows:

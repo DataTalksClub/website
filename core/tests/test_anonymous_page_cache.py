@@ -309,6 +309,46 @@ class AnonymousPageCacheTests(TestCase):
         after = self.client.get("/sponsors")
         self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
 
+    def test_deploy_boot_bookkeeping_writes_do_not_invalidate_anonymous_page_cache(self) -> None:
+        # A deploy that applies a migration or ships a mail template change
+        # writes these rows at boot; before intake a76a3764 each one orphaned
+        # every stored page right after the boot warm-up had filled them.
+        from django.db import connection
+        from django.db.migrations.recorder import MigrationRecorder
+
+        from core.models import MailTemplatePublication
+
+        self._miss_then_hit("/sponsors")
+        generation_before = cache_generation()
+        with self.captureOnCommitCallbacks(execute=True):
+            MigrationRecorder(connection).record_applied("core", "9999_page_cache_probe")
+            MailTemplatePublication.objects.update_or_create(
+                key="page-cache-probe", defaults={"version": 7}
+            )
+        self.assertEqual(cache_generation(), generation_before)
+        after = self.client.get("/sponsors")
+        self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
+
+    def test_stored_page_body_is_compressed_and_older_raw_entries_still_serve(self) -> None:
+        from core import page_cache
+
+        first, _ = self._miss_then_hit("/sponsors")
+        backend = page_cache._backend()
+        key = page_cache.lookup_key(first.wsgi_request)
+        entry = backend.get(key)
+        self.assertNotIn("body", entry)
+        self.assertLess(len(entry["body_z"]), len(first.content))
+        hit = self.client.get("/sponsors")
+        self.assertEqual(hit.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(hit.content, first.content)
+        # An entry a previous release stored uncompressed keeps serving.
+        raw = dict(entry)
+        raw["body"] = page_cache.zlib.decompress(raw.pop("body_z"))
+        backend.set(key, raw, 600)
+        older = self.client.get("/sponsors")
+        self.assertEqual(older.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(older.content, first.content)
+
     def test_every_cache_exclusion_label_names_a_real_app_or_model(self) -> None:
         # A label that matches nothing is silently ignored and lets write
         # churn back in (7 Dec 2026: "community_base.jobintent" instead of
@@ -460,6 +500,38 @@ class AnonymousPageCacheTests(TestCase):
                 with mock.patch.object(page_cache.time, "time", return_value=later):
                     self.assertEqual(self.client.get(path).headers.get("X-Page-Cache"), "HIT")
 
+    def test_person_page_without_an_upcoming_event_ignores_count_only_writes(self) -> None:
+        # Intake a76a3764: every registration re-rendered every person page
+        # older than five minutes, so warmed person pages rarely hit.
+        from unittest import mock
+
+        from django.apps import apps
+
+        from content.person_content import person_view
+        from core import page_cache
+
+        def has_upcoming(record: dict[str, Any]) -> bool:
+            profile = person_view(record)
+            return any(item.state_label for group in profile.groups for item in group.items)
+
+        people = catalogue.people()
+        past_only = next(record for record in people if not has_upcoming(record))
+        upcoming = next((record for record in people if has_upcoming(record)), None)
+        expected = {str(past_only["public_path"]): True}
+        if upcoming is not None:
+            expected[str(upcoming["public_path"])] = False
+        for path, count_free in expected.items():
+            with self.subTest(page=path):
+                self._miss_then_hit(path)
+                with self.captureOnCommitCallbacks(execute=True):
+                    page_cache._handle_model_write(
+                        sender=apps.get_model("events.eventregistration")
+                    )
+                later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
+                with mock.patch.object(page_cache.time, "time", return_value=later):
+                    hit = self.client.get(path).headers.get("X-Page-Cache") == "HIT"
+                self.assertEqual(hit, count_free)
+
     def test_count_mark_deferred_skips_only_count_marks_and_always_resets(self) -> None:
         """Guards the finish click handing its count mark to the job (intake 59a84e14)."""
 
@@ -544,20 +616,61 @@ class AnonymousPageCacheTests(TestCase):
 
         self.assertEqual(set(COUNT_FREE_VIEWS) - set(CACHEABLE_VIEWS), set())
 
-    def test_a_new_release_never_serves_the_previous_release_pages(self) -> None:
-        # A deploy writes nothing to the database, so the generation never
-        # bumps; the release identity in the key is what keeps the new code
-        # from serving templates rendered by the old one.  Pages with live
-        # registration state (here /events) keep that key.
+    def test_a_release_keeps_every_page_unless_its_render_inputs_change(self) -> None:
+        # Intake 949f18e6: pages with live registration state (here /events)
+        # are keyed by the render fingerprint too, not the release; a release
+        # that changes templates or the static manifest (the fingerprint)
+        # misses, so an older page never names an asset that no longer exists.
+        from unittest import mock
+
+        from core import render_fingerprint
         from core.page_cache import RELEASE_STABLE_VIEWS
 
         self.assertNotIn("content.public_views.events", RELEASE_STABLE_VIEWS)
-        with override_settings(SOURCE_SHA="a" * 40):
-            self._miss_then_hit("/events")
-        with override_settings(SOURCE_SHA="b" * 40):
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f1"):
+            with override_settings(SOURCE_SHA="a" * 40):
+                self._miss_then_hit("/events")
+            with override_settings(SOURCE_SHA="b" * 40):
+                kept = self.client.get("/events")
+            self.assertEqual(kept.headers.get("X-Page-Cache"), "HIT")
+        with mock.patch.object(render_fingerprint, "render_fingerprint", return_value="f2"):
+            with override_settings(SOURCE_SHA="b" * 40):
+                fresh = self.client.get("/events")
+        self.assertEqual(fresh.status_code, 200)
+        self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_a_key_version_bump_misses(self) -> None:
+        from unittest import mock
+
+        self._miss_then_hit("/events")
+        with mock.patch("core.page_cache.PAGE_CACHE_KEY_VERSION", 99):
+            fresh = self.client.get("/events")
+        self.assertNotIn("X-Page-Cache", fresh.headers)
+
+    def test_an_entry_that_does_not_unpickle_is_a_miss_not_a_5xx(self) -> None:
+        import base64
+
+        from django.db import connection
+
+        from core.page_cache import PAGE_CACHE_TABLE
+
+        self._miss_then_hit("/events")
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"UPDATE {PAGE_CACHE_TABLE} SET value = %s "
+                "WHERE cache_key LIKE %s AND cache_key NOT LIKE %s",
+                [
+                    base64.b64encode(b"\x80\x05garbage").decode(),
+                    "%anon-page:v%/events:%",
+                    "%zzz-%",
+                ],
+            )
+            self.assertGreater(cursor.rowcount, 0)
+        with self.assertLogs("core.page_cache", level="WARNING"):
             fresh = self.client.get("/events")
         self.assertEqual(fresh.status_code, 200)
         self.assertNotIn("X-Page-Cache", fresh.headers)
+        self.assertEqual(self.client.get("/events").headers.get("X-Page-Cache"), "HIT")
 
     def test_content_only_pages_survive_a_release_with_the_same_render_inputs(self) -> None:
         # Intake a76a3764: a release that changes no template, tag, setting or
@@ -977,6 +1090,25 @@ class ContentFamilyInvalidationTests(TestCase):
         # The course list reads every family, so it still re-renders.
         self.assertFalse(self._is_hit("/courses"))
 
+    def test_books_people_and_wiki_pages_survive_writes_of_families_they_do_not_read(
+        self,
+    ) -> None:
+        # Intake a76a3764: unlisted, they were orphaned by every course
+        # project or curriculum write and an anonymous visit rarely hit.
+        key_pages = dict(_key_pages())
+        book, person, wiki = key_pages["book"], key_pages["person"], key_pages["wiki_page"]
+        self._store(book, person, wiki, "/wiki")
+        for label in ("courses.project", "courses.sharedcurriculum"):
+            self._commit_write(label)
+        for path in (book, person, wiki, "/wiki"):
+            self.assertTrue(self._is_hit(path), path)
+        # Person and wiki pages credit event speakers, so an event edit re-renders them.
+        self._commit_write("events.event")
+        self.assertTrue(self._is_hit(book))
+        self.assertTrue(self._is_hit("/wiki"))
+        self.assertFalse(self._is_hit(person))
+        self.assertFalse(self._is_hit(wiki))
+
     def test_cohort_write_invalidates_event_pages_that_show_cohort_chips(self) -> None:
         self._store(self.transcript_path, self.event_path)
         self._commit_write("courses.cohort")
@@ -1050,11 +1182,16 @@ class ContentFamilyInvalidationTests(TestCase):
             family = _write_family(model)
             if family is not None and _write_kind(model) != "private":
                 family_by_table[model._meta.db_table] = family
+        key_pages = dict(_key_pages())
         pages = {
             "content.public_views.podcast_transcript": self.transcript_path,
             "content.public_views.event_detail": self.event_path,
             "content.public_views.events": "/events",
             "content.public_views.events_past": "/events/past",
+            "content.public_views.book_detail": key_pages["book"],
+            "content.public_views.person_detail": key_pages["person"],
+            "content.public_views.wiki_detail": key_pages["wiki_page"],
+            "content.public_views.wiki_hub": "/wiki",
         }
         for view_path, path in pages.items():
             with self.subTest(view=view_path):

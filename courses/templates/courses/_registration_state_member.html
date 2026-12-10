@@ -105,6 +105,6 @@
       type="submit"
       data-busy-label="{% if registration_requires_approval %}Sending…{% else %}Registering…{% endif %}"
       data-registration-submit
-    >{% if profile_review %}{% if registration_requires_approval %}Yes, send my application{% else %}Yes, register me{% endif %}{% elif registration_requires_approval %}Send application{% else %}Register{% endif %}</button>
+    >{% if profile_review %}{% if registration_requires_approval %}Yes, send my application{% else %}Yes, register me{% endif %}{% elif registration_requires_approval %}Send application{% elif form.intent and form.intent.value == "notify" %}Notify me about the next cohort{% elif form.intent and form.intent.value == "self_paced" %}Start self-paced{% else %}Register{% endif %}</button>
   </div>
 </form>

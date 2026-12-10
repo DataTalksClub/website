@@ -12,9 +12,17 @@
 {% endcomment %}
 <div class="band-head">
   <div>
-    <h2 id="registration-form-heading" tabindex="-1">{{ registration_heading }}</h2>
-    {% if registration_state != "done" %}
-      <p class="registration-note" data-registration-state-sentence>{{ registration_state_sentence }}</p>
+    <h2
+      id="registration-form-heading"
+      tabindex="-1"
+      {% for copy in registration_intent_copy %}data-intent-label-{{ copy.intent }}="{{ copy.label }}" {% endfor %}
+    >{{ registration_heading }}</h2>
+    {% if registration_state != "done" and registration_state_sentence %}
+      <p
+        class="registration-note"
+        data-registration-state-sentence
+        {% for copy in registration_intent_copy %}data-intent-sentence-{{ copy.intent }}="{{ copy.sentence }}" {% endfor %}
+      >{{ registration_state_sentence }}</p>
     {% endif %}
   </div>
 </div>
@@ -32,6 +40,14 @@
     </p>
   </div>
 {% endif %}
+{% comment %}
+  "Start self-paced" and "Notify me about the next cohort" link to these two
+  targets on the page that hosts the form: courses/registration.js presets
+  the form's hidden intent from the one followed, and switches the heading,
+  the sentence under it and the submit label with it.
+{% endcomment %}
+<span id="register-self_paced" class="registration-intent-target"></span>
+<span id="register-notify" class="registration-intent-target"></span>
 <article class="card registration-panel" data-registration-state="{{ registration_state }}">
   {% if registration_state == "new_visitor" %}
     {% include "courses/_registration_state_new_visitor.html" with form=registration_form %}

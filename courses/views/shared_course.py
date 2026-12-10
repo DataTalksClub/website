@@ -2,22 +2,22 @@
 
 ``/courses/<family>/<module>`` and ``/courses/<family>/<module>/<lesson>`` are
 canonical, cohort-free paths: one current curriculum, one page per module and
-lesson, shared by every delivery.  The delivery panel (cohort, homework links,
-archive notice) is selected by :mod:`courses.services.course_context` and never
-changes the page body or the canonical path.
+lesson, shared by every delivery.  They are the self-paced pages: content
+only.  A cohort's deadlines and the learner's status are drawn only while
+that cohort is running today (:func:`_rail_delivery`); a cohort is otherwise
+reached by its own path, never by a query, the session or a switch.
 """
 
 from __future__ import annotations
 
-from urllib.parse import urlencode
+from dataclasses import dataclass
 
-from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
-from django.utils.http import url_has_allowed_host_and_scheme
-from django.views.decorators.http import require_POST
 
 from core.shared_public_cache import shared_public_value
+from courses.course_state import cohort_runs_today, homework_is_live
 from courses.models import (
     Cohort,
     CohortSharedModule,
@@ -27,16 +27,7 @@ from courses.models import (
     SharedModule,
 )
 from courses.services.attempt_flow import LearnerAttempts, attempt_rows
-from courses.services.cohort_url_policy import cohort_path_only
-from courses.services.course_context import (
-    COHORT_QUERY_KEY,
-    MAX_QUERY_VALUE_CHARS,
-    context_query,
-    delivery_choices,
-    remember_cohort,
-    remember_cohort_identifier,
-    resolve_delivery_context,
-)
+from courses.services.course_context import resolve_delivery_context
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
     RAIL_MODULE_DEFERRED_FIELDS,
@@ -150,54 +141,16 @@ def _homework_question_count(homework) -> int:
     )
 
 
-def _apply_context(request: HttpRequest, course: Course, explicit_identifier=None):
+def _apply_context(request: HttpRequest, course: Course):
     """Resolve the delivery context and mark privacy when it varies."""
 
-    context = resolve_delivery_context(request, course, explicit_identifier)
-    if context.source == "explicit" and context.cohort is not None:
-        remember_cohort(request, course, context.cohort)
+    context = resolve_delivery_context(request, course)
     if context.varies_response:
         request.private_response_required = True
     return context
 
 
-def _cohort_query_redirect(request: HttpRequest, course: Course) -> HttpResponse | None:
-    """Move a path-only family's ``?cohort=X`` into the session and drop it.
-
-    A cohort lives only in the URL path for such a family: the old query
-    links (bookmarks, emails, search results) still land on the right
-    delivery -- the value is remembered when it names a cohort of the family
-    -- and then 302 to the clean, canonical path (302 while the pilot runs).
-    """
-
-    if COHORT_QUERY_KEY not in request.GET or not cohort_path_only(course):
-        return None
-    values = request.GET.getlist(COHORT_QUERY_KEY)
-    if len(values) == 1 and len(values[0]) <= MAX_QUERY_VALUE_CHARS:
-        cohort = Cohort.objects.filter(course=course, identifier=values[0]).first()
-        if cohort is not None:
-            remember_cohort(request, course, cohort)
-    remaining = [(key, value) for key, value in request.GET.lists() if key != COHORT_QUERY_KEY]
-    query = urlencode([(key, value) for key, items in remaining for value in items])
-    request.private_response_required = True
-    return HttpResponseRedirect(f"{request.path}?{query}" if query else request.path)
-
-
-def _viewing_as_choices(request: HttpRequest, course: Course, context) -> list[Cohort]:
-    """A path-only family's own deliveries a multi-enrolled reader may switch between."""
-
-    if not (context.has_multiple_enrollments and cohort_path_only(course)):
-        return []
-    if not getattr(request.user, "is_authenticated", False):
-        return []
-    return list(
-        Cohort.objects.filter(course=course, visible=True, enrollment__student=request.user)
-        .distinct()
-        .order_by("-year", "-identifier")
-    )
-
-
-def _delivery_panel(request: HttpRequest, course: Course, context) -> dict[str, object]:
+def _delivery_panel(course: Course, context) -> dict[str, object]:
     placements: list[CohortSharedModule] = []
     archive_cohort = None
     cohort = context.cohort
@@ -210,13 +163,10 @@ def _delivery_panel(request: HttpRequest, course: Course, context) -> dict[str, 
         "delivery_cohort": cohort,
         "delivery_source": context.source,
         "delivery_enrollment": context.enrollment,
-        "delivery_choices": (delivery_choices(course, request) if context.needs_chooser else []),
         "delivery_multiple_enrollments": context.has_multiple_enrollments,
         "delivery_placements": placements,
         "archive_cohort": archive_cohort,
         "self_paced": (cohort is not None and cohort.delivery_mode == DeliveryMode.SELF_PACED),
-        "context_q": context_query(context.cohort, course),
-        "viewing_as_choices": _viewing_as_choices(request, course, context),
     }
 
 
@@ -295,25 +245,82 @@ def _module_action(
     return None
 
 
-def _append_context(path: str, context_q: str) -> str:
-    return f"{path}{context_q}" if context_q else path
+@dataclass(frozen=True, slots=True)
+class RailDelivery:
+    """Whose homework a cohort-free page shows, and whether it is the self-paced page.
+
+    ``self_paced`` is the rule of these pages (owner 2026-12-10): unless a
+    cohort is running today the homework is content -- no deadline, no
+    learner status, no project attempts, and the row opens the module's own
+    homework page.
+    """
+
+    placement: CohortSharedModule | None
+    self_paced: bool
+
+    @property
+    def cohort(self) -> Cohort | None:
+        return self.placement.cohort if self.placement is not None else None
+
+    @property
+    def homework(self):
+        return self.placement.terminal_homework if self.placement is not None else None
 
 
-def _resolve_rail_placement(course: Course, module: SharedModule, panel: dict[str, object]):
-    """Resolve the module's rail placement without re-querying CohortSharedModule."""
-    delivery_cohort = panel["delivery_cohort"]
-    if (
-        delivery_cohort is not None
-        and getattr(delivery_cohort, "curriculum_format", None) == "shared"
-    ):
-        if not delivery_cohort.visible:
-            return None
-        for placement in panel["delivery_placements"]:
+def _rail_delivery(course: Course, module: SharedModule, panel: dict[str, object]) -> RailDelivery:
+    """Resolve the module's homework placement for a cohort-free page.
+
+    The reader's own cohort decides while it is running (even when it sets no
+    homework for this module) or while its homework for the module is open;
+    otherwise the newest visible cohort that sets homework for the module,
+    whose homework is live only while that cohort runs or the homework is open.
+    """
+
+    own = panel["delivery_cohort"]
+    if isinstance(own, Cohort) and own.visible and own.curriculum_format == "shared":
+        own_placement = None
+        for placement in panel["delivery_placements"]:  # type: ignore[attr-defined]
             if placement.shared_module_id == module.pk:
-                placement.cohort = delivery_cohort
-                return placement
+                placement.cohort = own
+                own_placement = placement
+        if own_placement is not None and homework_is_live(own, own_placement.terminal_homework):
+            return RailDelivery(own_placement, self_paced=False)
+        if own_placement is None and cohort_runs_today(own):
+            return RailDelivery(None, self_paced=False)
+    placement = rail_placement(course, module, None)
+    live = placement is not None and homework_is_live(
+        placement.cohort, placement.terminal_homework
+    )
+    return RailDelivery(placement, self_paced=not live)
+
+
+def _homework_url(course: Course, module: SharedModule, delivery: RailDelivery) -> str:
+    """Where the module's homework opens: its own page, or a running cohort's."""
+
+    homework = delivery.homework
+    if homework is None:
+        return ""
+    if delivery.self_paced or embedded_homework_enabled(course):
+        return module_homework_path(course, module)
+    cohort = delivery.cohort
+    assert cohort is not None
+    return reverse("cohort_homework", args=[course.slug, cohort.identifier, homework.slug])
+
+
+def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery):
+    """The signed-in learner's status on a running cohort's homework, else ``None``."""
+
+    homework = delivery.homework
+    if delivery.self_paced or homework is None or not request.user.is_authenticated:
         return None
-    return rail_placement(course, module, delivery_cohort)
+    cohort = delivery.cohort
+    return learner_homework_state(
+        request.user,
+        homework,
+        course=cohort,
+        enrollment=context.enrollment if cohort == context.cohort else None,
+        enrollment_loaded=(cohort == context.cohort),
+    )
 
 
 def shared_module_view(
@@ -339,18 +346,15 @@ def shared_module_view(
     if module is None:
         return _legacy_two_segment_fallback(request, course, module_slug)
 
-    if (redirect := _cohort_query_redirect(request, course)) is not None:
-        return redirect
     context = _apply_context(request, course)
-    panel = _delivery_panel(request, course, context)
-    context_q = panel["context_q"]
+    panel = _delivery_panel(course, context)
     lessons = lessons_of(module)
-    rail = course_rail(request.user, module, context_q)
+    rail = course_rail(request.user, module)
     syllabus = module_syllabus(
         module,
         lessons,
-        lesson_url=lambda lesson: _append_context(
-            reverse("shared_lesson", args=[course.slug, module.slug, lesson.slug]), context_q
+        lesson_url=lambda lesson: reverse(
+            "shared_lesson", args=[course.slug, module.slug, lesson.slug]
         ),
         read_ids=rail.read_lesson_ids,
     )
@@ -363,31 +367,15 @@ def shared_module_view(
         if current_index is not None and current_index + 1 < len(rail.modules)
         else None
     )
-    placement = _resolve_rail_placement(course, module, panel)
-    rail_cohort = placement.cohort if placement else None
-    homework = placement.terminal_homework if placement else None
-    if homework and embedded_homework_enabled(course):
-        homework_url = module_homework_path(course, module)
-    elif homework:
-        homework_url = reverse(
-            "cohort_homework", args=[course.slug, rail_cohort.identifier, homework.slug]
-        )
-    else:
-        homework_url = ""
-    homework_state = (
-        learner_homework_state(
-            request.user,
-            homework,
-            course=rail_cohort,
-            enrollment=context.enrollment if rail_cohort == context.cohort else None,
-            enrollment_loaded=(rail_cohort == context.cohort),
-        )
-        if homework is not None and request.user.is_authenticated
-        else None
-    )
+    delivery = _rail_delivery(course, module, panel)
+    rail_cohort = delivery.cohort
+    homework = delivery.homework
+    homework_url = _homework_url(course, module, delivery)
+    homework_state = _rail_homework_state(request, context, delivery)
     read_count = sum(1 for row in syllabus_lessons if row.is_read)
     project_rows = []
-    if rail_cohort is not None:
+    # Project attempts belong to a running cohort; the self-paced page has none.
+    if rail_cohort is not None and not delivery.self_paced:
         all_attempts = cohort_attempts_for_request(request, request.user, rail_cohort)
         module_projects = [
             project for project in all_attempts.projects if project.shared_module_id == module.pk
@@ -419,6 +407,7 @@ def shared_module_view(
             "rail_cohort": rail_cohort,
             "rail_homework": homework,
             "rail_homework_state": homework_state,
+            "rail_self_paced": delivery.self_paced,
             "homework_url": homework_url,
             "homework_question_count": _homework_question_count(homework) if homework else 0,
             "project_rows": project_rows,
@@ -451,8 +440,6 @@ def shared_lesson_view(
     lesson, siblings = bundle
     module = lesson.module
     course = module.curriculum.course
-    if (redirect := _cohort_query_redirect(request, course)) is not None:
-        return redirect
     context = _apply_context(request, course)
     index = next((i for i, item in enumerate(siblings) if item.pk == lesson.pk), 0)
     previous_lesson = siblings[index - 1] if index > 0 else None
@@ -469,16 +456,10 @@ def shared_lesson_view(
         )
         return path
 
-    panel = _delivery_panel(request, course, context)
-    placement_by_module: dict[int, CohortSharedModule] = {
-        placement.shared_module_id: placement for placement in panel["delivery_placements"]
-    }
-    placement = placement_by_module.get(module.pk)
-    # The rail shows the reader's own cohort's homework, or the newest
-    # cohort's when no delivery is resolved, exactly as the module page does.
-    shown = _resolve_rail_placement(course, module, panel)
-    rail_cohort = shown.cohort if shown else None
-    rail_homework = shown.terminal_homework if shown else None
+    panel = _delivery_panel(course, context)
+    # The rail shows the same homework row as the module page does.
+    delivery = _rail_delivery(course, module, panel)
+    rail_homework = delivery.homework
     module_path = reverse(
         "shared_module",
         kwargs={"course_slug": course.slug, "module_slug": module.slug},
@@ -510,29 +491,15 @@ def shared_lesson_view(
             "lessons": siblings,
             "previous_lesson": previous_lesson,
             "next_lesson": next_lesson,
-            "previous_lesson_url": (
-                _append_context(lesson_path(previous_lesson), panel["context_q"])
-                if previous_lesson
-                else ""
-            ),
-            "next_lesson_url": (
-                _append_context(lesson_path(next_lesson), panel["context_q"]) if next_lesson else ""
-            ),
-            "module_url": _append_context(module_path, panel["context_q"]),
-            "terminal_homework": placement.terminal_homework if placement else None,
-            "rail_cohort": rail_cohort,
+            "previous_lesson_url": (lesson_path(previous_lesson) if previous_lesson else ""),
+            "next_lesson_url": (lesson_path(next_lesson) if next_lesson else ""),
+            "module_url": module_path,
+            "terminal_homework": rail_homework,
+            "homework_url": _homework_url(course, module, delivery),
+            "rail_cohort": delivery.cohort,
             "rail_homework": rail_homework,
-            "rail_homework_state": (
-                learner_homework_state(
-                    request.user,
-                    rail_homework,
-                    course=rail_cohort,
-                    enrollment=context.enrollment if rail_cohort == context.cohort else None,
-                    enrollment_loaded=(rail_cohort == context.cohort),
-                )
-                if rail_homework is not None and request.user.is_authenticated
-                else None
-            ),
+            "rail_homework_state": _rail_homework_state(request, context, delivery),
+            "rail_self_paced": delivery.self_paced,
             "canonical_url": canonical_url,
             **panel,
             **_lesson_homework_context(request, course, module, lesson, rail_homework),
@@ -541,21 +508,13 @@ def shared_lesson_view(
 
 
 def _lesson_homework_context(request, course, module, lesson, rail_homework):
-    """The lesson's anchored questions and its link on to the module homework page.
+    """The questions of the module's homework that are anchored to this lesson."""
 
-    Only a course with embedded homework has either; otherwise the lesson
-    page keeps linking out through the rail to the cohort homework page.
-    """
-
-    if not embedded_homework_enabled(course):
+    if rail_homework is None:
         return {}
     from courses.views.module_homework import lesson_embedded_questions
 
-    context: dict[str, object] = dict(lesson_embedded_questions(request, course, module, lesson))
-    if rail_homework is not None:
-        context["terminal_homework"] = rail_homework
-        context["homework_url"] = module_homework_path(course, module)
-    return context
+    return dict(lesson_embedded_questions(request, course, module, lesson, rail_homework))
 
 
 def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: str):
@@ -618,44 +577,5 @@ def _legacy_two_segment_fallback(request: HttpRequest, course: Course, segment: 
     if cohort is not None:
         from .course import _render_cohort_page
 
-        remember_path_cohort(request, course.slug, cohort.identifier)
-
         return _render_cohort_page(request, course.slug, cohort.identifier)
     raise Http404(f"No shared module or cohort named {segment!r}.")
-
-
-def remember_path_cohort(request: HttpRequest, course_slug: str, identifier: str) -> None:
-    """A signed-in learner on a path-only family's cohort page now views that cohort."""
-
-    if not getattr(getattr(request, "user", None), "is_authenticated", False):
-        return
-    if request.method not in {"GET", "HEAD"} or not cohort_path_only(course_slug):
-        return
-    remember_cohort_identifier(request, course_slug, identifier)
-
-
-@require_POST
-def viewing_as_view(request: HttpRequest, course_slug: str) -> HttpResponse:
-    """Switch which of their own deliveries a multi-enrolled learner views.
-
-    The choice goes to the session (the URL never changes): the learner is
-    sent back to the clean page they switched from.
-    """
-
-    course = _course_or_404(course_slug)
-    next_url = request.POST.get("next") or ""
-    if not url_has_allowed_host_and_scheme(
-        next_url, allowed_hosts={request.get_host()}, require_https=request.is_secure()
-    ):
-        next_url = reverse("course_family", kwargs={"course_slug": course.slug})
-    identifier = request.POST.get(COHORT_QUERY_KEY) or ""
-    if getattr(request.user, "is_authenticated", False) and cohort_path_only(course):
-        cohort = Cohort.objects.filter(
-            course=course,
-            identifier=identifier,
-            visible=True,
-            enrollment__student=request.user,
-        ).first()
-        if cohort is not None:
-            remember_cohort(request, course, cohort)
-    return HttpResponseRedirect(next_url)

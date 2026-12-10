@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import random
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import timedelta
 from functools import wraps
 from typing import Any, NoReturn
@@ -36,6 +36,7 @@ from accounts.identity_resolution import (
 )
 from accounts.identity_values import normalize_account_email, sha256_text
 from accounts.models import Token, UserSession
+from accounts.services.timezones import browser_timezone_name
 from accounts_ext.models import (
     AccountIdentityQuarantine,
     IdentityState,
@@ -393,8 +394,12 @@ def _is_unclaimed_password_signup(user: Any) -> bool:
     )
 
 
-def _claim_unverified_password_signup(user: Any, email: str) -> None:
-    if not _is_unclaimed_password_signup(user):
+def _claim_unverified_password_signup(
+    user: Any, email: str, *, unclaimed: bool | None = None
+) -> None:
+    if unclaimed is None:
+        unclaimed = _is_unclaimed_password_signup(user)
+    if not unclaimed:
         return
     user.set_unusable_password()
     user.save(update_fields=["password"])
@@ -464,11 +469,27 @@ def _has_unresolved_email_collision(*, email: str, user_id: int) -> bool:
     return False
 
 
-def _activate_verified_identity(user: Any, email: str) -> Any:
+def _activate_verified_identity(
+    user: Any,
+    email: str,
+    *,
+    link: Callable[[Any, bool], None] | None = None,
+    stamp_login: bool = False,
+    browser_timezone: str = "",
+) -> Any:
     # The identity columns now live on the identity row, so the old
     # single-row compare-and-swap becomes two guarded updates inside one
     # transaction: either both commit, or a failed guard rolls both back --
     # the same "nothing moved unless everything matched" contract.
+    #
+    # ``link(current, unclaimed_password_signup)`` runs in the same
+    # transaction once both guarded updates matched (intake 921b7eb3: the
+    # first link wrote in two transactions).  ``unclaimed_password_signup`` is
+    # decided on the row as read here, before ``stamp_login`` folds
+    # ``last_login`` into the account UPDATE (one statement fewer than the
+    # login's own UPDATE), because an empty ``last_login`` is part of that
+    # decision.  The returned account is the row read here with the written
+    # values, not a second SELECT.
     with transaction.atomic():
         current = User.objects.select_related("identity").get(pk=user.pk)
         current_state = identity_state_row(current)
@@ -479,6 +500,7 @@ def _activate_verified_identity(user: Any, email: str) -> Any:
             raise IntegrityError("identity is unavailable")
         if _has_unresolved_email_collision(email=email, user_id=current.pk):
             raise IntegrityError("normalized email is ambiguous")
+        unclaimed_password_signup = link is not None and _is_unclaimed_password_signup(current)
         if current_state is None:
             # A row-less bulk-created account has no state to compare
             # against; create its identity row directly.
@@ -497,16 +519,146 @@ def _activate_verified_identity(user: Any, email: str) -> Any:
                 normalized_email=email,
                 identity_state=IdentityState.States.ACTIVE,
             )
+        written: dict[str, Any] = {"email": current.email or email}
+        if stamp_login:
+            written["last_login"] = timezone.now()
+        if browser_timezone and not current.preferred_timezone:
+            # A first link has no saved zone yet: the browser's rides along.
+            written["preferred_timezone"] = browser_timezone
         user_updated = User.objects.filter(
             pk=current.pk,
             email=current.email,
             is_active=current.is_active,
-        ).update(
-            email=current.email or email,
-        )
+        ).update(**written)
         if identity_updated != 1 or user_updated != 1:
             raise IntegrityError("identity changed during activation")
-        return User.objects.get(pk=current.pk)
+        for field_name, value in written.items():
+            setattr(current, field_name, value)
+        if current_state is not None:
+            current_state.normalized_email = email
+            current_state.identity_state = IdentityState.States.ACTIVE
+        if link is not None:
+            link(current, unclaimed_password_signup)
+        return current
+
+
+def _connect_social_account(request: Any, sociallogin: SocialLogin, user: Any) -> None:
+    """``SocialLogin.connect`` without its full ``User`` save (intake 921b7eb3).
+
+    allauth's ``connect`` saves every column of the account (and with it the
+    identity row's save receiver: a savepoint, a read and an UPDATE) only to
+    point the new social account at it.  Here the account is the row
+    ``_activate_verified_identity`` just read and updated in this
+    transaction, so only the social account (and its token, when tokens are
+    stored) is written.  ``social_account_added`` is still sent and the
+    "account connected" notice still goes through the adapter, as in
+    ``connect``.
+    """
+
+    from allauth.socialaccount.adapter import get_adapter as get_socialaccount_adapter
+
+    sociallogin.user = user
+    sociallogin.account.user = user
+    sociallogin.account.save()
+    if socialaccount_app_settings.STORE_TOKENS and sociallogin.token:
+        sociallogin.token.account = sociallogin.account
+        sociallogin.token.save()
+    # Read and written in this request's transaction: ``is_existing`` need
+    # not ask the primary again.
+    sociallogin._dtc_loaded_user_pk = user.pk  # type: ignore[attr-defined]
+    socialaccount_signals.social_account_added.send(
+        sender=SocialLogin, request=request, sociallogin=sociallogin
+    )
+    get_socialaccount_adapter().send_notification_mail(
+        "socialaccount/email/account_connected",
+        user,
+        context={"account": sociallogin.account, "provider": sociallogin.account.get_provider()},
+    )
+
+
+def _signup_email_addresses(
+    request: Any, user: Any, provider_addresses: Iterable[Any], *, unclaimed: frozenset[str]
+) -> tuple[list[Any], Any]:
+    """``allauth.account.utils.setup_user_email``'s choice, with one lookup at most.
+
+    The same candidates in the same order (a stashed verified address, the
+    account email, then the provider's), cleaned up exactly as
+    ``cleanup_email_addresses`` does; only the "already held by an account"
+    question is answered from one query for every address not in
+    ``unclaimed`` instead of one query per address.
+    """
+
+    from allauth.account import app_settings as account_settings
+    from allauth.account.adapter import get_adapter as get_account_adapter
+    from allauth.account.utils import user_email, valid_email_or_none
+
+    adapter = get_account_adapter()
+    candidates: list[Any] = []
+    stashed_email = adapter.unstash_verified_email(request)
+    if stashed_email:
+        candidates.append(
+            EmailAddress(user=user, email=stashed_email.lower(), primary=True, verified=True)
+        )
+    email = user_email(user)
+    if email:
+        candidates.append(
+            EmailAddress(user=user, email=email.lower(), primary=True, verified=False)
+        )
+    candidates.extend(provider_addresses)
+
+    valid = [(valid_email_or_none(address.email), address) for address in candidates]
+    unique_email = account_settings.UNIQUE_EMAIL
+    strict = account_settings.PREVENT_ENUMERATION == "strict"
+    to_check = {value for value, _address in valid if value and value not in unclaimed}
+    held: set[str] = set()
+    held_verified: set[str] = set()
+    if unique_email and to_check:
+        for held_email, verified in EmailAddress.objects.lookup(sorted(to_check)).values_list(
+            "email", "verified"
+        ):
+            held.add(held_email.lower())
+            if verified:
+                held_verified.add(held_email.lower())
+
+    by_email: dict[str, Any] = {}
+    primary_addresses = []
+    verified_addresses = []
+    primary_verified_addresses = []
+    for value, address in valid:
+        if not value:
+            continue
+        address.email = value
+        if unique_email and not strict and value in held:
+            continue
+        if unique_email and strict and address.verified and value in held_verified:
+            continue
+        kept = by_email.get(value)
+        if kept:
+            kept.primary = kept.primary or address.primary
+            kept.verified = kept.verified or address.verified
+        else:
+            kept = address
+            kept.verified = kept.verified or adapter.is_email_verified(request, kept.email)
+            by_email[value] = kept
+        if kept.primary:
+            primary_addresses.append(kept)
+            if kept.verified:
+                primary_verified_addresses.append(kept)
+        if kept.verified:
+            verified_addresses.append(kept)
+    if primary_verified_addresses:
+        primary = primary_verified_addresses[0]
+    elif verified_addresses:
+        primary = verified_addresses[0]
+    elif primary_addresses:
+        primary = primary_addresses[0]
+    elif by_email:
+        primary = next(iter(by_email.values()))
+    else:
+        primary = None
+    for kept in by_email.values():
+        kept.primary = primary.email.lower() == kept.email.lower()
+    return list(by_email.values()), primary
 
 
 def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
@@ -792,10 +944,16 @@ def _get_pooled_provider_session() -> _PooledProviderSession:
 
 #: The hosts a sign-in callback talks to: Google's token endpoint, GitHub's
 #: token endpoint and GitHub's API (profile and addresses).
+#:
+#: GitHub's API is warmed through ``/rate_limit``, the one endpoint GitHub does
+#: not charge against the REST quota.  An anonymous ``HEAD /`` is charged: every
+#: worker of every container on the host spent one of the egress IP's 60
+#: anonymous requests an hour each round, which exhausted the quota within
+#: minutes and failed production content sync with 403 (incident 2026-12-09).
 PROVIDER_KEEPWARM_URLS = (
     "https://oauth2.googleapis.com/",
     "https://github.com/",
-    "https://api.github.com/",
+    "https://api.github.com/rate_limit",
 )
 #: Seconds between keep-warm rounds, drawn uniformly per round so the workers
 #: of both replicas do not fire together.
@@ -1022,6 +1180,14 @@ def update_last_login(
         and timezone.now() - last_login < LAST_LOGIN_REFRESH
     ):
         return
+    # ``login()`` has just cycled the session key in memory: the stamp rides
+    # in the session's own write at the response (accounts.session_store,
+    # intake 921b7eb3) instead of its own UPDATE now.
+    defer = getattr(getattr(request, "session", None), "defer_last_login", None)
+    if defer is not None and getattr(user, "pk", None) is not None:
+        user.last_login = timezone.now()
+        if defer(user):
+            return
     django_update_last_login(sender, user, **kwargs)
 
 
@@ -1066,6 +1232,69 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
     def is_open_for_signup(self, request, sociallogin):
         del request, sociallogin
         return True
+
+    def save_user(self, request, sociallogin, form=None):
+        """allauth's provider sign-up write in fewer primary statements (intake 921b7eb3).
+
+        Same rows as ``DefaultSocialAccountAdapter.save_user`` with
+        ``SocialLogin.save``: the user (its ``post_save`` receivers create
+        the identity row and record ``auth.user_created``), the social
+        account, its token when tokens are stored, and the addresses
+        ``setup_user_email`` keeps -- deduplicated, one primary, and none an
+        account already holds.  What changes is the cost:
+
+        - an address ``pre_social_login`` just found unclaimed by any account
+          is not looked up again; any other address (an unverified GitHub
+          one) is looked up once for all, before the first write, so on the
+          standby -- allauth asked per address, on the primary, plus an
+          ``EXISTS`` for the brand-new user;
+        - the addresses are one multi-row ``INSERT``;
+        - ``last_login`` rides in the user ``INSERT`` instead of the login's
+          own ``UPDATE`` a few milliseconds later.
+
+        A sign-up through allauth's form (``form`` given) keeps the stock path.
+        """
+
+        if form is not None:
+            return super().save_user(request, sociallogin, form=form)
+        from allauth.account.adapter import get_adapter as get_account_adapter
+        from allauth.account.utils import user_email
+
+        user = sociallogin.user
+        user.set_unusable_password()
+        account_adapter = get_account_adapter()
+        account_adapter.populate_username(request, user)
+        addresses, primary = _signup_email_addresses(
+            request,
+            user,
+            sociallogin.email_addresses,
+            unclaimed=getattr(sociallogin, "_dtc_unclaimed_emails", frozenset()),
+        )
+        if user.last_login is None:
+            user.last_login = timezone.now()
+        if not user.preferred_timezone:
+            # The browser's zone, written when the visitor pressed the
+            # provider button (``timezone_preference.js``): stored here, the
+            # first page after sign-up has no timezone to POST.
+            user.preferred_timezone = browser_timezone_name(request) if request else ""
+        user.save()
+        sociallogin.account.user = user
+        sociallogin.account.save()
+        if socialaccount_app_settings.STORE_TOKENS and sociallogin.token:
+            sociallogin.token.account = sociallogin.account
+            sociallogin.token.save()
+        for address in addresses:
+            address.user = user
+        if addresses:
+            EmailAddress.objects.bulk_create(addresses)
+        EmailAddress.objects.fill_cache_for_user(user, addresses)
+        if primary and (user_email(user) or "").lower() != primary.email.lower():
+            # As ``setup_user_email``: the account email follows the primary
+            # address in memory; the row keeps what the provider sent.
+            user_email(user, primary.email)
+        if sociallogin.phone and account_adapter._has_phone_impl:
+            account_adapter.set_phone(user, sociallogin.phone, sociallogin.phone_verified)
+        return user
 
     def is_email_verified(self, provider, email) -> bool:
         """This site never assumes an address is verified.  The provider says.
@@ -1116,7 +1345,11 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                     reason="verified_owner_missing",
                 )
             # A provider-verified address no account claims at all is a
-            # genuinely new person: let allauth sign them up.
+            # genuinely new person: let allauth sign them up.  ``save_user``
+            # need not ask again for the addresses this check just cleared.
+            sociallogin._dtc_unclaimed_emails = frozenset(  # type: ignore[attr-defined]
+                email.lower() for email in emails
+            )
             return
         if len(candidate_ids) != 1:
             _deny_link(
@@ -1181,22 +1414,36 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 user_ids=(resolved_user.pk,),
             )
 
+        linked = False
+
+        def link(current: Any, unclaimed_password_signup: bool) -> None:
+            nonlocal linked
+            linked = True
+            _claim_unverified_password_signup(
+                current, verified_email, unclaimed=unclaimed_password_signup
+            )
+            _connect_social_account(request, sociallogin, current)
+            _flush_other_user_sessions(request, current)
+
         try:
             resolved_user = _activate_verified_identity(
                 resolved_user,
                 verified_email,
+                link=link,
+                stamp_login=True,
+                browser_timezone=browser_timezone_name(request) if request else "",
             )
         except IntegrityError:
+            if linked:
+                # The guards passed; a failure while linking is not an
+                # address conflict and is not reported as one.
+                raise
             _deny_link(
                 request=request,
                 sociallogin=sociallogin,
                 reason="normalized_email_conflict",
                 user_ids=(resolved_user.pk,),
             )
-        with transaction.atomic():
-            _claim_unverified_password_signup(resolved_user, verified_email)
-            sociallogin.connect(request, resolved_user)
-            _flush_other_user_sessions(request, resolved_user)
         provider = _provider_key(sociallogin)
         _audit_identity_outcome(
             action="accounts.identity.link_succeeded",

@@ -83,11 +83,15 @@ deployment. For rollback, stop the worker before restoring the previous web
 release; preserve durable intent rows for reconciliation. No DNS/CDN changes
 or secret deletion is needed.
 
-The host reminder schedule reconciles upcoming published events every minute.
-Provision each `event_registrants.DefaultEventHost` with the existing
-`events.Host` and the account's verified work `account.EmailAddress`.
-The planner assigns `EventHost(role="host")` and queues future configured
-intervals. Confirm the worker has
-`event_registrants.plan_host_reminders.every_minute` on its local allowlist
-when Relay schedule sync is off. Check the host send jobs and resulting mail
-delivery states using account IDs and job IDs only.
+The host schedule (`event_registrants.plan_host_reminders.every_minute`)
+makes each `event_registrants.DefaultEventHost` a normal attendee of every
+published upcoming event: it assigns `EventHost(role="host")`, gives the
+host's verified account a confirmed seat (source `default-event-host`) with the
+normal confirmation email, and then plans, claims and queues the attendee
+reminders for the hosts' seats only, through the same
+`event_registrants.send_reminder` jobs attendees use. A host who already holds
+a seat keeps it. Provision each `DefaultEventHost` with the existing
+`events.Host` and the account's verified work `account.EmailAddress`. Confirm
+the worker has the schedule on its local allowlist when Relay schedule sync is
+off. Check the host's `EventReminder` rows, send jobs and mail delivery states
+using account IDs and job IDs only.

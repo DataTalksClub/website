@@ -5,7 +5,6 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 
-from accounts.services.course_interest import course_page_downloads
 from content.social_images.subjects import course_card_from_course, og_image_url
 from core.robots import mark_cohort_page
 from courses.services.invite_links import (
@@ -14,6 +13,7 @@ from courses.services.invite_links import (
     remember_invite_visit,
 )
 from courses.views.course_page_context import (
+    cohort_public_or_none,
     course_family_page_context,
     course_family_page_data,
     course_page_context,
@@ -38,22 +38,58 @@ def course_view(
     cohort page.
     """
 
+    public = None
     if cohort_identifier is not None:
         from .shared_course import dispatch_two_segment_path
 
-        dispatched = dispatch_two_segment_path(request, course_slug, str(cohort_identifier))
-        if dispatched is not None:
-            return dispatched
+        # A module slug never equals a cohort identifier of the same family,
+        # so the cohort's own shared value answers first: a cohort page then
+        # costs one shared value instead of two (intake 2a615bbd).
+        public = cohort_public_or_none(course_slug, cohort_identifier)
+        if public is None:
+            dispatched = dispatch_two_segment_path(request, course_slug, str(cohort_identifier))
+            if dispatched is not None:
+                return dispatched
 
-    return _render_cohort_page(request, course_slug, cohort_identifier)
+    return _render_cohort_page(request, course_slug, cohort_identifier, public)
+
+
+def cohort_series_path(cohort) -> str:
+    """The public path of the cohort's course event series, or ``""``.
+
+    The authoritative binding is ``CohortSignupEvents.event_series`` (written by
+    cohort assignment and the backfill). Only a series whose public page
+    answers is linked: active, publicly listed, with a published event.
+    """
+
+    from community_base.events.models import Event
+
+    from event_registrants.models import CohortSignupEvents
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    slug = (
+        CohortSignupEvents.objects.filter(
+            cohort=cohort,
+            event_series__is_active=True,
+            event_series__visibility="public",
+        )
+        .values_list("event_series__slug", "event_series_id")
+        .first()
+    )
+    if slug is None or not slug[0]:
+        return ""
+    if not Event.objects.filter(event_series_id=slug[1], status__in=PUBLISHED_STATUSES).exists():
+        return ""
+    return f"/events/series/{slug[0]}"
 
 
 def _render_cohort_page(
     request: HttpRequest,
     course_slug: str,
     cohort_identifier: str | int | None,
+    public: dict | None = None,
 ) -> HttpResponse:
-    data = course_page_data(course_slug, request.user, cohort_identifier)
+    data = course_page_data(course_slug, request.user, cohort_identifier, public=public)
     # The canonical-URL context processor reads the routed cohort from here
     # instead of loading the same row again.
     request._resolved_cohort = data.course  # type: ignore[attr-defined]
@@ -63,6 +99,7 @@ def _render_cohort_page(
     # A cohort page ends on one closing call: the Academy stripe the Courses
     # section carries, not that and the site-wide tour band in a row.
     context["hide_tour_cta"] = True
+    context["cohort_events_url"] = cohort_series_path(data.course)
     response = render(
         request,
         "courses/course.html",
@@ -119,18 +156,23 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         context["family_registration_href"] = "#register"
         # The primary action's own register links jump to the section too.
         campaign_url = reverse("registration_campaign", args=[campaign.slug])
+        # A link that names an intent ("Start self-paced", "Notify me")
+        # becomes ``#register-<intent>``: the section's script presets the
+        # form's hidden intent from it (courses/registration.js).
+        context["family_register_self_paced_href"] = "#register-self_paced"
+        context["family_register_notify_href"] = "#register-notify"
         action = context.get("family_action")
         if action is not None:
             changes = {}
-            if getattr(action, "href", "") == campaign_url:
-                changes["href"] = "#register"
-            if getattr(action, "secondary_href", "") == campaign_url:
-                changes["secondary_href"] = "#register"
+            for field in ("href", "secondary_href"):
+                local = _on_page_register_href(getattr(action, field, ""), campaign_url)
+                if local:
+                    changes[field] = local
             if changes:
                 context["family_action"] = dataclasses.replace(action, **changes)
-    # The course's printable worksheet(s), each with the optional Weekly signup
-    # (minus any the owner pulled off this page).
-    context["course_downloads"] = course_page_downloads(family.slug, family.title)
+    # No resource/tracker promo on a course page (owner 2026-12-09: "please
+    # remove that from the course pages").  The worksheets keep their
+    # course_slug for the /resources catalogue.
     # The link preview: the course's in-app social card (/courses/<slug>/social).
     context["og_image_url"] = og_image_url("course", family.slug, course_card_from_course(family))
     return render(
@@ -138,3 +180,14 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         "courses/course_family.html",
         context,
     )
+
+
+def _on_page_register_href(href: str, campaign_url: str) -> str:
+    """``#register`` (or ``#register-<intent>``) for a link to this page's own campaign."""
+
+    if href == campaign_url:
+        return "#register"
+    prefix = f"{campaign_url}?intent="
+    if href.startswith(prefix):
+        return f"#register-{href.removeprefix(prefix)}"
+    return ""

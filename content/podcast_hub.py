@@ -21,6 +21,7 @@ holds; nothing is typed in by hand:
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
@@ -764,6 +765,7 @@ def guest_cards(
     *,
     records: tuple[dict[str, Any], ...] | list[dict[str, Any]] = (),
     current_slug: str = "",
+    speaker_titles: Mapping[str, str] | None = None,
 ) -> tuple[GuestCard, ...]:
     """Each guest with their role line, their links' marks and other episodes.
 
@@ -809,7 +811,7 @@ def guest_cards(
     return tuple(
         GuestCard(
             guest=guest,
-            role=guest_role(guest.summary),
+            role=(speaker_titles or {}).get(guest.key) or guest_role(guest.summary),
             links=tuple(
                 GuestProfileLink(label=link.label, url=link.url, icon=_link_icon(link.url))
                 for link in guest.profile_links

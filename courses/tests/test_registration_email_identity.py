@@ -323,14 +323,23 @@ class AddressLockTests(EmailIdentityBase):
             self.assertEqual(claim("mixed@example.com")[1], email_verification.CONFIRMED)
         self.assertEqual(EmailVerification.objects.count(), 1)
 
-    def test_a_first_contact_claim_is_two_statements(self):
+    def test_a_claim_is_one_statement_in_every_state(self):
         from django.db import transaction
         from django.test.utils import CaptureQueriesContext
 
         with transaction.atomic():
             with CaptureQueriesContext(connection) as queries:
                 email_verification.claim("first@example.com")
-        self.assertEqual(len(queries), 2, [q["sql"] for q in queries.captured_queries])
+        # One upsert (intake 921b7eb3): first contact, awaiting, confirmed.
+        self.assertEqual(len(queries), 1, [q["sql"] for q in queries.captured_queries])
+        for _state in ("awaiting", "confirmed"):
+            with transaction.atomic():
+                with CaptureQueriesContext(connection) as queries:
+                    email_verification.claim("first@example.com")
+            self.assertEqual(len(queries), 1, [q["sql"] for q in queries.captured_queries])
+            EmailVerification.objects.filter(email_normalized="first@example.com").update(
+                confirmed_at=timezone.now()
+            )
 
 
 class BackfillTests(EmailIdentityBase):

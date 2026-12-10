@@ -27,11 +27,7 @@
     chapters) are hashed, minified, immutable-cached feature sheets rather
     than an inline <style> (intake 1c968197).
   {% endcomment %}
-  {% if course_downloads %}
-    {% design_system_css "course-registration" "course-family" "course-download" %}
-  {% else %}
-    {% design_system_css "course-registration" "course-family" %}
-  {% endif %}
+  {% design_system_css "course-registration" "course-family" %}
 {% endblock %}
 
 {% block page_styles %}
@@ -77,7 +73,7 @@
           <div class="band-head">
             <div>
               <h2 id="register-heading">How the course works</h2>
-              <p>Two free ways to take this course — join a live cohort or start on your own today.</p>
+              <p>Two free ways to take this course: join a live cohort or start on your own today.</p>
             </div>
           </div>
           <div class="family-join{% if self_paced_cohort or materials_url %} has-two{% endif %}">
@@ -100,7 +96,7 @@
                   <li>Weekly schedule, deadlines, and cohort leaderboard</li>
                   <li>Graded homework and a peer-reviewed final project</li>
                   <li>Certificate of completion when you pass the project</li>
-                  <li>Dedicated cohort Slack channel and community support</li>
+                  <li>Cohort Slack channel and community support, once your Slack request is approved</li>
                 </ul>
                 {% if registration_specs %}
                   <dl class="family-spec-rows">
@@ -136,10 +132,10 @@
                 <span class="chip chip-plain">Self-paced</span>
                 {% if self_paced_cohort %}
                   <h3>Learn at your own pace now</h3>
-                  <p>Start immediately with all course materials open — no deadlines and no waiting for the next cohort.</p>
+                  <p>All course materials are open now. There are no deadlines, and you don't wait for the next cohort.</p>
                 {% elif materials_on_platform %}
                   <h3>Learn at your own pace now</h3>
-                  <p>Every module, video, and lesson is open on the platform right now — no account needed.</p>
+                  <p>Every module, video, and lesson is open now, and you don't need an account.</p>
                 {% else %}
                   <h3>Learn at your own pace now</h3>
                   <p>Every video, module, and homework is open in the course repository right now.</p>
@@ -181,8 +177,6 @@
           {% include "courses/_registration_panel.html" %}
         </section>
       {% endif %}
-
-      {% include "courses/_family_downloads.html" %}
 
       {% if family_state_driven %}
         {% if family_course_state.past_editions %}

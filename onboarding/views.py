@@ -1,0 +1,333 @@
+"""The onboarding pages: questionnaire, check your email, confirm, result.
+
+Every page is private (no-store, noindex, same-origin referrer): the confirm
+path carries an opaque token and the others show a person's own request.
+The confirm link's GET only shows the page; the one button's POST completes,
+so a mail scanner that follows the link confirms nobody.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import wraps
+from typing import Any
+from urllib.parse import urlencode
+
+from django.contrib.auth import login
+from django.core.exceptions import ValidationError
+from django.http import Http404, HttpRequest, HttpResponse
+from django.shortcuts import redirect, render
+from django.urls import reverse
+from django.views.decorators.cache import never_cache
+from django.views.decorators.http import require_http_methods
+
+from accounts.services import newsletter_consent
+
+from . import services
+from .forms import EntranceForm
+from .models import PendingIntent
+from .partner_codes import remembered_code_value, usable_code
+from .partners import PARTNER_CODE_KEY, clean_partner_code
+from .registry import ActionHandler, get_handler
+
+SESSION_INTENTS = "onboarding_intents"
+#: An address typed into the newsletter form, carried to the questionnaire.
+SESSION_EMAIL = "onboarding_email"
+MAX_REMEMBERED = 10
+LOGIN_BACKEND = "accounts.backends.DurableAccountBackend"
+
+
+def private(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
+    @wraps(view)
+    @never_cache
+    def wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponse:
+        response = view(request, *args, **kwargs)
+        response["Referrer-Policy"] = "same-origin"
+        response["X-Robots-Tag"] = "noindex, nofollow"
+        return response
+
+    return wrapped
+
+
+def _remember(request: HttpRequest, intent: PendingIntent) -> None:
+    known = [value for value in request.session.get(SESSION_INTENTS, []) if isinstance(value, str)]
+    public_id = str(intent.public_id)
+    if public_id in known:
+        known.remove(public_id)
+    known.append(public_id)
+    request.session[SESSION_INTENTS] = known[-MAX_REMEMBERED:]
+
+
+def _owned(request: HttpRequest, public_id: Any) -> PendingIntent:
+    """An intent this browser started or confirmed; anything else is a 404."""
+
+    if str(public_id) not in request.session.get(SESSION_INTENTS, []):
+        raise Http404("Unknown request.")
+    intent = PendingIntent.objects.filter(public_id=public_id).select_related("user").first()
+    if intent is None:
+        raise Http404("Unknown request.")
+    return intent
+
+
+def _handler_or_404(action: str) -> ActionHandler:
+    handler = get_handler(action)
+    if handler is None:
+        raise Http404("Unknown signup.")
+    return handler
+
+
+def _signed_in(request: HttpRequest) -> Any:
+    return request.user if request.user.is_authenticated else None
+
+
+def _finish(request: HttpRequest, intent: PendingIntent) -> HttpResponse:
+    """A Slack visitor signed in as the request's owner returns to the request."""
+
+    user = _signed_in(request)
+    handler = get_handler(intent.action)
+    if (
+        user is not None
+        and user.pk == intent.user_id
+        and handler is not None
+        and handler.return_to_result
+        and intent.result_url.startswith("/")
+    ):
+        return redirect(intent.result_url)
+    return redirect("onboarding:done", public_id=intent.public_id)
+
+
+def _start_context(request: HttpRequest, source: Any) -> dict[str, str]:
+    """The opaque context a start link may carry: a member invitation, a partner code."""
+
+    context: dict[str, str] = {}
+    invite = source.get("invite")
+    if isinstance(invite, str) and invite:
+        context["invite"] = invite
+    # A partner link (/p/<code>/) lands with ?partner=; ?code= is the alias.
+    code = clean_partner_code(source.get("partner")) or clean_partner_code(source.get("code"))
+    if not code:
+        code = remembered_code_value(request)
+    if code:
+        context[PARTNER_CODE_KEY] = code
+    return context
+
+
+@private
+@require_http_methods(["GET", "HEAD", "POST"])
+def start(request: HttpRequest, action: str) -> HttpResponse:
+    handler = _handler_or_404(action)
+    user = _signed_in(request)
+    editing = request.method != "POST" and request.GET.get("edit") == "1"
+    editing = editing or request.POST.get("edit") == "1"
+    reuse = user is not None and not editing and services.member_can_reuse(user)
+    answers = services.answers_for(user)
+    already_subscribed = (
+        handler.newsletter_is_action
+        and user is not None
+        and newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_ACTIVE
+    )
+    ask_newsletter = handler.newsletter_is_action or (
+        user is None or newsletter_consent.registration_asks_newsletter(user)
+    )
+    initial: dict[str, Any] = {}
+    if user is None:
+        initial["email"] = request.session.get(SESSION_EMAIL, "")
+    elif answers is not None:
+        initial.update(
+            who=answers.who, what=answers.what, work=answers.work, not_working=answers.not_working
+        )
+    form = EntranceForm(
+        request.POST if request.method == "POST" else None,
+        initial=initial,
+        ask_email=user is None,
+        ask_newsletter=ask_newsletter and not already_subscribed,
+        newsletter_required=handler.newsletter_is_action,
+        reuse=reuse,
+    )
+    start_context = _start_context(
+        request, request.POST if request.method == "POST" else request.GET
+    )
+    if request.method == "POST" and not already_subscribed and form.is_valid():
+        cleaned = form.cleaned_data
+        try:
+            intent = services.start_intent(
+                action=handler.kind,
+                email=cleaned.get("email", ""),
+                user=user,
+                entrance=None if reuse else services.entrance_payload(cleaned),
+                context=start_context,
+                newsletter=cleaned.get("newsletter") is True,
+            )
+        except services.IntentError as error:
+            form.add_error(None, _INTENT_ERRORS.get(error.code, _INTENT_ERRORS["ambiguous"]))
+        except ValidationError as error:
+            form.add_error(None, error)
+        else:
+            request.session.pop(SESSION_EMAIL, None)
+            _remember(request, intent)
+            if intent.completed_at is not None:
+                return _finish(request, intent)
+            return redirect("onboarding:sent", public_id=intent.public_id)
+    return render(
+        request,
+        "onboarding/start.html",
+        {
+            "handler": handler,
+            "form": form,
+            "reuse": reuse,
+            "answers": answers if reuse else None,
+            "already_subscribed": already_subscribed,
+            "start_context": start_context,
+            "partner_code": usable_code(start_context.get(PARTNER_CODE_KEY)),
+            "login_url": _login_url(request.get_full_path()),
+            "needs_verification": user is not None and not services.member_email_verified(user),
+        },
+    )
+
+
+_INTENT_ERRORS = {
+    "changed": "Your account email changed. Start again to confirm the new address.",
+    "ambiguous": (
+        "We could not match this address to one account. "
+        "Email alexey@datatalks.club and we will sort it out."
+    ),
+    "expired": "This request has expired. Start again and we will send a new link.",
+}
+
+
+def _login_url(next_path: str) -> str:
+    return f"{reverse('login')}?{urlencode({'next': next_path})}"
+
+
+@private
+@require_http_methods(["GET", "HEAD", "POST"])
+def sent(request: HttpRequest, public_id: Any) -> HttpResponse:
+    intent = _owned(request, public_id)
+    if intent.completed_at is not None:
+        return redirect("onboarding:done", public_id=intent.public_id)
+    status = services.resend(intent) if request.method == "POST" else ""
+    if status:
+        intent.refresh_from_db()
+    return render(
+        request,
+        "onboarding/sent.html",
+        {
+            "intent": intent,
+            "handler": _handler_or_404(intent.action),
+            "resend_status": status,
+        },
+    )
+
+
+@private
+@require_http_methods(["GET", "HEAD", "POST"])
+def confirm(request: HttpRequest, token: str) -> HttpResponse:
+    intent = services.intent_for_token(token)
+    if intent is None:
+        return _confirm_page(request, None, "invalid", status=404)
+    if intent.completed_at is not None:
+        _remember(request, intent)
+        return redirect("onboarding:done", public_id=intent.public_id)
+    if request.method == "POST" and request.POST.get("action") == "decline":
+        services.decline(intent)
+        return _confirm_page(request, None, "declined")
+    if request.method == "POST" and request.POST.get("action") == "resend":
+        resend_status = services.resend(intent)
+        return _confirm_page(request, intent, "resent", resend_status=resend_status)
+    if not services.is_usable(intent):
+        return _confirm_page(request, intent, "expired", status=410)
+    if request.method != "POST":
+        return _confirm_page(request, intent, "ready")
+    try:
+        completion = services.complete_intent(intent, proven=True)
+    except services.IntentError as error:
+        status = 410 if error.code == "expired" else 409
+        return _confirm_page(request, intent, error.code, status=status)
+    if completion.created_account and not request.user.is_authenticated:
+        login(request, completion.user, backend=LOGIN_BACKEND)
+    _remember(request, completion.intent)
+    return _finish(request, completion.intent)
+
+
+def _confirm_page(
+    request: HttpRequest,
+    intent: PendingIntent | None,
+    outcome: str,
+    *,
+    status: int = 200,
+    resend_status: str = "",
+) -> HttpResponse:
+    handler = get_handler(intent.action) if intent is not None else None
+    return render(
+        request,
+        "onboarding/confirm.html",
+        {
+            "intent": intent,
+            "handler": handler,
+            "outcome": outcome,
+            "resend_status": resend_status,
+            "error_message": _INTENT_ERRORS.get(outcome, ""),
+        },
+        status=status,
+    )
+
+
+@private
+@require_http_methods(["GET", "HEAD"])
+def done(request: HttpRequest, public_id: Any) -> HttpResponse:
+    intent = _owned(request, public_id)
+    if intent.completed_at is None:
+        return redirect("onboarding:sent", public_id=intent.public_id)
+    user = _signed_in(request)
+    signed_in_owner = user is not None and user.pk == intent.user_id
+    return render(
+        request,
+        "onboarding/done.html",
+        {
+            "intent": intent,
+            "handler": _handler_or_404(intent.action),
+            "signed_in_owner": signed_in_owner,
+            "login_url": _login_url(intent.result_url or "/"),
+            "slack_url": reverse("slack-access:application"),
+        },
+    )
+
+
+def slack_entry(request: HttpRequest) -> HttpResponse:
+    """``/community/slack/``: anyone without a request starts on the questionnaire.
+
+    A visitor (anonymous) and a member with no Slack request yet go to the
+    onboarding questionnaire, carrying a member invitation (``?invite=``) or
+    partner code (``?partner=``, or ``?code=``).  Everything else -- a member with a request,
+    and every POST -- is the Slack request page itself.
+    """
+
+    from slack_access.models import Application
+    from slack_access.views import application
+
+    if request.method in {"GET", "HEAD"}:
+        user = _signed_in(request)
+        starts_onboarding = user is None or not (
+            Application.objects.filter(user=user).exists()
+            # A completed Slack onboarding that could not open a request
+            # (a revoked account) shows the request page's own explanation.
+            or PendingIntent.objects.filter(
+                user=user, action="slack", completed_at__isnull=False
+            ).exists()
+        )
+        if starts_onboarding:
+            target = reverse("onboarding:start", args=["slack"])
+            # Carry the link's own parameters as they came (the partner link
+            # uses ?partner=); the questionnaire resolves them.
+            query = {}
+            for key in ("invite", "partner", "code"):
+                value = request.GET.get(key)
+                if not value:
+                    continue
+                if key == "invite" or clean_partner_code(value):
+                    query[key] = value
+            response = redirect(f"{target}?{urlencode(query)}" if query else target)
+            response["Cache-Control"] = "private, no-store, max-age=0"
+            response["Referrer-Policy"] = "same-origin"
+            return response
+    return application(request)

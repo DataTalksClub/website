@@ -8,6 +8,7 @@ would silently assert the pin rather than the behaviour under test.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta
 
@@ -15,6 +16,7 @@ from courses.models.cohort import Cohort, CohortBuildItem, Course
 from courses.models.curriculum import Module
 from courses.models.homework import Homework
 from courses.models.project import Project
+from courses.models.shared_curriculum import SharedCurriculum, SharedModule
 
 
 def make_family(slug: str, title: str, *, visible: bool = True) -> Course:
@@ -27,6 +29,35 @@ def make_family(slug: str, title: str, *, visible: bool = True) -> Course:
         family.visible = visible
         family.save(update_fields=["title", "visible"])
     return family
+
+
+def make_shared_modules(family: Course, count: int, *, unpublished: int = 0) -> None:
+    """Give a family a shared curriculum of ``count`` published modules.
+
+    ``Course.duration_weeks`` counts them: (modules + 1) + 3 x projects to pass.
+    ``unpublished`` adds modules that are not published, which it skips.
+    """
+
+    def provenance(path: str) -> dict[str, str]:
+        return {
+            "source_content_id": str(uuid.uuid4()),
+            "source_path": path,
+            "source_commit_sha": "a" * 40,
+            "source_checksum": "b" * 64,
+        }
+
+    curriculum = SharedCurriculum.objects.create(
+        course=family, parser_version="course-repository-v2", **provenance("course.yaml")
+    )
+    for position in range(count + unpublished):
+        SharedModule.objects.create(
+            curriculum=curriculum,
+            position=position,
+            slug=f"{position + 1:02d}-module",
+            title=f"Module {position + 1}",
+            published=position < count,
+            **provenance(f"{position + 1:02d}-module/module.yaml"),
+        )
 
 
 def drop_cohort(slug: str) -> None:

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from accounts.capabilities import OAUTH_PROVIDER_CAPABILITIES
+from content.resource_capabilities import RESOURCE_CAPABILITIES
 from core.audit_queries import (
     AUDIT_EXPORT_MAX_ROWS,
     audit_field_policy,
@@ -27,12 +28,14 @@ from core.navigation import SITE_NAVIGATION_CAPABILITIES
 from core.operational_settings_service import OPERATIONAL_SETTING_CAPABILITIES
 from core.site_settings import SITE_SETTING_CAPABILITIES
 from core.sponsors import SPONSOR_CAPABILITIES
-from courses.catalog_capabilities import COURSE_CATALOG_CAPABILITIES
+from courses.catalog_capabilities import COURSE_CATALOG_CAPABILITIES, PROJECT_REPO_CAPABILITIES
 from courses.certificate_capabilities import CERTIFICATE_TEMPLATE_CAPABILITIES
 from courses.certificate_generation_capabilities import CERTIFICATE_GENERATION_CAPABILITIES
 from courses.instructor_capabilities import COURSE_INSTRUCTOR_CAPABILITIES
 from courses.launch_capabilities import LAUNCH_CAPABILITIES
 from courses.peer_review_capabilities import PEER_REVIEW_ADMIN_CAPABILITIES
+from courses.project_enrichment_capabilities import PROJECT_ENRICHMENT_CAPABILITIES
+from courses.self_paced_capabilities import COURSE_SELF_PACED_CAPABILITIES
 from courses.sponsor_capabilities import COURSE_SPONSOR_CAPABILITIES
 from event_qna.capabilities import QNA_CAPABILITIES
 from events.admin_capabilities import EVENT_ADMIN_CAPABILITIES
@@ -44,6 +47,7 @@ from management_auth.policies import (
 )
 from management_auth.runtime_capabilities import CREDENTIAL_RUNTIME_CAPABILITIES
 from slack_access.capabilities import SLACK_CAPABILITIES
+from slack_access.join_capabilities import MEMBER_JOIN_CAPABILITIES
 
 
 def studio_audit_factory() -> dict[str, Any]:
@@ -184,9 +188,13 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *LAUNCH_CAPABILITIES,
         *PEER_REVIEW_ADMIN_CAPABILITIES,
         *COURSE_INSTRUCTOR_CAPABILITIES,
+        *COURSE_SELF_PACED_CAPABILITIES,
         *COURSE_SPONSOR_CAPABILITIES,
+        *PROJECT_ENRICHMENT_CAPABILITIES,
         *CERTIFICATE_TEMPLATE_CAPABILITIES,
         *COURSE_CATALOG_CAPABILITIES,
+        *PROJECT_REPO_CAPABILITIES,
+        *RESOURCE_CAPABILITIES,
         *CERTIFICATE_GENERATION_CAPABILITIES,
         STUDIO_HOME,
         STUDIO_AUDIT,
@@ -202,6 +210,7 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *EVENT_ADMIN_CAPABILITIES,
         *QNA_CAPABILITIES,
         *SLACK_CAPABILITIES,
+        *MEMBER_JOIN_CAPABILITIES,
         *CREDENTIAL_FIXTURE_CAPABILITIES,
     ),
     resolved_high_risk_policies=resolved_high_risk_policy_keys(),

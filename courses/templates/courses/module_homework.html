@@ -60,7 +60,7 @@
                 </p>
                 {% if archive_cohort and archive_homework %}
                   <p>
-                    <a class="band-link" href="{% url 'cohort_homework' course_family.slug archive_cohort.identifier archive_homework.slug %}" data-testid="archive-link">{{ archive_cohort.identifier }} cohort archive: homework with answers →</a>
+                    <a class="band-link" href="{% url 'cohort_homework' course_family.slug archive_cohort.identifier archive_homework.slug %}?homework_view=classic" data-testid="archive-link">{{ archive_cohort.identifier }} cohort archive: homework with answers →</a>
                   </p>
                 {% endif %}
               </div>
@@ -74,41 +74,33 @@
               {% endif %}
             {% endif %}
 
-            {% if embedded.sections.intro_html %}
-              <article class="prose prose-reading eh-instructions">
-                {{ embedded.sections.intro_html|safe }}
-              </article>
-            {% endif %}
-
             {% if embedded_editable %}
-              <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-section" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
+              <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-form" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
                 {% csrf_token %}
                 <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
                 <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
-                <div class="eh-section-head">
-                  <h2>Questions</h2>
-                  <p class="mono-note" data-autosave-status aria-live="polite">Answers save as you go.</p>
-                </div>
-                {% include "courses/_embedded_questions.html" %}
-                {% if embedded.sections.closing_html %}
-                  <div class="prose prose-reading">
-                    {{ embedded.sections.closing_html|safe }}
-                  </div>
-                {% endif %}
+                <p class="eh-progress mono-note" aria-live="polite">
+                  <span data-answered-count>{{ embedded_answered }}</span> of {{ embedded_rows|length }} answered · <span data-autosave-status>answers save as you go</span>
+                </p>
+                <article class="prose prose-reading eh-doc">
+                  {{ embedded.sections.intro_html|safe }}
+                  {% include "courses/_embedded_questions.html" %}
+                  {{ embedded.sections.closing_html|safe }}
+                </article>
                 {% if embedded_mode == "live" %}
                   <section class="eh-final" aria-labelledby="review-heading" id="review">
                     <h2 id="review-heading">Review and submit</h2>
                     {% if learning_in_public %}
-                      <div class="eh-question" data-question-key="learning-in-public" data-question-kind="long_text" data-save-url="{{ learning_in_public.save_url }}">
+                      <div class="eh-field" data-question-key="learning-in-public" data-question-kind="long_text" data-save-url="{{ learning_in_public.save_url }}">
                         <label class="field-label" for="learning-in-public">Learning in public links (one per line, up to {{ learning_in_public.cap }})</label>
-                        <textarea class="field-input" id="learning-in-public" name="learning-in-public" rows="4" data-answer-input>{{ learning_in_public.value }}</textarea>
+                        <textarea class="field-input" id="learning-in-public" name="learning-in-public" rows="3" data-answer-input>{{ learning_in_public.value }}</textarea>
                       </div>
                     {% endif %}
                     {% for item in final_fields %}
-                      <div>
+                      <div class="eh-field">
                         <label class="field-label" for="final-{{ item.field.key }}">{{ item.field.label }}{% if item.field.required %} (required){% endif %}</label>
                         {% if item.field.type == "textarea" %}
-                          <textarea class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" rows="4">{{ item.value }}</textarea>
+                          <textarea class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" rows="3">{{ item.value }}</textarea>
                         {% else %}
                           <input class="field-input" id="final-{{ item.field.key }}" name="{{ item.field.key }}" type="{% if item.field.type == 'url' %}url{% else %}text{% endif %}" value="{{ item.value }}"{% if item.field.required %} required{% endif %}>
                         {% endif %}
@@ -126,17 +118,11 @@
                 {% endif %}
               </form>
             {% else %}
-              <div class="eh-section">
-                <div class="eh-section-head">
-                  <h2>Questions</h2>
-                </div>
+              <article class="prose prose-reading eh-doc">
+                {{ embedded.sections.intro_html|safe }}
                 {% include "courses/_embedded_questions.html" %}
-                {% if embedded.sections.closing_html %}
-                  <div class="prose prose-reading">
-                    {{ embedded.sections.closing_html|safe }}
-                  </div>
-                {% endif %}
-              </div>
+                {{ embedded.sections.closing_html|safe }}
+              </article>
             {% endif %}
 
             <nav class="lesson-nav" aria-label="Module reading navigation">

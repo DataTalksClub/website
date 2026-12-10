@@ -2,6 +2,7 @@ from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 
 from slack_access import admin_api as slack_api
+from slack_access import join_admin_api as slack_join_api
 
 from . import (
     catalog_views,
@@ -11,24 +12,28 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    project_enrichment_views,
+    project_repo_views,
+    resource_views,
+    self_paced_views,
     views,
 )
 
 
 @csrf_exempt
-def slack_member_ban(request, *args, **kwargs):
+def slack_destination(request, *args, **kwargs):
     if request.method in {"GET", "HEAD"}:
-        return slack_api.member_preview(request, *args, **kwargs)
-    return slack_api.member_ban(request, *args, **kwargs)
+        return slack_api.destination_status(request, *args, **kwargs)
+    return slack_api.destination_rotate(request, *args, **kwargs)
 
 
-slack_member_ban.management_capability_keys = (  # type: ignore[attr-defined]
-    "slack.members.preview",
-    "slack.members.ban",
+slack_destination.management_capability_keys = (  # type: ignore[attr-defined]
+    "slack.destination.status",
+    "slack.destination.rotate",
 )
-slack_member_ban.management_capability_views = {  # type: ignore[attr-defined]
-    "GET": slack_api.member_preview,
-    "POST": slack_api.member_ban,
+slack_destination.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": slack_api.destination_status,
+    "POST": slack_api.destination_rotate,
 }
 
 
@@ -145,6 +150,23 @@ course_instructors.management_capability_views = {  # type: ignore[attr-defined]
 
 
 @csrf_exempt
+def project_facets_item(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return project_enrichment_views.project_facets(request, *args, **kwargs)
+    return project_enrichment_views.project_facets_set(request, *args, **kwargs)
+
+
+project_facets_item.management_capability_keys = (  # type: ignore[attr-defined]
+    "courses.project_facets.read",
+    "courses.project_facets.write",
+)
+project_facets_item.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": project_enrichment_views.project_facets,
+    "PUT": project_enrichment_views.project_facets_set,
+}
+
+
+@csrf_exempt
 def course_catalog(request, *args, **kwargs):
     if request.method in {"GET", "HEAD"}:
         return catalog_views.course_catalog_read(request, *args, **kwargs)
@@ -175,6 +197,23 @@ cohort_project.management_capability_keys = (  # type: ignore[attr-defined]
 cohort_project.management_capability_views = {  # type: ignore[attr-defined]
     "GET": catalog_views.cohort_project_read,
     "PATCH": catalog_views.cohort_project_update,
+}
+
+
+@csrf_exempt
+def course_self_paced(request, *args, **kwargs):
+    if request.method in {"GET", "HEAD"}:
+        return self_paced_views.course_self_paced_read(request, *args, **kwargs)
+    return self_paced_views.course_self_paced_open(request, *args, **kwargs)
+
+
+course_self_paced.management_capability_keys = (  # type: ignore[attr-defined]
+    "courses.self_paced.read",
+    "courses.self_paced.open",
+)
+course_self_paced.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": self_paced_views.course_self_paced_read,
+    "POST": self_paced_views.course_self_paced_open,
 }
 
 
@@ -375,8 +414,39 @@ urlpatterns = [
         slack_api.application_review,
         name="admin-slack-review",
     ),
-    path("slack/members/<uuid:member_id>/ban", slack_member_ban, name="admin-slack-ban"),
+    path(
+        "slack/applications/<uuid:application_id>/linkedin-review",
+        slack_api.linkedin_review,
+        name="admin-slack-linkedin-review",
+    ),
+    path(
+        "slack/branches/<str:slack_user_id>/",
+        slack_api.branch_preview,
+        name="admin-slack-branch",
+    ),
+    path(
+        "slack/branches/<str:slack_user_id>/suspend",
+        slack_api.branch_suspend,
+        name="admin-slack-branch-suspend",
+    ),
+    path(
+        "slack/members/<str:slack_user_id>/slack-status",
+        slack_api.slack_status,
+        name="admin-slack-member-status",
+    ),
     path("slack/joins", slack_api.join_report, name="admin-slack-joins"),
+    path("slack/member-joins", slack_join_api.member_join_report, name="admin-slack-member-joins"),
+    path(
+        "slack/member-joins/mode",
+        slack_join_api.member_join_mode,
+        name="admin-slack-member-join-mode",
+    ),
+    path(
+        "slack/member-joins/<int:join_id>/outcome",
+        slack_join_api.member_join_outcome,
+        name="admin-slack-member-join-outcome",
+    ),
+    path("slack/destination", slack_destination, name="admin-slack-destination"),
     path("events", events_collection, name="admin-event-list"),
     path("event-series", event_series_collection, name="admin-event-series-list"),
     path("event-series/<str:series_ref>", event_series_item, name="admin-event-series-detail"),
@@ -391,31 +461,44 @@ urlpatterns = [
         name="admin-event-series-detach",
     ),
     path("events/speakers", speakers_collection, name="admin-event-speaker-list"),
-    path("events/<uuid:event_id>", event_item, name="admin-event-detail"),
-    path("events/<uuid:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
-    path("events/<uuid:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),
     path(
-        "events/<uuid:event_id>/complete", event_views.event_complete, name="admin-event-complete"
+        "events/speakers/<str:short>", event_views.speaker_update, name="admin-event-speaker-update"
     ),
-    path("events/<uuid:event_id>/banner", event_views.event_banner, name="admin-event-banner"),
+    # Literal ``events/...`` routes come before ``events/<str:event_id>``: an event
+    # route accepts the event's UUID, public id or slug (intake cc786590).
     path(
-        "events/<uuid:event_id>/pictures",
+        "events/identities",
+        event_identity_collection,
+        name="event-identity-list",
+    ),
+    path(
+        "events/identities/<uuid:event_id>",
+        views.event_identity_detail,
+        name="event-identity-detail",
+    ),
+    path("events/<str:event_id>", event_item, name="admin-event-detail"),
+    path("events/<str:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
+    path("events/<str:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),
+    path("events/<str:event_id>/complete", event_views.event_complete, name="admin-event-complete"),
+    path("events/<str:event_id>/banner", event_views.event_banner, name="admin-event-banner"),
+    path(
+        "events/<str:event_id>/pictures",
         event_views.event_pictures,
         name="admin-event-pictures",
     ),
     path(
-        "events/<uuid:event_id>/registrants",
+        "events/<str:event_id>/registrants",
         event_views.event_registrants,
         name="admin-event-registrants",
     ),
     path(
-        "events/<uuid:event_id>/attendance",
+        "events/<str:event_id>/attendance",
         event_views.event_attendance,
         name="admin-event-attendance",
     ),
-    path("events/<uuid:event_id>/message", event_views.event_message, name="admin-event-message"),
+    path("events/<str:event_id>/message", event_views.event_message, name="admin-event-message"),
     path(
-        "events/<uuid:event_id>/reminders",
+        "events/<str:event_id>/reminders",
         event_views.event_reminders,
         name="admin-event-reminders",
     ),
@@ -454,16 +537,6 @@ urlpatterns = [
         name="admin-sponsor-export",
     ),
     path("credentials", credential_collection, name="admin-credential-list"),
-    path(
-        "events/identities",
-        event_identity_collection,
-        name="event-identity-list",
-    ),
-    path(
-        "events/identities/<uuid:event_id>",
-        views.event_identity_detail,
-        name="event-identity-detail",
-    ),
     path(
         "events/<int:event_id>/qna",
         event_qna_collection,
@@ -510,6 +583,42 @@ urlpatterns = [
         name="admin-course-sponsors-set",
     ),
     path(
+        "project-enrichment",
+        csrf_exempt(project_enrichment_views.project_enrichment),
+        name="admin-project-enrichment",
+    ),
+    path(
+        "project-enrichment/set",
+        csrf_exempt(project_enrichment_views.project_enrichment_set),
+        name="admin-project-enrichment-set",
+    ),
+    path(
+        "project-enrichment/import",
+        csrf_exempt(project_enrichment_views.project_enrichment_import),
+        name="admin-project-enrichment-import",
+    ),
+    path(
+        "project-enrichment/missing",
+        csrf_exempt(project_enrichment_views.project_enrichment_missing),
+        name="admin-project-enrichment-missing",
+    ),
+    path("project-enrichment/facets", project_facets_item, name="admin-project-facets"),
+    path(
+        "project-enrichment/facets/import",
+        csrf_exempt(project_enrichment_views.project_facets_import),
+        name="admin-project-facets-import",
+    ),
+    path(
+        "project-enrichment/facets/vocabulary",
+        csrf_exempt(project_enrichment_views.project_facets_vocabulary),
+        name="admin-project-facets-vocabulary",
+    ),
+    path(
+        "project-enrichment/facets/queue",
+        csrf_exempt(project_enrichment_views.project_facets_queue),
+        name="admin-project-facets-queue",
+    ),
+    path(
         "courses/<slug:slug>/certificate-template",
         course_certificate_template,
         name="admin-course-certificate-template",
@@ -519,6 +628,11 @@ urlpatterns = [
         course_instructors,
         name="admin-course-instructors",
     ),
+    path(
+        "courses/<slug:slug>/self-paced",
+        course_self_paced,
+        name="admin-course-self-paced",
+    ),
     path("certificates", certificate_list, name="admin-certificate-list"),
     path(
         "courses/<slug:slug>/catalog",
@@ -526,6 +640,14 @@ urlpatterns = [
         name="admin-course-catalog",
     ),
     path("course-catalog", catalog_views.course_catalog_list, name="admin-course-catalog-list"),
+    path("resources", resource_views.resource_list, name="admin-resource-list"),
+    path("project-repos", project_repo_views.project_repo_list, name="admin-project-repo-list"),
+    path(
+        "project-repos/<int:submission_id>",
+        project_repo_views.project_repo_update,
+        name="admin-project-repo-update",
+    ),
+    path("resources/<slug:slug>", resource_views.resource_detail, name="admin-resource-detail"),
     path(
         "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>",
         cohort_project,

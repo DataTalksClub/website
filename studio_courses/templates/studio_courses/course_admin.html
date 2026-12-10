@@ -55,6 +55,9 @@
       <a href="{% url 'studio_courses_signup_events' course.slug %}" title="Events signups are registered for" class="cta cta-secondary cta-compact">
         Signup events
       </a>
+      <a href="{% url 'community_base_mail_announcement_compose' scope_type='course_cohort' scope_id=course.pk %}" title="Send a service announcement to enrolled learners" class="cta cta-secondary cta-compact">
+        Send announcement
+      </a>
       {% if primary_campaign %}
         <a href="{% url 'studio_courses_campaign_edit' primary_campaign.slug %}" title="Manage registration landing page" class="cta cta-secondary cta-compact">
           Landing page

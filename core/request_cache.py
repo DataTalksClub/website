@@ -36,10 +36,18 @@ from typing import Any
 _request_memo: ContextVar[dict[Hashable, Any] | None] = ContextVar("dtc_request_memo", default=None)
 
 
-def bind_request_memo() -> Token:
-    """Bind a fresh memo dict for one request; reset it with the token."""
+#: Memo key holding the request's path for a ``GET``/``HEAD`` (absent otherwise);
+#: ``core.shared_public_cache`` keys its per-page prefetch list on it.
+READ_PATH_MEMO_KEY = ("core.request_cache", "read_path")
 
-    return _request_memo.set({})
+
+def bind_request_memo(read_path: str | None = None) -> Token:
+    """Bind a fresh memo dict for one request; reset it with the token.
+
+    ``read_path`` is the path of a ``GET``/``HEAD`` request, if any.
+    """
+
+    return _request_memo.set({READ_PATH_MEMO_KEY: read_path} if read_path else {})
 
 
 def reset_request_memo(token: Token) -> None:

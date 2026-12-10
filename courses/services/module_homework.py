@@ -1,11 +1,13 @@
 """Homework questions embedded in the cohort-free course content.
 
-A course with ``Course.embedded_homework`` on serves each shared module's
-homework at ``/courses/<course>/<module>/homework`` and, for a question the
-course repository anchors to a lesson (``Question.lesson``), on that lesson
-page too.  The question text stays on its one cohort-owned ``Question`` row:
-this module only decides *which* cohort's homework a reader sees and *what*
-they may do with it.
+Every shared course serves each shared module's homework at
+``/courses/<course>/<module>/homework`` and, for a question the course
+repository anchors to a lesson (``Question.lesson``), on that lesson page too:
+the homework as course content.  ``Course.embedded_homework`` decides only
+whether a running cohort's open homework is answered and submitted there
+(``courses.views.module_homework``).  The question text stays on its one
+cohort-owned ``Question`` row: this module only decides *which* cohort's
+homework a reader sees and *what* they may do with it.
 
 Which homework (:func:`module_homework_placement`):
 
@@ -308,7 +310,10 @@ def archive_placement(module: SharedModule) -> CohortSharedModule | None:
     )
 
 
-_QUESTION_HEADING = re.compile(r"^(#{2,3})\s+Question\s+(\d+)\b", re.IGNORECASE)
+#: "## Question 2", "### Question 2: Training", "## Question 2 — target size",
+#: "## Q2. Records count": the authored question headings the course
+#: repositories use.
+_QUESTION_HEADING = re.compile(r"^(#{2,3})\s+(?:Question\s+|Q)(\d+)\b", re.IGNORECASE)
 _ANY_HEADING = re.compile(r"^(#{1,6})\s+")
 _FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 
@@ -318,26 +323,34 @@ class HomeworkSections:
     """A homework's instructions split around its ``Question N`` sections.
 
     ``prompts`` binds section N to the homework's N-th question (by key), so
-    the authored prompt is drawn once, above that question's answer, instead
-    of once in the instructions and again beside the inputs.
+    the authored prompt is drawn once, with that question's answer right
+    below it, instead of once in the instructions and again beside the inputs.
+    ``leads`` is the text between the previous question and this one ("Getting
+    the data"), drawn just before it so the document keeps its authored order.
     """
 
     intro_html: str = ""
     prompts: dict[str, str] = field(default_factory=dict)
     closing_html: str = ""
+    #: Each bound section's own heading ("Question 2: Training the model"),
+    #: which becomes the question's label instead of being drawn twice.
+    labels: dict[str, str] = field(default_factory=dict)
+    leads: dict[str, str] = field(default_factory=dict)
 
 
-def split_question_sections(markdown: str) -> tuple[str, list[tuple[int, str]], str]:
-    """``(intro, [(number, section)], closing)`` of one instructions document.
+def split_question_sections(markdown: str) -> tuple[str, list[tuple[int, str, str]], str]:
+    """``(intro, [(number, lead, section)], closing)`` of one instructions document.
 
-    A section runs from its ``## Question N`` (or ``###``) heading to the next
-    heading at the same or a higher level; heading-shaped lines inside a
-    fenced code block never split anything.
+    A section runs from its question heading to the next heading at the same
+    or a higher level.  Text after a section that is not itself a question
+    (another ``##`` part) is the next question's ``lead``, or the closing
+    after the last question.  Heading-shaped lines inside a fenced code block
+    never split anything.
     """
 
     intro: list[str] = []
-    closing: list[str] = []
-    sections: list[tuple[int, list[str]]] = []
+    pending: list[str] = []
+    sections: list[tuple[int, list[str], list[str]]] = []
     target = intro
     level = 0
     fence: str | None = None
@@ -351,16 +364,20 @@ def split_question_sections(markdown: str) -> tuple[str, list[tuple[int, str]], 
             heading = _ANY_HEADING.match(line)
             if question:
                 level = len(question.group(1))
-                sections.append((int(question.group(2)), [line]))
-                target = sections[-1][1]
+                sections.append((int(question.group(2)), pending, [line]))
+                pending = []
+                target = sections[-1][2]
                 continue
-            if heading and sections and target is not closing and len(heading.group(1)) <= level:
-                target = closing
+            if heading and sections and target is not pending and len(heading.group(1)) <= level:
+                target = pending
         target.append(line)
     return (
         "".join(intro).strip(),
-        [(number, "".join(lines).strip()) for number, lines in sections],
-        "".join(closing).strip(),
+        [
+            (number, "".join(lead).strip(), "".join(lines).strip())
+            for number, lead, lines in sections
+        ],
+        "".join(pending).strip(),
     )
 
 
@@ -377,7 +394,7 @@ def homework_sections(homework: Homework) -> HomeworkSections:
             return HomeworkSections()
         intro, sections, closing = split_question_sections(markdown)
         questions = public_questions(homework)
-        numbers = [number for number, _ in sections]
+        numbers = [number for number, _, _ in sections]
         if (
             not sections
             or numbers != list(range(1, len(sections) + 1))
@@ -385,12 +402,22 @@ def homework_sections(homework: Homework) -> HomeworkSections:
         ):
             # Nothing to bind safely: the instructions stay one document.
             return HomeworkSections(intro_html=render_markdown(markdown))
+        prompts: dict[str, str] = {}
+        labels: dict[str, str] = {}
+        leads: dict[str, str] = {}
+        for number, lead, section in sections:
+            key = questions[number - 1].key
+            heading, _, body = section.partition("\n")
+            labels[key] = heading.lstrip("#").strip()
+            prompts[key] = render_markdown(body.strip()) if body.strip() else ""
+            if lead:
+                leads[key] = render_markdown(lead)
         return HomeworkSections(
             intro_html=render_markdown(intro) if intro else "",
-            prompts={
-                questions[number - 1].key: render_markdown(section) for number, section in sections
-            },
+            prompts=prompts,
             closing_html=render_markdown(closing) if closing else "",
+            labels=labels,
+            leads=leads,
         )
 
     return shared_public_value("embedded-homework-sections", build, parts=(homework_id,))

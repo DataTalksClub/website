@@ -282,7 +282,6 @@
          keeps one way of writing a question and an answer.  It sits under the
          heading the article body already carries, the head's distance below
          it. */
-      .prose > .article-faq,
       .article-faq {
         margin-top: var(--space-head);
       }
@@ -408,9 +407,7 @@
               marker has no `sections_after_faq`, so the FAQ closes the article.
             {% endcomment %}
             {% if article.faq %}
-              <div class="article-faq">
-                {% include "core/_faq.html" with items=article.faq %}
-              </div>
+              {% include "core/_faq.html" with items=article.faq section_class="article-faq" request=request only %}
             {% endif %}
             {% if article.sections_after_faq %}
               <div class="prose prose-reading article-body article-body-after-faq">

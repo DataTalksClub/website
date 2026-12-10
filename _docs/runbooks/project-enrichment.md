@@ -104,6 +104,100 @@ reports `unchanged`. **Rollback**: correct the row in a new dated staging
 file and re-import (an upsert), or delete the row; a submission with no row
 simply renders without a summary.
 
+## 0a. Set descriptions and tags through `dtc` (no model calls)
+
+The sanctioned write path for one-off and agent-written gallery text is the
+management API, through the CLI. It never calls an LLM: the value you send is
+the value stored.
+
+```bash
+dtc projects enrichment get --submission 12345           # or --repo owner/name | GitHub URL
+dtc projects enrichment set --repo owner/name \
+    --description "One line, at most 200 characters." \
+    --tags "rag,qdrant,fastapi" [--source agent-readme] [--dry-run]
+dtc projects enrichment import --file rows.jsonl --dry-run   # then without --dry-run
+dtc projects enrichment missing --course llm-zoomcamp --cohort 2025 [--format table]
+```
+
+- `import` JSONL: one object per line, `{"repo"|"submission", "description",
+  "tags", "source"}`. The CLI validates the whole file on the server first;
+  one bad line writes nothing and the failing lines are listed.
+- Validation: description one line, at most 200 characters, no assessment
+  language, emails or handles (`project_titles.summary_problems`, without
+  its 120-character card cap); 1-6 tags, lowercase kebab-case, at most 40
+  characters each; `source` is `manual` (default) or `agent` /
+  `agent-<kind>`.
+- Each write records `source`, `edited_by` (`api_principal:<id>`) and
+  `edited_at`. A row with source `manual` or `agent*` is **protected**:
+  `import_project_repo_enrichment.py` (both passes) and
+  `build_project_repo_enrichment.py --refresh` skip it and report it as
+  `protected`. The gallery shows a protected row's description regardless
+  of the ingest `confidence`.
+- `missing` lists one item per repository (its newest submission) that has
+  no enrichment row (`row`) or no description (`description`).
+- Endpoints (`/api/v1/admin/`): `GET project-enrichment?submission=|repo=`,
+  `POST project-enrichment/set`, `POST project-enrichment/import`
+  (`{"records": [...], "dry_run": bool}`, at most 500 records), `GET
+  project-enrichment/missing?course=&cohort=&project=&limit=&offset=`.
+  Scopes `courses.project_enrichment.{read,write,import,missing}` on the
+  `courses.view_project` / `change_project` permissions; device login grants
+  them to an approver holding those.
+
+## 0c. Filterable facets (project-facets-v1, 2026-12-09)
+
+Facets are `(key, value)` rows in `ProjectRepoFacet` (cloud, deployment,
+domain, app type, practices, per-course stack). Vocabulary, course scope,
+aliases and the validator live in `courses/services/project_facets.py`; the
+approved design is the 2026-12-09 facets proposal. No step calls an LLM:
+agent workers read the briefs and write JSONL by hand.
+
+```bash
+dtc projects facets queue --output .tmp/facets/repos.jsonl   # passed, not yet extracted
+uv run python scripts/project_facets_prepare.py \
+    --repos-from .tmp/facets/repos.jsonl --out .tmp/facets/run-1  # README + tree-only clone
+# a worker reads run-1/batch-NNN.txt and writes run-1/batch-NNN.out.jsonl (proposal 5.3/5.4)
+dtc projects facets import .tmp/facets/run-1/batch-001.out.jsonl --dry-run
+dtc projects facets import .tmp/facets/run-1/batch-001.out.jsonl
+dtc projects facets show owner/name
+dtc projects facets vocab --course de
+```
+
+- `prepare` is deterministic: README from raw.githubusercontent.com (no API,
+  no token), a tree-only clone for FILE FACTS, comments/images/badges
+  stripped, 24,000-character cap, `readme_state` full/thin/missing, file
+  facets (`has_docker`, `has_iac`/`iac_tool`, `has_ci`, `has_tests`,
+  `languages`, `agent_config`) computed by the script. Batches of 25, one
+  course scope per batch; `--include-failed` adds failed projects (default:
+  passed only). Resumable through `--cache-dir`.
+- `import` merges each worker line with its `batch-NNN.briefs.jsonl` file
+  facets and checks the brief-dependent rules locally (evidence verbatim in
+  the brief, `live_url` in the README, cloud service keyword, plain `looker`):
+  the edge refuses request bodies over 8 KB, so the brief never travels. It
+  sends `evidence_checked: "client"` plus the brief's SHA-256 (stored on the
+  row as `facets_evidence_checked`/`facets_brief_sha256`) and chunks requests
+  under 7 KB. `dtc projects enrichment import` chunks by size the same way. The server validates (proposal
+  6.1): vocabulary after aliases, keys in the course's scope, `none` only
+  with a full README, confidence and evidence on every fact, evidence
+  verbatim in the brief or starting `FILE:`, `live_url` https and in the
+  README, `deployment=live` needs `live_url`, aws/gcp/azure need a service
+  keyword. Evidence with an email or the owner's handle is dropped (the fact
+  stays). A valid record replaces that repository's facet set in one
+  transaction and sets `facets_version`/`facets_extracted_at`; a replay is
+  `unchanged`; rejected lines list every problem and change nothing.
+- Endpoints (`/api/v1/admin/project-enrichment/`): `GET|PUT facets`, `POST
+  facets/import` (at most 100 items), `GET facets/vocabulary?course=`, `GET
+  facets/queue?course=&passed=&pending=`. Scopes
+  `courses.project_facets.{read,write,import,vocabulary,queue}`.
+- OpenSearch is `other` under `vector_store` (owner decision 2026-12-09).
+- Gallery (`courses/services/project_gallery_facets.py`): single-value GET
+  filters `cloud`, `deployment` (only `live`, "Live demo"), `domain`,
+  `app_type`, `practice` (docker/iac/ci/tests), plus course-specific ones on
+  a family page or with `?course=`. Options show repo counts; a filter whose
+  key covers under 25% of the scope's repositories is hidden; an unknown or
+  out-of-scope value is ignored and makes the page private. Cards show up to
+  four facet chips (cloud, then the course stack), falling back to `topics`,
+  and a "Live demo" link only for `deployment=live` with a `live_url`.
+
 ## 0b. Card titles, summaries and the showcase (2026-12-09)
 
 Every enrichment row carries a human **title** (`title`, `title_source`:
@@ -208,7 +302,7 @@ the import. Run the forbidden-term scan (`summary_problems` /
 | Enrichment (prose) | `~/prod/dtc-data/content-staging/project_gallery_repo_enrichment.jsonl` | one row per distinct submitted repository (5,224 as of 2026-09-20: legacy-2021-2023 1,279 + prod-2024-2026 3,945): `repo`, `url`, `effective_url`, `era`, `availability`, `courses`, `years`, `assignments`, `n_submissions`, score facts (upstream only), `what_it_is`, `interesting`, `why_check`, `improvements`, `topics`, `confidence` |
 | Structured content | `~/prod/dtc-data/content-staging/project_gallery_structured.jsonl` | `course-structured-v1` records from the same README snapshots (4,976 as of 2026-09-21: prod-era 2024-2026 3,775 + legacy 2021-2023 1,201), one per repo that has one: `repo`, `course`, `schema`, `confidence`, then omit-if-unevidenced `title`/`summary`/`provider`/`deployment_style`/`technologies`/`course_fields` |
 | Database | `courses.models.ProjectRepoEnrichment` | keyed on lowercased `owner/name`; carries the gallery-facing fields plus the structured record stored whole as JSON |
-| Read path | the gallery template (`/courses/projects`, `/courses/<course>/projects` with `?year=`/`?assignment=` filters) and the course page's "See what people have built" cards | both link `display_title` with `owner/name` beneath; the gallery renders the card summary + up to 4 topics on one line + first 4 `course_fields` entries, the course page cards the summary + 3 topics (`ProjectRepoEnrichment.public_summary`: live, not coursework, `confidence` not `low`/`baseline`, and the line passes the summary rules). The showcase reads `showcase_ok` (§0b). A gone repository is listed after every available one. Field keys render dynamically — **a new course family needs no code change** |
+| Read path | the gallery template (`/courses/projects` with `?course=`/`?cohort=`/`?project=` filters) and the course page's "See what people have built" cards | both link `display_title` with `owner/name` beneath; the gallery renders the card summary + up to 4 topics on one line + first 4 `course_fields` entries, the course page cards the summary + 3 topics (`ProjectRepoEnrichment.public_summary`: live, not coursework, `confidence` not `low`/`baseline`, and the line passes the summary rules). The showcase reads `showcase_ok` (§0b). A gone repository is listed after every available one. Field keys render dynamically — **a new course family needs no code change** |
 
 The two staged files are **one reviewed release**: they are cross-checked at
 import (a structured record without an enrichment row refuses with

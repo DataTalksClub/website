@@ -1,0 +1,24 @@
+{% comment %}
+  One chapter's rows on the docs hub: the page's name in the left column, and
+  beside it either the pages it holds or, for a single page, its one-line
+  summary, so a row is never an empty name.
+{% endcomment %}
+<div class="row-list">
+  {% for row in rows %}
+    <article class="list-row docs-index-row">
+      <div>
+        <h3>
+          <a href="{{ row.public_path }}">{{ row.title }}</a>
+        </h3>
+        {% if row.pages %}
+          <span class="mono-note">{{ row.page_count }} page{{ row.page_count|pluralize }}</span>
+        {% endif %}
+      </div>
+      {% if row.pages %}
+        {% include "review/_docs_page_list.html" with pages=row.pages only %}
+      {% elif row.summary %}
+        <p class="docs-row-summary">{{ row.summary }}</p>
+      {% endif %}
+    </article>
+  {% endfor %}
+</div>

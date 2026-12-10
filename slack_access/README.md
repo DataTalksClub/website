@@ -3,31 +3,93 @@
 The approved design is `_docs/specs/slack-invite-approval.md` (issue #521).
 
 Entry: `/community/slack/`; review: `/studio/slack/applications/`; report:
-`/studio/slack/joins/`; explicit website moderation: `/studio/slack/members/ban/`.
+`/studio/slack/joins/`; branch preview and website suspension:
+`/studio/slack/members/ban/`; protected upstream invite: `/studio/slack/destination/`.
 The public `/slack` page links to the application. No existing signup mail,
 join.datatalks.club route, or Slack workspace setting is changed.
 
 Deploy migrations normally. Resolve these **secrets only at runtime**:
 
-- `SLACK_INVITE_URL`: existing HTTPS `join.slack.com/t/...` destination.
+- `SLACK_INVITE_URL`: fallback HTTPS `join.slack.com/t/...` destination, used
+  only while no Studio value exists (see below).
 - `SLACK_MONITOR_TOKEN`: existing token with `users:read` and `users:read.email`.
 - `SLACK_WORKSPACE_ID`: expected workspace identity, checked by `auth.test`.
 
 A reviewer needs an active staff session, `core.access_studio`, and explicit
 `slack_access.review_applications`. Website bans additionally require explicit
 `slack_access.ban_members`. Superuser status alone grants neither permission.
-No default approval emails or Slack posts are sent. Approved applicants collect
-their single-use site invitation on their application page. GET/HEAD previews
-never consume it; POST does, atomically. Unredeemed links expire after seven days.
-A newly issued link replaces an unused earlier link. Consumption cannot be reset
-through the applicant UI. Joining invalidates any outstanding link.
 
-Run `uv run --frozen python manage.py monitor_slack_joins` in the deployed
-application environment on a serialized periodic schedule. It fetches every page
+Approval is staff-only for everyone (#670). Nothing else approves: course
+enrollment or registration, events, downloads, newsletter signup and partner
+codes leave a request pending. Staff approval requires a member invitation or
+vouch, or reviewer-verified LinkedIn ownership evidence (`review()` refuses an
+application with neither).
+
+## LinkedIn ownership route (#670)
+
+Every request gets one `LinkedInEvidence` row with a short one-time code
+(`DTC-XXXXXX`, a bijection of the application pk, so unique without a lookup;
+older requests get theirs from a POST on the request page). The request page
+shows the exact post template with the code on the final line and the daily
+review note, and takes the post URL (required) and profile URL (optional) (`services.clean_linkedin_url`: `https` on `linkedin.com`,
+`/posts/` or `/feed/update/urn:li:` for posts, `/in/` for profiles; query and
+fragment dropped). Reviewers verify (every `services.LINKEDIN_CHECKLIST` SOP item true, the
+same keys as a `checklist` object in the API; reviewer
+and time recorded) or mark mismatched with `missing`, `private` or `mismatched`
+in the Studio queue or through
+`POST /api/v1/admin/slack/applications/<id>/linkedin-review`
+(`slack.applications.linkedin_review`, `slack_access.review_applications`). A
+mismatched request stays pending and the applicant resubmits. Approval on
+verified evidence without a sponsor records `approval_source="linkedin"`, sends
+the same approval email and 24-hour invite, and never creates an invitation
+edge. The audit row and replay record carry no URLs or code.
+
+On approval the site mints one **DTC invite** (account-bound, single-use, valid
+24 hours from issue) and records one `slack-access` approval email carrying it.
+The same invite is on the request page, where the signed-in applicant can use
+it without the token. Only its digest is stored. GET/HEAD never consume it: the
+emailed link lands on a confirm page and POST redeems, after rechecking
+approval, bans, identity (bound, verified, active account) and expiry. If it
+expires unused while the approval stands, the request page reissues it, which
+invalidates the earlier token and sends no email. Consumption cannot be reset
+through the applicant UI. Joining invalidates any outstanding invite.
+
+The **upstream Slack destination** is a different thing with its own lifecycle
+in Slack. Operators with an active staff Studio session and explicit
+`slack_access.manage_invite_destination` (included in `site_admin`) set or
+rotate it at `/studio/slack/destination/` or `POST /api/v1/admin/slack/destination`
+without a deploy. The value is write-only: stored Fernet-encrypted
+(`community_base.config.crypto`, key derived from `SECRET_KEY`), validated like
+`destination()`, never rendered or returned, and audited by actor and time only.
+`destination()` reads it first and falls back to `SLACK_INVITE_URL` only when
+no Studio value exists; an undecryptable value (for example after a
+`SECRET_KEY` change) fails closed until it is set again. Rotating here does not
+deactivate the previous Slack link; do that in Slack.
+
+## Roster baseline (#670)
+
+`uv run --frozen python manage.py slack_roster_baseline --dry-run|--import` reads
+the complete roster with the same read-only token (`users.list`, `auth.test`; no
+new scopes). Every human account is kept with its state, active or deactivated;
+bots, apps, Slackbot, invited-but-not-joined accounts, strangers and other-workspace
+rows are only counted. `--dry-run` writes nothing. `--import` writes one
+`RosterSnapshot` run record (capture time, complete flag, aggregate counts) and
+upserts one `RosterMember` per (workspace, Slack member ID) in the database only.
+A failed or partial fetch is recorded as incomplete and never becomes the
+baseline. Re-runs are idempotent and print a readback of the stored counts. The
+first complete import is the baseline: active humans are baseline-validated,
+deactivated accounts keep their suspended state, and existing website bans are
+never cleared. A DTC account is bound only through a unique verified email;
+ambiguous identities stay unmatched. Output is aggregate counts, the capture time
+and the readback only.
+
+This import is also the join monitor's only baseline: it records active humans as
+historical joins and sets the monitor baseline. Run
+`uv run --frozen python manage.py monitor_slack_joins` afterwards on a serialized
+periodic schedule; it refuses to run without the baseline. It fetches every page
 before any database mutation. A failed or incomplete fetch preserves the last
-successful state. Output is aggregate counts only. The first complete fetch is
-a historical baseline, never a mass bypass alert. Subsequent unseen members appear
-in the authorized report. No emails, tokens, raw provider responses or snapshots
+successful state. Output is aggregate counts only. Unseen members, including a
+reactivated baseline suspension, appear in the authorized report. No emails, tokens, raw provider responses or snapshots
 are logged or written to files. Existing members are bound only to a unique
 verified website email. Missing/ambiguous identity never grants sponsor authority.
 
@@ -39,24 +101,73 @@ documented guest inviter evidence is retained separately from website sponsors.
 Review the report's last-success time: an old timestamp means a coverage gap.
 A first snapshot and polling cannot recover join-and-leave activity between polls.
 
-The monitor has no Slack write method. Ban is an explicit website operation,
-including accountable ancestors and all descendants, and does not deactivate
-Slack accounts. HTTP redirects expose the Slack destination to the redeeming
+The monitor has no Slack write method.
+
+## Invitation graph and branch suspension
+
+`InvitationEdge` records voucher Membership -> invitee Membership when a vouched
+applicant's membership is confirmed (source `vouch`), or from Slack's documented
+guest inviter during an import (`historical_evidence`). Baseline members and
+approvals without a voucher get no inferred edge. Edges are never reparented or
+deleted on suspension. Suspended (website-banned) members and members whose Slack
+account is recorded as deactivated cannot vouch.
+
+A suspension starts from a confirmed incident. Its branch is the incident's direct
+voucher when an edge is known (otherwise the incident) plus every downstream
+invitee at any depth, deduplicated. It never walks above the direct voucher or into
+unrelated branches; a member without an edge pulls in nobody. Pending vouched
+requests of branch members are revoked with it. Preview returns a scope token; the
+confirmation must repeat the count and token (409 `scope_conflict` if the branch
+changed). Moderator uses the bearer API (explicit `slack_access.ban_members`):
+`GET /api/v1/admin/slack/branches/<slack_user_id>/`,
+`POST .../branches/<slack_user_id>/suspend`, and
+`POST /api/v1/admin/slack/members/<slack_user_id>/slack-status` to record each
+confirmed Slack outcome. Website suspension does not deactivate Slack accounts. HTTP redirects expose the Slack destination to the redeeming
 browser; consuming the website link cannot revoke a copied shared Slack URL.
 Additional provider access and owner decisions are required for stronger guarantees.
 
 
-Staff list/review, ban preview/confirmation, and join reports are registered
+Staff list/review, ban preview/confirmation, join reports and the upstream
+invite status/rotation are registered
 capabilities shared with `/api/v1/admin/slack/`. Both adapters use the same
 services, explicit permissions, audit, idempotency and stale state/scope checks.
 `site_admin` includes the two Slack permissions; `sync_studio_roles` applies the
 reviewed role manifest after migration without choosing new group members.
 
 
-Active enrollment writes reconcile an existing pending application. A missed
-bulk-import signal can be reconciled with the explicit CSRF-protected course
-eligibility action. GET and HEAD never change application state. Authenticated
-website mutations admit at most30 attempts peridentity perminute using portable
-database write fences. Throttles return429 plusRetry-After, storage failure503;
+GET and HEAD never change application state. Authenticated
+website mutations admit at most 30 attempts per identity per minute using portable
+database write fences. Throttles return 429 plus Retry-After, storage failure 503;
 repeated vouch confirmation never appends another decision. Counter rows store
 only a hashed subject/current window and expire after one day of inactivity.
+
+## Dapier join callback (#670, observation first)
+
+`POST /api/slack/member-joined` (`slack_access/join_views.py`) receives Slack
+`team_join` from the Dapier workflow `website-slack-member-joined`:
+`{"workspace_id","slack_user_id","event_id","event_time","email"|null}` with
+`Authorization: Bearer <token>`. The token must belong to an active *service*
+principal with explicit `slack_access.ingest_member_joins` and carry the
+`slack.member_joins.ingest` scope. `201` new, `200` duplicate or delayed (stored
+classification returned, nothing repeated), `400` schema, `401`/`403` auth,
+`413` > 4 KiB, `415` media type, `422` other workspace (nothing recorded), `503`
+`SLACK_WORKSPACE_ID` unset. One `MemberJoinEvent` per `event_id` and per
+(workspace, member). The email is used only for matching and never stored or
+logged. The policy and its reason codes are documented in `slack_access/joins.py`.
+
+Mode is the operational setting `slack_join_enforcement` (`observe` default,
+`enforce`), switched at `/studio/slack/joins/callback/` or
+`POST /api/v1/admin/slack/member-joins/mode` with explicit
+`slack_access.manage_join_enforcement`. Observe records the intended action
+(`none`/`review`/`moderator_ban`) and acts on nothing. Until W4b sets
+`slack_access.enforcement.CONNECTED = True`, selecting `enforce` is refused (409
+`enforcement_not_connected`) and Studio shows the switch disabled. Once connected, enforce calls
+`slack_access.enforcement.enqueue` (a no-op until W4b) once, only for outside-flow
+joins with `event_time` at or after the moment the setting became `enforce`.
+The same page and `/api/v1/admin/slack/member-joins` show totals, recent joins and
+agreement with the operator-recorded outcome
+(`POST .../member-joins/<id>/outcome`).
+
+Issue the Dapier token with
+`uv run --frozen python manage.py slack_join_callback_credential [--revoke-previous]`:
+the token is printed once on stdout, metadata on stderr; it expires after 89 days.

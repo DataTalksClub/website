@@ -53,28 +53,23 @@ for _model in (
 
 
 @receiver(post_save, sender=Event)
-def plan_for_published_event(sender, instance, raw, using, update_fields, **kwargs):
+def seat_default_hosts_on_publication(sender, instance, raw, using, update_fields, **kwargs):
+    """A newly published event gets its default hosts' link, seat and confirmation.
+
+    The worker's minute reconciliation does the same; this only makes it
+    immediate.  Authoring writes the event, speakers and config in one
+    transaction, so it runs after commit.
+    """
+
     if raw or (update_fields and not {"status", "start_datetime"}.intersection(update_fields)):
         return
-    if instance.status in PUBLISHED_STATUSES:
-        # Authoring writes the event, speakers and config in one transaction.
-        _plan_host_reminders_after_commit(instance.pk, using)
-
-
-@receiver(post_save, sender=EventOperatorConfig)
-def plan_for_changed_reminder_config(sender, instance, raw, using, update_fields, **kwargs):
-    if raw or (
-        update_fields
-        and not {"reminders_enabled", "reminder_intervals"}.intersection(update_fields)
-    ):
+    if instance.status not in PUBLISHED_STATUSES:
         return
-    _plan_host_reminders_after_commit(instance.event_id, using)
+    event_id = instance.pk
 
+    def assign() -> None:
+        from event_registrants.host_reminders import assign_default_hosts
 
-def _plan_host_reminders_after_commit(event_id: int, using: str) -> None:
-    from event_registrants.host_reminders import plan_host_reminders
+        assign_default_hosts(event_id=event_id)
 
-    def plan() -> None:
-        plan_host_reminders(event_id=event_id)
-
-    transaction.on_commit(plan, using=using, robust=True)
+    transaction.on_commit(assign, using=using, robust=True)

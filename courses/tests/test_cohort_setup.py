@@ -55,8 +55,9 @@ class CohortSetupTests(CourseDetailViewTestBase):
                 self.assertIn('<span class="sr-only">To do:</span>', row)
                 self.assertEqual(row.count("checklist-primary"), 1)
                 self.assertNotIn("<h3", row)
-        # "Mark done" is the quiet second action of each step that has one.
-        self.assertEqual(card.count(">Mark done</button>"), 2)
+        # "Mark done" is the quiet second action of every step, Slack included
+        # (for a member already in Slack under another account).
+        self.assertEqual(card.count(">Mark done</button>"), 3)
         self.assertIn('class="progress" role="progressbar"', card)
 
     def test_the_invite_link_is_its_own_block_not_a_step(self):
@@ -127,6 +128,28 @@ class CohortSetupTests(CourseDetailViewTestBase):
         self.assertIn('aria-valuenow="1"', card)
         self.assertIn('style="width: 33%"', card)
 
+    def test_slack_opens_the_join_flow_and_a_click_does_not_complete_it(self):
+        self.client.login(**credentials)
+        card = self.setup_card(self.page())
+        slack_row = card[
+            card.index('data-setup-step="slack"') : card.index('data-setup-step="youtube"')
+        ]
+
+        self.assertIn(f'href="{reverse("slack-access:application")}"', slack_row)
+        self.assertNotIn('target="_blank"', slack_row)
+        self.assertNotIn('name="redirect_to"', slack_row)
+        self.assertIn('value="getting_started_skip_slack"', slack_row)
+
+    def test_a_pending_slack_request_counts_and_a_refused_one_does_not(self):
+        application = apps.get_model("slack_access", "Application")
+        row = application.objects.create(user=self.user, who="w", work="w", what="w")
+        self.client.login(**credentials)
+        self.assertIn("1 of 3 done", self.setup_card(self.page()))
+
+        row.state = "rejected"
+        row.save(update_fields=["state"])
+        self.assertIn("0 of 3 done", self.setup_card(self.page()))
+
     def test_marking_a_step_done_returns_to_the_cohort_page(self):
         self.client.login(**credentials)
 
@@ -140,7 +163,7 @@ class CohortSetupTests(CourseDetailViewTestBase):
 
     def test_the_list_hides_once_every_step_is_done_or_it_is_dismissed(self):
         self.user.home_dismissals = {
-            "getting_started_slack_done": True,
+            "getting_started_skip_slack": True,
             "course_setup_youtube_done": True,
             "course_setup_share_done": True,
         }

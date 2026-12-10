@@ -24,27 +24,63 @@ the questionnaire or email address.
 
 An existing, verified, active Slack member can sponsor an applicant through an
 invitation or a shareable vouch-request link. A site account alone does not prove
-Slack membership. The vouch page must display this before confirmation:
+Slack membership. The vouch page must display this before confirmation (#670):
 
-> By vouching, you take responsibility with your own reputation for inviting this
-> person. If they turn out to be a spammer, you will be banned too. Only vouch for
-> people you really know.
+> By vouching, you take responsibility for this person with your own Slack
+> account. If someone you vouched for is confirmed to be a spammer, both accounts
+> can be suspended. Only vouch for people you know and trust.
 
 Vouching requires an explicit acknowledgement and a CSRF-protected authenticated
 POST. Self-vouching, banned sponsors, replay that changes the accountable sponsor,
 and unverified accounts are denied. Anonymous visitors may reach the shareable
 page and sign in, but cannot vouch. A token alone cannot approve or join Slack.
 
+An applicant who does not know a current member can instead prove ownership of
+a verified LinkedIn profile (#670). Each request has one short one-time code
+(`DTC-` plus six characters, unique by construction, stored as is because it is
+published). The request page shows the owner's exact post template with the
+code on the final line:
+
+> I'm applying to join the @DataTalksClub Slack to [say what you want to learn or discuss].
+>
+> Join the community at https://datatalks.club/slack
+>
+> Verification code [code]
+
+and asks the applicant to select the DataTalksClub company page from LinkedIn's
+mention suggestions, set the audience to Anyone, publish from their verified
+profile and submit the published post URL (`/posts/...` or
+`/feed/update/urn:li:...`, required) and optionally the profile URL (`/in/...`),
+both `https://` on `linkedin.com`; query strings are dropped. The page says the
+team reviews applications once a day, to leave the post public until approval,
+and that it may be deleted once approved. No email address or private
+information is required. Once a day a reviewer opens the post, then its author's
+profile, and checks the SOP (#670 "Daily application review"): the post is
+public; the author is the profile claimed in the application; the profile
+displays LinkedIn identity verification; the post matches the approved template
+with the request code on the final line. The reviewer either verifies it
+(recording reviewer and time) or marks it mismatched with a reason (`missing`,
+`private`, `mismatched`); a mismatched request stays pending and the applicant
+sees the reason and resubmits. Verified evidence does not approve on its own.
+
 Approval happens on the website, with a staff-only review queue and explicit
-approve/reject actions. Course participants are automatically approved using the
-current course-domain participation/registration records, never a self-reported
-claim or imported legacy projection. A ban always overrides automatic approval.
-Record approval source, actor, time, and accountable inviter/voucher where one
-exists. Do not send repetitive approval-request emails to Alexey by default.
+approve/reject actions. Staff approval requires a member vouch or
+reviewer-verified LinkedIn evidence; a LinkedIn approval records
+`approval_source="linkedin"`, has no voucher and creates no invitation edge. Everyone uses this staff approval path (#670): there is
+no automatic approval. Course enrollment or registration, events, downloads,
+newsletter signup, partner codes and campaign timing never approve a Slack
+request; an application created alongside them stays pending until staff
+decide. (The earlier course auto-approval, last changed in 4cb89631, is
+removed; rows approved by it keep `approval_source="course"` as history.) A ban
+always overrides an approval. Record approval source, actor, time, and
+accountable inviter/voucher where one exists. Do not send repetitive
+approval-request emails to Alexey by default.
 
 Persist the inviter-to-invitee chain. Banning a member revokes their website Slack
 access and every descendant's access, transitively, and prevents further inviting
-or vouching. Apply the mutation atomically and safely on repeated requests. Retain
+or vouching. Since #670 the scope is the incident's branch: the direct voucher when
+known (otherwise the incident member) and all downstream invitees, never further up
+and never unrelated branches (`slack_access/graph.py`). Apply the mutation atomically and safely on repeated requests. Retain
 the chain for review; do not erase its evidence by reparenting an approved member.
 This explicit website moderation action is separate from read-only Slack join
 monitoring. Actual Slack account deactivation must be reported separately from
@@ -52,18 +88,42 @@ website access revocation and cannot be claimed without provider evidence.
 
 ## Link delivery and join detection
 
-Only an approved, unbanned applicant receives a site-owned opaque redirect link.
-Bind it to the applicant, store no raw Slack invite in domain records, and allow
-one atomic redemption. GET/HEAD previews must not consume it; use an explicit
-authenticated POST to redeem. Replays, wrong-account access, rejection, and bans
-fail closed. Disable outstanding links as soon as a matching Slack join is
-detected. Match through verified identity evidence; never infer an account from
+Only an approved, unbanned applicant receives a site-owned DTC invite: an
+account-bound, single-use, opaque redirect link. Staff approval mints it and
+sends it in one transactional email (`email_templates/slack-access.md`, one per
+approval); the same invite is available on the signed-in request page. It
+expires 24 hours after issue in both places. Only its SHA-256 digest is stored;
+the raw token exists only in the approval email, so the email is recorded at
+mint time. If it expires unused while the approval stands, the applicant can
+reissue it from the request page; reissue invalidates the earlier token and
+sends no further email. GET/HEAD previews and mail scanners must not consume it:
+the emailed link opens a page with a confirm button, and an explicit
+authenticated POST redeems. Before redirecting, the server rechecks the approval
+state, bans, identity (the signed-in account is the bound account, with a
+verified email, active) and expiry. Replays, wrong-account access, rejection,
+and bans fail closed; responses are `no-store`. Disable outstanding links as
+soon as a matching Slack join is detected.
+
+This 24-hour DTC invite is distinct from the upstream Slack destination it
+redirects to. That shared Slack invite has its own lifecycle in Slack; rotating
+it on the site does not deactivate earlier copies, which must be invalidated in
+Slack (at cutover, and on every rotation). Match through verified identity evidence; never infer an account from
 an unverified email claim. Provider outages preserve approval and show a safe
 unavailable state rather than leaking a link or pretending a join was detected.
 
 Resolve the Slack destination only at the server boundary from the approved
 secret channel. It must never appear in HTML, email, JSON, database snapshots,
-logs, screenshots, or reports. A normal HTTP redirect necessarily exposes its
+logs, screenshots, or reports. The source of truth is a protected Studio
+setting (`/studio/slack/destination/`, admin API `/api/v1/admin/slack/destination`):
+write-only, stored encrypted at rest (Fernet, key derived from `SECRET_KEY`),
+settable and rotatable without a deploy by an active staff operator with Studio
+access and the explicit `slack_access.manage_invite_destination` permission.
+It is validated like the runtime check (`https://join.slack.com/t/...`, no
+credentials or fragment), never rendered back (Studio shows only whether it is
+configured and when and by whom it was last rotated), and each rotation is
+audited by actor and time without the value. The `SLACK_INVITE_URL`
+environment value is a fallback used only while no Studio value exists; a Studio
+value that cannot be decrypted fails closed rather than falling back. A normal HTTP redirect necessarily exposes its
 destination to the redeeming browser in the `Location` header; it cannot make a
 shared Slack URL unknowable after redemption. Document that limitation. If
 strict destination secrecy or individual invitation revocation is required,
@@ -96,7 +156,8 @@ banned accounts got in; do not invent her findings.
 
 ## Verification and delivery
 
-Focused tests cover approval and permission denial, real course eligibility,
+Focused tests cover approval and permission denial, that course enrollment and
+registration never approve,
 the exact vouch warning and acknowledgement, banned/self sponsors, cascade bans,
 atomic single-use redemption, join-triggered invalidation, idempotent monitoring,
 and approved/outside/unresolved classification without automatic action.

@@ -175,10 +175,14 @@
       /* --- your courses ---------------------------------------------------- *
        *
        * One row per cohort between the row-list's rules; the title's overlay
-       * (stretched-card-link) makes the whole row the link.  The row is a
-       * whole-card destination, so it wears the shared cue (interactive-card +
-       * interactive-lift); a row has no card edge to find it by, so its arrow
-       * stays visible, centred at the right edge in space the row reserves.
+       * (stretched-card-link) makes the whole row the link.  It is a list
+       * row, not a card, so it wears only the arrow cue (interactive-card),
+       * never interactive-lift: hover must not shift, lift or tint the row.
+       * A row has no card edge to find it by, so its arrow stays visible,
+       * centred at the right edge in space the row reserves.  Hover and
+       * keyboard focus get the shared interactive-card answer (indigo title,
+       * soft indigo rule) from the design system; the link keeps the global
+       * focus-visible ring.
        */
 
       .your-course-row,
@@ -253,8 +257,9 @@
         margin-inline-end: var(--space-2);
       }
 
-      /* The invite line's control is its own action, so it sits above the
-         row's stretched link (like .person-chip a) and reads as a band link. */
+      /* A row's own inline control (the self-paced "Change") is its own
+         action, so it sits above the row's stretched link (like
+         .person-chip a) and reads as a band link. */
       .your-course-invite-copy {
         background: none;
         border: 0;
@@ -269,11 +274,13 @@
         z-index: 3;
       }
 
-      @media (hover: hover) and (pointer: fine) {
-        .your-course-row:hover .course-link,
-        .your-application-row:hover .course-link {
-          color: var(--indigo);
-        }
+      /* The countdown (time_left.js) follows the deadline it counts down to
+         on the same line, so it gets the line's own " · " separator; it only
+         appears once the script has written the text. */
+      .member-home-section .time-left:not(:empty)::before {
+        color: var(--muted);
+        content: "· ";
+        font-weight: 400;
       }
 
       .finished-course-row .finished-course-actions,

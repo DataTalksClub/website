@@ -21,7 +21,9 @@ class HomeworkScoringViewWarningTests(HomeworkScoringViewBase):
         self.assertNotIn("Review the expected answers", content)
         self.assertIn('type="radio"', content)
         self.assertIn('type="checkbox"', content)
-        self.assertIn('type="text"', content)
+        # The any-answer question says so; the float question keeps its (empty) field.
+        self.assertIn("Any answer counts for this question.", content)
+        self.assertIn('type="number"', content)
         self.assertIn("disabled", content)
         self.assertNotIn("Log in to submit this homework", content)
         self.assertNotIn("You can preview the questions", content)

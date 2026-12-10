@@ -25,8 +25,9 @@ def _invoke(
     key: str,
     payload: dict[str, Any],
     *,
-    event_id: uuid.UUID | None = None,
+    event_id: uuid.UUID | str | None = None,
     series_ref: str | None = None,
+    short: str | None = None,
     status: int = 200,
 ) -> JsonResponse:
     capability = CAPABILITY_REGISTRY.require(key)
@@ -40,6 +41,8 @@ def _invoke(
             result = capability.service(payload, event_id=event_id, context=context)
         elif series_ref is not None:
             result = capability.service(payload, series_ref=series_ref, context=context)
+        elif short is not None:
+            result = capability.service(payload, short=short, context=context)
         else:
             result = capability.service(payload, context=context)
     except EventAdminError as exc:
@@ -96,34 +99,34 @@ def _dataops_card_key(request: Any, raw: Any) -> DataOpsCardKey:
 
 
 @admin_capability("events.manage.detail")
-def event_detail(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_detail(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.detail", {}, event_id=event_id)
 
 
 @admin_capability("events.manage.update")
-def event_update(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_update(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.update", parse_json_object(request), event_id=event_id)
 
 
 @admin_capability("events.manage.publish")
-def event_publish(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_publish(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.publish", {}, event_id=event_id)
 
 
 @admin_capability("events.manage.cancel")
-def event_cancel(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_cancel(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.cancel", payload, event_id=event_id)
 
 
 @admin_capability("events.manage.complete")
-def event_complete(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_complete(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.complete", payload, event_id=event_id)
 
 
 @admin_capability("events.manage.banner")
-def event_banner(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_banner(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request, max_bytes=BANNER_MAX_JSON_BYTES)
     if request.headers.get("X-Banner-Upload-Chunk") == "1":
         payload = {**payload, "_is_continuation_chunk": True}
@@ -131,33 +134,33 @@ def event_banner(request: Any, event_id: uuid.UUID) -> JsonResponse:
 
 
 @admin_capability("events.manage.pictures")
-def event_pictures(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_pictures(request: Any, event_id: str) -> JsonResponse:
     """Render the event's off-site picture variants now and return them inline."""
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.pictures", payload, event_id=event_id)
 
 
 @admin_capability("events.manage.registrants.export")
-def event_registrants(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_registrants(request: Any, event_id: str) -> JsonResponse:
     return _invoke(
         request, "events.manage.registrants.export", request.GET.dict(), event_id=event_id
     )
 
 
 @admin_capability("events.manage.attendance.import")
-def event_attendance(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_attendance(request: Any, event_id: str) -> JsonResponse:
     return _invoke(
         request, "events.manage.attendance.import", parse_json_object(request), event_id=event_id
     )
 
 
 @admin_capability("events.manage.message")
-def event_message(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_message(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.manage.message", parse_json_object(request), event_id=event_id)
 
 
 @admin_capability("events.manage.reminders")
-def event_reminders(request: Any, event_id: uuid.UUID) -> JsonResponse:
+def event_reminders(request: Any, event_id: str) -> JsonResponse:
     payload = parse_json_object(request) if request.body else {}
     return _invoke(request, "events.manage.reminders", payload, event_id=event_id)
 
@@ -170,6 +173,13 @@ def speaker_list(request: Any) -> JsonResponse:
 @admin_capability("events.manage.speakers.create")
 def speaker_create(request: Any) -> JsonResponse:
     return _invoke(request, "events.manage.speakers.create", parse_json_object(request), status=201)
+
+
+@admin_capability("events.manage.speakers.update")
+def speaker_update(request: Any, short: str) -> JsonResponse:
+    return _invoke(
+        request, "events.manage.speakers.update", parse_json_object(request), short=short
+    )
 
 
 @admin_capability("events.series.list")

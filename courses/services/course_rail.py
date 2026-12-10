@@ -1,11 +1,12 @@
-"""The course rail: the whole current curriculum as one navigation column.
+"""The module rail: one module of the current curriculum as a navigation column.
 
 The module page and every page that carries the module rail (lessons, the
-homework and project pages) draw the same rail: every module of the course,
-the current one expanded into its lessons, its homework and its project
-attempts.  This module reads what the rail needs in a fixed number of queries
--- the modules with their lesson counts, the signed-in reader's read lessons,
-and the homework's steps -- so a seven-module course costs the same as one.
+homework and project pages) draw the same rail: the current module's lessons,
+its homework and, while a cohort runs, its project attempts, with the
+previous and next module one link away.  This module reads what the rail
+needs in a fixed number of queries -- the modules with their lesson counts
+(for the module's number and its neighbours) and the signed-in reader's read
+lessons -- so a seven-module course costs the same as one.
 """
 
 from __future__ import annotations
@@ -62,6 +63,28 @@ class CourseRail:
     read_lesson_ids: frozenset[int] = frozenset()
     signed_in: bool = False
 
+    def _current_index(self) -> int | None:
+        return next((i for i, item in enumerate(self.modules) if item.is_current), None)
+
+    @property
+    def current(self) -> RailModule | None:
+        index = self._current_index()
+        return self.modules[index] if index is not None else None
+
+    @property
+    def previous(self) -> RailModule | None:
+        index = self._current_index()
+        return self.modules[index - 1] if index else None
+
+    @property
+    def next(self) -> RailModule | None:
+        """The next rail row: module numbers follow the slug and may skip one."""
+
+        index = self._current_index()
+        if index is None or index + 1 >= len(self.modules):
+            return None
+        return self.modules[index + 1]
+
 
 #: The curriculum's published modules with their lesson counts are the same
 #: for every reader, so the rail on module, lesson, homework and project pages
@@ -97,7 +120,7 @@ def curriculum_modules(curriculum_id: int) -> list:
     return _CURRICULUM_MODULES_CACHE.get_or_compute((curriculum_id, scope), compute)
 
 
-def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
+def course_rail(user, module: SharedModule) -> CourseRail:
     """Every published module of ``module``'s curriculum, with the reader's progress."""
 
     if module is None:
@@ -124,7 +147,7 @@ def course_rail(user, module: SharedModule, context_q: str = "") -> CourseRail:
             # place in this list: ML Zoomcamp has no 07 module folder, and
             # 08-deep-learning is "Module 8" in its homework and FAQ.
             number=module_number(item.slug, index) or index,
-            url=reverse("shared_module", args=[course_slug, item.slug]) + context_q,
+            url=reverse("shared_module", args=[course_slug, item.slug]),
             lesson_count=item.lesson_count,
             read_count=read_by_module.get(item.pk, 0),
             is_current=item.pk == module.pk,
@@ -154,11 +177,11 @@ def read_lesson_ids(user, lessons) -> frozenset[int]:
 def rail_placement(course, module: SharedModule, delivery_cohort):
     """The cohort placement whose homework and attempts the rail shows.
 
-    The reader's own delivery when one is resolved (``None`` when that
-    delivery does not run this module); otherwise the newest
-    visible cohort that sets homework for this module, so a visitor from
-    search still sees what the module asks of a learner.  ``None`` when no
-    cohort runs the module with homework.
+    With ``delivery_cohort`` (a cohort's own pages), that cohort's placement
+    (``None`` when it does not run this module); otherwise the newest visible
+    cohort that sets homework for this module, so the cohort-free pages show
+    what the module asks of a learner.  ``None`` when no cohort runs the
+    module with homework.
     """
 
     module_id = module.pk
@@ -169,8 +192,6 @@ def rail_placement(course, module: SharedModule, delivery_cohort):
             shared_module_id=module_id, cohort__visible=True
         ).select_related("cohort", "terminal_homework")
         if cohort_id is not None:
-            # The reader's own delivery decides, even when it sets no homework
-            # (a self-paced run): another cohort's deadline is not theirs.
             return placements.filter(cohort_id=cohort_id).first()
         return (
             placements.filter(terminal_homework__isnull=False)
@@ -193,37 +214,3 @@ def lessons_of(module: SharedModule) -> list[SharedLesson]:
         ),
         parts=(module_id,),
     )
-
-
-# A module with more lessons than this shows a window of them in the rail, so
-# the other modules stay on a 1366x768 screen; the rest sit behind a button.
-LESSON_WINDOW_THRESHOLD = 8
-READ_BEFORE = 3
-AFTER = 2
-
-
-def lesson_window(lessons, read_ids, current_pk=None) -> dict:
-    """``{capped, visible_ids}`` for the rail's lesson list.
-
-    The window is anchored on the lesson being read (a lesson page) or the
-    reader's first unread lesson (the module page; lesson 1 for a visitor):
-    up to three lessons before it, it, and two after.
-    """
-
-    if len(lessons) <= LESSON_WINDOW_THRESHOLD:
-        return {"capped": False, "visible_ids": frozenset()}
-    ids = [lesson.pk for lesson in lessons]
-    if current_pk in ids:
-        anchor = ids.index(current_pk)
-    else:
-        anchor = next((i for i, pk in enumerate(ids) if pk not in read_ids), len(ids) - 1)
-    start = max(0, anchor - READ_BEFORE)
-    end = min(len(ids), anchor + AFTER + 1)
-    # Keep the window the same size at either end of the module.
-    size = READ_BEFORE + AFTER + 1
-    if end - start < size:
-        if start == 0:
-            end = min(len(ids), size)
-        else:
-            start = max(0, end - size)
-    return {"capped": True, "visible_ids": frozenset(ids[start:end])}

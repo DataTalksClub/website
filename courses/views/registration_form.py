@@ -9,6 +9,7 @@ from courses.registration_questions import (
 )
 from courses.views.registration_profile import (
     update_user_profile_from_registration,
+    write_learner_profile,
 )
 
 ACCEPTED_NEWSLETTER_WIDGET = forms.CheckboxInput(attrs={"class": "h-4 w-4"})
@@ -323,7 +324,7 @@ def configure_next_cohort_fields(form, campaign=None):
     Owner decision 2026-12-09 (``courses.services.self_paced``): one box,
     checked by default.  ``intent`` says whether the registration starts
     self-paced or only asks to be told; a submit button named ``intent``
-    (the family page's "Just notify me") overrides the hidden default.
+    (the family page's "Notify me") overrides the hidden default.
     """
 
     from courses.services import self_paced
@@ -357,8 +358,7 @@ def save_registration_user_profile(user, registration, *, confirmed=False):
     if confirmed:
         mark_profile_confirmed(profile)
         update_fields.append("profile_confirmed_at")
-    if update_fields:
-        profile.save(update_fields=update_fields)
+    write_learner_profile(user, profile, update_fields)
 
 
 class CourseRegistrationForm(forms.ModelForm):
@@ -434,7 +434,7 @@ class CourseRegistrationForm(forms.ModelForm):
     )
     intent = forms.ChoiceField(
         required=False,
-        choices=[("self_paced", "Start self-paced"), ("notify", "Just notify me")],
+        choices=[("self_paced", "Start self-paced"), ("notify", "Notify me about the next cohort")],
         widget=forms.HiddenInput,
     )
     ukraine_region = forms.ChoiceField(

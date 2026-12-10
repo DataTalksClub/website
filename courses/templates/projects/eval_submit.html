@@ -144,7 +144,7 @@
   </dl>
   {% if submission_description %}
     <section class="review-description" aria-labelledby="review-description-heading">
-      <h2 id="review-description-heading" class="mono-label">project description</h2>
+      <h2 id="review-description-heading" class="mono-label">Project description</h2>
       <p>{{ submission_description|linebreaksbr }}</p>
     </section>
   {% endif %}
@@ -320,8 +320,8 @@
 {% block page_content %}
   {% if shared_project_module and legacy_workspace %}
     {% comment %}
-      A closed cohort of a path-only family is a legacy workspace
-      (courses.services.cohort_url_policy): no current-edition rail, one link
+      A closed shared-curriculum cohort is a legacy workspace
+      (Cohort.legacy_workspace): no current-edition rail, one link
       to the current edition's lessons at the clean module path.
     {% endcomment %}
     {{ block.super }}
@@ -338,7 +338,7 @@
       <div class="module-main">
         {{ block.super }}
       </div>
-      {% include "courses/_shared_module_rail.html" with module=shared_project_module lessons=shared_project_module_lessons course_family=course_family context_q=context_q delivery_cohort=course terminal_homework=None current_homework=None current_project=project %}
+      {% include "courses/_shared_module_rail.html" with module=shared_project_module lessons=shared_project_module_lessons course_family=course_family delivery_cohort=course terminal_homework=None current_homework=None current_project=project %}
     </div>
   {% else %}
     {{ block.super }}

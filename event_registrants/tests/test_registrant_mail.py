@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import timedelta
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
 from community_base.events.models import Event, EventRegistration, EventReminder
+from community_base.events.reminder_engine import format_reminder_content
 from community_base.events.reminders import claim_due_reminders
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import registered_schedules
@@ -128,6 +130,8 @@ class ConfirmationTests(RegistrantMailTestCase):
 
 
 class HostReminderTests(RegistrantMailTestCase):
+    """The default host is a normal attendee: AI Shipping Labs' host registration."""
+
     def setUp(self) -> None:
         super().setUp()
         self.host = self.event.event_host_links.get().host
@@ -135,25 +139,17 @@ class HostReminderTests(RegistrantMailTestCase):
             username="host", email="host@example.invalid"
         )
         self.address = EmailAddress.objects.create(
-            user=self.user, email=self.user.email, verified=True, primary=True
+            user=self.user, email="Host@Example.invalid", verified=True, primary=True
         )
         DefaultEventHost.objects.create(host=self.host, email_address=self.address)
 
-    def jobs(self):
-        return JobIntent.objects.filter(handler=host_reminders.SEND_HANDLER)
+    def host_seat(self, event=None):
+        return EventRegistration.objects.get(event=event or self.event, user=self.user)
 
-    def test_existing_and_new_events_get_host_links_and_future_intervals(self) -> None:
-        with patch.object(timezone, "now", return_value=self.starts_at - timedelta(hours=2)):
-            self.assertEqual(host_reminders.plan_host_reminders(), 1)
-            self.assertEqual(host_reminders.plan_host_reminders(), 0)
-        self.assertEqual(self.jobs().get().available_at, self.starts_at - timedelta(minutes=20))
-        self.assertCountEqual(
-            self.event.event_host_links.values_list("host_id", "role"),
-            [(self.host.pk, "speaker"), (self.host.pk, "host")],
-        )
-        _sync_event_speakers(self.event, ["janedoe"])
-        self.assertEqual(self.event.event_host_links.filter(role="host").count(), 1)
-        self.assertEqual(len(serialize_admin_event(self.event)["speakers"]), 1)
+    def host_mail(self, purpose):
+        return EmailDelivery.objects.filter(purpose=purpose, recipient_user_id=self.user.pk)
+
+    def test_a_published_event_seats_the_host_with_one_normal_confirmation(self) -> None:
         with self.captureOnCommitCallbacks(execute=True):
             other = create_event_identity(
                 title="Another event",
@@ -161,38 +157,200 @@ class HostReminderTests(RegistrantMailTestCase):
                 speakers=[("janedoe", "Jane Doe")],
                 description="A published event.",
                 starts_at=self.starts_at,
-                operator_config={"reminder_intervals": ["3h", "15m"]},
             )
-        self.assertEqual(self.jobs().filter(payload__event_id=other.pk).count(), 2)
+        seat = self.host_seat(other)
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(seat.normalized_email, "host@example.invalid")
+        self.assertEqual(seat.acquisition_metadata, {"source": host_reminders.SEAT_SOURCE})
         self.assertTrue(other.event_host_links.filter(host=self.host, role="host").exists())
+        (confirmed,) = self.host_mail(registrant_mail.CONFIRMED_PURPOSE)
+        self.assertEqual(confirmed.recipient_email, "host@example.invalid")
+        self.assertEqual(confirmed.context_data, registrant_mail.seat_context(seat))
+
+        # The worker's reconciliation, and a second publication save, add nothing.
+        host_reminders.plan_host_reminders()
+        with self.captureOnCommitCallbacks(execute=True):
+            other.save()
+        self.assertEqual(EventRegistration.objects.filter(event=other).count(), 1)
+        self.assertEqual(other.event_host_links.filter(role="host").count(), 1)
+        # The reconciliation also seated the host at the setUp event (one more
+        # confirmation, for that seat); nothing was sent twice.
+        self.assertEqual(self.host_mail(registrant_mail.CONFIRMED_PURPOSE).count(), 2)
+        self.assertEqual(self.host_seat().acquisition_metadata["source"], "default-event-host")
+
+    def test_the_host_link_is_not_a_speaker(self) -> None:
+        host_reminders.assign_default_hosts()
+        self.assertCountEqual(
+            self.event.event_host_links.values_list("host_id", "role"),
+            [(self.host.pk, "speaker"), (self.host.pk, "host")],
+        )
+        _sync_event_speakers(self.event, ["janedoe"])
+        self.assertEqual(self.event.event_host_links.filter(role="host").count(), 1)
+        self.assertEqual(len(serialize_admin_event(self.event)["speakers"]), 1)
+
+    def test_a_host_already_registered_keeps_one_seat_and_gets_no_second_email(self) -> None:
+        own = self.seat("host@example.invalid")
+        cancelled_event = create_event_identity(
+            title="Cancelled seat",
+            event_type="webinar",
+            speakers=[("janedoe", "Jane Doe")],
+            description="A published event.",
+            starts_at=self.starts_at,
+        )
+        EventRegistration.objects.create(
+            event=cancelled_event,
+            user=self.user,
+            original_email="other@example.invalid",
+            normalized_email="other@example.invalid",
+            status=EventRegistration.Status.CANCELLED,
+        )
+
+        self.assertEqual(host_reminders.assign_default_hosts(), 0)
+
+        self.assertEqual(EventRegistration.objects.filter(event=self.event).get(), own)
+        self.assertEqual(EventRegistration.objects.filter(event=cancelled_event).count(), 1)
+        self.assertFalse(self.host_mail(registrant_mail.CONFIRMED_PURPOSE).exists())
+        self.assertFalse(EmailDelivery.objects.exists())
+
+    def test_an_unverified_or_inactive_host_gets_the_link_but_no_seat(self) -> None:
+        self.address.verified = False
+        self.address.save(update_fields=["verified"])
+        self.assertEqual(host_reminders.assign_default_hosts(), 0)
+        self.assertTrue(self.event.event_host_links.filter(role="host").exists())
+        self.assertFalse(EventRegistration.objects.exists())
+        self.assertIsNone(host_reminders.host_seats())
+
+    def test_drafts_and_past_events_get_no_seat(self) -> None:
+        Event.objects.filter(pk=self.event.pk).update(status="draft")
+        self.assertEqual(host_reminders.assign_default_hosts(), 0)
+        Event.objects.filter(pk=self.event.pk).update(
+            status="upcoming", start_datetime=timezone.now() - timedelta(hours=1)
+        )
+        self.assertEqual(host_reminders.assign_default_hosts(), 0)
         self.assertFalse(EventRegistration.objects.exists())
 
-    def test_due_job_only_queues_one_delivery_for_verified_host(self) -> None:
-        self.seat("attendee@example.invalid")
-        host_reminders.plan_host_reminders()
-        job = self.jobs().earliest("available_at")
-        with patch.object(timezone, "now", return_value=job.available_at):
-            host_reminders.send_host_reminder_job(None, job.payload)
-            host_reminders.send_host_reminder_job(None, job.payload)
-        mail = EmailDelivery.objects.get(purpose=registrant_mail.REMINDER_PURPOSE)
-        self.assertEqual(mail.recipient_user_id, self.user.pk)
-        self.assertFalse(EventReminder.objects.exists())
-        self.assertEqual(EventRegistration.objects.count(), 1)
+    def test_the_host_gets_the_attendee_reminders_through_the_attendee_path(self) -> None:
+        attendee = self.seat("attendee@example.invalid")
+        host_reminders.assign_default_hosts()
+        seat = self.host_seat()
 
-    def test_stale_jobs_and_unverified_addresses_do_not_send(self) -> None:
-        host_reminders.plan_host_reminders()
-        job = self.jobs().earliest("available_at")
-        with patch.object(timezone, "now", return_value=job.available_at + timedelta(minutes=6)):
-            host_reminders.send_host_reminder_job(None, job.payload)
-        with patch.object(timezone, "now", return_value=job.available_at):
-            self.address.verified = False
-            self.address.save(update_fields=["verified"])
-            host_reminders.send_host_reminder_job(None, job.payload)
-            self.address.verified = True
-            self.address.save(update_fields=["verified"])
-            EventOperatorConfig.objects.filter(event=self.event).update(reminders_enabled=False)
-            host_reminders.send_host_reminder_job(None, job.payload)
-        self.assertFalse(EmailDelivery.objects.filter(purpose=registrant_mail.REMINDER_PURPOSE))
+        before = self.starts_at - timedelta(hours=24, minutes=1)
+        self.assertEqual(host_reminders.plan_host_reminders(now=before), 0)
+        moment = self.starts_at - timedelta(hours=23, minutes=59)
+        with self.captureOnCommitCallbacks(execute=False):
+            self.assertEqual(host_reminders.plan_host_reminders(now=moment), 1)
+            self.assertEqual(host_reminders.plan_host_reminders(now=moment), 0)
+        # Only the host's seat was planned and claimed: no attendee bulk send.
+        self.assertFalse(EventReminder.objects.filter(registration=attendee).exists())
+        reminder = EventReminder.objects.get(registration=seat)
+        self.assertEqual(reminder.interval, "24h")
+        self.assertEqual(reminder.status, EventReminder.Status.CLAIMED)
+        job = JobIntent.objects.get(handler=registrant_mail.SEND_HANDLER)
+        self.assertEqual(job.payload, {"reminder_id": str(reminder.pk)})
+
+        registrant_mail.send_reminder_job(None, job.payload)
+        (sent,) = self.host_mail(registrant_mail.REMINDER_PURPOSE)
+        self.assertEqual(sent.recipient_email, "host@example.invalid")
+        context = registrant_mail.seat_context(seat)
+        title, body = format_reminder_content(context["event_title"], "24h", context["event_when"])
+        # Site wording ("starts tomorrow", the seat's join link) is unchanged;
+        # the shared community-base reminder fields ride alongside it.
+        self.assertEqual(
+            sent.context_data,
+            {
+                **context,
+                "starts_in": "tomorrow",
+                "reminder_title": title,
+                "reminder_body": body,
+            },
+        )
+        self.assertEqual(sent.context_data["starts_in"], "tomorrow")
+        self.assertEqual(sent.context_data["join_url"], JOIN_URL)
+        self.assertEqual(
+            sent.context_data["reminder_title"],
+            f"Reminder: {context['event_title']} starts in 24 hours",
+        )
+        self.assertIn(context["event_when"], sent.context_data["reminder_body"])
+
+        # The attendee planner, once activated, plans the same rows: the host's
+        # reminder is not sent twice, the attendee gets theirs.
+        registrant_mail.plan_due_reminders(now=moment)
+        claimed = claim_due_reminders(at=moment)
+        self.assertEqual([item.registration_id for item in claimed], [str(attendee.pk)])
+        self.assertEqual(self.host_mail(registrant_mail.REMINDER_PURPOSE).count(), 1)
+
+    def test_elapsed_reminders_are_not_replayed_and_a_cancelled_seat_gets_none(self) -> None:
+        with patch.object(timezone, "now", return_value=self.starts_at - timedelta(hours=2)):
+            host_reminders.assign_default_hosts()
+        seat = self.host_seat()
+        self.assertEqual(
+            host_reminders.plan_host_reminders(now=self.starts_at - timedelta(minutes=30)), 0
+        )
+        self.assertEqual(
+            host_reminders.plan_host_reminders(now=self.starts_at - timedelta(minutes=19)), 1
+        )
+        self.assertEqual(list(EventReminder.objects.values_list("interval", flat=True)), ["20m"])
+        EventReminder.objects.all().delete()
+        EventRegistration.objects.filter(pk=seat.pk).update(
+            status=EventRegistration.Status.CANCELLED
+        )
+        self.assertEqual(
+            host_reminders.plan_host_reminders(now=self.starts_at - timedelta(minutes=19)), 0
+        )
+
+    def test_the_minute_schedule_replaces_the_host_only_sender(self) -> None:
+        from community_base.jobs.registry import registered_handler_names
+
+        names = {item.name for item in registered_schedules()}
+        self.assertIn(host_reminders.SCHEDULE_NAME, names)
+        self.assertNotIn("event_registrants.send_host_reminder", registered_handler_names())
+
+
+class DefaultHostSeatMigrationTests(RegistrantMailTestCase):
+    def test_upcoming_events_get_a_silent_seat_and_host_only_jobs_are_closed(self) -> None:
+        from types import SimpleNamespace
+
+        from django.apps import apps
+        from django.db import connection
+
+        migration = importlib.import_module("event_registrants.migrations.0022_default_host_seats")
+        host = self.event.event_host_links.get().host
+        user = get_user_model().objects.create_user(username="host", email="host@example.invalid")
+        address = EmailAddress.objects.create(
+            user=user, email=user.email, verified=True, primary=True
+        )
+        DefaultEventHost.objects.create(host=host, email_address=address)
+        held = create_event_identity(
+            title="Already registered",
+            event_type="webinar",
+            speakers=[("janedoe", "Jane Doe")],
+            description="A published event.",
+            starts_at=self.starts_at,
+        )
+        EventRegistration.objects.create(
+            event=held,
+            user=user,
+            original_email=user.email,
+            normalized_email=user.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        old = JobIntent.objects.create(
+            handler=migration.RETIRED_HANDLER,
+            key_hash="0" * 64,
+            payload_hash="0" * 64,
+            available_at=self.starts_at,
+        )
+
+        migration.forwards(apps, SimpleNamespace(connection=connection))
+        migration.forwards(apps, SimpleNamespace(connection=connection))
+
+        seat = EventRegistration.objects.get(event=self.event, user=user)
+        self.assertEqual(seat.acquisition_metadata, {"source": migration.SEAT_SOURCE})
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+        self.assertEqual(EventRegistration.objects.filter(event=held).count(), 1)
+        self.assertFalse(EmailDelivery.objects.exists())
+        old.refresh_from_db()
+        self.assertEqual((old.status, old.last_error), ("dead", "superseded_by_host_seat"))
 
 
 class ReminderTests(RegistrantMailTestCase):

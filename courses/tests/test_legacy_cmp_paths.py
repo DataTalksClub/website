@@ -255,7 +255,7 @@ class LegacyCmpAliasParityTests(TestCase):
                 "/courses/ai-dev-tools-zoomcamp/2026/project/project2/list"
             ),
             "/ai-dev-tools-2026/projects?utm_source=test": (
-                "/courses/ai-dev-tools-zoomcamp/projects?year=2026&utm_source=test"
+                "/courses/projects?course=ai-dev-tools-zoomcamp&cohort=2026&utm_source=test"
             ),
         }
         for legacy, target in cases.items():
@@ -295,13 +295,13 @@ class LegacyCmpAliasParityTests(TestCase):
         self.assertEqual(r_2026.status_code, 301)
         self.assertEqual(
             r_2026.headers["Location"],
-            "/courses/llm-zoomcamp-2026/homework/homework-01?utm_source=mail",
+            "/courses/llm-zoomcamp/2026/homework/homework-01?utm_source=mail",
         )
 
         # 2024 actually has hw1, so it must NOT be rewritten to homework-01.
         r_2024 = self.client.get("/llm-zoomcamp-2024/homework/hw1", follow=False)
         self.assertEqual(r_2024.status_code, 301)
-        self.assertEqual(r_2024.headers["Location"], "/courses/llm-zoomcamp-2024/homework/hw1")
+        self.assertEqual(r_2024.headers["Location"], "/courses/llm-zoomcamp/2024/homework/hw1")
 
         # Nonexistent homework on a cohort with homeworks stays a true 404.
         r_missing = self.client.get("/llm-zoomcamp-2026/homework/nonexistent", follow=False)
@@ -312,14 +312,14 @@ class LegacyCmpAliasParityTests(TestCase):
         self.assertEqual(r_hw_lb.status_code, 200)
         self.assertEqual(
             r_hw_lb.redirect_chain,
-            [("/courses/de-zoomcamp-2024/homework/leaderboard", 301)],
+            [("/courses/de-zoomcamp/2024/homework/leaderboard", 301)],
         )
 
         r_projects = self.client.get("/de-zoomcamp-2024/projects", follow=True)
         self.assertEqual(r_projects.status_code, 200)
         self.assertEqual(
             r_projects.redirect_chain,
-            [("/courses/de-zoomcamp/projects?year=2024", 301)],
+            [("/courses/projects?course=de-zoomcamp&cohort=2024", 301)],
         )
 
         r_proj_list = self.client.get("/de-zoomcamp-2024/project/project1/list", follow=True)

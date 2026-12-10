@@ -1,4 +1,5 @@
 import json
+import logging
 import mimetypes
 import re
 import time
@@ -22,7 +23,7 @@ from django.template.loader import render_to_string
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
-from django.views.decorators.http import require_GET, require_safe
+from django.views.decorators.http import require_GET, require_POST, require_safe
 
 from accounts.account_entry import AccountEntry
 from accounts.navigation import login_url_for_path, safe_next_path
@@ -45,7 +46,7 @@ from core.home_content import (
     wiki_topics,
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
-from core.newsletter import queue_newsletter_subscription
+from core.newsletter import newsletter_outcome, queue_newsletter_subscription
 from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import member_home_context
@@ -69,6 +70,11 @@ _PRODUCTION_ROBOTS_DISALLOWS = (
     "Disallow: /styles/\n"
     "Disallow: /unified/\n"
     "Disallow: /courses/*/leaderboard/\n"
+    # Paged and filtered gallery variants are noindex with a canonical to the
+    # bare gallery; crawlers walking every ``?page=N`` were the top source of
+    # slow origin misses (intake d981bebb).  The bare paths stay crawlable.
+    "Disallow: /courses/projects?\n"
+    "Disallow: /courses/*/projects?\n"
 )
 # DotBot (Moz) asked for the one legacy redirect /courses/2021-winter-ml-zoomcamp.html
 # 58,814 times in 24 hours, about a third of every origin request (intake
@@ -530,15 +536,41 @@ def newsletter(request: HttpRequest) -> HttpResponse:
 
     result = queue_newsletter_subscription(email, company=company, page=page)
     if wants_json:
-        return JsonResponse(
-            {"ok": result.ok, "status": result.status, "message": result.message},
-            status=result.http_status,
-        )
+        body: dict[str, Any] = {"ok": result.ok, "status": result.status, "message": result.message}
+        if result.status_token:
+            body["status_token"] = result.status_token
+        return JsonResponse(body, status=result.http_status)
 
     context = _newsletter_context()
     context["newsletter_result"] = result
     context["submitted_email"] = "" if result.ok else email
     return render(request, "core/newsletter.html", context, status=result.http_status)
+
+
+@csrf_exempt
+@require_POST
+def newsletter_status(request: HttpRequest) -> JsonResponse:
+    """Relay's outcome for a queued newsletter signup, from the cache only.
+
+    The signup page posts the signed token its ``POST /newsletter`` answer
+    carried; the worker leaves the outcome under it once Relay answered
+    (intake 3503a4c2).  No database statement, no outbound call.
+    """
+
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        payload = None
+    token = payload.get("status_token") if isinstance(payload, dict) else None
+    outcome = newsletter_outcome(token) if isinstance(token, str) and len(token) < 512 else None
+    if outcome is None:
+        response = JsonResponse({"status": "pending"})
+    else:
+        response = JsonResponse(
+            {"ok": outcome.ok, "status": outcome.status, "message": outcome.message}
+        )
+    response["Cache-Control"] = "private, no-store, max-age=0"
+    return response
 
 
 RELEASE_ASSET_MISS_CACHE_CONTROL = "no-store"
@@ -672,13 +704,60 @@ def page_not_found(request: HttpRequest, exception: Exception | None = None) -> 
 #: once per process (per release, at most every ``_ANONYMOUS_404_TTL_SECONDS``)
 #: for a sentinel path and each request swaps its own ``next=`` in, so a
 #: crawler walking thousands of missing URLs costs a string replace instead of
-#: a template render (intake 9da950e8: leaderboard enumeration).
+#: a template render (intake 9da950e8: leaderboard enumeration).  The key
+#: already changes with the release, navigation and announcement, so the TTL
+#: only bounds anything else the template reads.  At 60 s each of the eight
+#: production processes saw well under one 404 a minute, so nearly every 404
+#: rendered the template again (median cpu_ms 10-16 instead of a few).
 _ANONYMOUS_404_SENTINEL_PATH = "/dtc-404-sentinel-path"
-_ANONYMOUS_404_TTL_SECONDS = 60.0
+_ANONYMOUS_404_TTL_SECONDS = 900.0
 #: (key, rendered at, body, sentinel next query); replaced whole, never mutated,
 #: so the two gunicorn threads never see a half-built entry.  The key holds the
 #: release and the navigation and announcement the body was rendered with.
 _anonymous_404_memo: tuple[tuple[Any, ...], float, str, str] | None = None
+
+
+def warm_not_found() -> None:
+    """Pay a fresh worker's first-404 costs before it serves (intake 9da950e8).
+
+    An unmatched path walks every URL pattern, and each pattern compiles its
+    regex on first use; the anonymous 404 body is memoised per process.  With
+    a deploy every 10-20 minutes most production 404s otherwise landed on a
+    process doing one or both for the first time (median cpu_ms 20-50).
+    """
+
+    from io import BytesIO
+
+    from django.core.handlers.wsgi import WSGIRequest
+    from django.urls import Resolver404, resolve
+
+    path = "/dtc-warmup/missing/page"
+    try:
+        resolve(path)
+    except Resolver404:
+        pass
+    request = WSGIRequest(
+        {
+            "REQUEST_METHOD": "GET",
+            "PATH_INFO": path,
+            "SCRIPT_NAME": "",
+            "QUERY_STRING": "",
+            "SERVER_NAME": "datatalks.club",
+            "SERVER_PORT": "443",
+            "HTTP_HOST": next(
+                (h.lstrip(".") for h in settings.ALLOWED_HOSTS if h.lstrip(".") not in {"*", ""}),
+                "localhost",
+            ),
+            "wsgi.url_scheme": "https",
+            "wsgi.input": BytesIO(b""),
+        }
+    )
+    try:
+        page_not_found(request)
+    except Exception as error:  # Best effort: a warmup miss never stops a worker boot.
+        logging.getLogger(__name__).warning(
+            "not_found_warmup_failed exception_type=%s", type(error).__name__
+        )
 
 
 def _anonymous_404_cacheable(request: HttpRequest) -> bool:
@@ -745,6 +824,8 @@ def _render_404(request: HttpRequest) -> HttpResponse:
         "primary_navigation": primary_navigation,
         "primary_navigation_groups": primary_navigation_groups,
         "primary_navigation_loose": primary_navigation_loose,
+        # The footer's Downloads link, as core.context_processors draws it.
+        "downloads_catalog_enabled": bool(getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False)),
         "site_announcement": site_announcement,
         "account_login_url": login_url_for_path(safe_next_path(request)),
         "account_entry": AccountEntry(request),

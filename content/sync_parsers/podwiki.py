@@ -124,10 +124,10 @@ _UNSUPPORTED_SEARCH_LEVELS = frozenset({"course", "event"})
 def _derived_checksum(source_checksum: str, record: dict) -> str:
     # The record derives from its source file plus data the sync does not own
     # (the other pages' titles, the entity paths), so change detection covers
-    # the whole derived record, not just the file it was parsed from.
-    return builder._sha256_bytes(
-        (source_checksum + "|" + json.dumps(record, sort_keys=True, ensure_ascii=False)).encode()
-    )
+    # the whole derived record, not just the file it was parsed from.  The
+    # commit-scoped provenance fields (revision, source URL) are left out, or
+    # every push would mark every page changed (intake 78b03d11).
+    return base.record_checksum(source_checksum, record)
 
 
 class PodwikiParser:
@@ -223,7 +223,8 @@ class PodwikiParser:
                 summary=record.get("summary") or "",
                 public_path=data["public_path"],
                 record=record,
-                commit_sha=data["commit_sha"],
+                # Per-file, not the repository commit (see the docs parser).
+                commit_sha="",
                 source_path=data["source_path"],
                 checksum=data["checksum"],
             )

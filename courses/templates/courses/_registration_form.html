@@ -1,34 +1,9 @@
-{% load accessibility %}
 {% comment %}
   Reached only while REGISTRATION_REQUIRES_ACCOUNT is off -- the revert lever
   §8.3 asks for: the old anonymous form, whose registration waits for its own
-  confirmation link.
+  confirmation link.  Drawn by the shared signup form include.
 {% endcomment %}
 <p class="registration-fineprint">
   <a href="{{ registration_login_url }}">Log in to use your account email</a>
 </p>
-<form method="post" action="{{ registration_action }}" class="registration-form" data-registration-form>
-  {% csrf_token %}
-  <input type="hidden" name="page" value="{{ registration_page_path }}">
-  <p class="registration-fineprint">
-    Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
-  </p>
-  {% accessibility_error_summary form %}
-  {% for field in form %}
-    {% if field.is_hidden %}
-      {{ field }}
-    {% elif field.field.widget.input_type == 'checkbox' %}
-      {% include "courses/_registration_consent.html" %}
-    {% else %}
-      {% include "courses/_registration_field.html" %}
-    {% endif %}
-  {% endfor %}
-  <div class="registration-actions">
-    <button
-      class="cta cta-primary registration-submit-button interactive-lift"
-      type="submit"
-      data-busy-label="Registering…"
-      data-registration-submit
-    >Register</button>
-  </div>
-</form>
+{% include "forms/_signup_form.html" with form=form action=registration_action page_path=registration_page_path csrf=True submit_label="Register" busy_label="Registering…" form_attr="data-registration-form" %}

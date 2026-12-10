@@ -16,6 +16,20 @@ The run stays well under the distribution's per-IP WAF rate limit (an IP
 sending ~6-7 requests a second is blocked with 403 for minutes): the default is
 3 requests a second, and a 403 answered by the edge itself stops the run.
 
+``--paths JSON`` (intake 949f18e6) keeps only the sitemap URLs an edge
+invalidation just dropped: the invalidation's own path list (exact paths and
+``/prefix*`` wildcards).  After a release only those pages are cold at the
+edge; fetching every other URL again only cost the origin a render (4,394
+origin page-cache misses in one hour on 9 Dec 2026).  The scheduled runs pass
+no paths and walk the whole sitemap.
+
+A path-scoped run is bounded (intake 78b03d11): it fetches at most
+``--max-urls`` URLs (default ``PATH_WARM_MAX_URLS``) and reports how many the
+invalidation covered, how many it fetched and how many the bound skipped, so
+the per-release request count is logged in the job summary.  A release that
+changes templates or static files now purges only the ~20 hub pages
+(``deploy/edge_refresh.py::HUB_PATHS``), well inside the bound.
+
 ``--verify-sample N`` then fetches a random sample of N of the warmed URLs
 again and reports how many were edge hits -- the job's own proof that the
 pages stayed cached.  Standard library only: it runs on a bare runner.
@@ -38,6 +52,9 @@ from urllib.parse import urlsplit
 
 ORIGIN = "https://datatalks.club"
 SITEMAP_INDEX = f"{ORIGIN}/sitemap.xml"
+#: Public documents no sitemap lists that are still fetched cold by readers:
+#: the Atom feed is page-cached and edge-cached like a page (intake 3d5da444).
+EXTRA_URLS = (f"{ORIGIN}/feed.xml",)
 #: Named so the access log's crawler family (``core.redirect_usage``) can tell
 #: warm requests from real crawlers.
 USER_AGENT = "dtc-edge-warm/1.0 (+https://github.com/DataTalksClub/website)"
@@ -45,6 +62,10 @@ USER_AGENT = "dtc-edge-warm/1.0 (+https://github.com/DataTalksClub/website)"
 ACCEPT_ENCODING = "gzip, deflate, br"
 DEFAULT_RATE = 3.0
 TIMEOUT_SECONDS = 30
+#: Most URLs a path-scoped (post-invalidation) warm fetches.  A content sync
+#: that covers a whole family (``/podcast*``: ~430 URLs) still fits; a plan
+#: covering every family no longer walks the whole sitemap.
+PATH_WARM_MAX_URLS = 500
 _LOC = re.compile(r"<loc>\s*([^<\s]+)\s*</loc>")
 _EDGE_HIT = frozenset({"hit from cloudfront", "refreshhit from cloudfront"})
 
@@ -69,6 +90,8 @@ class Fetch:
 @dataclass
 class Report:
     urls: int = 0
+    #: Sitemap URLs the invalidation covered, before the ``--max-urls`` bound.
+    requested: int = 0
     fetched: int = 0
     statuses: Counter[int] = field(default_factory=Counter)
     first_pass_hits: int = 0
@@ -81,6 +104,8 @@ class Report:
     def as_dict(self) -> dict[str, object]:
         return {
             "urls": self.urls,
+            "requested": self.requested or self.urls,
+            "skipped_by_bound": max(0, (self.requested or self.urls) - self.urls),
             "fetched": self.fetched,
             "statuses": {str(key): value for key, value in sorted(self.statuses.items())},
             "first_pass_edge_hits": self.first_pass_hits,
@@ -158,6 +183,26 @@ def sitemap_urls(read: Callable[[str], str] = _text) -> list[str]:
     return urls
 
 
+def matches_purged(url: str, patterns: Iterable[str]) -> bool:
+    """Whether ``url``'s path is one an invalidation with ``patterns`` dropped."""
+
+    path = urlsplit(url).path or "/"
+    for pattern in patterns:
+        if pattern.endswith("*"):
+            if path.startswith(pattern[:-1]):
+                return True
+        elif path == pattern:
+            return True
+    return False
+
+
+def purged_urls(urls: Iterable[str], patterns: Iterable[str]) -> list[str]:
+    """The URLs among ``urls`` that the invalidation ``patterns`` covered, in order."""
+
+    kept = [pattern for pattern in patterns if pattern]
+    return [url for url in urls if matches_purged(url, kept)]
+
+
 def _paced(
     urls: Iterable[str],
     rate: float,
@@ -219,10 +264,33 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-seconds", type=float, default=0.0)
     parser.add_argument("--limit", type=int, default=0, help="warm only the first N URLs")
     parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument(
+        "--max-urls",
+        type=int,
+        default=None,
+        help=f"bound on a --paths warm (default {PATH_WARM_MAX_URLS}; 0: no bound)",
+    )
+    parser.add_argument(
+        "--paths",
+        default="",
+        help="JSON list of invalidated paths (exact or /prefix*); warm only those URLs",
+    )
     args = parser.parse_args(argv)
     if not 0 < args.rate <= 5:
         parser.error("--rate must be in (0, 5]: the edge blocks an IP above ~6 per second")
-    urls = sitemap_urls()
+    sitemap_list = sitemap_urls()
+    urls = [*sitemap_list, *(url for url in EXTRA_URLS if url not in sitemap_list)]
+    if args.paths.strip():
+        patterns = json.loads(args.paths)
+        if not isinstance(patterns, list) or not all(isinstance(p, str) for p in patterns):
+            parser.error("--paths must be a JSON list of strings")
+        urls = purged_urls(urls, patterns)
+        bound = PATH_WARM_MAX_URLS if args.max_urls is None else args.max_urls
+    else:
+        bound = args.max_urls or 0
+    requested = len(urls)
+    if bound:
+        urls = urls[:bound]
     if args.limit:
         urls = urls[: args.limit]
     report = warm(
@@ -232,8 +300,10 @@ def main(argv: list[str] | None = None) -> int:
         max_seconds=args.max_seconds,
         seed=args.seed,
     )
+    report.requested = requested
     print(json.dumps(report.as_dict(), sort_keys=True))
-    return 1 if report.stopped.startswith("edge") or not report.fetched else 0
+    # An invalidation that covered no sitemap URL leaves nothing to warm.
+    return 1 if report.stopped.startswith("edge") or (urls and not report.fetched) else 0
 
 
 if __name__ == "__main__":

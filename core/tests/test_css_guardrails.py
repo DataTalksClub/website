@@ -68,10 +68,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "academy/templates/academy/_styles.html": 8,
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
-    "content/faq_assets/css/main.css": 1,
     "core/static/core/css/course-family.css": 6,
-    "core/static/core/css/course-registration.css": 6,
-    "core/static/core/css/design-system.css": 37,
+    "core/static/core/css/course-registration.css": 5,
+    "core/static/core/css/design-system.css": 35,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
     "core/static/core/css/podcast-player.css": 4,
@@ -84,7 +83,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "course_platform_templates/socialaccount/login_cancelled.html": 3,
     "course_platform_templates/socialaccount/signup.html": 3,
     "courses/templates/courses/_lesson_video_styles.html": 1,
-    "courses/templates/courses/_module_rail_styles.html": 11,
+    "courses/templates/courses/_module_rail_styles.html": 10,
     "courses/templates/courses/_submission_page.html": 3,
     "courses/templates/courses/course.html": 6,
     "courses/templates/courses/course_list.html": 2,
@@ -113,7 +112,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/article_detail.html": 6,
     "templates/public/book_detail.html": 3,
     "templates/public/collection_hub.html": 1,
-    "templates/public/event_detail.html": 5,
+    "templates/public/event_detail.html": 4,
     "templates/public/events.html": 2,
     "templates/public/person_detail.html": 1,
     "templates/public/podcast_detail.html": 3,
@@ -122,7 +121,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/wiki_graph.html": 1,
     "templates/public/wiki_hub.html": 3,
     "templates/public/wiki_special.html": 1,
-    "templates/review/_docs_styles.html": 7,
+    # b778ce05's docs hub adds one small body-text rule (Start here cards and
+    # index row summaries share it), the same block as .family-proof-byline.
+    "templates/review/_docs_styles.html": 8,
     "templates/review/faq_detail.html": 2,
     "templates/review/faq_home.html": 1,
     "templates/review/slack.html": 6,
@@ -137,11 +138,13 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # the page <style> (intake 1c968197).
     # The journey as stacked stage rows, the intro in two columns and space
     # instead of dashed seams between chapters, the intro's facts card (owner,
-    # 2026-12-09).
-    "course-family.css": (8500, 2250),
+    # 2026-12-09).  The proof cards' repository line and topic tags (4f5593d5,
+    # human project titles: +114 B minified, ~+3 B gzipped).
+    "course-family.css": (8790, 2290),
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
-    "course-registration.css": (7200, 1800),
+    # The signup form rules moved to design-system.css (2026-12-09).
+    "course-registration.css": (5500, 1420),
     # The cohort "Invite friends" page (intake 8c371ed0); its redesign with the
     # milestone track, grouped rewards and the separate invite leaderboard page
     # (2026-12-09: +1229 B minified, +235 B gzipped).
@@ -155,10 +158,25 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # variant, the course family's merged "Program and schedule" (+1.5 kB
     # minified, +0.17 kB gzipped).  The sponsor block (.event-sponsors) moved
     # out of the event page's <style> so course landings draw it too
-    # (2026-12-09: +544 B minified, +~40 B gzipped).
-    "design-system.css": (83_000, 15_750),
+    # (2026-12-09: +544 B minified, +~40 B gzipped).  The consent checkbox
+    # square and its centred tick, moved out of course-registration.css and
+    # the welcome page's <style> into one shared rule (intake a4b29400: +62 B
+    # minified, +10 B gzipped).  The "Filling the box" primitives -- the
+    # `.media-split` picture + words panel and the featured slab's
+    # `.featured-art` second track (owner, 2026-12-09) -- reset 2% above
+    # 83_595 / 15_859.  The shared signup form (.registration-form, its
+    # labels, consent rows, fineprint and actions) moved here out of
+    # course-registration.css so every lead form loads it (2026-12-09:
+    # +1.6 kB minified, +60 B gzipped; course-registration.css -1.7 kB).
+    "design-system.css": (85_300, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
-    "embedded-homework.css": (2150, 690),
+    "embedded-homework.css": (1820, 590),
+    # The downloads catalogue, resource and reply pages' rules, moved out of
+    # their page <style> blocks (intake 223bd9d8).  bb7b8a1c's "Inside the PDF"
+    # section (the three counts, the first two worksheet blocks as text and their
+    # tick boxes) is new markup the resource page draws: 2342 B / 720 B gzipped,
+    # reset 2% above.
+    "downloads.css": (2390, 735),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),

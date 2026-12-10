@@ -9,7 +9,11 @@ name: Warm Website Edge
 #
 # deploy/sitemap_warm.py paces itself at 3 requests a second -- the edge blocks
 # an IP above ~6 a second -- and then fetches a random sample of the warmed URLs
-# again to report the edge hit ratio.  A newer run cancels an older one.
+# again to report the edge hit ratio.  A newer run cancels an older one.  After
+# an edge refresh only the invalidated paths are fetched (input `paths`, intake
+# 949f18e6), at most deploy.sitemap_warm.PATH_WARM_MAX_URLS of them, and the
+# summary logs how many were covered and skipped (intake 78b03d11); the
+# scheduled runs walk every sitemap URL.
 
 on:
   schedule:
@@ -28,6 +32,13 @@ on:
         required: false
         default: edge refresh
         type: string
+      paths:
+        description: >-
+          JSON list of invalidated paths (exact or /prefix*); only the sitemap
+          URLs they cover are fetched (empty: every sitemap URL)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -45,6 +56,7 @@ jobs:
     env:
       REASON: ${{ inputs.reason || github.event_name }}
       VERIFY_SAMPLE: ${{ inputs.verify_sample || '250' }}
+      PURGED_PATHS: ${{ inputs.paths || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -54,12 +66,13 @@ jobs:
       - name: Fetch every sitemap URL, then a sample again
         run: |
           set -euo pipefail
-          report="$(python3 -m deploy.sitemap_warm --rate 3 --verify-sample "${VERIFY_SAMPLE}" --max-seconds 2400)"
+          report="$(python3 -m deploy.sitemap_warm --rate 3 --verify-sample "${VERIFY_SAMPLE}" --max-seconds 2400 --paths "${PURGED_PATHS}")"
           jq . <<< "$report"
           {
             echo "### Sitemap warm"
             echo "- **Reason:** \`${REASON}\`"
             echo "- **URLs fetched:** $(jq -r '"\(.fetched) of \(.urls) in \(.seconds) s; statuses \(.statuses)"' <<< "$report")"
+            echo "- **Request bound:** $(jq -r '"\(.requested) covered, \(.skipped_by_bound) skipped by the bound"' <<< "$report")"
             echo "- **First pass edge hits:** $(jq -r .first_pass_edge_hits <<< "$report")"
             echo "- **Second pass:** $(jq -r '"\(.verify_edge_hits) of \(.verify_sample) edge hits (\(.verify_hit_ratio))"' <<< "$report")"
             echo "- **Stopped:** $(jq -r '.stopped // ""' <<< "$report")"

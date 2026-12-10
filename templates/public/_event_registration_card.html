@@ -1,3 +1,4 @@
+{% load accessibility %}
 {% comment %}
   The event page's registration card (intake 7e1c92f6).  The page renders it
   inline; ``/events/<id>/registration-card`` renders it alone, for a signed-out
@@ -163,36 +164,6 @@
           {% endif %}
         </p>
       </div>
-    {% elif registered == "newsletter_required" %}
-      <section
-        class="a11y-error-summary"
-        role="alert"
-        aria-labelledby="event-register-error-title"
-        tabindex="-1"
-        data-focus-error-summary
-      >
-        <h2 id="event-register-error-title">Check the highlighted fields</h2>
-        <ul>
-          <li>
-            <a href="#id_reg_newsletter_consent">Newsletter: Please agree to subscribe to the newsletter to register.</a>
-          </li>
-        </ul>
-      </section>
-    {% elif registered == "invalid_email" %}
-      <section
-        class="a11y-error-summary"
-        role="alert"
-        aria-labelledby="event-register-error-title"
-        tabindex="-1"
-        data-focus-error-summary
-      >
-        <h2 id="event-register-error-title">Check the highlighted fields</h2>
-        <ul>
-          <li>
-            <a href="#id_reg_email">Email: Please enter a valid email address.</a>
-          </li>
-        </ul>
-      </section>
     {% endif %}
     {% if event_state == "upcoming" and registered != "ok" and not viewer_registered and not email_registration %}
       {% if registration_rule %}
@@ -208,40 +179,9 @@
             <span class="event-register-who-name">{{ viewer_name }}</span>
             <span class="event-register-who-email">{{ request.user.email }}</span>
           </div>
-          <form method="post" action="{{ event.public_path }}/register" class="cmp-form event-register-form event-register-one-click" data-register-gate>
-            {% csrf_token %}
-            {% if event.collect_company or event.sponsor_sharing_enabled or event_asks_newsletter %}
-              <div class="cmp-form-fields">
-                {% if event_asks_newsletter %}
-                  {% include "public/_event_newsletter_consent.html" with invalid=newsletter_invalid %}
-                {% endif %}
-                {% if event.collect_company %}
-                  <div class="field">
-                    <label class="field-label" for="id_reg_company">Company</label>
-                    <input class="field-input" id="id_reg_company" type="text" name="company" autocomplete="organization">
-                  </div>
-                {% endif %}
-                {% if event.sponsor_sharing_enabled %}
-                  <div class="form-check">
-                    <input
-                      class="form-check-input"
-                      id="id_reg_sponsor_sharing_consent"
-                      type="checkbox"
-                      name="sponsor_sharing_consent"
-                      value="true"
-                    >
-                    <label class="form-check-label" for="id_reg_sponsor_sharing_consent">
-                      Share my email with the event sponsor
-                      {% if event.sponsor_name %}
-                        ({{ event.sponsor_name }})
-                      {% endif %}
-                    </label>
-                  </div>
-                {% endif %}
-              </div>
-            {% endif %}
-            <button type="submit" class="cta cta-primary cta-compact event-register-submit interactive-lift">Register</button>
-          </form>
+          {% event_signup_form event as event_form %}{% with register_action=event.public_path|add:"/register" %}
+            {% include "forms/_signup_form.html" with form=event_form action=register_action skip="email,display_name" csrf=True required_note="no" submit_label="Register" form_class="event-register-form event-register-one-click" form_attr="data-register-gate" %}
+          {% endwith %}
         {% endwith %}
       {% else %}
         <p class="event-register-greeting">Register to join the event</p>
@@ -263,71 +203,9 @@
             {% endif %}
           >Register with email</button>
         </div>
-        <form
-          id="event-register-email-form"
-          method="post"
-          action="{{ event.public_path }}/register"
-          class="cmp-form event-register-form event-register-email"
-          data-register-gate
-        >
-          <div class="cmp-form-fields">
-            <div class="field">
-              <label class="field-label" for="id_reg_email">Email</label>
-              <input
-                {% if registered == "invalid_email" %}
-                  class="field-input is-invalid"
-                  aria-describedby="id_reg_email-error"
-                  aria-invalid="true"
-                  aria-errormessage="id_reg_email-error"
-                {% else %}
-                  class="field-input"
-                {% endif %}
-                id="id_reg_email"
-                type="email"
-                name="email"
-                required
-                autocomplete="email"
-              >
-              {% if registered == "invalid_email" %}
-                <p id="id_reg_email-error" class="a11y-error">
-                  <span class="sr-only">Error:</span>
-                  Please enter a valid email address.
-                </p>
-              {% endif %}
-            </div>
-            <div class="field">
-              <label class="field-label" for="id_reg_name">Name (optional)</label>
-              <input class="field-input" id="id_reg_name" type="text" name="display_name" autocomplete="name">
-            </div>
-            {% if event.collect_company %}
-              <div class="field">
-                <label class="field-label" for="id_reg_company">Company</label>
-                <input class="field-input" id="id_reg_company" type="text" name="company" autocomplete="organization">
-              </div>
-            {% endif %}
-            {% include "public/_event_newsletter_consent.html" with invalid=newsletter_invalid %}
-            {% if event.sponsor_sharing_enabled %}
-              <div class="form-check">
-                <input
-                  class="form-check-input"
-                  id="id_reg_sponsor_sharing_consent"
-                  type="checkbox"
-                  name="sponsor_sharing_consent"
-                  value="true"
-                >
-                <label class="form-check-label" for="id_reg_sponsor_sharing_consent">
-                  Share my email with the event sponsor
-                  {% if event.sponsor_name %}
-                    ({{ event.sponsor_name }})
-                  {% endif %}
-                </label>
-              </div>
-            {% endif %}
-          </div>
-          <div class="cmp-form-actions">
-            <button type="submit" class="cta cta-primary cta-compact interactive-lift">Register</button>
-          </div>
-        </form>
+        {% event_signup_form event as event_form %}{% with register_action=event.public_path|add:"/register" %}
+          {% include "forms/_signup_form.html" with form=event_form action=register_action submit_label="Register" form_id="event-register-email-form" form_class="event-register-form event-register-email" form_attr="data-register-gate" %}
+        {% endwith %}
       {% endif %}
     {% endif %}
     {% if event_state == "upcoming" and not request.user.is_authenticated %}

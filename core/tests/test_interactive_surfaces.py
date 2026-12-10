@@ -41,11 +41,14 @@ TEXT_LINK_BUTTON_CLASSES = {
     "episode-topics-more",
     "wiki-episodes-more",
     "chapters-more",
-    "rail-more",
     "summary-more",
-    # The member home's quiet "Copy your invite link" line under a course row.
+    # The member home's quiet inline control under a course row (self-paced "Change").
     "your-course-invite-copy",
 }
+
+
+#: Whole-card links the docs hub draws without the shared card primitive.
+DOCS_HUB_CARDS = frozenset({"docs-course-card", "docs-section-card"})
 
 
 class InteractiveSurfaceContractTests(SimpleTestCase):
@@ -100,9 +103,21 @@ class InteractiveSurfaceContractTests(SimpleTestCase):
                 )
                 if not is_whole_card:
                     continue
+                if classes & DOCS_HUB_CARDS:
+                    # The docs hub's course and section cards answer hover with
+                    # their own border and title colour and show no → cue
+                    # (owner, b778ce05); content.tests.test_docs_pages pins that
+                    # they carry neither primitive.
+                    continue
                 with self.subTest(template=path.name, classes=classes):
                     self.assertIn("interactive-card", classes)
-                    self.assertIn("interactive-lift", classes)
+                    if "list-row" in classes:
+                        # A whole-row link in a list is not a card: it keeps
+                        # the arrow cue but never lifts or shifts on hover
+                        # (owner 2026-12-09, member home "Your courses").
+                        self.assertNotIn("interactive-lift", classes)
+                    else:
+                        self.assertIn("interactive-lift", classes)
 
     def test_the_primitive_is_pointer_keyboard_touch_and_motion_safe(self) -> None:
         styles = DESIGN_SYSTEM.read_text(encoding="utf-8")
@@ -113,14 +128,34 @@ class InteractiveSurfaceContractTests(SimpleTestCase):
         self.assertIn("bottom: var(--interactive-card-bottom", styles)
         self.assertIn("right: var(--interactive-card-right", styles)
         cue_rule = styles.split(".interactive-card::before {", 1)[1].split("}", 1)[0]
-        self.assertIn("transition: opacity 0.14s ease;", cue_rule)
         self.assertNotIn("translate:", cue_rule)
         self.assertIn("@media (hover: hover) and (pointer: fine)", styles)
-        self.assertIn(".interactive-lift:focus-visible", styles)
         self.assertIn(":has(\n  > a:focus-visible", styles)
         self.assertIn("@media (prefers-reduced-motion: reduce)", styles)
-        self.assertIn("translate: none !important;", styles)
         self.assertNotIn(":where(button", styles)
+
+    def test_nothing_clickable_moves_on_hover_focus_or_press(self) -> None:
+        """Owner 2026-12-09: no lift anywhere, cards or buttons.  The shared
+        answer is a border/title colour change for cards and a colour wash
+        for controls; no hover, focus or active rule may translate, transform
+        or grow a shadow."""
+        styles = DESIGN_SYSTEM.read_text(encoding="utf-8")
+        offenders: list[str] = []
+        for match in re.finditer(r"([^{}]*)\{([^{}]*)\}", styles):
+            selector, body = match.group(1), match.group(2)
+            if not re.search(r":(?:hover|focus-visible|active)\b", selector):
+                continue
+            if re.search(r"(?:^|[\s;])(?:translate|transform|scale|box-shadow)\s*:", body):
+                if re.search(r"(?:translate|transform|scale)\s*:\s*none", body):
+                    continue
+                if "skip-link" in selector:
+                    continue
+                offenders.append(" ".join(selector.split())[-120:])
+        self.assertEqual(offenders, [])
+
+        hover_block = styles.split(".interactive-card:hover {", 1)[1].split("}", 1)[0]
+        self.assertIn("border-color: var(--indigo-soft);", hover_block)
+        self.assertNotIn("background", hover_block)
 
     def test_informational_cards_are_not_marked_as_interactive(self) -> None:
         homepage = (REPOSITORY_ROOT / "templates/core/home.html").read_text(encoding="utf-8")

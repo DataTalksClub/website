@@ -16,6 +16,7 @@ service is ever a link target.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -138,8 +139,58 @@ def set_event_cohort(
         ).update(hosts_cohort_qna=False, updated_at=timezone.now())
     link.hosts_cohort_qna = flag
     link.save()
+    if event.event_series_id is None:
+        ensure_cohort_series(cohort, event)
     _touch(event)
     return link
+
+
+def cohort_series_identity(cohort: Any) -> tuple[str, str]:
+    """The course cohort series' name and slug (shared with the backfill)."""
+
+    return (
+        f"{cohort.course.title} ({cohort.identifier})",
+        f"{cohort.course.slug}-{cohort.identifier}",
+    )
+
+
+def ensure_cohort_series(cohort: Any, event: Event) -> None:
+    """Put ``event`` into its cohort's course series, creating it on first use.
+
+    The ordinary Studio/API cohort assignment and the backfill share one
+    policy: community-base ``reconcile_package_cohort_events``. The cohort's
+    one-to-one ``CohortSignupEvents`` binding is locked first, so two
+    concurrent assignments for a fresh cohort create one series. An event
+    already in another series keeps it (the caller checks), and an event still
+    missing a type, a speaker or a description is left for an operator: the
+    write would trip the PostgreSQL completeness rule at COMMIT.
+    """
+
+    from community_base.events.series_sync import reconcile_package_cohort_events
+
+    from event_registrants.models import CohortSignupEvents
+    from events.publication import completeness_gaps
+
+    if completeness_gaps(event):
+        return
+    CohortSignupEvents.objects.get_or_create(cohort=cohort)
+    signup = (
+        CohortSignupEvents.objects.select_for_update(of=("self",))
+        .select_related("event_series")
+        .get(cohort=cohort)
+    )
+    series_name, series_slug = cohort_series_identity(cohort)
+    report = reconcile_package_cohort_events(
+        events=[event],
+        series_name=series_name,
+        series_slug=series_slug,
+        existing_series=signup.event_series,
+    )
+    if report.series_id is None:
+        return
+    if signup.event_series_id is None:
+        CohortSignupEvents.objects.filter(pk=signup.pk).update(event_series_id=report.series_id)
+    event.refresh_from_db(fields=("event_series", "series_position"))
 
 
 def _touch(event: Event) -> None:
@@ -221,8 +272,61 @@ def public_qna_link(event: Event) -> QnaLink | None:
     """
 
     room_event, link = qna_room_event(event)
+    return _qna_link_for(event, room_event, link, _session)
+
+
+def public_qna_links(events: list[Event]) -> dict[int, QnaLink | None]:
+    """:func:`public_qna_link` for many events in two statements (intake cc786590).
+
+    The admin event list used to resolve each row's room with its own
+    cohort-host and session lookups.  The events should carry
+    ``select_related("cohort_link__cohort")`` so the cohort link costs nothing.
+    """
+
+    links = {event.pk: cohort_link(event) for event in events}
+    host_cohorts = {
+        link.cohort_id for link in links.values() if link is not None and not link.hosts_cohort_qna
+    }
+    hosts: dict[int, EventCohort] = {}
+    if host_cohorts:
+        for host in (
+            EventCohort.objects.select_related("event")
+            .filter(cohort_id__in=host_cohorts, hosts_cohort_qna=True)
+            .order_by("pk")
+        ):
+            hosts.setdefault(host.cohort_id, host)
+    rooms: dict[int, tuple[Event, EventCohort | None]] = {}
+    for event in events:
+        link = links[event.pk]
+        if link is None:
+            rooms[event.pk] = (event, None)
+        elif link.hosts_cohort_qna:
+            rooms[event.pk] = (event, link)
+        else:
+            host_link = hosts.get(link.cohort_id)
+            if host_link is None or host_link.event.public_id is None:
+                rooms[event.pk] = (event, None)
+            else:
+                rooms[event.pk] = (host_link.event, link)
+    wanted = {event.pk for event in events} | {room.pk for room, _ in rooms.values()}
+    sessions: dict[int, EventQnaSession] = {}
+    if wanted:
+        for session in EventQnaSession.objects.filter(event_id__in=wanted).order_by("pk"):
+            sessions.setdefault(session.event_id, session)
+    return {
+        event.pk: _qna_link_for(event, *rooms[event.pk], lambda target: sessions.get(target.pk))
+        for event in events
+    }
+
+
+def _qna_link_for(
+    event: Event,
+    room_event: Event,
+    link: EventCohort | None,
+    session_of: Callable[[Event], EventQnaSession | None],
+) -> QnaLink | None:
     if link is not None and is_published(room_event):
-        session = _session(room_event)
+        session = session_of(room_event)
         if session is not None and (
             session.state == EventQnaSession.State.OPEN
             or (session.state == EventQnaSession.State.CLOSED and session.q_total > 0)
@@ -230,7 +334,7 @@ def public_qna_link(event: Event) -> QnaLink | None:
             return QnaLink(qna_path(room_event), shared=True, cohort_title=link.cohort.title)
     if event.public_id is None or not is_published(event):
         return None
-    session = _session(event)
+    session = session_of(event)
     if session is None:
         return None
     if session.state not in {EventQnaSession.State.OPEN, EventQnaSession.State.CLOSED}:

@@ -50,17 +50,16 @@
   padding-top: 0;
 }
 
-/* A chapter's cards fill their rows: a last row of one or two cards stretches
-   across the row rather than leaving an empty slot beside it.  The hub's
-   chapter sizes come from the documentation tree, so the rule cannot assume
-   a multiple of three. */
-@media (min-width: 62rem) {
-  .docs-cards > :last-child:nth-child(3n + 1) {
-    grid-column: 1 / -1;
+/* Course and Logistics cards come two to a row from the tablet tier up: a
+   card wide enough for its two-column link grid.  A card left alone on the
+   last row takes the whole row and lays out across it. */
+@media (min-width: 48rem) {
+  .docs-pair-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .docs-cards > :last-child:nth-child(3n + 2) {
-    grid-column: span 2;
+  .docs-pair-cards > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -142,15 +141,153 @@
   text-decoration: none;
 }
 
-.docs-course-card > p {
+/* Title, description and link block line up across a row of cards: the
+   description is held to two lines, so every link grid starts at the same
+   height. */
+.docs-course-summary {
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: var(--muted);
+  display: -webkit-box;
   font-size: 0.88rem;
-  margin-top: var(--space-2);
+  line-height: 1.45;
+  margin-top: var(--space-1);
+  overflow: hidden;
 }
 
+/* A card's pages are a two-column grid, not a wrapped inline list: the same
+   links sit in the same places on every card, with no separators. */
 .docs-card-pages {
+  display: grid;
+  gap: 0 var(--space-5);
+  grid-template-columns: repeat(2, auto);
+  justify-content: start;
   margin-top: auto;
   padding-top: var(--space-3);
+}
+
+/* Section cards read top-down: the links follow the description. */
+.docs-section-card .docs-card-pages {
+  margin-top: 0;
+}
+
+.docs-card-pages li:not(:last-child)::after {
+  content: none;
+}
+
+/* The docs cards answer the pointer and keyboard focus with the border and
+   the title colour only: no arrow, no lift. */
+.docs-course-card,
+.docs-section-card {
+  transition: border-color 0.14s ease;
+}
+
+.docs-course-card h3 a,
+.docs-section-card h3 a {
+  transition: color 0.14s ease;
+}
+
+.docs-course-card:has(.course-link:focus-visible),
+.docs-section-card:has(.course-link:focus-visible) {
+  border-color: var(--indigo-soft);
+}
+
+.docs-course-card:has(.course-link:focus-visible) h3 a,
+.docs-section-card:has(.course-link:focus-visible) h3 a {
+  color: var(--indigo);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .docs-course-card:hover,
+  .docs-section-card:hover {
+    border-color: var(--indigo-soft);
+  }
+
+  .docs-course-card:hover h3 a,
+  .docs-section-card:hover h3 a {
+    color: var(--indigo);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .docs-course-card,
+  .docs-section-card,
+  .docs-course-card h3 a,
+  .docs-section-card h3 a {
+    transition: none;
+  }
+}
+
+/* From the tablet tier up a course card is the drawing beside its words:
+   title, two-line description, then the link grid. */
+@media (min-width: 48rem) {
+  .docs-course-card {
+    align-content: start;
+    column-gap: var(--space-5);
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    grid-template-rows: auto auto 1fr;
+  }
+
+  .docs-course-figure {
+    grid-row: 1 / -1;
+    height: 6rem;
+    margin: 0;
+  }
+
+  .docs-course-card h3 {
+    margin-top: 0;
+  }
+
+  .docs-course-summary {
+    min-height: calc(2 * 1.45em);
+  }
+
+  .docs-course-card .docs-card-pages {
+    align-self: end;
+  }
+
+  /* The lone last card: words in the middle column, links on the right. */
+  .docs-course-cards > .docs-course-card:last-child:nth-child(odd) {
+    grid-template-columns: 6rem minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .docs-course-cards > .docs-course-card:last-child:nth-child(odd) .docs-card-pages {
+    align-self: center;
+    grid-column: 3;
+    grid-row: 1 / -1;
+    padding-top: 0;
+  }
+
+  .docs-section-cards > .docs-section-card:last-child:nth-child(odd) {
+    column-gap: var(--space-5);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+
+  .docs-section-cards > .docs-section-card:last-child:nth-child(odd) .docs-card-pages {
+    align-self: center;
+    grid-column: 2;
+    grid-row: 1 / -1;
+    padding-top: 0;
+  }
+}
+
+/* --- start here: one small card per reader, one first step each ----------- */
+
+.docs-start-card {
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+}
+
+.docs-start-card h3 {
+  font-size: 1.05rem;
+}
+
+.docs-start-more {
+  margin-top: var(--space-5);
 }
 
 /* --- guide sections: the tour's own "more" card, without a drawing -------- */
@@ -200,6 +337,15 @@
   font-size: 0.9rem;
 }
 
+/* A Start here card's text and an index row's summary share one small
+   body-text voice. */
+.docs-start-body p,
+.docs-row-summary {
+  color: var(--body-text);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
 /* One index row: the FAQ/wiki `.row-list`/`.list-row` primitives carry the divided
    layout, so a docs row only adds its own text rhythm, the guide/topic count on the
    trailing rail, and the whole-row link treatment the wiki `.explore-row` also uses. */
@@ -208,9 +354,11 @@
   text-decoration: none;
 }
 
-.docs-row:hover .docs-row-title {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+/* The shared clickable answer (design-system interaction): the title turns
+   indigo, nothing moves or underlines. */
+.docs-row:hover .docs-row-title,
+.docs-row:focus-visible .docs-row-title {
+  color: var(--indigo);
 }
 
 .docs-row-body {

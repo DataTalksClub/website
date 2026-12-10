@@ -71,7 +71,9 @@ def test_homepage_phone_keeps_full_width_actions(page: Page, live_server) -> Non
     (
         ("/", '[aria-labelledby="newsletter-heading"]', 320, True),
         ("/", '[aria-labelledby="newsletter-heading"]', 768, True),
-        ("/", '[aria-labelledby="newsletter-heading"]', 1366, False),
+        # The shared signup form (owner, 2026-12-09): the button sits under
+        # its field at every width, as on the course registration form.
+        ("/", '[aria-labelledby="newsletter-heading"]', 1366, True),
         ("/newsletter", ".newsletter-close-panel", 360, True),
     ),
 )
@@ -80,7 +82,7 @@ def test_newsletter_row_fits_its_available_column(
 ) -> None:
     _open(page, live_server.url + path, {"width": width, "height": 900})
     panel = page.locator(selector)
-    field = panel.get_by_label("Email address")
+    field = panel.get_by_label("Email")
     expect(field).to_be_visible()
     field_box = field.bounding_box()
     button_box = panel.get_by_role("button", name="Subscribe").bounding_box()

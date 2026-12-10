@@ -423,6 +423,51 @@ silence the test.
 - **Borders, radius and shadows** are the border system below — tokens, never raw
   values.
 
+## Filling the box
+
+Owner rule, 2026-12-09: content fills the box it sits in. A panel, card or band
+column with its words bunched on one side and a third of it empty reads as broken,
+at every width and most of all on a wide monitor. The fixes are primitives, not
+per-page widths:
+
+- **A picture + words panel uses `.media-split`** (`.media-split-art`,
+  `.media-split-copy`). The picture takes a fixed track (`--media-split-art`,
+  `22rem`) and the words take the rest. Nothing inside the copy holds a measure of
+  its own: the track *is* the measure. A paragraph capped at `42ch` inside a wider
+  track is what left the right third of the courses page's "Learn by building"
+  panel empty. Below `62rem` the picture stacks above the words.
+- **Two-track slabs never leave a track empty.** The featured slab without its
+  "What you'll build" panel shows the course's own drawing (`.featured-art`) in the
+  second track instead of stretching a short story across the whole slab.
+- **A lone action is not a card.** A full-width frame around one button (the
+  course page's roadmap-tracker download) is dropped; the action sits under the
+  section head, hugging its words. A framed list of short rows (an episode's
+  "Links mentioned") hugs its widest row with `width: fit-content` and caps at
+  the column.
+- **A measure-limited block in a wider column is centred on it, or the column
+  shrinks to the block.** Never a narrow block on the left of a wide column with
+  the right side empty (the old left-aligned FAQ).
+- **Neighbouring sections share the page's column.** A closing stripe (the Academy
+  stripe above the footer) takes the column of the page above it:
+  `content-shell` on course pages, the full shell only on `/courses`, whose
+  chapters compose on it. A page whose chapters break out to the shell breaks its
+  hero out too (`/about`), so title and chapters share one left edge.
+- **Nothing scrolls sideways unless it is a scroller by design** (code blocks, snap
+  carousels). A table that needs a scrollbar at a desktop width is too wide for
+  its column; fix the column, not the scrollbar.
+- **Accepted by design:** a page header's title and lede on the column's left edge
+  (the lede holds the reading measure under the title), the reading column
+  narrower than the card-list column on the same axis, and equal-height cards in a
+  row whose texts differ in length.
+
+Enforced in a browser by `playwright_tests/test_layout_fill_guard.py`: at 1440 and
+1920px it fails when a drawn box, a band's content column or a split's words track
+leaves more than 25% (and more than 160px) of its width empty on one side, or when
+any element other than a code block or snap carousel scrolls sideways. The probe is
+`playwright_tests/layout_fill_probe.js`; mark a box whose emptiness is the design
+(a map, a canvas) `data-layout-fill="ignore"`, and an intended scroller
+`data-layout-fill="scroller"`, with a comment saying why.
+
 ## Borders
 
 One rule decides every edge: **content sits in soft frames; only the things you
@@ -471,7 +516,7 @@ borders (a chevron, a tick, a chart key) are reviewed rows in that test.
 | Media frame | `--border-soft` | `--radius-media` | none | `.prose img`, `.prose-chart-card`, `.prose-scroll` (tables), `.prose pre`, `.player-frame`, `.unit-video`, `.book-cover`, event media, instructor photos |
 | In-content block | `--border-soft` (or `--border-quiet`) | `--radius-media` | none | `.callout`, `.prose blockquote`, `.cb-alert`, `.book-replies`, empty states |
 | Input | `--border-field` | `--radius-control` | none | `.field-input`, `.form-control`, `.cb-field`, entrance and event-register fields; read-only values use `--border-soft` |
-| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. The newsletter signup (`.newsletter-form-row`, `core/_newsletter_signup_form.html`) is the same pairing with Subscribe, and `.copy-field` the same pairing joined edge to edge with Copy |
+| Search field | `--border-strong` | `--radius-control` | none (the button beside it keeps `--shadow-cta`) | `.search-row` (`core/_search_row.html`): the field takes its Search button's ink edge, radius and 3.25rem height so the pair reads as one control; focus is `--outline-focus`. Every search box is this partial. `.copy-field` is the same pairing joined edge to edge with Copy (the newsletter signup is the shared signup form, see Forms) |
 | Button / CTA | `--border-strong` | `--radius-control` or `--radius-pill` | a `--shadow-cta*` token | `.cta`, `.signup-button`, `.pill-button`, `.cohort-tab`, nav toggles |
 | Filter pill / page number | `--border-soft`; the current one is filled `--ink` | `--radius-pill` (page numbers `--drawn-circle*`) | none; hover tints the edge to `--indigo-soft` | `.filter-pill` rows: podcast seasons, `/events` Upcoming/Past, course filters, and `.pagination` numbers. A choice among soft things, not a call to action |
 | Carousel arrow | `--border-soft` | `--radius-pill` | none; hover tints the edge to `--indigo-soft` like a soft card | `.scroller-button`: it pages through soft cards, so it wears their edge, not the CTA's ink. Ink chevron, 2.75rem (44px) disc, shared focus ring. Every carousel puts its arrows at the top right of the band head |
@@ -1023,11 +1068,13 @@ wraps inside the pill and the pill grows, rather than pushing the page sideways.
 ### FAQ
 
 Every list of questions and answers on the site — the `/courses` catalogue, a
-course landing, `/newsletter`, `/slack`, a blog article's FAQ, the `/faq/<course>`
+course landing, `/newsletter`, a blog article's FAQ, the `/faq/<course>`
 pages, every Academy page with questions, and the "## FAQ" section that closes an
 Academy guide or recap — renders through **one partial, `templates/core/_faq.html`**,
-styled once in `design-system.css` (`.faq-list*`). No page writes its own question
-markup or CSS; `core/tests/test_design_faq_component.py` fails if one does.
+styled once in `design-system.css` (`.faq`, `.faq-column`, `.faq-head`, `.faq-list*`).
+The partial draws the whole section: the heading, the questions, the closing line and
+the JSON-LD. No page writes its own heading frame, question markup or CSS;
+`core/tests/test_design_faq_component.py` fails if one does.
 
 **Shape.** Questions fold. Each item is a native `<details>`: the question, a bold
 `h3`, is the `<summary>` row with the shared chevron (`.faq-list-marker`, the
@@ -1047,10 +1094,13 @@ wrote): collapsible questions across the whole site; then, after two columns cam
 uneven (long questions wrapping on one side, a gap on the other), "one column but
 maybe not full width".
 
-**Width.** One column, held to `--reading-width` (44rem) — wider than the prose
-measure, so most questions fit on one line, narrower than the container, so the
-chevron stays near the question — and left-aligned under the section heading. A page
-never sets the width or a column count.
+**Width.** One column (`.faq-column`), held to `--reading-width` (44rem) — wider than
+the prose measure, so most questions fit on one line, narrower than the container, so
+the chevron stays near the question — and **centred** in the column that holds it.
+The heading and the closing line share the list's left edge. A page never sets the
+width, the alignment or a column count. Owner, 2026-12-09: "faq on the courses page
+got pushed to the left, let's make it centered ... They all should look the same, use
+the same include."
 
 **Data.** Data stays where it lives: a synced row, the course FAQ document or an
 Academy record reaches the partial as a list of items; copy written in a template
@@ -1067,10 +1117,10 @@ move FAQ copy into Python to feed the partial. An item is:
 Items may be mappings or objects with those attributes.
 
 ```django
-{% include "core/_faq.html" with items=newsletter.faq %}
+{% include "core/_faq.html" with items=newsletter.faq heading="Questions before you subscribe" heading_id="newsletter-faq-heading" section_class="newsletter-chapter page-chapter" request=request only %}
 
 {% load faq %}
-{% faq items=family_faq_questions closing="Have more questions?" closing_url=slack_url closing_label="Join Slack" %}
+{% faq heading="Questions before you start?" section_class="family-chapter family-faq" items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
   {% faqitem question="Is it really free?" unless_asked="free" %}
     Yes. Every video, homework and solution stays public.
   {% endfaqitem %}
@@ -1087,12 +1137,25 @@ thing twice. The catalogue's common questions live once in
 
 | Option | Meaning |
 | --- | --- |
-| `closing`, `closing_url`, `closing_label` | an optional closing line under the list: text, then a `.band-link` (a "Have more questions? Join Slack", a "See the full course FAQ →") |
+| `heading` | the section's `h2`; with it the block is a `<section>` labelled by it, without it a plain `<div>` (an article FAQ under the body's own heading, `/academy/faq/` under its `h1`, the invite rule) |
+| `heading_id` | the `h2`'s id (default `faq-heading`) |
+| `note`, `count=True` | a subline under the heading; `count=True` writes "N questions" |
+| `section_id`, `section_class` | the block's anchor (`questions`) and the page's band classes (background, seams) |
+| `more_questions` | the default closing line, "Have more questions? Join Slack" (only "Join Slack" is the link), closes every headed block with no closing line of its own; `False` leaves it off (the German guide) |
+| `closing`, `closing_url`, `closing_label`, `closing_external` | a page's own closing line instead: text, then a `.band-link` ("See the full course FAQ →", "Back to contents ↑") |
+| `closing_html` | a closing line as a rendered fragment (an Academy page's contact line) |
 | `permalinks=True` | a visible `#id` link under each answer (the `/faq/<course>` reference pages) |
 | `structured_data=False` | skip the block's own JSON-LD, for a page that draws several blocks and emits it once |
 
-The heading above the list is the page's own `.band-head` (`--space-head` below it);
-the partial draws no heading and no eyebrow, and renders nothing for an empty list.
+The heading is the partial's own `.band-head.faq-head`: one size
+(`clamp(1.4rem, 3vw, 1.87rem)`) and `--space-head` below it on every page, whatever the
+page does to its other section headings. The partial renders nothing when it has
+neither items nor a closing line. Pages include it with `only` (passing
+`request=request`), so a page variable never reaches an option by accident.
+
+**Answers.** Start with the direct answer — Yes, No, a number, a name — then explain
+how or why in one or two sentences ("Yes. You get a certificate when you pass the final
+project during a live cohort …"). Owner, 2026-12-09.
 
 **Structured data.** The partial emits one `FAQPage` JSON-LD script from the same
 items it draws (`faq_structured_data`), so the visible questions and the structured
@@ -1175,7 +1238,7 @@ database); only the markup is shared. Pages use the block tag from
 ```django
 {% load steps %}
 {% steps %}
-  {% step title="Register, free" %}
+  {% step title="Register" %}
     One form gets you the schedule, the Slack channel and homework reminders.
   {% endstep %}
 {% endsteps %}
@@ -1217,6 +1280,21 @@ outside the reviewed non-step lists.
 <!-- END numbered steps -->
 
 ## Forms
+
+**Every signup and registration form is `forms/_signup_form.html`.** Course
+registration, a resource's download form, the course page's Weekly signup, the
+newsletter signup and the event email registration all draw
+`core/templates/forms/_signup_form.html`: the course registration form, the
+approved one (owner, 2026-12-09). It draws each field with
+`courses/_registration_field.html` (label over a `.form-control`), each checkbox with
+`courses/_registration_consent.html` (the 24px consent square), the fineprint lines,
+and the `.registration-actions` button row; its CSS is the `.registration-form`
+block in `design-system.css`. Pass a Django form (a rendering-only one is fine when
+a view reads `request.POST` itself) and the parameters listed in the include's
+header. No one-off lead-form markup: a new signup form is a new set of fields,
+never a new form design. Search boxes (`core/_search_row.html`), filters, sign-in
+and account settings are other kinds of form and keep their own components, built
+from the same `.form-control`/`.field-input`, label and `.cta` primitives.
 
 ```html
 <div class="field">
@@ -1742,32 +1820,43 @@ deadline, every row is past and the subline says "finished". A family with no da
 cohort draws the plain *Program*: no dates, projects as link-only rows.
 
 **A shared module page** (`courses/shared_module.html`) is the AISL module layout in
-the site's design: the course rail beside the module's syllabus, in the same
+the site's design: the module rail beside the module's syllabus, in the same
 `.module-layout` the lesson pages use, so module → lesson keeps one frame. The cream
 header (at the rail-and-column width, like a lesson's) holds the trail stopping at the
 course, the title, the summary, one fact line (lesson count, total length when every
-lesson has one, homework due), the signed-in learner's progress bar and the one
+lesson has one, and the homework's due date while a cohort runs), the signed-in
+learner's progress bar and the one
 primary action: *Start lesson 1* → *Continue with lesson N* → *Continue to module
 N+1*, or *Register to start lesson 1* for a visitor while the course has an open
 registration. No `Module N of M` line, no `Next module` label. The syllabus column:
 *What you'll build* and the outcomes, the lessons grouped into the module's parts
-with each lesson's description and length, the homework card (and any project attempt
-placed in the module) with its status, then recordings, code and community notes.
-Every section is drawn only when the import stored its data.
+with each lesson's description and length, the homework card, then recordings, code
+and community notes. Every section is drawn only when the import stored its data.
 
-**The course rail** (`courses/_shared_module_rail.html`, data from
-`courses.services.course_rail`) is every module of the course, the current one open
-into its lessons (mint checks for a signed-in reader's read lessons, `read/total` on
-the module row), its homework (one row: title, the learner's status, due date; its
-steps -- Introduction, Question N, Learning in Public, Review & submit -- open on the
-homework page itself) and its project attempts. A module of more than eight lessons
-shows three read lessons, the current or next one and two after, behind a *Show all N
-lessons* button, so the whole course fits a 1366×768 screen; attempts no module carries close the
-list. The homework belongs to the reader's own delivery, or the newest cohort's when
-none is resolved. The module, lesson, homework and project pages all draw it. It is
-sticky on a desktop; up to `52rem` it becomes a *Course contents* fold above the
-content, collapsed, naming the current module. There is no "choose your delivery"
-step; the delivery notice is drawn only for an archived delivery.
+**Self-paced or cohort** (owner, 2026-12-10). `/courses/<course>/<module>`, its
+lessons and `/courses/<course>/<module>/homework` are the course itself: the
+self-paced pages. They show a cohort's deadlines, the learner's homework status and
+project attempts only while that cohort is running today
+(`courses.course_state.cohort_runs_today`). At any other time the homework is content:
+its card and its rail row carry no status pill and no date, and open the module's own
+homework page (questions for everyone, ungraded practice for a signed-in reader). A
+cohort is reached by its path, `/courses/<course>/<year>/...`, which keeps the classic
+view with its forms and answer keys. There is no cohort switch and no cohort kept in
+the session.
+
+**The module rail** (`courses/_shared_module_rail.html`, data from
+`courses.services.course_rail`) is ONE module, scoped the way AI Shipping Labs scopes
+its reader sidebar: a link back to the course, `Module N · M lessons` with the previous
+and next module as two arrow links, the module title, then every lesson of the module
+(mint checks for a signed-in reader's read lessons) and its homework as the last row.
+No other module is listed and no lesson is folded away: the course page's program is
+the list of modules. On the self-paced page the homework row is its title only; while
+a cohort runs it adds the learner's status and the due date, opens into its steps on
+the homework page itself, and is followed by the project attempts placed in the
+module. The module, lesson, homework and project pages all draw it. It is sticky on a
+desktop; up to `52rem` it becomes a *Module contents* fold above the content,
+collapsed, naming the module. The delivery notice is drawn only for an archived
+delivery.
 
 The registration page keeps the ordinary content width. Its campaign copy is one
 editor-owned Markdown field, presented as sections by

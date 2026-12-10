@@ -241,7 +241,8 @@ class ReadersUseTheDerivedStatusTests(TestCase):
         )
 
         def listed(**params: str) -> set[int]:
-            resp = self._get("/api/v1/admin/events", **params)
+            # Every matching row, not the default page of 20 (intake cc786590).
+            resp = self._get("/api/v1/admin/events", limit="200", **params)
             self.assertEqual(resp.status_code, 200, resp.content)
             return {item["public_id"] for item in resp.json()["items"]}
 

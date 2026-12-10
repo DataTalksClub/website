@@ -565,9 +565,9 @@ def course_state_line(
     It replaces a grid of labelled facts (design review D3): when the next
     cohort starts (or, while one runs, when it ends), how long a cohort is,
     the weekly time and the price.  Each part is said only when a record backs
-    it: the length is the cohort's own start-to-end span (the curated catalogue
-    length only when the cohort has no end date), the hours the catalogue
-    facet -- never the free-text ``weekly_commitment`` prose.
+    it: the length is the family's ``Course.duration_weeks`` (its modules and
+    the projects to pass), never the cohort's calendar span; the hours the
+    catalogue facet -- never the free-text ``weekly_commitment`` prose.
     """
 
     parts: list[str] = []
@@ -577,11 +577,6 @@ def course_state_line(
         parts.append(f"Starts {schedule_date(next_cohort.start_date)}")
     elif running_cohort is not None and running_cohort.end_date:
         parts.append(f"Running now · ends {schedule_date(running_cohort.end_date)}")
-    # The cohort's own dates are its length; the catalogue's curated typical
-    # length only stands in when the cohort has no end date.
-    cohort = next_cohort if next_cohort is not None else running_cohort
-    if cohort is not None and cohort.start_date and cohort.end_date:
-        duration_weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
     if duration_weeks:
         parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     hours = (hours_per_week or "").strip()
@@ -1030,31 +1025,25 @@ def family_course_facts(
     *,
     format_label: str = "",
     cohort=None,
-    duration_weeks: int | None = None,
-    hours_per_week: str = "",
+    today: date | None = None,
     module_count: int = 0,
     project_count: int = 0,
     certificate: bool = False,
 ) -> tuple[CourseSpec, ...]:
     """The facts card beside a family's intro, each fact read from a record.
 
-    The cohort the reader would join (or the one running) gives the start and,
-    with its end, the length; the catalogue's typical length stands in only
-    without one.  Nothing the records do not back is said.
+    Only what the hero above it does not already say (owner 2026-12-10: the
+    overview repeated the hero): the hero's one line carries the length, the
+    weekly hours, the price and -- for a cohort still ahead -- its start
+    date, so the card says none of them.  A cohort that has started is the
+    one date the hero does not give ("Running now · ends ..."), so the card
+    says when it started.  Nothing the records do not back is said.
     """
 
     facts: list[CourseSpec] = []
-    if cohort is not None and getattr(cohort, "start_date", None):
-        facts.append(CourseSpec("Starts", schedule_date(cohort.start_date)))
-        if cohort.end_date:
-            duration_weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
-    if duration_weeks:
-        facts.append(
-            CourseSpec("Length", f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
-        )
-    hours = (hours_per_week or "").strip()
-    if hours:
-        facts.append(CourseSpec("Time", f"{hours} h/week"))
+    start = getattr(cohort, "start_date", None) if cohort is not None else None
+    if start and today is not None and start <= today:
+        facts.append(CourseSpec("Started", schedule_date(start)))
     if format_label:
         facts.append(CourseSpec("Format", format_label))
     if module_count:
@@ -1069,6 +1058,28 @@ def family_course_facts(
     if certificate:
         facts.append(CourseSpec("Certificate", "For completing the cohort"))
     return tuple(facts)
+
+
+#: A campaign intro that opens with a strip of facts: one plain paragraph of
+#: three or more " · "-separated parts ("4 modules over 6 weeks · ~8-10 h/week
+#: · free · open-source").
+_FACT_STRIP = re.compile(r"\A\s*<p>[^<]*(?: · [^<]*){2,}</p>\s*")
+
+
+def without_fact_strip(intro_html):
+    """A campaign intro without its opening strip of facts, for the family page.
+
+    The family page states a course's facts itself, from records: the hero's
+    one line and the facts card.  A campaign's copy that opens with its own
+    strip of the same facts said them a third time (owner 2026-12-10), so the
+    family page does not draw that one paragraph.  The copy itself is not
+    changed; anything else in it is drawn as written.
+    """
+
+    stripped = _FACT_STRIP.sub("", str(intro_html), count=1)
+    if stripped == str(intro_html):
+        return intro_html
+    return mark_safe(stripped)  # noqa: S308 -- a prefix cut from sanitised HTML
 
 
 def family_course_sections(
@@ -1097,6 +1108,8 @@ def family_course_sections(
     intro_html = ""
     if campaign_marketing is not None:
         intro_html = campaign_marketing.intro_html
+        if facts:
+            intro_html = without_fact_strip(intro_html)
     if not str(intro_html).strip() and overview.strip():
         # linebreaks escapes the text itself (autoescape=True), so its result
         # is safe to mark as such.

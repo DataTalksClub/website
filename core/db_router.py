@@ -69,7 +69,11 @@ _READ_ONLY_PREFIXES = ("SELECT", "SAVEPOINT", "RELEASE", "ROLLBACK", "SHOW", "SE
 
 
 def _is_write_sql(sql: Any) -> bool:
-    head = str(sql).lstrip()[:12].upper()
+    # PostgreSQL's compiler wraps each part of a UNION in parentheses
+    # ("(SELECT ...) UNION (SELECT ...)"); that read is not a write
+    # (intake 921b7eb3: the sign-up's identity lookup pinned the rest of
+    # every OAuth callback to the primary).
+    head = str(sql).lstrip().lstrip("(").lstrip()[:12].upper()
     return not head.startswith(_READ_ONLY_PREFIXES)
 
 

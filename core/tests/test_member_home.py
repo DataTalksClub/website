@@ -8,6 +8,7 @@ them), §5 (the four data-driven states and the hide-don't-explain rule), and
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, timedelta
 
 from django.contrib.auth import get_user_model
@@ -27,7 +28,7 @@ from courses.views.course_homeworks import get_homeworks_for_course
 from courses.views.course_projects import get_projects_for_course
 from test_support.course_catalog import make_cohort, make_family
 
-MARKETING_HEADING = "Learn the fundamentals. Build real projects. Share your work."
+MARKETING_HEADING = "Free courses and a community for learning data and AI"
 
 # Every query the signed-in home may read, whatever the member holds: session,
 # user and identity, the cohort union, enrollments, one homework and one project
@@ -176,7 +177,7 @@ class MemberHomeStateTests(TestCase):
         self.assertLess(body.index('id="checklist-heading"'), body.index("Your courses"))
 
         self.member.home_dismissals = {
-            "getting_started_slack_done": True,
+            "getting_started_skip_slack": True,
             "getting_started_skip_profile": True,
         }
         self.member.save(update_fields=["home_dismissals"])
@@ -184,8 +185,64 @@ class MemberHomeStateTests(TestCase):
         self.assertIn("You're ready to go", body)
         self.assertGreater(body.index('id="checklist-heading"'), body.index("Your courses"))
 
-    def test_the_checklist_marks_done_items_and_leaves_one_action_per_open_item(self):
+    def test_a_slack_click_without_joining_keeps_the_unfinished_checklist_on_top(self):
+        """Owner 2026-12-09: the checklist left the home though Slack was never joined.
+
+        Clicking "Join Slack" on the home or the cohort page used to store
+        ``getting_started_slack_done``; with a course and a profile that made
+        the checklist "complete", so it dropped below the courses as the ready
+        card.  Slack is now done only when the member is in Slack or has asked
+        to join, and it is the last item, linking to the Slack join flow.
+        """
+
+        from django.apps import apps
+
+        cohort = _module_cohort(slug="zoomcamp-slack", year=2026, title="Zoomcamp Slack")
+        Enrollment.objects.create(student=self.member, course=cohort)
+        LearnerProfile.objects.update_or_create(
+            user=self.member,
+            defaults={
+                "certificate_name": "Ada Lovelace",
+                "country": "Germany",
+                "registration_role": "data_engineer",
+            },
+        )
+        # What an account carries after the old click-to-complete link.
         self.member.home_dismissals = {"getting_started_slack_done": True}
+        self.member.save(update_fields=["home_dismissals"])
+
+        body = self.client.get(reverse("home")).content.decode()
+        start = body.index('id="checklist-heading"')
+        card = body[start : body.index("</section>", start)]
+        self.assertNotIn("You're ready to go", body)
+        self.assertLess(start, body.index("Your courses"))
+        self.assertIn("2 of 3 done", card)
+        rows = card.split('class="list-row checklist-row')[1:]
+        self.assertEqual(len(rows), 3)
+        self.assertIn("Join the DataTalks.Club Slack", rows[-1])
+        self.assertIn(f'href="{reverse("slack-access:application")}"', rows[-1])
+        self.assertNotIn(f'href="{reverse("slack")}"', card)
+        self.assertNotIn('name="redirect_to"', card)
+
+        application = apps.get_model("slack_access", "Application")
+        request = application.objects.create(user=self.member, who="w", work="w", what="w")
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("You're ready to go", body)
+
+        request.state = "rejected"
+        request.save(update_fields=["state"])
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertNotIn("You're ready to go", body)
+
+        request.delete()
+        apps.get_model("slack_access", "Membership").objects.create(
+            user=self.member, slack_user_id="U0SLACK"
+        )
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("You're ready to go", body)
+
+    def test_the_checklist_marks_done_items_and_leaves_one_action_per_open_item(self):
+        self.member.home_dismissals = {"getting_started_skip_slack": True}
         self.member.save(update_fields=["home_dismissals"])
 
         body = self.client.get(reverse("home")).content.decode()
@@ -225,6 +282,30 @@ class MemberHomeStateTests(TestCase):
         homework.save(update_fields=["state"])
         body = self.client.get(reverse("home")).content.decode()
         self.assertNotIn("Next deadline", body)
+
+    def test_course_rows_are_list_rows_that_do_not_move_on_hover(self):
+        """A course row is a list row, not a card: the whole row stays a link
+        with its arrow, but hover never shifts or lifts it, and the countdown
+        is separated from the deadline it follows."""
+        cohort = _module_cohort(slug="ml-zoomcamp", year=2026, title="ML Zoomcamp")
+        Enrollment.objects.create(student=self.member, course=cohort)
+        Homework.objects.filter(course=cohort).update(
+            state=HomeworkState.OPEN.value, due_date=timezone.now() + timedelta(days=3)
+        )
+
+        body = self.client.get(reverse("home")).content.decode()
+
+        row = re.search(r'<article class="([^"]*your-course-row[^"]*)"', body)
+        assert row is not None, "the course row is missing"
+        classes = row.group(1).split()
+        self.assertIn("list-row", classes)
+        self.assertIn("interactive-card", classes)
+        self.assertIn("stretched-card-link", classes)
+        self.assertNotIn("interactive-lift", classes)
+        self.assertIn('class="time-left"', body)
+        self.assertIn(".member-home-section .time-left:not(:empty)::before", body)
+        separator_rule = body.split(".member-home-section .time-left:not(:empty)::before", 1)[1]
+        self.assertIn('content: "· ";', separator_rule.split("}", 1)[0])
 
     def test_a_cohort_that_has_not_started_reads_as_registered_and_not_yet_open(self):
         family = make_family("upcoming-zoomcamp", "Upcoming Zoomcamp")
@@ -456,8 +537,14 @@ class MemberHomeQueryBudgetTests(TestCase):
         return len(captured)
 
 
+def pickle_error() -> Exception:
+    import pickle
+
+    return pickle.UnpicklingError("truncated entry")
+
+
 class MemberHomeContextCacheTests(TestCase):
-    """Intake 7e1c92f6: the built context is cached per member for 30-60 s.
+    """Intake 7e1c92f6: the built context is cached per member (15 min since 949f18e6).
 
     A warm request reads at most five statements (it was 13-15), the member's
     own enrolment, submission, registration, lesson-read and account writes
@@ -467,6 +554,8 @@ class MemberHomeContextCacheTests(TestCase):
     """
 
     WARM_STATEMENT_BUDGET = 5
+    #: Intake 3d5da444's acceptance bound for a repeat signed-in home request.
+    ACCEPTANCE_STATEMENT_BUDGET = 7
 
     def setUp(self):
         from courses.services.member_home_cache import _backend
@@ -501,19 +590,165 @@ class MemberHomeContextCacheTests(TestCase):
         ]
         return response.content.decode(), statements
 
-    def test_ttl_is_between_thirty_and_sixty_seconds(self):
+    def test_ttl_is_an_hour(self):
+        # Intakes 949f18e6, 3d5da444: 45 s, then 15 min, meant a repeat visit mostly missed.
         from unittest.mock import patch
 
         from courses.services import member_home_cache
 
-        self.assertGreaterEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 30)
-        self.assertLessEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 60)
+        self.assertEqual(member_home_cache.MEMBER_HOME_CONTEXT_TTL, 60 * 60)
         backend = member_home_cache._backend()
         with patch.object(backend, "set", wraps=backend.set) as stored:
             self.client.get(reverse("home"))
         key = member_home_cache.member_home_key(self.member.pk)
         ttls = [call.args[2] for call in stored.call_args_list if call.args[0] == key]
         self.assertEqual(ttls, [member_home_cache.MEMBER_HOME_CONTEXT_TTL])
+
+    def test_a_repeat_visit_ten_minutes_later_is_served_from_the_entry(self):
+        from unittest.mock import patch
+
+        self._get()
+        later = timezone.now() + timedelta(minutes=10)
+        with (
+            patch("django.core.cache.backends.locmem.time.time", return_value=later.timestamp()),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            _, statements = self._get()
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+        self.assertIn("hit", [getattr(r, "member_home_cache", None) for r in logs.records])
+
+    def test_a_release_that_keeps_the_context_shape_keeps_the_entry(self):
+        with override_settings(SOURCE_SHA="a" * 40):
+            self._get()
+        with (
+            override_settings(SOURCE_SHA="b" * 40),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            _, statements = self._get()
+        self.assertEqual(
+            [
+                getattr(r, "member_home_cache", None)
+                for r in logs.records
+                if r.msg == "member_home_context"
+            ],
+            ["hit"],
+        )
+        self.assertLessEqual(len(statements), self.WARM_STATEMENT_BUDGET)
+
+    def test_a_release_that_changes_the_context_shape_misses(self):
+        from unittest.mock import patch
+
+        self._get()
+        for target in (
+            "core.shared_public_cache.migration_fingerprint",
+            "core.shared_public_cache.source_digest",
+        ):
+            with (
+                self.subTest(target=target),
+                patch(target, return_value=f"changed-{target}"),
+                self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+            ):
+                self._get()
+            outcomes = [
+                getattr(r, "member_home_cache", None)
+                for r in logs.records
+                if r.msg == "member_home_context"
+            ]
+            self.assertEqual(outcomes, ["miss"])
+
+    def _outcomes(self, logs):
+        return [
+            getattr(r, "member_home_cache", None)
+            for r in logs.records
+            if r.msg == "member_home_context"
+        ]
+
+    def _commit_write(self, label):
+        from django.apps import apps
+
+        from core.page_cache import _handle_model_write
+
+        with self.captureOnCommitCallbacks(execute=True):
+            _handle_model_write(sender=apps.get_model(label))
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_writes_the_context_never_reads_keep_the_entry(self):
+        # Intake 3d5da444: keyed on the whole page-cache generation, an article
+        # sync, an event edit or a settings change dropped every member's home.
+        self._get()
+        for label in ("content.synceddocument", "events.event", "core.operationalsetting"):
+            with self.subTest(model=label):
+                self._commit_write(label)
+                with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+                    _, statements = self._get()
+                self.assertEqual(self._outcomes(logs), ["hit"])
+                self.assertLessEqual(len(statements), self.ACCEPTANCE_STATEMENT_BUDGET, statements)
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_a_new_due_homework_shows_at_once(self):
+        body, _ = self._get()
+        self.assertIn("0 of 2 modules submitted", body)
+        self._get()
+        with self.captureOnCommitCallbacks(execute=True):
+            Homework.objects.create(
+                course=self.cohort,
+                slug=f"{self.cohort.slug}-hw-new",
+                title="Homework new",
+                state=HomeworkState.OPEN.value,
+                due_date=timezone.now() + timedelta(days=2),
+            )
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            body, _ = self._get()
+        self.assertEqual(self._outcomes(logs), ["miss"])
+        self.assertIn("0 of 3 modules submitted", body)
+
+    def test_a_new_submission_of_the_member_shows_at_once_on_a_warm_entry(self):
+        self._get()
+        _, warm = self._get()
+        self.assertLessEqual(len(warm), self.ACCEPTANCE_STATEMENT_BUDGET, warm)
+        Submission.objects.create(
+            homework=Homework.objects.filter(course=self.cohort).earliest("id"),
+            student=self.member,
+            enrollment=self.enrollment,
+        )
+        body, _ = self._get()
+        self.assertIn("1 of 2 modules submitted", body)
+
+    def test_the_entry_is_retired_at_the_next_hour(self):
+        # Deadlines, open homework and cohort states are computed from the
+        # clock: an entry never outlives the hour it was built in.
+        from unittest.mock import patch
+
+        self._get()
+        later = timezone.now() + timedelta(hours=1)
+        with (
+            patch("courses.services.member_home_cache.timezone.now", return_value=later),
+            self.assertLogs("courses.services.member_home_cache", "INFO") as logs,
+        ):
+            self._get()
+        self.assertEqual(self._outcomes(logs), ["miss"])
+
+    def test_an_entry_that_does_not_unpickle_is_a_miss(self):
+        from unittest.mock import patch
+
+        from courses.services import member_home_cache
+
+        self._get()
+        backend = member_home_cache._backend()
+        with patch.object(backend, "get", side_effect=pickle_error()):
+            with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+                body, _ = self._get()
+        self.assertIn("Cache Zoomcamp", body)
+        self.assertIn("miss", [getattr(r, "member_home_cache", None) for r in logs.records])
+
+    def test_the_members_profile_change_clears_the_entry(self):
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(_backend().get(key))
+        LearnerProfile.objects.update_or_create(user=self.member, defaults={"role": "student"})
+        self.assertIsNone(_backend().get(key))
 
     def test_a_warm_request_runs_at_most_five_statements_and_renders_the_same_page(self):
         cold_body, cold = self._get()
@@ -571,9 +806,22 @@ class MemberHomeContextCacheTests(TestCase):
         body, _ = self._get()
         self.assertNotIn("Your courses", body)
         self.assertIsNotNone(backend.get(key))
-        self.member.home_dismissals = {"getting_started_slack_done": True}
+        self.member.home_dismissals = {"getting_started_skip_slack": True}
         self.member.save(update_fields=["home_dismissals"])
         self.assertIsNone(backend.get(key))
+
+    def test_a_slack_join_request_clears_the_entry(self):
+        from django.apps import apps
+
+        from courses.services.member_home_cache import _backend, member_home_key
+
+        key = member_home_key(self.member.pk)
+        self._get()
+        self.assertIsNotNone(_backend().get(key))
+        apps.get_model("slack_access", "Application").objects.create(
+            user=self.member, who="w", work="w", what="w"
+        )
+        self.assertIsNone(_backend().get(key))
 
     def test_another_members_write_keeps_this_members_entry(self):
         from courses.services.member_home_cache import _backend, member_home_key
@@ -660,7 +908,6 @@ class HomeDismissalTests(TestCase):
             frozenset(
                 {
                     "getting_started_skip_course",
-                    "getting_started_slack_done",
                     "getting_started_skip_slack",
                     "getting_started_skip_profile",
                     "getting_started_checklist",
@@ -706,16 +953,18 @@ class HomeDismissalTests(TestCase):
         self.assertEqual(self.other.home_dismissals, {})
         self.assertEqual(self.member.home_dismissals, {"getting_started_skip_slack": True})
 
-    def test_the_slack_row_records_the_click_and_still_goes_to_slack(self):
-        response = self.client.post(
-            self.url,
-            {"key": "getting_started_slack_done", "redirect_to": "slack"},
-        )
+    def test_slack_is_no_dismissal_and_no_redirect_target(self):
+        """Joining Slack is read from the join flow, never recorded on a click."""
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["Location"], reverse("slack"))
-        self.member.refresh_from_db()
-        self.assertEqual(self.member.home_dismissals, {"getting_started_slack_done": True})
+        refused = self.client.post(
+            self.url, {"key": "getting_started_slack_done", "redirect_to": "slack"}
+        )
+        self.assertEqual(refused.status_code, 400)
+
+        response = self.client.post(
+            self.url, {"key": "getting_started_skip_slack", "redirect_to": "slack"}
+        )
+        self.assertRedirects(response, reverse("home"))
 
     def test_an_unknown_destination_falls_back_to_the_home_page(self):
         response = self.client.post(

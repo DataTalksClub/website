@@ -265,14 +265,19 @@
         }
       }
 
-      /* Links mentioned: a small soft card of ruled rows. */
+      /* Links mentioned: a small soft card of ruled rows.  The card hugs its
+         widest link (capped at the column) instead of spanning the column: one
+         "Website" link in a 600px frame left it nine tenths empty (owner rule
+         2026-12-09, design-system.md "Filling the box"). */
       .episode-resource-list {
         background: var(--card);
         border: var(--border-soft);
         border-radius: var(--radius-card);
         list-style: none;
         margin: 0;
+        max-width: 100%;
         padding: var(--space-2) var(--space-5);
+        width: fit-content;
       }
 
       .episode-resource-list li {

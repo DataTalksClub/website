@@ -296,17 +296,13 @@ class BorderTokenTests(SimpleTestCase):
             ["templates/core/_search_row.html", "templates/public/podcast_transcript.html"],
         )
 
-    def test_the_newsletter_signup_is_the_search_fields_pairing(self):
-        """The signup row IS the search row: one rule draws the field and the
-        button in both pairings, so the two cannot drift apart."""
-        partial = (ROOT / "core/static/core/css/design-system.css").read_text(encoding="utf-8")
+    def test_the_newsletter_signup_is_the_shared_signup_form(self):
+        """The newsletter signup is the course registration form (owner,
+        2026-12-09: one form everywhere), not a search-row pairing."""
         form = (ROOT / "templates/core/_newsletter_signup_form.html").read_text(encoding="utf-8")
 
-        self.assertIn('<div class="search-row">', form)
-        self.assertNotIn("newsletter-form-row", partial)
-        self.assertIn(
-            "grid-template-columns: minmax(0, 1fr) auto;", partial[partial.index(".search-row {") :]
-        )
+        self.assertIn('{% include "forms/_signup_form.html"', form)
+        self.assertNotIn("search-row", form)
 
     def test_person_portraits_wear_the_soft_ring(self):
         """Role "Portrait": a person's face sits in the soft 1px edge, never the
