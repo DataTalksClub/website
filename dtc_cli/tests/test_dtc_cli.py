@@ -1007,10 +1007,6 @@ def test_resource_update_passes_selected_landing_fields_and_dry_run() -> None:
                 "tracker",
                 "--description",
                 "Short public description.",
-                "--inside",
-                "One sample task.",
-                "--inside",
-                "One checklist.",
                 "--from-json",
                 "-",
                 "--dry-run",
@@ -1022,7 +1018,6 @@ def test_resource_update_passes_selected_landing_fields_and_dry_run() -> None:
         "/api/v1/admin/resources/tracker",
         json_body={
             "page_lead": "Short public description.",
-            "inside": ["One sample task.", "One checklist."],
             "target_url": "https://files.example.org/checklist",
             "course_slug": "",
             "dry_run": True,

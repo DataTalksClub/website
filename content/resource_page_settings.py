@@ -33,7 +33,7 @@ TEXT_LIMITS = {
     "preview_alt": 200,
     "target_url": 2048,
 }
-WRITABLE_FIELDS = (*TEXT_LIMITS, "inside")
+WRITABLE_FIELDS = tuple(TEXT_LIMITS)
 _URL_FIELDS = {"target_url", "preview_image"}
 _HTTP_URL = URLValidator(schemes=["http", "https"])
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -110,12 +110,12 @@ def page_metadata(record: Mapping[str, Any], overrides: Mapping[str, Any]) -> di
     """Resolve the editable page fields, keeping the worksheet record unchanged."""
     defaults: dict[str, Any] = {field: record.get(field) or "" for field in TEXT_LIMITS}
     defaults["page_lead"] = record.get("page_lead") or record.get("lead") or ""
-    defaults["inside"] = list(record.get("inside") or [])
     # Delivery URLs are private site settings, never picked up from printable copy.
     defaults["target_url"] = ""
-    title = overrides.get("title", defaults["title"])
+    filtered = {field: value for field, value in overrides.items() if field in TEXT_LIMITS}
+    title = filtered.get("title", defaults["title"])
     defaults["preview_alt"] = f"A sample checklist and practice task from {title}"
-    return {"slug": record["slug"], **defaults, **overrides}
+    return {"slug": record["slug"], **defaults, **filtered}
 
 
 def _present(record: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
@@ -143,16 +143,6 @@ def _published_record(slug: str) -> Mapping[str, Any]:
 def _clean_field(field: str, value: Any) -> Any:
     if value is None:
         return None
-    if field == "inside":
-        if not isinstance(value, list) or len(value) > 8:
-            raise ResourceSettingsError(
-                400, "invalid_field", "inside must be a list of up to eight strings."
-            )
-        if any(not isinstance(item, str) or not 1 <= len(item.strip()) <= 400 for item in value):
-            raise ResourceSettingsError(
-                400, "invalid_field", "Each inside entry must contain 1 to 400 characters."
-            )
-        return [item.strip() for item in value]
     limit = TEXT_LIMITS[field]
     if not isinstance(value, str) or len(value.strip()) > limit:
         raise ResourceSettingsError(

@@ -231,6 +231,7 @@ def submit(
     now=None,
     admit: bool = True,
     contact_details: dict[str, str] | None = None,
+    allow_download_only: bool = False,
 ) -> str | None:
     """Store the request and queue its confirmation email.
 
@@ -243,7 +244,7 @@ def submit(
 
     now = now or timezone.now()
     normalized = normalized_email(email)
-    if not consent:
+    if not consent and not allow_download_only:
         raise SignupRefused("consent_required")
     if admit:
         _admit(normalized)
@@ -254,11 +255,12 @@ def submit(
         # order (intake 223bd9d8).  The email below is a confirmation request
         # for the address like a registration's, so it is stamped on it.
         address = email_verification.lock_address(normalized)
-        row, created = _request_row(normalized, download, now)
+        row, created = _request_row(normalized, download, now, newsletter_consent=bool(consent))
         if not created:
             row.submissions += 1
             row.download_slug = download.slug
             row.consent_version = CONSENT_VERSION
+            row.newsletter_consent = bool(consent)
         sent = row.confirmation_sent_at
         send = sent is None or now - sent >= CONFIRMATION_COOLDOWN
         token = ""
@@ -285,7 +287,9 @@ def submit(
     return token if is_test_address(normalized) else None
 
 
-def _request_row(normalized: str, download: CourseDownload, now):
+def _request_row(
+    normalized: str, download: CourseDownload, now, *, newsletter_consent: bool = True
+):
     from accounts.models import CourseInterestSignup
 
     # The row stays locked until submit() commits, so an overlapping submission
@@ -304,6 +308,7 @@ def _request_row(normalized: str, download: CourseDownload, now):
                 CourseInterestSignup.objects.create(
                     **key,
                     download_slug=download.slug,
+                    newsletter_consent=newsletter_consent,
                     consent_version=CONSENT_VERSION,
                     created_at=now,
                 ),
@@ -384,21 +389,28 @@ def confirm(token: object, *, now=None) -> Confirmation:
         "opted_out", title, download_slug=row.download_slug, address=row.normalized_email
     )
     if row.confirmed_at is not None and row.confirmed_at >= row.confirmation_sent_at:
+        if not row.newsletter_consent:
+            return result
         return result if row.outcome == row.Outcome.SYNCED else opted_out
-    try:
-        reason = relay_batch_opt_out_reasons([row.normalized_email])[0]
-        if reason is None:
-            push_consent(row.normalized_email, interest_tags(row.course_slug))
-    except (RelayContactsError, OSError):
-        logger.warning(
-            "course_interest_confirm_failed",
-            extra={"signup_id": row.pk, "course_slug": row.course_slug},
-        )
-        return Confirmation("failed", title)
-    row.confirmed_at = now
-    row.outcome = row.Outcome.SYNCED if reason is None else row.Outcome.OPTED_OUT
-    row.opt_out_reason = reason or ""
-    row.save(update_fields=["confirmed_at", "outcome", "opt_out_reason", "updated_at"])
+    reason = None
+    if row.newsletter_consent:
+        try:
+            reason = relay_batch_opt_out_reasons([row.normalized_email])[0]
+            if reason is None:
+                push_consent(row.normalized_email, interest_tags(row.course_slug))
+        except (RelayContactsError, OSError):
+            logger.warning(
+                "course_interest_confirm_failed",
+                extra={"signup_id": row.pk, "course_slug": row.course_slug},
+            )
+            return Confirmation("failed", title)
+        row.confirmed_at = now
+        row.outcome = row.Outcome.SYNCED if reason is None else row.Outcome.OPTED_OUT
+        row.opt_out_reason = reason or ""
+        row.save(update_fields=["confirmed_at", "outcome", "opt_out_reason", "updated_at"])
+    else:
+        row.confirmed_at = now
+        row.save(update_fields=["confirmed_at", "updated_at"])
     # The click proves the address for every first touch (intake 223bd9d8):
     # the download's file, and whatever else waits on the address (event
     # seats, course registrations), is released with it.  An opt-out held in

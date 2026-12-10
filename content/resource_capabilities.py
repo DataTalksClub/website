@@ -61,7 +61,6 @@ def _capability(
                 "slug": "example",
                 "page_url": "https://datatalks.club/resources/example",
                 "delivery_kind": "generated_pdf",
-                "inside": [],
                 **dict.fromkeys(resources.TEXT_LIMITS, ""),
             }
         ),

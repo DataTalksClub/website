@@ -35,7 +35,6 @@ def resources_show(slug: str) -> None:
 @click.argument("slug")
 @click.option("--title", help="Title on the landing page.")
 @click.option("--page-lead", "--description", help="Landing page description.")
-@click.option("--inside", multiple=True, help="What's inside bullet. Repeat to replace the list.")
 @click.option("--category", help="Category in the Resources catalogue.")
 @click.option("--course-slug", help="Associated course. Pass an empty string for none.")
 @click.option("--preview-image", help="Website path or URL of the preview image.")

@@ -30,33 +30,47 @@
   padding-top: var(--space-2);
 }
 
-/* --- a resource ---------------------------------------------------- */
+/* --- a resource hero & two-column layout --------------------------- */
 
-/* One column for every resource at every width: the reading column, left
-   aligned under the page title, so header and body share one edge. */
-.resource-column {
-  max-width: var(--reading-width);
+.resource-hero-actions {
+  margin-top: var(--space-5);
 }
 
-.resource-column .mono-note {
-  margin-top: var(--space-3);
+.resource-layout {
+  align-items: start;
+  display: grid;
+  gap: var(--space-6);
 }
 
-.resource-body {
+.resource-main {
   display: grid;
   gap: var(--space-section);
+  min-width: 0;
 }
 
-.resource-inside,
-.resource-get {
+.resource-section {
   display: grid;
   gap: var(--space-4);
 }
 
-/* What's inside: the worksheet's counts, then its first blocks whole.  The
-   blocks are markup drawn from the synced record, laid out the way the PDF
-   prints a block: the number, the concept, its checklist and, last, the
-   mini task. */
+.resource-aside {
+  min-width: 0;
+  scroll-margin-top: var(--space-5);
+}
+
+@media (min-width: 60rem) {
+  .resource-layout {
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+
+  .resource-aside {
+    position: sticky;
+    top: var(--space-5);
+  }
+}
+
+/* --- preview & inside the PDF -------------------------------------- */
+
 .resource-stats {
   display: grid;
   gap: var(--space-3);
@@ -152,20 +166,107 @@
   padding-top: var(--space-3);
 }
 
-.resource-figure {
+/* Numbered list of every block title inside the PDF. */
+.resource-toc {
+  gap: 0;
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+}
+
+.resource-toc li {
+  align-items: baseline;
+  border-top: var(--rule);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1.5rem minmax(0, 1fr) auto;
+  padding: var(--space-3) 0;
+}
+
+.resource-toc li:first-child {
+  border-top: 0;
+}
+
+.resource-toc-num {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.resource-toc-title {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.resource-toc-meta {
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* How to use it: three numbered steps. */
+.resource-steps {
+  color: var(--body-text);
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+/* --- sticky "Get the PDF" card ------------------------------------- */
+
+.resource-get-card {
+  gap: var(--space-4);
+}
+
+.resource-get-card h2 {
+  font-size: 1.2rem;
   margin: 0;
 }
 
-.resource-figure img {
-  background: var(--card);
-  border: var(--border-soft);
-  border-radius: var(--radius-card);
-  display: block;
-  height: auto;
-  max-width: 100%;
+.resource-card-note {
+  color: var(--body-text);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  margin: 0;
 }
 
-/* --- the form's reply ---------------------------------------------- */
+.resource-card-status {
+  color: var(--ink);
+  margin: 0;
+}
+
+.resource-identity-pill {
+  background: var(--sand);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: 0.88rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-2) var(--space-3);
+}
+
+.resource-card-error {
+  background: var(--sand);
+  border: var(--border-soft);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  font-size: 0.92rem;
+  padding: var(--space-3);
+}
+
+.resource-card-error p {
+  margin: 0;
+}
+
+.resource-card-cta,
+.resource-form .registration-submit-button {
+  justify-content: center;
+  width: 100%;
+}
+
+/* --- the form's reply (legacy / confirmation) ---------------------- */
 
 .ready-card {
   gap: var(--space-4);

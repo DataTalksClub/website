@@ -2906,8 +2906,7 @@
                 "course_slug",
                 "preview_image",
                 "preview_alt",
-                "target_url",
-                "inside"
+                "target_url"
               ],
               "type": "string"
             },
@@ -2926,14 +2925,6 @@
           },
           "dry_run": {
             "type": "boolean"
-          },
-          "inside": {
-            "items": {
-              "maxLength": 400,
-              "type": "string"
-            },
-            "maxItems": 8,
-            "type": "array"
           },
           "page_lead": {
             "maxLength": 1000,
@@ -2973,8 +2964,7 @@
           "course_slug",
           "preview_image",
           "preview_alt",
-          "target_url",
-          "inside"
+          "target_url"
         ],
         "type": "object"
       },
@@ -2998,17 +2988,6 @@
           "dry_run": {
             "default": false,
             "type": "boolean"
-          },
-          "inside": {
-            "items": {
-              "maxLength": 400,
-              "type": "string"
-            },
-            "maxItems": 8,
-            "type": [
-              "array",
-              "null"
-            ]
           },
           "page_lead": {
             "maxLength": 1000,

@@ -352,6 +352,8 @@ class CourseInterestSignup(models.Model):
     download_slug = models.SlugField(max_length=120)
     #: Validated resource contact fields, private to this email-confirmation record.
     contact_details = models.JSONField(default=dict, blank=True)
+    #: Whether the visitor ticked the optional newsletter box alongside the download.
+    newsletter_consent = models.BooleanField(default=True)
     consent_version = models.CharField(max_length=40)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
@@ -376,3 +378,35 @@ class CourseInterestSignup(models.Model):
 
     def __str__(self):
         return f"course-interest:{self.pk}"
+
+
+class ResourceDownload(models.Model):
+    """One recorded resource download for a signed-in member.
+
+    Shown in the member's Account Settings under Downloads and used on
+    ``/resources/<slug>`` to show repeat-visit state ("You got this PDF on
+    <date>").  One row per member and resource; repeat clicks bump
+    ``download_count`` and ``last_downloaded_at``.
+    """
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="resource_downloads",
+    )
+    download_slug = models.SlugField(max_length=120, db_index=True)
+    created_at = models.DateTimeField(default=timezone.now)
+    last_downloaded_at = models.DateTimeField(default=timezone.now)
+    download_count = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "download_slug"],
+                name="accounts_resource_download_user_slug_uniq",
+            ),
+        ]
+        ordering = ("-last_downloaded_at", "-id")
+
+    def __str__(self):
+        return f"resource-download:{self.user_id}:{self.download_slug}"

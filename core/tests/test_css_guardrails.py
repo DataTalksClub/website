@@ -177,11 +177,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # Module homework page and anchored lesson questions (embedded homework).
     "embedded-homework.css": (1820, 640),
     # The downloads catalogue, resource and reply pages' rules, moved out of
-    # their page <style> blocks (intake 223bd9d8).  bb7b8a1c's "Inside the PDF"
-    # section (the three counts, the first two worksheet blocks as text and their
-    # tick boxes) is new markup the resource page draws: 2342 B / 720 B gzipped,
-    # reset 2% above.
-    "downloads.css": (2390, 735),
+    # their page <style> blocks (intake 223bd9d8).  2026-12-10 resource-page UX:
+    # two-column sticky card layout, numbered "Inside the PDF" TOC, how-to steps,
+    # and the 12-state "Get the PDF" card (3770 B minified / 1005 B gzipped).
+    "downloads.css": (3900, 1050),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).
     "event-series.css": (1300, 500),
