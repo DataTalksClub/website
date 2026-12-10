@@ -29,11 +29,14 @@ from django.test import TestCase
 
 import scripts.prod
 from scripts.prod.legacy_zoomcamp.editions import HomeworkSource
+from scripts.prod.legacy_zoomcamp.homework_content import TopicContent, parse_homework_deadline
 from scripts.prod.legacy_zoomcamp.scoring_import import (
     _import_homework,
+    _infer_question_spec,
     _parse_learning_in_public_links,
     _parse_raw_timestamp,
     _raw_submission_info_by_email,
+    _resolve_homework_due_date,
     _sniff_date_order,
 )
 
@@ -71,23 +74,84 @@ class DateOrderSniffingTests(TestCase):
 
 class RawTimestampParsingTests(TestCase):
     def test_day_first_slash_separated(self) -> None:
+        # 6 Sep 2021 is CEST (UTC+2) in Europe/Berlin.
         parsed = _parse_raw_timestamp("06/09/2021 04:11:43", "dmy")
-        self.assertEqual(parsed, datetime.datetime(2021, 9, 6, 4, 11, 43, tzinfo=datetime.UTC))
+        self.assertEqual(parsed, datetime.datetime(2021, 9, 6, 2, 11, 43, tzinfo=datetime.UTC))
 
     def test_month_first_slash_separated(self) -> None:
+        # 26 Sep 2022 is CEST (UTC+2) in Europe/Berlin.
         parsed = _parse_raw_timestamp("9/26/2022 22:44:43", "mdy")
-        self.assertEqual(parsed, datetime.datetime(2022, 9, 26, 22, 44, 43, tzinfo=datetime.UTC))
+        self.assertEqual(parsed, datetime.datetime(2022, 9, 26, 20, 44, 43, tzinfo=datetime.UTC))
 
     def test_year_first_slash_separated(self) -> None:
+        # 18 Jan 2023 is CET (UTC+1) in Europe/Berlin.
         parsed = _parse_raw_timestamp("2023/01/18 13:14:04", "ymd")
-        self.assertEqual(parsed, datetime.datetime(2023, 1, 18, 13, 14, 4, tzinfo=datetime.UTC))
+        self.assertEqual(parsed, datetime.datetime(2023, 1, 18, 12, 14, 4, tzinfo=datetime.UTC))
 
     def test_dot_separated(self) -> None:
+        # 3 Oct 2022 is CEST (UTC+2) in Europe/Berlin.
         parsed = _parse_raw_timestamp("03.10.2022 20:32:07", "dmy")
-        self.assertEqual(parsed, datetime.datetime(2022, 10, 3, 20, 32, 7, tzinfo=datetime.UTC))
+        self.assertEqual(parsed, datetime.datetime(2022, 10, 3, 18, 32, 7, tzinfo=datetime.UTC))
 
     def test_an_unparseable_value_is_reported_as_absent_not_guessed(self) -> None:
         self.assertIsNone(_parse_raw_timestamp("not-a-timestamp", "dmy"))
+
+
+class HomeworkDeadlineParsingTests(TestCase):
+    def test_parses_day_month_cet_deadline(self) -> None:
+        md = "## Submit\nDeadline: 26 January (Wednesday), 22:00 CET\n"
+        self.assertEqual(
+            parse_homework_deadline(md, cohort_year=2022, start_month=1),
+            datetime.datetime(2022, 1, 26, 21, 0, tzinfo=datetime.UTC),
+        )
+
+    def test_parses_month_day_with_bold_markdown_cest(self) -> None:
+        md = "## Deadline\nThe deadline for submitting is **October 3 (Monday), 23:00 CEST**.\n"
+        self.assertEqual(
+            parse_homework_deadline(md, cohort_year=2022, start_month=9),
+            datetime.datetime(2022, 10, 3, 21, 0, tzinfo=datetime.UTC),
+        )
+
+    def test_guards_against_copy_pasted_prior_cohort_year(self) -> None:
+        md = (
+            "## Deadline\nThe deadline for submitting is **4 December 2022 (Monday), 23:00 CET**.\n"
+        )
+        self.assertEqual(
+            parse_homework_deadline(md, cohort_year=2023, start_month=9),
+            datetime.datetime(2023, 12, 4, 22, 0, tzinfo=datetime.UTC),
+        )
+
+    def test_rolls_january_deadline_into_next_year_for_fall_cohort(self) -> None:
+        md = "## Deadline\nThe deadline for submitting is 10 January, 17:00 CET.\n"
+        self.assertEqual(
+            parse_homework_deadline(md, cohort_year=2021, start_month=9),
+            datetime.datetime(2022, 1, 10, 16, 0, tzinfo=datetime.UTC),
+        )
+
+
+class QuestionSpecInferenceTests(TestCase):
+    def test_detects_multiple_choice_with_one_based_correct_index(self) -> None:
+        rows = [{"Q1": opt} for opt in ["--idfile", "--iidfile", "--imageid", "--idimage"] * 4]
+        spec = _infer_question_spec("Question 1 (Multiple choice)", "Q1", rows, "--iidfile")
+        self.assertEqual(spec.question_type, "MC")
+        self.assertEqual(
+            spec.possible_answers,
+            "--idfile\n--idimage\n--iidfile\n--imageid",
+        )
+        self.assertEqual(spec.correct_answer, "3")
+
+    def test_matches_numeric_canonical_answer_against_string_option(self) -> None:
+        rows = [{"Q4": opt} for opt in ["0", "0.01", "0.1", "1"] * 4]
+        spec = _infer_question_spec("Question 4", "Q4", rows, 0.0)
+        self.assertEqual(spec.question_type, "MC")
+        self.assertEqual(spec.correct_answer, "1")
+
+    def test_keeps_free_form_when_many_distinct_values(self) -> None:
+        rows = [{"Q1": f"answer-{i}"} for i in range(20)]
+        spec = _infer_question_spec("Question 1", "Q1", rows, "answer-1")
+        self.assertEqual(spec.question_type, "FF")
+        self.assertIsNone(spec.possible_answers)
+        self.assertIsNone(spec.correct_answer)
 
 
 class LearningInPublicLinkParsingTests(TestCase):
@@ -190,7 +254,7 @@ class ScoringImportSubmittedAtTests(TestCase):
         submission = Submission.objects.get()
         self.assertEqual(
             submission.submitted_at,
-            datetime.datetime(2022, 9, 5, 22, 5, 49, tzinfo=datetime.UTC),
+            datetime.datetime(2022, 9, 5, 20, 5, 49, tzinfo=datetime.UTC),
         )
         self.assertEqual(recovered, 1)
         self.assertEqual(fallback, 0)
@@ -302,8 +366,66 @@ class ScoringImportSubmittedAtTests(TestCase):
 
         self.assertEqual(
             mapping[HASH_ONE].submitted_at,
-            datetime.datetime(2022, 9, 6, 11, 30, tzinfo=datetime.UTC),
+            datetime.datetime(2022, 9, 6, 9, 30, tzinfo=datetime.UTC),
         )
+
+    def test_imports_topic_due_date_and_multiple_choice_options(self) -> None:
+        import json
+
+        answers_json = self.root / "answers-01.json"
+        answers_json.write_text(
+            json.dumps(
+                {
+                    "mapping": {"Q1 (Multiple choice)": "question1"},
+                    "answers": [{"question": "question1", "answer": "B", "points": 1}],
+                }
+            ),
+            encoding="utf-8",
+        )
+        _write_csv(
+            self.results_csv,
+            RESULTS_FIELDNAMES,
+            [{"email": HASH_ONE, "question1": 1, "learning_in_public": 0, "total_score": 1}],
+        )
+        raw_rows: list[dict[str, object]] = [
+            {
+                "Timestamp": "05/09/2022 22:05:49",
+                "Email address": str(i),
+                "Q1 (Multiple choice)": ["A", "B", "C", "D"][i % 4],
+            }
+            for i in range(1, 13)
+        ]
+        _write_csv(
+            self.raw_csv,
+            ["Timestamp", "Email address", "Q1 (Multiple choice)"],
+            raw_rows,
+        )
+        due = datetime.datetime(2022, 9, 12, 21, 0, tzinfo=datetime.UTC)
+        source = HomeworkSource(
+            slug_part="01",
+            results_csv=self.results_csv,
+            answers_json=answers_json,
+            raw_csv=self.raw_csv,
+        )
+        homework, *_ = _import_homework(
+            self.cohort,
+            source,
+            position=0,
+            hash_to_email={},
+            topic=TopicContent(title="Module 1", instructions_markdown="", due_date=due),
+        )
+
+        from courses.models import Question
+
+        self.assertEqual(homework.due_date, due)
+        self.assertEqual(
+            _resolve_homework_due_date(self.cohort, source, 0, TopicContent("M1", "", due)),
+            due,
+        )
+        question = Question.objects.get(homework=homework)
+        self.assertEqual(question.question_type, "MC")
+        self.assertEqual(question.possible_answers, "A\nB\nC\nD")
+        self.assertEqual(question.correct_answer, "2")
 
     def test_a_missing_raw_file_has_an_empty_map_rather_than_raising(self) -> None:
         self.assertEqual(_raw_submission_info_by_email(self.raw_csv), {})

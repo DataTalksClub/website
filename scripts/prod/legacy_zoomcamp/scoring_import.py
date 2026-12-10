@@ -33,6 +33,7 @@ from pathlib import Path
 from django.db import transaction
 from django.utils import timezone
 
+from courses.assignment_statistics import serialize_homework_statistics_writes
 from courses.models import (
     Answer,
     Cohort,
@@ -46,15 +47,28 @@ from courses.models import (
     QuestionTypes,
     Submission,
 )
-from courses.assignment_statistics import serialize_homework_statistics_writes
 from courses.services.curriculum_import import derived_cohort_description
 from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
 
 from .editions import EditionSource, HomeworkSource, ProjectSource
 from .email_recovery import build_hash_to_email_map
-from .homework_content import TopicContent, load_homework_topics
+from .homework_content import BERLIN_TZ, TopicContent, load_homework_topics
 from .identity import get_or_create_enrollment, get_or_create_learner, sha1_hex
 from .project_urls import load_learner_project_links
+
+# Explicit real historical deadlines (Berlin time -> UTC) for the 3 legacy
+# homeworks whose archived course-repo markdown has no ``Deadline:`` line.
+# Each timestamp is cross-checked against the close-out cluster in its raw
+# Google Forms CSV:
+# - de-zoomcamp-2022 hw-03: submissions cluster through Mon 14 Feb 2022 21:55
+# - de-zoomcamp-2022 hw-04: submissions cluster through Wed 23 Feb 2022 22:00
+# - mlops-zoomcamp-2022 hw-05: optional module open alongside hw-06 until
+#   Mon 1 Aug 2022 23:00 CEST (last submission 2022-08-01 14:22)
+_LEGACY_DEADLINE_OVERRIDES: dict[tuple[str, str], datetime] = {
+    ("de-zoomcamp-2022", "03"): datetime(2022, 2, 14, 22, 0, tzinfo=BERLIN_TZ).astimezone(UTC),
+    ("de-zoomcamp-2022", "04"): datetime(2022, 2, 23, 22, 0, tzinfo=BERLIN_TZ).astimezone(UTC),
+    ("mlops-zoomcamp-2022", "05"): datetime(2022, 8, 1, 23, 0, tzinfo=BERLIN_TZ).astimezone(UTC),
+}
 
 
 def cohort_description(course_title: str, year: int) -> str:
@@ -146,13 +160,15 @@ def ensure_cohort(edition: EditionSource) -> Cohort:
     return cohort
 
 
-def _load_answers_config(answers_json: Path | None) -> tuple[dict[str, str], dict[str, float]]:
+def _load_answers_config(
+    answers_json: Path | None,
+) -> tuple[dict[str, str], dict[str, float], dict[str, object]]:
     if answers_json is None:
-        return {}, {}
+        return {}, {}, {}
     try:
         raw = json.loads(answers_json.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        return {}, {}
+        return {}, {}, {}
     mapping = raw.get("mapping", {})
     text_by_column = {value: key for key, value in mapping.items()}
     points_by_column = {
@@ -160,7 +176,12 @@ def _load_answers_config(answers_json: Path | None) -> tuple[dict[str, str], dic
         for entry in raw.get("answers", [])
         if "question" in entry
     }
-    return text_by_column, points_by_column
+    answer_by_column = {
+        entry["question"]: entry.get("answer")
+        for entry in raw.get("answers", [])
+        if "question" in entry
+    }
+    return text_by_column, points_by_column, answer_by_column
 
 
 def _read_rows(csv_path: Path) -> tuple[list[str], list[dict[str, str]]]:
@@ -232,14 +253,13 @@ def _split_date_part(date_part: str) -> tuple[str, str, str] | None:
 def _parse_raw_timestamp(value: str, date_order: str) -> datetime | None:
     """Parse one raw export's ``Timestamp`` cell using a pre-sniffed field order.
 
-    Naive -- Google Forms never records which timezone a submission's
-    ``Timestamp`` used, and nothing else in the export says either -- so the
-    result is anchored to UTC. That is a documented approximation, not a
-    recovered fact: it can be off by the exporting form-owner's real
-    timezone offset, but it is still the learner's real historical week,
-    which is the entire point of this join (audit: cohort dashboards were
-    showing 100% "after the deadline" with every submission at import time
-    before this).
+    Google Forms wrote each cohort's ``Timestamp`` in the form owner's
+    local timezone (``Europe/Berlin``, CET/CEST) without an explicit offset
+    -- confirmed by the 2021-2023 raw exports clustering right up to the
+    published Berlin-time deadlines (e.g. ``17:00 CET`` / ``22:00 CET`` /
+    ``23:00 CEST``). Anchoring to ``Europe/Berlin`` and converting to UTC
+    keeps ``submitted_at`` aligned with the Berlin-time ``due_date``s parsed
+    from ``homework.md``.
     """
 
     date_part, _, time_part = value.strip().partition(" ")
@@ -257,7 +277,9 @@ def _parse_raw_timestamp(value: str, date_order: str) -> datetime | None:
         time_fields = [int(field) for field in time_part.split(":")] if time_part else []
         time_fields += [0] * (3 - len(time_fields))
         hour, minute, second_value = time_fields[:3]
-        return datetime(year, month, day, hour, minute, second_value, tzinfo=UTC)
+        return datetime(year, month, day, hour, minute, second_value, tzinfo=BERLIN_TZ).astimezone(
+            UTC
+        )
     except (ValueError, IndexError):
         return None
 
@@ -336,6 +358,107 @@ def _raw_submission_info_by_email(raw_csv: Path | None) -> dict[str, RawSubmissi
     return mapping
 
 
+@dataclass(frozen=True, slots=True)
+class InferredQuestionSpec:
+    question_type: str
+    possible_answers: str | None
+    correct_answer: str | None
+
+
+def _option_matches_canonical(option: str, canonical: object) -> bool:
+    if canonical is None or canonical == "":
+        return False
+    if isinstance(canonical, list):
+        return any(_option_matches_canonical(option, item) for item in canonical)
+    canon_str = str(canonical).strip()
+    if not canon_str:
+        return False
+    if option == canon_str:
+        return True
+    try:
+        return float(option) == float(canon_str)
+    except ValueError:
+        return False
+
+
+def _infer_question_spec(
+    question_text: str,
+    raw_column: str | None,
+    raw_rows: list[dict[str, str]],
+    canonical_answer: object,
+) -> InferredQuestionSpec:
+    """Detect whether a legacy Google-Forms question was multiple choice.
+
+    Google Forms radio questions restrict every response in the raw CSV to
+    the exact option strings configured on the form. When a raw column has
+    2-8 concise, single-line distinct values across >=10 responses AND either
+    matches the canonical answer in ``answers-*.json`` or explicitly declares
+    ``multiple choice`` in its header, we recover ``QuestionTypes.MULTIPLE_CHOICE``
+    with ``possible_answers`` and 1-based ``correct_answer`` index(es).
+    Genuinely open-ended questions remain ``QuestionTypes.FREE_FORM``.
+    """
+
+    if not raw_column or not raw_rows:
+        return InferredQuestionSpec(
+            question_type=QuestionTypes.FREE_FORM.value,
+            possible_answers=None,
+            correct_answer=None,
+        )
+
+    counts: dict[str, int] = {}
+    for row in raw_rows:
+        value = (row.get(raw_column) or "").strip()
+        if value:
+            counts[value] = counts.get(value, 0) + 1
+
+    total_responses = sum(counts.values())
+    options = sorted(counts.keys())
+    has_clean_options = (
+        2 <= len(options) <= 8
+        and total_responses >= 10
+        and all("\n" not in opt and "\r" not in opt and len(opt) <= 120 for opt in options)
+    )
+    if not has_clean_options:
+        return InferredQuestionSpec(
+            question_type=QuestionTypes.FREE_FORM.value,
+            possible_answers=None,
+            correct_answer=None,
+        )
+
+    matched_indices = [
+        str(index)
+        for index, option in enumerate(options, start=1)
+        if _option_matches_canonical(option, canonical_answer)
+    ]
+    explicit_mc = "multiple choice" in question_text.lower()
+    if not matched_indices and not explicit_mc:
+        return InferredQuestionSpec(
+            question_type=QuestionTypes.FREE_FORM.value,
+            possible_answers=None,
+            correct_answer=None,
+        )
+
+    return InferredQuestionSpec(
+        question_type=QuestionTypes.MULTIPLE_CHOICE.value,
+        possible_answers="\n".join(options),
+        correct_answer=",".join(matched_indices) if matched_indices else None,
+    )
+
+
+def _resolve_homework_due_date(
+    cohort: Cohort,
+    source: HomeworkSource,
+    position: int,
+    topic: TopicContent | None,
+) -> datetime:
+    override = _LEGACY_DEADLINE_OVERRIDES.get((cohort.slug, source.slug_part))
+    if override is not None:
+        return override
+    if topic is not None and topic.due_date is not None:
+        return topic.due_date
+    return _aware(_cohort_start(cohort) + position * _WEEK_SPACING)
+
+
 def _import_homework(
     cohort: Cohort,
     source: HomeworkSource,
@@ -344,15 +467,21 @@ def _import_homework(
     topic: TopicContent | None,
 ) -> tuple[Homework, int, int, int, int, int]:
     fieldnames, rows = _read_rows(source.results_csv)
-    text_by_column, points_by_column = _load_answers_config(source.answers_json)
+    text_by_column, points_by_column, answer_by_column = _load_answers_config(source.answers_json)
     question_columns = [name for name in fieldnames if name.startswith("question")]
     raw_info = _raw_submission_info_by_email(source.raw_csv)
+    raw_fields, raw_rows = (
+        _read_rows(source.raw_csv)
+        if source.raw_csv is not None and source.raw_csv.exists()
+        else ([], [])
+    )
+    raw_field_set = set(raw_fields)
     recovered_timestamp_count = 0
     fallback_timestamp_count = 0
     recovered_links_count = 0
     empty_links_count = 0
 
-    due_date = _cohort_start(cohort) + position * _WEEK_SPACING
+    due_datetime = _resolve_homework_due_date(cohort, source, position, topic)
     title = topic.title if topic else f"Homework {source.slug_part}"
     instructions_markdown = topic.instructions_markdown if topic else ""
     homework, _ = Homework.objects.update_or_create(
@@ -362,7 +491,7 @@ def _import_homework(
             "title": title,
             "description": homework_description(cohort.title, title),
             "instructions_markdown": instructions_markdown,
-            "due_date": _aware(due_date),
+            "due_date": due_datetime,
             "state": HomeworkState.SCORED.value,
         },
     )
@@ -371,11 +500,20 @@ def _import_homework(
     for column in question_columns:
         points = points_by_column.get(column, 1) or 1
         text = text_by_column.get(column, column.replace("question", "Question "))
+        raw_column = text if text in raw_field_set else None
+        spec = _infer_question_spec(
+            question_text=text,
+            raw_column=raw_column,
+            raw_rows=raw_rows,
+            canonical_answer=answer_by_column.get(column),
+        )
         question, _ = Question.objects.update_or_create(
             homework=homework,
             text=text,
             defaults={
-                "question_type": QuestionTypes.FREE_FORM.value,
+                "question_type": spec.question_type,
+                "possible_answers": spec.possible_answers,
+                "correct_answer": spec.correct_answer,
                 "scores_for_correct_answer": int(points),
             },
         )
@@ -559,7 +697,13 @@ def import_edition_scoring(
     cohort = ensure_cohort(edition)
     hash_to_email = build_hash_to_email_map(edition.email_source_csvs)
     topics = (
-        load_homework_topics(course_repos_dir, edition.course_slug, edition.year, edition.homeworks)
+        load_homework_topics(
+            course_repos_dir,
+            edition.course_slug,
+            edition.year,
+            edition.homeworks,
+            start_month=edition.start_month,
+        )
         if course_repos_dir is not None
         else {}
     )

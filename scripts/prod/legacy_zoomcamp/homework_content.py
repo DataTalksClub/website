@@ -17,9 +17,56 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .editions import HomeworkSource
+
+BERLIN_TZ = ZoneInfo("Europe/Berlin")
+
+_MONTH_NUMBERS = {
+    "january": 1,
+    "jan": 1,
+    "february": 2,
+    "feb": 2,
+    "march": 3,
+    "mar": 3,
+    "april": 4,
+    "apr": 4,
+    "may": 5,
+    "june": 6,
+    "jun": 6,
+    "july": 7,
+    "jul": 7,
+    "august": 8,
+    "aug": 8,
+    "september": 9,
+    "sep": 9,
+    "sept": 9,
+    "october": 10,
+    "oct": 10,
+    "november": 11,
+    "nov": 11,
+    "december": 12,
+    "dec": 12,
+}
+
+_DAY_MONTH_RE = re.compile(
+    r"\b(?P<day>\d{1,2})(?:st|nd|rd|th)?\s+"
+    r"(?P<month>january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\b"
+    r"(?:\s+(?P<year>20\d{2}))?",
+    re.IGNORECASE,
+)
+_MONTH_DAY_RE = re.compile(
+    r"\b(?P<month>january|february|march|april|may|june|july|august|september|october|november|december"
+    r"|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\s+"
+    r"(?P<day>\d{1,2})(?:st|nd|rd|th)?\b"
+    r"(?:,?\s+(?P<year>20\d{2}))?",
+    re.IGNORECASE,
+)
+_TIME_RE = re.compile(r"\b(?P<hour>\d{1,2}):(?P<minute>\d{2})\b")
 
 COURSE_REPO_DIR_NAME = {
     "de-zoomcamp": "data-engineering-zoomcamp",
@@ -38,6 +85,60 @@ _LEADING_NUMBER_RE = re.compile(r"^0*(\d+)")
 class TopicContent:
     title: str
     instructions_markdown: str
+    due_date: datetime | None = None
+
+
+def parse_homework_deadline(
+    markdown: str,
+    cohort_year: int,
+    start_month: int = 1,
+) -> datetime | None:
+    """Extract a historical homework deadline from ``homework.md`` in UTC.
+
+    Legacy cohort write-ups state deadlines in Berlin time (CET/CEST) using
+    either ``DD Month [YYYY]`` or ``Month DD [YYYY]`` plus ``HH:MM``. When
+    a write-up omits the year (or repeats the previous cohort's year by
+    copy-paste), the year is anchored to ``cohort_year`` — rolling into
+    ``cohort_year + 1`` when a late-year cohort (e.g. September start) has
+    a January/February deadline.
+    """
+
+    if not markdown:
+        return None
+    lines = [line.strip() for line in markdown.splitlines()]
+    candidate_snippets: list[str] = []
+    for idx, line in enumerate(lines):
+        if "deadline" not in line.lower():
+            continue
+        window = " ".join(part for part in lines[idx : idx + 3] if part)
+        candidate_snippets.append(window)
+
+    for snippet in candidate_snippets:
+        cleaned = snippet.replace("*", "")
+        date_match = _DAY_MONTH_RE.search(cleaned) or _MONTH_DAY_RE.search(cleaned)
+        if date_match is None:
+            continue
+        day = int(date_match.group("day"))
+        month = _MONTH_NUMBERS[date_match.group("month").lower()]
+        raw_year = date_match.group("year")
+        if raw_year is not None:
+            year = int(raw_year)
+            # Guard against copy-paste year typos from an earlier cohort
+            # (e.g. ml-zoomcamp/2023 hw-10 wrote "4 December 2022").
+            if year < cohort_year:
+                year = cohort_year
+        else:
+            year = cohort_year + 1 if (start_month >= 9 and month <= 3) else cohort_year
+
+        time_match = _TIME_RE.search(cleaned)
+        hour = int(time_match.group("hour")) if time_match else 23
+        minute = int(time_match.group("minute")) if time_match else 59
+        try:
+            local_dt = datetime(year, month, day, hour, minute, tzinfo=BERLIN_TZ)
+        except ValueError:
+            continue
+        return local_dt.astimezone(UTC)
+    return None
 
 
 def _humanize_tokens(tokens: list[str]) -> str:
@@ -93,7 +194,12 @@ def _homework_markdown(folder: Path) -> str:
     return ""
 
 
-def _load_topics_by_number(course_repo_dir: Path, course_slug: str, year: int) -> dict[int, list[TopicContent]]:
+def _load_topics_by_number(
+    course_repo_dir: Path,
+    course_slug: str,
+    year: int,
+    start_month: int = 1,
+) -> dict[int, list[TopicContent]]:
     parser = _FOLDER_PARSER[course_slug]
     cohort_dir = course_repo_dir / "cohorts" / str(year)
     if not cohort_dir.is_dir():
@@ -107,10 +213,38 @@ def _load_topics_by_number(course_repo_dir: Path, course_slug: str, year: int) -
         if parsed is None:
             continue
         number, title = parsed
+        markdown = _homework_markdown(folder)
         topics_by_number[number].append(
-            TopicContent(title=title, instructions_markdown=_homework_markdown(folder))
+            TopicContent(
+                title=title,
+                instructions_markdown=markdown,
+                due_date=parse_homework_deadline(markdown, year, start_month=start_month),
+            )
         )
     return topics_by_number
+
+
+def _load_workshop_topics(
+    course_repo_dir: Path,
+    year: int,
+    start_month: int = 1,
+) -> dict[str, TopicContent]:
+    workshops_dir = course_repo_dir / "cohorts" / str(year) / "workshops"
+    if not workshops_dir.is_dir():
+        return {}
+    topics: dict[str, TopicContent] = {}
+    for md_path in sorted(workshops_dir.glob("*.md")):
+        slug_part = md_path.stem.lower()
+        try:
+            markdown = md_path.read_text(encoding="utf-8", errors="ignore").strip()
+        except OSError:
+            continue
+        topics[slug_part] = TopicContent(
+            title=f"Workshop: {md_path.stem.replace('_', ' ').replace('-', ' ').title()}",
+            instructions_markdown=markdown,
+            due_date=parse_homework_deadline(markdown, year, start_month=start_month),
+        )
+    return topics
 
 
 def _leading_number(slug_part: str) -> int | None:
@@ -140,7 +274,7 @@ def match_homeworks_to_topics(
     matches: dict[str, TopicContent] = {}
     for number, group in grouped.items():
         topics = topics_by_number.get(number, [])
-        for homework, topic in zip(sorted(group, key=lambda h: h.slug_part), topics):
+        for homework, topic in zip(sorted(group, key=lambda h: h.slug_part), topics, strict=False):
             matches[homework.slug_part] = topic
     return matches
 
@@ -150,6 +284,8 @@ def load_homework_topics(
     course_slug: str,
     year: int,
     homeworks: tuple[HomeworkSource, ...],
+    *,
+    start_month: int = 1,
 ) -> dict[str, TopicContent]:
     """Best-effort: {} if the local course repo checkout isn't present."""
 
@@ -159,8 +295,21 @@ def load_homework_topics(
     course_repo_dir = course_repos_dir / repo_dir_name
     if not course_repo_dir.is_dir():
         return {}
-    topics_by_number = _load_topics_by_number(course_repo_dir, course_slug, year)
-    return match_homeworks_to_topics(homeworks, topics_by_number)
+    topics_by_number = _load_topics_by_number(
+        course_repo_dir, course_slug, year, start_month=start_month
+    )
+    matches = match_homeworks_to_topics(homeworks, topics_by_number)
+    workshop_topics = _load_workshop_topics(course_repo_dir, year, start_month=start_month)
+    for homework in homeworks:
+        if homework.slug_part not in matches and homework.slug_part.lower() in workshop_topics:
+            matches[homework.slug_part] = workshop_topics[homework.slug_part.lower()]
+    return matches
 
 
-__all__ = ["TopicContent", "load_homework_topics", "match_homeworks_to_topics"]
+__all__ = [
+    "BERLIN_TZ",
+    "TopicContent",
+    "load_homework_topics",
+    "match_homeworks_to_topics",
+    "parse_homework_deadline",
+]
