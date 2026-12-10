@@ -23,6 +23,7 @@ from courses.services.course_catalog_cards import (
 )
 from courses.services.public_course_catalog import (
     cohort_recency_key,
+    distinct_project_counts,
     latest_visible_cohort_per_family,
     visible_cohorts,
 )
@@ -260,6 +261,11 @@ def course_catalog() -> tuple[CatalogCourse, ...]:
         if current is None or cohort_recency_key(cohort) > cohort_recency_key(current):
             collapsed[family_slug] = cohort
 
+    try:
+        project_counts = distinct_project_counts(c.pk for c in collapsed.values())
+    except DatabaseError:
+        logger.warning("Project count read failed; rendering the catalogue without them.")
+        project_counts = {}
     catalog: list[CatalogCourse] = []
     for family in sorted(collapsed, key=_catalog_order):
         cohort = collapsed[family]
@@ -279,7 +285,7 @@ def course_catalog() -> tuple[CatalogCourse, ...]:
                 public_path=public_path,
                 cohort_label=f"{cohort.year} cohort",
                 homework_count=int(cohort.homework_count),
-                project_count=int(cohort.project_count),
+                project_count=project_counts.get(cohort.pk, 0),
                 module_count=int(getattr(cohort, "module_count", 0) or 0),
                 cohort_title=str(cohort.title),
                 start_date=cohort.start_date,
