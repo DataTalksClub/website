@@ -172,6 +172,12 @@ Never bypass the core tests (`--no-verify` is forbidden). For an urgent hotfix:
   (Combine with `PROD_PIN_VERSION` above if `main` has newer certified commits
   you want to hold back while investigating.)
 
+For event Q&A, roll back the application image and leave
+`event_qna.0002_series_rooms` applied. The expanded schema supports
+occurrence-room writes from the previous image. Series-owned rooms and their
+questions have no occurrence-only representation, so Django refuses to
+reverse this migration. Keep the expanded schema throughout the rollback.
+
 ## Scheduled heavy verification & alerting (AC3, AC4, AC19)
 
 - `.github/workflows/scheduled-heavy.yml` runs every 3 hours (skipping idle
