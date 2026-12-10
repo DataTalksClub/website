@@ -20,6 +20,7 @@ The two writes here back the compatibility course API (staff token,
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
@@ -335,3 +336,204 @@ def _note_title_writes(model: Any) -> None:
         _GALLERY_PREVIEW_CACHE.clear()
 
     transaction.on_commit(after_commit)
+
+
+_EMPTY_HINT_RE = re.compile(
+    r"\b("
+    r"empty|no code|no files|no content|no documentation|placeholder|"
+    r"not yet|nothing|skeleton|boilerplate|starter only|readme only|"
+    r"only readme|no implementation|work in progress|coming soon|"
+    r"under construction|blank repo|initial commit|template only"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _validated_non_negative_int(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ProjectLinkError(f"invalid_{field}", f"{field} must be a non-negative integer")
+    return value
+
+
+def set_submission_status(
+    *,
+    cohort_slug: str,
+    project_slug: str,
+    submission_id: int,
+    passed: Any,
+    project_score: Any = None,
+    total_score: Any = None,
+) -> dict[str, Any]:
+    """Update one project submission's pass/fail status and optional scores.
+
+    Never touches ``Enrollment`` or ``Enrollment.certificate_url``.
+    """
+
+    from django.db import transaction
+
+    from courses.models.project import ProjectSubmission
+
+    if not isinstance(passed, bool):
+        raise ProjectLinkError("invalid_passed", "passed must be a boolean")
+    next_project_score = (
+        None
+        if project_score is None
+        else _validated_non_negative_int(project_score, "project_score")
+    )
+    next_total_score = (
+        None if total_score is None else _validated_non_negative_int(total_score, "total_score")
+    )
+
+    with transaction.atomic():
+        submission = (
+            ProjectSubmission.objects.select_related("enrollment")
+            .filter(
+                pk=submission_id,
+                project__slug=project_slug,
+                project__course__slug=cohort_slug,
+            )
+            .first()
+        )
+        if submission is None:
+            raise ProjectLinkError("submission_not_found", "No such submission", status=404)
+        previous_passed = submission.passed
+        previous_project_score = submission.project_score
+        previous_total_score = submission.total_score
+
+        update_fields: list[str] = []
+        if submission.passed != passed:
+            submission.passed = passed
+            update_fields.append("passed")
+        if next_project_score is not None and submission.project_score != next_project_score:
+            submission.project_score = next_project_score
+            update_fields.append("project_score")
+        if next_total_score is not None and submission.total_score != next_total_score:
+            submission.total_score = next_total_score
+            update_fields.append("total_score")
+        if update_fields:
+            submission.save(update_fields=update_fields)
+        has_certificate = bool((submission.enrollment.certificate_url or "").strip())
+
+    return {
+        "id": submission_id,
+        "cohort": cohort_slug,
+        "project": project_slug,
+        "previous_passed": previous_passed,
+        "passed": submission.passed,
+        "previous_project_score": previous_project_score,
+        "project_score": submission.project_score,
+        "previous_total_score": previous_total_score,
+        "total_score": submission.total_score,
+        "changed": bool(update_fields),
+        "certificate_preserved": has_certificate,
+    }
+
+
+def _looks_empty_enrichment(row: Any) -> bool:
+    if row is None:
+        return True
+    if row.confidence in {"low", "baseline", ""}:
+        return True
+    if not (row.card_summary or "").strip():
+        return True
+    return bool(_EMPTY_HINT_RE.search(f"{row.card_summary or ''} {row.what_it_is or ''}"))
+
+
+def audit_empty_passed_submissions(*, include_unavailable: bool = False) -> dict[str, Any]:
+    """List passed submissions whose enrichment is missing, low-confidence, or looks empty."""
+
+    from courses.models.project import ProjectSubmission
+    from courses.models.project_repo_enrichment import ProjectRepoEnrichment
+
+    submissions = list(
+        ProjectSubmission.objects.filter(passed=True, volunteer_review_only=False)
+        .select_related("project__course__course", "enrollment")
+        .only(
+            "pk",
+            "github_link",
+            "passed",
+            "project_score",
+            "total_score",
+            "submitted_at",
+            "project__slug",
+            "project__course__slug",
+            "project__course__identifier",
+            "project__course__course__slug",
+            "enrollment__certificate_url",
+        )
+        .order_by("-submitted_at", "-pk")
+    )
+
+    lookup_keys: set[str] = set()
+    parsed: list[tuple[ProjectSubmission, GithubLocation | None]] = []
+    for sub in submissions:
+        loc = github_location(sub.github_link)
+        parsed.append((sub, loc))
+        if loc is not None:
+            lookup_keys.add(loc.project_key)
+            lookup_keys.add(loc.repo_key)
+
+    enrichments = {
+        row.repo_lower: row
+        for row in ProjectRepoEnrichment.objects.filter(repo_lower__in=lookup_keys).only(
+            "repo",
+            "repo_lower",
+            "confidence",
+            "card_summary",
+            "what_it_is",
+            "is_unavailable",
+            "is_coursework",
+            "facets_version",
+            "availability",
+        )
+    }
+
+    candidates: list[dict[str, Any]] = []
+    unavailable_passed_count = 0
+    for sub, loc in parsed:
+        row = None
+        if loc is not None:
+            row = enrichments.get(loc.project_key) or enrichments.get(loc.repo_key)
+        is_unavailable = bool(row and row.is_unavailable)
+        if is_unavailable:
+            unavailable_passed_count += 1
+            if not include_unavailable:
+                continue
+        if not _looks_empty_enrichment(row):
+            continue
+        candidates.append(
+            {
+                "id": sub.pk,
+                "course": sub.project.course.course.slug,
+                "cohort": sub.project.course.slug,
+                "cohort_identifier": sub.project.course.identifier,
+                "project": sub.project.slug,
+                "github_link": sub.github_link,
+                "repo": loc.repo if loc is not None else "",
+                "project_key": loc.project_key if loc is not None else "",
+                "project_score": sub.project_score,
+                "total_score": sub.total_score,
+                "has_certificate": bool((sub.enrollment.certificate_url or "").strip()),
+                "enrichment": (
+                    None
+                    if row is None
+                    else {
+                        "repo": row.repo,
+                        "confidence": row.confidence,
+                        "card_summary": row.card_summary,
+                        "shown_description": row.public_summary,
+                        "is_unavailable": row.is_unavailable,
+                        "is_coursework": row.is_coursework,
+                        "availability": row.availability,
+                        "facets_version": row.facets_version,
+                    }
+                ),
+            }
+        )
+
+    return {
+        "total_passed": len(submissions),
+        "unavailable_passed_count": unavailable_passed_count,
+        "candidate_count": len(candidates),
+        "candidates": candidates,
+    }

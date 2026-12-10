@@ -1019,6 +1019,54 @@ class DocsParserTests(_CheckoutCase):
             self.assertEqual(deep.data["record"]["images"], ["general/images/diagram.png"])
             self.assertIn("<p>A paragraph.", deep.data["body_html"])
 
+    def test_discover_disambiguates_duplicate_parent_titles_with_grand_parent_and_path(
+        self,
+    ) -> None:
+        # Both courses/zoomcamp-logistics/slack.md and general/slack.md are
+        # titled "Slack".  A child under general/slack/ declaring
+        # ``parent: Slack`` and ``grand_parent: General`` must attach to
+        # general/slack rather than courses/zoomcamp-logistics/slack, which
+        # sorts earlier by key.
+        source = _source("dtc-docs")
+        parser = get_parser("docs")
+        tree = {
+            "index.md": _docs_page("Docs Home"),
+            "courses/index.md": _docs_page("Courses"),
+            "courses/zoomcamp-logistics/index.md": _docs_page(
+                "Zoomcamp Logistics", parent="Courses"
+            ),
+            "courses/zoomcamp-logistics/communication.md": _docs_page(
+                "Communication", parent="Zoomcamp Logistics"
+            ),
+            "courses/zoomcamp-logistics/slack.md": _docs_page("Slack", parent="Communication"),
+            "general/index.md": _docs_page("General"),
+            "general/slack.md": _docs_page("Slack", parent="General"),
+            "general/slack/linkedin-verification.md": (
+                b"---\n"
+                b"title: LinkedIn Verification\n"
+                b"parent: Slack\n"
+                b"grand_parent: General\n"
+                b"---\n\nBody.\n"
+            ),
+            "general/slack/vouching.md": _docs_page("Member Vouching", parent="Slack"),
+        }
+        with self.checkout(tree) as checkout:
+            by_key = {item.key: item for item in parser.discover(checkout, source)}
+            self.assertEqual(
+                by_key["general/slack/linkedin-verification"].data["parent_key"],
+                "general/slack",
+            )
+            self.assertEqual(
+                by_key["general/slack/linkedin-verification"].data["record"]["grand_parent"],
+                "General",
+            )
+            # Even without grand_parent, longest shared path prefix disambiguates.
+            self.assertEqual(by_key["general/slack/vouching"].data["parent_key"], "general/slack")
+            self.assertEqual(
+                by_key["courses/zoomcamp-logistics/slack"].data["parent_key"],
+                "courses/zoomcamp-logistics/communication",
+            )
+
     def test_discover_resolves_liquid_relative_url_image_references(self) -> None:
         # The real source repository always wraps an image ``src`` in Jekyll's
         # ``relative_url`` filter, writing the checkout-root-relative asset path

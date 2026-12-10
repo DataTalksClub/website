@@ -50,16 +50,11 @@
   padding-top: 0;
 }
 
-/* Course and Logistics cards come two to a row from the tablet tier up: a
-   card wide enough for its two-column link grid.  A card left alone on the
-   last row takes the whole row and lays out across it. */
+/* Community, Logistics and Course cards come two to a row from the tablet tier
+   up, every card keeping the same column width and vertical rhythm. */
 @media (min-width: 48rem) {
   .docs-pair-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .docs-pair-cards > :last-child:nth-child(odd) {
-    grid-column: 1 / -1;
   }
 }
 
@@ -155,20 +150,15 @@
   overflow: hidden;
 }
 
-/* A card's pages are a two-column grid, not a wrapped inline list: the same
-   links sit in the same places on every card, with no separators. */
+/* A card's pages are a two-column grid stacked directly under the description
+   with a fixed gap, so one-line and two-line titles share the same rhythm. */
 .docs-card-pages {
   display: grid;
   gap: 0 var(--space-5);
   grid-template-columns: repeat(2, auto);
   justify-content: start;
-  margin-top: auto;
-  padding-top: var(--space-3);
-}
-
-/* Section cards read top-down: the links follow the description. */
-.docs-section-card .docs-card-pages {
   margin-top: 0;
+  padding-top: var(--space-3);
 }
 
 .docs-card-pages li:not(:last-child)::after {
@@ -219,14 +209,14 @@
 }
 
 /* From the tablet tier up a course card is the drawing beside its words:
-   title, two-line description, then the link grid. */
+   title, description, then the link grid stacked top-down with fixed gaps. */
 @media (min-width: 48rem) {
   .docs-course-card {
     align-content: start;
     column-gap: var(--space-5);
     display: grid;
     grid-template-columns: 6rem minmax(0, 1fr);
-    grid-template-rows: auto auto 1fr;
+    grid-template-rows: auto auto auto;
   }
 
   .docs-course-figure {
@@ -237,37 +227,6 @@
 
   .docs-course-card h3 {
     margin-top: 0;
-  }
-
-  .docs-course-card .docs-card-pages {
-    align-self: end;
-  }
-
-  /* The lone last card: words in the middle column, links on the right. */
-  .docs-course-cards > .docs-course-card:last-child:nth-child(odd) {
-    grid-template-columns: 6rem minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-  }
-
-  .docs-course-cards > .docs-course-card:last-child:nth-child(odd) .docs-card-pages {
-    align-self: center;
-    grid-column: 3;
-    grid-row: 1 / -1;
-    padding-top: 0;
-  }
-
-  .docs-section-cards > .docs-section-card:last-child:nth-child(odd) {
-    column-gap: var(--space-5);
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-  }
-
-  .docs-section-cards > .docs-section-card:last-child:nth-child(odd) .docs-card-pages {
-    align-self: center;
-    grid-column: 2;
-    grid-row: 1 / -1;
-    padding-top: 0;
   }
 }
 
@@ -452,7 +411,7 @@
 }
 
 .rail-units-nested {
-  margin: 0.15rem 0 var(--space-2) var(--space-7);
+  margin: 0.15rem 0 var(--space-2) var(--space-4);
 }
 
 .rail-units-nested .rail-unit-link {
@@ -470,6 +429,10 @@
 
 .rail-unit.is-current > .rail-unit-link {
   font-weight: 800;
+}
+
+.rail-unit.is-current .rail-units-nested .rail-unit-link {
+  background: transparent;
 }
 
 /* The rail and the reading column together fill the page's content column
@@ -516,7 +479,7 @@
   border-bottom: var(--seam);
   border-top: var(--seam);
   margin-bottom: var(--space-5);
-  padding: var(--space-3) 0;
+  padding: var(--space-2) 0 var(--space-3);
 }
 
 /* The count sits beside the name, not adrift between it and the marker: a fold
@@ -528,7 +491,7 @@
   display: flex;
   font-weight: 800;
   gap: var(--space-2);
-  min-height: 2.75rem;
+  min-height: 2rem;
 }
 
 .docs-on-page summary .mono-note {
@@ -547,22 +510,19 @@
 }
 
 .docs-on-page-list {
-  column-gap: var(--space-5);
-  columns: 2;
+  display: grid;
+  gap: var(--space-1);
   list-style: none;
   margin: var(--space-2) 0 0;
   padding: 0;
-}
-
-.docs-on-page-list li {
-  break-inside: avoid;
 }
 
 .docs-on-page-list a {
   align-items: center;
   color: var(--indigo);
   display: inline-flex;
-  min-height: 2.75rem;
+  line-height: 1.45;
+  min-height: 1.5rem;
   overflow-wrap: anywhere;
 }
 
@@ -756,10 +716,6 @@
 
   .card-grid-3.docs-cards {
     gap: var(--space-4);
-  }
-
-  .docs-on-page-list {
-    columns: 1;
   }
 
   .docs-pager {

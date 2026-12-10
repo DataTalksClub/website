@@ -180,6 +180,59 @@ def _parents_first(items: list[SourceItem]) -> list[SourceItem]:
     return ordered
 
 
+def _shared_prefix_len(left: str, right: str) -> int:
+    """Count leading path segments shared by two docs stable keys."""
+
+    left_parts = left.split("/")
+    right_parts = right.split("/")
+    count = 0
+    for a, b in zip(left_parts, right_parts, strict=False):
+        if a != b:
+            break
+        count += 1
+    return count
+
+
+def _resolve_parent_key(
+    item: SourceItem,
+    items_by_title: dict[str, list[SourceItem]],
+) -> str | None:
+    """Resolve one page's ``parent`` front matter to a stable key.
+
+    Multiple pages may share a title (for example ``general/slack.md`` and
+    ``courses/zoomcamp-logistics/slack.md`` are both titled ``Slack``). When a
+    parent title matches more than one page, disambiguate first by the page's
+    declared ``grand_parent`` title (matching the candidate's own ``parent``),
+    then by longest shared path prefix with the child's stable key.
+    """
+
+    parent_title = item.data["parent_title"]
+    if not parent_title:
+        return None
+    candidates = items_by_title.get(parent_title, [])
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0].data["stable_key"]
+    grand_parent_title = item.data["grand_parent_title"]
+    if grand_parent_title:
+        matching = [
+            candidate
+            for candidate in candidates
+            if candidate.data["parent_title"] == grand_parent_title
+        ]
+        if matching:
+            candidates = matching
+    if len(candidates) == 1:
+        return candidates[0].data["stable_key"]
+    item_key = item.data["stable_key"]
+    best = max(
+        candidates,
+        key=lambda candidate: _shared_prefix_len(item_key, candidate.data["stable_key"]),
+    )
+    return best.data["stable_key"]
+
+
 class DocsParser:
     def discover(self, checkout, source):
         if source.slug != SOURCE_SLUG:
@@ -193,20 +246,20 @@ class DocsParser:
             if public_path in seen_paths:
                 base.fail("docs pages collide on one public path", public_path)
             seen_paths.add(public_path)
-        # The hierarchy front matter names parents by title; resolve the parent
+        # The hierarchy front matter names parents by title (and optionally
+        # ``grand_parent`` when two sections share a title); resolve the parent
         # keys in the same pass so no item carries an unresolved name. A page
         # that names no parent, or one no page answers to, hangs off the
         # documentation root page, which is what the read model has always
         # shown it as.
-        keys_by_title: dict[str, str] = {}
+        items_by_title: dict[str, list[SourceItem]] = {}
         for item in items:
             title = item.data["title"]
-            if title and title not in keys_by_title:
-                keys_by_title[title] = item.data["stable_key"]
+            if title:
+                items_by_title.setdefault(title, []).append(item)
         has_root = any(item.data["stable_key"] == _INDEX_STEM for item in items)
         for item in items:
-            parent_title = item.data["parent_title"]
-            parent_key = keys_by_title.get(parent_title) if parent_title else None
+            parent_key = _resolve_parent_key(item, items_by_title)
             if parent_key == item.data["stable_key"]:
                 base.fail("docs page is its own parent", item.data["source_path"])
             if parent_key is None and has_root and item.data["stable_key"] != _INDEX_STEM:
@@ -292,7 +345,12 @@ class DocsParser:
             "parent": builder._string(
                 metadata.get("parent"), field="docs parent", maximum=500, optional=True
             ),
-            "grand_parent": "",
+            "grand_parent": builder._string(
+                metadata.get("grand_parent"),
+                field="docs grand_parent",
+                maximum=500,
+                optional=True,
+            ),
             "grand_parent_path": "",
             "nav_order": metadata.get("nav_order"),
             "has_children": bool(metadata.get("has_children")),
@@ -321,6 +379,7 @@ class DocsParser:
             "body_html": body_html,
             "nav_order": _nav_order(metadata.get("nav_order")),
             "parent_title": record["parent"],
+            "grand_parent_title": record["grand_parent"],
             # Resolved against the discovered pages in ``discover``.
             "parent_key": None,
             "record": record,

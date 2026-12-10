@@ -254,9 +254,35 @@ class DocsHubTests(TestCase):
         self.assertNotIn("/docs/general/slack/", hero)
         self.assertIn('id="docs-start-heading"', body)
         self.assertEqual(body.count('docs-start-card"'), 3)
-        start = body.split('id="docs-start-heading"', 1)[1].split('id="docs-courses-heading"', 1)[0]
+        start = body.split('id="docs-start-heading"', 1)[1].split("</section>", 1)[0]
         self.assertIn('href="/docs/general/slack/"', start)
         self.assertIn('href="/faq/"', start)
+
+    def test_hub_chapters_place_community_then_logistics_before_course_guides(self) -> None:
+        tree = docs_navigation_tree()
+        hub = docs_hub(tree)
+        # Exercise the chapter order with a sectioned guide (Zoomcamp Logistics)
+        # even when the compact reference fixture has no three-level guide.
+        if not hub.sectioned:
+            fake_sectioned = (hub.families[0],)
+            patched_hub = type(hub)(
+                courses=hub.courses,
+                families=hub.families,
+                sectioned=fake_sectioned,
+                community=hub.community,
+                activities=hub.activities,
+            )
+            with patch("content.review_views.docs_hub", return_value=patched_hub):
+                body = hub_body(self.client)
+        else:
+            body = hub_body(self.client)
+        community_pos = body.index('id="docs-community-heading"')
+        logistics_pos = body.index('id="docs-guide-1-heading"')
+        courses_pos = body.index('id="docs-courses-heading"')
+        activities_pos = body.index('id="docs-activities-heading"')
+        self.assertLess(community_pos, logistics_pos)
+        self.assertLess(logistics_pos, courses_pos)
+        self.assertLess(courses_pos, activities_pos)
 
     def test_the_hero_draws_the_reading_illustration_beside_the_title(self) -> None:
         body = hub_body(self.client)
@@ -390,6 +416,54 @@ class DocsDetailNavigationTests(TestCase):
         # One level of nesting, never the whole tree.
         for child in opened[0].children:
             self.assertEqual(child.children, ())
+
+    def test_general_area_pages_use_general_as_their_guide_root(self) -> None:
+        def page(path: str, title: str, parent: str | None) -> dict[str, object]:
+            return {
+                "source_path": f"{path.strip('/').replace('/', '-') or 'index'}.md",
+                "public_path": path,
+                "title": title,
+                "parent_path": parent,
+            }
+
+        tree = _tree(
+            (
+                page(DOCS_ROOT_PATH, "Documentation", None),
+                page("/docs/general/", "General", None),
+                page("/docs/general/slack/", "Slack", "/docs/general/"),
+                page(
+                    "/docs/general/slack/linkedin-verification/",
+                    "LinkedIn Verification",
+                    "/docs/general/slack/",
+                ),
+                page("/docs/general/guidelines/", "Community Guidelines", "/docs/general/"),
+            )
+        )
+        rail = docs_rail(tree, "/docs/general/slack/linkedin-verification/")
+
+        assert rail is not None
+        self.assertEqual(rail.root.public_path, "/docs/general/")
+        self.assertEqual(rail.root.title, "General")
+        self.assertEqual(
+            [unit.item.public_path for unit in rail.units],
+            ["/docs/general/slack/", "/docs/general/guidelines/"],
+        )
+        self.assertEqual(
+            [child.item.public_path for child in rail.units[0].children],
+            ["/docs/general/slack/linkedin-verification/"],
+        )
+        self.assertTrue(rail.units[0].children[0].is_current)
+
+        # Visiting the Slack section page itself keeps General as the guide root
+        # and expands Slack's children underneath it.
+        slack_rail = docs_rail(tree, "/docs/general/slack/")
+        assert slack_rail is not None
+        self.assertEqual(slack_rail.root.public_path, "/docs/general/")
+        self.assertTrue(slack_rail.units[0].is_current)
+        self.assertEqual(
+            [child.item.public_path for child in slack_rail.units[0].children],
+            ["/docs/general/slack/linkedin-verification/"],
+        )
 
     def test_a_guide_page_is_its_own_rail_root(self) -> None:
         tree = docs_navigation_tree()

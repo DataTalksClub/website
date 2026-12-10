@@ -443,6 +443,50 @@ def submission_link_cmd(
     emit(data, "json")
 
 
+@courses.command("submission-status")
+@click.argument("cohort_slug")
+@click.argument("project_slug")
+@click.argument("submission_id", type=int)
+@click.option("--passed/--failed", required=True, help="Set submission status to passed or failed.")
+@click.option("--project-score", type=int, default=None, help="Optional project_score override.")
+@click.option("--total-score", type=int, default=None, help="Optional total_score override.")
+def submission_status_cmd(
+    cohort_slug: str,
+    project_slug: str,
+    submission_id: int,
+    passed: bool,
+    project_score: int | None,
+    total_score: int | None,
+) -> None:
+    """Set a project submission's pass/fail status and optional scores (staff token).
+
+    Never modifies or revokes the learner's certificate.
+    """
+    body: dict[str, Any] = {"passed": passed}
+    if project_score is not None:
+        body["project_score"] = project_score
+    if total_score is not None:
+        body["total_score"] = total_score
+    data = get_client().patch(
+        f"/api/courses/{cohort_slug}/projects/by-slug/{project_slug}/submissions/{submission_id}/status/",
+        json_body=body,
+    )
+    emit(data, "json")
+
+
+@courses.command("empty-project-audit")
+@click.option(
+    "--include-unavailable",
+    is_flag=True,
+    help="Include repositories marked unavailable (404/private).",
+)
+def empty_project_audit_cmd(include_unavailable: bool) -> None:
+    """List passed project submissions whose enrichment looks empty or low-confidence."""
+    params = {"include_unavailable": "true"} if include_unavailable else None
+    data = get_client().get("/api/project-gallery/empty-audit/", params=params)
+    emit(data, "json")
+
+
 @courses.command("gallery-titles")
 @click.argument("rows_file", type=click.File("r"))
 @click.option("--dry-run", is_flag=True, help="Validate and report without writing.")
