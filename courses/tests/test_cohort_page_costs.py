@@ -228,6 +228,30 @@ class DashboardCostTests(CohortWorld):
         self.assertEqual(response.context["total_enrollments"], 6)
 
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_release_warm_stores_the_value_the_page_reads(self) -> None:
+        self.assertEqual(
+            dashboard_module.warm_cohort_dashboards(),
+            {"built": 1, "already": 0, "failed": 0, "stopped_early": 0},
+        )
+        with mock.patch.object(
+            dashboard_module, "dashboard_context", wraps=dashboard_context
+        ) as builder:
+            response = self.client.get(self.dashboard_url())
+        self.assertEqual(builder.call_count, 0)
+        self.assertEqual(response.context["total_enrollments"], 6)
+        self.assertEqual(dashboard_module.warm_cohort_dashboards()["already"], 1)
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_release_warm_survives_a_cache_outage(self) -> None:
+        backend = caches["anonymous_pages"]
+        with mock.patch.object(backend, "get", side_effect=ConnectionError("down")):
+            counts = dashboard_module.warm_cohort_dashboards()
+        self.assertEqual(counts["failed"], 1)
+
+    def test_release_warm_is_off_without_the_page_cache(self) -> None:
+        self.assertEqual(dashboard_module.warm_cohort_dashboards()["built"], 0)
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_new_scores_refresh_the_shared_value(self) -> None:
         with mock.patch.object(
             dashboard_module, "dashboard_context", wraps=dashboard_context
@@ -306,6 +330,37 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         self.assertLessEqual(len(queries), 13, queries)
         self._assert_state_matches_a_fresh_read(response)
         self.assertContains(response, module_homework_tests.FREE_FORM_KEY)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class PracticeModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
+    """A self-paced learner's practice page also costs at most 13 statements.
+
+    Production's signed-in module homework is mostly practice (17 statements
+    before: the family, the cohort and the reader's enrollments were read
+    twice).
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_self_paced)
+        self.client.force_login(self.learner)
+
+    def test_practice(self) -> None:
+        self.client.get(self.homework_page())  # seeds the draft, warms process caches
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.homework_page())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["embedded_mode"], "practice")
+        self.assertLessEqual(len(_app_queries(captured)), 13, _sql(captured))
+        self.assertContains(response, "Practice mode.")
+        self.assertEqual(response.context["homework_github_url"], homework_github_url_fresh(self))
+
+
+def homework_github_url_fresh(case: PracticeModuleHomeworkCostTests) -> str:
+    from courses.services.module_homework import homework_github_url
+
+    return homework_github_url(Homework.objects.get(pk=case.homework.pk))
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
