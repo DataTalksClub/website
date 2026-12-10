@@ -34,19 +34,34 @@ SOURCE_KEY = "source"
 
 
 def _campaign(context: Mapping[str, Any]) -> Any:
+    """The active campaign the context names, read once per request.
+
+    ``validate``, ``describe``, ``prepare``, ``complete`` and ``on_finish``
+    all ask for it; a submit and a confirm read it twice or three times on
+    the primary before (intake 3ce11420).
+    """
+
+    from core.request_cache import memoized
     from courses.models.cohort import RegistrationCampaign
 
     slug = context.get(CAMPAIGN_KEY)
     if not isinstance(slug, str) or not slug:
         raise ValidationError("Choose a course to register for.")
-    campaign = (
-        RegistrationCampaign.objects.select_related("current_course", "current_course__course")
-        .filter(slug=slug, is_active=True)
-        .first()
+    campaign = memoized(
+        ("onboarding.course.campaign", slug),
+        lambda: (
+            RegistrationCampaign.objects.select_related("current_course", "current_course__course")
+            .filter(slug=slug, is_active=True)
+            .first()
+        ),
     )
     if campaign is None:
         raise ValidationError("Registration for this course is closed.")
     return campaign
+
+
+def _registration_memo_key(campaign: Any, user_id: Any) -> tuple[str, Any, Any]:
+    return ("onboarding.course.registration", campaign.pk, user_id)
 
 
 def _course_title(campaign: Any) -> str:
@@ -123,7 +138,20 @@ class CourseHandler(HandlerBase):
             return {"work": company.strip()[:500]}
         return {}
 
+    def prepare(self, intent: PendingIntent) -> None:
+        """The campaign and its course page, read before the engine's transaction."""
+
+        from event_registrants.signup_events import cohort_has_signup_events
+
+        try:
+            campaign = _campaign(intent.context or {})
+        except ValidationError:
+            return
+        course_page_path(campaign)
+        cohort_has_signup_events(campaign.current_course_id)
+
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
+        from core.request_cache import current_memo
         from courses.models.learner_profile import learner_profile_for
         from courses.services import registration_flow as flow
         from courses.services.email_verification import lock_address
@@ -146,7 +174,13 @@ class CourseHandler(HandlerBase):
         }
         # The visitor's explicit newsletter tick; the engine applied it to the account.
         payload["accepted_newsletter"] = intent.newsletter_consent
-        lock_address(intent.email_normalized)
+        if intent.verified_at is None:
+            # A member completing at once: take the address lock here.  A
+            # proven click's engine already holds it (``confirm_address``).
+            lock_address(intent.email_normalized)
+        # One read (or none for an account made by this click): an account
+        # without a profile row gets it in one INSERT.
+        no_profile = learner_profile_for(user) is None
         completion = flow.register_confirmed_address(
             campaign,
             user,
@@ -155,10 +189,14 @@ class CourseHandler(HandlerBase):
             now=timezone.now(),
             # The member's own answers, or an account with no profile yet;
             # a signed-out start never replaces what an account saved.
-            overwrite_profile=intent.user_id is not None or learner_profile_for(user) is None,
+            overwrite_profile=intent.user_id is not None or no_profile,
+            new_account=no_profile,
             apply_newsletter=False,
         )
         registration = completion.registration
+        memo = current_memo()
+        if memo is not None:
+            memo[_registration_memo_key(campaign, user.pk)] = registration
         if not completion.created_registration:
             return CompletionResult(
                 url=f"{page}#register",
@@ -183,6 +221,7 @@ class CourseHandler(HandlerBase):
     def on_finish(self, request: Any, intent: PendingIntent) -> None:
         """The course page's section shows the registration this browser just made."""
 
+        from core.request_cache import memoized
         from courses.models.cohort import CourseRegistration
         from courses.views.registration_panel import (
             FLASH_CONFIRMED,
@@ -190,16 +229,21 @@ class CourseHandler(HandlerBase):
             set_flash,
         )
 
-        if intent.user_id is None:
+        user_id = intent.user_id
+        if user_id is None:
             return
         try:
             campaign = _campaign(intent.context or {})
         except ValidationError:
             return
-        registration = (
-            CourseRegistration.objects.filter(campaign=campaign, user_id=intent.user_id)
-            .order_by("-pk")
-            .first()
+        # The registration ``complete`` just made or found, in this request.
+        registration = memoized(
+            _registration_memo_key(campaign, user_id),
+            lambda: (
+                CourseRegistration.objects.filter(campaign=campaign, user_id=user_id)
+                .order_by("-pk")
+                .first()
+            ),
         )
         if registration is None:
             return

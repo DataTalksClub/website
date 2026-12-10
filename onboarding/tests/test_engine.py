@@ -11,6 +11,7 @@ from urllib.parse import urlencode
 
 from allauth.account.models import EmailAddress
 from community_base.jobs.models import JobIntent
+from community_base.jobs.registry import JobContext
 from community_base.mail.models import EmailDelivery
 from django.core import signing
 from django.core.exceptions import ValidationError
@@ -21,6 +22,7 @@ from django.utils import timezone
 from accounts.models import User
 from accounts.services.newsletter_relay import CONSENT_HANDLER
 from onboarding import partners, services
+from onboarding.jobs import run_purge_expired
 from onboarding.models import EntranceAnswers, PendingIntent
 from onboarding.registry import CompletionResult, get_handler, register, registered_kinds
 from partners.models import PartnerCode
@@ -67,6 +69,18 @@ def _last_token(purpose: str = services.VERIFY_PURPOSE) -> str:
     delivery = _deliveries(purpose).last()
     assert delivery is not None
     return _token(delivery)
+
+
+def _job_context() -> JobContext:
+    import uuid
+
+    return JobContext(
+        job_id=uuid.uuid4(),
+        correlation_id=None,
+        attempt=1,
+        worker_id="test",
+        lease_token=uuid.uuid4(),
+    )
 
 
 class ModelAndRegistryTests(TestCase):
@@ -161,7 +175,10 @@ class AnonymousSlackJourneyTests(TestCase):
     def test_confirm_creates_account_request_and_one_followup(self):
         self._start()
         url = reverse("onboarding:confirm", args=[_last_token()])
-        response = self.client.post(url)
+        # The follow-up is one job row written with the intent; it is
+        # recorded when the job runs after commit.
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(url)
         self.assertRedirects(response, "/community/slack/", fetch_redirect_response=False)
         user = User.objects.get(email=_address("visitor"))
         self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
@@ -186,8 +203,9 @@ class AnonymousSlackJourneyTests(TestCase):
     def test_repeated_confirmation_completes_exactly_once(self):
         self._start()
         url = reverse("onboarding:confirm", args=[_last_token()])
-        self.client.post(url)
-        second = self.client.post(url)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(url)
+            second = self.client.post(url)
         intent = PendingIntent.objects.get()
         self.assertRedirects(
             second,
@@ -196,9 +214,12 @@ class AnonymousSlackJourneyTests(TestCase):
         )
         self.assertEqual(Application.objects.count(), 1)
         self.assertEqual(_deliveries(services.FOLLOWUP_PURPOSE).count(), 1)
-        again = services.complete_intent(intent)
+        with self.captureOnCommitCallbacks(execute=True):
+            again = services.complete_intent(intent)
         self.assertTrue(again.already_done)
         self.assertEqual(_deliveries(services.FOLLOWUP_PURPOSE).count(), 1)
+        # The follow-up job is keyed per intent: one row, however often queued.
+        self.assertEqual(JobIntent.objects.filter(handler="onboarding.send-followup").count(), 1)
 
     def test_expired_link_offers_resend_and_the_new_link_completes(self):
         self._start()
@@ -239,13 +260,19 @@ class AnonymousSlackJourneyTests(TestCase):
         PendingIntent.objects.update(expires_at=timezone.now() - timedelta(days=2))
         services.start_intent(action="slack", email=_address("other"), entrance=ANSWERS)
         self.assertEqual(PendingIntent.objects.count(), 2)
+        services.purge_expired()
+        self.assertEqual(PendingIntent.objects.count(), 2)
         PendingIntent.objects.filter(email_normalized=_address("visitor")).update(
             expires_at=timezone.now() - services.PURGE_AFTER - timedelta(days=1)
         )
+        # A submit no longer purges (intake 3ce11420): the worker's daily job does.
         services.start_intent(action="slack", email=_address("third"), entrance=ANSWERS)
+        self.assertTrue(PendingIntent.objects.filter(email_normalized=_address("visitor")).exists())
+        run_purge_expired(_job_context(), {})
         self.assertFalse(
             PendingIntent.objects.filter(email_normalized=_address("visitor")).exists()
         )
+        self.assertEqual(PendingIntent.objects.count(), 2)
 
     def test_one_address_gets_a_bounded_number_of_requests_a_day(self):
         for position in range(services.DAILY_ADDRESS_INTENTS + 2):
@@ -322,7 +349,8 @@ class MemberJourneyTests(TestCase):
         self.assertContains(page, "Returning Corp")
         self.assertNotContains(page, 'name="who"')
         self.assertNotContains(page, 'name="email"')
-        response = self.client.post("/onboarding/slack/")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post("/onboarding/slack/")
         self.assertRedirects(response, "/community/slack/", fetch_redirect_response=False)
         self.assertFalse(_deliveries(services.VERIFY_PURPOSE).exists())
         application = Application.objects.get(user=member)

@@ -28,6 +28,7 @@ from allauth.socialaccount.providers.oauth2.views import OAuth2CallbackView
 from django.http import HttpRequest
 
 from accounts import signin_phases
+from core import request_phases
 
 _executor_lock = threading.Lock()
 _executor: ThreadPoolExecutor | None = None
@@ -57,9 +58,14 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
         if not app_settings.QUERY_EMAIL:
             extra_data = self._get_profile(headers)
             return self.get_provider().sociallogin_from_response(request, extra_data)
-        # Worker threads carry no sign-in measurement context, so the two
-        # calls are timed here once, as the wall time the request waited.
-        with signin_phases.timed("provider", exclusive=False):
+        # Worker threads carry no sign-in or request measurement context, so
+        # the two calls are timed here once, as the wall time the request
+        # waited: in the sign-in phases and in the access log's ``ext_ms``
+        # (which missed them, intake 3ce11420).
+        with (
+            signin_phases.timed("provider", exclusive=False),
+            request_phases.outside_calls(2),
+        ):
             pool = _provider_executor()
             profile = pool.submit(self._get_profile, headers)
             emails = pool.submit(self.get_emails, headers)

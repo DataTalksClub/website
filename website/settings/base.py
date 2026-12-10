@@ -284,6 +284,13 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         "update_timezone_preference",
         "google_login",
         "github_login",
+        # The onboarding questionnaire submit reads the session, the member
+        # and the campaign, and the confirm click the session and the token's
+        # intent, before their first write; a token the standby has not
+        # replayed yet is looked up again on the primary (intake 3ce11420).
+        # Namespaced: another app's ``start`` or ``confirm`` is unaffected.
+        "onboarding:start",
+        "onboarding:confirm",
     }
 )
 

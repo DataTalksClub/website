@@ -126,8 +126,11 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
     carried_newsletter = (carry or {}).get("newsletter")
     editing = request.method != "POST" and request.GET.get("edit") == "1"
     editing = editing or request.POST.get("edit") == "1"
-    reuse = user is not None and not editing and services.member_can_reuse(user)
-    answers = services.answers_for(user)
+    # One read for the saved answers, the verified account address and the
+    # confirmed address (intake 3ce11420); a submit asks all three.
+    state = services.member_state(user)
+    reuse = user is not None and not editing and state.can_reuse
+    answers = state.answers
     already_subscribed = (
         handler.newsletter_is_action
         and user is not None

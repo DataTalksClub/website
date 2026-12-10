@@ -266,7 +266,9 @@ def _reads_replica_until_write(request: HttpRequest) -> bool:
         match = resolve(request.path_info, getattr(request, "urlconf", None))
     except Resolver404:
         return False
-    return match.url_name in url_names
+    # A namespaced entry (``onboarding:confirm``) matches only its own app's
+    # route, so another app's ``confirm`` keeps reading the primary.
+    return match.url_name in url_names or match.view_name in url_names
 
 
 class ReadReplicaMiddleware:

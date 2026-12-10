@@ -955,6 +955,11 @@ PROVIDER_KEEPWARM_URLS = (
     "https://github.com/",
     "https://api.github.com/rate_limit",
 )
+#: Connections each round holds open at once, so the shared pool keeps that
+#: many: the GitHub callback asks ``/user`` and ``/user/emails`` in parallel
+#: (``accounts.github_oauth``) and one warm ``api.github.com`` connection left
+#: the second call a fresh TCP and TLS handshake (intake 3ce11420).
+PROVIDER_KEEPWARM_CONNECTIONS = {"api.github.com": 2}
 #: Seconds between keep-warm rounds, drawn uniformly per round so the workers
 #: of both replicas do not fire together.
 PROVIDER_KEEPWARM_INTERVAL = (60.0, 90.0)
@@ -988,10 +993,15 @@ def keep_provider_connections_warm(session: requests.Session | None = None) -> i
     session = session or _keepwarm_session()
     answered = 0
     for url in PROVIDER_KEEPWARM_URLS:
+        held: list[requests.Response] = []
         try:
-            response = session.head(url, timeout=PROVIDER_TIMEOUT, allow_redirects=False)
-            # Releases the connection back to the pool for the next sign-in.
-            response.close()
+            host = urlsplit(url).hostname or ""
+            for _connection in range(PROVIDER_KEEPWARM_CONNECTIONS.get(host, 1)):
+                # ``stream=True`` keeps the connection checked out until it is
+                # closed, so the next ``HEAD`` opens (or reuses) another one.
+                held.append(
+                    session.head(url, timeout=PROVIDER_TIMEOUT, allow_redirects=False, stream=True)
+                )
             answered += 1
         except Exception as error:
             logger.debug(
@@ -999,6 +1009,10 @@ def keep_provider_connections_warm(session: requests.Session | None = None) -> i
                 urlsplit(url).hostname,
                 type(error).__name__,
             )
+        finally:
+            for response in held:
+                # Releases the connection back to the pool for the next sign-in.
+                response.close()
     return answered
 
 

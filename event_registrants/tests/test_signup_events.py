@@ -487,7 +487,9 @@ class RetryAndConcurrencyTests(SignupEventsBase):
 
     def test_queue_failure_never_breaks_the_signup(self):
         _account, registration = self.approved_registration()
-        with patch.object(signup_events, "dispatch_after_commit", side_effect=RuntimeError):
+        with patch(
+            "courses.services.registration_flow.insert_job_intent_once", side_effect=RuntimeError
+        ):
             signup_events.queue_signup_events(registration, stage="confirmed")
 
 

@@ -520,7 +520,8 @@ class FollowUpCopyTests(TestCase):
     def test_slack_follow_up_has_the_button_as_its_only_call_to_action(self):
         email = _address("slack-followup")
         self._slack_start(email)
-        self.client.post(_confirm_path(email))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(_confirm_path(email))
         followup = EmailDelivery.objects.get(purpose=services.FOLLOWUP_PURPOSE)
         self.assertEqual(followup.context_data["result_url"], "")
         self.assertTrue(followup.context_data["slack_request"])

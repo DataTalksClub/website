@@ -37,6 +37,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "courses.invite-codes-backfill,"
             "courses.project-repo-status,"
             "slack_access.rate-limit-purge,"
+            # Unconfirmed onboarding intents past their resend window
+            # (intake 3ce11420); a submit no longer purges them.
+            "onboarding.purge-expired,"
             # Join-flow enforcement read-back (#670 W4b): a no-op until
             # MOD_API_URL and MOD_API_TOKEN are set.
             "slack_access.join-enforcement-sync,"

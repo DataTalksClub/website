@@ -286,6 +286,34 @@ def _wrap_method(owner: Any, name: str, *, kind: str) -> None:
     setattr(owner, name, _timed_outermost(method, kind=kind))
 
 
+@contextmanager
+def outside_calls(count: int) -> Iterator[None]:
+    """Count ``count`` outbound calls made on other threads as this block's wall time.
+
+    The HTTP client wrappers time calls on the request thread only (worker
+    threads carry no measurement context).  A view that runs its calls on a
+    pool and waits for them (the GitHub sign-in callback's ``/user`` and
+    ``/user/emails``, intake 3ce11420) wraps the wait in this, so ``ext_ms``
+    holds the time the request spent waiting on them.  Calls made on the
+    request thread inside the block are not counted twice.
+    """
+
+    phases = _current.get()
+    if phases is None:
+        yield
+        return
+    depth = phases.ext_depth
+    phases.ext_depth = depth + 1
+    started = time.perf_counter()
+    try:
+        yield
+    finally:
+        phases.ext_depth = depth
+        if depth == 0:
+            phases.ext_ms += (time.perf_counter() - started) * 1000
+            phases.ext_n += count
+
+
 def note_shared_value(*, hit: bool) -> None:
     """Count one shared public value served (``hit``) or built for this request."""
 

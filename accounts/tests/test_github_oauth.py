@@ -133,3 +133,67 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         finally:
             _current.reset(token)
         self.assertEqual(phases.counts.get("provider"), 1)
+
+    def test_access_log_ext_ms_counts_both_api_calls(self) -> None:
+        """The two calls run on pool threads, which carry no request measurement;
+        the request's ``ext_ms`` is the wall time it waited on them (intake
+        3ce11420: the access log missed about 400 ms per GitHub callback)."""
+
+        import time
+
+        from core import request_phases
+
+        routes = self.github_routes(
+            uid="47", profile_email=None, emails=(("c@example.com", True, True),)
+        )
+        plain_get = _FakeProviderSession.get
+
+        def slow_get(
+            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+        ) -> _FakeResponse:
+            time.sleep(0.08)
+            return plain_get(self, url, headers=headers, **kwargs)
+
+        phases = request_phases._Phases()
+        token = request_phases._current.set(phases)
+        try:
+            with patch.object(_FakeProviderSession, "get", slow_get):
+                self._complete(_FakeProviderSession(routes))
+        finally:
+            request_phases._current.reset(token)
+        self.assertEqual(phases.ext_n, 2)
+        self.assertGreaterEqual(phases.ext_ms, 75)
+        self.assertEqual(phases.ext_depth, 0)
+
+
+class GitHubApiKeepWarmTests(ImportedAccountSignInTestCase):
+    def test_a_round_keeps_two_api_github_connections_warm(self) -> None:
+        """Both parallel callback calls find a warm connection (intake 3ce11420)."""
+
+        from urllib.parse import urlsplit
+
+        from accounts.auth import PROVIDER_KEEPWARM_URLS, keep_provider_connections_warm
+
+        open_now: dict[str, int] = {}
+        most_open: dict[str, int] = {}
+
+        class _Response:
+            def __init__(self, host: str) -> None:
+                self.host = host
+
+            def close(self) -> None:
+                open_now[self.host] -= 1
+
+        class _Recording(requests.Session):
+            def head(self, url: str | bytes, **kwargs: Any) -> Any:  # type: ignore[override]
+                host = str(urlsplit(str(url)).hostname)
+                open_now[host] = open_now.get(host, 0) + 1
+                most_open[host] = max(most_open.get(host, 0), open_now[host])
+                return _Response(host)
+
+        self.assertEqual(keep_provider_connections_warm(_Recording()), len(PROVIDER_KEEPWARM_URLS))
+        self.assertEqual(most_open["api.github.com"], 2)
+        self.assertEqual(most_open["github.com"], 1)
+        self.assertEqual(most_open["oauth2.googleapis.com"], 1)
+        # Every connection goes back to the shared pool.
+        self.assertEqual(set(open_now.values()), {0})

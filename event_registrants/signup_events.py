@@ -43,7 +43,6 @@ from typing import Any
 
 from community_base.events.audiences import INVITE_AUDIENCES_HANDLER
 from community_base.events.models import Event, EventRegistration
-from community_base.jobs import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import RetryableJobError
@@ -324,6 +323,23 @@ def register_signup_events(
 # --- the triggers -----------------------------------------------------------------
 
 
+def cohort_has_signup_events(cohort_id: Any) -> bool:
+    """Whether the cohort links any events; read once per request.
+
+    A caller that reads it before its transaction (the onboarding confirm,
+    intake 3ce11420) moves the read to the standby.
+    """
+
+    from core.request_cache import memoized
+
+    if cohort_id is None:
+        return False
+    return memoized(
+        ("event_registrants.cohort_has_signup_events", cohort_id),
+        lambda: CohortSignupEvents.objects.filter(cohort_id=cohort_id).exists(),
+    )
+
+
 def queue_signup_events(registration: Any, *, stage: str) -> None:
     """Queue the seats for a registration that just became a confirmed signup.
 
@@ -338,15 +354,19 @@ def queue_signup_events(registration: Any, *, stage: str) -> None:
     try:
         if not registration_is_confirmed_signup(registration):
             return
-        if not CohortSignupEvents.objects.filter(cohort_id=registration.course_id).exists():
+        if not cohort_has_signup_events(registration.course_id):
             return
-        with transaction.atomic():
-            dispatch_after_commit(
-                HANDLER,
-                f"cohort-signup-events:{registration.pk}:{stage}",
-                {"registration_id": registration.pk},
-                max_attempts=MAX_ATTEMPTS,
-            )
+        from courses.services.registration_flow import insert_job_intent_once
+
+        # One INSERT ... ON CONFLICT DO NOTHING in the caller's transaction
+        # instead of a savepoint, a read, a savepoint, the INSERT and two
+        # releases (intake 3ce11420); the key still replays the first job.
+        insert_job_intent_once(
+            HANDLER,
+            f"cohort-signup-events:{registration.pk}:{stage}",
+            {"registration_id": registration.pk},
+            max_attempts=MAX_ATTEMPTS,
+        )
     except Exception:
         logger.exception(
             "cohort_signup_events_queue_failed", extra={"registration_id": registration.pk}

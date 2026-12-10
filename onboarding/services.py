@@ -43,15 +43,17 @@ from typing import Any
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, router, transaction
+from django.db.models import Exists, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.services import newsletter_consent
 from accounts.services.confirmed_accounts import account_for_confirmed_email
 from accounts.services.email_verification import is_account_email_verified
-from course_management.package_mail import mail_idempotency_key, send_package_mail
+from course_management.package_mail import mail_idempotency_key
 
+from .jobs import queue_mail
 from .models import EntranceAnswers, PendingIntent
 from .partners import PARTNER_CODE_KEY, run_partner_hooks
 from .registry import ActionHandler, CompletionResult, get_handler
@@ -125,29 +127,96 @@ def answers_for(user: Any) -> EntranceAnswers | None:
     return EntranceAnswers.objects.filter(user=user).first()
 
 
+@dataclass(frozen=True)
+class MemberState:
+    """What the questionnaire and a submit ask about a signed-in member, in one read."""
+
+    answers: EntranceAnswers | None
+    email_verified: bool
+    address_confirmed: bool
+
+    @property
+    def can_reuse(self) -> bool:
+        return self.answers is not None and self.email_verified
+
+
+_MEMBER_STATE_ATTR = "_onboarding_member_state"
+_NO_MEMBER = MemberState(answers=None, email_verified=False, address_confirmed=False)
+
+
+def member_state(user: Any) -> MemberState:
+    """The member's saved answers, verified account address and confirmed address.
+
+    One read for the questionnaire's ``member_can_reuse``, ``answers_for``,
+    ``member_email_verified`` and the first-touch ``is_confirmed`` (they were
+    four round trips on every submit, intake 3ce11420).  Kept on the user
+    object for the rest of the request; ``save_answers`` drops it.
+    """
+
+    if user is None or not getattr(user, "pk", None) or not (user.email or "").strip():
+        return _NO_MEMBER
+    cached = getattr(user, _MEMBER_STATE_ATTR, None)
+    if isinstance(cached, MemberState):
+        return cached
+    from django.contrib.auth import get_user_model
+
+    from courses.models.email_verification import EmailVerification
+
+    email = user.email.strip()
+    row = (
+        get_user_model()
+        .objects.filter(pk=user.pk)
+        .select_related("entrance_answers")
+        .annotate(
+            _ob_verified=Exists(
+                EmailAddress.objects.filter(
+                    user_id=OuterRef("pk"), email__iexact=email, verified=True
+                )
+            ),
+            _ob_confirmed=Exists(
+                EmailVerification.objects.filter(
+                    email_normalized=normalized(email), confirmed_at__isnull=False
+                )
+            ),
+        )
+        .first()
+    )
+    if row is None:
+        return _NO_MEMBER
+    try:
+        answers = row.entrance_answers
+    except EntranceAnswers.DoesNotExist:
+        answers = None
+    state = MemberState(
+        answers=answers,
+        email_verified=bool(row._ob_verified),
+        address_confirmed=bool(row._ob_confirmed),
+    )
+    setattr(user, _MEMBER_STATE_ATTR, state)
+    return state
+
+
+def forget_member_state(user: Any) -> None:
+    if user is not None and hasattr(user, _MEMBER_STATE_ATTR):
+        delattr(user, _MEMBER_STATE_ATTR)
+
+
 def member_email_verified(user: Any) -> bool:
-    return bool(user is not None and user.email and is_account_email_verified(user, user.email))
+    if user is None or not user.email:
+        return False
+    if isinstance(getattr(user, _MEMBER_STATE_ATTR, None), MemberState):
+        return member_state(user).email_verified
+    return is_account_email_verified(user, user.email)
 
 
 def member_can_reuse(user: Any) -> bool:
     """A signed-in member with answers and a verified address skips both steps.
 
-    One read: every event, course, worksheet and newsletter POST asks it, so it
-    stays a single indexed lookup on the hot path.
+    One read (``member_state``): every event, course, worksheet and newsletter
+    POST asks it, so it stays a single indexed lookup on the hot path.
     """
 
-    if user is None or not getattr(user, "pk", None) or not (user.email or "").strip():
-        return False
-    return (
-        EntranceAnswers.objects.filter(
-            user_id=user.pk,
-            user__emailaddress__email__iexact=user.email.strip(),
-            user__emailaddress__verified=True,
-        )
-        .values_list("pk", flat=True)
-        .first()
-        is not None
-    )
+    return member_state(user).can_reuse
 
 
 def action_title(intent: PendingIntent) -> str:
@@ -184,13 +253,12 @@ def _completes_at_once(handler: ActionHandler, user: Any) -> bool:
     (the first-touch rule, ``courses.services.email_verification``).
     """
 
-    if user is None or not member_email_verified(user):
+    if user is None:
         return False
-    if not handler.requires_confirmed_address:
-        return True
-    from courses.services import email_verification
-
-    return email_verification.is_confirmed(user.email)
+    state = member_state(user)
+    if not state.email_verified:
+        return False
+    return state.address_confirmed or not handler.requires_confirmed_address
 
 
 def entrance_payload(cleaned_data: dict[str, Any]) -> dict[str, Any]:
@@ -208,20 +276,55 @@ def entrance_payload(cleaned_data: dict[str, Any]) -> dict[str, Any]:
 
 
 def save_answers(user: Any, entrance: dict[str, Any], now: datetime | None = None):
-    """Store the person's one current answer set (the latest submitted wins)."""
+    """Store the person's one current answer set (the latest submitted wins).
+
+    One ``INSERT ... ON CONFLICT (user_id) DO UPDATE`` instead of
+    ``update_or_create``'s savepoint, read, savepoint, write and two releases
+    (intake 3ce11420).  The saved row is cached on the user, so a handler
+    that reads the answers next (the Slack request) does not read them again.
+    """
+
+    from django.db import connection
 
     now = now or timezone.now()
     values = {key: entrance.get(key) for key in ENTRANCE_KEYS}
-    answers, _ = EntranceAnswers.objects.update_or_create(
+    answers = EntranceAnswers(
         user=user,
-        defaults={
-            "who": str(values["who"] or "")[:500],
-            "what": str(values["what"] or "")[:2000],
-            "work": str(values["work"] or "")[:500],
-            "not_working": values["not_working"] is True,
-            "answered_at": now,
-        },
+        who=str(values["who"] or "")[:500],
+        what=str(values["what"] or "")[:2000],
+        work=str(values["work"] or "")[:500],
+        not_working=values["not_working"] is True,
+        answered_at=now,
+        updated_at=now,
     )
+    ops = connection.ops
+    table = ops.quote_name(EntranceAnswers._meta.db_table)
+    stamp = ops.adapt_datetimefield_value(now)
+    upsert = (
+        f"INSERT INTO {table} "
+        "(user_id, who, what, work, not_working, answered_at, updated_at) "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (user_id) DO UPDATE SET who = excluded.who, what = excluded.what, "
+        "work = excluded.work, not_working = excluded.not_working, "
+        "answered_at = excluded.answered_at, updated_at = excluded.updated_at "
+        "RETURNING id"
+    )
+    params = [
+        user.pk,
+        answers.who,
+        answers.what,
+        answers.work,
+        answers.not_working,
+        stamp,
+        stamp,
+    ]
+    with connection.cursor() as cursor:
+        cursor.execute(upsert, params)
+        (answers.pk,) = cursor.fetchone()
+    answers._state.adding = False
+    answers._state.db = DEFAULT_DB_ALIAS
+    EntranceAnswers.user.field.remote_field.set_cached_value(user, answers)
+    forget_member_state(user)
     return answers
 
 
@@ -268,7 +371,7 @@ def _issue_token(intent: PendingIntent, now: datetime) -> str:
 
 
 def _send_verify_mail(intent: PendingIntent, token: str) -> None:
-    send_package_mail(
+    queue_mail(
         purpose=VERIFY_PURPOSE,
         to=intent.email_normalized,
         context={"action_title": action_title(intent), "confirm_url": _confirm_url(token)},
@@ -316,11 +419,12 @@ def start_intent(
         "newsletter_consent": newsletter is True,
         "consented_at": now if newsletter is True else None,
     }
+    # Read before the transaction (the standby until the first write): the
+    # member state is one read, and expired intents are purged by the
+    # worker's daily schedule, not here (intake 3ce11420).
+    at_once = _completes_at_once(handler, user)
     with transaction.atomic():
-        PendingIntent.objects.filter(
-            completed_at__isnull=True, expires_at__lt=now - PURGE_AFTER
-        ).delete()
-        if _completes_at_once(handler, user):
+        if at_once:
             intent = PendingIntent.objects.create(
                 action=action,
                 context=cleaned_context,
@@ -331,20 +435,10 @@ def start_intent(
                 expires_at=now + INTENT_TTL,
                 **fields,
             )
-            complete_intent(intent, proven=False, now=now)
-            intent.refresh_from_db()
-            return intent
-        existing = (
-            PendingIntent.objects.select_for_update()
-            .filter(
-                action=action,
-                email_normalized=email_normalized,
-                user=user,
-                completed_at__isnull=True,
-                expires_at__gt=now,
-                context=cleaned_context,
-            )
-            .first()
+            # Created in this transaction: nobody else can see or lock it.
+            return _complete(intent, _handler(action), proven=False, now=now).intent
+        existing, recent = _existing_and_recent(
+            action, email_normalized, user, cleaned_context, now
         )
         if existing is not None:
             intent = existing
@@ -358,9 +452,9 @@ def start_intent(
             )
         for name, value in fields.items():
             setattr(intent, name, value)
-        if (intent.pk is not None and intent.send_count >= MAX_SENDS) or not _address_budget_left(
-            email_normalized, now, exclude_pk=intent.pk
-        ):
+        if (
+            intent.pk is not None and intent.send_count >= MAX_SENDS
+        ) or recent >= DAILY_ADDRESS_INTENTS:
             if intent.pk is None:
                 # Kept without mailing: an explicit resend can still send it.
                 intent.token_hash = _token_hash(secrets.token_urlsafe(32))
@@ -371,6 +465,69 @@ def start_intent(
         intent.save()
         _send_verify_mail(intent, token)
     return intent
+
+
+def _existing_and_recent(
+    action: str,
+    email_normalized: str,
+    user: Any,
+    context: dict[str, Any],
+    now: datetime,
+) -> tuple[PendingIntent | None, int]:
+    """The open intent this submit reuses, and the address's other sends today.
+
+    One locked read for what were two statements (the reusable intent and the
+    daily-budget count): every intent of the address that is either open or
+    mailed in the last day.  The reusable one is the first open intent for
+    the same action, starter and context; the budget counts the others mailed
+    in the window, as ``_address_budget_left`` does.
+    """
+
+    user_id = user.pk if user is not None else None
+    since = now - timedelta(days=1)
+    rows = list(
+        PendingIntent.objects.select_for_update()
+        .filter(email_normalized=email_normalized)
+        .filter(
+            Q(last_sent_at__gte=since)
+            | Q(action=action, user_id=user_id, completed_at__isnull=True, expires_at__gt=now)
+        )
+        .order_by("pk")
+    )
+    existing = next(
+        (
+            row
+            for row in rows
+            if row.action == action
+            and row.user_id == user_id
+            and row.completed_at is None
+            and row.expires_at > now
+            and row.context == context
+        ),
+        None,
+    )
+    recent = sum(
+        1
+        for row in rows
+        if row.last_sent_at is not None
+        and row.last_sent_at >= since
+        and (existing is None or row.pk != existing.pk)
+    )
+    return existing, recent
+
+
+def purge_expired(now: datetime | None = None) -> int:
+    """Delete unconfirmed intents whose link expired ``PURGE_AFTER`` ago.
+
+    Run by the worker's daily ``onboarding.purge-expired`` schedule; a submit
+    no longer pays for it (intake 3ce11420).
+    """
+
+    now = now or timezone.now()
+    deleted, _ = PendingIntent.objects.filter(
+        completed_at__isnull=True, expires_at__lt=now - PURGE_AFTER
+    ).delete()
+    return deleted
 
 
 def _address_budget_left(email_normalized: str, now: datetime, *, exclude_pk: int | None) -> bool:
@@ -411,9 +568,27 @@ def decline(intent: PendingIntent) -> bool:
 
 
 def intent_for_token(token: str) -> PendingIntent | None:
+    """The intent an emailed link names.
+
+    The confirm route reads the standby until its first write
+    (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``); a link clicked before the standby
+    replayed the submit that issued it is looked up again on the primary
+    before the page says the link is unknown (intake 3ce11420).
+    """
+
     if not token:
         return None
-    return PendingIntent.objects.filter(token_hash=_token_hash(token)).first()
+    token_hash = _token_hash(token)
+    intent = PendingIntent.objects.filter(token_hash=token_hash).first()
+    if intent is None and _reads_standby():
+        intent = PendingIntent.objects.using(DEFAULT_DB_ALIAS).filter(token_hash=token_hash).first()
+    return intent
+
+
+def _reads_standby() -> bool:
+    """Whether this request's reads go to the standby right now."""
+
+    return router.db_for_read(PendingIntent) != DEFAULT_DB_ALIAS
 
 
 def is_usable(intent: PendingIntent | None, now: datetime | None = None) -> bool:
@@ -425,13 +600,12 @@ def is_usable(intent: PendingIntent | None, now: datetime | None = None) -> bool
 
 
 def _mark_member_address_verified(user: Any, email: str) -> None:
-    address = EmailAddress.objects.filter(user=user, email__iexact=email).first()
-    if address is None:
-        has_primary = EmailAddress.objects.filter(user=user, primary=True).exists()
-        EmailAddress.objects.create(user=user, email=email, verified=True, primary=not has_primary)
-    elif not address.verified:
-        address.verified = True
-        address.save(update_fields=["verified"])
+    """One conditional ``UPDATE``; only an account without the address row adds it."""
+
+    if EmailAddress.objects.filter(user=user, email__iexact=email).update(verified=True):
+        return
+    has_primary = EmailAddress.objects.filter(user=user, primary=True).exists()
+    EmailAddress.objects.create(user=user, email=email, verified=True, primary=not has_primary)
 
 
 def _resolve_account(intent: PendingIntent, *, proven: bool) -> tuple[Any, bool]:
@@ -495,28 +669,59 @@ def _apply_newsletter(
         )
 
 
-def _send_followup(intent: PendingIntent, user: Any, handler: ActionHandler) -> None:
+def _send_followup(intent: PendingIntent) -> None:
+    """Queue the one follow-up email as one job row, written with the intent.
+
+    The worker builds and records it (``send_followup_mail``), so a Slack
+    completion holds the Slack graph lock across one INSERT, not across the
+    delivery's reads and writes (intake 3ce11420).
+    """
+
+    from .jobs import queue_followup
+
+    queue_followup(intent.pk)
+
+
+def send_followup_mail(intent_id: int) -> str:
+    """The worker half of ``_send_followup``: record the follow-up delivery.
+
+    Keyed per intent (``onboarding-completed:<intent>``), so a retried job
+    replays the first delivery and never sends twice.
+    """
+
+    intent = (
+        PendingIntent.objects.select_related("user")
+        .filter(pk=intent_id, completed_at__isnull=False)
+        .first()
+    )
+    if intent is None:
+        return "skipped"
+    handler = get_handler(intent.action)
+    if handler is None:
+        return "skipped"
     result_url = intent.result_url
     if result_url.startswith("/"):
         result_url = f"{site_url()}{result_url}"
     if handler.kind == "slack":
         # The Join button opens the request itself: it is the only link.
         result_url = ""
-    send_package_mail(
-        purpose=FOLLOWUP_PURPOSE,
-        to=intent.email_normalized,
-        context={
-            "result_message": intent.result_message,
-            "result_url": result_url,
-            "result_label": handler.result_label or "See it on DataTalks.Club",
-            "slack_url": slack_request_url(),
-            # Block-tag-only flag: the Slack request's own wording.
-            "slack_request": handler.kind == "slack",
-        },
-        idempotency_key=mail_idempotency_key(FOLLOWUP_PURPOSE, str(intent.pk)),
-        category="account",
-        user=user,
-    )
+    with transaction.atomic():
+        queue_mail(
+            purpose=FOLLOWUP_PURPOSE,
+            to=intent.email_normalized,
+            context={
+                "result_message": intent.result_message,
+                "result_url": result_url,
+                "result_label": handler.result_label or "See it on DataTalks.Club",
+                "slack_url": slack_request_url(),
+                # Block-tag-only flag: the Slack request's own wording.
+                "slack_request": handler.kind == "slack",
+            },
+            idempotency_key=mail_idempotency_key(FOLLOWUP_PURPOSE, str(intent.pk)),
+            category="account",
+            user=intent.user,
+        )
+    return "sent"
 
 
 def complete_intent(
@@ -531,6 +736,10 @@ def complete_intent(
     """
 
     now = now or timezone.now()
+    handler = _handler(intent.action)
+    # What the handler reads before it writes (a course's campaign and page)
+    # is read here, on the standby, before the transaction (intake 3ce11420).
+    handler.prepare(intent)
     with transaction.atomic():
         intent = (
             PendingIntent.objects.select_for_update(of=("self",))
@@ -541,40 +750,66 @@ def complete_intent(
             return Completion(intent, intent.user, False, True)
         if intent.expires_at <= now:
             raise IntentError("expired")
-        handler = _handler(intent.action)
-        user, created = _resolve_account(intent, proven=proven)
-        if proven:
-            _confirm_address(intent, now)
-        if intent.entrance and (created or intent.user_id is not None or answers_for(user) is None):
-            # A signed-out start for an existing account never replaces the
-            # answers that account saved: anyone can type someone else's
-            # address, so the click only fills answers the account lacks.
-            save_answers(user, intent.entrance, now)
-        _apply_newsletter(user, intent, handler, proven=proven, now=now)
-        result = handler.complete(user, intent)
-        run_partner_hooks(user, intent)
-        intent.user = user
-        intent.completed_at = now
-        intent.verified_at = now if proven else None
-        intent.result_url = result.url[:500]
-        intent.result_message = result.message[:500]
-        intent.entrance = {}
-        intent.answers = {}
-        intent.save(
-            update_fields=[
-                "user",
-                "completed_at",
-                "verified_at",
-                "result_url",
-                "result_message",
-                "entrance",
-                "answers",
-            ]
-        )
-        if result.followup:
-            _send_followup(intent, user, handler)
+        completion = _complete(intent, handler, proven=proven, now=now)
+    return completion
+
+
+def _complete(
+    intent: PendingIntent, handler: ActionHandler, *, proven: bool, now: datetime
+) -> Completion:
+    """Complete an intent this transaction holds (locked, or created in it)."""
+
+    user, created = _resolve_account(intent, proven=proven)
+    if proven:
+        _confirm_address(intent, now)
+        # The address row is locked by this transaction now; the handler
+        # does not lock it again.
+        intent.verified_at = now
+    else:
+        intent.verified_at = None
+    if intent.entrance and (created or intent.user_id is not None or answers_for(user) is None):
+        # A signed-out start for an existing account never replaces the
+        # answers that account saved: anyone can type someone else's
+        # address, so the click only fills answers the account lacks.
+        save_answers(user, intent.entrance, now)
+    if created:
+        _note_new_account(user)
+    _apply_newsletter(user, intent, handler, proven=proven, now=now)
+    result = handler.complete(user, intent)
+    run_partner_hooks(user, intent)
+    intent.user = user
+    intent.completed_at = now
+    intent.result_url = result.url[:500]
+    intent.result_message = result.message[:500]
+    intent.entrance = {}
+    intent.answers = {}
+    intent.save(
+        update_fields=[
+            "user",
+            "completed_at",
+            "verified_at",
+            "result_url",
+            "result_message",
+            "entrance",
+            "answers",
+        ]
+    )
+    if result.followup:
+        _send_followup(intent)
     logger.info(
         "onboarding_intent_completed",
         extra={"intent_id": intent.pk, "action": intent.action, "user_id": user.pk},
     )
     return Completion(intent, user, created, False)
+
+
+def _note_new_account(user: Any) -> None:
+    """An account made in this transaction has no learner profile row yet.
+
+    Cached as absent, so a handler that fills the profile writes it with one
+    ``INSERT`` instead of reading for it first.
+    """
+
+    from courses.models.learner_profile import LearnerProfile
+
+    LearnerProfile.user.field.remote_field.set_cached_value(user, None)

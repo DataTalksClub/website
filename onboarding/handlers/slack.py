@@ -50,6 +50,17 @@ def _sponsor(token: object, user: Any) -> Any:
     return None if member.user_id == user.pk else member
 
 
+def _saved_answers(user: Any) -> EntranceAnswers | None:
+    """The answers the engine just saved (cached on the user), else one read."""
+
+    reverse = EntranceAnswers.user.field.remote_field
+    if reverse.is_cached(user):
+        cached = reverse.get_cached_value(user)
+        if isinstance(cached, EntranceAnswers):
+            return cached
+    return EntranceAnswers.objects.filter(user=user).first()
+
+
 class SlackHandler(HandlerBase):
     kind = "slack"
     title = "join DataTalks.Club Slack"
@@ -78,7 +89,7 @@ class SlackHandler(HandlerBase):
         from slack_access.models import Application
 
         url = reverse("slack-access:application")
-        answers = EntranceAnswers.objects.filter(user=user).first()
+        answers = _saved_answers(user)
         if answers is None:
             return CompletionResult(url=url, message=MESSAGES["closed"])
         try:

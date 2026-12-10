@@ -202,12 +202,11 @@ def confirm_address(
     done: dict = {"registrations": [], "pendings": [], "event_seats": []}
     if not email:
         return done
-    with transaction.atomic():
-        row = lock_address(email)
-        if row.confirmed_at is None:
-            row.confirmed_at = now
-            row.confirmed_by = method
-            row.save(update_fields=["confirmed_at", "confirmed_by", "updated_at"])
+    # No savepoint of its own (intake 3ce11420): a failure rolls back the
+    # caller's transaction with it, which is what every caller wants -- a
+    # click whose cascade failed must not commit half-confirmed.
+    with transaction.atomic(savepoint=False):
+        _confirm_row(email, method, now)
         waiting = CourseRegistration.objects.filter(
             email_normalized=email,
             email_confirmed=False,
@@ -261,6 +260,36 @@ def confirm_address(
             },
         )
     return done
+
+
+def _confirm_row(email: str, method: str, now) -> None:
+    """Lock the address's row and mark it confirmed, in one statement.
+
+    ``INSERT ... ON CONFLICT DO UPDATE`` (in the style of ``claim``) instead of
+    a savepoint, the insert-or-nothing, the locked read, the ``UPDATE`` and
+    the release (intake 3ce11420).  The upsert takes the same row lock, so the
+    address-first lock order holds; a confirmed row keeps its first
+    confirmation's time and method.
+    """
+
+    from django.db import connection
+
+    ops = connection.ops
+    table = ops.quote_name(EmailVerification._meta.db_table)
+    stamped = ops.adapt_datetimefield_value(now)
+    upsert = (
+        f"INSERT INTO {table} "
+        "(email_normalized, requested_at, confirmed_at, confirmed_by, created_at, updated_at) "
+        "VALUES (%s, NULL, %s, %s, %s, %s) "
+        "ON CONFLICT (email_normalized) DO UPDATE SET "
+        f"confirmed_at = COALESCE({table}.confirmed_at, excluded.confirmed_at), "
+        f"confirmed_by = CASE WHEN {table}.confirmed_at IS NULL THEN excluded.confirmed_by "
+        f"ELSE {table}.confirmed_by END, "
+        f"updated_at = CASE WHEN {table}.confirmed_at IS NULL THEN excluded.updated_at "
+        f"ELSE {table}.updated_at END"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(upsert, [email, stamped, method, stamped, stamped])
 
 
 def _confirm_waiting_event_seats(email: str, now, exclude_seat_id=None) -> list[str]:
@@ -348,6 +377,8 @@ def on_account_email_confirmed(sender, request=None, email_address=None, **kwarg
     if not email:
         return
     try:
-        confirm_address(email, method=EmailVerification.Method.ACCOUNT_LINK)
+        # Its own savepoint: a failure here leaves the caller's transaction usable.
+        with transaction.atomic():
+            confirm_address(email, method=EmailVerification.Method.ACCOUNT_LINK)
     except Exception:
         logger.exception("email_verification_account_link_failed")

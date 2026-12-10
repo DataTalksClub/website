@@ -109,6 +109,9 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     # The sign-in session write as one data-modifying WITH, the sign-up and
     # first-link budgets and their takeover guards (intake 921b7eb3).
     "accounts.tests.test_signin_primary_statements",
+    # The onboarding confirm's address and answers upserts, its statement
+    # budgets and two parallel confirms of one link (intake 3ce11420).
+    "onboarding.tests.test_primary_statements",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s

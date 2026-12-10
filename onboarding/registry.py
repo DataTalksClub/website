@@ -94,6 +94,8 @@ class ActionHandler(Protocol):
 
     def on_finish(self, request: HttpRequest, intent: PendingIntent) -> None: ...
 
+    def prepare(self, intent: PendingIntent) -> None: ...
+
 
 class HandlerBase:
     """Defaults shared by the handlers; each one overrides what differs."""
@@ -126,6 +128,14 @@ class HandlerBase:
 
     def on_finish(self, request: HttpRequest, intent: PendingIntent) -> None:
         """Leave what the result page needs in this browser's session."""
+
+    def prepare(self, intent: PendingIntent) -> None:
+        """Read what ``complete`` needs before the engine's transaction opens.
+
+        Reads here go to the standby (the confirm route reads it until its
+        first write); a handler memoises them for the request, so ``complete``
+        inside the transaction does not repeat them on the primary.
+        """
 
 
 _HANDLERS: dict[str, ActionHandler] = {}

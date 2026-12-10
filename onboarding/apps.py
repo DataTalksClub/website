@@ -10,6 +10,7 @@ class OnboardingConfig(AppConfig):
 
         register_builtin_handlers()
 
+        from . import jobs  # noqa: F401  (registers the purge schedule)
         from .partner_codes import redeem_for_intent
         from .partners import register_partner_hook
 

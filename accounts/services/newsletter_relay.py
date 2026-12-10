@@ -33,10 +33,8 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from functools import partial
-from uuid import UUID
 
 import requests
-from community_base.jobs import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from community_base.kernel.conf import get
 from community_base.mail.relay_contacts import RelayContactsClient, RelayContactsError
@@ -292,24 +290,31 @@ def queue_contacts_job(
     pushed.  The key makes a replay of the same decision a no-op.
     """
 
+    from community_base.jobs.dispatch import hash_key
+
+    from courses.services.registration_flow import insert_job_intent_once
+
     try:
         with transaction.atomic():
-            intent, created = dispatch_after_commit(
-                handler, key, payload, max_attempts=MAX_ATTEMPTS
-            )
+            # One INSERT ... ON CONFLICT DO NOTHING instead of a read, a
+            # savepoint, the INSERT and a release (intake 3ce11420); the same
+            # row, key and replay answer.
+            created = insert_job_intent_once(handler, key, payload, max_attempts=MAX_ATTEMPTS)
             if created and get("JOBS_BACKEND") == "relay" and not get("RELAY_SUBMIT_ASYNC"):
                 # In synchronous submit mode, the package swallows scheduler
                 # submission errors and leaves a pending intent for its sweeper;
                 # surface that outcome too. In async mode, failures are logged
                 # and stamped by core.relay_diagnostics off the request thread.
-                transaction.on_commit(partial(_check_submission, intent.pk, identifiers))
+                transaction.on_commit(partial(_check_submission, hash_key(key), identifiers))
     except Exception as error:
         report_failure(identifiers, error)
 
 
-def _check_submission(intent_id: UUID, identifiers: Mapping[str, int | str]) -> None:
+def _check_submission(key_hash: str, identifiers: Mapping[str, int | str]) -> None:
     try:
-        if not JobIntent.objects.filter(pk=intent_id, status=JobIntent.Status.PENDING).exists():
+        if not JobIntent.objects.filter(
+            key_hash=key_hash, status=JobIntent.Status.PENDING
+        ).exists():
             return
     except Exception:
         pass
