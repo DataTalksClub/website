@@ -11,11 +11,11 @@ from courses.models.cohort import Cohort, Enrollment
 from courses.models.project import (
     PeerReview,
     Project,
-    ProjectState,
     ReviewCriteria,
     project_yaml_criteria,
 )
 from courses.services.attempt_flow import project_rail_context
+from courses.services.deadline_availability import project_accepting_reviews
 from courses.votes import (
     PROJECT_VOTES_PER_PROJECT,
     get_project_vote_counts,
@@ -192,7 +192,7 @@ def annotate_criteria_options(criteria, selected_indexes):
 
 
 def project_eval_accepting_submissions(project):
-    return project.state == ProjectState.PEER_REVIEWING.value
+    return project_accepting_reviews(project)
 
 
 def project_eval_disable_learning_in_public(enrollment):

@@ -5,6 +5,7 @@ from community_base.coursework.attempt_flow import SUBMIT_PAGE
 from community_base.coursework.project_forms import update_commit_action
 from django.contrib import messages
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404, redirect, render
 
@@ -14,10 +15,11 @@ from courses.models.cohort import Cohort
 from courses.models.project import Project, project_yaml_criteria
 from courses.registration_wall import require_registration_approval
 from courses.services.attempt_flow import criteria_url, project_rail_context
+from courses.services.deadline_availability import project_accepting_submissions
+from courses.services.launch_validation import serialize_rows
 from courses.services.self_paced import practice_notice
 from courses.views.homework_context import _savepoint_scope
 from courses.views.project_page_context import (
-    project_accepting_submissions,
     project_build_context,
     project_context_submission,
 )
@@ -148,7 +150,14 @@ def handle_project_post(request: HttpRequest, course: Cohort, project: Project):
         return project_login_required_response(request, course, project)
 
     require_registration_approval(course, request.user)
+    return _handle_locked_project_post(request, course, project.pk)
 
+
+@transaction.atomic
+def _handle_locked_project_post(request: HttpRequest, course: Cohort, project_id: int):
+    rows = Project.objects.filter(pk=project_id)
+    serialize_rows(rows)
+    project = rows.get()
     if not project_accepting_submissions(project):
         return closed_project_submission_response(request, course, project)
 

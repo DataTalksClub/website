@@ -13,13 +13,13 @@ from courses.models.homework import (
     Answer,
     AnswerTypes,
     Homework,
-    HomeworkState,
     Question,
     Submission,
 )
 from courses.models.homework_solution import HomeworkSolution
 from courses.models.shared_curriculum import CohortSharedModule, SharedLesson
 from courses.registration_wall import registration_wall_context
+from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.registration_campaigns import active_campaign_for_cohort
@@ -55,7 +55,7 @@ def homework_deadline_passed(homework: Homework) -> bool:
 
 
 def homework_state_context(homework: Homework) -> dict[str, bool]:
-    accepting_submissions = homework.state == HomeworkState.OPEN.value
+    accepting_submissions = homework_accepting_submissions(homework)
     return {
         "disabled": not accepting_submissions,
         "accepting_submissions": accepting_submissions,
@@ -254,7 +254,7 @@ def homework_detail_build_context_not_authenticated(
     # visitor (and every cached public copy) sees the questions and their
     # options, never which option is right or the expected free-form answer.
     question_answers = public_question_answers(questions, scored=homework.is_scored())
-    accepting_submissions = homework.state == HomeworkState.OPEN.value
+    accepting_submissions = homework_accepting_submissions(homework)
     context = {
         "course": course,
         "course_family": course.course,

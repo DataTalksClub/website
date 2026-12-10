@@ -19,7 +19,7 @@ from . import (  # noqa: F401
     testimonial,
     wrapped,
 )
-from .certificate import CertificateTemplate
+from .certificate import AutomatedCertificateIssue, CertificateTemplate
 from .cmp_import import (
     CmpHistoryClaim,
     CmpHistoryImportBinding,
@@ -104,6 +104,7 @@ __all__ = (
     "WrappedShare",
     "Answer",
     "AnswerTypes",
+    "AutomatedCertificateIssue",
     "CertificateTemplate",
     "CmpHistoryClaim",
     "CmpHistoryImportBinding",

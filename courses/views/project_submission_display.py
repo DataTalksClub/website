@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
-from courses.models.project import Project, ProjectState, ProjectSubmission
+from courses.models.project import Project, ProjectSubmission
+from courses.services.deadline_availability import project_accepting_reviews
 from courses.views.project_submission_viewer import ProjectViewerState
 from courses.votes import PROJECT_VOTES_PER_PROJECT
 
@@ -23,7 +24,7 @@ def decorate_project_submissions(data):
     viewer_state = data.viewer_state
     in_peer_review = (
         viewer_state.is_authenticated
-        and data.project.state == ProjectState.PEER_REVIEWING.value
+        and project_accepting_reviews(data.project)
     )
 
     for order, submission in enumerate(data.submissions_list):
@@ -108,5 +109,5 @@ def _decorate_submission_review_group(data):
 def _project_submissions_use_review_group_sort(project, viewer_state):
     return (
         viewer_state.is_authenticated
-        and project.state == ProjectState.PEER_REVIEWING.value
+        and project_accepting_reviews(project)
     )

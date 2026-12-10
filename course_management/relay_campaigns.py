@@ -98,12 +98,13 @@ def submit_transient_list(
     members: list[dict],
     context: dict | None = None,
     category: str = "",
-    audience: str = DEFAULT_AUDIENCE,
+    audience: str | None = None,
     session=None,
 ) -> dict:
     """Submit a transient recipient list and all members in ONE request to Relay."""
     payload = {
-        "audience": audience,
+        "audience": audience or get_cb_setting("RELAY_AUDIENCE") or DEFAULT_AUDIENCE,
+        "client": get_cb_setting("RELAY_CLIENT"),
         "list": {"key": list_key, "name": name},
         "template_key": template_key,
         "idempotency_key": idempotency_key,

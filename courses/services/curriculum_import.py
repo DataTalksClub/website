@@ -68,6 +68,7 @@ from courses.services.curriculum_source import (
     ProjectFlowSource,
     UnitSource,
 )
+from courses.services.launch_validation import serialize_rows
 
 logger = logging.getLogger(__name__)
 
@@ -1323,7 +1324,10 @@ class _CurriculumImporter:
                         "shared_module_missing",
                         source_path=source.source_path or ".",
                     )
-            project = Project.objects.filter(course=cohort, slug=item.slug).first()
+            projects = Project.objects.filter(course=cohort, slug=item.slug)
+            if not item.placement_only:
+                serialize_rows(projects)
+            project = projects.first()
             if item.placement_only:
                 # The attempt belongs to the CMP export; a fresh database that
                 # has not imported it yet simply has nothing to place.
@@ -1339,7 +1343,9 @@ class _CurriculumImporter:
             project.title = item.title
             project.description = item.description_markdown
             project.submission_due_date = item.submission_due
-            project.peer_review_due_date = item.review_due
+            if item.review_due != project.review_deadline_rescheduled_from:
+                project.peer_review_due_date = item.review_due
+                project.review_deadline_rescheduled_from = None
             project.number_of_peers_to_evaluate = item.peers
             project.criteria_set = criteria_sets[item.criteria_set]
             project.shared_module = shared_module
@@ -1618,6 +1624,7 @@ class _CurriculumImporter:
         """
 
         from community_base.homework_steps.models import HomeworkDraft
+
         from courses.views.homework_steps import assignment_key
 
         def remap_option(value: object, option_ids: list[str] | None) -> object:

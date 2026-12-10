@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 
+from community_base.coursework.deadlines import effective_deadline
 from django.utils import timezone
 
 from accounts.services.timezones import format_user_datetime
@@ -10,6 +11,7 @@ from courses.models.project import (
     ProjectSubmission,
 )
 from courses.registration_wall import registration_wall_blocks_user, registration_wall_context
+from courses.services.deadline_availability import project_accepting_submissions
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.project_description import project_description_html
 from courses.services.project_form_adapter import build_project_submission_form
@@ -65,10 +67,6 @@ def project_build_context(
     }
 
 
-def project_accepting_submissions(project: Project) -> bool:
-    return project.state == ProjectState.COLLECTING_SUBMISSIONS.value
-
-
 def project_timing_context(project: Project, request) -> dict[str, bool | str]:
     """Which side of the submission deadline the project page is on.
 
@@ -77,11 +75,13 @@ def project_timing_context(project: Project, request) -> dict[str, bool | str]:
     says which, rather than offering a login to submit into a closed form.
     """
 
-    deadline_passed = project.submission_due_date <= timezone.now()
+    closing_time = effective_deadline(project.submission_due_date)
+    now = timezone.now()
+    deadline_passed = project.submission_due_date <= now
     not_open_yet = project.state == ProjectState.CLOSED.value and not deadline_passed
     closed_title = (
-        f"Submissions closed on {format_user_datetime(project.submission_due_date, request)}"
-        if deadline_passed
+        f"Submissions closed on {format_user_datetime(closing_time, request)}"
+        if closing_time <= now
         else "Submissions are closed"
     )
     return {

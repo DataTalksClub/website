@@ -667,6 +667,8 @@ CONTENT_SYNC_CI = {
 # validates each key, so the mapping is typed permissively on purpose.
 COMMUNITY_BASE: dict[str, Any] = {
     "SITE_KEY": "dtc",
+    "COURSEWORK_DEADLINE_BACKEND": "courses.services.deadline_automation.DeadlineBackend",
+    "COURSEWORK_DEADLINE_START_AT": os.getenv("COURSEWORK_DEADLINE_START_AT", ""),
     "ACCESS_POLICY": "community_base.kernel.access.RegisteredOnlyPolicy",
     "JOBS_BACKEND": "relay",
     "MAIL_BACKEND": "relay",

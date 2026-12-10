@@ -124,6 +124,40 @@ class ProductionSettingsTests(SimpleTestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout), [f"https://{domain}"] * 3)
 
+    def test_coursework_rollout_uses_live_origin_without_the_indexing_flag(self) -> None:
+        environment = sealed_deployed_environment()
+        environment.pop("COURSEWORK_DEADLINE_START_AT", None)
+        environment.update(
+            {
+                "DTC_ENVIRONMENT": "production",
+                "DTC_APEX_CUTOVER": "false",
+                "DATABASE_URL": "postgresql://check:check@127.0.0.1:5432/check",
+                "DJANGO_ALLOWED_HOSTS": "datatalks.club,dev.datatalks.club",
+                "DJANGO_SECRET_KEY": secrets.token_urlsafe(64),
+            }
+        )
+        command = (
+            "from website.settings.worker import COMMUNITY_BASE; "
+            "print(COMMUNITY_BASE['COURSEWORK_DEADLINE_START_AT'])"
+        )
+        scenarios: tuple[tuple[str, dict[str, str], str], ...] = (
+            ("https://datatalks.club", {}, "2026-12-10T00:00:00Z"),
+            ("https://dev.datatalks.club", {}, ""),
+            ("https://datatalks.club", {"COURSEWORK_DEADLINE_START_AT": ""}, ""),
+        )
+        for origin, override, expected in scenarios:
+            with self.subTest(origin=origin, override=override):
+                result = subprocess.run(
+                    [sys.executable, "-c", command],
+                    cwd=os.getcwd(),
+                    env={**environment, "DJANGO_CSRF_TRUSTED_ORIGINS": origin, **override},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
     def test_deployment_settings_keep_exact_https_and_readiness_contract(self) -> None:
         environment = sealed_deployed_environment()
         environment.update(

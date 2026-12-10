@@ -283,7 +283,7 @@
     {% elif accepting_submissions %}
       {% if not is_authenticated %}
         {% if deadline_passed %}
-          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="The deadline has passed, but this form still accepts submissions until course staff close it." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
+          {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="The deadline has passed, but this form still accepts late submissions." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
         {% else %}
           {% include "core/_callout.html" with tone="info" title="Log in to submit this project" message="Submissions are saved only for logged-in students." button_url=login_url button_label="Log in to submit" button_variant="primary" %}
         {% endif %}
