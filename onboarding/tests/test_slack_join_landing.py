@@ -104,8 +104,8 @@ class SlackLandingJoinTests(TestCase):
         self.assertNotIn("no-store", response.get("Cache-Control", ""))
         self.assertNotContains(response, "csrfmiddlewaretoken")
         self.assertNotContains(response, 'data-slack-join="')
-        self.assertContains(response, f'href="{SIGN_IN}">Sign in to join Slack')
-        self.assertContains(response, f'href="{SIGN_UP}">Create a free account')
+        self.assertContains(response, f'href="{SIGN_IN}">Sign in</a>')
+        self.assertContains(response, f'href="{SIGN_UP}">Create a free account</a>')
         self.assertNotContains(response, ">Join Slack<")
         self.assertContains(response, 'id="member-vouch"')
         self.assertContains(response, 'id="linkedin-verification"')
@@ -125,7 +125,7 @@ class SlackLandingJoinTests(TestCase):
         self.client.force_login(_person("plain"))
         response = self.client.get("/slack")
         self.assertContains(response, 'href="/slack?join=1#join">Join Slack')
-        self.assertNotContains(response, "Sign in to join Slack")
+        self.assertNotContains(response, "Create a free account")
 
     def test_signed_in_join_state_is_prefilled_and_never_shared(self):
         user = _person("prefill", about_me=BIO, x_url="https://x.com/join_prefill")

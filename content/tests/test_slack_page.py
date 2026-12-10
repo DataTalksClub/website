@@ -106,12 +106,12 @@ class SlackPageTests(TestCase):
         # (intake 2955fb98, ac_revision 4).
         joins = re.findall(
             r'<a class="cta cta-primary interactive-lift" '
-            r'href="/accounts/login/\?next=%2Fslack%3Fjoin%3D1%23join">Sign in to join Slack</a>',
+            r'href="/accounts/signup/\?next=%2Fslack%3Fjoin%3D1%23join">Create a free account</a>',
             self.body,
         )
         self.assertEqual(
             self.body.count(
-                'href="/accounts/signup/?next=%2Fslack%3Fjoin%3D1%23join">Create a free account</a>'
+                'href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>'
             ),
             len(joins),
         )

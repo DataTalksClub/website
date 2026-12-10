@@ -6,13 +6,13 @@
 <div class="panel panel-outlined slack-join-panel" data-slack-join="{{ panel.state }}">
   {% if panel.state == "signin" %}
     <div class="slack-join-copy">
-      <h2 id="slack-join-heading">Sign in to join Slack</h2>
-      <p>Joining starts from your free DataTalks.Club account: we use its confirmed email and profile to review your request. After you sign in, you come straight back here.</p>
+      <h2 id="slack-join-heading">Create a free account to join Slack</h2>
+      <p>Joining starts from your free DataTalks.Club account: we use its confirmed email and profile to review your request. After you create your account or sign in, you come straight back here.</p>
       <p class="fineprint">Then ask a Slack member to <a href="#member-vouch">vouch for you</a> or <a href="#linkedin-verification">verify your LinkedIn profile</a> with a public post.</p>
     </div>
     <div class="slack-join-body">
-      <a class="cta cta-primary interactive-lift" href="{{ panel.login_url }}" data-slack-join-signin>Sign in to join Slack</a>
-      <p>New here? <a href="{{ panel.signup_url }}" data-slack-join-signup>Create a free account</a></p>
+      <a class="cta cta-primary interactive-lift" href="{{ panel.signup_url }}" data-slack-join-signup>Create a free account</a>
+      <p>Already have an account? <a href="{{ panel.login_url }}" data-slack-join-signin>Sign in</a></p>
     </div>
   {% elif panel.state == "member" %}
     <div class="slack-join-copy">

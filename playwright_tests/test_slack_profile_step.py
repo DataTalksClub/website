@@ -68,15 +68,15 @@ def test_signed_out_landing_offers_sign_in_and_account_creation(page: Page, live
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(live_server.url + "/slack")
     hero = page.locator(".slack-hero-actions")
-    expect(hero.get_by_role("link", name="Sign in to join Slack", exact=True)).to_be_visible()
     expect(hero.get_by_role("link", name="Create a free account", exact=True)).to_be_visible()
+    expect(hero.get_by_role("link", name="Sign in", exact=True)).to_be_visible()
     expect(page.locator("form[data-onboarding-form]")).to_have_count(0)
     _no_sideways_scroll(page)
     _shot(page, "landing-signed-out", width)
     page.goto(live_server.url + "/slack?join=1#join")
     panel = page.locator('[data-slack-join="signin"]')
     expect(panel).to_be_visible()
-    expect(panel.get_by_role("link", name="Sign in to join Slack", exact=True)).to_have_attribute(
+    expect(panel.get_by_role("link", name="Sign in", exact=True)).to_have_attribute(
         "href", "/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join"
     )
     expect(page.get_by_label("Short bio")).to_have_count(0)

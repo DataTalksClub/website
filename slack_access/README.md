@@ -3,8 +3,8 @@
 The approved design is `_docs/specs/slack-invite-approval.md` (issue #521).
 
 Entry: the Join Slack section of the public landing, `/slack?join=1#join`
-(intake 2955fb98). Signed out, it offers **Sign in to join Slack** and
-**Create a free account**, both returning there with any `invite`, `partner`
+(intake 2955fb98). Signed out, it offers **Create a free account** (primary) and
+**Sign in** (secondary, for existing users), both returning there with any `invite`, `partner`
 or `code` query; there is no anonymous form. Signed in, the private (`no-store`)
 section shows workspace access to a current member (`existing_member.current_member`:
 the trusted roster's linked, present, unbanned, unsuspended membership with an

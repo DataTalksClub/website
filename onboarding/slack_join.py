@@ -5,8 +5,8 @@ The plain landing stays one shared, cacheable page for anonymous readers; the
 Join Slack action goes to ``/slack?join=1#join``, a private (``no-store``)
 state of the same landing with one panel for this viewer:
 
-* ``signin``      -- signed out: "Sign in to join Slack" and "Create a free
-  account", both returning here with the link's invite/partner context. No
+* ``signin``      -- signed out: "Create a free account" (primary) and "Sign in"
+  (secondary), both returning here with the link's invite/partner context. No
   form before sign-in;
 * ``member``      -- the trusted roster links this account to a current Slack
   member: workspace access, no questionnaire, nothing written or sent;

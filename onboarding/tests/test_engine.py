@@ -154,7 +154,7 @@ class SlackEntryTests(TestCase):
         self.assertIn("no-store", response["Cache-Control"])
         page = self.client.get(JOIN)
         self.assertContains(page, 'data-slack-join="signin"')
-        self.assertContains(page, "Sign in to join Slack")
+        self.assertContains(page, "Create a free account to join Slack")
         self.assertContains(page, "Create a free account")
         self.assertNotContains(page, 'name="about_me"')
         self.assertNotContains(page, 'name="email"')
