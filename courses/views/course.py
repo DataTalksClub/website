@@ -67,7 +67,7 @@ def _render_cohort_page(
     request._resolved_cohort = data.course  # type: ignore[attr-defined]
     # Cohort pages stay noindex whatever their cache class (core.robots).
     mark_cohort_page(request)
-    context = course_page_context(data)
+    context = course_page_context(data, request=request)
     # A cohort page ends on one closing call: the Academy stripe the Courses
     # section carries, not that and the site-wide tour band in a row.
     context["hide_tour_cta"] = True

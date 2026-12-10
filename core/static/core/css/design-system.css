@@ -4672,17 +4672,16 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   }
 }
 
-/* The schedule variant (`variant="schedule"`): the course family's one
-   "Program and schedule" list (courses.course_page_content.
-   family_program_schedule).  The same badge, title and body, one row per
-   module, project and milestone, never abreast.  A module's badge is its
-   number in the list's lavender; a project's is the same drawn shape as a
-   solid --green circle (no glyph); a milestone (course start and end) and a
-   homework no module carries draw an empty badge on the card colour.  The
-   row's date is a plain chip under the title on a phone and a date column
-   (--timeline-day-col) once the frame is 36rem.  The one "Next deadline"
-   row takes the mint ground and the live status pill; a past row keeps its
-   title and body at full contrast and mutes only its date. */
+/* The schedule variant (`variant="schedule"`): shared by the course family's
+   "Program and schedule" list and the cohort page's "Course modules" and
+   "Projects" timelines (courses/_syllabus_timeline.html).  The same badge,
+   title and body, one row per module, project and milestone, never abreast.
+   A module's badge is its number in the list's lavender; projects, milestones
+   and unnumbered homeworks draw a clean empty circle on the card colour.
+   Each row's date sits under the title on a phone and right-aligned in a date
+   column once the frame is 36rem.  The one "Next deadline" row takes the mint
+   ground and the live status pill; a past row keeps its title and body at full
+   contrast and mutes only its date. */
 .steps-schedule {
   --steps-gap: 0;
 }
@@ -4698,11 +4697,7 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   background: var(--mint);
 }
 
-.steps-project > .steps-badge {
-  background: var(--green);
-  color: var(--on-green);
-}
-
+.steps-project > .steps-badge,
 .steps-milestone > .steps-badge,
 .steps-homework > .steps-badge {
   background: var(--card);
@@ -4714,48 +4709,67 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
 }
 
 .steps-schedule .steps-title a:hover,
-.steps-schedule .steps-title a:focus-visible {
+.steps-schedule .steps-title a:focus-visible,
+.steps-secondary a:hover,
+.steps-secondary a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
+.steps-secondary,
 .steps-next,
+.steps-status,
 .steps-when {
   grid-column: 2;
   margin: 0;
 }
 
-.steps-schedule .chip {
-  font-variant-numeric: tabular-nums;
-  gap: var(--space-1);
-  letter-spacing: 0.02em;
+.steps-secondary {
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.45;
 }
 
-.steps-schedule .chip.is-past,
+.steps-secondary a {
+  color: var(--indigo);
+  text-decoration: none;
+}
+
+.steps-secondary span {
+  color: var(--body-text);
+}
+
+.steps-status {
+  padding-top: var(--space-1);
+}
+
+.steps-when {
+  color: var(--body-text);
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
 .steps-when.is-past {
+  color: var(--muted);
+}
+
+.steps-when-note {
   color: var(--muted);
 }
 
 @container steps (min-width: 36rem) {
   .steps-schedule > .steps-item {
-    grid-template-columns: var(--steps-badge) minmax(0, 1fr) var(--timeline-day-col);
+    grid-template-columns: var(--steps-badge) minmax(0, 1fr) minmax(var(--timeline-day-col), auto);
   }
 
   .steps-schedule .steps-when {
     align-self: start;
-    display: block;
     grid-column: 3;
-    grid-row: 1;
-  }
-
-  .steps-when > .chip {
-    border: 0;
-    display: grid;
-    gap: 0;
-    font-size: 0.9rem;
-    letter-spacing: 0;
-    padding: 0;
-    white-space: normal;
+    grid-row: 1 / span 3;
+    padding-top: calc((var(--steps-badge) - 1lh) / 2);
+    text-align: end;
+    white-space: nowrap;
   }
 }
 

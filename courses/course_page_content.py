@@ -15,12 +15,14 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, time
 from typing import Any
 
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
+from accounts.services.timezones import format_user_datetime
 from courses.models import SharedModule
-from courses.services.module_numbering import module_number
+from courses.services.module_numbering import module_display_title, module_number
 
 
 @dataclass(frozen=True, slots=True)
@@ -776,11 +778,13 @@ class ProgramUnit:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleDate:
-    """One dated chip of the schedule: "Homework due Mon 28 Sep", "Submit Mon 4 Jan 2027"."""
+    """One dated entry of the schedule: "Mon 28 Sep" or a viewer-timezone deadline."""
 
     label: str
     text: str
     past: bool = False
+    deadline_iso: str = ""
+    note: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -794,12 +798,12 @@ class ScheduleAttempt:
 
 @dataclass(frozen=True, slots=True)
 class ProgramScheduleRow:
-    """One row of the merged "Program and schedule" list.
+    """One row of the shared syllabus/schedule timeline (courses/_syllabus_timeline.html).
 
     ``kind`` is "module" (numbered by ``number``), "homework" (a homework no
     module carries, unnumbered), "project" or "milestone" (course start and
-    end).  ``when`` is the row's date column; a project's dates are its
-    attempts' chips.
+    end).  Used by both the course landing page and the cohort page so both
+    surfaces render one consistent timeline component.
     """
 
     kind: str
@@ -807,12 +811,17 @@ class ProgramScheduleRow:
     number: str = ""
     url: str = ""
     summary: str = ""
+    secondary_title: str = ""
+    secondary_url: str = ""
     when_label: str = ""
     when: ScheduleDate | None = None
     attempts: tuple[ScheduleAttempt, ...] = ()
     brief_url: str = ""
     is_next: bool = False
     done: bool = False
+    status_pill: str = ""
+    status_label: str = ""
+    testid: str = ""
 
 
 PROGRAM_SCHEDULE_KIND = "program_schedule"
@@ -1141,3 +1150,248 @@ def family_course_sections(
     return CourseSections(
         intro_html=intro_html, sections=(program,) if program else (), facts=facts
     )
+
+
+_COHORT_DEADLINE_FORMAT = "%a %-d %b %Y, %H:%M"
+
+
+def _cohort_deadline_text(value: Any, viewer: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        return format_user_datetime(value, viewer, fmt=_COHORT_DEADLINE_FORMAT)
+    return schedule_date(value)
+
+
+def _is_past_moment(value: Any, now: datetime) -> bool:
+    moment = _moment(value)
+    now_moment = _moment(now)
+    return moment is not None and now_moment is not None and moment < now_moment
+
+
+def _cohort_project_row(
+    course,
+    project,
+    *,
+    is_authenticated: bool,
+    viewer: Any,
+    now: datetime,
+) -> ProgramScheduleRow:
+    if project.state == "CS":
+        url = reverse(
+            "cohort_project",
+            kwargs={
+                "course_slug": course.course.slug,
+                "cohort_identifier": course.identifier,
+                "project_slug": project.slug,
+            },
+        )
+    elif project.state == "PR":
+        url = reverse(
+            "cohort_projects_eval",
+            args=[course.course.slug, course.identifier, project.slug],
+        )
+    elif project.state == "CO":
+        url = reverse(
+            "cohort_project_results",
+            args=[course.course.slug, course.identifier, project.slug],
+        )
+    elif getattr(project, "description", ""):
+        url = reverse(
+            "cohort_project",
+            kwargs={
+                "course_slug": course.course.slug,
+                "cohort_identifier": course.identifier,
+                "project_slug": project.slug,
+            },
+        )
+    else:
+        url = ""
+
+    submitted = bool(getattr(project, "submitted", False))
+    if (project.state == "PR" and submitted) or project.state == "CO":
+        due = project.peer_review_due_date
+    else:
+        due = project.submission_due_date
+
+    if project.state == "PR" and submitted and project.peer_review_due_date:
+        deadline_iso = project.peer_review_due_date.isoformat()
+    elif project.state != "CO" and project.submission_due_date:
+        deadline_iso = project.submission_due_date.isoformat()
+    else:
+        deadline_iso = ""
+
+    note = "Completed" if project.state == "CO" and is_authenticated else ""
+    past = _is_past_moment(due, now) if due is not None else False
+    when = (
+        ScheduleDate(
+            label="",
+            text=_cohort_deadline_text(due, viewer),
+            past=past,
+            deadline_iso=deadline_iso,
+            note=note,
+        )
+        if due is not None
+        else None
+    )
+    return ProgramScheduleRow(
+        kind="project",
+        title=project.title,
+        url=url,
+        when=when,
+        done=past,
+        status_pill=getattr(project, "badge_pill", "") if is_authenticated else "",
+        status_label=getattr(project, "badge_state_name", "") if is_authenticated else "",
+    )
+
+
+def cohort_module_schedule_rows(
+    course,
+    curriculum_flow: Sequence[Any],
+    *,
+    assignments_visible: bool,
+    is_authenticated: bool,
+    viewer: Any = None,
+    now: datetime | None = None,
+) -> tuple[ProgramScheduleRow, ...]:
+    """Cohort curriculum flow (modules + inline projects) as shared timeline rows."""
+
+    now = now or timezone.now()
+    rows: list[ProgramScheduleRow] = []
+    for index, flow_item in enumerate(curriculum_flow, start=1):
+        if flow_item.kind == "module":
+            hw = flow_item.homework if assignments_visible else None
+            secondary_title = ""
+            secondary_url = ""
+            when = None
+            past = False
+            if hw is not None:
+                secondary_title = hw.title
+                if hw.state != "CL":
+                    secondary_url = reverse(
+                        "cohort_homework",
+                        args=[course.course.slug, course.identifier, hw.slug],
+                    )
+                submitted = bool(getattr(hw, "submitted", False))
+                scored = hw.is_scored() if callable(hw.is_scored) else bool(hw.is_scored)
+                if is_authenticated and submitted and scored:
+                    note = f"Score {hw.score}"
+                elif is_authenticated and submitted:
+                    note = "Submitted"
+                else:
+                    note = ""
+                deadline_iso = (
+                    hw.due_date.isoformat()
+                    if not scored and hw.state != "CL" and hw.due_date is not None
+                    else ""
+                )
+                if hw.due_date is not None:
+                    past = _is_past_moment(hw.due_date, now)
+                    when = ScheduleDate(
+                        label="",
+                        text=_cohort_deadline_text(hw.due_date, viewer),
+                        past=past,
+                        deadline_iso=deadline_iso,
+                        note=note,
+                    )
+            rows.append(
+                ProgramScheduleRow(
+                    kind="module",
+                    title=module_display_title(flow_item.module.title),
+                    number=str(module_number(flow_item.module.slug, fallback=index)),
+                    url=flow_item.url,
+                    secondary_title=secondary_title,
+                    secondary_url=secondary_url,
+                    when=when,
+                    done=past,
+                    testid="course-flow-module",
+                )
+            )
+        elif flow_item.kind == "project" and assignments_visible:
+            rows.append(
+                _cohort_project_row(
+                    course,
+                    flow_item.project,
+                    is_authenticated=is_authenticated,
+                    viewer=viewer,
+                    now=now,
+                )
+            )
+    return tuple(rows)
+
+
+def cohort_project_schedule_rows(
+    course,
+    projects: Sequence[Any],
+    *,
+    is_authenticated: bool,
+    viewer: Any = None,
+    now: datetime | None = None,
+) -> tuple[ProgramScheduleRow, ...]:
+    """Cohort projects section as shared timeline rows."""
+
+    now = now or timezone.now()
+    return tuple(
+        _cohort_project_row(
+            course,
+            project,
+            is_authenticated=is_authenticated,
+            viewer=viewer,
+            now=now,
+        )
+        for project in projects
+    )
+
+
+def cohort_homework_schedule_rows(
+    course,
+    homeworks: Sequence[Any],
+    *,
+    is_authenticated: bool,
+    viewer: Any = None,
+    now: datetime | None = None,
+) -> tuple[ProgramScheduleRow, ...]:
+    """Legacy cohort homeworks section as shared timeline rows."""
+
+    now = now or timezone.now()
+    rows: list[ProgramScheduleRow] = []
+    for hw in homeworks:
+        url = (
+            ""
+            if hw.state == "CL"
+            else reverse(
+                "cohort_homework",
+                args=[course.course.slug, course.identifier, hw.slug],
+            )
+        )
+        scored = hw.is_scored() if callable(hw.is_scored) else bool(hw.is_scored)
+        note = "Already scored" if scored and is_authenticated else ""
+        deadline_iso = (
+            hw.due_date.isoformat()
+            if not scored and hw.state != "CL" and hw.due_date is not None
+            else ""
+        )
+        past = _is_past_moment(hw.due_date, now) if hw.due_date is not None else False
+        when = (
+            ScheduleDate(
+                label="",
+                text=_cohort_deadline_text(hw.due_date, viewer),
+                past=past,
+                deadline_iso=deadline_iso,
+                note=note,
+            )
+            if hw.due_date is not None
+            else None
+        )
+        rows.append(
+            ProgramScheduleRow(
+                kind="homework",
+                title=hw.title,
+                url=url,
+                when=when,
+                done=past,
+                status_pill=getattr(hw, "badge_pill", "") if is_authenticated else "",
+                status_label=getattr(hw, "badge_state_name", "") if is_authenticated else "",
+            )
+        )
+    return tuple(rows)

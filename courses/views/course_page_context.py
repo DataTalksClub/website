@@ -25,6 +25,9 @@ from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import (
     CourseHero,
     ProgramUnit,
+    cohort_homework_schedule_rows,
+    cohort_module_schedule_rows,
+    cohort_project_schedule_rows,
     course_modules,
     course_state_line,
     family_course_facts,
@@ -384,7 +387,7 @@ def _cohort_application_status(
     return application_status(row, campaign=registration_campaign, cohort=course)
 
 
-def course_page_context(data: CoursePageData) -> dict:
+def course_page_context(data: CoursePageData, *, request=None) -> dict:
     has_completed_course_projects = has_completed_projects(data.projects)
     modules = course_modules(data.homeworks, data.projects)
     is_module_curriculum = data.course.curriculum_format in (
@@ -424,6 +427,43 @@ def course_page_context(data: CoursePageData) -> dict:
         # the family's shared modules, listed here as the family page lists them.
         curriculum_flow = public["self_paced_flow"]
         is_module_curriculum = is_module_curriculum or bool(curriculum_flow)
+    assignments_visible = assignments_visible_to(data.course, data.user)
+    viewer = request if request is not None else data.user
+    now = timezone.now()
+    cohort_module_steps = (
+        cohort_module_schedule_rows(
+            data.course,
+            curriculum_flow,
+            assignments_visible=assignments_visible,
+            is_authenticated=data.user.is_authenticated,
+            viewer=viewer,
+            now=now,
+        )
+        if is_module_curriculum and curriculum_flow
+        else ()
+    )
+    cohort_homework_steps = (
+        cohort_homework_schedule_rows(
+            data.course,
+            data.homeworks,
+            is_authenticated=data.user.is_authenticated,
+            viewer=viewer,
+            now=now,
+        )
+        if not is_module_curriculum and data.homeworks and assignments_visible
+        else ()
+    )
+    cohort_project_steps = (
+        cohort_project_schedule_rows(
+            data.course,
+            section_projects,
+            is_authenticated=data.user.is_authenticated,
+            viewer=viewer,
+            now=now,
+        )
+        if section_projects and assignments_visible
+        else ()
+    )
     context = {
         "course": data.course,
         "course_family": data.course.course,
@@ -434,6 +474,9 @@ def course_page_context(data: CoursePageData) -> dict:
         "section_projects": section_projects,
         "course_modules": modules,
         "curriculum_flow": curriculum_flow,
+        "cohort_module_steps": cohort_module_steps,
+        "cohort_homework_steps": cohort_homework_steps,
+        "cohort_project_steps": cohort_project_steps,
         "is_module_curriculum": is_module_curriculum,
         "materials_url": materials_url,
         "materials_on_platform": materials_on_platform,
@@ -459,7 +502,7 @@ def course_page_context(data: CoursePageData) -> dict:
         "signup_count": signup_count,
         "has_completed_projects": has_completed_course_projects,
         "is_authenticated": data.user.is_authenticated,
-        "assignments_visible": assignments_visible_to(data.course, data.user),
+        "assignments_visible": assignments_visible,
         "registration_campaign": data.registration_campaign,
         "next_edition_campaign": data.next_edition_campaign,
         "course_lede": course_lede(data.course),

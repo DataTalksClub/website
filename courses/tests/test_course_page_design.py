@@ -126,11 +126,11 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
                 self.assertNotIn(leak, body)
 
     def test_homework_and_projects_are_two_lists_of_open_rows(self):
-        """Homework and projects are separate sections, each a dashed row list.
+        """Homework and projects are separate sections using the shared timeline.
 
         Every deadline and state is on the page at once instead of behind a
-        disclosure, and the rows are compact: no caption row naming a separate
-        Deadline column (owner feedback 2026-12-09).
+        disclosure, and both sections share the course landing's numbered-steps
+        schedule component (courses/_syllabus_timeline.html).
         """
 
         response = self.client.get(self.course_url())
@@ -142,14 +142,13 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertContains(response, 'id="homework-heading"')
         self.assertContains(response, 'id="projects-heading"')
         self.assertEqual(
-            len(re.findall(r'<ul class="row-list course-rows" role="list"', page)),
+            len(re.findall(r'<ol class="steps steps-schedule" role="list">', page)),
             2,
         )
         self.assertNotIn("course-rows-head", page)
-        self.assertContains(
-            response,
-            '<li class="list-row">',
-            count=homework_count + project_count,
+        self.assertEqual(
+            len(re.findall(r'<li class="steps-item steps-(?:homework|project)\b', page)),
+            homework_count + project_count,
         )
         # Guests do not see personal status pills or "Not submitted" / "Already scored".
         self.assertNotContains(response, 'class="status-pill')
@@ -170,26 +169,14 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         # The open row keeps its countdown, as on the old platform.
         self.assertIn(f'data-deadline="{self.homework2.due_date.isoformat()}"', body)
 
-    def test_assignment_rows_are_a_title_column_and_a_status_pill(self):
-        """A row is two columns at every width: title over deadline, then the pill.
-
-        Three columns (title, deadline, status) spread across the 56rem column
-        left wide gaps between them (owner feedback 2026-12-09); the row is
-        now the title with its deadline under it and the pill at the right
-        edge, a 360px phone included.
-        """
+    def test_assignment_rows_use_the_shared_schedule_timeline(self):
+        """Cohort assignment rows reuse the shared steps-schedule component."""
 
         body = self.client.get(self.course_url()).content.decode()
-        columns = re.search(r"\.course-rows\s*\{\s*--row-cols:\s*([^;]+);", body)
-        self.assertIsNotNone(columns)
-        assert columns is not None
-        self.assertEqual(columns.group(1).split(), ["minmax(0,", "1fr)", "auto"])
-        # Applied outside the 48rem media query, so phones keep the two columns.
-        self.assertRegex(
-            body,
-            r"\.course-rows \.list-row,\s*\.course-rows\.list-row\s*\{[^}]*"
-            r"grid-template-columns:\s*var\(--row-cols\);",
-        )
+        self.assertIn('class="steps-frame"', body)
+        self.assertIn('class="steps steps-schedule"', body)
+        self.assertNotIn("course-rows", body)
+        self.assertNotIn("course-flow-module", body)
 
     def test_header_has_one_primary_action_and_cohort_tabs(self):
         self.import_materials()
@@ -222,18 +209,17 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         body = response.content.decode()
 
         row = re.search(
-            rf'<li class="list-row">(?:(?!</li>).)*?{re.escape(homework.title)}.*?</li>',
+            rf'<li class="steps-item[^"]*">(?:(?!</li>).)*?{re.escape(homework.title)}.*?</li>',
             body,
             re.DOTALL,
         )
         self.assertIsNotNone(row)
         assert row is not None
-        title_cell, _, state_cell = row.group(0).partition('<div class="course-row-state">')
-        # The deadline and its countdown sit in the title's cell, under it.
-        self.assertIn('class="course-row-when"', title_cell)
-        self.assertIn('class="time-left"', title_cell)
-        self.assertIn('<span class="sr-only">Deadline:</span>', title_cell)
-        self.assertIn('class="status-pill', state_cell)
+        row_html = row.group(0)
+        self.assertIn('class="steps-when', row_html)
+        self.assertIn('class="time-left"', row_html)
+        self.assertIn('<span class="sr-only">Deadline:</span>', row_html)
+        self.assertIn('class="status-pill', row_html)
 
     def test_compact_rows_write_the_deadline_in_the_schedule_voice(self):
         """The deadline reads "Mon 8 Nov 2021, 00:59", as the site's schedules do."""
@@ -243,11 +229,14 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         homework = self.homeworks[-1]
         deadline = homework.due_date.astimezone(UTC).strftime("%a %-d %b %Y, %H:%M")
 
-        when = re.search(
-            rf"{re.escape(homework.title)}</a>\s*<p class=\"course-row-when\">(.*?)</p>",
+        row = re.search(
+            rf'<li class="steps-item[^"]*">(?:(?!</li>).)*?{re.escape(homework.title)}.*?</li>',
             body,
             re.DOTALL,
         )
+        self.assertIsNotNone(row)
+        assert row is not None
+        when = re.search(r'<p class="steps-when[^"]*">(.*?)</p>', row.group(0), re.DOTALL)
         self.assertIsNotNone(when)
         assert when is not None
         self.assertIn(deadline, when.group(1))
