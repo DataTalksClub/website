@@ -138,18 +138,11 @@ def _register_breakdown_cache_signals() -> None:
         from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
 
         invalidate_learner_profile_breakdown_cache(instance.user_id)
-        if created or not instance.user_id:
+        if not instance.user_id:
+            return
+        if created and not (instance.certificate_name or "").strip():
             return
         if update_fields is not None and "certificate_name" not in update_fields:
-            return
-        # Leaderboard and project-list caches only read ``certificate_name``
-        # from ``LearnerProfile``. Skip the enrollment lookup when a partial
-        # save did not touch ``certificate_name`` or when a newly created
-        # profile leaves ``certificate_name`` blank (equivalent to no row).
-        update_fields = kwargs.get("update_fields")
-        if update_fields is not None and "certificate_name" not in update_fields:
-            return
-        if kwargs.get("created") and not (instance.certificate_name or "").strip():
             return
         public_course_ids = list(
             Enrollment.objects.filter(
