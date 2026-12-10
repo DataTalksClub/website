@@ -470,7 +470,7 @@
     {% endif %}
     <p class="gallery-totals">
       <strong>{{ gallery_total|floatformat:"0g" }}</strong> submission{{ gallery_total|pluralize }}
-      {% if not course_family %}
+      {% if gallery_show_course %}
         across <strong>{{ gallery_course_count }}</strong> course{{ gallery_course_count|pluralize }}
       {% endif %}
     </p>
