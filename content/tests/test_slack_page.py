@@ -144,12 +144,62 @@ class SlackPageTests(TestCase):
             "people who don't know a current member",
             "A Slack member vouches for you",
             "both accounts can be suspended",
-            "request manual addition from your application",
             "You prove you own a verified LinkedIn profile",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, self.body)
         self.assertNotIn("airtable", self.body.lower())
+
+    def _route_card(self, anchor: str) -> str:
+        """The text of the approval card that carries ``id=anchor``."""
+
+        match = re.search(
+            r'<li class="card slack-benefit" id="' + anchor + r'">(.*?)</li>', self.body, re.S
+        )
+        self.assertIsNotNone(match, f"no approval card with id={anchor}")
+        assert match is not None
+        return " ".join(re.sub(r"<[^>]+>", " ", match.group(1)).split())
+
+    def test_each_approval_route_is_a_linkable_card(self) -> None:
+        """Emails and the request page link to /slack#member-vouch and #linkedin-verification."""
+
+        section = self.body[self.body.index('id="slack-approval-heading"') :]
+        for anchor in ("member-vouch", "linkedin-verification"):
+            with self.subTest(anchor=anchor):
+                self.assertEqual(self.body.count(f'id="{anchor}"'), 1)
+                self.assertIn(f'id="{anchor}"', section)
+
+    def test_the_vouch_card_explains_the_link_the_invitation_and_manual_addition(self) -> None:
+        card = self._route_card("member-vouch")
+        self.assertIn("A Slack member vouches for you", card)
+        for text in (
+            "copy your personal vouch link",
+            "Send it to a Slack member or share it in a social post",
+            "Your application answers stay private",
+            "an eligible member vouches for you",
+            "single-use invitation valid for 24 hours",
+            "If the invitation expires unused",
+            "Request manual addition",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(text, card)
+
+    def test_the_linkedin_card_explains_every_check_the_review_makes(self) -> None:
+        card = escape(self._route_card("linkedin-verification"))
+        self.assertIn("You prove you own a verified LinkedIn profile", card)
+        for text in (
+            "identity verification badge",
+            "set the audience to Anyone",
+            "@DataTalksClub",
+            "official DataTalksClub company page",
+            "https://datatalks.club/slack",
+            "exact verification code on the last line",
+            "paste the URL of your actual post",
+            "We review posts daily",
+            "You can delete yours after your request is approved",
+        ):
+            with self.subTest(text=text):
+                self.assertIn(escape(text), card)
 
     def test_the_three_joining_steps_render(self) -> None:
         for step in self.page["steps"]:
