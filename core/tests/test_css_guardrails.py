@@ -356,6 +356,10 @@ class CssGuardrailTests(SimpleTestCase):
         self.assertEqual(css_audit.colour_literals_in_value("var(--ink) transparent"), [])
         self.assertIsNotNone(css_audit.SHARED_COMPONENT.match(".card"))
         self.assertIsNone(css_audit.SHARED_COMPONENT.match(".home-card"))
+        self.assertIsNotNone(css_audit._MULTILINE_MIN_HEIGHT.search("2.5em"))
+        self.assertIsNotNone(css_audit._MULTILINE_MIN_HEIGHT.search("2lh"))
+        self.assertIsNotNone(css_audit._MULTILINE_MIN_HEIGHT.search("calc(2 * 1.22em)"))
+        self.assertIsNone(css_audit._MULTILINE_MIN_HEIGHT.search("2.75rem"))
 
     def test_wide_prose_tables_do_not_break_out_inside_module_layout(self) -> None:
         css = css_audit.stylesheet_text("core/static/core/css/design-system.css")
@@ -369,3 +373,30 @@ class CssGuardrailTests(SimpleTestCase):
         self.assertEqual(decls.get("margin-inline"), "0")
         self.assertEqual(decls.get("max-width"), "100%")
         self.assertEqual(decls.get("width"), "auto")
+
+    def test_cards_stack_with_consistent_spacing_across_the_site(self) -> None:
+        violations = {
+            path: found
+            for path in css_audit.css_sources()
+            if (found := css_audit.card_spacing_violations(path))
+        }
+        self.assertEqual(
+            violations,
+            {},
+            "cards must stack text blocks from the top with consistent gap (only bottom "
+            "actions pin with margin-top: auto) — do not use vertical space-between or "
+            "multi-line em/lh min-height reservations",
+        )
+
+    def test_no_monospace_fonts_outside_code_blocks(self) -> None:
+        violations = {
+            path: found
+            for path in css_audit.css_sources()
+            if (found := css_audit.monospace_ui_violations(path))
+        }
+        self.assertEqual(
+            violations,
+            {},
+            "monospace fonts (--font-code / monospace) are restricted to genuine code "
+            "elements; UI labels, dates, badges and counters must use --font-sans",
+        )

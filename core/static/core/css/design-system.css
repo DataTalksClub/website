@@ -4676,14 +4676,13 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
    "Program and schedule" list (courses.course_page_content.
    family_program_schedule).  The same badge, title and body, one row per
    module, project and milestone, never abreast.  A module's badge is its
-   number in the list's lavender; a project's is the same drawn shape in
-   --green with a diamond; a milestone (course start and end) and a
+   number in the list's lavender; a project's is the same drawn shape as a
+   solid --green circle (no glyph); a milestone (course start and end) and a
    homework no module carries draw an empty badge on the card colour.  The
    row's date is a plain chip under the title on a phone and a date column
-   (--timeline-day-col, the label over the date) once the frame is 36rem.
-   The one "Next deadline" row takes the mint ground and the live status
-   pill; a past row keeps its title and body at full contrast and mutes
-   only its dates, each behind a check. */
+   (--timeline-day-col) once the frame is 36rem.  The one "Next deadline"
+   row takes the mint ground and the live status pill; a past row keeps its
+   title and body at full contrast and mutes only its date. */
 .steps-schedule {
   --steps-gap: 0;
 }
@@ -4709,38 +4708,21 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   background: var(--card);
 }
 
-.steps-schedule .steps-title a,
-.steps-attempt-title {
+.steps-schedule .steps-title a {
   color: var(--ink);
   text-decoration: none;
 }
 
 .steps-schedule .steps-title a:hover,
-.steps-schedule .steps-title a:focus-visible,
-a.steps-attempt-title:hover,
-a.steps-attempt-title:focus-visible {
+.steps-schedule .steps-title a:focus-visible {
   text-decoration: underline;
   text-underline-offset: 0.2em;
 }
 
 .steps-next,
-.steps-attempt,
 .steps-when {
   grid-column: 2;
   margin: 0;
-}
-
-.steps-attempt {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1) var(--space-2);
-  padding-top: var(--space-1);
-}
-
-.steps-attempt-title {
-  font-size: 0.92rem;
-  font-weight: 700;
 }
 
 .steps-schedule .chip {
@@ -4752,11 +4734,6 @@ a.steps-attempt-title:focus-visible {
 .steps-schedule .chip.is-past,
 .steps-when.is-past {
   color: var(--muted);
-}
-
-/* On a phone the date column's job is done by the attempt chips. */
-.steps-project > .steps-when {
-  display: none;
 }
 
 @container steps (min-width: 36rem) {
@@ -4779,14 +4756,6 @@ a.steps-attempt-title:focus-visible {
     letter-spacing: 0;
     padding: 0;
     white-space: normal;
-  }
-
-  .steps-when-label {
-    color: var(--muted);
-    font-size: 0.66rem;
-    font-weight: 700;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
   }
 }
 

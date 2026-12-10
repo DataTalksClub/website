@@ -85,8 +85,10 @@ each template's `<style>` / `page_styles` block and style partial, and inline
 | Check | Fails when |
 | --- | --- |
 | Colour tokens | a hex / `rgb()` / `hsl()` / named colour appears outside the `:root` and `body.dark-mode` palette blocks (`transparent`, `currentColor`, `inherit` are fine) |
-| Type tokens | a `font-family` (or `font` shorthand) is anything but `var(--font-sans)` / `var(--font-mono)` / `var(--font-code)` / `inherit` |
+| Type tokens | a `font-family` (or `font` shorthand) is anything but `var(--font-sans)` / `var(--font-code)` / `inherit` |
+| Monospace UI | `--font-mono` appears anywhere, or `var(--font-code)` / `monospace` / `ui-monospace` is used outside genuine code selectors (`.prose code`, `.prose pre`, `.admin-code`, `.inline-code`) |
 | Radius tokens | a `border-radius` is anything but a `--radius-*` / drawn-circle token, `0` or `50%` |
+| Card spacing | a vertical flex card uses `space-between`/`space-around`/`space-evenly`, or any rule reserves multi-line `em`/`lh` `min-height` boxes that stretch internal spacing on shorter text blocks |
 | Shared components | a page rule's selector is nothing but shared component classes (`.card`, `.chip`, `.cta-*`, `.pill-button`, `.pagination-*`, `.field-input`, `.form-control`, …), i.e. it forks the component |
 | Duplicate blocks | a rule with 3+ declarations repeats, declaration for declaration, a block another file writes |
 | Rules written twice | a shared sheet has the same selector list twice in one context |
@@ -260,8 +262,9 @@ reads as a label. Where it carried numbers or times it keeps its size and adds
 only takes effect in the fallback faces: number columns align by `text-align: end`,
 never by switching face. `--font-code` is for code and nothing else; never reach
 for it to make a number, id or label look technical. Enforced by
-`core/tests/test_no_monospace_ui.py`, which allows the code font only on code
-selectors and rejects the retired `--font-mono` token.
+`core/tests/test_no_monospace_ui.py` and `core/tests/test_css_guardrails.py`,
+which allow the code font only on genuine code selectors and reject the retired
+`--font-mono` token.
 
 The original mockups were set in different faces, so rendered type is close to them
 but will never match exactly. **That is not a bug, and the scale must not be tuned
@@ -338,6 +341,14 @@ Two shapes recur and have one answer each:
   edge (an ink closing strip, a full-bleed last section) pulls itself out with
   `calc(var(--space-band) * -1)`, never with a copied literal, so it follows the
   band at every width.
+- **Card internal spacing** (owner decision 2026-12-10). Inside any vertical
+  card, text blocks (title, status, metadata, summary) stack cleanly from the
+  top with a consistent flex/grid `gap` (`--space-tight` or `--space-3`). Never
+  stretch gaps between text blocks with vertical `justify-content: space-between`
+  or multi-line `min-height` boxes (`2.5em`, `2lh`, `calc(2 * 1.22em)`), which
+  leave uneven empty gaps on shorter sibling cards. Only the bottom action or
+  footer pins to the bottom (`margin-top: auto` or `align-self: end`). Enforced
+  by `core/tests/test_css_guardrails.py::test_cards_stack_with_consistent_spacing_across_the_site`.
 
 Prose is a typographic context, not a stack of sections: inside `.prose` a heading
 sits `--space-6` (`h2`) or `--space-5` (`h3`–`h6`) below the block before it and

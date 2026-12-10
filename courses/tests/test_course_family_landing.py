@@ -271,8 +271,8 @@ class CourseFamilyLandingTests(TestCase):
         response = self.client.get(self.url)
 
         self.assertNotContains(response, 'id="project-heading"')
-        self.assertContains(response, "Read the project brief", count=1)
-        self.assertContains(response, self.project.instructions_url)
+        self.assertNotContains(response, "Read the project brief")
+        self.assertNotContains(response, self.project.instructions_url)
         self.assertContains(
             response,
             reverse(
@@ -752,7 +752,8 @@ class CourseFamilySyllabusMergeTests(TestCase):
                 ),
                 section,
             )
-        self.assertIn("<span>Peer review</span>", section)
+        self.assertNotIn("<span>Peer review</span>", section)
+        self.assertNotIn("steps-attempt", section)
         self.assertNotIn("submit by", section)
 
 
@@ -819,10 +820,12 @@ class CourseFamilyProgramScheduleTests(TestCase):
                 ("milestone", "Course ends", "", False),
             ],
         )
-        # Joined by placement, never by title, and never "Homework N".
+        # Joined by placement, never by title, and never "Homework N" or
+        # noisy "Homework due" / "Project" eyebrows above dates.
         self.assertNotIn("Homework 1", section)
         self.assertNotIn("Homework 2", section)
-        self.assertIn("Homework due", section)
+        self.assertNotIn("Homework due", section)
+        self.assertNotIn("◆", section)
         self.assertIn(reverse("shared_module", args=[self.family.slug, "m2"]), section)
         for title in ("Ingest data", "Model it", "Bonus workshop"):
             self.assertEqual(section.count(title), 1, title)
@@ -835,7 +838,7 @@ class CourseFamilyProgramScheduleTests(TestCase):
         self.assertIn('class="steps-item steps-module is-next"', section)
         self.assertEqual(section.count('class="steps-item steps-milestone is-past"'), 1)
         self.assertEqual(section.count('class="steps-item steps-module is-past"'), 1)
-        self.assertEqual(section.count("✓"), 2)
+        self.assertNotIn("✓", section)
 
 
 class CourseFamilyProjectGalleryTests(TestCase):

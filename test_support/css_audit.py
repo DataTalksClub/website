@@ -251,10 +251,10 @@ def font_family_violations(path: str) -> list[str]:
             continue
         for name, value in declarations(rule.body):
             if name == "font-family" and not re.fullmatch(
-                r"var\(--font-(sans|mono|code)\)|inherit|initial|unset", value
+                r"var\(--font-(sans|code)\)|inherit|initial|unset", value
             ):
                 found.append(f"{rule.selector} {{ font-family: {value} }}")
-            if name == "font" and not re.search(r"var\(--font-(sans|mono|code)\)|^inherit$", value):
+            if name == "font" and not re.search(r"var\(--font-(sans|code)\)|^inherit$", value):
                 found.append(f"{rule.selector} {{ font: {value} }}")
             if name.startswith("--font-") and not _is_token_definition(rule, name):
                 found.append(f"{rule.selector} {{ {name}: {value} }}")
@@ -265,6 +265,69 @@ def font_family_violations(path: str) -> list[str]:
 
 
 _RADIUS_OK = re.compile(r"^(?:(?:var\(--[a-z0-9-]+\)|0|inherit|50%)\s*)+$")
+_CARD_SELECTOR = re.compile(r"(?:^|[\s>+~,(])\.(?:card\b|[a-z0-9-]+-card\b)")
+_SPACE_DISTRIBUTE = frozenset({"space-between", "space-around", "space-evenly"})
+_MULTILINE_MIN_HEIGHT = re.compile(r"\d(?:\.\d+)?\s*(?:em|lh)\b")
+_CODE_FONT_USE = re.compile(r"var\(--font-code\)|--font-mono\b|\bmonospace\b|ui-monospace", re.I)
+CODE_FONT_SELECTORS = frozenset({".prose code", ".prose pre", ".admin-code", ".inline-code"})
+
+
+def card_spacing_violations(path: str) -> list[str]:
+    """Card rules that stretch internal gaps instead of stacking from the top.
+
+    Catches two anti-patterns:
+    1. Vertical flex cards using ``justify-content`` or ``align-content``
+       space distribution (``space-between`` / ``space-around`` / ``space-evenly``),
+       which pushes text blocks apart on cards with shorter copy.
+    2. Multi-line ``min-height`` reservations in ``em`` or ``lh`` units (such as
+       ``min-height: 2.5em``, ``min-height: 2lh``, or ``min-height: calc(2 * 1.22em)``),
+       which leave blank vertical gaps under one-line headings or statuses.
+    """
+
+    found = []
+    for rule in rules(stylesheet_text(path)):
+        decls = dict(declarations(rule.body))
+        if any(_CARD_SELECTOR.search(sel) for sel in selector_list(rule.selector)):
+            jc = decls.get("justify-content", "")
+            ac = decls.get("align-content", "")
+            fd = decls.get("flex-direction", "")
+            if fd == "column" and jc in _SPACE_DISTRIBUTE:
+                found.append(f"{rule.selector} {{ flex-direction: column; justify-content: {jc} }}")
+            if ac in _SPACE_DISTRIBUTE:
+                found.append(f"{rule.selector} {{ align-content: {ac} }}")
+        min_height = decls.get("min-height", "")
+        if min_height and min_height != "1lh" and _MULTILINE_MIN_HEIGHT.search(min_height):
+            found.append(f"{rule.selector} {{ min-height: {min_height} }}")
+    return found
+
+
+def monospace_ui_violations(path: str) -> list[str]:
+    """Monospace font usage outside genuine code selectors.
+
+    The interface uses ``--font-sans`` everywhere; ``--font-code`` / ``monospace``
+    is allowed only on code blocks and inline code selectors in
+    ``CODE_FONT_SELECTORS``.  The retired ``--font-mono`` token is forbidden
+    everywhere.
+    """
+
+    found = []
+    for rule in rules(stylesheet_text(path)):
+        for name, value in declarations(rule.body):
+            if _is_token_definition(rule, name) and name == "--font-code":
+                continue
+            if name == "--font-mono" or "--font-mono" in value:
+                found.append(f"{rule.selector} {{ {name}: {value} }}")
+                continue
+            if name in ("font-family", "font") and _CODE_FONT_USE.search(value):
+                selectors = selector_list(rule.selector)
+                if not selectors or not all(sel in CODE_FONT_SELECTORS for sel in selectors):
+                    found.append(f"{rule.selector} {{ {name}: {value} }}")
+    if path.endswith(".html"):
+        for attribute in inline_style_attributes(path):
+            for name, value in declarations(attribute):
+                if name in ("font-family", "font") and _CODE_FONT_USE.search(value):
+                    found.append(f'style="{name}: {value}"')
+    return found
 
 
 def radius_violations(path: str) -> list[str]:
