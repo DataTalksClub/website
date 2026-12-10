@@ -11,16 +11,20 @@ from django.core.exceptions import PermissionDenied
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from core.safe_logging import SafeJsonFormatter
 from slack_access import roster, services
-from slack_access.forms import VOUCH_WARNING
+from slack_access.forms import KNOWN_MEMBER_VOUCH_WARNING, VOUCH_WARNING
 from slack_access.models import (
     Application,
     Decision,
     InvitationEdge,
+    JoinFlowAppeal,
     JoinObservation,
+    MemberJoinEvent,
     Membership,
+    Suspension,
 )
 from slack_access.monitoring import poll_joins
 from slack_access.slack_api import (
@@ -87,7 +91,7 @@ class FlowTests(TestCase):
         self.assertEqual(response.status_code, 302)
         application = Application.objects.get(user=self.applicant)
         response = self.client.get(reverse("slack-access:vouch", args=[application.vouch_key]))
-        self.assertContains(response, VOUCH_WARNING)
+        self.assertContains(response, escape(VOUCH_WARNING))
         self.assertNotContains(response, self.profile["about_me"])
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(response["Referrer-Policy"], "same-origin")
@@ -113,7 +117,7 @@ class FlowTests(TestCase):
         application = self.apply(sponsor=False)
         url = reverse("slack-access:vouch", args=[application.vouch_key])
         self.client.force_login(self.sponsor)
-        self.assertContains(self.client.get(url), VOUCH_WARNING)
+        self.assertContains(self.client.get(url), escape(VOUCH_WARNING))
         self.client.post(url, {})
         application.refresh_from_db()
         self.assertIsNone(application.sponsor_id)
@@ -217,7 +221,10 @@ class FlowTests(TestCase):
     def test_member_invite_warning_and_banned_sponsor(self):
         self.client.force_login(self.sponsor)
         url = reverse("slack-access:invite")
-        self.assertContains(self.client.get(url), VOUCH_WARNING)
+        page = self.client.get(url)
+        self.assertContains(page, escape(KNOWN_MEMBER_VOUCH_WARNING))
+        self.assertContains(page, "I know this person and accept this responsibility.")
+        self.assertNotContains(page, "look at their public profile")
         response = self.client.post(url, {"acknowledge": "on"})
         invite_url = response.context["invite_url"]
         self.assertTrue(invite_url.startswith("http://testserver/slack?join=1&invite="))
@@ -231,6 +238,88 @@ class FlowTests(TestCase):
         self.assertEqual(Application.objects.get(user=self.applicant).sponsor, self.member)
         services.ban(self.staff, self.member.pk)
         self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_pending_vouch_page_carries_the_owners_warning_before_the_checkbox(self):
+        self.assertEqual(
+            VOUCH_WARNING,
+            "If you know this person, vouch only if you trust them to join. "
+            "If you haven't met them, look at their public profile and check that it belongs "
+            "to a real person before you decide. If you're unsure, leave the request "
+            "unconfirmed. By vouching, you take responsibility for this person with your own "
+            "Slack account. If someone you vouch for is confirmed to be a spammer, both "
+            "accounts can be suspended.",
+        )
+        application = self.apply(sponsor=False)
+        self.client.force_login(self.sponsor)
+        page = self.client.get(reverse("slack-access:vouch", args=[application.vouch_key]))
+        body = page.content.decode()
+        self.assertLess(body.index(escape(VOUCH_WARNING)), body.index('name="acknowledge"'))
+        self.assertLess(body.index('name="acknowledge"'), body.index("Confirm my vouch"))
+        self.assertIn('id="slack-responsibility-warning" role="note"', body)
+        self.assertIn(
+            escape(
+                "I've checked who this person is and accept responsibility for vouching for them."
+            ),
+            body,
+        )
+        self.assertIn(escape("Confirm only after reading the responsibility warning."), body)
+        # A stranger's request can be vouched for; nothing else moved.
+        self.assertIn("Request for site account #", body)
+        self.assertIn('name="csrfmiddlewaretoken"', body)
+        self.assertNotIn(escape(KNOWN_MEMBER_VOUCH_WARNING), body)
+        self.assertNotIn("I know this person and accept this responsibility.", body)
+
+    def test_appeal_vouch_page_keeps_the_known_member_warning(self):
+        # A join-flow appeal takes the same two routes as a new request, but its
+        # vouch still comes from a member who knows the person: the wording
+        # that allows vouching for a stranger is for pending requests only.
+        application = self.apply(sponsor=False)
+        join = MemberJoinEvent.objects.create(
+            event_id="synthetic-appeal-join",
+            workspace_id="T0000001",
+            slack_user_id="U000009",
+            event_time=timezone.now(),
+            classification=MemberJoinEvent.Classification.REVIEW,
+            reason="synthetic",
+            intended_action=MemberJoinEvent.IntendedAction.REVIEW,
+            mode="enforce",
+            enforcement=MemberJoinEvent.Enforcement.OBSERVED,
+        )
+        JoinFlowAppeal.objects.create(join=join, application=application)
+        Application.objects.filter(pk=application.pk).update(
+            state=Application.State.BANNED, suspension=Suspension.JOIN_FLOW
+        )
+        self.client.force_login(self.sponsor)
+        page = self.client.get(reverse("slack-access:vouch", args=[application.vouch_key]))
+        self.assertContains(page, "The community team reviews the appeal.")
+        self.assertContains(page, escape(KNOWN_MEMBER_VOUCH_WARNING))
+        self.assertContains(page, "I know this person and accept this responsibility.")
+        self.assertIn('id="slack-responsibility-warning" role="note"', page.content.decode())
+        self.assertNotContains(page, escape(VOUCH_WARNING))
+
+    def test_pending_request_page_shares_the_vouch_link_and_the_sample_post(self):
+        application = self.apply(sponsor=False)
+        self.client.force_login(self.applicant)
+        page = self.client.get(reverse("slack-access:application"))
+        vouch_url = (
+            f"http://testserver{reverse('slack-access:vouch', args=[application.vouch_key])}"
+        )
+        # The owner's post, with the request's own vouch link as its last line.
+        self.assertContains(page, f'value="{vouch_url}"')
+        for paragraph in (
+            "Hey everyone! I'm [name], and I [say a little about what you do].",
+            "I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].",
+            "If you're already a member and feel comfortable vouching for me, could you use "
+            "the link below?",
+        ):
+            self.assertContains(page, f"<p>{paragraph}</p>", html=False)
+        self.assertContains(page, f"<p>{vouch_url}</p>")
+        for answer in self.answers.values():
+            self.assertNotContains(page, answer)
+        # Never a single-use invitation or another applicant's link.
+        self.assertNotContains(page, "?invite=")
+        self.assertNotContains(page, 'value="redeem"')
+        self.assertIn("no-store", page["Cache-Control"])
 
     def test_token_paths_are_redacted_from_django_error_logs(self):
         token = "synthetic-redaction-canary"

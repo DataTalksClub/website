@@ -13,9 +13,13 @@
 {% else %}
   <p>When a member vouches for you, we'll email you a single-use invitation valid for 24 hours. If you use LinkedIn, the community team reviews your post first.</p>
 {% endif %}
-<h2>Option 1: ask a member to vouch for you</h2>
-<p>Share this link with a DataTalks.Club Slack member who knows you. Your answers stay private.</p>
-<p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>
+{% if route_subject == 'appeal' %}
+  <h2>Option 1: ask a member to vouch for you</h2>
+  <p>Share this link with a DataTalks.Club Slack member who knows you. Your answers stay private.</p>
+  <p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>
+{% else %}
+  {% include "slack_access/_vouch_sharing.html" %}
+{% endif %}
 <h2>Option 2: prove you own a verified LinkedIn profile</h2>
 {% endif %}
 {% if not evidence %}

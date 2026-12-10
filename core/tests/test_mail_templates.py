@@ -71,6 +71,7 @@ EXPECTED_KEYS = frozenset(
         "slack-appeal-approved",
         "slack-appeal-declined",
         "slack-join-suspended",
+        "slack-pending-reminder",
         "survey-tree",
         "service_announcement",
         "series-registration-confirmed",
@@ -106,7 +107,9 @@ class TemplateCatalogTests(SimpleTestCase):
 
 class RenderTests(SimpleTestCase):
     def _sentinel_context(self, template):
-        context = {"user_name": "Q1Z"}
+        # The #670 pending reminder keeps the owner's literal "Hi there," and
+        # greets no one by name; every other purpose greets with {{ user_name }}.
+        context = {} if template.key == "slack-pending-reminder" else {"user_name": "Q1Z"}
         for position, key in enumerate(template.required_context, start=2):
             context[key] = f"Q{position}Z"
         return context
