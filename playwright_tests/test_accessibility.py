@@ -170,7 +170,7 @@ def _public_rendered_states(
 
     return (
         PublicRenderedState("public.home", "home", "Events"),
-        PublicRenderedState("public.blog-hub", "blog", "Latest Articles"),
+        PublicRenderedState("public.blog-hub", "blog", "Latest articles"),
         PublicRenderedState("public.podcast-hub", "podcast", "Podcast"),
         PublicRenderedState("public.books-hub", "books", "Book of the Week"),
         PublicRenderedState("public.people-hub", "people", "All people"),
@@ -908,7 +908,7 @@ def _public_scenario(recorder: ScenarioRecorder) -> set[str]:
         wait_until="domcontentloaded",
     )
     assert destination is not None and destination.status == 200
-    expect(recorder.page.get_by_role("heading", name="Latest Articles")).to_be_visible()
+    expect(recorder.page.get_by_role("heading", name="Latest articles")).to_be_visible()
     recorder.scan_current("public.approved-redirect-destination")
     return recorder.checked
 

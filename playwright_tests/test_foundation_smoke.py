@@ -111,7 +111,7 @@ def test_public_home_and_hubs(
     for label, path, heading in (
         ("Events", "/events", EVENTS_HEADING),
         ("Courses", "/courses", "Learn data skills. For free. Together."),
-        ("Blog", "/blog", "Latest Articles"),
+        ("Blog", "/blog", "Latest articles"),
         ("Podcast", "/podcast", PODCAST_HEADING),
         ("Wiki", "/wiki", "Wiki"),
         ("Books", "/books", "Book of the Week"),
