@@ -1,4 +1,4 @@
-"""A learner saves inline homework answers and submits from the same page."""
+"""A learner saves stepped inline homework answers and submits from Review & submit."""
 
 from pathlib import Path
 from uuid import uuid4
@@ -103,11 +103,13 @@ def _open_homework(page, live_server, *, require_url=False):
 @pytest.mark.core_gate
 def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page, live_server):
     homework, member = _open_homework(page, live_server)
+    expect(page.locator('[data-testid="homework-rail-steps"]')).to_be_visible()
     expect(page.get_by_text("Choose a letter", exact=True)).to_be_visible()
-    expect(page.get_by_text("Explain your choice", exact=True)).to_be_visible()
-    expect(page.get_by_role("heading", name="Review and submit")).to_be_visible()
     page.get_by_label("Alpha").check()
     expect(page.locator("[data-autosave-status]")).to_have_text("all answers saved")
+
+    page.get_by_role("button", name="Save & continue").click()
+    expect(page.get_by_text("Explain your choice", exact=True)).to_be_visible()
 
     answer_section = page.locator(".eh-q").filter(has_text="Explain your choice")
     answer = answer_section.locator("[data-answer-input]")
@@ -118,9 +120,13 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
     answer.fill("Because it comes first")
     expect(answer_section.locator("[data-question-status]")).to_have_text("Not saved: try again")
     expect(answer).to_have_value("Because it comes first")
-    page.get_by_role("button", name="Save answers").click()
-    expect(page.get_by_text("Your answers are saved.", exact=True)).to_be_visible()
     page.unroute(save_url)
+    page.get_by_role("button", name="Save & review").click()
+
+    expect(page.get_by_role("heading", name="Review & submit")).to_be_visible()
+    review_summary = page.locator('[data-testid="homework-review-summary"]')
+    expect(review_summary).to_contain_text("Alpha")
+    expect(review_summary).to_contain_text("Because it comes first")
     assert not Submission.objects.filter(student=member, homework=homework).exists()
 
     screenshot_dir = Path(settings.BASE_DIR) / ".tmp" / "screenshots"
@@ -128,9 +134,9 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
     page.screenshot(path=screenshot_dir / "homework-inline-desktop.png", full_page=True)
     page.set_viewport_size({"width": 390, "height": 844})
     page.reload()
-    expect(page.get_by_label("Alpha")).to_be_checked()
-    expect(answer).to_have_value("Because it comes first")
-    expect(page.get_by_role("heading", name="Review and submit")).to_be_visible()
+    expect(page.get_by_role("heading", name="Review & submit")).to_be_visible()
+    expect(review_summary).to_contain_text("Alpha")
+    expect(review_summary).to_contain_text("Because it comes first")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=screenshot_dir / "homework-inline-mobile.png", full_page=True)
 
@@ -141,6 +147,11 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
 
 def test_required_homework_url_allows_draft_save_but_blocks_blank_submit(page: Page, live_server):
     homework, member = _open_homework(page, live_server, require_url=True)
+    page.locator('[data-testid="homework-rail-steps"]').get_by_role(
+        "link", name="Review & submit"
+    ).click()
+    expect(page.get_by_role("heading", name="Review & submit")).to_be_visible()
+
     homework_url = page.locator('input[name="homework_url"]')
     drafts = HomeworkDraft.objects.filter(user=member, assignment_key=assignment_key(homework))
     assert not drafts.exists()
