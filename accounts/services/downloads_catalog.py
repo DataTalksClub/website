@@ -1,47 +1,31 @@
-"""The Resources catalogue and its download form (intakes 97facc21, a4b29400).
+"""The Resources catalogue and its download flow (intakes 97facc21, a4b29400, 2026-12-10 UX).
 
 ``/resources`` lists every published worksheet (``downloads/<slug>.yaml`` in
 the content repository) grouped by its ``category``; ``/resources/<slug>`` is
-one resource's page: its lead, what is inside (the worksheet's own counts and
-its first blocks, drawn as markup from the synced record) and the form that
-hands out the file. The spec is
-``_docs/design/specs/downloads-catalog.md``.
+one resource's page:
 
-A resource's course (its ``course_slug``) is independent of its category, and
-optional.  Everything the form offers is resolved here, on the server, from
-the resource alone:
+* Hero with title, lede, four auto-computed fact pills ("Printable PDF",
+  "N concepts", "M checks", "Free"), one "Get the PDF" CTA and the course's
+  illustration.
+* Preview of the first two blocks as real page text with tick boxes and the
+  mini task.
+* "Inside the PDF": auto-computed counts plus a numbered list of every block
+  title.
+* "Use it like this": the worksheet's three steps.
+* Sticky "Get the PDF" card with all 12 states across signed-out, signed-in,
+  missing profile field, preparing, download started, repeat visit, and error
+  outcomes.
 
-* the course registration contact fields on every resource;
-* the "Add me to the next cohort of <course>" box while the course has
-  an eligible offer (:func:`next_cohort_offer`), ticked by default and optional;
-* "Subscribe to the newsletter", always unticked and required.
+Signed-out visitors are offered Google/GitHub/Slack sign-in first (which
+returns and downloads the PDF immediately), with a folded email-only form
+below (optional newsletter box) that sends one confirmation email and shows
+"Check your inbox" inline on the page.
 
-Nothing the browser posts names a course, a campaign or a cohort, and a box
-the page did not draw is never read.
-
-A valid submit registers only through the course form's own service
-(``courses.services.registration_flow.start_pending_registration``): a
-pending registration completed by the emailed confirmation link.  The
-newsletter goes through the existing double opt-in
-(``accounts.services.course_interest``) unless that registration's own
-confirmation already carries it.
-
-First touch (intake 223bd9d8, ``courses.services.email_verification``): the
-form's reply never carries the file.  An anonymous submit gets one email and
-a "check your inbox" page, even for an address confirmed on another visit:
-typing an address proves nothing about who typed it.  The file is handed
-over only
-
-* on the page the emailed link opens -- the cohort registration's
-  (``registration_pending_confirm_view``, the pending row keeps the download
-  slug) or the newsletter's (``course_interest_confirm``), each of which
-  confirms the address; or
-* at once to a signed-in member whose account address is the typed one and
-  is already confirmed (a click on one of our links, not a provider login).
-
-The signed link names the resource and the address's verification row (never
-the address itself), is minted only on those two paths, and expires after
-:data:`FILE_TOKEN_MAX_AGE` seconds.
+Signed-in members see their email, any missing required profile fields (if
+applicable), optional unticked cohort/newsletter checkboxes (only when
+applicable and on first download), and a "Get the PDF" button that records
+the :class:`~accounts.models.ResourceDownload` row (shown in Account Settings
+under Downloads) and starts the download immediately.
 """
 
 from __future__ import annotations
@@ -52,8 +36,11 @@ from typing import Any
 
 from django import forms
 from django.core import signing
-from django.db import DEFAULT_DB_ALIAS
+from django.db import DEFAULT_DB_ALIAS, IntegrityError, transaction
+from django.urls import reverse
 from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.http import urlencode
 from django.utils.text import slugify
 
 from content import resource_page_settings
@@ -75,6 +62,9 @@ NEWSLETTER_REQUIRED = "Tick this box to get the download."
 ALREADY_REGISTERED = "You have already registered for this course."
 DOWNLOAD_SOURCE = "download"
 
+#: Required member profile fields checked before one-click download.
+REQUIRED_PROFILE_FIELDS = ("name", "country", "role")
+
 
 @dataclass(frozen=True)
 class Resource:
@@ -89,7 +79,6 @@ class Resource:
     course_title: str
     record: dict[str, Any]
     page_lead: str
-    inside: list[str]
     preview_image: str | None
     preview_alt: str
     has_custom_target: bool
@@ -111,19 +100,66 @@ class Resource:
         return list(self.record.get("modules") or [])
 
     @property
+    def how_to(self) -> list[str]:
+        return list(self.record.get("how_to") or [])
+
+    @property
     def check_count(self) -> int:
         """Every checklist item of the worksheet, over all its blocks."""
 
         return sum(len(module.get("checks") or []) for module in self.modules)
 
     @property
+    def task_count(self) -> int:
+        """Every mini task of the worksheet, over all its blocks."""
+
+        return sum(1 for module in self.modules if module.get("task"))
+
+    @property
+    def fact_pills(self) -> list[str]:
+        """Four fact pills computed from the worksheet."""
+
+        concept_count = len(self.modules)
+        check_count = self.check_count
+        concepts = f"{concept_count} concept" if concept_count == 1 else f"{concept_count} concepts"
+        checks = f"{check_count} check" if check_count == 1 else f"{check_count} checks"
+        kind = "Resource" if self.has_custom_target else "Printable PDF"
+        return [kind, concepts, checks, "Free"]
+
+    @property
     def preview_blocks(self) -> list[dict[str, Any]]:
-        """The first blocks, whole, as the PDF prints them: number, title, checks, task."""
+        """The first blocks, whole, as the PDF prints them."""
 
         return [
-            {"number": number, **module}
+            {"number": f"{number:02d}", **module}
             for number, module in enumerate(self.modules[:PREVIEW_BLOCKS], start=1)
         ]
+
+    @property
+    def toc_blocks(self) -> list[dict[str, Any]]:
+        """Every block title with its check and task counts, computed from the worksheet."""
+
+        rows = []
+        for number, module in enumerate(self.modules, start=1):
+            checks = len(module.get("checks") or [])
+            has_task = bool(module.get("task"))
+            parts = [f"{checks} check" if checks == 1 else f"{checks} checks"]
+            if has_task:
+                parts.append("1 task")
+            rows.append(
+                {
+                    "number": number,
+                    "title": str(module.get("title") or ""),
+                    "meta": ", ".join(parts),
+                }
+            )
+        return rows
+
+    @property
+    def illustration_slug(self) -> str:
+        """The linked course family slug for the hero illustration, or empty."""
+
+        return self.course_slug
 
 
 @dataclass(frozen=True)
@@ -135,14 +171,24 @@ class Category:
 
 @dataclass(frozen=True)
 class CohortOffer:
-    """The registration the "next cohort" box would make."""
+    """The registration the "next cohort" box or link would make."""
 
     campaign: Any
     course_title: str
+    course_slug: str = ""
+    start_date_label: str = ""
+    course_url: str = ""
+    register_url: str = ""
 
     @property
     def label(self) -> str:
         return f"Add me to the next cohort of {self.course_title}"
+
+    @property
+    def help_text(self) -> str:
+        if self.start_date_label:
+            return f"It starts {self.start_date_label} and it's free."
+        return "It's free."
 
 
 def _visible_families() -> dict[str, str]:
@@ -169,7 +215,6 @@ def _resource(
         course_title=course_title,
         record=record,
         page_lead=page["page_lead"],
-        inside=page["inside"],
         preview_image=overrides.get("preview_image"),
         preview_alt=page["preview_alt"],
         has_custom_target=bool(page["target_url"]),
@@ -248,102 +293,293 @@ def next_cohort_offer(item: Resource, *, today=None) -> CohortOffer | None:
     today = today or timezone.localdate()
     if cohort is not None and not cohort_is_upcoming(cohort, today):
         return None
-    return CohortOffer(campaign=campaign, course_title=family.title)
-
-
-# --- the form --------------------------------------------------------------------------
-
-
-def _download_fields(form: forms.BaseForm, offer: CohortOffer | None) -> None:
-    """The two boxes, appended after the contact fields."""
-
-    if offer is not None:
-        form.fields["enroll"] = forms.BooleanField(
-            label=offer.label,
-            required=False,
-            initial=True,
-            widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
-        )
-    form.fields["newsletter"] = forms.BooleanField(
-        label=NEWSLETTER_LABEL,
-        required=True,
-        initial=False,
-        help_text=NEWSLETTER_HELP,
-        error_messages={"required": NEWSLETTER_REQUIRED},
-        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+    start_date_label = ""
+    start_date = getattr(cohort, "start_date", None) if cohort is not None else None
+    if start_date is not None:
+        start_date_label = date_format(start_date, "D j M Y")
+    return CohortOffer(
+        campaign=campaign,
+        course_title=family.title,
+        course_slug=family.slug,
+        start_date_label=start_date_label,
+        course_url=reverse("course_family", args=[family.slug]),
+        register_url=reverse("registration_campaign", args=[campaign.slug]),
     )
 
 
-def _registration_form_class():
-    from courses.views.registration_form import NewVisitorRegistrationForm
+# --- member state & recorded downloads --------------------------------------------------
 
-    class CourseDownloadForm(NewVisitorRegistrationForm):
-        """The course page's new-visitor form, the same fields and validation.
 
-        Its own newsletter box is the download's "Subscribe to the newsletter"
-        box (the same consent the course page asks for), so the registration
-        form's copy is fed from it and never drawn.  An address that already
-        registered for the course still gets the file: the registration is
-        simply not made again.
-        """
+def record_download(user, slug: str, *, now=None):
+    """Record or bump a member's download of ``slug``."""
 
-        def __init__(self, *args, offer: CohortOffer | None, **kwargs):
-            data = kwargs.get("data") if "data" in kwargs else (args[0] if args else None)
-            if data is not None:
-                data = data.copy()
-                data["accepted_newsletter"] = "on" if data.get("newsletter") else ""
-                if "data" in kwargs:
-                    kwargs["data"] = data
-                else:
-                    args = (data, *args[1:])
-            kwargs["campaign"] = offer.campaign if offer is not None else None
-            super().__init__(*args, **kwargs)
-            self.already_registered = False
-            self.fields["name"].help_text = ""
-            # The download asks one cohort question, its own "Add me to the
-            # next cohort" box.  The campaign's "Do you want to be enrolled
-            # in the next cohort?" (``rollover``, defaulted on when absent)
-            # and its per-course questions are never drawn here (spec:
-            # downloads-catalog.md), or the form shows the question twice.
-            from courses.registration_questions import REGISTRATION_QUESTION_KEYS
+    from django.db.models import F
 
-            for name in ("rollover", *REGISTRATION_QUESTION_KEYS):
-                self.fields.pop(name, None)
-            # A worksheet has no certificate: the course form's "As it should
-            # appear on your certificate." hint does not apply here.
-            if "name" in self.fields:
-                self.fields["name"].help_text = ""
-            # Fed from the visible box, which reports a missing tick itself.
-            self.fields["accepted_newsletter"].widget = forms.HiddenInput()
-            self.fields["accepted_newsletter"].required = False
-            _download_fields(self, offer)
+    from accounts.models import ResourceDownload
+
+    now = now or timezone.now()
+    updated = ResourceDownload.objects.filter(user=user, download_slug=slug).update(
+        download_count=F("download_count") + 1,
+        last_downloaded_at=now,
+    )
+    if updated:
+        return ResourceDownload.objects.get(user=user, download_slug=slug)
+    try:
+        with transaction.atomic():
+            return ResourceDownload.objects.create(
+                user=user,
+                download_slug=slug,
+                created_at=now,
+                last_downloaded_at=now,
+                download_count=1,
+            )
+    except IntegrityError:
+        ResourceDownload.objects.filter(user=user, download_slug=slug).update(
+            download_count=F("download_count") + 1,
+            last_downloaded_at=now,
+        )
+        return ResourceDownload.objects.get(user=user, download_slug=slug)
+
+
+def user_download(user, slug: str):
+    """The member's recorded download row for ``slug``, or ``None``."""
+
+    from accounts.models import ResourceDownload
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return None
+    return ResourceDownload.objects.filter(user=user, download_slug=slug).first()
+
+
+def user_downloads(user) -> list[dict[str, Any]]:
+    """Every recorded download for ``user``, joined with catalogue metadata."""
+
+    from accounts.models import ResourceDownload
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return []
+    rows = list(ResourceDownload.objects.filter(user=user).order_by("-last_downloaded_at", "-id"))
+    if not rows:
+        return []
+    catalog = {item.slug: item for item in resources()}
+    entries: list[dict[str, Any]] = []
+    for row in rows:
+        item = catalog.get(row.download_slug)
+        if item is None:
+            continue
+        token = file_token_for_user(item.slug, user)
+        file_url = f"{reverse('download_file', args=[item.slug])}?{urlencode({'token': token})}"
+        entries.append(
+            {
+                "slug": item.slug,
+                "title": item.title,
+                "path": item.path,
+                "has_custom_target": item.has_custom_target,
+                "downloaded_at": row.last_downloaded_at,
+                "download_count": row.download_count,
+                "file_url": file_url,
+            }
+        )
+    return entries
+
+
+def user_registered_for_offer(user, offer: CohortOffer | None) -> bool:
+    """Whether ``user`` already has a registration for ``offer.campaign``."""
+
+    if offer is None or user is None or not getattr(user, "is_authenticated", False):
+        return False
+    from django.db.models import Q
+
+    from courses.models import CourseRegistration
+    from courses.services import email_verification
+
+    email_norm = email_verification.normalized(str(getattr(user, "email", "") or ""))
+    query = Q(user=user)
+    if email_norm:
+        query = query | Q(email_normalized=email_norm)
+    return CourseRegistration.objects.filter(query, campaign=offer.campaign).exists()
+
+
+def user_needs_newsletter_offer(user) -> bool:
+    """Whether to offer the optional newsletter checkbox to a signed-in member."""
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "newsletter_subscribed", False):
+        return False
+    return getattr(user, "newsletter_confirmation_sent_at", None) is None
+
+
+def missing_profile_fields(user) -> list[str]:
+    """Which required profile fields (name, country, role) are missing for ``user``."""
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return []
+    from courses.models.learner_profile import learner_profile_for
+
+    profile = learner_profile_for(user)
+    name = (getattr(profile, "certificate_name", "") or "").strip() or (
+        user.get_full_name() or ""
+    ).strip()
+    country = (getattr(profile, "country", "") or "").strip()
+    role = (getattr(profile, "registration_role", "") or "").strip()
+    values = {"name": name, "country": country, "role": role}
+    return [field for field in REQUIRED_PROFILE_FIELDS if not values[field]]
+
+
+def missing_profile_prompt(missing: list[str]) -> str:
+    """Plain-English prompt explaining why missing profile fields are asked."""
+
+    labels = {"name": "name", "country": "country", "role": "role"}
+    names = [labels[field] for field in missing if field in labels]
+    if not names:
+        return ""
+    if len(names) == 1:
+        what = names[0]
+        return (
+            f"Your profile has no {what} yet. Add it here and we save it to your account, "
+            "so you only type it once."
+        )
+    if len(names) == 2:
+        what = f"{names[0]} or {names[1]}"
+    else:
+        what = f"{', '.join(names[:-1])} or {names[-1]}"
+    return (
+        f"Your profile is missing your {what}. Add it here and we save it to your account, "
+        "so you only type it once."
+    )
+
+
+# --- forms ------------------------------------------------------------------------------
+
+
+def _signed_out_form_class():
+    from courses.email_validation import email_domain_has_mx
+    from courses.views.registration_form import EMAIL_WIDGET, normalized_registration_email
+
+    class EmailOnlyDownloadForm(forms.Form):
+        """Signed-out download form: email only, plus optional unticked newsletter box."""
+
+        email = forms.EmailField(
+            label="Email",
+            required=True,
+            widget=EMAIL_WIDGET,
+        )
+        newsletter = forms.BooleanField(
+            label=NEWSLETTER_LABEL,
+            required=False,
+            initial=False,
+            help_text=NEWSLETTER_HELP,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+        )
 
         def clean_email(self) -> str:
-            try:
-                return str(super().clean_email())
-            except forms.ValidationError as error:
-                if error.messages != [ALREADY_REGISTERED]:
-                    raise
-                from courses.views.registration_form import normalized_registration_email
+            raw = str(self.cleaned_data.get("email") or "").strip()
+            normalized = str(normalized_registration_email(raw))
+            if email_domain_has_mx(normalized) is False:
+                raise forms.ValidationError(
+                    "That email domain cannot receive mail. Check for typos and try again."
+                )
+            return normalized
 
-                self.already_registered = True
-                return str(normalized_registration_email(self.cleaned_data["email"]))
+    return EmailOnlyDownloadForm
 
-        def clean_accepted_newsletter(self) -> bool:
-            # The visible "Subscribe to the newsletter" box reports the error.
-            return bool(self.cleaned_data.get("accepted_newsletter"))
 
-    return CourseDownloadForm
+def signed_out_download_form(data=None):
+    """Signed-out form asking for email only and an optional unticked newsletter box."""
+
+    return _signed_out_form_class()(data=data)
+
+
+def member_download_form(
+    user,
+    item: Resource,
+    data=None,
+    *,
+    offer: CohortOffer | None = None,
+    previous_download=None,
+    already_registered: bool | None = None,
+):
+    """Signed-in member form: only missing profile fields and applicable optional checkboxes."""
+
+    from core.countries import country_combobox_widget, ordered_countries
+    from courses.models.cohort import CourseRegistration
+    from courses.views.registration_form import NAME_WIDGET, ROLE_WIDGET
+
+    missing = missing_profile_fields(user)
+    if already_registered is None:
+        already_registered = user_registered_for_offer(user, offer)
+
+    class MemberDownloadForm(forms.Form):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.missing_fields: list[str] = list(missing)
+            if "name" in missing:
+                self.fields["name"] = forms.CharField(
+                    label="Full name",
+                    max_length=255,
+                    required=True,
+                    widget=NAME_WIDGET,
+                )
+            if "country" in missing:
+                self.fields["country"] = forms.CharField(
+                    label="Country",
+                    max_length=100,
+                    required=True,
+                    widget=country_combobox_widget(),
+                )
+            if "role" in missing:
+                role_choices = [("", "Select role"), *CourseRegistration.Role.choices]
+                self.fields["role"] = forms.ChoiceField(
+                    label="Role",
+                    required=True,
+                    choices=role_choices,
+                    widget=ROLE_WIDGET,
+                )
+            if previous_download is None:
+                if offer is not None and not already_registered:
+                    self.fields["enroll"] = forms.BooleanField(
+                        label=offer.label,
+                        required=False,
+                        initial=False,
+                        help_text=offer.help_text,
+                        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+                    )
+                if user_needs_newsletter_offer(user):
+                    self.fields["newsletter"] = forms.BooleanField(
+                        label=NEWSLETTER_LABEL,
+                        required=False,
+                        initial=False,
+                        help_text=NEWSLETTER_HELP,
+                        widget=forms.CheckboxInput(attrs={"class": "form-check-input"}),
+                    )
+
+        def clean_name(self) -> str:
+            value = str(self.cleaned_data.get("name") or "").strip()
+            if not value:
+                raise forms.ValidationError("Enter your name.")
+            return value
+
+        def clean_country(self) -> str:
+            value = str(self.cleaned_data.get("country") or "").strip()
+            lookup = {country.casefold(): country for country in ordered_countries()}
+            canonical = lookup.get(value.casefold())
+            if not canonical:
+                raise forms.ValidationError("Select a country from the list.")
+            return canonical
+
+    return MemberDownloadForm(data=data)
 
 
 def download_form(item: Resource, data=None, *, offer: CohortOffer | None = None):
-    """Use the course registration contact fields even without a cohort offer."""
+    """Compatibility alias returning the signed-out email-only download form."""
 
-    return _registration_form_class()(data=data, offer=offer)
+    del item, offer
+    return signed_out_download_form(data=data)
 
 
 def visible_fields(form) -> list:
-    """The contact fields in order, without the two boxes or hidden inputs."""
+    """The non-checkbox fields in order, without hidden inputs."""
 
     return [
         field
@@ -352,7 +588,7 @@ def visible_fields(form) -> list:
     ]
 
 
-# --- a valid submission ------------------------------------------------------------------
+# --- submissions ------------------------------------------------------------------------
 
 
 class SubmitRefused(ValueError):
@@ -361,16 +597,15 @@ class SubmitRefused(ValueError):
 
 @dataclass(frozen=True)
 class Outcome:
-    #: A file link, only for a signed-in member who owns the confirmed
-    #: address; ``""`` otherwise (the file comes from the emailed link).
+    #: A file link, only for a signed-in member; ``""`` for anonymous submits.
     file_token: str
     file_ready: bool
-    #: ``pending`` (a confirmation email is on its way), ``registered``
-    #: (a signed-in member's confirmed address), ``already`` or ``""``.
+    #: ``pending``, ``registered``, ``already`` or ``""``.
     registration: str
-    #: ``pending`` while the newsletter waits on a confirmation email,
-    #: ``with_registration`` when the registration's confirmation carries it.
+    #: ``pending``, ``with_registration`` or ``""``.
     newsletter: str
+    email: str = ""
+    file_url: str = ""
 
 
 def _interest_download(item: Resource):
@@ -387,11 +622,7 @@ def _interest_download(item: Resource):
 
 
 def viewer_owns_confirmed_address(viewer, email: str) -> bool:
-    """A signed-in member typed their own account address, confirmed before.
-
-    Confirmed means a click on one of our links (``email_verification``); a
-    provider-verified login alone is not that proof.
-    """
+    """A signed-in member typed their own account address, confirmed before."""
 
     from courses.services import email_verification
 
@@ -405,69 +636,23 @@ def viewer_owns_confirmed_address(viewer, email: str) -> bool:
     )
 
 
-def submit(item: Resource, form, *, offer: CohortOffer | None, viewer=None, now=None) -> Outcome:
-    """Act on a valid ``form``; raise :class:`SubmitRefused` when rate limited.
-
-    One email per anonymous submit, whose click hands over the file: the
-    cohort registration's link when the box is ticked, else the newsletter's.
-    """
+def submit_signed_out(item: Resource, form, *, now=None) -> Outcome:
+    """Handle a valid signed-out email-only submission; send one confirmation email."""
 
     from accounts.services import course_interest
 
     now = now or timezone.now()
     email = str(form.cleaned_data["email"])
-    proven = viewer_owns_confirmed_address(viewer, email)
-    enroll = bool(
-        offer is not None and form.cleaned_data.get("enroll") and not form.already_registered
-    )
-    registration = "already" if offer is not None and form.already_registered else ""
-    newsletter = "pending"
-    admitted = False
+    wants_newsletter = bool(form.cleaned_data.get("newsletter"))
     try:
-        if enroll:
-            from courses.services.registration_flow import start_pending_registration
-
-            assert offer is not None
-            course_interest._admit(email)
-            admitted = True
-            cleaned = {**form.cleaned_data, "accepted_newsletter": True}
-            raw_email = str(form.data.get("email") or email).strip()
-            pending = start_pending_registration(
-                offer.campaign,
-                raw_email,
-                cleaned,
-                now=now,
-                always_send=not proven,
-                download_slug=item.slug,
-            )
-            if pending.completed_at is not None:
-                # A signed-in member's confirmed address: registered at once,
-                # and the box was not taken as consent, so the newsletter
-                # asks on its own.
-                registration = "registered"
-            else:
-                registration = "pending"
-                if pending.last_sent_at == now:
-                    # Its link carries the ticked box as confirmed consent
-                    # (registration_flow._apply_newsletter) and the file.
-                    newsletter = "with_registration"
-                # Else the row's send cap is spent: the newsletter's email is
-                # the one this submit sends; its click confirms the address,
-                # completes the registration and hands over the file.
-        if newsletter == "pending":
-            from courses.views.registration_form import NEW_VISITOR_PROFILE_FIELDS
-
-            course_interest.submit(
-                _interest_download(item),
-                email=email,
-                consent=True,
-                now=now,
-                admit=not admitted,
-                contact_details={
-                    field: str(form.cleaned_data.get(field) or "")
-                    for field in NEW_VISITOR_PROFILE_FIELDS
-                },
-            )
+        course_interest.submit(
+            _interest_download(item),
+            email=email,
+            consent=wants_newsletter,
+            now=now,
+            admit=True,
+            allow_download_only=True,
+        )
     except course_interest.SignupRefused as refused:
         raise SubmitRefused(str(refused)) from refused
     logger.info(
@@ -475,36 +660,172 @@ def submit(item: Resource, form, *, offer: CohortOffer | None, viewer=None, now=
         extra={
             "download_slug": item.slug,
             "course_slug": item.course_slug,
-            "registration": registration,
-            "newsletter": newsletter,
-            "file_ready": proven,
+            "registration": "",
+            "newsletter": "pending" if wants_newsletter else "",
+            "file_ready": False,
             "email_ref": course_interest.email_ref(email),
         },
     )
-    token = file_token_for_email(item.slug, email) if proven else ""
-    return Outcome(token, proven, registration, newsletter)
+    return Outcome(
+        file_token="",
+        file_ready=False,
+        registration="",
+        newsletter="pending" if wants_newsletter else "",
+        email=email,
+    )
+
+
+def _save_member_profile_fields(user, cleaned_data: dict[str, Any]) -> None:
+    """Persist any newly provided required profile fields to ``LearnerProfile``."""
+
+    from courses.models.learner_profile import ensure_learner_profile
+    from courses.views.registration_profile import update_user_profile_field, write_learner_profile
+
+    updates_map = {
+        "name": "certificate_name",
+        "country": "country",
+        "role": "registration_role",
+    }
+    to_write = {
+        profile_field: str(cleaned_data[form_field]).strip()
+        for form_field, profile_field in updates_map.items()
+        if form_field in cleaned_data and str(cleaned_data[form_field]).strip()
+    }
+    if not to_write:
+        return
+    profile = ensure_learner_profile(user)
+    update_fields: list[str] = []
+    for profile_field, value in to_write.items():
+        update_user_profile_field(profile, update_fields, profile_field, value)
+    write_learner_profile(user, profile, update_fields)
+
+
+def _register_member_for_offer(user, offer: CohortOffer, *, now, newsletter: bool) -> str:
+    """Register a signed-in member for ``offer.campaign``."""
+
+    from courses.models.learner_profile import learner_profile_for
+    from courses.services import registration_flow as flow
+
+    if user_registered_for_offer(user, offer):
+        return "already"
+    profile = learner_profile_for(user)
+    email = str(getattr(user, "email", "") or "").strip()
+    if not email:
+        return ""
+    payload = {
+        "name": (getattr(profile, "certificate_name", "") or user.get_full_name() or "").strip(),
+        "country": (getattr(profile, "country", "") or "").strip(),
+        "role": (getattr(profile, "registration_role", "") or "").strip(),
+        "company_name": (getattr(profile, "company_name", "") or "").strip(),
+        "accepted_newsletter": newsletter,
+    }
+    completion = flow.register_confirmed_address(
+        offer.campaign,
+        user,
+        email=email,
+        payload=payload,
+        now=now,
+        overwrite_profile=False,
+        send_registered=True,
+        apply_newsletter=False,
+    )
+    if completion.created_registration:
+        flow.record_submitted(completion.registration, user=user)
+        return "registered"
+    return "already"
+
+
+def submit_member(
+    item: Resource,
+    form,
+    *,
+    user,
+    offer: CohortOffer | None,
+    now=None,
+) -> Outcome:
+    """Handle a signed-in member's download request: save profile, record download, mint token."""
+
+    from accounts.services import course_interest
+
+    now = now or timezone.now()
+    cleaned = getattr(form, "cleaned_data", {}) if form is not None else {}
+    _save_member_profile_fields(user, cleaned)
+    record_download(user, item.slug, now=now)
+
+    wants_enroll = bool(offer is not None and cleaned.get("enroll"))
+    wants_newsletter = bool(cleaned.get("newsletter"))
+
+    registration = ""
+    if wants_enroll and offer is not None:
+        registration = _register_member_for_offer(user, offer, now=now, newsletter=wants_newsletter)
+    elif offer is not None and user_registered_for_offer(user, offer):
+        registration = "already"
+
+    newsletter = ""
+    email = str(getattr(user, "email", "") or "").strip()
+    if wants_newsletter and email:
+        try:
+            course_interest.submit(
+                _interest_download(item),
+                email=email,
+                consent=True,
+                now=now,
+                admit=True,
+            )
+            newsletter = "pending"
+        except course_interest.SignupRefused:
+            newsletter = ""
+
+    token = file_token_for_user(item.slug, user)
+    file_url = f"{reverse('download_file', args=[item.slug])}?{urlencode({'token': token})}"
+    logger.info(
+        "download_member_requested",
+        extra={
+            "download_slug": item.slug,
+            "course_slug": item.course_slug,
+            "registration": registration,
+            "newsletter": newsletter,
+            "file_ready": True,
+            "user_id": user.pk,
+        },
+    )
+    return Outcome(
+        file_token=token,
+        file_ready=True,
+        registration=registration,
+        newsletter=newsletter,
+        email=email,
+        file_url=file_url,
+    )
+
+
+def submit(item: Resource, form, *, offer: CohortOffer | None, viewer=None, now=None) -> Outcome:
+    """Dispatch a valid form submission for signed-in or signed-out callers."""
+
+    if viewer is not None and getattr(viewer, "is_authenticated", False):
+        return submit_member(item, form, user=viewer, offer=offer, now=now)
+    return submit_signed_out(item, form, now=now)
 
 
 def download_answers(form, *, offer: CohortOffer | None) -> dict[str, Any]:
-    """A valid form's answers for the onboarding ``download`` action.
-
-    The contact fields, and ``enroll`` only while the page offered the next
-    cohort, its box is ticked and the address is not registered already.
-    """
+    """A valid form's answers for the onboarding ``download`` action."""
 
     from courses.services.registration_flow import answers_payload
 
     answers = answers_payload(form.cleaned_data)
     answers["enroll"] = bool(
-        offer is not None and form.cleaned_data.get("enroll") and not form.already_registered
+        offer is not None
+        and form.cleaned_data.get("enroll")
+        and not getattr(form, "already_registered", False)
     )
     return answers
 
 
+# --- signed file tokens -----------------------------------------------------------------
+
+
 def _address_state(email: str) -> tuple[int, bool]:
     """The address's verification row id and whether it is confirmed."""
-
-    from django.db import transaction
 
     from courses.services import email_verification
 
@@ -517,8 +838,14 @@ def file_token(slug: str, address_id: int) -> str:
     return signing.dumps({"s": slug, "a": address_id}, salt=FILE_TOKEN_SALT, compress=True)
 
 
+def file_token_for_user(slug: str, user) -> str:
+    """Mint a signed file token bound to ``user.pk`` for immediate member download."""
+
+    return signing.dumps({"s": slug, "u": int(user.pk)}, salt=FILE_TOKEN_SALT, compress=True)
+
+
 def file_token_payload(token: object) -> tuple[str, int | None]:
-    """``(slug, address id)`` of a fresh token, else ``("", None)``."""
+    """``(slug, address id)`` of a fresh email-verified token, else ``("", None)``."""
 
     if not isinstance(token, str) or not token or len(token) > 200:
         return "", None
@@ -532,6 +859,30 @@ def file_token_payload(token: object) -> tuple[str, int | None]:
     if not isinstance(slug, str) or not isinstance(address_id, int):
         return "", None
     return slug, address_id
+
+
+def file_token_authorize(token: object, slug: str, user=None) -> bool:
+    """Authorize a file download via either a confirmed-address token or a signed-in user token."""
+
+    if not isinstance(token, str) or not token or len(token) > 200:
+        return False
+    try:
+        payload = signing.loads(token, salt=FILE_TOKEN_SALT, max_age=FILE_TOKEN_MAX_AGE)
+    except signing.BadSignature:
+        return False
+    if not isinstance(payload, dict) or payload.get("s") != slug:
+        return False
+    user_id = payload.get("u")
+    if isinstance(user_id, int):
+        return bool(
+            user is not None
+            and getattr(user, "is_authenticated", False)
+            and int(user.pk) == user_id
+        )
+    address_id = payload.get("a")
+    if isinstance(address_id, int):
+        return address_confirmed(address_id)
+    return False
 
 
 def address_confirmed(address_id: int | None) -> bool:
@@ -548,7 +899,7 @@ def address_confirmed(address_id: int | None) -> bool:
 
 
 def file_token_for_email(slug: str, email: str) -> str:
-    """A link for an address a click (or the signed-in owner) just proved.
+    """A link for an address a click just proved.
 
     Callers mint it only on those proofs; never for a typed address.
     """
@@ -561,8 +912,6 @@ def file_url_for_proven_email(slug: str, email: str) -> str:
     """The file's link for a confirmation page, or ``""`` when there is none."""
 
     from django.conf import settings
-    from django.urls import reverse
-    from django.utils.http import urlencode
 
     if not slug or not email or not getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
         return ""

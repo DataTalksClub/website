@@ -80,7 +80,6 @@ class ResourcePageSettingsApiTests(TestCase):
         patch = {
             "title": "Public title",
             "page_lead": "Public description",
-            "inside": ["One practice task."],
             "category": "Data engineering",
             "course_slug": "de-zoomcamp",
             "preview_image": "/static/sample.webp",

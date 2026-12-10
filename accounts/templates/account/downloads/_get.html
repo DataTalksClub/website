@@ -1,14 +1,160 @@
 {% comment %}
-  The resource page's "Get the PDF" block: the slot the page layout leaves
-  for the form (owned by the forms work, not the page design).  Signed out:
-  the shared signup form (forms/_signup_form.html) with the course
-  registration contact fields, the cohort box when the course has an
-  upcoming cohort, and the newsletter box.  No CSRF token on purpose: this
-  render stays cacheable (accounts.views.downloads).
+  The resource page's sticky "Get the PDF" card (all 12 approved states):
+    1-3  signed_out       Google/GitHub/Slack buttons + folded email-only form
+    4    check_inbox      inline confirmation after email submit
+    5-6  signed_in        signed-in identity + optional unticked cohort/newsletter + Get the PDF
+    7    missing_profile  signed-in missing required profile field(s) + Save and get the PDF
+    8    preparing        JS busy state ("Preparing the PDF…") while POST is in flight
+    9    started          "Your download has started" + Download again + Downloads link (+ cohort confirm)
+    10   repeat           "You got this PDF on <date>" + Download again + cohort as link
+    11   error_prepare    file could not be prepared (request saved) + Try again
+    12   error_failed     request failed (nothing saved) + Get the PDF
 {% endcomment %}
-{% if resource.has_custom_target %}
-  {% firstof "Confirm your email to open the resource." as resource_footnote %}
+{% if card_state == "check_inbox" %}
+  <h2 id="get-heading">Check your inbox</h2>
+  <p class="resource-card-note">
+    We sent one email to <strong>{{ submitted_email }}</strong> with a link that opens the
+    {% if resource.has_custom_target %}resource{% else %}PDF{% endif %}, and the link works for 7 days.
+  </p>
+  <p class="resource-card-note">
+    <a href="{{ resource.path }}?email=1#get-pdf">Use a different email</a>
+  </p>
+
+{% elif card_state == "started" %}
+  <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+  <p class="resource-card-status">
+    <strong>{% if resource.has_custom_target %}Your resource is ready.{% else %}Your download has started.{% endif %}</strong>
+  </p>
+  {% if outcome.file_url %}
+    <a
+      class="cta cta-secondary interactive-lift resource-card-cta"
+      href="{{ outcome.file_url }}"
+      {% if not resource.has_custom_target %}download{% endif %}
+      data-resource-download-link
+      {% if auto_download %}data-auto-download="true"{% endif %}
+    >{% if resource.has_custom_target %}Open again{% else %}Download again{% endif %}</a>
+  {% endif %}
+  <p class="resource-card-note">
+    It's saved in your account under <a href="{% url 'account_settings' %}#downloads">Downloads</a>.
+  </p>
+  {% if outcome.registration == "registered" and offer %}
+    <p class="resource-card-note">
+      You're registered for the next cohort of {{ offer.course_title }}{% if offer.start_date_label %}, which starts {{ offer.start_date_label }}{% endif %}.
+    </p>
+    {% if offer.course_url %}
+      <p class="resource-card-note">
+        <a href="{{ offer.course_url }}">Open {{ offer.course_title }}</a>
+      </p>
+    {% endif %}
+  {% endif %}
+  {% if outcome.newsletter == "pending" %}
+    <p class="resource-card-note">
+      We sent a link to {{ viewer_email }} to confirm DataTalks.Club Weekly.
+    </p>
+  {% endif %}
+
+{% elif is_signed_in %}
+  <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+  <p class="resource-identity-pill">You're signed in as {{ viewer_email }}</p>
+
+  {% if card_error %}
+    <div class="resource-card-error" role="alert">
+      <p>{{ card_error }}</p>
+    </div>
+  {% endif %}
+
+  {% if card_state == "repeat" and previous_download %}
+    <p class="resource-card-note">
+      You got this {% if resource.has_custom_target %}resource{% else %}PDF{% endif %} on {{ previous_download.last_downloaded_at|date:"j M Y" }}.
+    </p>
+  {% elif card_state == "missing_profile" and missing_prompt %}
+    <p class="resource-card-note">{{ missing_prompt }}</p>
+  {% endif %}
+
+  {% if card_state == "error_prepare" %}
+    {% firstof "Try again" as member_submit_label %}
+    {% firstof "" as member_footnote %}
+  {% elif card_state == "repeat" %}
+    {% if resource.has_custom_target %}
+      {% firstof "Open again" as member_submit_label %}
+    {% else %}
+      {% firstof "Download again" as member_submit_label %}
+    {% endif %}
+    {% firstof "" as member_footnote %}
+  {% elif card_state == "missing_profile" %}
+    {% if resource.has_custom_target %}
+      {% firstof "Save and get the resource" as member_submit_label %}
+    {% else %}
+      {% firstof "Save and get the PDF" as member_submit_label %}
+    {% endif %}
+    {% firstof "" as member_footnote %}
+  {% else %}
+    {% if resource.has_custom_target %}
+      {% firstof "Get the resource" as member_submit_label %}
+    {% else %}
+      {% firstof "Get the PDF" as member_submit_label %}
+    {% endif %}
+    {% if card_state == "error_failed" %}
+      {% firstof "" as member_footnote %}
+    {% else %}
+      {% firstof "The download starts right away." as member_footnote %}
+    {% endif %}
+  {% endif %}
+
+  {% if resource.has_custom_target %}
+    {% firstof "Preparing the resource…" as member_busy_label %}
+  {% else %}
+    {% firstof "Preparing the PDF…" as member_busy_label %}
+  {% endif %}
+
+  {% include "forms/_signup_form.html" with form=form action=resource.path csrf=True consents="enroll,newsletter" required_note="no" submit_label=member_submit_label busy_label=member_busy_label footnote=member_footnote form_class="resource-form" form_attr="data-resource-form" novalidate=True %}
+
+  {% if card_state == "repeat" and offer and not already_registered %}
+    <p class="resource-card-note">
+      The next cohort of {{ offer.course_title }}{% if offer.start_date_label %} starts {{ offer.start_date_label }}{% else %} is open{% endif %}.
+      <a href="{{ offer.register_url }}">Register for the cohort</a>
+    </p>
+  {% endif %}
+
 {% else %}
-  {% firstof "Confirm your email to get the PDF." as resource_footnote %}
+  <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+  <p class="resource-card-note">
+    Sign in and the {% if resource.has_custom_target %}resource opens{% else %}PDF downloads{% endif %} right away.
+  </p>
+
+  {% if resource.has_custom_target %}
+    {% firstof "We send one email, and the link in it opens the resource." as resource_footnote %}
+  {% else %}
+    {% firstof "We send one email, and the link in it opens the PDF." as resource_footnote %}
+  {% endif %}
+
+  {% if download_has_providers %}
+    <div
+      data-registration-providers="{% url 'download_providers_fragment' resource.slug %}"
+      data-registration-csrf-url="{% url 'registration_csrf_token' %}"
+      data-registration-login-url="{{ download_login_url }}"
+    >
+      <div class="registration-provider-choices">
+        <a class="cta cta-secondary interactive-lift provider-choice" href="{{ download_login_url }}">
+          Continue with Google, GitHub or Slack
+        </a>
+      </div>
+    </div>
+    <details
+      class="row-fold registration-email-fold"
+      data-registration-email-fold
+      {% if email_fold_open or form.errors or form_error %}open{% endif %}
+    >
+      <summary class="row-fold-summary">
+        <span class="row-fold-open">Or get it by email</span>
+        <span class="row-fold-close">Hide email form</span>
+        <span class="row-fold-marker" aria-hidden="true"></span>
+      </summary>
+      <div class="registration-email-fold-body">
+        {% include "forms/_signup_form.html" with form=form action=resource.path consents="newsletter" honeypot="company" form_error=form_error required_note="no" submit_label="Send confirmation email" busy_label="Sending…" footnote=resource_footnote form_class="resource-form" form_attr="data-resource-form" novalidate=True %}
+      </div>
+    </details>
+  {% else %}
+    {% include "forms/_signup_form.html" with form=form action=resource.path consents="newsletter" honeypot="company" form_error=form_error required_note="no" submit_label="Send confirmation email" busy_label="Sending…" footnote=resource_footnote form_class="resource-form" form_attr="data-resource-form" novalidate=True %}
+  {% endif %}
 {% endif %}
-{% include "forms/_signup_form.html" with form=form action=resource.path consents="enroll,newsletter" skip="accepted_newsletter,intent" honeypot="company" form_error=form_error submit_label="Send confirmation email" busy_label="Sending…" footnote=resource_footnote form_class="resource-form" novalidate=True %}

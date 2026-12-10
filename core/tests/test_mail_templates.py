@@ -67,6 +67,7 @@ EXPECTED_KEYS = frozenset(
         "project-score-notification",
         "project-submission-confirmation",
         "slack-access",
+        "slack-application-decision",
         "slack-appeal-approved",
         "slack-appeal-declined",
         "slack-join-suspended",

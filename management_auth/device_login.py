@@ -48,13 +48,12 @@ EVENT_SCOPES = (
     "events.manage.reminders",
     "events.manage.speakers.list",
     "events.manage.speakers.create",
-    # ``dtc events series ...`` (intake 9571d53a: hidden internal series).
+    # ``dtc events series list|create|attach`` (intake 9571d53a: hidden internal
+    # series). Kept minimal: a full admin's device credential must stay within the
+    # 64-scope credential limit (see test_device_login_scope_budget).
     "events.series.list",
-    "events.series.detail",
     "events.series.create",
-    "events.series.update",
     "events.series.attach",
-    "events.series.detach",
     # Livestream automation status, opt-in and retry (intake 9571d53a).
     "events.livestream.read",
     "events.livestream.write",

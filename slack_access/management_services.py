@@ -176,14 +176,13 @@ def list_applications(payload, *, context: ServiceContext):
 
 def review_application(payload, *, context: ServiceContext):
     actor = _actor(context)
-    _payload(payload, {"application_id", "action", "expected_state"})
+    _payload(payload, {"application_id", "action", "expected_state", "reason"})
     identifier = _uuid(payload.get("application_id"))
     action = payload.get("action")
-    expected = payload.get("expected_state")
     if (
-        not isinstance(action, str)
-        or action not in {"approve", "reject"}
-        or expected != Application.State.PENDING
+        action not in ("approve", "reject")
+        or payload.get("expected_state") != Application.State.PENDING
+        or (action == "approve" and "reason" in payload)
     ):
         raise SlackManagementError(
             400, "invalid_review", "Review a pending application explicitly."
@@ -195,13 +194,12 @@ def review_application(payload, *, context: ServiceContext):
         application = Application.objects.select_for_update().filter(public_id=identifier).first()
         if application is None:
             raise SlackManagementError(404, "not_found", "The application was not found.")
-        if application.state != expected:
+        if application.state != Application.State.PENDING:
             raise SlackManagementError(409, "state_conflict", "The application state has changed.")
-        return {
-            "application": _summary(
-                services.review(actor, application.pk, approve=action == "approve")
-            )
-        }
+        reviewed = services.review(
+            actor, application.pk, approve=action == "approve", reason=payload.get("reason", "")
+        )
+        return {"application": _summary(reviewed)}
 
     return _command("slack.applications.review", payload, context, actor, effect)
 

@@ -864,6 +864,38 @@
           {% endif %}
         </div>
       </section>
+
+      <section class="band band-lavender" id="downloads" aria-labelledby="downloads-heading">
+        <div class="shell settings-shell">
+          <div class="band-head">
+            <div>
+              <h2 id="downloads-heading">Downloads</h2>
+              <p>Resources and printable worksheets you have downloaded.</p>
+            </div>
+          </div>
+          {% if resource_downloads %}
+            <div class="row-list">
+              {% for download in resource_downloads %}
+                <div class="list-row">
+                  <div>
+                    <a href="{{ download.path }}">{{ download.title }}</a>
+                    <p class="enrollment-name">Downloaded on {{ download.downloaded_at|date:"j M Y" }}</p>
+                  </div>
+                  <a
+                    class="cta cta-compact cta-secondary enrollment-action"
+                    href="{{ download.file_url }}"
+                    {% if not download.has_custom_target %}download{% endif %}
+                  >
+                    {% if download.has_custom_target %}Open resource{% else %}Download PDF{% endif %}
+                  </a>
+                </div>
+              {% endfor %}
+            </div>
+          {% else %}
+            <p class="settings-note">You have no downloads yet. <a href="{% url 'resources' %}">Browse free resources</a>.</p>
+          {% endif %}
+        </div>
+      </section>
     </main>
     {% include "core/_site_shell_foot.html" %}
     <script src="{% static 'settings_toggles.js' %}"></script>

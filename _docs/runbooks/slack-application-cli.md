@@ -52,9 +52,9 @@ Correction reasons are `missing`, `private`, `mismatched` and `unverified`.
 Use `unverified` when the post is public and matches but the author's profile
 shows no LinkedIn identity verification, including when it only shows a
 work-email verification. The applicant is told to complete LinkedIn identity
-verification and submit again, or ask a member to vouch. The current
-LinkedIn capability records the reason so the applicant can resubmit on the
-same request. Automatic moderator-decision email is tracked under #670.
+verification and submit again, or ask a member to vouch. Saving a correction
+emails the applicant the reason and a link to resubmit on the same request.
+See the [Slack moderator decisions runbook](slack-moderator-decisions.md).
 
 ```sh
 dtc slack applications linkedin-correct <application-uuid> unverified
@@ -67,6 +67,8 @@ accept the new value.
 ```sh
 dtc slack applications review <application-uuid> approve
 dtc slack applications show <application-uuid> --state approved
+dtc slack applications review <application-uuid> reject \
+  --reason "We couldn't verify the original vouch for your renewal request."
 ```
 
 `review` accepts `approve` or `reject`. The API guards the current state and

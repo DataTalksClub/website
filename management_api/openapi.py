@@ -23,11 +23,6 @@ def _resource_page_schemas() -> dict[str, Any]:
     fields: dict[str, Any] = {
         name: {"type": "string", "maxLength": limit} for name, limit in TEXT_LIMITS.items()
     }
-    fields["inside"] = {
-        "type": "array",
-        "maxItems": 8,
-        "items": {"type": "string", "maxLength": 400},
-    }
     return {
         "ResourcePageResponse": {
             "type": "object",

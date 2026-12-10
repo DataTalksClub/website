@@ -568,9 +568,22 @@ class AddressConfirmationTests(TestCase):
 class DownloadOnEngineTests(DownloadsBase):
     def test_new_visitor_gets_the_file_and_the_cohort_after_the_link_with_one_email(self):
         email = _address("download-new")
-        response = self.post(DE, self.course_payload(email=email))
-        self.assertEqual(response["Location"], "/onboarding/download/")
-        page = self.client.get(response["Location"])
+        session = self.client.session
+        session["onboarding_carry"] = {
+            "download": {
+                "context": {"download": DE},
+                "answers": {
+                    "name": "Reader Person",
+                    "country": "Germany",
+                    "role": CourseRegistration.Role.DATA_ENGINEER,
+                    "enroll": True,
+                },
+                "email": email,
+                "newsletter": True,
+            }
+        }
+        session.save()
+        page = self.client.get("/onboarding/download/")
         self.assertContains(page, "Get Data Engineering Roadmap Tracker")
         self.assertNotContains(page, 'name="newsletter"')
         self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
@@ -601,11 +614,6 @@ class DownloadOnEngineTests(DownloadsBase):
         self.assertIn(f"/resources/{DE}/file?token=", followup.context_data["result_url"])
         self.assertEqual(followup.context_data["result_label"], "Download the worksheet")
 
-    def test_the_newsletter_box_stays_required(self):
-        response = self.post(DE, self.course_payload(email=_address("no-box"), newsletter=""))
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(PendingIntent.objects.exists())
-
 
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 class DownloadConsentAndTagTests(DownloadsBase):
@@ -620,7 +628,21 @@ class DownloadConsentAndTagTests(DownloadsBase):
         from accounts.services import course_interest
 
         email = _address("download-tags")
-        self.post(DE, self.course_payload(email=email, enroll=""))
+        session = self.client.session
+        session["onboarding_carry"] = {
+            "download": {
+                "context": {"download": DE},
+                "answers": {
+                    "name": "Reader Person",
+                    "country": "Germany",
+                    "role": CourseRegistration.Role.DATA_ENGINEER,
+                    "enroll": False,
+                },
+                "email": email,
+                "newsletter": True,
+            }
+        }
+        session.save()
         self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(_confirm_path(email))
@@ -879,7 +901,16 @@ class RelayOptOutWinsTests(RegistrantMailTestCase):
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 class DownloadSinglePushTests(DownloadsBase):
     def _download(self, email: str) -> None:
-        self.post(DE, self.course_payload(email=email, enroll=""))
+        session = self.client.session
+        session["onboarding_carry"] = {
+            "download": {
+                "context": {"download": DE},
+                "answers": {"enroll": False},
+                "email": email,
+                "newsletter": True,
+            }
+        }
+        session.save()
         self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
         with self.captureOnCommitCallbacks(execute=True):
             Client().post(_confirm_path(email))
@@ -911,5 +942,5 @@ class DownloadSinglePushTests(DownloadsBase):
         )
         self.client.force_login(_ready_member_for(member))
         with patch(SEND), self.captureOnCommitCallbacks(execute=True):
-            self.post(DE, self.course_payload(email=member.email, enroll=""))
+            self.post(DE, {"newsletter": "on"})
         self.assertEqual(_run_contact_jobs(opted_out=True), [])

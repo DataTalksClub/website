@@ -263,6 +263,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # form carries no CSRF token and every POST reply marks itself private.
     "accounts.views.downloads.downloads_index": EDITORIAL_DETAIL,
     "accounts.views.downloads.download_detail": EDITORIAL_DETAIL,
+    "accounts.views.downloads.download_providers_fragment": PUBLIC_CATALOG_DETAIL,
     # The gated PDF behind a one-time token in the query.
     "accounts.views.downloads.download_file": PRIVATE_DYNAMIC,
     # The registration section's provider buttons: the provider list and the

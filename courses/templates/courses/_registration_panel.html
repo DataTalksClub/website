@@ -26,12 +26,20 @@
     {% endif %}
   </div>
 </div>
+{% comment %}
+  The application callout says applications are open only while they are: it
+  sits in the section an active application campaign draws, so it goes with
+  the form when the campaign closes (no cutoff date is published here; the
+  cohort is the campaign's own, never a hard-coded one).
+{% endcomment %}
 {% if registration_requires_approval and registration_state != "done" %}
   <div class="callout callout-info registration-application" role="note">
     <p class="registration-note">
-      Applications are open until Thu 26 Nov 2026. We review each one and
-      accept engineers who already know Python, Docker, HTTP APIs and the
-      command line. The course is medium to advanced.
+      Applications are currently open{{ registration_application_cohort }}.
+      We review each one and accept engineers who already know Python, Docker,
+      HTTP APIs and the command line. The course is medium to advanced.
+      Approved late joiners can use the recordings and submit work that is
+      still open.
     </p>
     <p class="registration-note">
       It's free. Four modules over five weeks, about 8–10 hours a week. Live

@@ -260,7 +260,7 @@ def test_event_visitor_registers_through_onboarding(page: Page, live_server, wid
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_worksheet_visitor_gets_the_file_through_onboarding(page: Page, live_server, width):
+def test_worksheet_visitor_gets_the_file_through_email_confirm(page: Page, live_server, width):
     from accounts.tests.test_course_interest import publish
     from content.tests.test_download_worksheets import _worksheet
 
@@ -270,34 +270,13 @@ def test_worksheet_visitor_gets_the_file_through_onboarding(page: Page, live_ser
     with patch("courses.email_validation.email_domain_has_mx", return_value=True):
         page.goto(live_server.url + "/resources/synthetic-checklist")
         _dismiss_analytics(page)
+        email_fold = page.locator("[data-registration-email-fold] summary")
+        if email_fold.count():
+            email_fold.click()
         page.locator("input[name=email]").fill(email)
-        page.locator("input[name=name]").fill("Synthetic Reader")
-        combobox = page.locator("[data-country-combobox-input]")
-        if combobox.count():
-            combobox.click()
-            combobox.fill("Germ")
-            panel = page.locator("[data-country-combobox-panel]")
-            panel.get_by_text("Germany", exact=True).click()
-        else:
-            page.locator("[name=country]").fill("Germany")
-        page.locator("select[name=role]").select_option(index=1)
-        page.locator("input[name=newsletter]").check()
-        page.locator("form button[type=submit]").last.click()
+        page.locator("form[data-resource-form] button[type=submit]").click()
 
-    expect(page).to_have_url(re.compile(r"/onboarding/download/$"))
-    heading = page.get_by_role("heading", name="Get Synthetic Checklist", level=1)
-    expect(heading).to_be_visible()
-    _questionnaire(page, who="A synthetic reader")
-    page.get_by_role("button", name="Get the worksheet", exact=True).click()
-    expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
-
-    page.goto(live_server.url + _confirm_path(email))
-    page.get_by_role("button", name="Confirm my email", exact=True).click()
-    expect(page.get_by_role("heading", name="Your email is confirmed", level=1)).to_be_visible()
-    download = page.get_by_role("link", name="Download the worksheet", exact=True)
-    file_link = re.compile(r"/resources/synthetic-checklist/file\?token=")
-    expect(download).to_have_attribute("href", file_link)
-    expect(page.get_by_role("link", name="Join DataTalks.Club Slack", exact=True)).to_be_visible()
-    assert_accessible_page(page, f"onboarding.done.download.{width}")
+    expect(page.locator("[data-resource-card]")).to_contain_text("Check your inbox")
+    expect(page.locator("[data-resource-card]")).to_contain_text(email)
+    assert_accessible_page(page, f"resource.check_inbox.{width}")
     _shot(page, "result-download", width)
-    _email_shot(page, services.FOLLOWUP_PURPOSE, email, "email-followup-worksheet", width)

@@ -186,6 +186,21 @@ def _cohort_label(campaign) -> str:
     return f"the {cohort.identifier} cohort"
 
 
+def _application_cohort_phrase(campaign) -> str:
+    """The application callout's ``" for the 2026 cohort"``.
+
+    Read from the campaign so the callout never names a cohort of its own
+    (owner, intake f23cd3c7): the edition it promotes, else its edition label.
+    ``""`` when it has neither: the callout then names no cohort.
+    """
+
+    label = _cohort_label(campaign)
+    if not label:
+        edition = (getattr(campaign, "edition_label", "") or "").strip()
+        label = f"the {edition}" if edition else ""
+    return f" for {label}" if label else ""
+
+
 def register_heading(campaign) -> str:
     if campaign_requires_approval(campaign):
         return f"Apply for {campaign.title}"
@@ -468,6 +483,7 @@ def registration_panel_context(
         # it; the form states keep the campaign's own setting.
         "registration_requires_approval": campaign_requires_approval(campaign)
         or (registration is not None and _registration_is_application(campaign, registration)),
+        "registration_application_cohort": _application_cohort_phrase(campaign),
         "registration_page_path": page_path,
         "registration_action": reverse("registration_campaign", args=[campaign.slug]),
         "registration_form": form,

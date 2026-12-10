@@ -6,6 +6,7 @@ from typing import Any
 
 from community_base.kernel.services import ServiceContext
 from django.http import HttpResponse, JsonResponse
+from django.views.decorators.csrf import csrf_exempt
 
 from management_api.dispatch import admin_capability
 from management_api.errors import APIError
@@ -42,6 +43,8 @@ def livestream_retry(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.livestream.retry", {}, event_id)
 
 
+# Bearer-only API: like every admin item dispatcher, exempt from cookie CSRF.
+@csrf_exempt
 def livestream_item(request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
     if request.method in {"GET", "HEAD"}:
         return livestream_detail(request, *args, **kwargs)

@@ -9,6 +9,7 @@ from accounts.views.course_interest import course_interest_confirm, course_inter
 from accounts.views.downloads import (
     download_detail,
     download_file,
+    download_providers_fragment,
     downloads_index,
 )
 from accounts.views.impersonation import admin_impersonation_exit
@@ -188,6 +189,11 @@ urlpatterns = [
     # DOWNLOADS_CATALOG_ENABLED is off.
     path("resources", downloads_index, name="resources"),
     path("resources/<slug:slug>", download_detail, name="download_detail"),
+    path(
+        "resources/<slug:slug>/providers",
+        download_providers_fragment,
+        name="download_providers_fragment",
+    ),
     path("resources/<slug:slug>/file", download_file, name="download_file"),
     # Keep accepting existing signed file links without issuing new ones here.
     path("downloads/<slug:slug>/file", download_file, name="legacy_download_file"),

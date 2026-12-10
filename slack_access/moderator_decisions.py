@@ -1,0 +1,120 @@
+"""Persist reviewed Slack access outcomes and their delivery."""
+
+import uuid
+
+from django.core.exceptions import PermissionDenied
+from django.utils import timezone
+
+from .decision_delivery import notify_applicant, notify_linkedin_correction
+from .invitation_delivery import issue_invite
+from .models import Application, Decision, LinkedInEvidence, Membership, RosterMember
+
+MAX_DECLINE_REASON_LENGTH = 400
+DEFAULT_DECLINE_REASON = (
+    "We couldn't verify that your request meets the requirements for Slack access."
+)
+
+
+def confirmed_memberships():
+    return Membership.objects.filter(present=True, banned_at__isnull=True).exclude(
+        roster_account__slack_state=RosterMember.SlackState.DEACTIVATED
+    )
+
+
+def review_queue_context(result):
+    applications = result["applications"]
+    members = confirmed_memberships().filter(user_id__in=[row["user_id"] for row in applications])
+    return {
+        "applications": applications,
+        "confirmed_user_ids": set(members.values_list("user_id", flat=True)),
+        "decline_reason_max_length": MAX_DECLINE_REASON_LENGTH,
+        "next_after": result["next_after"],
+        "idempotency_key": uuid.uuid4(),
+    }
+
+
+def require_not_joined(application):
+    if (
+        application.joined_at
+        or Membership.objects.filter(user_id=application.user_id, present=True).exists()
+    ):
+        raise PermissionDenied("This applicant has already joined Slack.")
+
+
+def record_approval(application, actor, *, source):
+    application.state = Application.State.APPROVED
+    application.approval_source = source
+    application.approved_by = actor
+    application.approved_at = timezone.now()
+    application.save()
+    Decision.objects.create(application=application, actor=actor, action=f"approve_{source}")
+
+
+def _confirm_membership(application, actor):
+    application.state = Application.State.JOINED
+    application.joined_at = application.joined_at or timezone.now()
+    application.redirect_digest = ""
+    application.save(update_fields=["state", "joined_at", "redirect_digest"])
+    decision = Decision.objects.create(
+        application=application, actor=actor, action="confirm_joined"
+    )
+    notify_applicant(
+        decision,
+        outcome="Joined Slack",
+        details="We confirmed that you are already a member of DataTalks.Club Slack.",
+        next_step="Open Slack and switch to the DataTalks.Club workspace.",
+    )
+    return application
+
+
+def _review_source(application):
+    if application.sponsor_id:
+        if not confirmed_memberships().filter(pk=application.sponsor_id).exists():
+            raise PermissionDenied("Sponsor access has been revoked.")
+        if application.awaiting_manual_renewal:
+            return Application.VOUCH_RENEWAL
+        return "staff"
+    if LinkedInEvidence.objects.filter(
+        application=application, status=LinkedInEvidence.Status.VERIFIED
+    ).exists():
+        return "linkedin"
+    raise PermissionDenied("A member vouch or verified LinkedIn evidence is required.")
+
+
+def approve_or_confirm(application, actor):
+    if confirmed_memberships().filter(user_id=application.user_id).exists():
+        return _confirm_membership(application, actor)
+    require_not_joined(application)
+    if application.invite_status() != "expired":
+        raise PermissionDenied("This application already has an issued or used invitation.")
+    record_approval(application, actor, source=_review_source(application))
+    issue_invite(application)
+    return application
+
+
+def decline(application, actor, *, reason):
+    if not isinstance(reason, str) or len(reason) > MAX_DECLINE_REASON_LENGTH:
+        raise ValueError(f"Use at most {MAX_DECLINE_REASON_LENGTH} characters for the reason.")
+    application.state = Application.State.REJECTED
+    application.redirect_digest = ""
+    application.save(update_fields=["state", "redirect_digest"])
+    decision = Decision.objects.create(application=application, actor=actor, action="reject")
+    notify_applicant(
+        decision,
+        outcome="Declined",
+        details=reason.strip() or DEFAULT_DECLINE_REASON,
+        next_step="If you have questions, contact the community team from your Slack request page.",
+    )
+    return application
+
+
+def save_linkedin_review(application, evidence, actor, *, outcome, send_correction):
+    evidence.reviewed_by = actor
+    evidence.reviewed_at = timezone.now()
+    evidence.save(update_fields=["status", "issue", "reviewed_by", "reviewed_at"])
+    decision = Decision.objects.create(
+        application=application, actor=actor, action=f"linkedin_{outcome}"
+    )
+    if send_correction:
+        notify_linkedin_correction(decision, evidence)
+    return evidence

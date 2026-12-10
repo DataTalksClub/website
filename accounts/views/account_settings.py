@@ -3,6 +3,7 @@ from django.shortcuts import redirect, render
 
 from accounts.email_preferences import EMAIL_PREFERENCE_CATEGORIES
 from accounts.forms import AccountSettingsForm
+from accounts.services import downloads_catalog
 from accounts.services.social_connections import (
     connectable_providers,
     list_social_connections,
@@ -77,6 +78,7 @@ def _account_settings_context(request, user, form):
         "learner_profile": _learner_profile(user),
         "enrollments": enrollments,
         "course_registrations": _user_course_registrations(user),
+        "resource_downloads": downloads_catalog.user_downloads(user),
         "preferred_timezone_label": preferred_timezone_label,
         "browser_timezone_label": browser_timezone_label,
         "email_preference_categories": EMAIL_PREFERENCE_CATEGORIES,

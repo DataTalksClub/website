@@ -1165,6 +1165,62 @@ class CourseFamilyFaqPreviewTests(TestCase):
         # No document and no legacy link means nothing real to send them to.
         self.assertNotContains(response, "See the full course FAQ")
 
+    def application_landing(self, *, campaign_open: bool = True):
+        """GET the landing of an application course: an approval-walled 2026 cohort."""
+
+        family = Course.objects.create(slug="application-course", title="Application Course")
+        cohort = make_cohort(family, 2026)
+        cohort.requires_registration_approval = True
+        cohort.save(update_fields=["requires_registration_approval"])
+        if campaign_open:
+            RegistrationCampaign.objects.create(
+                slug="application-course",
+                title=family.title,
+                edition_label="2026 cohort",
+                current_course=cohort,
+                requires_approval=True,
+            )
+        return self.client.get(reverse("course_family", args=[family.slug]))
+
+    def test_an_open_course_keeps_the_catalogue_late_joining_answer(self):
+        family = Course.objects.create(slug="open-course", title="Open Course")
+        make_cohort(family, 2026)
+
+        response = self.client.get(reverse("course_family", args=[family.slug]))
+
+        self.assertContains(response, "Can I join after a cohort starts?")
+        self.assertContains(response, "Yes, while it is still running.")
+        self.assertNotContains(response, "Applications are currently open")
+
+    def test_an_application_course_answers_late_joining_with_its_application(self):
+        # "Yes, while it is still running" promised plain late joining of a
+        # cohort that is joined through a reviewed application (intake
+        # f23cd3c7): the answer names the open applications instead, and no
+        # cutoff date.
+        response = self.application_landing()
+
+        self.assertContains(response, "Can I join after a cohort starts?")
+        body = " ".join(response.content.decode().split())
+        self.assertIn(
+            "Applications are currently open for the 2026 cohort, and approved late "
+            "joiners can use the recordings and submit work that is still open.",
+            body,
+        )
+        self.assertNotIn("Yes, while it is still running.", body)
+        self.assertNotIn("are open until", body)
+
+    def test_a_closed_application_course_does_not_promise_late_joining(self):
+        # The application campaign is gone (a cutoff passed): neither the
+        # catalogue's "join while it runs" nor "applications are currently
+        # open" may be said, in the questions or in their structured data.
+        response = self.application_landing(campaign_open=False)
+
+        self.assertContains(response, "Questions before you start?")
+        self.assertContains(response, "Is it really free?")
+        self.assertNotContains(response, "Can I join after a cohort starts?")
+        self.assertNotContains(response, "Yes, while it is still running.")
+        self.assertNotContains(response, "Applications are currently open")
+
     def test_quick_faq_answers_are_omitted_for_a_family_with_no_real_cohort(self):
         # Guards the empty-family case above: the fallback is for a real
         # course, not a stub family record with nothing running.
