@@ -3,10 +3,47 @@ from django.contrib import messages
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
+from core.page_cache import PAGE_DEPENDENCIES_ATTR, PAGE_TTL_CAP_ATTR
 from core.seo import PRODUCTION_CANONICAL_HOST
-from courses.assignment_statistics import calculate_project_statistics
-from courses.models.project import Project, ProjectState
+from core.ttl_cache import SharedTTLCache
+from courses.assignment_statistics import (
+    calculate_project_statistics,
+    stored_or_preview_project_statistics,
+)
+from courses.models.project import Project, ProjectState, ProjectStatistics
+from courses.views.homework_context import _savepoint_scope
 from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
+
+#: A completed project's statistics for signed-out visitors (intake 14588913),
+#: one entry per project for every worker.  A write to the project, its
+#: statistics row or its submissions replaces the generation at once (and the
+#: stored anonymous page with it); the TTL only bounds writes that send no signal.
+_PROJECT_STATS_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], ProjectStatistics] = (
+    SharedTTLCache(
+        "courses.project_stats_page",
+        ttl_seconds=3600.0,
+        invalidated_by_labels=frozenset(
+            {"courses.project", "courses.projectstatistics", "courses.projectsubmission"}
+        ),
+    )
+)
+
+
+def _anonymous_project_statistics(request, project):
+    """Statistics for a signed-out visitor: no write, nothing sent to the primary.
+
+    The rendered page joins the page cache, keyed on this cache's generation,
+    so the stored page is served only while the statistics are current.
+    """
+
+    try:
+        setattr(request, PAGE_DEPENDENCIES_ATTR, _PROJECT_STATS_CACHE.generation_dependency())
+    except Exception:  # Unknown freshness: store nothing.
+        setattr(request, PAGE_TTL_CAP_ATTR, 0)
+    return _PROJECT_STATS_CACHE.get_or_compute(
+        (project.pk, _savepoint_scope()),
+        lambda: stored_or_preview_project_statistics(project),
+    )
 
 
 def _position(value, minimum, maximum):
@@ -77,7 +114,10 @@ def project_statistics(request, course_slug, project_slug, cohort_identifier=Non
             project,
         )
 
-    stats = calculate_project_statistics(project, force=False)
+    if request.user.is_authenticated:
+        stats = calculate_project_statistics(project, force=False)
+    else:
+        stats = _anonymous_project_statistics(request, project)
 
     context = {
         "course": course,

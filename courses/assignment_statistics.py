@@ -215,6 +215,33 @@ def calculate_raw_project_statistics(project):
     )
 
 
+def project_statistics_preview(project):
+    """The row ``calculate_project_statistics`` would store, computed without a write.
+
+    The anonymous stats page shows it while a project has no row yet (or one
+    that miscounts its submissions): its GET never writes (intake 14588913).
+    """
+    stats = ProjectStatistics(project_id=project.pk)
+    ProjectStatistics.project.field.set_cached_value(stats, project)
+    _persist_field_stats(
+        stats, calculate_raw_project_statistics(project), PROJECT_STAT_FIELDS
+    )
+    return stats
+
+
+def stored_or_preview_project_statistics(project):
+    """The stored row when it counts the project's submissions, else the preview.
+
+    Reads only: no ``get_or_create`` (a primary transaction on every GET).
+    """
+    stats = ProjectStatistics.objects.filter(project=project).first()
+    if stats is None or _stats_are_stale(
+        stats, ProjectSubmission.objects.filter(project=project)
+    ):
+        return project_statistics_preview(project)
+    return stats
+
+
 def calculate_project_statistics(project, force=False):
     if project.state != ProjectState.COMPLETED.value:
         raise ValueError(
