@@ -363,11 +363,13 @@ def resolve_qna_rooms(
     for session in sessions.filter(session_filter):
         if session.event_id is not None:
             own_sessions[session.event_id] = session
-            link = cohort_link(session.event) if joined else None
+            session_event = session.event if joined else None
+            link = cohort_link(session_event) if session_event is not None else None
             if (
-                link is not None
+                session_event is not None
+                and link is not None
                 and link.hosts_cohort_qna
-                and (session.event.event_series_id in series_ids or link.cohort_id in cohort_ids)
+                and (session_event.event_series_id in series_ids or link.cohort_id in cohort_ids)
             ):
                 hosts.append((link, session))
         if session.series_id is not None:
