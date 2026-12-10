@@ -105,11 +105,17 @@ def test_homework_steps_save_resume_and_submit_at_desktop_and_mobile(page: Page,
     homework, member = _open_homework(page, live_server)
     expect(page.locator('[data-testid="homework-rail-steps"]')).to_be_visible()
     expect(page.get_by_text("Choose a letter", exact=True)).to_be_visible()
+    expect(page.locator("[data-embedded-homework]")).to_have_attribute(
+        "data-autosave-ready", "true"
+    )
     page.get_by_label("Alpha").check()
     expect(page.locator("[data-autosave-status]")).to_have_text("all answers saved")
 
     page.get_by_role("button", name="Save & continue").click()
     expect(page.get_by_text("Explain your choice", exact=True)).to_be_visible()
+    expect(page.locator("[data-embedded-homework]")).to_have_attribute(
+        "data-autosave-ready", "true"
+    )
 
     answer_section = page.locator(".eh-q").filter(has_text="Explain your choice")
     answer = answer_section.locator("[data-answer-input]")

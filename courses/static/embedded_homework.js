@@ -165,6 +165,7 @@
         );
       });
     });
+    root.setAttribute("data-autosave-ready", "true");
   }
 
   document.querySelectorAll("[data-embedded-homework][data-draft-token]").forEach(setup);
