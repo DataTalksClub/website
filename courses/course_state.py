@@ -231,6 +231,11 @@ class CohortEdition:
         return f"ended {course_date(self.ended_on)}" if self.ended_on else "ended"
 
 
+#: Upcoming cohorts starting within this window hide the hero's secondary
+#: "Start self-paced now" button so the primary registration CTA stands alone.
+UPCOMING_SOON_DAYS = 60
+
+
 @dataclass(frozen=True, slots=True)
 class FamilyCourseState:
     """Where a course family stands today, and the words every surface uses for it.
@@ -251,6 +256,7 @@ class FamilyCourseState:
     total_weeks: int | None = None
     past_editions: tuple[CohortEdition, ...] = ()
     published: bool = True
+    starts_soon: bool = False
 
     @property
     def is_running(self) -> bool:
@@ -323,7 +329,7 @@ class FamilyCourseState:
         if self.state == LIVE_RUNNING:
             return "Browse the program"
         if self.state == UPCOMING_ANNOUNCED:
-            return "Start self-paced now"
+            return "" if self.starts_soon else "Start self-paced now"
         if self.state == BETWEEN:
             return "Notify me about the next cohort"
         return ""
@@ -429,6 +435,7 @@ def family_course_state(
             UPCOMING_ANNOUNCED,
             cohort=upcoming,
             published=bool(getattr(upcoming, "visible", True)),
+            starts_soon=(upcoming.start_date - today).days <= UPCOMING_SOON_DAYS,
             **common,
         )
     newest = max(editions, key=_recency, default=None)

@@ -26,10 +26,13 @@ PREVIEW = TEMPLATES_DIR / "_certificate_preview.html"
 STATIC_DIR = Path(__file__).resolve().parents[1] / "static/courses"
 CERT_ASSETS = (
     "alexey-signature.svg",
+    "certificate-background.svg",
     "certificate-dtc-logo.svg",
     "certificate-main-deco.svg",
     "certificate-name-deco-left.svg",
     "certificate-name-deco-right.svg",
+    "certificate-qr-overlay.svg",
+    "certificate-qr-rick.svg",
 )
 
 COLOR_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\(")
@@ -63,7 +66,12 @@ class CertificateSectionContractTests(SimpleTestCase):
         for asset in CERT_ASSETS:
             with self.subTest(asset=asset):
                 self.assertTrue((STATIC_DIR / asset).is_file())
-        self.assertIn("courses/alexey-signature.svg", PREVIEW.read_text())
+        source = PREVIEW.read_text()
+        self.assertIn("courses/alexey-signature.svg", source)
+        self.assertIn("courses/certificate-qr-rick.svg", source)
+        self.assertIn("courses/certificate-qr-overlay.svg", source)
+        self.assertIn("Rick Astley", source)
+        self.assertNotIn("Your Name", source)
 
     def test_certificate_colours_live_in_the_token_block(self) -> None:
         source = STYLES.read_text()

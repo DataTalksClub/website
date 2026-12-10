@@ -141,7 +141,9 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # 2026-12-09).  The proof cards' repository line and topic tags (4f5593d5,
     # human project titles: +114 B minified, ~+3 B gzipped).  Clickable facet
     # chips and card spacing polish (2026-12-10: +273 B minified).
-    "course-family.css": (9100, 2360),
+    # Certificate preview background texture, QR box, and specificity fixes
+    # (2026-12-10: +~390 B minified).
+    "course-family.css": (9600, 2450),
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
     # The signup form rules moved to design-system.css (2026-12-09).

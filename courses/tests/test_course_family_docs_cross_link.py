@@ -29,12 +29,10 @@ class FamilyDocsCrossLinkTests(TestCase):
     def test_family_page_renders_a_relative_same_site_docs_link(self):
         response = self.client.get(self.url)
 
-        self.assertContains(
-            response,
-            '<a class="band-link" href="/docs/courses/ai-dev-tools-zoomcamp/">'
-            "Read the course docs →</a>",
-            html=True,
-        )
+        self.assertContains(response, '<h2 id="docs-heading">Course documentation</h2>', html=True)
+        self.assertContains(response, 'href="/docs/courses/ai-dev-tools-zoomcamp/"')
+        self.assertContains(response, "Open course docs")
+        self.assertNotContains(response, "Read the course docs")
         # Never an absolute host or a new tab for a same-site destination.
         self.assertNotContains(response, "https://datatalks.club/docs/courses")
 
@@ -44,7 +42,8 @@ class FamilyDocsCrossLinkTests(TestCase):
 
         self.assertEqual(family_docs_path(empty_family), "")
         response = self.client.get(reverse("course_family", args=[empty_family.slug]))
-        self.assertNotContains(response, "Read the course docs")
+        self.assertNotContains(response, 'id="docs-heading"')
+        self.assertNotContains(response, "Open course docs")
 
     def test_a_stale_docs_url_that_no_longer_resolves_renders_no_docs_link(self):
         stale_family = Course.objects.create(
@@ -56,4 +55,5 @@ class FamilyDocsCrossLinkTests(TestCase):
 
         self.assertEqual(family_docs_path(stale_family), "")
         response = self.client.get(reverse("course_family", args=[stale_family.slug]))
-        self.assertNotContains(response, "Read the course docs")
+        self.assertNotContains(response, 'id="docs-heading"')
+        self.assertNotContains(response, "Open course docs")

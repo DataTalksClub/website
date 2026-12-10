@@ -40,7 +40,9 @@
 .certificate-preview-sheet {
   aspect-ratio: 16 / 9;
   background-color: var(--cert-paper);
-  background-image: url("../../courses/certificate-main-deco.svg");
+  background-image:
+    url("../../courses/certificate-main-deco.svg"),
+    url("../../courses/certificate-background.svg");
   background-size: 100% 100%;
   border-radius: var(--radius-media);
   color: var(--cert-ink);
@@ -49,9 +51,33 @@
   align-items: center;
   justify-content: space-between;
   letter-spacing: 0.1em;
+  overflow: hidden;
+  position: relative;
   text-align: center;
   text-transform: uppercase;
   width: 100%;
+}
+
+.certificate-preview-qr {
+  height: 9.2cqw;
+  position: absolute;
+  right: 3.96cqw;
+  top: 3.65cqw;
+  width: 9.2cqw;
+}
+
+.certificate-preview-qr-img {
+  height: 100%;
+  width: 100%;
+}
+
+.certificate-preview-qr-overlay {
+  height: 36%;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: auto;
 }
 
 .certificate-preview-top,
@@ -93,7 +119,7 @@
   margin-top: 1.4cqw;
 }
 
-.certificate-preview-name {
+.certificate-preview-middle .certificate-preview-name {
   color: var(--cert-accent);
   font-size: 4.94cqw;
   font-weight: 700;
@@ -119,7 +145,7 @@
   line-height: 1.49;
 }
 
-.certificate-preview-course {
+.certificate-preview-course-block .certificate-preview-course {
   color: var(--cert-accent);
   font-size: 2.86cqw;
   font-weight: 700;

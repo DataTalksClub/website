@@ -17,11 +17,6 @@
         -- never campaign Dates/Program copy (t4333u). The docs link closes it.
       {% endcomment %}
       {% include "courses/_course_sections.html" with marketing=family_marketing course_title=course_family.title %}
-      {% if family_docs_path %}
-        <p class="band-more">
-          <a class="band-link" href="{{ family_docs_path }}">Read the course docs →</a>
-        </p>
-      {% endif %}
 
       {% if family_starting_point or family_prerequisites %}
         <section class="family-chapter family-audience" aria-labelledby="audience-heading">
@@ -283,6 +278,23 @@
             </div>
           </div>
           {% include "courses/_certificate_preview.html" %}
+        </section>
+      {% endif %}
+
+      {% if family_docs_path %}
+        <section class="family-chapter family-docs" aria-labelledby="docs-heading">
+          <div class="band-head">
+            <div>
+              <h2 id="docs-heading">Course documentation</h2>
+              <p>Everything you need to follow the course — setup guides, homework submission, project rules, certificates, and troubleshooting.</p>
+            </div>
+          </div>
+          <div class="card">
+            <p>Read the full guide for environment setup, weekly module notes, peer-review grading rules, and answers to common technical issues.</p>
+            <div class="family-card-actions">
+              {% include "core/_button.html" with href=family_docs_path label="Open course docs" variant="secondary" %}
+            </div>
+          </div>
         </section>
       {% endif %}
 

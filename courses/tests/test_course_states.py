@@ -76,9 +76,21 @@ class CourseStateMatrixTests(SimpleTestCase):
         state = family_course_state([upcoming, old], TODAY, last_deadlines={})
 
         self.assertEqual(state.state, UPCOMING_ANNOUNCED)
+        self.assertTrue(state.starts_soon)
         self.assertEqual(
             state.hero_line, "Next cohort starts Mon 18 Jan 2027. Registration is open."
         )
+        self.assertEqual(state.primary_label, "Register for the 2027 cohort")
+        self.assertEqual(state.secondary_label, "")
+
+    def test_a_distant_announced_start_still_offers_self_paced_now(self):
+        upcoming = cohort(2, 2027, start=date(2027, 6, 1))
+        old = cohort(1, 2026, start=date(2026, 1, 12), end=date(2026, 5, 11), finished=True)
+
+        state = family_course_state([upcoming, old], TODAY, last_deadlines={})
+
+        self.assertEqual(state.state, UPCOMING_ANNOUNCED)
+        self.assertFalse(state.starts_soon)
         self.assertEqual(state.primary_label, "Register for the 2027 cohort")
         self.assertEqual(state.secondary_label, "Start self-paced now")
 
@@ -269,9 +281,19 @@ class FamilyPageStateTests(TestCase):
         starts = course_date(self.today + timedelta(days=40))
         self.assertIn(f"Next cohort starts {starts}. Registration is open.", hero)
         self.assertIn(">Register for the 2027 cohort</a>", hero)
-        self.assertIn(">Start self-paced now</a>", hero)
+        self.assertNotIn("Start self-paced now", hero)
         self.assertEqual(_h1(body), "Data Engineering Zoomcamp")
         self.assertTrue(_title(body).startswith("Data Engineering Zoomcamp 2027: "))
+
+    def test_upcoming_far_away_keeps_start_self_paced_now(self):
+        family = self.family("mlops-zoomcamp", "MLOps Zoomcamp", seo_year=2027)
+        self.live_cohort(family, 2027, start=self.today + timedelta(days=120))
+
+        body = self.get(family)
+        hero = _hero(body)
+
+        self.assertIn(">Register for the 2027 cohort</a>", hero)
+        self.assertIn(">Start self-paced now</a>", hero)
 
     def test_between_with_an_ended_cohort_that_is_not_next(self):
         family = self.family("ai-dev-tools-zoomcamp", "AI Dev Tools Zoomcamp")

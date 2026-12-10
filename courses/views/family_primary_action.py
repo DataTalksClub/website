@@ -362,7 +362,7 @@ def _state_action(
                 href, kind = reverse("cohort", args=[family_slug, cohort.identifier]), ENROLL
         if state == LIVE_RUNNING:
             secondary_href = PROGRAM_ANCHOR
-        else:
+        elif secondary_label:
             secondary_href, secondary_attrs = self_paced_href, self_paced_attrs
     elif state in (BETWEEN, SELF_PACED_ONLY):
         if href:

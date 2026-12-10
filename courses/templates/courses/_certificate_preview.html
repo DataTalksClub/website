@@ -1,12 +1,11 @@
 {% load static %}
 {% comment %}
   The certificate the platform issues, simplified from the template the real
-  ones render from (banner-generator: dtc-zoomcamp-certificate) — the white
-  sheet with its corner art, the DataTalks.Club logo, the statement of
-  accomplishment, the graduate's name between the triangle marks, the course
-  line and the instructor's signature.  The issued copy's specifics stay off
-  it: the QR code, the certificate number and the date belong to a
-  certificate that exists, not the promise of one.
+  ones render from (banner-generator: dtc-zoomcamp-certificate) — the textured
+  sheet with its corner stripes, the DataTalks.Club logo, the statement of
+  accomplishment, Rick Astley as the sample graduate between the triangle
+  marks, the course line, the instructor's signature and the sample
+  verification QR code.
 
   The course line reads `certificate_course_name` and falls back to the
   family's title, so both landing pages can include it without a with-block.
@@ -15,6 +14,21 @@
 {% endcomment %}
 <figure class="certificate-preview">
   <div class="certificate-preview-sheet">
+    <div class="certificate-preview-qr">
+      <img
+        class="certificate-preview-qr-img"
+        src="{% static 'courses/certificate-qr-rick.svg' %}"
+        alt="Sample certificate verification QR code"
+        loading="lazy"
+      >
+      <img
+        class="certificate-preview-qr-overlay"
+        src="{% static 'courses/certificate-qr-overlay.svg' %}"
+        alt=""
+        aria-hidden="true"
+        loading="lazy"
+      >
+    </div>
     <div class="certificate-preview-top">
       <img
         class="certificate-preview-logo"
@@ -33,7 +47,7 @@
           alt=""
           loading="lazy"
         >
-        <p class="certificate-preview-name">Your Name</p>
+        <p class="certificate-preview-name">Rick Astley</p>
         <img
           class="certificate-preview-name-deco"
           src="{% static 'courses/certificate-name-deco-right.svg' %}"
