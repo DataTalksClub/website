@@ -174,7 +174,8 @@ class CreateAccountCallsToActionTests(ProviderCacheResetTestCase):
 
         self.assertContains(
             response,
-            'class="signup-button interactive-lift" href="/accounts/signup/?next=%2Fcourses"',
+            'class="signup-button interactive-lift" href="/accounts/signup/?next=%2Fcourses"'
+            ' rel="nofollow"',
         )
         choice = self.client.get("/accounts/signup/?next=%2Fcourses")
         self.assertContains(choice, "/accounts/github/login/?next=%2Fcourses")

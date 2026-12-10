@@ -200,6 +200,10 @@ CACHEABLE_VIEWS = frozenset(
         # view keys it on the statistics cache's generation
         # (PAGE_DEPENDENCIES_ATTR), which rescoring replaces.
         "courses.views.homework_statistics.homework_statistics",
+        # A completed project's score statistics (intake 14588913): the same
+        # for every anonymous visitor, keyed on the statistics cache's
+        # generation (PAGE_DEPENDENCIES_ATTR).
+        "courses.views.project_statistics.project_statistics",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
         # Scores live in private learner rows that never bump the generation;
@@ -1069,6 +1073,7 @@ COUNT_FREE_VIEWS = frozenset(
         "courses.views.shared_course.shared_module_view",
         "courses.views.module_homework.module_homework_view",
         "courses.views.homework_statistics.homework_statistics",
+        "courses.views.project_statistics.project_statistics",
         "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",

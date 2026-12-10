@@ -50,6 +50,14 @@ class Command(BaseCommand):
             pause_seconds=float(options["pause"]),
             claim=not options["no_claim"],
         )
+        if result.claimed:
+            # The cohort dashboards' shared values (not page-cached: intake 2a615bbd).
+            from courses.views.dashboard import warm_cohort_dashboards
+
+            dashboards = warm_cohort_dashboards()
+            self.stdout.write(
+                "dashboards built={built} already={already} failed={failed}".format(**dashboards)
+            )
         self.stdout.write(
             f"claimed={result.claimed} candidates={result.candidates} stored={result.stored} "
             f"refreshed={result.refreshed} "

@@ -623,3 +623,86 @@ class AnonymousProjectListSharedRowsTests(TestCase):
         own_rows = {row.pk: row.own for row in own.context["submissions"]}
         self.assertTrue(own_rows[self.submissions[0].pk])
         self.assertFalse(any(row.own for row in anonymous.context["submissions"]))
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class AnonymousProjectStatsPageCacheTests(ProjectViewTestBase):
+    """Intake 14588913: the anonymous project stats page was always ``pcache=bypass``
+    and opened a primary transaction (``get_or_create``) on every view."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        self.create_existing_project_submission(project_score=7)
+        self.project.state = ProjectState.COMPLETED.value
+        self.project.save()
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def stats_url(self) -> str:
+        return reverse(
+            "cohort_project_statistics",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "project_slug": self.project.slug,
+            },
+        )
+
+    def test_first_anonymous_view_writes_nothing_and_sends_nothing_to_the_primary(self) -> None:
+        from courses.models.project import ProjectStatistics
+
+        with primary_routing() as primary:
+            response = self.client.get(self.stats_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        self.assertFalse(ProjectStatistics.objects.filter(project=self.project).exists())
+        self.assertEqual(response.context["stats"].total_submissions, 1)
+
+    def test_a_repeat_anonymous_view_is_served_from_the_page_cache(self) -> None:
+        first = self.client.get(self.stats_url())
+        self.assertEqual(first.status_code, 200)
+        self.assertNotEqual(first.headers.get("X-Page-Cache"), "HIT")
+
+        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+            second = self.client.get(self.stats_url())
+
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(primary, [])
+        self.assertEqual(_app_queries(captured), [])
+        self.assertEqual(second.content, first.content)
+
+    def test_a_new_submission_refreshes_the_stored_page(self) -> None:
+        self.client.get(self.stats_url())
+        self.assertEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
+
+        other = User.objects.create_user(username="second-author", password="12345")
+        enrollment = Enrollment.objects.create(student=other, course=self.course)
+        ProjectSubmission.objects.create(
+            project=self.project,
+            student=other,
+            enrollment=enrollment,
+            github_link="https://github.com/other/repo",
+            commit_id="abcdef1",
+            project_score=9,
+        )
+
+        after = self.client.get(self.stats_url())
+        self.assertNotEqual(after.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(after.context["stats"].total_submissions, 2)
+
+    def test_a_signed_in_view_is_never_stored_and_keeps_the_stored_row(self) -> None:
+        from courses.models.project import ProjectStatistics
+
+        self.client.get(self.stats_url())
+        self.client.login(**project_credentials)
+        signed_in = self.client.get(self.stats_url())
+        self.assertNotEqual(signed_in.headers.get("X-Page-Cache"), "HIT")
+        self.assertTrue(ProjectStatistics.objects.filter(project=self.project).exists())
+        self.client.logout()
+        # The stored row's write replaced the generation: the next anonymous view re-renders.
+        self.assertNotEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
