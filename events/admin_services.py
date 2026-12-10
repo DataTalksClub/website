@@ -40,6 +40,7 @@ from event_registrants.models import (
     RegistrationRule,
 )
 
+from . import publication
 from .cohorts import (
     QnaLink,
     UnknownEventCohort,
@@ -121,18 +122,21 @@ def _render_markdown(text: str) -> str:
     return str(_MARKDOWN(text))
 
 
-def _resolve_event(event_id: uuid.UUID | str | int) -> Event:
+def _resolve_event(
+    event_id: uuid.UUID | str | int, *, queryset: QuerySet[Event] | None = None
+) -> Event:
+    events = Event.objects.all() if queryset is None else queryset
     if isinstance(event_id, uuid.UUID):
-        event = Event.objects.filter(content_id=event_id).first()
+        event = events.filter(content_id=event_id).first()
     elif isinstance(event_id, int) or (isinstance(event_id, str) and event_id.isdigit()):
-        event = Event.objects.filter(public_id=int(event_id)).first()
+        event = events.filter(public_id=int(event_id)).first()
     elif isinstance(event_id, str):
         try:
             parsed = uuid.UUID(event_id)
         except ValueError:
-            event = Event.objects.filter(slug=event_id).first()
+            event = events.filter(slug=event_id).first()
         else:
-            event = Event.objects.filter(content_id=parsed).first()
+            event = events.filter(content_id=parsed).first()
     else:
         event = None
     if event is None:
@@ -514,12 +518,9 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "recording_url": event.recording_url,
         "tags": list(event.tags or []),
         "materials": list(event.materials or []),
-        "speakers": list(
-            EventHost.objects.filter(event=event)
-            .exclude(role="host")
-            .order_by("position", "pk")
-            .values_list("host__slug", flat=True)
-        ),
+        # The same rows serialize_admin_event lists (prefetched by
+        # admin_event_queryset), so a loaded event costs no statement here.
+        "speakers": [link.host.slug for link in _speaker_links(event)],
         "reminders_enabled": config.reminders_enabled if config is not None else None,
         "reminder_intervals": list(config.reminder_intervals) if config is not None else None,
         "sponsor_sharing_enabled": (config.sponsor_sharing_enabled if config is not None else None),
@@ -911,12 +912,16 @@ def update_event(
     target = event_id if event_id is not None else data.get("event_id")
     if target is None:
         raise EventAdminError("event_id is required.")
-    event = _resolve_event(target)
+    # Loaded once with everything the audit snapshots and the response read
+    # (intake 3d5da444: the edit ran 31 primary statements, re-reading the
+    # config, speakers, sponsors and cohort for each snapshot and the reply).
+    event = _resolve_event(target, queryset=admin_event_queryset())
     if data.get("publish") is False and is_published(event):
         return _unpublish_event(event, data, context=context)
     # An edit may carry an uploaded banner (as create does); it is optional.
     picture = _picture_from_payload(data["picture"]) if data.get("picture") is not None else None
     before = _audit_snapshot(event)
+    stored_event = _field_values(event)
 
     event_type, season, episode = decode_event_tags(event.tags)
     display_tags = [
@@ -942,21 +947,26 @@ def update_event(
         event.kind = str(data["kind"]).strip()
     if "platform" in data and data["platform"] is not None:
         event.platform = str(data["platform"]).strip()
+    # A schedule field sent with its current value is no reschedule: the
+    # calendar sequence moves only when the time or place really changes.
     if "start_datetime" in data and data["start_datetime"] is not None:
-        event.start_datetime = _parse_dt(data["start_datetime"], field="start_datetime")
-        schedule_changed = True
+        start = _parse_dt(data["start_datetime"], field="start_datetime")
+        schedule_changed = schedule_changed or start != event.start_datetime
+        event.start_datetime = start
     if "end_datetime" in data:
-        event.end_datetime = (
+        end = (
             _parse_dt(data["end_datetime"], field="end_datetime") if data["end_datetime"] else None
         )
-        schedule_changed = True
+        schedule_changed = schedule_changed or end != event.end_datetime
+        event.end_datetime = end
     if event.end_datetime is not None and event.end_datetime < event.start_datetime:
         raise EventAdminError("end_datetime must not precede start_datetime.")
     if "timezone" in data and data["timezone"] is not None:
         event.timezone = str(data["timezone"]).strip()
     if "location" in data and data["location"] is not None:
-        event.location = str(data["location"]).strip()
-        schedule_changed = True
+        location = str(data["location"]).strip()
+        schedule_changed = schedule_changed or location != event.location
+        event.location = location
     if "zoom_join_url" in data and data["zoom_join_url"] is not None:
         event.zoom_join_url = str(data["zoom_join_url"]).strip()
     if "recording_url" in data and data["recording_url"] is not None:
@@ -1009,15 +1019,22 @@ def update_event(
         event.ics_sequence += 1
     if picture is not None:
         _store_event_picture(event, picture)
-    event.save()
+    # An edit that changes no column writes no row (and bumps no cache).
+    if _field_values(event) != stored_event:
+        event.save()
 
     if "speakers" in data and data["speakers"] is not None:
         _sync_event_speakers(event, [str(item) for item in data["speakers"]])
+        _forget_loaded_relations(event, "speakers")
     if "sponsors" in data and data["sponsors"] is not None:
         _apply_sponsors(event, data["sponsors"])
-    _apply_cohort(event, data)
+        _forget_loaded_relations(event, "sponsors")
+    if "cohort" in data or data.get("cohort_qna_host") is not None:
+        _apply_cohort(event, data)
+        _forget_loaded_relations(event, "cohort")
 
     config = _operator_config(event)
+    stored_config = _field_values(config)
     if "reminder_intervals" in data:
         enabled, intervals = _normalize_reminder_intervals(data["reminder_intervals"])
         config.reminders_enabled = enabled
@@ -1028,22 +1045,49 @@ def update_event(
         config.collect_company = bool(data["collect_company"])
     if "sponsor_name" in data and data["sponsor_name"] is not None:
         config.sponsor_name = str(data["sponsor_name"]).strip()
-    config.save()
+    if _field_values(config) != stored_config:
+        config.save()
     _apply_registration_rule(event, data)
 
     if data.get("publish") is True and event.status == "draft":
         event = _publish(event)
     else:
         # An edit may not strip the type or the last speaker from any event,
-        # draft or published; the transaction rolls the whole edit back.
-        try:
-            require_publishable(event)
-        except EventNotPublishable as exc:
-            raise EventAdminError(exc.messages[0], code="event_not_publishable") from exc
+        # draft or published; the transaction rolls the whole edit back.  The
+        # speakers are the loaded ones (re-read when this edit replaced them).
+        gaps = [] if decode_event_tags(event.tags)[0] else [publication.TYPE]
+        if not _speaker_links(event):
+            gaps.append(publication.SPEAKERS)
+        if gaps:
+            raise EventAdminError(
+                EventNotPublishable(tuple(gaps)).messages[0], code="event_not_publishable"
+            )
 
     _consume_staged_picture(data.get("picture"))
     _audit_event_write(action="events.admin.updated", event=event, before=before, context=context)
     return {"event": serialize_admin_event(event, include_registrations=True)}
+
+
+def _field_values(instance: Any) -> dict[str, Any]:
+    """Every stored column of ``instance``, to tell whether an edit changed any."""
+
+    return {
+        field.attname: getattr(instance, field.attname)
+        for field in instance._meta.concrete_fields
+        if field.attname != "updated_at"
+    }
+
+
+def _forget_loaded_relations(event: Event, relation: str) -> None:
+    """Drop what :func:`admin_event_queryset` loaded for a relation this edit rewrote."""
+
+    if relation == "speakers":
+        event.__dict__.pop(_SPEAKER_LINKS_ATTR, None)
+        getattr(event, "_prefetched_objects_cache", {}).pop("event_host_links", None)
+    elif relation == "sponsors":
+        getattr(event, "_prefetched_objects_cache", {}).pop("event_sponsors", None)
+    elif relation == "cohort":
+        event._state.fields_cache.pop("cohort_link", None)
 
 
 def _unpublish_event(
