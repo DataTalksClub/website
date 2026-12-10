@@ -65,7 +65,9 @@
             {% url 'event-series-register' slug=series.slug as register_url %}
             {% if signup.registered %}
               <div class="callout callout-info series-registration" data-testid="series-registration-active">
-                <p><strong>You're registered for this series.</strong></p>
+                <p>
+                  <strong>You're registered for this series.</strong>
+                </p>
                 <p>New sessions you're eligible for are added to your registration automatically.</p>
                 <form method="post" action="{% url 'event-series-cancel' slug=series.slug %}">
                   {% csrf_token %}
@@ -109,7 +111,7 @@
             </p>
           </div>
           {% if signup.can_register and not signup.registered %}
-            <p class="series-registration-help">Sign up once for eligible upcoming sessions and any new sessions added to the series.</p>
+            <p class="series-description">Sign up once for eligible upcoming sessions and any new sessions added to the series.</p>
           {% endif %}
         </div>
       </section>

@@ -367,6 +367,21 @@ class SeriesMailTests(TestCase):
             event.audience_invitations.get().status, EventAudienceInvitation.Status.SUPPRESSED
         )
 
+    def test_future_legacy_published_session_keeps_the_queued_cohort_invitation(self):
+        self._signup("eligible")
+        event = publish_event(self._draft())
+        self._capture_invitations(event)
+        Event.objects.filter(pk=event.pk).update(status="completed")
+
+        self._run_batch(COHORT_SESSION_INVITATION)
+
+        self.assertEqual(len(self.relay.batches), 1)
+        batch = self.relay.batches[0]
+        self.assertEqual(
+            [member["email"] for member in batch["members"]], ["eligible@example.invalid"]
+        )
+        self.assertEqual(batch["context"]["event_url"], event_page_url(event))
+
     def test_explicit_cohort_is_selected_before_deduplicating_linked_cohorts(self):
         CohortSignupEvents.objects.create(cohort=self.other_cohort, event_series=self.series)
         self._signup("current")

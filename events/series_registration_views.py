@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from community_base.events.models import EventSeries
-from community_base.events.registration import cancel_series_registration, register_for_series
+from community_base.events.registration import cancel_series_registration
 from community_base.kernel.access import can_access
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpRequest, HttpResponse
@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from accounts.navigation import login_url_for_path
 from onboarding import entry
 
-from .registration import skip_series_session
+from .registration import register_for_event_series, skip_series_session
 from .series_registration import series_signup_available
 
 
@@ -43,7 +43,7 @@ def register(request: HttpRequest, slug: str) -> HttpResponse:
         return entry.begin(
             request, "series", context={"series": str(series.pk)}, email=request.user.email
         )
-    register_for_series(series, request.user)
+    register_for_event_series(series, request.user)
     return redirect(page)
 
 

@@ -20,6 +20,7 @@ from django.utils import timezone
 
 from accounts.models import User
 from event_registrants.models import EventRegistrationMeta
+from events.identity import encode_event_tags
 from onboarding.models import EntranceAnswers
 
 
@@ -57,7 +58,7 @@ class StandingSeriesTests(TestCase):
                 "start_datetime": now + timedelta(days=3),
                 "end_datetime": now + timedelta(days=3, hours=1),
                 "status": "upcoming",
-                "tags": ["dtc_type:webinar"],
+                "tags": encode_event_tags(event_type="webinar", season=None, episode=None),
                 "event_series": self.series,
                 "series_position": self.series.events.count() + 1,
                 "public_id": 8960 + self.series.events.count(),
@@ -108,6 +109,46 @@ class StandingSeriesTests(TestCase):
         from events.series_registration import may_enroll_series_member
 
         self.assertFalse(may_enroll_series_member(self.member, event))
+
+    def test_skip_accepts_a_legacy_published_session_that_has_not_started(self):
+        event = self.event("legacy-published")
+        self.client.force_login(self.member)
+        self.assertRedirects(self.client.post(self.register), self.page)
+        seat = EventRegistration.objects.get(event=event, user=self.member)
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+        Event.objects.filter(pk=event.pk).update(status="completed")
+
+        skip = reverse(
+            "event-series-skip", kwargs={"slug": self.series.slug, "public_id": event.public_id}
+        )
+        self.assertRedirects(self.client.post(skip), self.page)
+        seat.refresh_from_db()
+        self.assertEqual(seat.status, EventRegistration.Status.CANCELLED)
+        self.assertTrue(
+            SeriesOccurrenceOptOut.objects.filter(event=event, user=self.member).exists()
+        )
+
+    def test_signup_seats_future_legacy_published_session_without_queueing_invitations(self):
+        from community_base.jobs.models import JobIntent
+
+        future = self.event("legacy-future", status="completed")
+        previous_start = timezone.now() - timedelta(days=2)
+        previous = self.event(
+            "legacy-previous",
+            status="completed",
+            start_datetime=previous_start,
+            end_datetime=previous_start + timedelta(hours=1),
+        )
+        self.client.force_login(self.member)
+
+        self.assertRedirects(self.client.post(self.register), self.page)
+
+        future.refresh_from_db()
+        previous.refresh_from_db()
+        self.assertEqual((future.status, previous.status), ("upcoming", "completed"))
+        seats = EventRegistration.objects.filter(user=self.member)
+        self.assertEqual(list(seats.values_list("event_id", "status")), [(future.pk, "confirmed")])
+        self.assertFalse(JobIntent.objects.filter(handler="events.invite_audiences").exists())
 
     def test_signed_in_view_has_csrf_and_retains_individual_skip_after_explicit_rejoin(self):
         first = self.event("native-first")

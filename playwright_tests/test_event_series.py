@@ -154,7 +154,8 @@ def test_signed_in_series_registration_design_and_cancel(page: Page, live_server
     page.goto(series_url)
     page.get_by_role("button", name="Register for all sessions").click()
     expect(page.get_by_test_id("series-registration-active")).to_be_visible()
-    expect(page.get_by_role("button", name=f"Skip this session: {upcoming.title}")).to_be_visible()
+    skip = page.get_by_role("button", name=f"Skip this session: {upcoming.title}")
+    expect(skip).to_be_visible()
 
     screenshots_dir = Path(".tmp/event-series-review")
     screenshots_dir.mkdir(parents=True, exist_ok=True)
@@ -169,6 +170,8 @@ def test_signed_in_series_registration_design_and_cancel(page: Page, live_server
                 path=str(screenshots_dir / f"series-registered-{width}x{height}-viewport.png")
             )
 
+    skip.click()
+    expect(page.get_by_test_id("series-upcoming-section")).to_contain_text("Skipped")
     page.get_by_role("button", name="Cancel series registration").click()
     expect(page.get_by_role("button", name="Register for all sessions")).to_be_visible()
     expect(page.get_by_test_id("series-registration-active")).to_have_count(0)

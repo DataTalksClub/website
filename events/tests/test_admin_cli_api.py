@@ -126,18 +126,20 @@ class EventAdminAPITests(TestCase):
         EmailAddress.objects.create(user=attendee, email=attendee.email, verified=True)
         SeriesRegistration.objects.create(series=series, user=attendee)
         published = create_event(_payload(title="Already published session"))["event"]
+        legacy = create_event(_payload(title="Legacy published session"))["event"]
+        Event.objects.filter(content_id=legacy["id"]).update(status="completed")
         draft = create_event(_payload(title="Draft session", publish=False))["event"]
 
         api_attach = reverse("api:admin-event-series-attach", kwargs={"series_ref": series.slug})
-        attach_payload = {"event_id": published["id"]}
-        for _ in range(2):
+        for event_id in (published["id"], legacy["id"], published["id"], legacy["id"]):
             attached = self.client.post(
                 api_attach,
-                data=attach_payload,
+                data={"event_id": event_id},
                 content_type="application/json",
                 headers=self.auth_headers,
             )
             self.assertEqual(attached.status_code, 200, attached.content)
+        self.assertEqual(Event.objects.get(content_id=legacy["id"]).status, "upcoming")
 
         self.client.force_login(self.operator)
         studio_attach = reverse("studio:event-series-attach", kwargs={"series_ref": series.slug})
@@ -157,22 +159,22 @@ class EventAdminAPITests(TestCase):
                 str(content_id)
                 for content_id in seats.values_list("registration__event__content_id", flat=True)
             },
-            {published["id"], draft["id"]},
+            {published["id"], legacy["id"], draft["id"]},
         )
         self.assertEqual(
-            seats.filter(registration__status=EventRegistration.Status.CONFIRMED).count(), 2
+            seats.filter(registration__status=EventRegistration.Status.CONFIRMED).count(), 3
         )
         jobs = JobIntent.objects.filter(
             handler="events.invite_audiences", payload__series_id=series.pk
         )
-        self.assertEqual(jobs.count(), 2)
+        self.assertEqual(jobs.count(), 3)
         for job in jobs:
             self.assertEqual(run_intent(job.pk), "succeeded")
 
         invitations = EventAudienceInvitation.objects.select_related("delivery", "event").filter(
             event__event_series=series
         )
-        self.assertEqual(len(invitations), 2)
+        self.assertEqual(len(invitations), 3)
         self.assertEqual({invite.recipient_email for invite in invitations}, {learner.email})
         for invite in invitations:
             self.assertEqual(

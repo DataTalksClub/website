@@ -15,7 +15,7 @@ from community_base.events.models import (
     EventSeries,
 )
 from community_base.events.series_lookup import EventSeriesLookupStatus, resolve_event_series
-from community_base.events.services import attach_event_to_series, detach_event_from_series
+from community_base.events.services import detach_event_from_series
 from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
@@ -25,6 +25,7 @@ from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent
 
 from .admin_services import EventAdminError
+from .registration import attach_series_session
 
 _VALID_VISIBILITIES = {choice for choice, _ in EVENT_SERIES_VISIBILITY_CHOICES}
 _VALID_CADENCES = {choice for choice, _ in SERIES_CADENCES}
@@ -307,7 +308,7 @@ def attach_event_to_series_admin(
     event = _require_event(payload.get("event_id") or payload.get("event"))
     position = _parse_optional_int(payload.get("position"), field="position")
     try:
-        event = attach_event_to_series(event, series, position=position)
+        event = attach_series_session(event, series, position=position)
     except DjangoValidationError as exc:
         raise EventAdminError("; ".join(exc.messages), status=400, code="validation_error") from exc
     _audit(

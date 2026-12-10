@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from community_base.events.models import EventSeries
-from community_base.events.registration import register_for_series
 from community_base.kernel.access import can_access
 from django.core.exceptions import ValidationError
 from django.urls import reverse
@@ -54,6 +53,8 @@ class SeriesHandler(HandlerBase):
         )
 
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
+        from events.registration import register_for_event_series
+
         series = _active_series(intent.context or {})
         if series is None or not can_access(user, series):
             return CompletionResult(
@@ -61,7 +62,7 @@ class SeriesHandler(HandlerBase):
                 message="This event series is no longer available.",
                 followup=False,
             )
-        register_for_series(series, user)
+        register_for_event_series(series, user)
         return CompletionResult(
             url=reverse("event-series-detail", kwargs={"slug": series.slug}),
             message=f"You're registered for {series.name}.",

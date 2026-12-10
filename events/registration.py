@@ -17,7 +17,7 @@ one is left as it is.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
@@ -25,10 +25,17 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from events.lifecycle import UPCOMING, status_q
+from events.lifecycle import (
+    IN_PROGRESS,
+    PUBLISHED_STATUS,
+    PUBLISHED_STATUSES,
+    UPCOMING,
+    is_published,
+    status_q,
+)
 
 if TYPE_CHECKING:
-    from community_base.events.models import EventSeries
+    from community_base.events.models import Event, EventSeries
 
 #: How long the link in an email registration's confirmation message works.
 EVENT_VERIFICATION_TTL = timedelta(hours=24)
@@ -243,6 +250,64 @@ def register_seat(
         # told after commit (once per registration version).
         queue_event_newsletter_consent(registration)
     return Seat(registration, created, confirmed_before)
+
+
+def normalize_future_published_event(event: Event, *, now: datetime) -> None:
+    """Canonicalize one locked legacy occurrence without republishing it."""
+
+    if event.status == PUBLISHED_STATUS or not is_published(event) or event.start_datetime <= now:
+        return
+    from community_base.events.models import Event
+
+    from events.publication import completeness_gaps
+
+    if completeness_gaps(event):
+        return
+    # A value-only update leaves publication hooks on the actual publish or attach.
+    updated = Event.objects.filter(
+        pk=event.pk, status=event.status, start_datetime__gt=timezone.now()
+    ).update(status=PUBLISHED_STATUS)
+    if updated:
+        event.status = PUBLISHED_STATUS
+
+
+@transaction.atomic
+def register_for_event_series(series: EventSeries, user: Any) -> None:
+    """Subscribe through the package, recognizing DTC's legacy publication value."""
+
+    from community_base.events.models import EventSeries
+    from community_base.events.registration import register_for_series
+
+    series = EventSeries.objects.select_for_update(of=("self",), no_key=True).get(pk=series.pk)
+    now = timezone.now()
+    legacy = series.events.filter(status__in=PUBLISHED_STATUSES, start_datetime__gt=now).exclude(
+        status=PUBLISHED_STATUS
+    )
+    if legacy.exists():
+        # Take occurrence locks in the same chronological order as the package
+        # and course signup, before either legacy or ordinary seats can change.
+        active = (
+            series.events.select_for_update(of=("self",))
+            .filter(status_q(UPCOMING, now) | status_q(IN_PROGRESS, now))
+            .order_by("start_datetime", "pk")
+        )
+        for event in active:
+            normalize_future_published_event(event, now=now)
+    register_for_series(series, user)
+
+
+@transaction.atomic
+def attach_series_session(event: Event, series: EventSeries, *, position: int | None) -> Event:
+    """Attach through the package after canonicalizing a newly linked legacy session."""
+
+    from community_base.events.models import Event, EventSeries
+    from community_base.events.services import attach_event_to_series
+
+    series = EventSeries.objects.select_for_update(of=("self",), no_key=True).get(pk=series.pk)
+    event = Event.objects.select_for_update(of=("self",)).get(pk=event.pk)
+    if event.event_series_id != series.pk:
+        normalize_future_published_event(event, now=timezone.now())
+    return attach_event_to_series(event, series, position=position)
 
 
 @transaction.atomic

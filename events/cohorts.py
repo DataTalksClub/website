@@ -29,6 +29,7 @@ from event_qna.models import EventQnaSession
 from event_registrants.models import EventCohort
 
 from .lifecycle import has_ended, is_published
+from .registration import normalize_future_published_event
 
 #: The admin API and the ``dtc`` CLI name a cohort ``<course-slug>/<cohort-identifier>``,
 #: the same two segments as its public page ``/courses/<course-slug>/<cohort-identifier>``.
@@ -191,10 +192,13 @@ def ensure_cohort_series(cohort: Any, event: Event) -> None:
         return
     if signup.event_series_id is None:
         CohortSignupEvents.objects.filter(pk=signup.pk).update(event_series_id=report.series_id)
-    event.refresh_from_db(fields=("event_series", "series_position"))
+    event.refresh_from_db(
+        fields=("event_series", "series_position", "status", "start_datetime", "end_datetime")
+    )
     # This is the live assignment path. The historical backfill calls the
     # reconciliation helper directly, without triggering invitations.
     if event.pk in report.linked_event_ids and event.event_series_id == report.series_id:
+        normalize_future_published_event(event, now=timezone.now())
         series_occurrence_joined(event)
 
 
