@@ -105,6 +105,24 @@ class CourseCatalogAdminApiTests(TestCase):
         self.assertEqual(body["outcome"], "")
         self.assertEqual(body["level"], "experienced")
         self.assertEqual(body["duration_weeks"], 4)
+        self.assertIs(body["duration_from_cohort_dates"], False)
+
+    def test_update_turns_the_cohort_span_length_on_and_off(self) -> None:
+        url = "/api/v1/admin/courses/media-agents/catalog"
+        turned_on = self.patch(url, {"duration_from_cohort_dates": True})
+
+        self.assertEqual(turned_on.status_code, 200, turned_on.content)
+        self.assertEqual(turned_on.json()["changed"], ["duration_from_cohort_dates"])
+        self.assertIs(turned_on.json()["duration_from_cohort_dates"], True)
+        self.course.refresh_from_db()
+        self.assertTrue(self.course.catalog_duration_from_cohort_dates)
+        self.assertEqual(self.course.catalog_duration_weeks, 4)
+
+        turned_off = self.patch(url, {"duration_from_cohort_dates": False})
+
+        self.assertEqual(turned_off.json()["duration_from_cohort_dates"], False)
+        self.course.refresh_from_db()
+        self.assertFalse(self.course.catalog_duration_from_cohort_dates)
 
     def test_update_changes_only_named_fields(self) -> None:
         response = self.patch(
@@ -124,6 +142,7 @@ class CourseCatalogAdminApiTests(TestCase):
             ({}, "empty_update"),
             ({"level": "guru"}, "validation_error"),
             ({"duration_weeks": 0}, "invalid_field"),
+            ({"duration_from_cohort_dates": "yes"}, "invalid_field"),
             ({"tools": "Docker"}, "invalid_field"),
             ({"outcome": "x", "fits": ["astronaut"]}, "validation_error"),
         ):

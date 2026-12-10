@@ -883,16 +883,30 @@ def test_courses_catalog_show_and_update_commands() -> None:
         )
         empty = runner.invoke(cli, ["courses", "update", "media"])
         bad = runner.invoke(cli, ["courses", "update", "media", "--duration-weeks", "x"])
-    for result in (listed, missing, shown, updated):
+        span = runner.invoke(
+            cli, ["courses", "update", "de-zoomcamp", "--duration-from-cohort-dates", "on"]
+        )
+        curriculum = runner.invoke(
+            cli, ["courses", "update", "de-zoomcamp", "--duration-from-cohort-dates", "off"]
+        )
+    for result in (listed, missing, shown, updated, span, curriculum):
         assert result.exit_code == 0, result.output
     assert len(json.loads(listed.output)) == 2
     assert [row["course"] for row in json.loads(missing.output)] == ["media"]
     assert json.loads(shown.output)["course"] == "media"
     fake_client.get.assert_any_call("/api/v1/admin/course-catalog")
     fake_client.get.assert_any_call("/api/v1/admin/courses/media/catalog")
-    fake_client.patch.assert_called_once_with(
+    fake_client.patch.assert_any_call(
         "/api/v1/admin/courses/media/catalog",
         json_body={"outcome": "Ship agents.", "duration_weeks": 4, "tools": ["Modal", "Python"]},
+    )
+    fake_client.patch.assert_any_call(
+        "/api/v1/admin/courses/de-zoomcamp/catalog",
+        json_body={"duration_from_cohort_dates": True},
+    )
+    fake_client.patch.assert_any_call(
+        "/api/v1/admin/courses/de-zoomcamp/catalog",
+        json_body={"duration_from_cohort_dates": False},
     )
     assert json.loads(updated.output)["changed"] == ["outcome"]
     assert empty.exit_code != 0

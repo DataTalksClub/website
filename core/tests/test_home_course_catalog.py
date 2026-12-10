@@ -495,6 +495,20 @@ class HomepageCourseStateTests(TestCase):
         self.assertNotIn("weeks", bare_card)
         self.assertNotIn("None", bare_card)
 
+    def test_a_recorded_family_says_its_cohorts_span_on_its_card(self) -> None:
+        # DE Zoomcamp 2027: its six modules would say 10 weeks, but it runs 12
+        # (18 Jan to 12 Apr, through the final review) and is recorded to say so.
+        family = make_family("de-zoomcamp", "Data Engineering Zoomcamp")
+        family.catalog_duration_from_cohort_dates = True
+        family.save(update_fields=["catalog_duration_from_cohort_dates"])
+        make_shared_modules(family, 6)
+        _edit(
+            make_cohort(family, self._day(20).year, start_date=self._day(20)),
+            end_date=self._day(20 + 84),
+        )
+
+        self.assertIn("12 weeks", self._entry("de-zoomcamp").facts)
+
     def test_the_homepage_facts_are_the_courses_catalogue_cards_facts(self) -> None:
         """One reading: the band and ``/courses`` cannot disagree about a family."""
 

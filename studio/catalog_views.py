@@ -8,6 +8,7 @@ from community_base.kernel.services import ServiceContext
 from django.http import HttpRequest, JsonResponse
 
 from courses.services.course_catalog_admin import (
+    BOOL_FIELDS,
     PROJECT_WRITABLE_FIELDS,
     WRITABLE_FIELDS,
     CourseCatalogError,
@@ -25,7 +26,10 @@ def _error(exc: CourseCatalogError) -> JsonResponse:
 
 
 def _form_payload(request: HttpRequest) -> dict[str, Any]:
-    """Form posts carry strings; lists are comma-separated, a blank length clears it."""
+    """Form posts carry strings; lists are comma-separated, a blank length clears it.
+
+    A checkbox posts ``on`` when ticked and anything else (``off``, blank) for no.
+    """
 
     payload: dict[str, Any] = {}
     for field in WRITABLE_FIELDS:
@@ -36,6 +40,8 @@ def _form_payload(request: HttpRequest) -> dict[str, Any]:
             payload[field] = [item.strip() for item in value.split(",") if item.strip()]
         elif field == "duration_weeks":
             payload[field] = int(value) if value.strip().isdigit() else None
+        elif field in BOOL_FIELDS:
+            payload[field] = value.strip().lower() == "on"
         else:
             payload[field] = value
     return payload

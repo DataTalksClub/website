@@ -134,6 +134,12 @@ def show_cmd(family_slug: str) -> None:
 @click.option("--topic", default=None, help="Catalogue topic key, e.g. llm-ai ('' clears).")
 @click.option("--level", type=click.Choice(LEVELS), default=None, help="'' clears.")
 @click.option("--duration-weeks", default=None, help="Typical cohort length; 'none' clears.")
+@click.option(
+    "--duration-from-cohort-dates",
+    default=None,
+    type=click.Choice(["on", "off"]),
+    help="State the cohort's own length (start date to end date) instead of the curriculum's.",
+)
 @click.option("--hours-per-week", default=None, help='Weekly time, e.g. "8–10".')
 @click.option("--tools", default=None, help='Comma-separated key tools, e.g. "Docker,dbt".')
 @click.option("--project", default=None, help='One line shown as "You will build ...".')
@@ -145,6 +151,7 @@ def update_cmd(
     topic: str | None,
     level: str | None,
     duration_weeks: str | None,
+    duration_from_cohort_dates: str | None,
     hours_per_week: str | None,
     tools: str | None,
     project: str | None,
@@ -162,6 +169,8 @@ def update_cmd(
     ):
         if value is not None:
             body[key] = value
+    if duration_from_cohort_dates is not None:
+        body["duration_from_cohort_dates"] = duration_from_cohort_dates == "on"
     if duration_weeks is not None:
         raw = duration_weeks.strip().lower()
         if raw in {"", "none", "null"}:

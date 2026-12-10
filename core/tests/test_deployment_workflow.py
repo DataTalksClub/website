@@ -247,7 +247,11 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Course-family sponsors (courses.CourseSponsor, dtc courses sponsors) join
 # strict mypy (configuration only, no dependency change).
 # Intake 5e92fca7: the course event series backfill joins strict mypy (configuration only).
-STUDIO_COURSES_PYPROJECT_SHA256 = "81912553f6f7df4946a5c86b3545ccc0d198f69b280363726da265789d5e5002"
+# Intake 763286ac enrolls the family page's Course schema module and its test in
+# strict mypy (configuration only, no dependency change). This seal also covers
+# #704's five deadline-automation opt-ins and its community-base v0.5.53 pin,
+# which reached main without one.
+STUDIO_COURSES_PYPROJECT_SHA256 = "7a08bda8842566d7ebd3ca68dafd97536dadf09f6abbfb89cd9f6114bc8bb250"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -279,8 +283,11 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "81912553f6f7df4946a5c86b3545ccc0d198f69b28036
 # moves only the community-base entry; nothing else in it moves.
 # Intake 14588913: v0.5.48 -> v0.5.48.1 (device-login pending polls from the
 # cache, c6be5b8e) moves only the community-base entry; nothing else in it moves.
+# Issue #704: v0.5.52 -> v0.5.53 (deadline automation, 72b9372a) moves only the
+# community-base entry; nothing else in it moves. It reached main without a
+# seal and is sealed with intake 763286ac's pyproject opt-ins.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "c4ec394dd64f7be4ac538549cbc4f0f59685916f22567c43def26f6b110dbb82"
+    "d812572a3138de48c67b19b607a2e88ffc5a7c2f340e04394cbb1dd676192ca4"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

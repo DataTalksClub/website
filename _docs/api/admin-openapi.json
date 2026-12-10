@@ -264,6 +264,10 @@
           "description": {
             "type": "string"
           },
+          "duration_from_cohort_dates": {
+            "description": "The family states its cohort's own span (start date to end date) as its length, instead of the length computed from its curriculum.",
+            "type": "boolean"
+          },
           "duration_weeks": {
             "type": [
               "integer",
@@ -319,6 +323,9 @@
         "properties": {
           "description": {
             "type": "string"
+          },
+          "duration_from_cohort_dates": {
+            "type": "boolean"
           },
           "duration_weeks": {
             "minimum": 1,
