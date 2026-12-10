@@ -20,6 +20,7 @@ from playwright.sync_api import Page, ViewportSize, expect
 
 from accounts.models import User
 from courses.models import Cohort, CourseRegistration, RegistrationCampaign
+from courses.services.invite_links import invite_code_for
 from event_registrants.models import EventOperatorConfig, RegistrationRule
 from events.identity import canonical_detail_path, create_event_identity
 from playwright_tests.accessibility_support import assert_accessible_page
@@ -78,6 +79,7 @@ def _gated_event() -> str:
             username=name, email=f"{name}@example.com", password="x", first_name=name.title()
         )
         own = _registration(campaign, user.email, user=user)
+        invite_code_for(user)
         for index in range(invites):
             _registration(campaign, f"{name}-friend{index}@example.com", referred_by=own)
     User.objects.create_user(username="zero", email="zero@example.com", password="x")

@@ -10,19 +10,20 @@ statement would go.  Captured before the change in this harness: confirm
 course member 44, course visitor 53, Slack visitor 54; submit course member
 22, course visitor 17, Slack member at once 47.
 
-``pg_current_wal_lsn()`` for the read-your-own-writes cookie is production's
-one extra statement and is outside these counts; the runtime settings are
-read once per stamp TTL per process in production and are warm here.
+On PostgreSQL the counts include the WAL position read for the
+read-your-own-writes cookie. The runtime settings are warm here, as on
+requests within the production cache's stamp TTL.
 """
 
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -32,15 +33,15 @@ from community_base.mail.models import EmailDelivery
 from django.conf import settings
 from django.core.cache import cache
 from django.db import close_old_connections, connection, connections, transaction
+from django.http import HttpResponse
 from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
-from django.urls import reverse
+from django.urls import include, path, resolve, reverse
 from django.utils import timezone
 
 from accounts.models import User
 from accounts.services.newsletter_relay import CHECKED_CONSENT_HANDLER
 from accounts.tests.test_signin_phases import routed_statements
 from core.db_router import READ_YOUR_OWN_WRITES_COOKIE, _reads_replica_until_write
-from core.runtime_config import get_bool_setting
 from courses.email_validation import clear_mx_cache
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.email_verification import EmailVerification
@@ -49,6 +50,7 @@ from event_registrants.models import CohortSignupEvents
 from event_registrants.signup_events import HANDLER as SIGNUP_EVENTS_HANDLER
 from onboarding import jobs, services
 from onboarding.models import EntranceAnswers, PendingIntent
+from onboarding.views import OUTCOME_ENVIRON_KEY
 from slack_access.models import Application, MonitorState
 
 ANSWERS = {"who": "A synthetic learner", "what": "Synthetic data", "work": "Synthetic Uni"}
@@ -57,10 +59,6 @@ CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 #: AC1: a confirming course request at most 24 on the primary; Slack 20.
 CONFIRM_COURSE_BUDGET = 24
 CONFIRM_SLACK_BUDGET = 20
-#: A Slack confirm that also creates the account and signs it in adds the
-#: account's own writes and the sign-in (owned by the sign-up path, intakes
-#: 921b7eb3 and f4482c77): 28 here, from 54.
-CONFIRM_SLACK_NEW_ACCOUNT_BUDGET = 28
 #: AC2: a submit that mails the link at most 9; a Slack submit completing at once 20.
 SUBMIT_MAILS_LINK_BUDGET = 9
 SUBMIT_SLACK_AT_ONCE_BUDGET = 20
@@ -126,11 +124,8 @@ class _OnboardingHarness:
         with (
             override_settings(COMMUNITY_BASE=_relay_settings()),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
-            patch("core.db_router.primary_wal_lsn", return_value=None),
+            patch("core.db_router._postgres", return_value=connection.vendor == "postgresql"),
         ):
-            # Production reads the runtime settings once per stamp TTL per
-            # process; override_settings above resets that cache.
-            get_bool_setting("relay.transactional_dry_run")
             with routed_statements() as routed:
                 response = client.post(path, data)
         return response, routed
@@ -171,6 +166,7 @@ class _OnboardingHarness:
         self.click(client, email)
 
 
+@unittest.skipUnless(connection.vendor == "postgresql", "measures PostgreSQL round trips")
 class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
     def setUp(self) -> None:
         cache.clear()
@@ -195,6 +191,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         response, routed = self.course_submit(client, email, member=True)
         self.assertEqual(response.status_code, 302)
         self.assertIn("/onboarding/sent/", response["Location"])
+        self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "link_queued")
         primary = _real(routed.primary)
         self.assertLessEqual(len(primary), SUBMIT_MAILS_LINK_BUDGET, routed.describe())
         self.assert_no_purge(primary)
@@ -225,6 +222,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         client.force_login(self.member(email))
         response, routed = self.routed(client, "/onboarding/slack/", dict(ANSWERS))
         self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
         primary = _real(routed.primary)
         self.assertLessEqual(len(primary), SUBMIT_SLACK_AT_ONCE_BUDGET, routed.describe())
         self.assert_no_purge(primary)
@@ -303,15 +301,15 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertTrue([sql for sql in standby if "django_session" in sql])
         self.assertTrue([sql for sql in standby if '"onboarding_pendingintent"' in sql])
         # No second lock of the address after the click's own upsert.
-        self.assertEqual(len([sql for sql in primary if '"courses_emailverification"' in sql]), 1)
+        self.assertFalse(
+            [sql for sql in primary if '"courses_emailverification"' in sql and "FOR UPDATE" in sql]
+        )
 
     def test_course_visitor_confirm(self) -> None:
         CohortSignupEvents.objects.create(cohort=self.cohort)
         email = _address("visitor-confirm")
         self.course_submit(Client(), email, member=False)
-        # The link opens from the mail app: a browser without the submit's
-        # session.  The same browser adds Django's session rotation on
-        # sign-in (one DELETE of the old session row): 25.
+        # A link opened from the mail app can have a fresh browser session.
         response, routed = self.click(Client(), email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
@@ -326,7 +324,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET + 1, routed.describe())
+        self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET, routed.describe())
         self.assert_course_confirmed(email)
 
     def test_confirm_clicked_twice_makes_one_registration_and_one_mail(self) -> None:
@@ -337,6 +335,8 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         second, routed = self.click(client, email)
         self.assertEqual(first.status_code, 302)
         self.assertEqual(second.status_code, 302)
+        self.assertEqual(first.wsgi_request.META[OUTCOME_ENVIRON_KEY], "confirmed")
+        self.assertEqual(second.wsgi_request.META[OUTCOME_ENVIRON_KEY], "replayed")
         self.assertEqual(CourseRegistration.objects.filter(email_normalized=email).count(), 1)
         registration = CourseRegistration.objects.get(email_normalized=email)
         self.assertEqual(
@@ -371,9 +371,12 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), CONFIRM_SLACK_NEW_ACCOUNT_BUDGET, routed.describe())
+        self.assertLessEqual(len(primary), CONFIRM_SLACK_BUDGET, routed.describe())
         intent = PendingIntent.objects.get(email_normalized=email)
         self.assertIsNotNone(intent.completed_at)
+        self.assertEqual(Application.objects.filter(user__email=email).count(), 1)
+        self.assertTrue(EmailAddress.objects.filter(user=intent.user, verified=True).exists())
+        self.assertEqual(EntranceAnswers.objects.get(user=intent.user).who, ANSWERS["who"])
         self.assert_lock_not_held_across_mail(primary)
 
     # -- AC3: the standby, and a token it has not replayed yet ---------------
@@ -415,27 +418,58 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         ]
         self.assertEqual(lookups, ["standby", "primary"], routed.describe())
 
+    def test_a_replaced_token_still_on_the_standby_cannot_mutate_the_intent(self) -> None:
+        email = _address("old-token")
+        client = Client()
+        self.course_submit(client, email, member=False)
+        old_path = _confirm_path(email)
+        old_intent = PendingIntent.objects.get(email_normalized=email)
+        services.resend(old_intent, now=timezone.now() + services.RESEND_COOLDOWN)
+        with patch.object(services, "intent_for_token", return_value=old_intent):
+            for data in ({}, {"action": "resend"}, {"action": "decline"}):
+                with self.subTest(data=data):
+                    self.assertEqual(client.post(old_path, data).status_code, 404)
+        self.assertTrue(PendingIntent.objects.filter(pk=old_intent.pk, completed_at=None).exists())
+        response, _ = self.click(client, email)
+        self.assertEqual(response.status_code, 302)
+
 
 class ReplicaRouteNameTests(TestCase):
     """AC3: only the onboarding app's ``start`` and ``confirm`` read the standby."""
 
     def test_onboarding_routes_read_the_standby_until_they_write(self) -> None:
         factory = RequestFactory()
-        for path in ("/onboarding/slack/", "/onboarding/course/", "/onboarding/confirm/abc/"):
-            with self.subTest(path=path):
-                self.assertTrue(_reads_replica_until_write(factory.post(path)))
+        for url in ("/onboarding/slack/", "/onboarding/course/", "/onboarding/confirm/abc/"):
+            with self.subTest(url=url):
+                self.assertTrue(_reads_replica_until_write(factory.post(url)))
 
     def test_another_apps_confirm_route_is_not_affected(self) -> None:
         factory = RequestFactory()
-        path = reverse("surveys:confirm", args=["a-survey", "a-token"])
-        self.assertTrue(path.endswith("/confirm/a-token/"))
-        self.assertFalse(_reads_replica_until_write(factory.post(path)))
-        for path in (
+        survey_confirm = reverse("surveys:confirm", args=["a-survey", "a-token"])
+        self.assertTrue(survey_confirm.endswith("/confirm/a-token/"))
+        self.assertFalse(_reads_replica_until_write(factory.post(survey_confirm)))
+        for url in (
             reverse("onboarding:sent", args=["00000000-0000-0000-0000-000000000000"]),
             reverse("onboarding:done", args=["00000000-0000-0000-0000-000000000000"]),
         ):
-            with self.subTest(path=path):
-                self.assertFalse(_reads_replica_until_write(factory.post(path)))
+            with self.subTest(url=url):
+                self.assertFalse(_reads_replica_until_write(factory.post(url)))
+
+    def test_another_apps_start_route_is_not_affected(self) -> None:
+        urlconf = ModuleType("test_unrelated_onboarding_urls")
+        urlconf.__dict__["urlpatterns"] = (
+            path(
+                "other/",
+                include(([path("start/", lambda request: HttpResponse(), name="start")], "other")),
+            ),
+        )
+        request = RequestFactory().post("/other/start/")
+        with (
+            patch.dict(sys.modules, {urlconf.__name__: urlconf}),
+            override_settings(ROOT_URLCONF=urlconf.__name__),
+        ):
+            self.assertEqual(resolve(request.path_info).view_name, "other:start")
+            self.assertFalse(_reads_replica_until_write(request))
 
 
 class OnboardingMailOnceTests(TestCase):

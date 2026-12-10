@@ -35,6 +35,7 @@ import logging
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Exists
 from django.utils import timezone
 
 from courses.models.email_verification import EmailVerification
@@ -214,19 +215,6 @@ def confirm_address(
         )
         if exclude_registration_id is not None:
             waiting = waiting.exclude(pk=exclude_registration_id)
-        for registration in waiting.select_related("campaign"):
-            updated = CourseRegistration.objects.filter(
-                pk=registration.pk, email_confirmed=False
-            ).update(email_confirmed=True, email_confirmation_confirmed_at=now)
-            if not updated:
-                continue
-            registration.email_confirmed = True
-            registration.email_confirmation_confirmed_at = now
-            # No post_save on a queryset UPDATE: drop the member's cached
-            # home here, now and after commit (intake 7e1c92f6).
-            forget_member_home(registration.user_id)
-            queue_confirmed_followups(registration)
-            done["registrations"].append(registration.pk)
         pendings = PendingCourseRegistration.objects.filter(
             email_normalized=email,
             completed_at__isnull=True,
@@ -235,13 +223,41 @@ def confirm_address(
         )
         if exclude_pending_id is not None:
             pendings = pendings.exclude(pk=exclude_pending_id)
-        if pendings.exists():
+        seats = _waiting_event_seats(email, now, exclude_seat_id)
+        # Check all three queues in one round trip. Run the check after the
+        # address lock so it sees rows committed while we waited for the lock.
+        has_registrations, has_pendings, has_seats = (
+            EmailVerification.objects.filter(email_normalized=email)
+            .values_list(Exists(waiting), Exists(pendings), Exists(seats))
+            .get()
+        )
+        if has_registrations:
+            for registration in waiting.select_related("campaign"):
+                updated = CourseRegistration.objects.filter(
+                    pk=registration.pk, email_confirmed=False
+                ).update(email_confirmed=True, email_confirmation_confirmed_at=now)
+                if not updated:
+                    continue
+                registration.email_confirmed = True
+                registration.email_confirmation_confirmed_at = now
+                # No post_save on a queryset UPDATE.
+                forget_member_home(registration.user_id)
+                queue_confirmed_followups(registration)
+                done["registrations"].append(registration.pk)
+        if has_pendings:
             from courses.services.registration_flow import complete_pending_registration
 
             for pending in pendings.order_by("pk"):
                 complete_pending_registration(pending, now=now, cascade=False)
                 done["pendings"].append(pending.pk)
-        done["event_seats"] = _confirm_waiting_event_seats(email, now, exclude_seat_id)
+        if has_seats:
+            done["event_seats"] = [
+                str(seat.pk)
+                for seat in seats.select_for_update(of=("self",))
+                .select_related("event", "user")
+                .order_by("pk")
+                if confirm_event_seat(seat, now)
+            ]
     if done["event_seats"]:
         logger.info(
             "email_verification_event_cascade",
@@ -292,33 +308,19 @@ def _confirm_row(email: str, method: str, now) -> None:
         cursor.execute(upsert, [email, stamped, method, stamped, stamped])
 
 
-def _confirm_waiting_event_seats(email: str, now, exclude_seat_id=None) -> list[str]:
-    """Confirm the address's event seats still waiting on its email link.
-
-    Runs under the address lock, so it takes the seats after it (the address
-    first, then the seat, as every path does).  A seat whose link has expired
-    stays as it is; a referral-gated event's seat is confirmed only for an
-    account that meets the rule, as its own link would.
-    """
+def _waiting_event_seats(email: str, now, exclude_seat_id=None):
+    """The address's pending event seats with a usable confirmation link."""
 
     from community_base.events.models import EventRegistration
 
-    waiting = (
-        EventRegistration.objects.select_for_update(of=("self",))
-        .select_related("event", "user")
-        .filter(
-            normalized_email=email,
-            status=EventRegistration.Status.PENDING_VERIFICATION,
-            verification_expires_at__gt=now,
-        )
+    waiting = EventRegistration.objects.filter(
+        normalized_email=email,
+        status=EventRegistration.Status.PENDING_VERIFICATION,
+        verification_expires_at__gt=now,
     )
     if exclude_seat_id is not None:
         waiting = waiting.exclude(pk=exclude_seat_id)
-    confirmed: list[str] = []
-    for seat in waiting.order_by("pk"):
-        if confirm_event_seat(seat, now):
-            confirmed.append(str(seat.pk))
-    return confirmed
+    return waiting
 
 
 def confirm_event_seat(seat, now=None) -> bool:

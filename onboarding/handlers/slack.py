@@ -93,7 +93,7 @@ class SlackHandler(HandlerBase):
         if answers is None:
             return CompletionResult(url=url, message=MESSAGES["closed"])
         try:
-            application = slack_services.apply(
+            application = slack_services.apply_in_transaction(
                 user,
                 who=answers.who,
                 work=answers.work_answer,

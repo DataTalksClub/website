@@ -44,7 +44,7 @@ from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, router, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.urls import reverse
 from django.utils import timezone
 
@@ -98,6 +98,12 @@ class Completion:
     @property
     def result(self) -> CompletionResult:
         return CompletionResult(url=self.intent.result_url, message=self.intent.result_message)
+
+
+@dataclass(frozen=True)
+class StartResult:
+    intent: PendingIntent
+    confirmation_queued: bool = False
 
 
 def normalized(email: str) -> str:
@@ -370,8 +376,10 @@ def _issue_token(intent: PendingIntent, now: datetime) -> str:
     return token
 
 
-def _send_verify_mail(intent: PendingIntent, token: str) -> None:
-    queue_mail(
+def _send_verify_mail(intent: PendingIntent, token: str) -> bool:
+    from community_base.mail.models import EmailDelivery
+
+    delivery = queue_mail(
         purpose=VERIFY_PURPOSE,
         to=intent.email_normalized,
         context={"action_title": action_title(intent), "confirm_url": _confirm_url(token)},
@@ -381,6 +389,7 @@ def _send_verify_mail(intent: PendingIntent, token: str) -> None:
         category="account",
         user=intent.user,
     )
+    return delivery.state == EmailDelivery.State.PENDING
 
 
 def start_intent(
@@ -393,7 +402,7 @@ def start_intent(
     context: dict[str, Any] | None = None,
     newsletter: bool = False,
     now: datetime | None = None,
-) -> PendingIntent:
+) -> StartResult:
     """Store a requested action; complete it now or email the confirm link.
 
     ``user`` is the signed-in starter (``None`` for a visitor).  A member whose
@@ -423,6 +432,14 @@ def start_intent(
     # member state is one read, and expired intents are purged by the
     # worker's daily schedule, not here (intake 3ce11420).
     at_once = _completes_at_once(handler, user)
+    if not at_once:
+        from core.mail_templates import published_version
+        from core.runtime_config import get_bool_setting
+
+        # Prime the package's mail resolvers while these configuration reads
+        # can still use the standby. The enqueue uses the same cached policy.
+        published_version(VERIFY_PURPOSE)
+        get_bool_setting("relay.transactional_dry_run")
     with transaction.atomic():
         if at_once:
             intent = PendingIntent.objects.create(
@@ -436,7 +453,7 @@ def start_intent(
                 **fields,
             )
             # Created in this transaction: nobody else can see or lock it.
-            return _complete(intent, _handler(action), proven=False, now=now).intent
+            return StartResult(_complete(intent, handler, proven=False, now=now).intent)
         existing, recent = _existing_and_recent(
             action, email_normalized, user, cleaned_context, now
         )
@@ -460,11 +477,11 @@ def start_intent(
                 intent.token_hash = _token_hash(secrets.token_urlsafe(32))
                 intent.expires_at = now + INTENT_TTL
             intent.save()
-            return intent
+            return StartResult(intent)
         token = _issue_token(intent, now)
         intent.save()
-        _send_verify_mail(intent, token)
-    return intent
+        confirmation_queued = _send_verify_mail(intent, token)
+    return StartResult(intent, confirmation_queued=confirmation_queued)
 
 
 def _existing_and_recent(
@@ -524,9 +541,16 @@ def purge_expired(now: datetime | None = None) -> int:
     """
 
     now = now or timezone.now()
-    deleted, _ = PendingIntent.objects.filter(
-        completed_at__isnull=True, expires_at__lt=now - PURGE_AFTER
-    ).delete()
+    with transaction.atomic():
+        # A resend can extend the expiration while the worker is running.
+        # Keep the rows locked from selection through Django's delete.
+        stale = list(
+            PendingIntent.objects.select_for_update()
+            .filter(completed_at__isnull=True, expires_at__lt=now - PURGE_AFTER)
+            .order_by("pk")
+            .values_list("pk", flat=True)
+        )
+        deleted, _ = PendingIntent.objects.filter(pk__in=stale).delete()
     return deleted
 
 
@@ -539,12 +563,18 @@ def _address_budget_left(email_normalized: str, now: datetime, *, exclude_pk: in
     return recent.count() < DAILY_ADDRESS_INTENTS
 
 
-def resend(intent: PendingIntent, now: datetime | None = None) -> str:
+def resend(intent: PendingIntent, now: datetime | None = None, *, from_link: bool = False) -> str:
     """Send a fresh link; return ``sent``, ``cooldown``, ``limit`` or ``done``."""
 
     now = now or timezone.now()
     with transaction.atomic():
-        intent = PendingIntent.objects.select_for_update().get(pk=intent.pk)
+        if from_link:
+            intent = _locked_link_intent(intent)
+        else:
+            current = PendingIntent.objects.select_for_update().filter(pk=intent.pk).first()
+            if current is None:
+                raise IntentError("invalid")
+            intent = current
         if intent.completed_at is not None:
             return DONE
         if intent.send_count >= MAX_SENDS:
@@ -563,8 +593,11 @@ def decline(intent: PendingIntent) -> bool:
     """The address owner says "this wasn't me": discard the request, create nothing."""
 
     with transaction.atomic():
-        deleted, _ = PendingIntent.objects.filter(pk=intent.pk, completed_at__isnull=True).delete()
-    return bool(deleted)
+        intent = _locked_link_intent(intent)
+        if intent.completed_at is not None:
+            return False
+        intent.delete()
+    return True
 
 
 def intent_for_token(token: str) -> PendingIntent | None:
@@ -591,6 +624,20 @@ def _reads_standby() -> bool:
     return router.db_for_read(PendingIntent) != DEFAULT_DB_ALIAS
 
 
+def _locked_link_intent(intent: PendingIntent) -> PendingIntent:
+    # A standby lookup can still see a token replaced by a resend, or a row
+    # removed by a decline or purge. Only the current link can mutate it.
+    locked = (
+        PendingIntent.objects.select_for_update(of=("self",))
+        .select_related("user")
+        .filter(pk=intent.pk, token_hash=intent.token_hash)
+        .first()
+    )
+    if locked is None:
+        raise IntentError("invalid")
+    return locked
+
+
 def is_usable(intent: PendingIntent | None, now: datetime | None = None) -> bool:
     now = now or timezone.now()
     return bool(intent is not None and intent.completed_at is None and intent.expires_at > now)
@@ -602,7 +649,8 @@ def is_usable(intent: PendingIntent | None, now: datetime | None = None) -> bool
 def _mark_member_address_verified(user: Any, email: str) -> None:
     """One conditional ``UPDATE``; only an account without the address row adds it."""
 
-    if EmailAddress.objects.filter(user=user, email__iexact=email).update(verified=True):
+    matching = EmailAddress.objects.filter(user=user, email__iexact=email).order_by("pk")
+    if EmailAddress.objects.filter(pk=Subquery(matching.values("pk")[:1])).update(verified=True):
         return
     has_primary = EmailAddress.objects.filter(user=user, primary=True).exists()
     EmailAddress.objects.create(user=user, email=email, verified=True, primary=not has_primary)
@@ -741,11 +789,7 @@ def complete_intent(
     # is read here, on the standby, before the transaction (intake 3ce11420).
     handler.prepare(intent)
     with transaction.atomic():
-        intent = (
-            PendingIntent.objects.select_for_update(of=("self",))
-            .select_related("user")
-            .get(pk=intent.pk)
-        )
+        intent = _locked_link_intent(intent)
         if intent.completed_at is not None:
             return Completion(intent, intent.user, False, True)
         if intent.expires_at <= now:
@@ -796,9 +840,12 @@ def _complete(
     )
     if result.followup:
         _send_followup(intent)
-    logger.info(
-        "onboarding_intent_completed",
-        extra={"intent_id": intent.pk, "action": intent.action, "user_id": user.pk},
+    transaction.on_commit(
+        lambda: logger.info(
+            "onboarding_intent_completed",
+            extra={"intent_id": intent.pk, "action": intent.action, "user_id": user.pk},
+        ),
+        robust=True,
     )
     return Completion(intent, user, created, False)
 

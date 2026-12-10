@@ -33,6 +33,7 @@ from .registry import ActionHandler, PageCopy, get_handler
 SESSION_INTENTS = "onboarding_intents"
 MAX_REMEMBERED = 10
 LOGIN_BACKEND = "accounts.backends.DurableAccountBackend"
+OUTCOME_ENVIRON_KEY = "dtc.onboarding"
 
 
 def private(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
@@ -172,7 +173,7 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             else cleaned.get("newsletter") is True
         )
         try:
-            intent = services.start_intent(
+            result = services.start_intent(
                 action=handler.kind,
                 email=cleaned.get("email", ""),
                 user=user,
@@ -186,10 +187,14 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         except ValidationError as error:
             form.add_error(None, error)
         else:
+            intent = result.intent
             entry.forget(request, handler.kind)
             _remember(request, intent)
             if intent.completed_at is not None:
+                request.META[OUTCOME_ENVIRON_KEY] = "at_once"
                 return _finish(request, intent)
+            if result.confirmation_queued:
+                request.META[OUTCOME_ENVIRON_KEY] = "link_queued"
             return redirect("onboarding:sent", public_id=intent.public_id)
     return render(
         request,
@@ -240,9 +245,12 @@ def sent(request: HttpRequest, public_id: Any) -> HttpResponse:
     intent = _owned(request, public_id)
     if intent.completed_at is not None:
         return redirect("onboarding:done", public_id=intent.public_id)
-    status = services.resend(intent) if request.method == "POST" else ""
-    if status:
-        intent.refresh_from_db()
+    try:
+        status = services.resend(intent) if request.method == "POST" else ""
+        if status:
+            intent.refresh_from_db()
+    except (services.IntentError, PendingIntent.DoesNotExist):
+        raise Http404("Unknown request.") from None
     return render(
         request,
         "onboarding/sent.html",
@@ -263,12 +271,21 @@ def confirm(request: HttpRequest, token: str) -> HttpResponse:
         return _confirm_page(request, None, "invalid", status=404)
     if intent.completed_at is not None:
         _remember(request, intent)
+        request.META[OUTCOME_ENVIRON_KEY] = "replayed"
         return redirect("onboarding:done", public_id=intent.public_id)
     if request.method == "POST" and request.POST.get("action") == "decline":
-        services.decline(intent)
+        try:
+            declined = services.decline(intent)
+        except services.IntentError:
+            declined = False
+        if not declined:
+            return _confirm_page(request, None, "invalid", status=404)
         return _confirm_page(request, None, "declined")
     if request.method == "POST" and request.POST.get("action") == "resend":
-        resend_status = services.resend(intent)
+        try:
+            resend_status = services.resend(intent, from_link=True)
+        except services.IntentError:
+            return _confirm_page(request, None, "invalid", status=404)
         return _confirm_page(request, intent, "resent", resend_status=resend_status)
     if not services.is_usable(intent):
         return _confirm_page(request, intent, "expired", status=410)
@@ -277,11 +294,14 @@ def confirm(request: HttpRequest, token: str) -> HttpResponse:
     try:
         completion = services.complete_intent(intent, proven=True)
     except services.IntentError as error:
+        if error.code == "invalid":
+            return _confirm_page(request, None, "invalid", status=404)
         status = 410 if error.code == "expired" else 409
         return _confirm_page(request, intent, error.code, status=status)
     if completion.created_account and not request.user.is_authenticated:
         login(request, completion.user, backend=LOGIN_BACKEND)
     _remember(request, completion.intent)
+    request.META[OUTCOME_ENVIRON_KEY] = "replayed" if completion.already_done else "confirmed"
     return _finish(request, completion.intent)
 
 

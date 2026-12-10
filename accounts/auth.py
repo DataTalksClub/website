@@ -983,8 +983,8 @@ def keep_provider_connections_warm(session: requests.Session | None = None) -> i
     A worker process sees a sign-in only every few minutes, longer than the
     providers keep an idle connection open, so most callbacks paid a fresh TCP
     and TLS handshake before the token exchange (intake f4482c77).  A ``HEAD``
-    every 60-90 s keeps one connection per host open in the process-wide pool
-    that the callbacks use.  It carries no credentials and nothing about any
+    every 60-90 s keeps connections open in the process-wide pool that the
+    callbacks use.  It carries no credentials and nothing about any
     member.  Every failure is swallowed: an unreachable provider costs this
     background thread at most the timeouts and never touches a request.
     Returns how many hosts answered.
@@ -1002,6 +1002,10 @@ def keep_provider_connections_warm(session: requests.Session | None = None) -> i
                 held.append(
                     session.head(url, timeout=PROVIDER_TIMEOUT, allow_redirects=False, stream=True)
                 )
+            # Consume the empty HEAD bodies after all connections are checked
+            # out. Closing an unread response closes its socket in urllib3.
+            for response in held:
+                _ = response.content
             answered += 1
         except Exception as error:
             logger.debug(
@@ -1011,7 +1015,6 @@ def keep_provider_connections_warm(session: requests.Session | None = None) -> i
             )
         finally:
             for response in held:
-                # Releases the connection back to the pool for the next sign-in.
                 response.close()
     return answered
 

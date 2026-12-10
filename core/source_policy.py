@@ -28,7 +28,7 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     # Query parameter names, never values (intake 9da950e8).
     "qk=%({dtc.qk}e)s "
     # Which header gave the rate limiter the client address (intake 9da950e8).
-    "vip=%({dtc.vip}e)s"
+    "vip=%({dtc.vip}e)s onboarding=%({dtc.onboarding}e)s"
 )
 # The format keeps the request path, and Relay's recipient links carry an opaque
 # per-recipient token in the path.  The logger class below redacts that segment,

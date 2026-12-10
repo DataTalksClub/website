@@ -218,7 +218,17 @@ def apply(user, *, who, work, what, sponsor=None):
     Nothing here approves: course enrollment, registrations, events, downloads,
     newsletter signup and partner codes all leave the request on the staff path.
     """
+    return apply_in_transaction(user, who=who, work=work, what=what, sponsor=sponsor)
 
+
+def apply_in_transaction(user, *, who, work, what, sponsor=None):
+    """Apply inside the caller's transaction, including the graph lock.
+
+    Policy errors occur before the application, decision and evidence writes.
+    Database errors must abort the caller's transaction.
+    """
+    if not transaction.get_connection().in_atomic_block:
+        raise transaction.TransactionManagementError("Slack application requires a transaction.")
     _lock()
     _verified_unbanned(user)
     if any(not isinstance(v, str) or not v.strip() for v in (who, work, what)):
