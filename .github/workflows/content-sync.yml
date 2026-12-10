@@ -43,13 +43,9 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          # Editorial content authored on the new site's content repository.
+          # Editorial content and people profiles authored in DataTalksClub/content.
           - source: dtc-content
             repository: DataTalksClub/content
-          # People profiles (_people/) are still authored in the old main-site
-          # repository until they move to DataTalksClub/content.
-          - source: dtc-main-site
-            repository: DataTalksClub/datatalksclub.github.io
           # Course FAQs (_questions/) are authored in DataTalksClub/faq.
           - source: dtc-faq
             repository: DataTalksClub/faq
@@ -58,11 +54,9 @@ jobs:
             repository: DataTalksClub/docs
     outputs:
       synced_dtc_content: ${{ steps.sync.outputs.synced_dtc_content }}
-      synced_dtc_main_site: ${{ steps.sync.outputs.synced_dtc_main_site }}
       synced_dtc_faq: ${{ steps.sync.outputs.synced_dtc_faq }}
       synced_dtc_docs: ${{ steps.sync.outputs.synced_dtc_docs }}
       range_dtc_content: ${{ steps.sync.outputs.range_dtc_content }}
-      range_dtc_main_site: ${{ steps.sync.outputs.range_dtc_main_site }}
       range_dtc_faq: ${{ steps.sync.outputs.range_dtc_faq }}
       range_dtc_docs: ${{ steps.sync.outputs.range_dtc_docs }}
     env:
@@ -178,7 +172,6 @@ jobs:
     if: >-
       !cancelled() && (
         needs.sync.outputs.synced_dtc_content == 'true' ||
-        needs.sync.outputs.synced_dtc_main_site == 'true' ||
         needs.sync.outputs.synced_dtc_faq == 'true' ||
         needs.sync.outputs.synced_dtc_docs == 'true')
     uses: ./.github/workflows/edge-refresh.yml
@@ -186,8 +179,7 @@ jobs:
       reason: content-sync
       # Sources that did not sync stay empty and are skipped.
       content_ranges: >-
-        ${{ format('{{"dtc-content":"{0}","dtc-main-site":"{1}","dtc-faq":"{2}","dtc-docs":"{3}"}}',
+        ${{ format('{{"dtc-content":"{0}","dtc-faq":"{1}","dtc-docs":"{2}"}}',
         needs.sync.outputs.range_dtc_content,
-        needs.sync.outputs.range_dtc_main_site,
         needs.sync.outputs.range_dtc_faq,
         needs.sync.outputs.range_dtc_docs) }}

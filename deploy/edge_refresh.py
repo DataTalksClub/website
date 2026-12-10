@@ -352,6 +352,7 @@ _DTC_CONTENT_MAP: dict[str, tuple[str, ...]] = {
     "podcasts": (*PODCAST_PATHS, HOME_PATH, *PEOPLE_PATHS),
     "podcast-platforms.yaml": PODCAST_PATHS,
     "books": (*BOOK_PATHS, HOME_PATH, *PEOPLE_PATHS),
+    "people": HTML_DOCUMENT_PATHS,
     "downloads": (*RESOURCE_PATHS, "/courses*"),
     "academy": ACADEMY_PATHS,
     "newsletter.yaml": ("/newsletter",),

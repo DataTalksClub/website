@@ -236,6 +236,7 @@ def test_content_sync_refreshes_only_the_families_its_files_render() -> None:
 def test_unknown_content_changes_fall_back_to_html_families_not_the_whole_edge() -> None:
     for changes in (
         {"dtc-content": ["brand-new-dir/page.md"]},
+        {"dtc-content": ["people/alexeygrigorev.md"]},
         {"dtc-content": None},
         {"dtc-main-site": ["_people/alexeygrigorev.md"]},
     ):
@@ -326,7 +327,7 @@ def test_callers_pass_the_ranges_that_scope_the_refresh() -> None:
     assert "steps.settled.outputs.settled != 'false'" in invalidate["if"]
 
     sync = workflow("content-sync.yml")["jobs"]
-    for source in ("dtc_content", "dtc_main_site", "dtc_faq", "dtc_docs"):
+    for source in ("dtc_content", "dtc_faq", "dtc_docs"):
         assert f"range_{source}" in sync["sync"]["outputs"]
         assert (
             f"needs.sync.outputs.range_{source}" in sync["edge-refresh"]["with"]["content_ranges"]

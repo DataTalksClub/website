@@ -32,8 +32,9 @@ from . import base
 
 MEDIA_KIND = "media"
 EDITORIAL_SOURCE_SLUG = "dtc-content"
-PEOPLE_REPOSITORY = "DataTalksClub/datatalksclub.github.io"
+PEOPLE_REPOSITORY = "DataTalksClub/content"
 EDITORIAL_REPOSITORY = "DataTalksClub/content"
+PEOPLE_MEDIA_PREFIX = "images/authors/"
 
 #: The editorial tree prefixes the reviewed build copied media from.
 EDITORIAL_MEDIA_PREFIXES = (
@@ -216,7 +217,9 @@ class MediaParser:
     def soft_delete_missing(self, seen_keys: set[str], source) -> int:
         if source.slug != EDITORIAL_SOURCE_SLUG:
             return 0
-        return base.delete_missing(source, MEDIA_KIND, seen_keys)
+        return base.delete_missing(
+            source, MEDIA_KIND, seen_keys, key_prefixes=EDITORIAL_MEDIA_PREFIXES
+        )
 
 
 register_parser(MEDIA_KIND, MediaParser())

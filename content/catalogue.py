@@ -102,10 +102,10 @@ MOVED_KINDS = frozenset({"wiki"})
 EDITORIAL_SOURCE_SLUG = "dtc-content"
 EDITORIAL_SYNCED_KINDS = ("article", "podcast", "book")
 
-#: The sync source whose synced rows publish the people profiles. The parser
-#: reads the legacy main-site repository, which is where the profiles are
-#: authored, so its source is its own rather than the editorial collection's.
-PEOPLE_SOURCE_SLUG = "dtc-main-site"
+#: The sync source whose synced rows publish the people profiles. Profiles are
+#: authored under ``people/`` in ``DataTalksClub/content`` alongside the other
+#: editorial collections.
+PEOPLE_SOURCE_SLUG = "dtc-content"
 PEOPLE_KIND = "people"
 
 #: The kind the site's published images are stored under. Their records ride
@@ -1273,10 +1273,13 @@ def _synced_media(
     sync to either side rebuilds the merged answer.
     """
 
-    held = [
-        *_synced_records(editorial_stamp, EDITORIAL_SOURCE_SLUG, MEDIA_KIND),
-        *_synced_records(people_stamp, PEOPLE_SOURCE_SLUG, MEDIA_KIND),
-    ]
+    if EDITORIAL_SOURCE_SLUG == PEOPLE_SOURCE_SLUG:
+        held = list(_synced_records(editorial_stamp, EDITORIAL_SOURCE_SLUG, MEDIA_KIND))
+    else:
+        held = [
+            *_synced_records(editorial_stamp, EDITORIAL_SOURCE_SLUG, MEDIA_KIND),
+            *_synced_records(people_stamp, PEOPLE_SOURCE_SLUG, MEDIA_KIND),
+        ]
     held.sort(key=lambda record: str(record.get("record_key", "")))
     return tuple(held)
 

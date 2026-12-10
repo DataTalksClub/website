@@ -178,14 +178,14 @@ class PeopleParserTests(_CheckoutCase):
         super().setUp()
         # The reference data seeds the synced people rows the catalogue reads;
         # the parser contract tests exercise their own synced state from empty.
-        SyncedDocument.objects.filter(source__slug="dtc-main-site").delete()
+        SyncedDocument.objects.filter(source__slug="dtc-content").delete()
 
     def test_discover_upsert_update_and_delete(self) -> None:
-        source = _source("dtc-main-site")
+        source = _source("dtc-content")
         parser = get_parser("people")
         tree = {
-            "_people/_template.md": b"template\n",
-            "_people/alexeygrigorev.md": _person_markdown().encode(),
+            "people/_template.md": b"template\n",
+            "people/alexeygrigorev.md": _person_markdown().encode(),
             "images/authors/alexeygrigorev.jpg": _jpeg(b"portrait"),
         }
         with self.checkout(tree) as checkout:
@@ -215,7 +215,7 @@ class PeopleParserTests(_CheckoutCase):
         )
         self.assertEqual(
             picture.record["provenance"]["repository"],
-            "DataTalksClub/datatalksclub.github.io",
+            "DataTalksClub/content",
         )
 
         with self.checkout(tree) as checkout:
@@ -235,7 +235,7 @@ class PeopleParserTests(_CheckoutCase):
         self.assertFalse(SyncedDocument.objects.filter(source=source).exists())
 
     def test_refuses_a_picture_two_profiles_share(self) -> None:
-        source = _source("dtc-main-site")
+        source = _source("dtc-content")
         parser = get_parser("people")
         second = (
             _person_markdown()
@@ -243,8 +243,8 @@ class PeopleParserTests(_CheckoutCase):
             .replace("images/authors/fixturecolleague.jpg", "images/authors/alexeygrigorev.jpg")
         )
         tree = {
-            "_people/alexeygrigorev.md": _person_markdown().encode(),
-            "_people/fixturecolleague.md": second.encode(),
+            "people/alexeygrigorev.md": _person_markdown().encode(),
+            "people/fixturecolleague.md": second.encode(),
             "images/authors/alexeygrigorev.jpg": _jpeg(b"portrait"),
         }
         with self.checkout(tree) as checkout:
@@ -254,15 +254,15 @@ class PeopleParserTests(_CheckoutCase):
     def test_ignores_other_sources(self) -> None:
         other = _source("some-other-site")
         parser = get_parser("people")
-        with self.checkout({"_people/alexeygrigorev.md": _person_markdown().encode()}) as checkout:
+        with self.checkout({"people/alexeygrigorev.md": _person_markdown().encode()}) as checkout:
             self.assertEqual(parser.discover(checkout, other), [])
             self.assertEqual(parser.soft_delete_missing(set(), other), 0)
 
     def test_rejects_non_public_fields(self) -> None:
-        source = _source("dtc-main-site")
+        source = _source("dtc-content")
         parser = get_parser("people")
         marked_up = _person_markdown().replace("linkedin: alexeygrigorev\n", "notes: private\n")
-        with self.checkout({"_people/alexeygrigorev.md": marked_up.encode()}) as checkout:
+        with self.checkout({"people/alexeygrigorev.md": marked_up.encode()}) as checkout:
             with self.assertRaises(ContentParserError):
                 parser.discover(checkout, source)
 
@@ -2198,15 +2198,22 @@ class MediaUploadSyncTests(TestCase):
         self.assertEqual(read_media_object(self.store, document.record), changed)
 
     def test_a_profile_picture_is_uploaded_with_its_record(self) -> None:
-        source = _source("dtc-main-site")
+        source = _source("dtc-content")
+        cover = _png(b"cover")
         payload = _jpeg(b"portrait")
         repository = _git_repository(
-            {"_people/alexeygrigorev.md": _person_markdown().encode(), self.PORTRAIT: payload}
+            {
+                self.COVER: cover,
+                "people/alexeygrigorev.md": _person_markdown().encode(),
+                self.PORTRAIT: payload,
+            }
         )
 
         log = self._sync(source, repository)
         self.assertEqual(log.status, SyncStatus.SUCCESS, log.errors)
-        self.assertEqual(self.store.puts, [self.PORTRAIT])
+        self.assertEqual(set(self.store.puts), {self.COVER, self.PORTRAIT})
+        # Both editorial media and author portraits survive a single dtc-content sync.
+        self.assertEqual(set(self._media(source)), {self.COVER, self.PORTRAIT})
         document = SyncedDocument.objects.get(source=source, stable_key=self.PORTRAIT)
         self.assertEqual(read_media_object(self.store, document.record), payload)
 

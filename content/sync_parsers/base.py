@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from typing import NoReturn
 
 from community_base.content_sync.checkout import ImmutableCheckout
+from django.db.models import Q
 
 from content import projection_helpers as builder
 from content.models import SyncedDocument
@@ -147,10 +148,18 @@ def upsert_document(
     return document, "updated"
 
 
-def delete_missing(source, content_kind, seen_keys: set[str]) -> int:
-    deleted, _ = (
-        SyncedDocument.objects.filter(source=source, content_kind=content_kind)
-        .exclude(stable_key__in=seen_keys)
-        .delete()
-    )
+def delete_missing(
+    source,
+    content_kind,
+    seen_keys: set[str],
+    *,
+    key_prefixes: tuple[str, ...] | None = None,
+) -> int:
+    queryset = SyncedDocument.objects.filter(source=source, content_kind=content_kind)
+    if key_prefixes is not None:
+        prefix_filter = Q()
+        for prefix in key_prefixes:
+            prefix_filter |= Q(stable_key__startswith=prefix)
+        queryset = queryset.filter(prefix_filter)
+    deleted, _ = queryset.exclude(stable_key__in=seen_keys).delete()
     return deleted

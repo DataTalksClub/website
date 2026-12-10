@@ -470,7 +470,7 @@ def load_synced_editorial() -> int:
     from content.models import SyncedDocument
 
     catalogue = _synthetic_catalogue()
-    editorial_source, people_source = _sync_engine_sources()
+    editorial_source, _people_source = _sync_engine_sources()
 
     kinds = {"articles": "article", "podcasts": "podcast", "books": "book"}
     rows = []
@@ -510,7 +510,7 @@ def load_synced_editorial() -> int:
         provenance = held.get("provenance") or {}
         rows.append(
             SyncedDocument(
-                source=people_source,
+                source=editorial_source,
                 content_kind="people",
                 stable_key=held["slug"],
                 slug=held["slug"],
@@ -553,15 +553,14 @@ def add_synced_media(records: Iterable[dict[str, Any]], *, published: bool = Tru
 
     from content.models import SyncedDocument
 
-    editorial_source, people_source = _sync_engine_sources()
+    editorial_source, _people_source = _sync_engine_sources()
     rows = []
     for record in records:
         held = dict(record)
-        is_people_picture = held["record_key"].startswith("images/authors/")
         provenance = held.get("provenance") or {}
         rows.append(
             SyncedDocument(
-                source=people_source if is_people_picture else editorial_source,
+                source=editorial_source,
                 content_kind="media",
                 stable_key=held["record_key"],
                 slug=held["record_key"],

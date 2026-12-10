@@ -349,9 +349,10 @@ class SyncedMediaBindingTests(CacheBindingTestBase):
         with CaptureQueriesContext(connection) as read:
             media = catalogue.media()
 
-        # One stamp aggregate per source and nothing more: two absent sources
-        # are an empty collection, not row reads.
-        self.assertEqual(len(read), 2)
+        # One stamp aggregate per distinct source and nothing more: absent
+        # sources are an empty collection, not row reads.
+        distinct_sources = len({catalogue.EDITORIAL_SOURCE_SLUG, catalogue.PEOPLE_SOURCE_SLUG})
+        self.assertEqual(len(read), distinct_sources)
         self.assertEqual(media, ())
 
 
