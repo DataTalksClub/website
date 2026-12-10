@@ -980,9 +980,9 @@ class CourseFamilyProjectGalleryTests(TestCase):
         )
         self.assertContains(response, submission.enrollment.display_name)
         self.assertContains(response, submission.github_link)
-        # The title is the link; the owner/name slug sits beneath it.
+        # The title is the link; no redundant owner/repo line beneath it.
         self.assertContains(response, ">Taxi Trip Pipeline 1</a>")
-        self.assertContains(response, '<p class="family-proof-repo">example/gallery-repo-1</p>')
+        self.assertNotContains(response, "family-proof-repo")
         self.assertContains(response, f"· {self.cohort.identifier} cohort")
         self.assertContains(
             response,
@@ -1025,7 +1025,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         section = self.proof_section(self.client.get(self.url))
 
         self.assertIn(">Churn Prediction</a>", section)
-        self.assertIn('<p class="family-proof-repo">example/gallery-repo-1</p>', section)
+        self.assertNotIn("family-proof-repo", section)
         # The link still opens the submitted path; no visible text names it.
         self.assertNotIn(">tree", section)
         self.assertNotIn("projects/final<", section)

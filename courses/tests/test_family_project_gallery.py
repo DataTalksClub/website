@@ -213,7 +213,7 @@ class FamilyProjectGallerySubmissionListTests(FamilyProjectGalleryTestBase):
             [row.id for row in response.context["submissions"]], [self.submission_2023.id]
         )
         # Table columns stay consistent regardless of active filters.
-        for header in ("Course", "Cohort", "Project", "Author", "Status"):
+        for header in ("Course", "Cohort", "Project", "Author", "Result"):
             self.assertContains(response, f"{header}</th>")
         self.assertNotContains(response, "Reviews</th>")
 

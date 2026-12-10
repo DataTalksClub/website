@@ -96,3 +96,13 @@ class NoMonospaceUiTests(SimpleTestCase):
             list(code_font_uses(sample)),
             [(".mono-label", "font-family: var(--font-code)")],
         )
+
+    def test_projects_gallery_and_course_landing_have_no_monospace_or_code_tags(self) -> None:
+        for rel in (
+            "courses/templates/projects/site_gallery.html",
+            "courses/templates/courses/_family_public_body.html",
+        ):
+            source = (ROOT / rel).read_text()
+            self.assertNotIn("<code", source, rel)
+            self.assertNotIn("tabular-nums", source, rel)
+            self.assertNotRegex(source, CODE_FONT, rel)

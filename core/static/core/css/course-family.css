@@ -475,13 +475,6 @@
   text-underline-offset: 0.2em;
 }
 
-.family-proof-repo {
-  color: var(--muted);
-  font-size: 0.8rem;
-  margin: calc(var(--space-1) * -1) 0 0;
-  overflow-wrap: anywhere;
-}
-
 .family-proof-byline {
   color: var(--body-text);
   font-size: 0.9rem;

@@ -155,7 +155,7 @@
   .gallery-table .gallery-col-course { width: 9.5rem; }
   .gallery-table .gallery-col-cohort { width: 5rem; }
   .gallery-table .gallery-col-author { width: 10rem; }
-  .gallery-table .gallery-col-status { width: 8.5rem; }
+  .gallery-table .gallery-col-result { text-align: right; width: 7.5rem; }
   .gallery-table .gallery-col-actions { width: 11rem; }
 
   .gallery-table th,
@@ -247,24 +247,13 @@
     margin: var(--space-1) 0 0;
   }
 
-  /* A row reads title first: the project's name, then one muted meta line
-     (owner/name and the assignment), one summary line, one line of tags. */
+  /* A row reads title first: the project's name, then one muted assignment
+     line, one summary line, one line of clickable tags. */
   .repo-meta {
     color: var(--muted);
-    display: flex;
-    flex-wrap: wrap;
     font-size: 0.8rem;
     font-weight: 400;
-    gap: 0 var(--space-2);
     margin: 2px 0 0;
-  }
-
-  .repo-slug {
-    overflow-wrap: anywhere;
-  }
-
-  .repo-meta .repo-slug + .repo-assignment::before {
-    content: "· ";
   }
 
   .repo-summary {
@@ -335,17 +324,15 @@
     gap: var(--space-2);
   }
 
-  .gallery-result {
-    align-items: flex-start;
-    display: inline-flex;
-    flex-direction: column;
-    gap: var(--space-1);
+  .gallery-cell-result {
+    text-align: right;
   }
 
-  .gallery-status {
+  .gallery-result {
+    align-items: flex-end;
     display: inline-flex;
-    justify-self: start;
-    white-space: nowrap;
+    flex-direction: column;
+    gap: 2px;
   }
 
   /* The final project score leads the result stack: "21 / 24" or "27 pts". */
@@ -353,15 +340,37 @@
     color: var(--ink);
     display: block;
     font-family: var(--font-sans);
-    font-size: 0.9rem;
-    font-variant-numeric: tabular-nums;
+    font-size: 0.92rem;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.25;
     white-space: nowrap;
   }
 
-  .gallery-status.is-passed {
-    background: var(--mint);
+  .gallery-outcome {
+    align-items: center;
+    color: var(--muted);
+    display: inline-flex;
+    font-size: 0.8rem;
+    font-weight: 600;
+    gap: 0.35rem;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+
+  .gallery-outcome.is-passed {
+    color: var(--green-text);
+  }
+
+  .gallery-outcome.is-passed::before {
+    background: var(--green-text);
+    border-radius: 50%;
+    content: "";
+    height: 0.4rem;
+    width: 0.4rem;
+  }
+
+  .gallery-outcome.is-pending {
+    color: var(--olive);
   }
 
   .project-vote-form {
@@ -471,6 +480,10 @@
 
     .gallery-table .gallery-cell-fact {
       white-space: normal;
+    }
+
+    .gallery-cell-result {
+      text-align: left;
     }
 
     .gallery-result {
@@ -601,7 +614,7 @@
                 {% endif %}
                 <th scope="col">Project</th>
                 <th class="gallery-col-author" scope="col">Author</th>
-                <th class="gallery-col-status" scope="col">Status</th>
+                <th class="gallery-col-result" scope="col">Result</th>
                 {% if project %}
                   <th class="gallery-col-actions" scope="col">Actions</th>
                 {% endif %}
@@ -633,14 +646,11 @@
                       {% else %}
                         Repository link unavailable
                       {% endif %}
-                      <p class="repo-meta">
-                        {% if enrichment.display_title %}
-                          <span class="repo-slug">{{ submission.repository_label }}</span>
-                        {% endif %}
-                        {% if not project %}
+                      {% if not project %}
+                        <p class="repo-meta">
                           <span class="repo-assignment">{{ submission.assignment.title }}</span>
-                        {% endif %}
-                      </p>
+                        </p>
+                      {% endif %}
                       {% if enrichment.public_summary %}
                         <p class="repo-summary">{{ enrichment.public_summary }}</p>
                         {% if submission.facet_links %}
@@ -670,17 +680,17 @@
                       {{ submission.enrollment.display_name }}
                     </a>
                   </td>
-                  <td class="gallery-cell-fact" data-label="Status">
+                  <td class="gallery-cell-fact gallery-cell-result" data-label="Result">
                     <div class="gallery-result">
                       {% if submission.score_label %}
                         <span class="gallery-score">{{ submission.score_label }}</span>
                       {% endif %}
                       {% if submission.passed %}
-                        <span class="status-pill gallery-status is-passed">Passed</span>
+                        <span class="gallery-outcome is-passed">Passed</span>
                       {% elif submission.assignment.results_final %}
-                        <span class="status-pill gallery-status">Not passed</span>
+                        <span class="gallery-outcome">Not passed</span>
                       {% else %}
-                        <span class="status-pill gallery-status is-pending">In review</span>
+                        <span class="gallery-outcome is-pending">In review</span>
                       {% endif %}
                     </div>
                   </td>

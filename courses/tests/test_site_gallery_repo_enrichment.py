@@ -240,14 +240,15 @@ class RepoEnrichmentGalleryTests(TestCase):
         self.assertContains(response, "Learner/\u200bdeep_\u200bproject ↗")
         self.assertNotContains(response, "tree/\u200bmain")
 
-    def test_a_titled_row_links_its_title_with_the_slug_beneath(self):
+    def test_a_titled_row_links_its_title_without_redundant_repo_slug(self):
         self.rich.title, self.rich.title_source = "City Bike Streaming Pipeline", "model"
         self.rich.save()
 
         response = self.gallery()
 
         self.assertContains(response, "City Bike Streaming Pipeline ↗")
-        self.assertContains(response, '<span class="repo-slug">LEARNER/\u200bRICH-PROJECT</span>')
+        self.assertNotContains(response, 'class="repo-slug"')
+        self.assertNotContains(response, "LEARNER/\u200bRICH-PROJECT")
 
     def test_an_untitled_row_falls_back_to_its_humanised_repository_name(self):
         city = self._enrichment(repo="learner/ml-zoomcamp-cityBikeTrips-2025", confidence="high")

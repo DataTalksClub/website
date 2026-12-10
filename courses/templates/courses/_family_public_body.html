@@ -157,9 +157,6 @@
                       {% firstof submission.repo_enrichment.display_title submission.repository_label %}
                     {% endif %}
                   </h3>
-                  {% if submission.repo_enrichment.display_title and submission.repository_owner_name %}
-                    <p class="family-proof-repo">{{ submission.repository_owner_name }}</p>
-                  {% endif %}
                   {% if submission.repo_enrichment.public_summary %}
                     <p class="archive-summary">{{ submission.repo_enrichment.public_summary }}</p>
                   {% endif %}

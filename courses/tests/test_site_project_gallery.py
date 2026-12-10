@@ -762,9 +762,10 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
 
         response = self.client.get(self.gallery_url(), {"course": "ml-zoomcamp"})
 
-        # Owner feedback: the Reviews column is gone; the status stays.
+        # Owner feedback: the Reviews column is gone; Result shows score and outcome.
         self.assertNotContains(response, 'scope="col">Reviews</th>')
-        self.assertContains(response, 'scope="col">Status</th>')
+        self.assertContains(response, 'scope="col">Result</th>')
+        self.assertNotContains(response, "status-pill")
         submission = next(
             row for row in response.context["submissions"] if row.pk == self.submission_ml_2025.pk
         )
@@ -855,7 +856,7 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
 
         self.assertContains(response, 'class="gallery-table"')
         self.assertContains(response, 'class="gallery-submission-row"')
-        for header in ("Course", "Cohort", "Project", "Author", "Status"):
+        for header in ("Course", "Cohort", "Project", "Author", "Result"):
             self.assertContains(response, f'scope="col">{header}</th>')
         self.assertNotContains(response, 'scope="col">Repository</th>')
         self.assertNotContains(response, 'scope="col">Reviews</th>')
