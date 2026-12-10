@@ -192,7 +192,9 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, f'name="answer-{self.key(self.choice)}"')
         self.assertContains(page, "Submit homework")
-        draft = HomeworkDraft.objects.get(user=self.learner)
+        # The GET draws an unsaved draft; the first autosave creates the row.
+        self.assertFalse(HomeworkDraft.objects.exists())
+        draft = page.context["embedded_draft"]
 
         saved = self.client.post(
             self.save_url(self.key(self.free_form)),
@@ -225,8 +227,7 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(answers, {self.choice.pk: "2", self.free_form.pk: "forty-two"})
 
         # Submitting again updates the one submission.
-        self.client.get(self.homework_page())
-        draft = HomeworkDraft.objects.get(user=self.learner)
+        draft = self.client.get(self.homework_page()).context["embedded_draft"]
         submit["draft_token"] = str(draft.token)
         submit[f"answer-{self.key(self.free_form)}"] = "forty-three"
         self.client.post(self.homework_page(), submit)
@@ -283,7 +284,7 @@ class PracticeModeTests(EmbeddedHomeworkTestCase):
         self.assertContains(page, "Practice mode.")
         self.assertContains(page, "Graded submissions open when the next cohort starts")
         self.assertNotContains(page, "Submit homework")
-        draft = HomeworkDraft.objects.get(user=self.learner)
+        draft = page.context["embedded_draft"]
         self.assertTrue(draft.assignment_key.startswith("dtc:practice:module:"))
 
         saved = self.client.post(
@@ -311,7 +312,7 @@ class PracticeModeTests(EmbeddedHomeworkTestCase):
             },
         )
         self.assertFalse(Submission.objects.exists())
-        draft.refresh_from_db()
+        draft = HomeworkDraft.objects.get(user=self.learner)
         self.assertEqual(draft.answers[self.key(self.free_form)], "second guess")
         # Practice never checks an answer against any cohort's key.
         self.assertNotContains(self.client.get(self.homework_page()), FREE_FORM_KEY)

@@ -73,7 +73,9 @@ __all__ = [
     "invite_link_for_family",
     "inviter_registration",
     "invite_links_for_families",
+    "create_missing_invite_codes",
     "pending_invite_count",
+    "stored_invite_code",
     "remember_invite_visit",
     "remembered_invite",
 ]
@@ -117,10 +119,23 @@ def _new_code() -> str:
     return "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
 
 
-def invite_code_for(user) -> str:
-    """The member's code, created on first use and stable from then on."""
+def stored_invite_code(user) -> str | None:
+    """The member's code if it exists, else ``None``; never writes.
 
-    existing = InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
+    Pages call this (intake 8885c3d4): creating the code on a learner's first
+    cohort-page view was an INSERT inside a GET that sent the rest of the
+    request to the primary.  The code is created off-request instead -- by the
+    registration's job and by :func:`create_missing_invite_codes` on the worker
+    -- and until then the page simply has no invite link.
+    """
+
+    return InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
+
+
+def invite_code_for(user) -> str:
+    """The member's code, created on first use and stable from then on (off-request only)."""
+
+    existing = stored_invite_code(user)
     if existing:
         return existing
     for _ in range(_CREATE_ATTEMPTS):
@@ -134,6 +149,35 @@ def invite_code_for(user) -> str:
             if existing:
                 return existing
     raise RuntimeError("could not allocate a unique invite code")
+
+
+#: Members given a code per worker run; the rest wait for the next run.
+INVITE_CODE_SWEEP_LIMIT = 2000
+
+
+def create_missing_invite_codes(limit: int = INVITE_CODE_SWEEP_LIMIT) -> int:
+    """Give a code to every member with a confirmed registration and none yet.
+
+    Runs on the worker (``courses.invite_code_jobs``), so existing learners get
+    their code without a page view writing it.  A code collision or a row a
+    concurrent run created is skipped by ``ignore_conflicts`` and retried on
+    the next run.  Returns how many members were missing one.
+    """
+
+    user_ids = list(
+        CourseRegistration.objects.filter(
+            email_confirmed=True, user__isnull=False, user__invite_code__isnull=True
+        )
+        .values_list("user_id", flat=True)
+        .distinct()
+        .order_by("user_id")[:limit]
+    )
+    InviteCode.objects.bulk_create(
+        [InviteCode(user_id=user_id, code=_new_code()) for user_id in user_ids],
+        batch_size=500,
+        ignore_conflicts=True,
+    )
+    return len(user_ids)
 
 
 def _eligible_registrations(campaign: RegistrationCampaign) -> QuerySet[CourseRegistration]:
@@ -167,6 +211,7 @@ def invite_link_for_family(
     family: Course,
     *,
     cohorts: list[Cohort] | None = None,
+    create_code: bool = False,
 ) -> InviteLink | None:
     """The member's personal invite link for ``family``, or ``None``.
 
@@ -177,9 +222,9 @@ def invite_link_for_family(
     """
 
     cohorts_by_family = {family.pk: cohorts} if cohorts is not None else None
-    return invite_links_for_families(user, [family], cohorts_by_family=cohorts_by_family).get(
-        family.pk
-    )
+    return invite_links_for_families(
+        user, [family], cohorts_by_family=cohorts_by_family, create_code=create_code
+    ).get(family.pk)
 
 
 def _can_invite(registration: CourseRegistration, campaign: RegistrationCampaign) -> bool:
@@ -197,11 +242,14 @@ def invite_links_for_families(
     families: Iterable[Course],
     *,
     cohorts_by_family: dict[UUID, list[Cohort]] | None = None,
+    create_code: bool = False,
 ) -> dict[UUID, InviteLink]:
     """:func:`invite_link_for_family` for many families in a fixed number of queries.
 
     Keyed by family id; a family with no link is absent.  The member home asks
-    once for every course it lists rather than once per course.
+    once for every course it lists rather than once per course.  Only the
+    member's own invite page passes ``create_code``; any other page reads the
+    code and shows no link until it exists (:func:`stored_invite_code`).
     """
 
     families = list({family.pk: family for family in families}.values())
@@ -252,8 +300,11 @@ def invite_links_for_families(
     if not inviter_by_campaign:
         return {}
 
+    code = invite_code_for(user) if create_code else stored_invite_code(user)
+    if not code:
+        return {}
     joined = confirmed_invite_counts(inviter_by_campaign.values())
-    query = urlencode({INVITE_QUERY_PARAM: invite_code_for(user)})
+    query = urlencode({INVITE_QUERY_PARAM: code})
     links: dict[UUID, InviteLink] = {}
     for family in families:
         campaign = campaign_by_family.get(family.pk)
@@ -471,7 +522,9 @@ def inviter_registration(user, campaign: RegistrationCampaign) -> CourseRegistra
     return _inviter_registration(user, campaign)
 
 
-def invite_link_for_campaign(user, campaign: RegistrationCampaign) -> InviteLink | None:
+def invite_link_for_campaign(
+    user, campaign: RegistrationCampaign, *, create_code: bool = False
+) -> InviteLink | None:
     """The member's invite link that attributes to ``campaign``, or ``None``.
 
     The link opens the campaign's course page, which remembers the visit for
@@ -485,7 +538,7 @@ def invite_link_for_campaign(user, campaign: RegistrationCampaign) -> InviteLink
     family = cohort.course
     if family_campaign(family) != campaign:
         return None
-    return invite_link_for_family(user, family)
+    return invite_link_for_family(user, family, create_code=create_code)
 
 
 def campaign_inviter_counts(campaign: RegistrationCampaign, limit: int = 50) -> list[InviterCount]:

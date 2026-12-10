@@ -17,7 +17,6 @@ from datetime import date, datetime, timedelta
 from typing import Any
 from unittest import mock
 
-from community_base.homework_steps.models import HomeworkDraft
 from django.contrib.auth import get_user_model
 from django.core.cache import cache, caches
 from django.db import connection
@@ -289,7 +288,7 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         self.client.force_login(self.learner)
 
     def _measured_get(self) -> tuple[Any, list[str]]:
-        self.client.get(self.homework_page())  # seeds the draft, warms process caches
+        self.client.get(self.homework_page())  # warms process caches
         with CaptureQueriesContext(connection) as captured:
             response = self.client.get(self.homework_page())
         self.assertEqual(response.status_code, 200)
@@ -306,8 +305,7 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         self.assertContains(response, "Submit homework")
 
     def test_draft(self) -> None:
-        self.client.get(self.homework_page())
-        draft = HomeworkDraft.objects.get(user=self.learner)
+        draft = self.client.get(self.homework_page()).context["embedded_draft"]
         saved = self.client.post(
             self.save_url(self.key(self.free_form)),
             {"draft_token": str(draft.token), "revision": draft.revision, "answer": "forty-two"},

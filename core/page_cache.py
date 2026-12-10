@@ -342,7 +342,12 @@ _FAMILY_BY_MODEL: dict[str, str] = {
     "content.eventmergedidentity": EVENTS_FAMILY,
     "courses.projectrepoenrichment": PROJECT_GALLERY_FAMILY,
     "courses.projectrepofacet": PROJECT_GALLERY_FAMILY,
+    # A cohort's event series binding: the cohort page's series link (intake 8885c3d4).
+    "event_registrants.cohortsignupevents": COURSES_FAMILY,
 }
+
+#: Public models inside an app listed in ``_NON_PUBLIC_CACHE_APPS``.
+_PUBLIC_MODELS_IN_PRIVATE_APPS = frozenset({"event_registrants.cohortsignupevents"})
 
 #: App labels (``AppConfig.label``) whose remaining models form a family.
 #: Pinned against the app registry by ``core.tests.test_anonymous_page_cache``.
@@ -1143,6 +1148,8 @@ def _write_kind(sender: Any) -> str:
 
     meta = getattr(sender, "_meta", None)
     if meta is None:
+        return "content"
+    if meta.label_lower in _PUBLIC_MODELS_IN_PRIVATE_APPS:
         return "content"
     if (
         meta.app_label in _NON_PUBLIC_CACHE_APPS

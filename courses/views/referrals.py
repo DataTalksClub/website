@@ -125,7 +125,9 @@ def referral_page_view(request, course_slug: str, cohort_identifier: str):
     verified, inviter = verified_invites(user, scope.campaign, cohort.pk)
     invite_link = None
     if inviter is not None and scope.accepting_invites:
-        invite_link = invite_link_for_campaign(user, scope.campaign)
+        # The member's own invite page: the one GET that may create their
+        # code, if neither their registration nor the worker has yet.
+        invite_link = invite_link_for_campaign(user, scope.campaign, create_code=True)
     is_staff = bool(getattr(user, "is_staff", False))
     reward_set = scope.reward_set
     show_rewards = reward_set is not None and (reward_set.published or is_staff)

@@ -66,6 +66,8 @@ class ReferralGateBase(TestCase):
             username="learner", email="learner@example.com", password="x"
         )
         self.inviter = _registration(self.campaign, "learner@example.com", user=self.learner)
+        # The registration's job creates the code; pages only read it (intake 8885c3d4).
+        invite_code_for(self.learner)
         self.event = Event.objects.create(
             content_id=uuid.uuid4(),
             public_id=9731,

@@ -593,7 +593,40 @@ def _cohort_public_values(cohort: Cohort) -> dict:
             if cohort.delivery_mode == DeliveryMode.SELF_PACED.value
             else ()
         ),
+        "series_path": cohort_series_path(cohort),
     }
+
+
+def cohort_series_path(cohort) -> str:
+    """The public path of the cohort's course event series, or ``""``.
+
+    The authoritative binding is ``CohortSignupEvents.event_series`` (written by
+    cohort assignment and the backfill). Only a series whose public page
+    answers is linked: active, publicly listed, with a published event.
+    Part of the cohort's shared public values: an event or series write bumps
+    the events family and a binding write (``CohortSignupEvents``) the courses
+    family, and the value reads both.
+    """
+
+    from community_base.events.models import Event
+
+    from event_registrants.models import CohortSignupEvents
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    slug = (
+        CohortSignupEvents.objects.filter(
+            cohort=cohort,
+            event_series__is_active=True,
+            event_series__visibility="public",
+        )
+        .values_list("event_series__slug", "event_series_id")
+        .first()
+    )
+    if slug is None or not slug[0]:
+        return ""
+    if not Event.objects.filter(event_series_id=slug[1], status__in=PUBLISHED_STATUSES).exists():
+        return ""
+    return f"/events/series/{slug[0]}"
 
 
 def _cohort_public(course_slug: str, cohort_identifier: str | int | None) -> dict:

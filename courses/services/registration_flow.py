@@ -382,6 +382,12 @@ def run_registration_created(registration_id: int, kind: str, generation: str = 
     )
     if registration is None:
         return "skipped"
+    if registration.user_id is not None:
+        # The member's invite code, off the request (intake 8885c3d4): pages
+        # only read it, and the registered mail may carry the link.
+        from courses.services.invite_links import invite_code_for
+
+        invite_code_for(registration.user)
     _send_created_effects(registration, kind, generation)
     return "sent"
 

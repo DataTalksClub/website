@@ -101,6 +101,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/module_homework.py",
     "courses/views/module_homework.py",
     "courses/tests/test_module_homework.py",
+    # Learner pages without writes on a GET (intake 8885c3d4): unsaved homework
+    # drafts, invite codes off the request, the cohort's series link cached.
+    "courses/invite_code_jobs.py",
+    "courses/tests/test_cohort_series_link_cache.py",
+    "courses/tests/test_homework_draft_reads.py",
+    "courses/tests/test_invite_code_off_request.py",
     # Project gallery: a folder inside a repository is the project (links, titles, staff API).
     "courses/services/project_gallery_links.py",
     "courses/tests/test_project_gallery_links.py",

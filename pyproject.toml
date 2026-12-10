@@ -604,6 +604,10 @@ module = [
     "courses.services.module_homework",
     "courses.views.module_homework",
     "courses.tests.test_module_homework",
+    "courses.invite_code_jobs",
+    "courses.tests.test_cohort_series_link_cache",
+    "courses.tests.test_homework_draft_reads",
+    "courses.tests.test_invite_code_off_request",
     # Operator cohort package-mail preview and explicit test-send (intake 07d53653).
     "course_management.package_mail_preview",
     "api.views.course_package_mail",

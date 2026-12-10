@@ -26,10 +26,11 @@ from dataclasses import dataclass, field, replace
 from community_base.homework_steps.models import HomeworkDraft
 from community_base.homework_steps.services import (
     DraftConflict,
-    get_or_seed_draft,
+    find_draft,
     save_answer,
     save_final_fields,
     submit_draft,
+    validate_assignment,
 )
 from community_base.homework_steps.types import Assignment, FinalField, QuestionResult
 from django.contrib import messages
@@ -189,6 +190,90 @@ def _draft_save_url(homework: Homework):
     )
 
 
+def _seed_values(assignment: Assignment) -> tuple[dict[str, object], dict[str, object]]:
+    """The answers and final fields a new draft starts from.
+
+    The same prefill as community-base's ``get_or_seed_draft``: the accepted
+    submission's answers, else the assignment's existing ones, limited to the
+    assignment's own questions and fields.
+    """
+
+    validate_assignment(assignment)
+    accepted = assignment.accepted_submission
+    answers = accepted.answers if accepted is not None else assignment.existing_answers
+    fields = accepted.final_fields if accepted is not None else assignment.existing_final_fields
+    question_keys = {question.key for question in assignment.questions}
+    field_keys = {final_field.key for final_field in assignment.final_fields}
+    return (
+        {key: value for key, value in answers.items() if key in question_keys},
+        {key: value for key, value in fields.items() if key in field_keys},
+    )
+
+
+def draft_for_read(user, assignment: Assignment) -> HomeworkDraft:
+    """The learner's draft, or an unsaved one seeded as a new draft would be.
+
+    A GET never writes (intake 8885c3d4): ``get_or_seed_draft`` inserted the
+    row on a learner's first view, which sent that INSERT and every later
+    statement of the request to the primary.  The unsaved draft carries a
+    fresh token at revision 0; the first save that posts both creates the row
+    with exactly that token (:func:`draft_for_first_write`).
+    """
+
+    found = find_draft(user, assignment)
+    if found is not None:
+        return found
+    answers, fields = _seed_values(assignment)
+    # ``user_id`` rather than ``user=``: assigning a related instance asks the
+    # router for a write database, which this read must never do.
+    unsaved = HomeworkDraft(
+        user_id=user.pk, assignment_key=assignment.key, answers=answers, final_fields=fields
+    )
+    HomeworkDraft.user.field.set_cached_value(unsaved, user)
+    return unsaved
+
+
+def _existing_draft(user, key: str) -> HomeworkDraft | None:
+    return HomeworkDraft.objects.filter(user=user, assignment_key=key).first()
+
+
+def draft_for_first_write(user, assignment: Assignment, token: uuid.UUID) -> HomeworkDraft:
+    """The learner's draft for a save, created with the page's ``token`` when none exists.
+
+    ``get_or_create`` on the ``(user, assignment_key)`` unique constraint makes
+    the creation happen once: a concurrent save from another tab (another
+    token) gets the row the first one created and is refused by the caller's
+    token check, exactly as a stale tab is refused once a draft exists.
+    """
+
+    found = _existing_draft(user, assignment.key)
+    if found is not None:
+        return found
+    answers, fields = _seed_values(assignment)
+    draft, _created = HomeworkDraft.objects.get_or_create(
+        user=user,
+        assignment_key=assignment.key,
+        defaults={"answers": answers, "final_fields": fields, "token": token},
+    )
+    return draft
+
+
+def _posted_token(request: HttpRequest) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(request.POST.get("draft_token", ""))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _reader_draft(request: HttpRequest, assignment: Assignment) -> HomeworkDraft:
+    """A GET reads (and never writes) the draft; a form POST creates it if needed."""
+
+    token = _posted_token(request) if request.method == "POST" else None
+    if token is None:
+        return draft_for_read(request.user, assignment)
+    return draft_for_first_write(request.user, assignment, token)
+
+
 def embedded_homework(
     request: HttpRequest,
     course: Course,
@@ -258,7 +343,7 @@ def _embedded_homework(
     )
     if mode == PRACTICE:
         assignment = practice_assignment(module, questions)
-        draft = get_or_seed_draft(user, assignment)
+        draft = _reader_draft(request, assignment)
         found.assignment = assignment
         found.draft = draft
         found.rows = _signed_in_rows(
@@ -276,7 +361,7 @@ def _embedded_homework(
         found.answers = submission_answers
         found.assignment = assignment
         if mode == LIVE:
-            draft = get_or_seed_draft(user, assignment)
+            draft = _reader_draft(request, assignment)
             found.draft = draft
             answers = dict(draft.answers)
             fields = dict(draft.final_fields)
@@ -617,13 +702,8 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     question = next((item for item in assignment.questions if item.key == question_key), None)
     if question is None:
         return JsonResponse({"error": "Question does not belong to this homework"}, status=404)
-    try:
-        token = uuid.UUID(request.POST.get("draft_token", ""))
-    except (TypeError, ValueError, AttributeError):
-        return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
-    if not HomeworkDraft.objects.filter(
-        user=request.user, assignment_key=assignment.key, token=token
-    ).exists():
+    token = _posted_token(request)
+    if token is None:
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     try:
         revision = int(request.POST.get("revision", ""))
@@ -631,6 +711,15 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
             raise ValueError
     except ValueError:
         return JsonResponse({"error": "Invalid revision"}, status=400)
+    # The page drew an unsaved draft when the learner had none; its first
+    # save (revision 0) creates the row with the page's token.
+    draft = (
+        draft_for_first_write(request.user, assignment, token)
+        if revision == 0
+        else _existing_draft(request.user, assignment.key)
+    )
+    if draft is None or draft.token != token:
+        return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     answer = (
         request.POST.getlist("answer")
         if question.type == "checkbox"
@@ -644,6 +733,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
             answer=answer,
             revision=revision,
             token=token,
+            draft=draft,
         )
     except DraftConflict:
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)

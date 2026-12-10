@@ -14,6 +14,7 @@ from courses.services.invite_links import (
 )
 from courses.views.course_page_context import (
     cohort_public_or_none,
+    cohort_series_path,
     course_family_page_context,
     course_family_page_data,
     course_page_context,
@@ -54,35 +55,6 @@ def course_view(
     return _render_cohort_page(request, course_slug, cohort_identifier, public)
 
 
-def cohort_series_path(cohort) -> str:
-    """The public path of the cohort's course event series, or ``""``.
-
-    The authoritative binding is ``CohortSignupEvents.event_series`` (written by
-    cohort assignment and the backfill). Only a series whose public page
-    answers is linked: active, publicly listed, with a published event.
-    """
-
-    from community_base.events.models import Event
-
-    from event_registrants.models import CohortSignupEvents
-    from events.lifecycle import PUBLISHED_STATUSES
-
-    slug = (
-        CohortSignupEvents.objects.filter(
-            cohort=cohort,
-            event_series__is_active=True,
-            event_series__visibility="public",
-        )
-        .values_list("event_series__slug", "event_series_id")
-        .first()
-    )
-    if slug is None or not slug[0]:
-        return ""
-    if not Event.objects.filter(event_series_id=slug[1], status__in=PUBLISHED_STATUSES).exists():
-        return ""
-    return f"/events/series/{slug[0]}"
-
-
 def _render_cohort_page(
     request: HttpRequest,
     course_slug: str,
@@ -99,7 +71,12 @@ def _render_cohort_page(
     # A cohort page ends on one closing call: the Academy stripe the Courses
     # section carries, not that and the site-wide tour band in a row.
     context["hide_tour_cta"] = True
-    context["cohort_events_url"] = cohort_series_path(data.course)
+    # The series link is a public value of the cohort (intake 8885c3d4): two
+    # statements on every render before, anonymous misses included.
+    public = data.public or {}
+    context["cohort_events_url"] = (
+        public["series_path"] if "series_path" in public else cohort_series_path(data.course)
+    )
     response = render(
         request,
         "courses/course.html",
