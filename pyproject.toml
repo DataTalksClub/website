@@ -587,6 +587,7 @@ module = [
     "courses.self_paced_capabilities",
     "courses.services.self_paced_admin",
     "courses.tests.test_self_paced_admin",
+    "courses.tests.test_curriculum_import_unchanged",
     "courses.services.instructors_admin",
     "courses.tests.test_course_instructors_admin",
     "courses.services.project_titles",

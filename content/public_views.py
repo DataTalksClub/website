@@ -974,10 +974,13 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     )
     if event_state == "past":
         # No registration card on a past event: the edge may keep it for the
-        # long quiet window (website.cutover).
-        from core.page_cache import QUIET_RESPONSE_ATTR
+        # long quiet window (website.cutover).  Its count no longer moves, so
+        # a registration elsewhere does not re-render it either (intake
+        # 78b03d11: ~470 past event pages re-rendered every 5 minutes).
+        from core.page_cache import COUNT_FREE_RESPONSE_ATTR, QUIET_RESPONSE_ATTR
 
         setattr(response, QUIET_RESPONSE_ATTR, True)
+        setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
     return response
 
 
@@ -2212,7 +2215,9 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
     # rebuilding the prose sections on every request.
     composed_article = shared_public_value(
         "article-view",
-        lambda: article_view(article, catalogue.people_by_slug(), article_faq(slug)),
+        # The byline needs portraits only: the chip index reads no events, so
+        # an event edit leaves stored articles alone (intake 78b03d11).
+        lambda: article_view(article, catalogue.chip_people_by_slug(), article_faq(slug)),
         parts=(slug,),
     )
     article_trail = trail(("Blog", "/blog"), (article["title"], article["public_path"]))

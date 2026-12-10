@@ -18,8 +18,9 @@ This module narrows the refresh to what can have changed:
   the rendering settings (templates, static, apps, middleware) and the image
   build — refreshes the exact hub pages (``HUB_PATHS``: home, editorial
   pages, section indexes); every other page picks the release up on its
-  origin ``s-maxage`` through the edge's stale-while-revalidate window. Changes to the Resources route
-  handlers refresh the catalogue and its sitemap. Other Python changes, tests,
+  origin ``s-maxage`` through the edge's stale-while-revalidate window.
+  Changes to the Resources route handlers refresh the catalogue and its
+  sitemap. Other Python changes, tests,
   CI and docs wait for the page's origin ``s-maxage`` (300-600 s).
 * **Content sync**: compare the content repository's last synced commit with
   the synced head and refresh only the URL families those files render
@@ -39,6 +40,10 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+
+# Standard library only, like this module: the private-template and settings
+# rules are shared so the edge and the origin page cache agree (intake 78b03d11).
+from core.render_fingerprint import NON_PRODUCTION_SETTINGS, is_private_template
 
 #: Every public HTML document family the CloudFront function
 #: (aws-infra main/edge-live/website-cache.js ``isPublicPath``) lets into the
@@ -205,7 +210,11 @@ def _is_test_path(parts: Sequence[str]) -> bool:
 def release_file_changes_html(path: str) -> bool:
     """Whether a changed source file can change anonymous HTML or hashed asset names."""
 
-    if path.startswith(_RELEASE_IGNORED_PREFIXES) or path.startswith(_PRIVATE_TEMPLATE_PREFIXES):
+    if (
+        path.startswith(_RELEASE_IGNORED_PREFIXES)
+        or path.startswith(_PRIVATE_TEMPLATE_PREFIXES)
+        or is_private_template(path)
+    ):
         return False
     parts = PurePosixPath(path).parts
     if not parts or _is_test_path(parts):
@@ -244,6 +253,7 @@ def _is_settings_module(path: str) -> bool:
         path.startswith(SETTINGS_PREFIX)
         and path.endswith(".py")
         and path not in _RELEASE_HTML_FILES
+        and path not in NON_PRODUCTION_SETTINGS
         and not _is_test_path(PurePosixPath(path).parts)
     )
 

@@ -90,6 +90,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/self_paced_capabilities.py",
     "courses/services/self_paced_admin.py",
     "courses/tests/test_self_paced_admin.py",
+    # An unchanged curriculum re-import writes nothing (intake 78b03d11).
+    "courses/tests/test_curriculum_import_unchanged.py",
     "management_api/self_paced_views.py",
     "studio/self_paced_views.py",
     "courses/views/self_paced.py",
