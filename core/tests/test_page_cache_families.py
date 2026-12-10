@@ -51,6 +51,7 @@ from core.page_cache import (
     COURSES_FAMILY,
     EVENTS_FAMILY,
     KNOWLEDGE_BASE_FAMILY,
+    PROJECT_GALLERY_FAMILY,
     _backend,
     _handle_model_write,
     _write_family,
@@ -390,6 +391,26 @@ class SharedValueFamilyTests(TestCase):
         self.assertEqual(self._value(builds, families=families), 2)
         invalidate_anonymous_page_cache()  # the global generation still applies
         self.assertEqual(self._value(builds, families=families), 3)
+
+    def test_a_project_repo_import_leaves_course_values_and_refreshes_unscoped_ones(self) -> None:
+        """On 10 Dec 2026 a facets import bumped ``courses`` ~1,900 times an hour."""
+
+        for label in ("courses.projectrepoenrichment", "courses.projectrepofacet"):
+            self.assertEqual(_write_family(apps.get_model(label)), PROJECT_GALLERY_FAMILY)
+        course_builds: mock.Mock = mock.Mock()
+        course_builds.side_effect = lambda: course_builds.call_count
+        gallery_builds: mock.Mock = mock.Mock()
+        gallery_builds.side_effect = lambda: gallery_builds.call_count
+        families = shared_public_cache.COURSE_FAMILIES
+        self.assertEqual(self._value(course_builds, families=families), 1)
+        self.assertEqual(
+            shared_public_cache.shared_public_value("family-test-gallery", gallery_builds), 1
+        )
+        invalidate_anonymous_page_cache(family=PROJECT_GALLERY_FAMILY)
+        self.assertEqual(self._value(course_builds, families=families), 1)
+        self.assertEqual(
+            shared_public_cache.shared_public_value("family-test-gallery", gallery_builds), 2
+        )
 
     def test_an_unscoped_value_still_reads_every_family(self) -> None:
         builds: mock.Mock = mock.Mock()

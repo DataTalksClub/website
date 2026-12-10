@@ -27,7 +27,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 import courses.tests.test_module_homework as module_homework_tests
-from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
+from core.page_cache import (
+    COURSES_FAMILY,
+    PAGE_CACHE_TABLE,
+    invalidate_anonymous_page_cache,
+    reset_page_cache_state,
+)
 from courses.models import Cohort, Course, Enrollment, Homework, Question, Submission
 from courses.models.homework import Answer, HomeworkState
 from courses.models.project import Project, ProjectSubmission
@@ -163,13 +168,38 @@ class DashboardCostTests(CohortWorld):
 
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_shared_value_lifetime_follows_the_cohort_state(self) -> None:
-        with mock.patch.object(
-            dashboard_module, "shared_public_value", wraps=dashboard_module.shared_public_value
-        ) as shared:
+        backend = caches["anonymous_pages"]
+        with mock.patch.object(backend, "set", wraps=backend.set) as stored:
             self.client.get(self.dashboard_url())
             Cohort.objects.filter(pk=self.cohort.pk).update(finished=True)
             self.client.get(self.dashboard_url())
-        self.assertEqual([call.kwargs["ttl"] for call in shared.call_args_list], [3600, 24 * 3600])
+        dashboard_ttls = [
+            call.args[2]
+            for call in stored.call_args_list
+            if call.args[0].startswith("cohort-dashboard:")
+        ]
+        self.assertEqual(dashboard_ttls, [3600, 24 * 3600])
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_site_wide_page_cache_bumps_keep_the_shared_value(self) -> None:
+        """On 10 Dec the global and courses generations moved every few minutes."""
+
+        with mock.patch.object(
+            dashboard_module, "dashboard_context", wraps=dashboard_context
+        ) as builder:
+            self.client.get(self.dashboard_url())
+            invalidate_anonymous_page_cache(reason="test")
+            invalidate_anonymous_page_cache(reason="test", family=COURSES_FAMILY)
+            self.client.get(self.dashboard_url())
+        self.assertEqual(builder.call_count, 1)
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_cache_outage_still_renders_the_dashboard(self) -> None:
+        backend = caches["anonymous_pages"]
+        with mock.patch.object(backend, "get", side_effect=ConnectionError("down")):
+            response = self.client.get(self.dashboard_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["total_enrollments"], 6)
 
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_new_scores_refresh_the_shared_value(self) -> None:
