@@ -420,6 +420,25 @@ class SignUpTests(_SignInCase):
                     home = client.get("/")
                     self.assertContains(home, f'data-preferred-timezone="{stored}"')
 
+    def test_github_signup_stores_the_browser_timezone(self) -> None:
+        """The provider button writes the cookie for GitHub as well as Google."""
+
+        routes = github_routes(
+            uid="gh-tz-921b",
+            profile_email="gh-tz-921b@example.invalid",
+            emails=(("gh-tz-921b@example.invalid", True, True),),
+        )
+        client, response, routed, _key, _ = self._callback(
+            "github", routes, cookies={"browser_timezone": "America%2FSao_Paulo"}
+        )
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(pk=int(client.session["_auth_user_id"]))
+        self.assertEqual(user.preferred_timezone, "America/Sao_Paulo")
+        self.assertFalse(
+            [sql for sql in _primary(routed) if sql.startswith('UPDATE "accounts_user"')],
+            routed.describe(),
+        )
+
 
 class FirstLinkTests(_SignInCase):
     """AC3 (first-link half): one transaction, takeover guards unchanged."""
@@ -470,6 +489,25 @@ class FirstLinkTests(_SignInCase):
         self.assertEqual(response.status_code, 302)
         imported.refresh_from_db()
         self.assertEqual(imported.preferred_timezone, "Asia/Tokyo")
+
+    def test_first_link_ignores_an_invalid_or_missing_browser_timezone(self) -> None:
+        for index, cookies in enumerate(({"browser_timezone": "Mars%2FOlympus_Mons"}, {})):
+            with self.subTest(cookies=cookies):
+                email = f"link-badtz{index}-921b@example.invalid"
+                imported = self._imported(email)
+                client, response, routed, _key, commits = self._callback(
+                    "google",
+                    google_routes(uid=f"g-badtz{index}-921b", email=email),
+                    cookies=cookies,
+                )
+                self.assertEqual(response.status_code, 302)
+                self.assert_signed_in(client, imported)
+                imported.refresh_from_db()
+                self.assertEqual(imported.preferred_timezone, "")
+                self.assertEqual(commits, 1)
+                self.assertLessEqual(
+                    len(_primary(routed)), _budget(FIRST_LINK_PRIMARY), routed.describe()
+                )
 
     def test_unverified_provider_email_never_links(self) -> None:
         imported = self._imported("unverified-921b@example.invalid")
