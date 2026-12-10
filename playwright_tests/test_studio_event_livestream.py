@@ -101,7 +101,7 @@ def test_studio_livestream_panel(page: Page, live_server, width, scheme, state) 
     expect(page.get_by_role("button", name="Save and email attendees")).to_be_visible()
     if state in {"failed", "failedlong"}:
         expect(panel.get_by_role("button", name="Retry")).to_be_visible()
-        expect(panel).not_to_contain_text("YouTube is prepared at")
+        expect(panel).not_to_contain_text("YouTube will be prepared at")
     if state == "manual":
         expect(panel.get_by_role("button", name="Resume automatic")).to_be_visible()
     if state == "sent":
@@ -114,6 +114,7 @@ def test_studio_livestream_panel(page: Page, live_server, width, scheme, state) 
         expect(panel.locator(".status-pill")).to_have_text(labels[state])
     if state == "emailed":
         expect(panel).to_contain_text("Attendees were emailed the stream link")
+        expect(panel).to_contain_text("would email them again")
     if state == "livenoticed":
         expect(panel).to_contain_text("Attendees already have the link")
     assert page.evaluate(

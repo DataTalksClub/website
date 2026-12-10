@@ -634,7 +634,7 @@ class LivestreamPanelWordingTests(TestCase):
         )
         response = self.client.get(self.detail)
         self.assertContains(response, "could not prepare YouTube")
-        self.assertNotContains(response, "YouTube is prepared at")
+        self.assertNotContains(response, "YouTube will be prepared at")
         self.assertContains(response, "Retry")
 
     def test_waiting_state_reads_as_scheduled(self) -> None:
