@@ -1,7 +1,7 @@
 {% load faq %}
 {% comment %}
   The catalogue's common questions, written once: the /courses FAQ and every
-  course landing that runs a course draw them (inside a {% faq %} block, see
+  course landing that runs a course draw them (inside the `faq` block tag, see
   core/templatetags/faq.py).  On a landing, `unless_asked` drops an item whose
   subject the course's own FAQ preview already asks.
 {% endcomment %}
@@ -10,13 +10,17 @@
   to pay and nothing to upsell.
 {% endfaqitem %}
 {% faqitem question="Can I join after a cohort starts?" unless_asked="join,late start,already started" %}
-  Yes, while it is still running. Catch up on the recordings and submit
-  whatever homework is still open.
+  Yes, while it is still running. Catch up on the recordings, submit
+  whatever homework is still open, and you can still earn the certificate if
+  you submit the project by its deadline.
 {% endfaqitem %}
 {% faqitem question="How much time do I need?" unless_asked="how much time,hour,time do i need" %}
-  Enough for the weekly videos plus hands-on practice. Most people do it
-  alongside a full-time job — each course's own syllabus lays out its pace.
+  About 10 to 15 hours a week, for the videos and the hands-on practice. Most
+  people do it alongside a full-time job; each course's syllabus lays out its
+  own pace.
 {% endfaqitem %}
 {% faqitem question="Do I get a certificate?" unless_asked="certificate" %}
-  To get a certificate you need to pass a project.
+  Yes. You get a certificate when you pass the final project during a live
+  cohort: submit it by the deadline, review your peers' projects and reach the
+  course's passing score. Homework is optional.
 {% endfaqitem %}

@@ -233,6 +233,9 @@ def _create_event_identity_atomic(
             "start_datetime": start,
             "end_datetime": ends_at,
             "kind": package_kind_for_type(event_type),
+            # A new event streams at a custom URL unless its caller names
+            # another platform; the package's Zoom default is AISHL's.
+            "platform": "custom",
             "tags": encode_event_tags(
                 event_type=event_type,
                 season=season,

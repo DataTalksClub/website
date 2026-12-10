@@ -2,6 +2,7 @@ from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 
 from slack_access import admin_api as slack_api
+from slack_access import join_admin_api as slack_join_api
 
 from . import (
     catalog_views,
@@ -11,6 +12,8 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    project_repo_views,
+    resource_views,
     self_paced_views,
     views,
 )
@@ -394,6 +397,11 @@ urlpatterns = [
         name="admin-slack-review",
     ),
     path(
+        "slack/applications/<uuid:application_id>/linkedin-review",
+        slack_api.linkedin_review,
+        name="admin-slack-linkedin-review",
+    ),
+    path(
         "slack/branches/<str:slack_user_id>/",
         slack_api.branch_preview,
         name="admin-slack-branch",
@@ -409,6 +417,17 @@ urlpatterns = [
         name="admin-slack-member-status",
     ),
     path("slack/joins", slack_api.join_report, name="admin-slack-joins"),
+    path("slack/member-joins", slack_join_api.member_join_report, name="admin-slack-member-joins"),
+    path(
+        "slack/member-joins/mode",
+        slack_join_api.member_join_mode,
+        name="admin-slack-member-join-mode",
+    ),
+    path(
+        "slack/member-joins/<int:join_id>/outcome",
+        slack_join_api.member_join_outcome,
+        name="admin-slack-member-join-outcome",
+    ),
     path("slack/destination", slack_destination, name="admin-slack-destination"),
     path("events", events_collection, name="admin-event-list"),
     path("event-series", event_series_collection, name="admin-event-series-list"),
@@ -567,6 +586,14 @@ urlpatterns = [
         name="admin-course-catalog",
     ),
     path("course-catalog", catalog_views.course_catalog_list, name="admin-course-catalog-list"),
+    path("resources", resource_views.resource_list, name="admin-resource-list"),
+    path("project-repos", project_repo_views.project_repo_list, name="admin-project-repo-list"),
+    path(
+        "project-repos/<int:submission_id>",
+        project_repo_views.project_repo_update,
+        name="admin-project-repo-update",
+    ),
+    path("resources/<slug:slug>", resource_views.resource_detail, name="admin-resource-detail"),
     path(
         "courses/<slug:slug>/cohorts/<slug:cohort>/projects/<slug:project>",
         cohort_project,

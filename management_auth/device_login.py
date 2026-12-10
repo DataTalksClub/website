@@ -24,6 +24,7 @@ from accounts.identity_resolution import identity_state_eligible
 from accounts.navigation import can_access_course_studio
 from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
+from content.resource_capabilities import RESOURCE_SCOPES
 from management_auth.constants import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DIGEST_ALGORITHM,
@@ -78,6 +79,9 @@ COURSE_CATALOG_SCOPES = (
     "courses.catalog.update",
     "courses.project.read",
     "courses.project.update",
+    # ``dtc courses repos list|set``: project repository availability.
+    "courses.project_repos.list",
+    "courses.project_repos.update",
 )
 #: Sponsor directory and course-family sponsors, so ``dtc sponsors`` and
 #: ``dtc courses sponsors`` work from the same device login (owner 2026-12-09:
@@ -94,6 +98,7 @@ DEVICE_LOGIN_SCOPES = (
     *COURSE_PAGE_SCOPES,
     *COURSE_CATALOG_SCOPES,
     *SPONSOR_SCOPES,
+    *RESOURCE_SCOPES,
 )
 _LAUNCH_MANAGE_PERMISSION = "courses.manage_course_launch"
 _EVENT_MANAGE_PERMISSION = "event_registrants.manage_events"

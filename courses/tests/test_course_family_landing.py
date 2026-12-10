@@ -120,7 +120,7 @@ class CourseFamilyLandingTests(TestCase):
         self.assertContains(response, 'class="family-option-list"', count=2)
         self.assertContains(
             response,
-            reverse("family_projects", args=[self.family.slug]),
+            f"{reverse('all_projects')}?course={self.family.slug}",
         )
         self.assertContains(response, reverse("registration_campaign", args=[self.campaign.slug]))
         self.assertNotContains(response, 'id="editions-heading"')
@@ -953,7 +953,7 @@ class CourseFamilyProjectGalleryTests(TestCase):
         self.assertIn("1 project submitted by learners so far", section)
 
     def proof_section(self, response) -> str:
-        """The rendered "See what people have built" section, markup only."""
+        """The rendered "Learner projects" section, markup only."""
 
         body = response.content.decode()
         start = body.index('id="built-heading"')
@@ -1000,10 +1000,13 @@ class CourseFamilyProjectGalleryTests(TestCase):
             "https://github.com/example/gallery-repo-1/tree/main/projects/final"
         )
         submission.save(update_fields=["github_link"])
-        # No stored title: the card falls back to the humanised repository name.
+        # A folder submission is showcased on its own folder row, never on
+        # the row of the repository around it.
         ProjectRepoEnrichment.objects.create(
-            repo="example/ml-capstone-churnPrediction",
-            repo_lower="example/gallery-repo-1",
+            repo="example/gallery-repo-1/projects/final",
+            repo_lower="example/gallery-repo-1/projects/final",
+            title="Churn Prediction",
+            title_source="readme",
             card_summary="Batch pipeline for taxi trips.",
             confidence="high",
             availability="live",
@@ -1207,10 +1210,10 @@ class CourseFamilyFaqPreviewTests(TestCase):
         response = self.client.get(reverse("course_family", args=[family.slug]))
         body = response.content.decode()
 
-        self.assertContains(response, 'class="family-chapter family-faq"')
+        self.assertContains(response, 'class="faq family-chapter family-faq"')
         self.assertNotContains(response, 'class="panel panel-lavender panel-outlined family-faq"')
         self.assertContains(response, 'id="faq-heading"')
-        # Last public content section: after "See what people have built",
+        # Last public content section: after "Learner projects",
         # before the closing CTA.
         # "Previous cohorts", when a cohort is over, comes after the FAQ.
         if 'id="editions-heading"' in body:

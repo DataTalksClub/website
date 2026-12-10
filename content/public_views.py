@@ -9,7 +9,7 @@ from datetime import UTC, timedelta
 from functools import wraps
 from io import BytesIO
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
 from django.conf import settings
@@ -74,6 +74,7 @@ from events.queries import (
     speaker_titles_by_id,
     speaker_titles_by_short,
 )
+from events.stream_location import effective_location
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
@@ -659,6 +660,35 @@ def _series_seo_description(series: Any, count: int) -> str:
     return f"{series.name} — free live event series at DataTalks.Club ({count} {noun})."
 
 
+def _series_course(series) -> dict[str, str] | None:
+    """The course cohort a course series belongs to, for its back-link.
+
+    Read from the authoritative ``CohortSignupEvents`` series -> cohort binding,
+    so a series whose events were discovered by content (no EventCohort rows)
+    still links back to its course.
+    """
+
+    from django.urls import reverse
+
+    from event_registrants.models import CohortSignupEvents
+
+    binding = (
+        CohortSignupEvents.objects.filter(event_series=series)
+        .select_related("cohort__course")
+        .order_by("pk")
+        .first()
+    )
+    if binding is None:
+        return None
+    cohort = binding.cohort
+    return {
+        "title": cohort.title
+        if cohort.course.title in cohort.title
+        else f"{cohort.course.title} {cohort.title}",
+        "url": reverse("cohort", args=(cohort.course.slug, cohort.identifier)),
+    }
+
+
 @_public_event_route
 def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
     resolved = event_series_public_detail(slug)
@@ -737,6 +767,7 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
         description=seo_description,
         context={
             "series": series,
+            "series_course": _series_course(series),
             "schedule_label": schedule_label,
             "upcoming_groups": upcoming_groups,
             "past_groups": past_groups,
@@ -786,6 +817,27 @@ def _event_page_record(identity) -> tuple[dict, str]:
     else:
         event_state = ""
     return event, event_state
+
+
+_YOUTUBE_HOSTS = frozenset({"youtube.com", "youtu.be", "m.youtube.com"})
+
+
+def _event_location(event: dict[str, Any]) -> dict[str, Any] | None:
+    """Where the event page says the event happens, or ``None`` for nowhere to say.
+
+    A URL (the default stream URL included) is a link, labelled by its host and
+    path; anything else is a venue, shown as text.
+    """
+
+    place = effective_location(event.get("location"), platform=event.get("platform"))
+    if not place:
+        return None
+    parts = urlsplit(place)
+    if parts.scheme not in {"http", "https"} or not parts.netloc:
+        return {"url": "", "label": place, "youtube": False}
+    host = parts.netloc.casefold().removeprefix("www.")
+    label = f"{host}{parts.path}".rstrip("/")
+    return {"url": place, "label": label, "youtube": host in _YOUTUBE_HOSTS}
 
 
 @_public_event_route
@@ -852,6 +904,20 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         ]
     if event["ends_at"]:
         entity["endDate"] = event["ends_at"]
+    place = _event_location(event)
+    if place is not None and place["url"]:
+        entity["location"] = {"@type": "VirtualLocation", "url": place["url"]}
+    # The page names the place while the event is ahead.  A Zoom event keeps
+    # its own row (the join link stays behind a confirmed seat), and a place
+    # already listed among the event's links is not repeated.
+    event_location = (
+        place
+        if place is not None
+        and event_state == "upcoming"
+        and not event.get("online_on_zoom")
+        and not (place["url"] and any(link["url"] == place["url"] for link in event["links"]))
+        else None
+    )
     # The page's Q&A link: the website's own room -- the cohort's shared one
     # when the event belongs to a cohort that has one, else the event's own
     # (``events.cohorts.public_qna_link``).  Never an external Q&A service.
@@ -892,6 +958,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             # speaker has one; otherwise the side column's list is the credit.
             "speaker_bios": any(speaker.get("bio_blocks") for speaker in event["speakers"]),
             "event_state": event_state,
+            "event_location": event_location,
             "episode": episode,
             **card,
             "event_registration_count_url": event_registration_count_url,
@@ -1304,6 +1371,68 @@ def _newsletter_consent_required() -> bool:
     from accounts.services.newsletter_consent import UNDECIDED_REGISTRATION_CONSENT_REQUIRED
 
     return UNDECIDED_REGISTRATION_CONSENT_REQUIRED
+
+
+def event_signup_form(
+    event: dict, *, asks_newsletter: bool, newsletter_required: bool, outcome: str = ""
+):
+    """The event registration fields for ``forms/_signup_form.html``.
+
+    Rendering only: ``event_register`` reads the POST under these exact names
+    (``email``, ``display_name``, ``company``, ``newsletter_consent=true``,
+    ``sponsor_sharing_consent=true``).  The signed-out card draws every field;
+    the signed-in one-click card skips ``email`` and ``display_name``.  The
+    ``?registered=`` refusal is shown on its field.
+    """
+
+    from django import forms
+
+    fields: dict[str, forms.Field] = {
+        "email": forms.EmailField(
+            label="Email",
+            widget=forms.EmailInput(attrs={"class": "form-control", "autocomplete": "email"}),
+        ),
+        "display_name": forms.CharField(
+            label="Name (optional)",
+            required=False,
+            widget=forms.TextInput(
+                attrs={"class": "form-control", "autocomplete": "name", "id": "id_reg_name"}
+            ),
+        ),
+    }
+    if event.get("collect_company"):
+        fields["company"] = forms.CharField(
+            label="Company",
+            required=False,
+            widget=forms.TextInput(attrs={"class": "form-control", "autocomplete": "organization"}),
+        )
+    if asks_newsletter:
+        fields["newsletter_consent"] = forms.BooleanField(
+            label="I agree to subscribe to the newsletter (you can unsubscribe at any time)",
+            required=newsletter_required,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "true"}),
+        )
+    if event.get("sponsor_sharing_enabled"):
+        sponsor = event.get("sponsor_name")
+        fields["sponsor_sharing_consent"] = forms.BooleanField(
+            label="Share my email with the event sponsor" + (f" ({sponsor})" if sponsor else ""),
+            required=False,
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "true"}),
+        )
+    form_class = type("EventSignupForm", (forms.Form,), dict(fields))
+    errors = {
+        "invalid_email": ("email", "Please enter a valid email address."),
+        "newsletter_required": (
+            "newsletter_consent",
+            "Please agree to subscribe to the newsletter to register.",
+        ),
+    }
+    form = form_class(auto_id="id_reg_%s")
+    if outcome in errors and errors[outcome][0] in fields:
+        form = form_class({}, auto_id="id_reg_%s")
+        form.errors.clear()
+        form.add_error(*errors[outcome])
+    return form
 
 
 def _event_asks_newsletter(viewer) -> bool:
@@ -3193,13 +3322,13 @@ def _record_media_failure(
 
 
 def _downloads_entries() -> tuple[tuple[str, str], ...]:
-    """/downloads and each resource page, while the catalogue is released."""
+    """/resources and each resource page, while the catalogue is released."""
 
     if not getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
         return ()
     return (
-        ("/downloads", ""),
-        *((f"/downloads/{record['slug']}", "") for record in catalogue.download_worksheets()),
+        ("/resources", ""),
+        *((f"/resources/{record['slug']}", "") for record in catalogue.download_worksheets()),
     )
 
 
@@ -3283,23 +3412,16 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
         entries.extend(
             (f"/courses/{slug}", curriculum_lastmod.get(slug, "")) for slug in family_slugs
         )
-        # The learner-project galleries: the site-wide one and each course's
-        # own, for a course with passed public work to show. Cohort galleries
-        # and filtered or paginated states stay out.
-        gallery_slugs = tuple(
-            ProjectSubmission.objects.filter(
-                passed=True,
-                volunteer_review_only=False,
-                project__course__visible=True,
-                project__course__course__visible=True,
-            )
-            .order_by("project__course__course__slug")
-            .values_list("project__course__course__slug", flat=True)
-            .distinct()
-        )
-        if gallery_slugs:
+        # The one learner-project gallery, when any course has passed public
+        # work to show. Filtered or paginated states stay out.
+        has_gallery = ProjectSubmission.objects.filter(
+            passed=True,
+            volunteer_review_only=False,
+            project__course__visible=True,
+            project__course__course__visible=True,
+        ).exists()
+        if has_gallery:
             entries.append(("/courses/projects", ""))
-            entries.extend((f"/courses/{slug}/projects", "") for slug in gallery_slugs)
         # Families with a shared current curriculum also publish their
         # cohort-free module and lesson paths.  Query-context URLs, cohort
         # landings, homework/operations, and GitHub archives stay out.

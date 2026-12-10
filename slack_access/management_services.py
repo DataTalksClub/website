@@ -15,7 +15,7 @@ from core.models import AuditEvent
 from management_auth.models import APIPrincipal
 
 from . import services
-from .models import Application, JoinObservation, MonitorState
+from .models import Application, JoinObservation, LinkedInEvidence, MonitorState
 
 
 @dataclass
@@ -91,7 +91,27 @@ def _summary(application, *, questionnaire=False):
     }
     if questionnaire:
         value.update(who=application.who, work=application.work, what=application.what)
+        value["linkedin"] = _linkedin(application)
     return value
+
+
+def _linkedin(application):
+    """The reviewer's view of LinkedIn ownership evidence, or ``None``."""
+
+    try:
+        evidence = application.linkedin_evidence
+    except LinkedInEvidence.DoesNotExist:
+        return None
+    return {
+        "status": evidence.status,
+        "code": evidence.code,
+        "profile_url": evidence.profile_url,
+        "post_url": evidence.post_url,
+        "issue": evidence.issue,
+        "submitted_at": evidence.submitted_at.isoformat() if evidence.submitted_at else None,
+        "reviewed_at": evidence.reviewed_at.isoformat() if evidence.reviewed_at else None,
+        "reviewed_by_id": evidence.reviewed_by_id,
+    }
 
 
 def _audit(action, context, actor, *, metadata=None, target="slack-management"):
@@ -144,7 +164,7 @@ def list_applications(payload, *, context: ServiceContext):
         raise SlackManagementError(400, "invalid_state", "Choose a documented application state.")
     rows = list(
         Application.objects.filter(pk__gt=after, state=state)
-        .select_related("sponsor")
+        .select_related("sponsor", "linkedin_evidence")
         .order_by("pk")[: limit + 1]
     )
     _audit("slack.applications.list", context, actor, metadata={"row_count": min(len(rows), limit)})
@@ -184,6 +204,62 @@ def review_application(payload, *, context: ServiceContext):
         }
 
     return _command("slack.applications.review", payload, context, actor, effect)
+
+
+def review_linkedin_evidence(payload, *, context: ServiceContext):
+    """Verify or mark mismatched one application's submitted LinkedIn evidence."""
+
+    actor = _actor(context)
+    _payload(payload, {"application_id", "outcome", "issue", "checklist", "expected_status"})
+    identifier = _uuid(payload.get("application_id"))
+    outcome = payload.get("outcome")
+    issue = payload.get("issue", "")
+    checklist = payload.get("checklist", {})
+    confirmed = (
+        isinstance(checklist, dict)
+        and set(checklist) == set(services.LINKEDIN_CHECKLIST)
+        and all(value is True for value in checklist.values())
+    )
+    if (
+        not isinstance(outcome, str)
+        or outcome not in services.LINKEDIN_OUTCOMES
+        or payload.get("expected_status") != LinkedInEvidence.Status.SUBMITTED
+        or not isinstance(checklist, dict)
+        or (outcome == "verify" and (not confirmed or issue not in ("", None)))
+        or (outcome == "mismatch" and issue not in LinkedInEvidence.Issue.values)
+    ):
+        raise SlackManagementError(
+            400,
+            "invalid_linkedin_review",
+            "Verify only with every checklist item passing, or mark mismatched with a reason.",
+        )
+
+    @transaction.atomic
+    def effect():
+        services._lock()
+        application = Application.objects.select_for_update().filter(public_id=identifier).first()
+        if application is None:
+            raise SlackManagementError(404, "not_found", "The application was not found.")
+        current = LinkedInEvidence.objects.filter(application=application).first()
+        if (
+            application.state != Application.State.PENDING
+            or current is None
+            or current.status != LinkedInEvidence.Status.SUBMITTED
+        ):
+            raise SlackManagementError(
+                409, "state_conflict", "The LinkedIn evidence is no longer awaiting review."
+            )
+        evidence = services.review_linkedin(
+            actor, application.pk, outcome=outcome, issue=issue or "", confirmed=confirmed
+        )
+        # The audit row and replay record carry no URLs or code.
+        return {
+            "application": _summary(application),
+            "linkedin_status": evidence.status,
+            "issue": evidence.issue,
+        }
+
+    return _command("slack.applications.linkedin_review", payload, context, actor, effect)
 
 
 def join_report(payload, *, context: ServiceContext):

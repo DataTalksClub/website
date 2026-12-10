@@ -1,7 +1,7 @@
 {% extends "public/text_page.html" %}
 {% block title %}Join DataTalks.Club Slack{% endblock %}
 {% block content %}
-<p>Tell us about yourself to request access. An existing member can invite or vouch for you, and the community team reviews every request here.</p>
+{% if not application %}<p>Tell us about yourself to request access. An existing member can invite or vouch for you, and the community team reviews every request here.</p>{% endif %}
 <p>Your newsletter subscription is managed separately in account settings.</p>
 {% if error %}
   <section class="a11y-error-summary" role="alert" aria-labelledby="slack-access-error-title" tabindex="-1" data-focus-error-summary>
@@ -14,10 +14,10 @@
   {% if application.state == 'pending' %}
     {% if application.sponsor_id %}
       <p>A member has vouched for you. Your application is awaiting review.</p>
+    {% elif evidence.status == 'verified' %}
+      <p>A reviewer verified your LinkedIn post. Your application is awaiting approval.</p>
     {% else %}
-      <h2>Ask someone you know to vouch</h2>
-      <p>Share this request with a DataTalks.Club member who knows you. Your questionnaire stays private.</p>
-      <p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>
+      {% include "slack_access/_approval_routes.html" %}
     {% endif %}
   {% elif application.state == 'approved' %}
     {% if invite_status == 'used' %}

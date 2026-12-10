@@ -132,6 +132,10 @@ UNTRAILED = (
     "slack_access/templates/slack_access/vouch.html",
     "slack_access/templates/slack_access/invite.html",
     "slack_access/templates/slack_access/redeem.html",
+    "onboarding/templates/onboarding/start.html",
+    "onboarding/templates/onboarding/sent.html",
+    "onboarding/templates/onboarding/confirm.html",
+    "onboarding/templates/onboarding/done.html",
     "templates/events/qna/public.html",
     "templates/events/qna/host.html",
     "templates/events/qna/present.html",
@@ -149,8 +153,6 @@ UP_LINK = re.compile(
 
 #: Matches that are not up-links, each with the reason it stays.
 ALLOWED_UP_LINKS = {
-    # In-page anchor to the FAQ's own table of contents, not a level up.
-    ("templates/review/_faq_detail_body.html", 'href="#faq-contents">Back to contents'),
     # Transactional status pages: the way back to the form to retry or fix the
     # address, reached from an emailed link; there is no hierarchy to trail.
     ("courses/templates/courses/registration_confirm.html", ">Back to registration"),
@@ -193,7 +195,7 @@ DRAWN_CURRENT = {
         'current="registrations"',
     ): "the h1 names the campaign; the crumb says this is its registration list",
     ("courses/templates/projects/site_gallery.html", 'current="Projects"'): (
-        "the h1 names the course; the crumb says this is its projects gallery"
+        "the h1 says Explore learner projects; the crumb names the one projects gallery"
     ),
     ("studio_courses/templates/studio_courses/campaign_form.html", "current=campaign.title"): (
         "the h1 says 'Edit registration landing page'; the crumb names which campaign"

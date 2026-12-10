@@ -1,6 +1,7 @@
 """Transactional application policy, independent of HTML and Slack transport."""
 
 import hashlib
+import re
 import secrets
 from datetime import UTC
 from urllib.parse import urlsplit
@@ -28,6 +29,7 @@ from .models import (
     Decision,
     InviteDestination,
     JoinObservation,
+    LinkedInEvidence,
     Membership,
     MonitorState,
     RosterMember,
@@ -148,7 +150,7 @@ def active_member(user):
     return member
 
 
-def _approve(application, actor):
+def _approve(application, actor, *, source="staff"):
     _unbanned(application.user)
     if application.state != Application.State.PENDING:
         raise PermissionDenied("This application is no longer pending.")
@@ -159,12 +161,12 @@ def _approve(application, actor):
     ):
         raise PermissionDenied("Sponsor access has been revoked.")
     application.state = Application.State.APPROVED
-    application.approval_source = "staff"
+    application.approval_source = source
     application.approved_by = _actor_user(actor)
     application.approved_at = timezone.now()
     application.save()
     Decision.objects.create(
-        application=application, actor=_actor_user(actor), action="approve_staff"
+        application=application, actor=_actor_user(actor), action=f"approve_{source}"
     )
     return application
 
@@ -204,6 +206,7 @@ def apply(user, *, who, work, what, sponsor=None):
             sponsor=sponsor,
         )
         Decision.objects.create(application=application, actor=user, action="apply")
+        _evidence(application, new=True)
     return application
 
 
@@ -239,9 +242,18 @@ def review(user, application_id, *, approve):
     )
     _verified(application.user)
     if approve:
-        if not application.sponsor_id:
-            raise PermissionDenied("A member invitation or vouch is required.")
-        _approve(application, user)
+        # Two accountable routes (#670): a member vouch, or LinkedIn ownership
+        # evidence a reviewer has verified. A LinkedIn approval has no voucher,
+        # so it never yields an invitation edge (``graph.record_confirmed_vouch``).
+        if application.sponsor_id:
+            source = "staff"
+        elif LinkedInEvidence.objects.filter(
+            application=application, status=LinkedInEvidence.Status.VERIFIED
+        ).exists():
+            source = "linkedin"
+        else:
+            raise PermissionDenied("A member vouch or verified LinkedIn evidence is required.")
+        _approve(application, user, source=source)
         _email_invite(application, _mint(application))
         return application
     if application.state != Application.State.PENDING:
@@ -251,6 +263,197 @@ def review(user, application_id, *, approve):
     application.save()
     Decision.objects.create(application=application, actor=_actor_user(user), action="reject")
     return application
+
+
+# --- LinkedIn ownership evidence -------------------------------------------
+#
+# The route for applicants who do not know a current member. The applicant gets
+# a short one-time code bound to their request, publishes it in a public post
+# from their own verified LinkedIn profile, and submits the post and profile
+# URLs. A reviewer checks the evidence by hand. The code is public by design (it
+# is posted on LinkedIn), so it is stored as is; uniqueness binds it to one
+# request. Nothing here approves: staff approval still decides.
+
+#: No 0/O, 1/I/L: the code is read off a screen and typed into a post.
+_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+_CODE_LENGTH = 6
+_LINKEDIN_HOST = re.compile(r"(?:www\.|[a-z]{2}\.)?linkedin\.com\Z")
+_PROFILE_PATH = re.compile(r"/in/[A-Za-z0-9%._~-]{3,100}/?\Z")
+_POST_PATH = re.compile(
+    r"(?:/posts/[A-Za-z0-9%._~-]{3,300}"
+    r"|/feed/update/urn:li:(?:activity|share|ugcPost):[0-9]{6,30})/?\Z"
+)
+LINKEDIN_URL_MAX = 500
+
+
+_CODE_SPACE = len(_CODE_ALPHABET) ** _CODE_LENGTH
+#: Coprime with the code space, so ``pk -> pk * _CODE_STEP mod space`` is a
+#: bijection: every application gets a distinct, non-sequential code with no
+#: lookup or retry.
+_CODE_STEP = 387_420_489
+
+
+def _code_for(application):
+    value = (application.pk * _CODE_STEP) % _CODE_SPACE
+    characters = []
+    for _ in range(_CODE_LENGTH):
+        value, index = divmod(value, len(_CODE_ALPHABET))
+        characters.append(_CODE_ALPHABET[index])
+    return "DTC-" + "".join(reversed(characters))
+
+
+def _evidence(application, *, new=False):
+    """The application's evidence row, created with its one-time code once."""
+
+    if not new:
+        evidence = (
+            LinkedInEvidence.objects.select_for_update().filter(application=application).first()
+        )
+        if evidence is not None:
+            return evidence
+    return LinkedInEvidence.objects.create(application=application, code=_code_for(application))
+
+
+def clean_linkedin_url(value, *, kind):
+    """A normalized ``https://…linkedin.com`` URL for a profile or a post.
+
+    ``kind`` is ``"profile"`` (``/in/<name>``) or ``"post"`` (``/posts/…`` or
+    ``/feed/update/urn:li:…``). Query strings and fragments (tracking
+    parameters) are dropped. Raises ``ValueError`` with an applicant-facing
+    message.
+    """
+
+    label = "LinkedIn profile URL" if kind == "profile" else "LinkedIn post URL"
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"Enter your {label}.")
+    value = value.strip()
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(f"Enter a valid {label}.") from None
+    host = (parsed.hostname or "").lower()
+    pattern = _PROFILE_PATH if kind == "profile" else _POST_PATH
+    if (
+        len(value) > LINKEDIN_URL_MAX
+        or parsed.scheme != "https"
+        or not _LINKEDIN_HOST.fullmatch(host)
+        or parsed.username
+        or parsed.password
+        or port not in (None, 443)
+        or not pattern.fullmatch(parsed.path)
+    ):
+        example = (
+            "https://www.linkedin.com/in/your-name/"
+            if kind == "profile"
+            else "https://www.linkedin.com/posts/… or https://www.linkedin.com/feed/update/…"
+        )
+        raise ValueError(f"Enter a valid {label}, for example {example}")
+    return f"https://{host}{parsed.path}"
+
+
+@transaction.atomic
+def linkedin_code(user):
+    """Give the caller's pending request its one-time code (for older requests)."""
+
+    _lock()
+    _verified_unbanned(user)
+    application = Application.objects.select_for_update().filter(user=user).first()
+    if application is None or application.state != Application.State.PENDING:
+        raise PermissionDenied("Only a pending request can use LinkedIn verification.")
+    return _evidence(application)
+
+
+@transaction.atomic
+def submit_linkedin(user, *, post_url, profile_url=""):
+    """Record the applicant's LinkedIn evidence for review; a resubmission replaces it.
+
+    The published post URL is required; the claimed profile URL is optional,
+    since the reviewer reaches the author's profile from the post (#670 SOP).
+    """
+
+    profile_url = (
+        clean_linkedin_url(profile_url, kind="profile")
+        if isinstance(profile_url, str) and profile_url.strip()
+        else ""
+    )
+    post_url = clean_linkedin_url(post_url, kind="post")
+    _lock()
+    _verified_unbanned(user)
+    application = Application.objects.select_for_update().filter(user=user).first()
+    if application is None or application.state != Application.State.PENDING:
+        raise PermissionDenied("Only a pending request can use LinkedIn verification.")
+    evidence = _evidence(application)
+    if evidence.status == LinkedInEvidence.Status.VERIFIED:
+        raise PermissionDenied("Your LinkedIn evidence is already verified.")
+    if (
+        evidence.status == LinkedInEvidence.Status.SUBMITTED
+        and evidence.profile_url == profile_url
+        and evidence.post_url == post_url
+    ):
+        return evidence  # A repeated submission appends nothing.
+    evidence.profile_url = profile_url
+    evidence.post_url = post_url
+    evidence.status = LinkedInEvidence.Status.SUBMITTED
+    evidence.issue = ""
+    evidence.submitted_at = timezone.now()
+    evidence.reviewed_by = None
+    evidence.reviewed_at = None
+    evidence.save()
+    Decision.objects.create(application=application, actor=user, action="linkedin_submit")
+    return evidence
+
+
+LINKEDIN_OUTCOMES = ("verify", "mismatch")
+#: The daily-review SOP (#670): open the post, then its author's profile.
+#: Verifying needs every item to pass; the same keys in Studio and the admin API.
+LINKEDIN_CHECKLIST = (
+    "post_public",
+    "author_is_claimed_profile",
+    "profile_identity_verified",
+    "post_matches_template_and_code",
+)
+
+
+@transaction.atomic
+def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False):
+    """A reviewer's verdict on submitted LinkedIn evidence; it does not approve.
+
+    ``verify`` needs every ``LINKEDIN_CHECKLIST`` item confirmed: the post is
+    public; its author is the profile claimed in the application; that profile
+    displays LinkedIn identity verification; the post matches the approved
+    template with the request code on the final line. ``mismatch``
+    keeps the request in review with a reason category the applicant sees,
+    and the applicant can resubmit.
+    """
+
+    _lock()
+    reviewer(user)
+    application = Application.objects.select_for_update().get(pk=application_id)
+    if application.state != Application.State.PENDING:
+        raise PermissionDenied("This application is no longer pending.")
+    evidence = LinkedInEvidence.objects.select_for_update().filter(application=application).first()
+    if evidence is None or evidence.status != LinkedInEvidence.Status.SUBMITTED:
+        raise PermissionDenied("No LinkedIn evidence is awaiting review.")
+    if outcome == "verify":
+        if confirmed is not True:
+            raise ValueError("Confirm every checklist item before verifying.")
+        evidence.status = LinkedInEvidence.Status.VERIFIED
+        evidence.issue = ""
+    elif outcome == "mismatch":
+        if issue not in LinkedInEvidence.Issue.values:
+            raise ValueError("Choose what is wrong with the evidence.")
+        evidence.status = LinkedInEvidence.Status.MISMATCHED
+        evidence.issue = issue
+    else:
+        raise ValueError("Choose verify or mismatch.")
+    evidence.reviewed_by = _actor_user(user)
+    evidence.reviewed_at = timezone.now()
+    evidence.save(update_fields=["status", "issue", "reviewed_by", "reviewed_at"])
+    Decision.objects.create(
+        application=application, actor=_actor_user(user), action=f"linkedin_{outcome}"
+    )
+    return evidence
 
 
 # --- The site-owned DTC invite -------------------------------------------------

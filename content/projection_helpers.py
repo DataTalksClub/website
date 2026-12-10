@@ -631,7 +631,7 @@ ARTICLE_CANVAS = re.compile(r"<canvas\b([^>]*?)(?:/>|>.*?</canvas\s*>)", re.DOTA
 ARTICLE_HTML_BLOCK_START = re.compile(
     r"^<(?:figure|table|img|canvas|hr|div|h[1-6])\b", re.IGNORECASE
 )
-ARTICLE_IMAGE_EXTENSIONS = frozenset({".gif", ".jpeg", ".jpg", ".png", ".svg"})
+ARTICLE_IMAGE_EXTENSIONS = frozenset({".gif", ".jpeg", ".jpg", ".png", ".svg", ".webp"})
 MAX_ARTICLE_SEGMENT_CHARACTERS = 20_000
 MAX_ARTICLE_TABLE_CELLS = 400
 
@@ -728,8 +728,9 @@ def _image_dimensions(path: Path) -> tuple[int, int] | None:
     """Return one raster image's intrinsic pixel size, read from its own header.
 
     The page needs a real aspect box so an article does not reflow while its
-    illustrations load.  Only the three header shapes this corpus contains are
-    read — PNG, GIF and the JPEG frame markers — and anything else (an SVG, a
+    illustrations load.  Only the header shapes this corpus contains are
+    read — PNG, GIF, the JPEG frame markers and the three WebP image chunks
+    (VP8X canvas, VP8L lossless, VP8 lossy) — and anything else (an SVG, a
     truncated file) returns ``None`` so the page can say it has no dimensions
     instead of guessing one.
     """
@@ -744,6 +745,20 @@ def _image_dimensions(path: Path) -> tuple[int, int] | None:
     elif payload.startswith((b"GIF87a", b"GIF89a")) and len(payload) >= 10:
         width = int.from_bytes(payload[6:8], "little")
         height = int.from_bytes(payload[8:10], "little")
+    elif payload[:4] == b"RIFF" and payload[8:12] == b"WEBP" and len(payload) >= 30:
+        chunk = payload[12:16]
+        if chunk == b"VP8X":
+            width = int.from_bytes(payload[24:27], "little") + 1
+            height = int.from_bytes(payload[27:30], "little") + 1
+        elif chunk == b"VP8L" and payload[20] == 0x2F:
+            bits = int.from_bytes(payload[21:25], "little")
+            width = (bits & 0x3FFF) + 1
+            height = ((bits >> 14) & 0x3FFF) + 1
+        elif chunk == b"VP8 " and payload[23:26] == b"\x9d\x01\x2a":
+            width = int.from_bytes(payload[26:28], "little") & 0x3FFF
+            height = int.from_bytes(payload[28:30], "little") & 0x3FFF
+        else:
+            return None
     elif payload.startswith(b"\xff\xd8"):
         width = height = 0
         position = 2

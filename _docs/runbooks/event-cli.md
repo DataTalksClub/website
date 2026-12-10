@@ -104,9 +104,14 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     - `--description` / `--description-file` (Markdown)
     - `--type` (`podcast`, `webinar`, `workshop`, `conference`, `meetup`, `office-hours`, `project-of-the-week`)
     - `--kind` (`standard`, `workshop`, `meetup`, `q_and_a`)
-    - `--platform` (`zoom`, `custom`, `in_person`)
+    - `--platform` (`zoom`, `custom`, `in_person`; default `custom`)
     - `--start-datetime`, `--end-datetime` (ISO 8601), `--timezone` (default `Europe/Berlin`)
-    - `--location` (public stream URL or venue)
+    - `--location` (public stream URL or venue). Omit it to stream on the DataTalks.Club YouTube
+      channel: an event created without a location gets the site setting
+      `events.default_stream_url` (default `https://www.youtube.com/@DataTalksClub/`), and an
+      event page whose location is empty shows that URL. An explicit location (a venue, one
+      video's URL, any other URL) wins. In-person events get no default. A Zoom event's page
+      keeps its "Online on Zoom" row and the `--join-url` stays private to confirmed registrants.
     - `--join-url` (protected join link)
     - `--recording-url`
     - `--speakers` (comma-separated person `short` keys)
@@ -441,3 +446,25 @@ dtc courses project-update <family-slug> <cohort> <project-slug> \
 and `courses.project.{read,update}` (Django `courses.view_course`/`change_course`,
 `view_project`/`change_project`); device login grants them to an approver holding
 those permissions.
+## Resource landing pages and delivery
+
+Install or refresh the CLI from the website repository, then use a device credential
+with resource read and update access.
+
+```bash
+uv tool install --reinstall "git+https://github.com/DataTalksClub/website#subdirectory=dtc_cli"
+dtc resources list
+dtc resources show data-engineering-roadmap-tracker
+dtc resources update data-engineering-roadmap-tracker \
+  --description "Check the skills you have and decide what to learn next." \
+  --inside "Practice using NYC taxi data." \
+  --target-url "https://example.org/tracker.pdf" --dry-run
+```
+
+Omit `--dry-run` to apply the edit. Pass `--from-json settings.json` or pipe JSON
+into `--from-json -` to edit several fields. Use `null` to restore a field's
+source default. Give `--course-slug ""` to remove the optional course offer,
+or `--target-url ""` to use the site's printable PDF. A custom destination can be a
+website path beginning with `/` or an HTTP(S) URL. The delivery link still
+requires a confirmed address. The CLI writes website settings independently
+of the printable content, so they persist when the worksheet is synced.

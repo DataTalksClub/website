@@ -155,7 +155,10 @@ def test_a_manual_dispatch_still_releases_immediately() -> None:
     inputs = prod["on"]["workflow_dispatch"]["inputs"]
     assert inputs["target_version"]["required"] == "false"
     assert inputs["target_version"]["default"] == ""
-    assert set(inputs) == {"target_version", "ignore_pin"}
+    assert set(inputs) == {"target_version", "ignore_pin", "scheduled"}
+    # The release timer's flag only adds the lag guard; it never selects a release.
+    assert inputs["scheduled"]["default"] == "false"
+    assert "inputs.scheduled" not in runs(prod["jobs"]["promote"])
     promote = prod["jobs"]["promote"]
     # A dispatch never waits on the schedule or on the lag guard.
     assert "needs" not in promote
@@ -170,7 +173,7 @@ def test_the_release_lag_check_does_not_alert_before_45_minutes() -> None:
     # It checks after the scheduled promotion finished, so it reports a
     # promotion that failed to catch up, never one that is about to run.
     assert guard["needs"] == "promote"
-    assert "always()" in guard["if"] and "github.event_name == 'schedule'" in guard["if"]
+    assert guard["if"] == "always() && (github.event_name == 'schedule' || inputs.scheduled)"
 
     from deploy.coolify_promote import DEFAULT_MAX_LAG_MINUTES
 
@@ -181,7 +184,7 @@ def test_the_edge_refresh_follows_scheduled_promotions() -> None:
     prod = workflow("deploy-coolify-prod.yml")
     refresh = prod["jobs"]["edge-refresh"]
     assert "workflow_run" not in json.dumps(refresh)
-    assert "github.event_name == 'schedule'" in refresh["if"]
+    assert "(github.event_name == 'schedule' || inputs.scheduled)" in refresh["if"]
     assert "needs.promote.outputs.selected_source_sha" in refresh["with"]["expect_source_sha"]
     promote = prod["jobs"]["promote"]
     assert promote["outputs"]["selected_source_sha"] == (
@@ -195,6 +198,12 @@ def test_release_docs_say_fixes_reach_production_within_30_minutes() -> None:
         text = (ROOT / doc).read_text(encoding="utf-8")
         assert "within 30 minutes" in text, doc
         assert "gh workflow run deploy-coolify-prod.yml --ref main" in text, doc
+    runbook = (ROOT / "_docs/runbooks/coolify-production-deployments.md").read_text(
+        encoding="utf-8"
+    )
+    # GitHub's cron fired about twice a day for this workflow; the timer is the schedule.
+    assert "dtc-website-promote.timer" in runbook
+    assert "scheduled=true" in runbook
 
 
 def test_a_superseded_staging_run_builds_and_deploys_nothing() -> None:

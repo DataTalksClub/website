@@ -24,19 +24,49 @@ the questionnaire or email address.
 
 An existing, verified, active Slack member can sponsor an applicant through an
 invitation or a shareable vouch-request link. A site account alone does not prove
-Slack membership. The vouch page must display this before confirmation:
+Slack membership. The vouch page must display this before confirmation (#670):
 
-> By vouching, you take responsibility with your own reputation for inviting this
-> person. If they turn out to be a spammer, you will be banned too. Only vouch for
-> people you really know.
+> By vouching, you take responsibility for this person with your own Slack
+> account. If someone you vouched for is confirmed to be a spammer, both accounts
+> can be suspended. Only vouch for people you know and trust.
 
 Vouching requires an explicit acknowledgement and a CSRF-protected authenticated
 POST. Self-vouching, banned sponsors, replay that changes the accountable sponsor,
 and unverified accounts are denied. Anonymous visitors may reach the shareable
 page and sign in, but cannot vouch. A token alone cannot approve or join Slack.
 
+An applicant who does not know a current member can instead prove ownership of
+a verified LinkedIn profile (#670). Each request has one short one-time code
+(`DTC-` plus six characters, unique by construction, stored as is because it is
+published). The request page shows the owner's exact post template with the
+code on the final line:
+
+> I'm applying to join the @DataTalksClub Slack to [say what you want to learn or discuss].
+>
+> Join the community at https://datatalks.club/slack
+>
+> Verification code [code]
+
+and asks the applicant to select the DataTalksClub company page from LinkedIn's
+mention suggestions, set the audience to Anyone, publish from their verified
+profile and submit the published post URL (`/posts/...` or
+`/feed/update/urn:li:...`, required) and optionally the profile URL (`/in/...`),
+both `https://` on `linkedin.com`; query strings are dropped. The page says the
+team reviews applications once a day, to leave the post public until approval,
+and that it may be deleted once approved. No email address or private
+information is required. Once a day a reviewer opens the post, then its author's
+profile, and checks the SOP (#670 "Daily application review"): the post is
+public; the author is the profile claimed in the application; the profile
+displays LinkedIn identity verification; the post matches the approved template
+with the request code on the final line. The reviewer either verifies it
+(recording reviewer and time) or marks it mismatched with a reason (`missing`,
+`private`, `mismatched`); a mismatched request stays pending and the applicant
+sees the reason and resubmits. Verified evidence does not approve on its own.
+
 Approval happens on the website, with a staff-only review queue and explicit
-approve/reject actions. Everyone uses this staff approval path (#670): there is
+approve/reject actions. Staff approval requires a member vouch or
+reviewer-verified LinkedIn evidence; a LinkedIn approval records
+`approval_source="linkedin"`, has no voucher and creates no invitation edge. Everyone uses this staff approval path (#670): there is
 no automatic approval. Course enrollment or registration, events, downloads,
 newsletter signup, partner codes and campaign timing never approve a Slack
 request; an application created alongside them stays pending until staff

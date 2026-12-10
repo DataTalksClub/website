@@ -1,6 +1,9 @@
-"""The course download chapter: a direct PDF link and the optional Weekly signup (intake c2cfa8fb).
+"""Course worksheets off the course page; the Weekly confirm page (intake c2cfa8fb).
 
-Screenshots of every view land in ``.tmp/course-download/`` for the design review.
+Owner 2026-12-09: the "<Course> Roadmap Tracker" card is gone from every
+course page ("please remove that from the course pages"); the worksheets keep
+their course for the /resources catalogue.  Screenshots of every view land in
+``.tmp/course-download/`` for the design review.
 """
 
 from __future__ import annotations
@@ -70,78 +73,6 @@ def _seed() -> Course:
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
 @pytest.mark.parametrize("width,height,label", [(1440, 900, "desktop"), (360, 800, "mobile")])
-def test_download_chapter_signup_and_states(
-    page: Page, live_server, width, height, label, theme
-) -> None:
-    family = _seed()
-    page.set_viewport_size({"width": width, "height": height})
-    page.emulate_media(reduced_motion="reduce")
-    response = page.goto(f"{live_server.url}{reverse('course_family', args=[family.slug])}")
-    assert response is not None and response.status == 200
-    _settle(page)
-
-    chapter = page.locator("#download")
-    expect(chapter.get_by_role("heading", name="Machine Learning Roadmap Tracker")).to_be_visible()
-    pdf = chapter.get_by_role("link", name="Download the PDF")
-    expect(pdf).to_have_attribute("href", "/downloads/ml-zoomcamp-roadmap-tracker.pdf")
-    consent = chapter.get_by_role("checkbox")
-    expect(consent).not_to_be_checked()
-    # One primary action per page: the chapter's buttons are secondary.
-    assert chapter.locator(".cta-primary").count() == 0
-    for control in (
-        pdf,
-        chapter.get_by_role("button", name="Subscribe"),
-        chapter.get_by_label("Email"),
-    ):
-        assert control.bounding_box()["height"] >= 44
-    assert chapter.locator(".form-check").bounding_box()["height"] >= 44
-    # The confirmation email is sent at once; Weekly only after it is confirmed
-    # (intake ac98c9c5).  The hint wraps inside the form, never past it.
-    hint = chapter.locator(".download-interest-actions .field-hint")
-    expect(hint).to_have_text("We'll email you a link to confirm. Weekly starts after you confirm.")
-    form_box, hint_box = chapter.locator("form").bounding_box(), hint.bounding_box()
-    assert hint_box["x"] >= form_box["x"] - 1
-    assert hint_box["x"] + hint_box["width"] <= form_box["x"] + form_box["width"] + 1
-    if theme == "dark":
-        _go_dark(page)
-    _no_overflow(page)
-    chapter.scroll_into_view_if_needed()
-    _shot(page, f"chapter-{label}-{theme}.png", locator=chapter)
-
-    # The PDF needs nothing: no form, no cookie, no email.
-    fetched = page.request.get(f"{live_server.url}/downloads/ml-zoomcamp-roadmap-tracker.pdf")
-    assert fetched.status == 200 and fetched.headers["content-type"] == "application/pdf"
-
-    # No consent: the browser keeps the form; the server refuses it too.
-    chapter.get_by_label("Email").fill("reader@example.com")
-    chapter.get_by_role("button", name="Subscribe").click()
-    expect(page).to_have_url(f"{live_server.url}/courses/ml-zoomcamp")
-    assert not CourseInterestSignup.objects.exists()
-
-    consent.check()
-    chapter.get_by_label("Email").fill("not-an-address@")
-    page.evaluate("document.querySelector('.download-interest-form').noValidate = true")
-    chapter.get_by_role("button", name="Subscribe").click()
-    expect(page.get_by_role("alert")).to_contain_text("Enter a valid email address")
-    # The error sits under the field it names.
-    expect(page.locator(".field").get_by_role("alert")).to_have_count(1)
-    expect(page.get_by_role("link", name="Download the PDF without subscribing")).to_be_visible()
-    _no_overflow(page)
-    _shot(page, f"retry-{label}-{theme}.png")
-
-    page.get_by_label("Email").fill("reader@example.com")
-    page.get_by_role("checkbox").check()
-    page.get_by_role("button", name="Subscribe").click()
-    expect(page.get_by_role("heading", name="Check your inbox")).to_be_visible()
-    expect(page.locator("body")).not_to_contain_text("reader@example.com")
-    _no_overflow(page)
-    _shot(page, f"sent-{label}-{theme}.png")
-    row = CourseInterestSignup.objects.get()
-    assert (row.course_slug, row.confirmed_at) == ("ml-zoomcamp", None)
-
-
-@pytest.mark.parametrize("theme", ["light", "dark"])
-@pytest.mark.parametrize("width,height,label", [(1440, 900, "desktop"), (360, 800, "mobile")])
 def test_confirm_page_asks_before_subscribing(
     page: Page, live_server, width, height, label, theme
 ) -> None:
@@ -164,9 +95,9 @@ def test_confirm_page_asks_before_subscribing(
 
 
 @pytest.mark.parametrize("width,height,label", [(1440, 900, "desktop"), (360, 800, "mobile")])
-def test_de_page_has_no_tracker_chapter(page: Page, live_server, width, height, label) -> None:
-    """The owner pulled the DE tracker off /courses/de-zoomcamp (intake 49497d1f)."""
-
+def test_course_pages_have_no_tracker_chapter(
+    page: Page, live_server, width, height, label
+) -> None:
     _seed()
     de = Course.objects.create(slug="de-zoomcamp", title="Data Engineering Zoomcamp")
     make_cohort(de, 2026, project_count=1)
@@ -182,20 +113,14 @@ def test_de_page_has_no_tracker_chapter(page: Page, live_server, width, height, 
     )
     page.set_viewport_size({"width": width, "height": height})
     page.emulate_media(reduced_motion="reduce")
-    response = page.goto(f"{live_server.url}{reverse('course_family', args=[de.slug])}")
-    assert response is not None and response.status == 200
-    _settle(page)
-    expect(page.locator("#download, .family-download")).to_have_count(0)
-    expect(page.get_by_role("heading", name="Data Engineering Roadmap Tracker")).to_have_count(0)
-    expect(page.locator('a[href*="/downloads/"]')).to_have_count(0)
-    expect(page.locator('form[action*="/downloads/"]')).to_have_count(0)
-    _no_overflow(page)
-    _shot(page, f"de-without-tracker-{label}.png")
-
-    # Another course keeps its worksheet chapter.
-    page.goto(f"{live_server.url}{reverse('course_family', args=['ml-zoomcamp'])}")
-    chapter = page.locator("#download")
-    expect(chapter.get_by_role("heading", name="Machine Learning Roadmap Tracker")).to_be_visible()
-    expect(chapter.get_by_role("link", name="Download the PDF")).to_have_attribute(
-        "href", "/downloads/ml-zoomcamp-roadmap-tracker.pdf"
-    )
+    for slug in ("ml-zoomcamp", "de-zoomcamp"):
+        response = page.goto(f"{live_server.url}{reverse('course_family', args=[slug])}")
+        assert response is not None and response.status == 200
+        _settle(page)
+        expect(page.locator("#download, .family-download")).to_have_count(0)
+        expect(page.get_by_role("heading", name="Roadmap Tracker")).to_have_count(0)
+        expect(page.get_by_role("link", name="Get the tracker")).to_have_count(0)
+        expect(page.locator('a[href*="-roadmap-tracker"]')).to_have_count(0)
+        expect(page.locator('form[action*="/resources/"]')).to_have_count(0)
+        _no_overflow(page)
+        _shot(page, f"{slug}-without-tracker-{label}.png")

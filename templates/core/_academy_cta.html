@@ -17,9 +17,15 @@
 {% if not hide_academy_cta and primary_navigation_current == "courses" %}
 {% if request.resolver_match.url_name == "course_list" or request.resolver_match.url_name == "course_family" or request.resolver_match.url_name == "course" or request.resolver_match.url_name == "cohort" and not module %}
   <section class="band band-lavender academy-cta-band" aria-labelledby="academy-cta-heading" data-academy-cta>
-    <div class="shell academy-cta">
+    {% comment %}
+      The stripe holds the column of the page above it (owner, 2026-12-09):
+      the catalogue composes on the full shell, every other course page on
+      the content column, so a stripe on the full shell stuck out past the
+      cohort page's content on both sides.
+    {% endcomment %}
+    <div class="shell{% if request.resolver_match.url_name != "course_list" %} content-shell{% endif %} academy-cta">
       <div>
-        <h2 id="academy-cta-heading">Thinking about a full-time intensive bootcamp?</h2>
+        <h2 id="academy-cta-heading">Full-time courses at DataTalks.Club Academy</h2>
         <p>Check out DataTalks.Club Academy.</p>
       </div>
       <a class="cta cta-secondary interactive-lift" href="/academy/">Explore the Academy</a>

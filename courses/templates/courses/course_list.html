@@ -180,37 +180,15 @@
         padding-inline: 0;
       }
 
+      /* The panel frame; the picture/words split is the shared
+         `.media-split` primitive (design-system.css), whose copy track
+         holds no measure of its own, so the words reach the panel's right
+         padding instead of stopping at 42ch with a third of it empty. */
       .courses-projects-grid {
-        align-items: center;
         background: var(--card);
         border: var(--border-soft);
         border-radius: var(--radius-card);
-        display: grid;
-        gap: var(--space-6);
-        grid-template-columns: minmax(0, 1fr);
         padding: clamp(var(--space-5), 3.5vw, var(--space-7));
-      }
-
-      @media (min-width: 62rem) {
-        .courses-projects-grid {
-          gap: var(--space-7);
-          grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-        }
-      }
-
-      /* Illustration first in the markup, so a narrow viewport -- where the
-         grid collapses to one column -- stacks the picture above the words
-         instead of after them, the same order the homepage's climb cards
-         stack their doodle above the title. */
-      .courses-projects-art {
-        justify-self: center;
-        max-width: 26rem;
-        width: 100%;
-      }
-
-      .courses-projects-art .doodle {
-        height: auto;
-        width: 100%;
       }
 
       .courses-projects-copy h2 {
@@ -221,7 +199,6 @@
       .courses-projects-copy p {
         font-size: 1rem;
         margin-top: var(--space-3);
-        max-width: 42ch;
       }
 
       .courses-projects-copy .band-link {
@@ -237,8 +214,7 @@
          these heads carry only a heading and a mono note, so they take one
          column and the note rides the heading's own baseline row. */
       .catalogue-section .band-head,
-      .zoomcamp-steps .band-head,
-      .courses-faq .band-head {
+      .zoomcamp-steps .band-head {
         grid-template-columns: minmax(0, 1fr);
       }
 
@@ -348,6 +324,15 @@
         white-space: nowrap;
       }
 
+      /* A fact longer than a phone card's words column ("Self-paced until
+         the next cohort" at 320px) wraps between its own words instead of
+         pushing the page sideways. */
+      @media (max-width: 35.99rem) {
+        .catalog-card-facts span {
+          white-space: normal;
+        }
+      }
+
       /* The separator rides the end of each fact, so a wrapped line never
          starts with a dot; its empty alternative keeps it out of speech. */
       .catalog-card-facts span:not(:last-child)::after {
@@ -453,12 +438,6 @@
         margin-bottom: calc(var(--space-band) * -1);
       }
 
-      .courses-faq.shell-breakout .band-head,
-      .courses-faq.shell-breakout .courses-faq-body {
-        margin-inline: auto;
-        max-width: var(--shell-content);
-      }
-
       /* The hero's "Choose a course" glides to the catalogue (the site-wide
          reduced-motion rule turns the glide off) and focus lands on its
          heading, so a keyboard reader continues from there. */
@@ -485,7 +464,7 @@
 {% block page_header %}
         <div class="courses-hero-grid shell-breakout">
           <div class="courses-hero-intro">
-            <h1 id="courses-hero-heading">Learn data skills. For free. Together.</h1>
+            <h1 id="courses-hero-heading">Free data and AI courses</h1>
             <p class="courses-lede">
               Community-created zoomcamps with real projects, weekly deadlines and
               thousands of classmates doing the homework at the same time as you.
@@ -503,7 +482,7 @@
           {% if hero_collage %}
             <div class="hero-collage">
               {% for mascot in hero_collage %}
-                <a class="hero-collage-card interactive-lift" href="{% url 'course_family' mascot.family_slug %}">
+                <a class="hero-collage-card interactive-card interactive-lift" href="{% url 'course_family' mascot.family_slug %}">
                   {% include "core/_course_illustration.html" with family_slug=mascot.family_slug sizes="210px" only %}
                   <p class="hero-collage-caption">{{ mascot.title }}</p>
                 </a>
@@ -597,63 +576,52 @@
       <section class="zoomcamp-steps shell-breakout" aria-labelledby="how-it-works-heading" id="how-it-works">
         <div class="band-head">
           <div class="band-head-row">
-            <h2 id="how-it-works-heading">How our zoomcamp works</h2>
+            <h2 id="how-it-works-heading">Steps in a zoomcamp</h2>
           </div>
         </div>
         {% steps %}
-          {% step title="Register, free" %}
-            One form gets you the schedule and homework reminders. Then request to join our Slack for course questions.
+          {% step title="Register" %}
+            You can register any time during the cohort. We email you the schedule at the start.
           {% endstep %}
-          {% step title="Watch and build weekly" %}
-            Pre-recorded modules plus live office hours, at whatever pace you can keep.
+          {% step title="Watch the modules" %}
+            Watch each module's pre-recorded videos any time. Plan for 10 to 15 hours a week.
           {% endstep %}
           {% step title="Submit homework" %}
-            Auto-graded answers, a public leaderboard, and deadlines that keep you honest.
+            Each module has homework due in about a week. Submit on time for leaderboard points.
           {% endstep %}
-          {% step title="Ship a project" %}
-            A peer-reviewed capstone and a certificate of completion for your portfolio.
+          {% step title="Final project" %}
+            Submit a final project that passes peer review, and review three other students' projects.
           {% endstep %}
         {% endsteps %}
       </section>
       {% if all_projects_url %}
         <section class="courses-projects shell-breakout" aria-labelledby="courses-projects-heading">
-          <div class="courses-projects-grid">
-            <div class="courses-projects-art" aria-hidden="true">
+          <div class="courses-projects-grid media-split">
+            <div class="media-split-art" aria-hidden="true">
               {% include "core/_home_illustration.html" with variant="shipping" sizes="(max-width: 47.99rem) calc(100vw - 2rem), 416px" only %}
             </div>
-            <div class="courses-projects-copy">
-              <h2 id="courses-projects-heading">Learn by building</h2>
+            <div class="courses-projects-copy media-split-copy">
+              <h2 id="courses-projects-heading">Learner projects</h2>
               <p>
-                Every zoomcamp here is project-based: you learn by building
-                something real, not just answering quiz questions. To earn
-                your certificate, you submit and ship a project that other
-                learners peer-review.
+                Every zoomcamp is project-based: you learn by building
+                something real. To earn your certificate, you build and ship
+                an end-to-end project.
               </p>
               <a class="band-link" href="{{ all_projects_url }}">Browse every learner project, from every course →</a>
             </div>
           </div>
         </section>
       {% endif %}
-      <section class="courses-faq shell-breakout" aria-labelledby="courses-faq-heading">
-        <div class="band-head">
-          <div class="band-head-row">
-            <h2 id="courses-faq-heading">Frequent questions</h2>
-          </div>
-        </div>
-        {% url 'slack' as slack_url %}
-        <div class="courses-faq-body">
-          {% faq closing="Have more questions?" closing_url=slack_url closing_label="Join Slack and ask away" %}
-            {% include "courses/_common_faq_items.html" %}
-            {% faqitem question="What should I know beforehand?" %}
-              Comfort with Python and the command line goes a long way. Each course
-              page lists its exact prerequisites.
-            {% endfaqitem %}
-            {% faqitem question="Which course should I start with?" %}
-              Switching into data? Start with Data Engineering Zoomcamp or Machine
-              Learning Zoomcamp. Already shipping models? Try MLOps Zoomcamp or LLM
-              Zoomcamp.
-            {% endfaqitem %}
-          {% endfaq %}
-        </div>
-      </section>
+      {% faq heading="Frequent questions" heading_id="courses-faq-heading" section_class="courses-faq shell-breakout" %}
+        {% include "courses/_common_faq_items.html" %}
+        {% faqitem question="What should I know beforehand?" %}
+          Python and the command line. Comfort with both goes a long way, and
+          each course page lists its exact prerequisites.
+        {% endfaqitem %}
+        {% faqitem question="Which course should I start with?" %}
+          Data Engineering Zoomcamp or Machine Learning Zoomcamp, if you are
+          switching into data. Already shipping models? Try MLOps Zoomcamp or
+          LLM Zoomcamp.
+        {% endfaqitem %}
+      {% endfaq %}
 {% endblock %}

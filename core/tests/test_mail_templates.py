@@ -56,6 +56,8 @@ EXPECTED_KEYS = frozenset(
         "event-registration-verify",
         "event-reminder",
         "newsletter-confirm",
+        "onboarding-completed",
+        "onboarding-verify",
         "ops-alert",
         "homework-score-notification",
         "homework-submission-confirmation",
@@ -64,6 +66,7 @@ EXPECTED_KEYS = frozenset(
         "project-submission-confirmation",
         "slack-access",
         "survey-tree",
+        "service_announcement",
     }
 )
 
@@ -113,6 +116,27 @@ class RenderTests(SimpleTestCase):
                 for key, sentinel in context.items():
                     self.assertIn(sentinel, combined, f"{{{{ {key} }}}} never rendered")
                 self.assertIn("DataTalks.Club", rendered.html)
+
+    def test_service_announcement_renders_the_operators_markdown_and_subject(self):
+        # The community-base batch context (mail.announcements): subject and
+        # the operator's Markdown body, plus the recipient's own context.
+        delivery = EmailDelivery(
+            template_key="service_announcement", recipient_email="learner@example.invalid"
+        )
+        rendered = render_delivery(
+            delivery,
+            {
+                "user_name": "Ada",
+                "subject": "Office hours moved to Thursday",
+                "body": "This week's **office hours** move to Thursday & the link is unchanged.",
+                "body_html": "<p>unused by the DTC template</p>",
+                "course_title": "Data Engineering Zoomcamp",
+            },
+        )
+        self.assertEqual(rendered.subject, "Office hours moved to Thursday")
+        self.assertIn("<strong>office hours</strong>", rendered.body_html)
+        self.assertIn("Thursday &amp; the link", rendered.body_html)
+        self.assertIn("Hi Ada,", rendered.body_html)
 
 
 class ImportMailTemplatesTests(TestCase):

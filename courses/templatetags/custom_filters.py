@@ -6,7 +6,7 @@ from django.urls import reverse
 from django.utils.html import urlize as urlize_impl
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import format_user_datetime
+from accounts.services.timezones import format_user_datetime, format_user_timezone
 
 register = template.Library()
 
@@ -59,6 +59,12 @@ def user_deadline(value, user):
     on a quiet line under the title, in the viewer's timezone.
     """
     return format_user_datetime(value, user, fmt="%a %-d %b %Y, %H:%M")
+
+
+@register.filter
+def user_timezone(value, user):
+    """The timezone a ``user_deadline`` is shown in: "GMT+01:00 Europe/Berlin"."""
+    return format_user_timezone(value, user)
 
 
 @register.filter

@@ -44,6 +44,7 @@ ORDINARY_JOBS = ("quality", "django", "playwright", "container")
 FULL_DJANGO_COMMANDS = ("scripts/ci.py test", "scripts/ci.py test-django-full")
 APPLICATION_ROOTS = (
     "slack_access",
+    "onboarding",
     "accounts",
     "api",
     "studio_courses",
@@ -88,6 +89,10 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # the transaction at database level.
     Path("events/admin_services.py"): frozenset({"select_for_update"}),
     Path("slack_access/services.py"): frozenset({"select_for_update"}),
+    # Onboarding completion and resend serialize on the one PendingIntent row
+    # so a repeated confirmation completes once; SQLite serializes the
+    # transaction at database level.
+    Path("onboarding/services.py"): frozenset({"select_for_update"}),
     Path("slack_access/monitoring.py"): frozenset({"select_for_update"}),
     Path("slack_access/management_services.py"): frozenset({"select_for_update"}),
     Path("courses/votes.py"): frozenset({"select_for_update"}),
@@ -114,6 +119,13 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # Keep the lock so concurrent approve/reject decisions cannot lose updates;
     # application-notification tests cover replay and rollback of mail failures.
     Path("courses/services/application_notifications.py"): frozenset({"select_for_update"}),
+    # The GenMedia nightly decisions and the CMP decision import lock each
+    # row and re-read it as pending before deciding it, so an overlapping run
+    # or an operator decision is never overwritten or announced twice.
+    # PostgreSQL locks the row; SQLite serializes the transaction at database
+    # level.
+    Path("courses/genmedia_approval.py"): frozenset({"select_for_update"}),
+    Path("courses/services/cmp_genmedia_decision_import.py"): frozenset({"select_for_update"}),
     # Attaching a campaign's waiting registrations to the cohort it opens
     # locks the unlinked rows for the batch update, so a concurrent signup or
     # a second attach run cannot double-count them. PostgreSQL locks the
@@ -157,6 +169,16 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # half is skipped off PostgreSQL, and the postgres-confirm-regression CI
     # job runs it.
     Path("events/tests/test_event_completeness.py"): frozenset({"connection.vendor"}),
+    # The course series backfill must leave the same deferred completeness
+    # triggers satisfied at COMMIT (intake 5e92fca7: a legacy incomplete event
+    # once failed the production apply). Only that trigger half is skipped off
+    # PostgreSQL; the core-postgres job runs it.
+    Path("events/tests/test_course_event_series_backfill.py"): frozenset({"connection.vendor"}),
+    # Assigning an event to a fresh cohort creates its course series once
+    # (intake 5e92fca7): the cohort's one-to-one CohortSignupEvents binding is
+    # row-locked (of=self) so two concurrent assignments cannot create two
+    # series. SQLite serializes the same transaction at database level.
+    Path("events/cohorts.py"): frozenset({"select_for_update"}),
     # A course-download Weekly signup (intake ac98c9c5) locks its one row per
     # address and course, so overlapping submissions after the cooldown issue
     # one confirmation token and email. PostgreSQL locks the row; SQLite
@@ -165,6 +187,16 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # deploy gate's core-postgres job runs it.
     Path("accounts/services/course_interest.py"): frozenset({"select_for_update"}),
     Path("accounts/tests/test_course_interest.py"): frozenset({"connection.vendor"}),
+    # A sign-in's session write (intake 921b7eb3): on PostgreSQL one
+    # data-modifying WITH inserts the new session, deletes the pre-login one,
+    # records the UserSession row and stamps last_login; SQLite has no
+    # data-modifying WITH and writes the same rows in turn. Same rows, same
+    # fixation protection on both; only the round-trip count differs.
+    Path("accounts/session_store.py"): frozenset({"connection.vendor"}),
+    # Two registrations claiming one address at the same instant (intake
+    # 921b7eb3): the claim upsert's row lock needs real row locks, so that
+    # thread test is skipped off PostgreSQL and the core-postgres job runs it.
+    Path("courses/tests/test_registration_primary_statements.py"): frozenset({"connection.vendor"}),
     # The newsletter worker holds its pending signup row locked for the Relay
     # call and deletes it in the same transaction, so a stale-row re-queue
     # waits and then finds the row gone (intake 3503a4c2). PostgreSQL locks

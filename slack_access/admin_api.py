@@ -65,6 +65,15 @@ def application_review(request, application_id):
     )
 
 
+@admin_capability("slack.applications.linkedin_review")
+def linkedin_review(request, application_id):
+    return _invoke(
+        request,
+        "slack.applications.linkedin_review",
+        _body(request, "application_id", application_id),
+    )
+
+
 @admin_capability("slack.branches.preview")
 def branch_preview(request, slack_user_id):
     if request.GET:

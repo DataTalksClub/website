@@ -271,11 +271,6 @@
   font-size: 1.1rem;
 }
 
-.family-empty {
-  color: var(--muted);
-  margin: 0;
-}
-
 /* --- join: two option cards side by side (cohort vs self-paced) ---- */
 
 .family-join {

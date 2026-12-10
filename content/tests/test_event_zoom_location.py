@@ -69,9 +69,12 @@ class EventZoomLocationTests(TestCase):
 
         self.assertNotIn("example.invalid/zoom", self.client.get(self.path).content.decode())
 
-    def test_an_event_without_a_meeting_draws_no_location_row(self) -> None:
-        Event.objects.filter(pk=self.event.pk).update(zoom_join_url="")
+    def test_an_event_without_a_meeting_draws_no_zoom_row(self) -> None:
+        Event.objects.filter(pk=self.event.pk).update(zoom_join_url="", location="")
 
         body = self.client.get(self.path).content.decode()
 
-        self.assertNotIn('data-testid="event-location"', body)
+        # No meeting means no Zoom row; the place falls back to the site's
+        # default stream URL (events/tests/test_default_stream_location.py).
+        self.assertNotIn("Online on Zoom", body)
+        self.assertNotIn("Register to get the link", body)

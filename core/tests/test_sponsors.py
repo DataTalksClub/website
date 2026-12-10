@@ -433,7 +433,7 @@ class SponsorPublicSurfaceTests(TestCase):
         self.assertNotContains(home, 'alt="Open Data Partner"')
         self.assertContains(home, f'href="{reverse("sponsors")}"')
         self.assertEqual(directory.status_code, 200)
-        self.assertContains(directory, "Our Sponsors")
+        self.assertContains(directory, "Our sponsors")
         self.assertNotContains(directory, "Our supporters")
         for _key, name, description in FEATURED:
             self.assertContains(directory, name)

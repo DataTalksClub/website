@@ -100,15 +100,14 @@ class StudioSiteNavigationTests(TestCase):
         entries = [entry.as_dict() for entry in default_navigation_entries()]
         entries[0] = {**entries[0], "label": "  Gatherings  "}
         entries[1] = {**entries[1], "visible": False}
-        entries.append(
-            {
-                "key": "home",
-                "label": "Home",
-                "target": "home",
-                "position": 11,
-                "visible": True,
-            }
-        )
+        # Home takes the last default's slot: the menu holds at most 12.
+        entries[-1] = {
+            "key": "home",
+            "label": "Home",
+            "target": "home",
+            "position": 12,
+            "visible": True,
+        }
         response = self.post_menu(self.client, entries, revision=0)
         self.assert_private(response, 302)
         self.assertEqual(response.headers["Location"], f"{self.url}?saved=1")

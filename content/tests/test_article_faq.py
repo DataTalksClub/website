@@ -355,7 +355,7 @@ class ArticleFaqPositionTests(TestCase):
         body = self.client.get(ARTICLE_PATH).content.decode()
 
         heading = body.index('id="faqs"')
-        panel = body.index('class="article-faq')
+        panel = body.index('class="faq article-faq')
         note = body.index("A closing note.")
         self.assertLess(heading, panel)
         self.assertLess(panel, note)

@@ -10,12 +10,12 @@ profiles (see the last row); its README and PR template say so. `_data/events.ya
 | Content | Author it here | How it reaches the site |
 | --- | --- | --- |
 | Events (webinars, workshops, podcast live sessions, Hireable With AI sessions), banners, recordings | Website database through the `dtc` CLI: `dtc events create / update / publish / complete` ([event CLI runbook](runbooks/event-cli.md)) | Live at once on https://datatalks.club (no sync step) |
-| Podcast episodes and transcripts | PR to `DataTalksClub/content`: `podcasts/sNN/eMM.yaml` and `eMM-transcript.yaml`, image in `images/podcast/` | Content Sync workflow: after the content PR merges, run `gh workflow run content-sync.yml -R DataTalksClub/website` (the page is live about a minute later). The workflow also has a ten-minute cron, but GitHub throttles scheduled runs (measured 2026-11-25: one run every several hours), so do not wait for it |
-| Articles / blog | PR to `DataTalksClub/content`: `articles/YYYY/yy-mm-dd-slug.md`, images in `images/posts/` | Content Sync |
-| Books (Book of the Week) | PR to `DataTalksClub/content`: `books/YYYY/yy-mm-dd-slug.yaml`, images in `images/books/` | Content Sync |
-| Academy pages and the Hireable With AI landing/sessions page | PR to `DataTalksClub/content`: `academy/*.md` (session dates live in `academy/sessions.md` front matter) | Content Sync |
-| Printable download worksheets (PDF), e.g. the Data Engineering Roadmap Tracker | PR to `DataTalksClub/content`: `downloads/<slug>.yaml` (eyebrow, title, lead, `how_to`, `modules` with `title`/`focus`/`checks`/`task`, closing, `links`, and an optional `course_slug` naming the course family's `Course.slug`, e.g. `de-zoomcamp`; parser `content/sync_parsers/downloads.py`) | Content Sync; the website draws the PDF at request time at `/downloads/<slug>.pdf` (`content/download_documents.py`), so editing the YAML is the only step. Link to it from an article or wiki page as an ordinary link. A worksheet whose `course_slug` matches a visible course family is listed on that course page with an optional newsletter signup; a slug no visible family has leaves it unlisted |
-| `/slack` page copy | PR to `DataTalksClub/content`: `slack.yaml` | Content Sync |
+| Podcast episodes and transcripts | Push to `DataTalksClub/content` `main`: `podcasts/sNN/eMM.yaml` and `eMM-transcript.yaml`, image in `images/podcast/` | Content Sync workflow: after the content push, run `gh workflow run content-sync.yml -R DataTalksClub/website` (the page is live about a minute later). The workflow also has a ten-minute cron, but GitHub throttles scheduled runs (measured 2026-11-25: one run every several hours), so do not wait for it |
+| Articles / blog | Push to `DataTalksClub/content` `main`: `articles/YYYY/yy-mm-dd-slug.md`, images in `images/posts/` | Content Sync |
+| Books (Book of the Week) | Push to `DataTalksClub/content` `main`: `books/YYYY/yy-mm-dd-slug.yaml`, images in `images/books/` | Content Sync |
+| Academy pages and the Hireable With AI landing/sessions page | Push to `DataTalksClub/content` `main`: `academy/*.md` (session dates live in `academy/sessions.md` front matter) | Content Sync |
+| Printable worksheets and resource landing pages | Edit the printable worksheet body in `DataTalksClub/content` at `downloads/<slug>.yaml`. Use the website CLI's resource commands to edit the landing page title, description, what's inside, preview, category, course or delivery URL. | Content Sync imports the printable data. Share the landing page at `/resources/<slug>`. Visitors confirm their email there before they get the file. |
+| `/slack` page copy | Push to `DataTalksClub/content` `main`: `slack.yaml` | Content Sync |
 | Sponsors | Website database, Studio `/studio/sponsors/` (staff sign-in) | Live at once |
 | Header announcement banner | Studio `/studio/settings` (`site.announcement.enabled` and `site.announcement.message`, one safe line) | Live at once |
 | Navigation | Website repository (`DataTalksClub/website`): reviewed template change | Normal website deploy |
@@ -27,7 +27,7 @@ An event on the website always needs a type and at least one speaker before it c
 `dtc events create` automatically generates the standard banner and publishes the event by default.
 Use `--no-publish` to prepare a draft and `dtc events publish` when it is ready.
 
-Every PR to `DataTalksClub/content` runs `uv run python scripts/validate_content.py` and the tests; merge when green, then dispatch Content Sync as above and open the public page on https://datatalks.club to confirm. Removing a record is a PR that deletes the file; the next sync withdraws the page.
+Changes to `DataTalksClub/content` are pushed straight to `main`, no PR (Alexey, 2026-12-09: «don't do PRs merge directly»). Run `uv run python scripts/validate_content.py` before pushing; CI runs it and the tests on the pushed commit, and a red `main` is fixed by a follow-up push. Then dispatch Content Sync as above and open the public page on https://datatalks.club to confirm. Removing a record is a push that deletes the file; the next sync withdraws the page.
 
 `DataTalksClub/content` is the sole editorial source for DataTalks.Club articles, podcast episodes,
 podcast transcripts, books, and their adopted media. Published database overrides are not allowed.

@@ -14,6 +14,7 @@ class CoursesConfig(AppConfig):
             leaderboard,
             registration_digest_jobs,
             registration_jobs,
+            repo_status_jobs,
             scoring_jobs,
         )
         from courses.services.email_verification import on_account_email_confirmed

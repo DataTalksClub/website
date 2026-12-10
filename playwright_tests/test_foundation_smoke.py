@@ -22,8 +22,8 @@ FEATURED_EVENT_TITLE = "AI Dev Tools Zoomcamp 2026 Course Launch"
 FEATURED_SPEAKER_PATH = "/people/synthetic-rich-profile.html"
 FEATURED_SPEAKER_NAME = "Synthetic O'Speaker"
 FEATURED_SPEAKER_TITLE = "Synthetic Rich Profile"
-HOME_HEADING = "Learn the fundamentals. Build real projects. Share your work."
-CLIMB_HEADING = "From following tutorials to building your own projects."
+HOME_HEADING = "Free courses and a community for learning data and AI"
+CLIMB_HEADING = "Three stages of a course"
 PODCAST_HEADING = "Podcast"
 # "Events" is the navigation label and the page title; the index leads with this headline.
 EVENTS_HEADING = "Events"
@@ -110,8 +110,8 @@ def test_public_home_and_hubs(
 
     for label, path, heading in (
         ("Events", "/events", EVENTS_HEADING),
-        ("Courses", "/courses", "Learn data skills. For free. Together."),
-        ("Blog", "/blog", "Latest Articles"),
+        ("Courses", "/courses", "Free data and AI courses"),
+        ("Blog", "/blog", "Latest articles"),
         ("Podcast", "/podcast", PODCAST_HEADING),
         ("Wiki", "/wiki", "Wiki"),
         ("Books", "/books", "Book of the Week"),
@@ -165,7 +165,7 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
     for final_path, alias_path, heading, self_links in (
         # The hub's own path appears once: the masthead link (the compact footer no
         # longer repeats the sections); FAQ deliberately left the primary navigation.
-        ("/docs/", "/docs", "DataTalks.Club Zoomcamps Notes and Resources", 1),
+        ("/docs/", "/docs", "DataTalks.Club Docs", 1),
         ("/faq/", "/faq", "Frequently Asked Questions", 0),
     ):
         alias = page.request.get(f"{origin}{alias_path}?{query}", max_redirects=0)

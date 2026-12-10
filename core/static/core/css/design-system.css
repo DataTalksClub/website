@@ -663,16 +663,36 @@ a {
   padding: calc(var(--space-card) - var(--space-3)) var(--space-card);
 }
 
-/* The FAQ list (`core/_faq.html`): the site's one way of writing
+/* The FAQ section (`core/_faq.html`): the site's one way of writing
    questions and answers.  Each item is a native `<details>`: the question
    is the summary row with a chevron, closed by default, and the answer
-   stays in the DOM (indexed, found by find-in-page) until it opens.  One
-   column held to the reading width (`--reading-width`), left-aligned under
-   the section heading; the soft rule divides the items and closes the
-   list. */
+   stays in the DOM (indexed, found by find-in-page) until it opens.  The
+   heading, the list and the closing line are one column held to the
+   reading width (`--reading-width`) and centred in the column that holds
+   it, so the block sits in the middle of its band on every page (owner,
+   2026-12-09: "make it centered ... they all should look the same").
+   The soft rule divides the items and closes the list. */
+.faq-column {
+  margin-inline: auto;
+  max-width: var(--reading-width);
+  min-width: 0;
+}
+
+/* One heading size and one gap under it on every page, whatever the page
+   does to its other section headings. */
+.faq > .faq-column > .faq-head {
+  grid-template-columns: minmax(0, 1fr);
+  margin-bottom: var(--space-head);
+}
+
+.faq > .faq-column > .faq-head h2 {
+  font-size: clamp(1.4rem, 3vw, 1.87rem);
+  letter-spacing: -0.02em;
+  scroll-margin-top: 1.5rem;
+}
+
 .faq-list {
   border-bottom: var(--rule);
-  max-width: var(--reading-width);
 }
 
 .faq-list-item {
@@ -732,6 +752,19 @@ a {
 .faq-list-closing {
   color: var(--body-text);
   margin-top: var(--space-5);
+}
+
+.faq-list-closing + .faq-list-closing {
+  margin-top: var(--space-3);
+}
+
+/* A closing line written as a fragment (an Academy contact line) links the
+   way the band link does. */
+.faq-list-closing a {
+  color: var(--indigo);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
 }
 
 /* A wide element inside a reading column.  Some content genuinely cannot be
@@ -1931,20 +1964,39 @@ body:has(main > .band-ink:last-child) .site-footer {
 
 /* --- interaction -------------------------------------------------- *
  *
- * Visual controls and whole-card links share one small piece of motion.
+ * One quiet, motionless hover for everything clickable (owner 2026-12-09:
+ * "I'm okay with dropping the lift as long as it's consistent"; "buttons
+ * too, now they get lifted").  Nothing moves, lifts or grows a shadow on
+ * hover, focus or press: a resting card under a scrolling pointer must not
+ * look selected, and a button must not jump.  The class keeps its historical
+ * name `interactive-lift`, but it no longer lifts anything.
+ *
+ * - Controls (`interactive-lift` without `interactive-card`: every .cta
+ *   variant, pills, the Search button, icon buttons) answer the pointer with
+ *   one colour change: a light wash of their own text colour over their
+ *   fill, so a green, white, ink or transparent button all darken or lighten
+ *   by the same step.  Pressed is a stronger wash, never a shift.
+ * - Whole-card destinations (`interactive-card`: cards, tiles, linked rows)
+ *   answer with the soft indigo border and the indigo title, and nothing
+ *   else -- no translate, no background, no hover arrow.  Keyboard focus
+ *   gets the same border and title plus the global focus ring on the link.
+ *
  * Applying the class is deliberate: a plain article/card is information,
- * not an invitation to click, and must not move just because it happens to
- * use the same surface tokens.  `interactive-card` adds only the link cue;
- * it is paired with `interactive-lift` on whole-card destinations.
+ * not an invitation to click.  `interactive-card` adds the card cue;
+ * cards pair it with `interactive-lift` so the contract tests can find
+ * every interactive surface.
  */
 .interactive-lift {
-  transition: box-shadow 0.14s ease, translate 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 
 .interactive-card {
   position: relative;
 }
 
+/* The → cue: hidden on cards (the border and title answer the pointer),
+   shown at rest on surfaces that set it visible (member-home rows), and
+   shown for keyboard focus so a focused card still says "go". */
 .interactive-card::before {
   bottom: var(--interactive-card-bottom, 0.85rem);
   color: var(--indigo);
@@ -1956,7 +2008,6 @@ body:has(main > .band-ink:last-child) .site-footer {
   pointer-events: none;
   position: absolute;
   right: var(--interactive-card-right, 0.9rem);
-  transition: opacity 0.14s ease;
   z-index: 2;
 }
 
@@ -1974,54 +2025,61 @@ body.dark-mode .sponsor-card::before {
 .interactive-card:focus-visible::before,
 .interactive-card:has(
   > a:focus-visible,
-  h3 a:focus-visible,
+  :is(h3, h4) a:focus-visible,
   .archive-title a:focus-visible,
   .course-link:focus-visible
 )::before {
   opacity: 1;
 }
 
-/* The arrow is the card-level affordance.  A title does not also change
-   decoration, while ordinary links outside these cards keep their normal
-   underline contract. */
-.interactive-card :is(h2, h3, .archive-title) a,
-.interactive-card :is(h2, h3, .archive-title) a:hover {
+/* The title changes colour, never decoration, while ordinary links
+   outside these cards keep their normal underline contract. */
+.interactive-card :is(h2, h3, h4, .archive-title) a,
+.interactive-card :is(h2, h3, h4, .archive-title) a:hover {
   text-decoration: none;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .interactive-lift:not(:disabled):hover {
-    translate: -2px -2px;
-  }
-
-  .interactive-card:hover::before {
-    opacity: 1;
-  }
-
-  /* A soft card answers the pointer with the same tint as .event-item. */
-  .interactive-card.interactive-lift:hover {
-    border-color: var(--indigo-soft);
-  }
-}
-
-.interactive-lift:focus-visible,
-.interactive-card.interactive-lift:has(
+/* The one card answer, shared by pointer and keyboard. */
+.interactive-card:focus-visible,
+.interactive-card:has(
   > a:focus-visible,
-  h3 a:focus-visible,
+  :is(h3, h4) a:focus-visible,
   .archive-title a:focus-visible,
   .course-link:focus-visible
 ) {
-  translate: -2px -2px;
+  border-color: var(--indigo-soft);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .interactive-lift {
-    translate: none !important;
+.interactive-card:has(
+  > a:focus-visible,
+  :is(h3, h4) a:focus-visible,
+  .archive-title a:focus-visible,
+  .course-link:focus-visible
+) :is(h2, h3, h4, .archive-title) a {
+  color: var(--indigo);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .interactive-card:hover {
+    border-color: var(--indigo-soft);
   }
 
-  .interactive-card::before {
-    transition: none;
+  .interactive-card:hover :is(h2, h3, h4, .archive-title) a,
+  a.interactive-card:hover :is(h2, h3, h4) {
+    color: var(--indigo);
   }
+
+  .interactive-lift:not(.interactive-card, :disabled, [aria-disabled="true"]):hover {
+    background-image: linear-gradient(
+      color-mix(in srgb, currentColor 10%, transparent) 0 0
+    );
+  }
+}
+
+.interactive-lift:not(.interactive-card, :disabled, [aria-disabled="true"]):active {
+  background-image: linear-gradient(
+    color-mix(in srgb, currentColor 18%, transparent) 0 0
+  );
 }
 
 /* --- cards -------------------------------------------------------- */
@@ -2532,6 +2590,24 @@ span.person-chip-name {
   min-height: 0;
 }
 
+/* A chip that is one link (face, name and role; _person_chip.html's
+   `chip_new_tab`): only the name wears the link's indigo underline, the
+   role stays a quiet line, and the focus ring goes round the whole chip. */
+a.person-chip-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.person-chip-link .person-chip-name {
+  color: var(--indigo);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+a.person-chip-link:hover .person-chip-name {
+  text-decoration-thickness: 2px;
+}
+
 .person-about-bio > :first-child {
   margin-top: 0;
 }
@@ -2697,7 +2773,7 @@ html.js .scroller-controls {
   height: 2.75rem;
   justify-content: center;
   padding: 0;
-  transition: border-color 0.15s ease, transform 0.15s ease;
+  transition: border-color 0.15s ease;
   width: 2.75rem;
 }
 
@@ -2706,7 +2782,7 @@ html.js .scroller-controls {
 }
 
 .scroller-button:active {
-  transform: translateY(1px);
+  border-color: var(--indigo);
 }
 
 .scroller-button svg {
@@ -3314,7 +3390,7 @@ html.has-consent-banner body {
   grid-template-columns: minmax(0, 1fr) 7.5rem;
   padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5);
   position: relative;
-  transition: border-color 0.12s ease, translate 0.12s ease;
+  transition: border-color 0.12s ease;
 }
 
 .event-item:has(> .event-item-body:only-child) {
@@ -3322,8 +3398,8 @@ html.has-consent-banner body {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  /* The shared card hover (.interactive-card + .interactive-lift: the lift
-     and the → cue) plus a softer border tint for this light card. */
+  /* The shared card hover (.interactive-card: the soft indigo border and
+     the indigo title), also for an .event-item that is not a link card. */
   .event-item:hover {
     border-color: var(--indigo-soft);
   }
@@ -4883,6 +4959,43 @@ select.form-control.is-invalid {
   color: var(--body-text);
 }
 
+/* The consent checkbox square (the registration form's `.checkbox-row`
+   and the learner profile's `.welcome-consent-label`): drawn once from the
+   tokens at the 24px the target-size contract asks for.  The tick is
+   centred in the square from its own box -- not nudged by fixed offsets --
+   and lifted by the few percent a rotated L sits low, so it stays centred
+   at any square size or zoom. */
+:is(.checkbox-row, .welcome-consent-label) input[type="checkbox"] {
+  appearance: none;
+  background: var(--card);
+  border: var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  flex: none;
+  height: 1.5rem;
+  margin: 0;
+  position: relative;
+  width: 1.5rem;
+}
+
+:is(.checkbox-row, .welcome-consent-label) input[type="checkbox"]:checked {
+  background: var(--green);
+  border-color: var(--green);
+}
+
+:is(.checkbox-row, .welcome-consent-label) input[type="checkbox"]:checked::after {
+  border: solid var(--on-green);
+  border-width: 0 0.16rem 0.16rem 0;
+  box-sizing: border-box;
+  content: "";
+  height: 0.75rem;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -60%) rotate(45deg);
+  width: 0.45rem;
+}
+
 @media (max-width: 47.99rem) {
   .cmp-form-actions {
     display: grid;
@@ -4891,6 +5004,92 @@ select.form-control.is-invalid {
   .cmp-form-actions .cta {
     width: 100%;
   }
+}
+
+/* --- the signup form ----------------------------------------------- *
+ * The course registration form is the one approved signup form (owner,
+ * 2026-12-09).  core/templates/forms/_signup_form.html draws it for every
+ * lead form -- course registration, resource downloads, the Weekly
+ * signup, event email registration -- so its rules live here, once, and
+ * load on every page.  Moved verbatim from course-registration.css. */
+
+.registration-form {
+  display: grid;
+  gap: var(--space-4);
+  /* One column that may shrink below its widest child: without it the
+     implicit auto column grows to the error summary's longest line and
+     pushes the page wider than a 320px screen under text spacing. */
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+
+.registration-field-label {
+  color: var(--ink);
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 700;
+  margin-bottom: var(--space-2);
+}
+
+/* The bound fields keep their `.form-control` widget class, whose shared
+   rule above draws them; only a textarea needs more room here. */
+.registration-form textarea.form-control {
+  min-height: 7rem;
+}
+
+/* The consent checkbox row.  The square and its centred tick are the
+   shared rule in design-system.css. */
+.checkbox-row {
+  align-items: start;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+}
+
+/* The label's first line box is exactly as tall as the 1.5rem square beside
+   it, so the ``align-items: start`` row above aligns the box with the first
+   line of a consent sentence that wraps rather than with the top of the
+   wrapped block.  Pinning the line box here rather than nudging the input
+   with a margin keeps the alignment correct if the body line-height or this
+   label's size ever changes. */
+.checkbox-label {
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+}
+
+.checkbox-help {
+  color: var(--body-text);
+  font-size: 0.85rem;
+  margin-top: var(--space-2);
+}
+
+/* The accessible form primitives (.a11y-error-summary, .a11y-required,
+   .a11y-help, .a11y-error) are styled once, in design-system.css; a
+   field error there carries the dakit danger status text. */
+
+.registration-fineprint {
+  color: var(--body-text);
+  font-size: 0.85rem;
+  /* "Registering as <email>": the address is one long unbreakable token
+     and wraps inside the measure at 320px under text spacing. */
+  overflow-wrap: anywhere;
+}
+
+
+.registration-actions {
+  border-top: var(--seam);
+  padding-top: var(--space-5);
+}
+
+
+.signup-honeypot {
+  height: 1px;
+  left: -10000px;
+  overflow: hidden;
+  position: absolute;
+  width: 1px;
 }
 
 /* The shared accessible form primitives.  `core/templates/accessibility/`
@@ -5030,6 +5229,60 @@ select.form-control.is-invalid {
   font-size: 0.92rem;
   gap: var(--space-2);
   line-height: 1.45;
+}
+
+/* A featured slab with no build panel shows the course's own drawing in the
+   second track instead (`.featured-art`), so the slab never stretches a short
+   story across the full width with half of it empty (owner, 2026-12-09). */
+.featured-art {
+  align-self: center;
+  display: none;
+  justify-self: center;
+  max-width: 15rem;
+  width: 100%;
+}
+
+/* Only where the slab has two tracks; a stacked slab has no empty side. */
+@media (min-width: 62rem) {
+  .featured-art {
+    display: block;
+  }
+}
+
+/* --- Media + text split ------------------------------------------------
+   One picture and one column of words side by side in a panel (the
+   courses page's "Learn by building").  The rule (owner, 2026-12-09):
+   the words fill their own track.  The picture takes a fixed track and
+   the copy takes the rest, and nothing inside the copy holds a measure of
+   its own -- the track *is* the measure.  A paragraph capped at 42ch inside
+   a wider track is what left the right third of the panel empty.  Below
+   62rem the picture stacks above the words, centred.
+   Enforced by playwright_tests/test_layout_fill_guard.py. */
+.media-split {
+  align-items: center;
+  display: grid;
+  gap: var(--space-6);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.media-split-art {
+  inline-size: min(100%, 26rem);
+  justify-self: center;
+}
+
+.media-split-copy > * {
+  max-width: none;
+}
+
+@media (min-width: 62rem) {
+  .media-split {
+    gap: var(--space-7);
+    grid-template-columns: minmax(0, var(--media-split-art, 22rem)) minmax(0, 1fr);
+  }
+
+  .media-split-art {
+    inline-size: 100%;
+  }
 }
 
 /* The application-wall notice (courses/_registration_approval.html): the
@@ -5356,20 +5609,6 @@ select.form-control.is-invalid {
   border-radius: var(--radius-control);
   outline: var(--outline-focus);
   outline-offset: 2px;
-}
-
-.newsletter-form {
-  container: newsletter-form / inline-size;
-}
-
-@container newsletter-form (inline-size < 18.5rem) {
-  .search-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .search-row > .cta {
-    justify-self: start;
-  }
 }
 
 /* Copy field: a read-only value (a personal link) with the button that
@@ -5827,14 +6066,11 @@ select.form-control.is-invalid {
   width: 100%;
 }
 
-/* A screenshot offered in smaller copies links to its full-size original
-   (public/_prose_blocks.html).  The link and the picture are plain blocks
-   so the image inside lays out exactly as a bare `.prose img`. */
-.prose-figure-link,
-.prose-figure-link picture {
-  color: inherit;
+/* A screenshot offered in smaller copies sits in a <picture>
+   (public/_prose_blocks.html).  The picture is a plain block so the image
+   inside lays out exactly as a bare `.prose img`. */
+.prose figure > picture {
   display: block;
-  text-decoration: none;
 }
 
 /* Some source bodies wrote their own block markup — a callout, a card
@@ -6401,9 +6637,8 @@ select.form-control.is-invalid {
 
 /* The one reduced-motion switch: every element's animation, transition
    and smooth scrolling stop here, so components do not repeat it.  Only
-   what this cannot reach is written beside its component: a pseudo-element
-   (`*` does not match `::before`) and a resting transform such as
-   `.interactive-lift`'s translate. */
+   what this cannot reach is written beside its component, such as a
+   pseudo-element (`*` does not match `::before`). */
 @media (prefers-reduced-motion: reduce) {
   * {
     animation: none !important;

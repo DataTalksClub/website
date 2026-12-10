@@ -61,6 +61,7 @@ PUBLIC_MEDIA_GROUP = "public_media"
 RELAY_GROUP = "relay"
 OBSERVABILITY_GROUP = "observability"
 SITE_ORIGIN_GROUP = "site.origin"
+EVENTS_GROUP = "events"
 
 
 def _bounded_int(*, minimum: int, maximum: int) -> object:
@@ -390,6 +391,48 @@ CANONICAL_ORIGIN = _declare(
 )
 
 
+# -- events ------------------------------------------------------------------
+#
+# Where a DataTalks.Club live event streams when its organizer names no place.
+# A new event without a location is stored with this one, and the event page
+# shows it for an event whose location is still empty.  An explicit location
+# (a venue, one video's URL, any other URL) always wins.  The shared
+# ``community_base.events`` app has no such default, so AI Shipping Labs keeps
+# its own behaviour.
+
+
+def _stream_url(value: JsonValue) -> JsonValue:
+    """One https URL kept as typed (its path and trailing slash), or empty for none."""
+
+    if not isinstance(value, str):
+        raise InvalidOperationalSetting("value must be a string")
+    normalized = value.strip()
+    if not normalized:
+        return ""
+    if len(normalized) > 300:
+        raise InvalidOperationalSetting("value must be one URL of at most 300 characters")
+    parsed = _parsed_url(normalized, schemes=("https",))
+    return f"https://{parsed.netloc.casefold()}{parsed.path}"
+
+
+EVENT_DEFAULT_STREAM_URL = _declare(
+    key="events.default_stream_url",
+    group=EVENTS_GROUP,
+    label="Default event stream URL",
+    description=(
+        "Public stream location a new event gets when it is created without one, "
+        "and the location an event page shows while its own is empty. Empty means "
+        "no default."
+    ),
+    value_type=STRING,
+    default="https://www.youtube.com/@DataTalksClub/",
+    env_var="EVENT_DEFAULT_STREAM_URL",
+    settings_attr="EVENT_DEFAULT_STREAM_URL",
+    validation={"https_url": True, "trim": True, "max_length": 300},
+    validator=_stream_url,
+)
+
+
 #: Every key this module declares, in the order an operator reads them.  The
 #: admin API and the contract test both iterate this rather than rediscovering
 #: the registry, so adding a setting without listing it here fails a test.
@@ -397,6 +440,7 @@ OPERATIONAL_SETTING_KEYS: tuple[str, ...] = (
     CANONICAL_ORIGIN.key,
     CLOUDWATCH_APP_METRIC_NAMESPACE.key,
     CLOUDWATCH_APP_METRIC_REGION.key,
+    EVENT_DEFAULT_STREAM_URL.key,
     OBSERVABILITY_EVENT_SCHEMA_VERSION.key,
     RELAY_TRANSACTIONAL_DRY_RUN.key,
     PUBLIC_MEDIA_MAX_OBJECT_BYTES.key,

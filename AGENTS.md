@@ -24,14 +24,29 @@ here.
   prints usage.
 - Production releases are batched: a pushed fix is live on dev.datatalks.club
   within minutes and reaches production within 30 minutes of its
-  certification, when the 30-minute schedule of `deploy-coolify-prod.yml`
-  promotes the newest certified release in one rollout. To release at once
-  (once `Certify Green Release Digest` is green for your commit), run
+  certification, when the 30-minute release timer (Hetzner
+  `dtc-website-promote.timer`) runs `deploy-coolify-prod.yml`, which promotes
+  the newest certified release in one rollout. Do not dispatch a promotion
+  just to verify your own fix: wait for the next tick (minutes 07 and 37
+  UTC) and check `curl -s https://datatalks.club/health/ready` for your
+  commit; every extra rollout restarts both production replicas. Release at
+  once only for an urgent fix, a rollback or an owner request (once
+  `Certify Green Release Digest` is green for your commit):
   `gh workflow run deploy-coolify-prod.yml --ref main`; for an exact release
   or a rollback add `-f target_version=<YYYYMMDD-HHMMSS-sha7>`. Details:
   `_docs/runbooks/coolify-production-deployments.md`.
+- One learner-project gallery: `/courses/projects`, filtered by query params
+  (`?course=&cohort=&project=&sort=`). No per-course or per-cohort project
+  pages or views; old per-course paths only 301 there (owner, 2026-09-17,
+  restated 2026-12-09; spec 02).
 - Screenshots, downloads, previews and scratch data go in the project-local
   `.tmp/`.
+- A UI change is not done until you have screenshotted every page it touches
+  at phone (390px), 1440px and 1920px or wider, looked at each screenshot
+  yourself, and fixed any empty side, half-empty card, mismatched section
+  width or sideways scrollbar before claiming done. The owner should not have
+  to point these out. The rules and their guard are in
+  `_docs/design/design-system.md` ("Filling the box").
 - For illustration generation, use the `imagegen` skill and its built-in tool.
   Never ask this user to configure `OPENAI_API_KEY` for image generation, or
   inspect credentials to select a model. If the built-in model version is not
@@ -84,6 +99,12 @@ Before creating or changing any page, define its single primary goal and the
 roles it plays (see `_docs/design/page-goals.md`). One primary CTA per page
 that serves that goal; everything else is secondary or moved elsewhere. Course
 pages: the primary goal is registration.
+
+## Forms
+
+Every signup, registration, download and newsletter form uses the shared include
+`core/templates/forms/_signup_form.html` (the course registration form). No
+one-off form markup for lead forms; see "Forms" in `_docs/design/design-system.md`.
 
 ## Throwaway containers
 

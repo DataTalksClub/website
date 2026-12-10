@@ -7,6 +7,7 @@ from typing import Any
 from django.conf import settings
 
 from accounts.services.oauth_providers import SUPPORTED_PROVIDERS
+from content.resource_page_settings import TEXT_LIMITS
 from core.capabilities import ConcurrencyPolicy, IdempotencyPolicy
 from core.configuration import registered_operational_settings
 from core.operational_settings import OPERATIONAL_SETTING_KEYS
@@ -16,6 +17,96 @@ from slack_access.schemas import slack_parameters, slack_schemas
 
 SCHEMA_PATH = Path(settings.BASE_DIR) / "_docs/api/admin-openapi.json"
 ADMIN_API_PREFIX = "/api/v1/admin"
+
+
+def _resource_page_schemas() -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        name: {"type": "string", "maxLength": limit} for name, limit in TEXT_LIMITS.items()
+    }
+    fields["inside"] = {
+        "type": "array",
+        "maxItems": 8,
+        "items": {"type": "string", "maxLength": 400},
+    }
+    return {
+        "ResourcePageResponse": {
+            "type": "object",
+            "required": ["slug", "page_url", "delivery_kind", *fields],
+            "properties": {
+                "slug": {"type": "string"},
+                "page_url": {"type": "string", "format": "uri"},
+                "delivery_kind": {"type": "string", "enum": ["generated_pdf", "redirect"]},
+                **fields,
+                "changed": {"type": "array", "items": {"type": "string", "enum": list(fields)}},
+                "dry_run": {"type": "boolean"},
+            },
+        },
+        "ResourcePageListResponse": {
+            "type": "object",
+            "required": ["resources"],
+            "properties": {
+                "resources": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/ResourcePageResponse"},
+                },
+            },
+        },
+        "ResourcePageUpdateRequest": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                **{
+                    name: {**schema, "type": [schema["type"], "null"]}
+                    for name, schema in fields.items()
+                },
+                "dry_run": {"type": "boolean", "default": False},
+            },
+        },
+    }
+
+
+def _project_repo_schemas() -> dict[str, Any]:
+    statuses = ["available", "not_found", "private", "unknown"]
+    timestamp = {"type": ["string", "null"], "format": "date-time"}
+    row = {
+        "type": "object",
+        "required": ["id", "course", "cohort", "project", "repo", "github_link", "repo_status"],
+        "properties": {
+            "id": {"type": "integer"},
+            "course": {"type": "string"},
+            "cohort": {"type": "string"},
+            "project": {"type": "string"},
+            "repo": {"type": "string", "description": "owner/name; empty for a non-GitHub link"},
+            "github_link": {"type": "string"},
+            "repo_status": {"type": "string", "enum": statuses},
+            "repo_status_checked_at": timestamp,
+            "repo_status_failed_at": timestamp,
+            "updated_submission_ids": {"type": "array", "items": {"type": "integer"}},
+        },
+    }
+    return {
+        "ProjectRepoResponse": row,
+        "ProjectRepoListResponse": {
+            "type": "object",
+            "required": ["counts", "submissions"],
+            "properties": {
+                "counts": {
+                    "type": "object",
+                    "properties": {status: {"type": "integer"} for status in statuses},
+                },
+                "submissions": {
+                    "type": "array",
+                    "items": {"$ref": "#/components/schemas/ProjectRepoResponse"},
+                },
+            },
+        },
+        "ProjectRepoUpdateRequest": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["repo_status"],
+            "properties": {"repo_status": {"type": "string", "enum": statuses}},
+        },
+    }
 
 
 def document_path(runtime_route: str) -> str:
@@ -478,6 +569,8 @@ def generate_document() -> dict[str, Any]:
             },
             "schemas": {
                 **slack_schemas(),
+                **_resource_page_schemas(),
+                **_project_repo_schemas(),
                 "EventSpeakerTitleUpdate": {
                     "type": "object",
                     "additionalProperties": False,

@@ -11,7 +11,7 @@ dependencies = [
     # `uv run python scripts/community_base_link.py link` for a local development link.
     # v0.5.10 includes the released homework-step URL, bookmark, draft-help,
     # and accepted-versus-pending submission behavior used by DTC's adapter.
-    "community-base @ git+https://github.com/DataTalksClub/community-base@v0.5.45",
+    "community-base @ git+https://github.com/DataTalksClub/community-base@v0.5.48",
     "cryptography>=50,<51",
     "django>=6.0,<6.1",
     "django-allauth>=65.10,<66",
@@ -132,6 +132,9 @@ module = [
     "courses.tests.test_certificate_template_admin",
     "courses.tests.test_certificates",
     "courses.catalog_capabilities",
+    "courses.services.project_gallery_links",
+    "courses.tests.test_project_gallery_links",
+    "api.views.project_gallery_admin",
     "courses.services.course_catalog_admin",
     "courses.tests.test_course_catalog_admin",
     "courses.tests.test_cross_sell",
@@ -290,6 +293,7 @@ module = [
     "courses.sponsor_capabilities",
     "courses.tests.test_course_family_sponsors",
     "courses.tests.test_course_catalog_feedback",
+    "courses.tests.test_course_duration_formula",
     "scripts.tests.test_import_event_duplicate_merges",
     "scripts.prod.import_event_backfill",
     "scripts.prod.import_event_cohorts",
@@ -360,6 +364,8 @@ module = [
     "accounts.services.downloads_catalog",
     "accounts.tests.test_downloads_catalog",
     "accounts.views.downloads",
+    "scripts.build_resource_samples",
+    "accounts.tests.test_announcement_relations",
     "accounts.tests.test_cmp_learner_profile_import",
     "accounts.tests.test_signup_newsletter_consent",
     "accounts.views.newsletter",
@@ -422,6 +428,8 @@ module = [
     "courses.tests.test_registration_digest",
     "courses.tests.test_application_status_visibility",
     "courses.tests.test_registration_post_latency",
+    "courses.tests.test_registration_primary_statements",
+    "accounts.tests.test_signin_primary_statements",
     "courses.tests.test_shared_lesson_query_shape",
     "courses.tests.test_leaderboard_build_queries",
     "courses.tests.test_homework_project_page_reads",
@@ -439,6 +447,11 @@ module = [
     "courses.genmedia_policy",
     "courses.genmedia_approval",
     "courses.tests.test_genmedia_approval",
+    "courses.services.repo_availability",
+    "courses.services.project_repo_status_admin",
+    "courses.repo_status_jobs",
+    "courses.management.commands.check_project_repos",
+    "courses.tests.test_repo_availability",
     "scripts.prod.import_production_ai_campaign",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts.tests.test_oauth_callback_budget",
@@ -498,6 +511,7 @@ module = [
     # Project gallery performance: query budget and shared-cache contract.
     "courses.tests.test_site_project_gallery_query_budget",
     "courses.tests.test_site_project_gallery_cache",
+    "courses.tests.test_project_gallery_shared_prefetch",
     "courses.tests.test_signed_in_shared_cache_cohort",
     "courses.tests.test_signed_in_shared_cache_home",
     "courses.tests.test_signed_in_shared_cache_lesson",
@@ -532,6 +546,12 @@ module = [
     "courses.services.cmp_registration_referral_import",
     "courses.tests.test_cmp_registration_referral_import",
     "scripts.prod.import_cmp_registration_referrals",
+    # GenMedia decisions CMP already announced.
+    "courses.services.cmp_genmedia_decision_import",
+    "courses.tests.test_cmp_genmedia_decision_import",
+    "scripts.prod.import_cmp_genmedia_decisions",
+    # Intake 5e92fca7: course event series backfill.
+    "courses.management.commands.backfill_course_event_series",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts.tests.test_transactional_mail_health",
     "courses.tests.test_homework_answer_batching",

@@ -1,0 +1,94 @@
+{% load accessibility %}
+{% comment %}
+  THE signup / registration form (Alexey 2026-12-09: "use the same form as
+  everywhere ... the approved one from course registrations").  Every lead
+  form on the site draws this include: course registration, a resource's
+  download form, the course page's Weekly signup beside a worksheet, the
+  newsletter signup and the event email registration.  No one-off form
+  markup; the styles are the `.registration-form` rules in design-system.css.
+
+  Each field is `courses/_registration_field.html` (label over the control,
+  required mark, help, error) and each checkbox `courses/_registration_consent.html`
+  (the 24px consent square), so a field reads the same on every page.
+
+  Parameters
+    form            a Django form (required); its bound fields are drawn
+    action          the POST target (required)
+    consents        comma-separated checkbox names drawn after the fields, in order
+    skip            comma-separated field names not drawn (the caller draws them)
+    page_path       a hidden `page` input (the registration's return path)
+    csrf            draw `{% csrf_token %}` (leave off on cacheable pages)
+    honeypot        the name of a hidden anti-bot text input ("company", "website")
+    form_error      a form-level error shown above the fields (e.g. rate limited)
+    required_note   "no" hides the "Fields marked * are required." line
+    fineprint       a line between the boxes and the button
+    footnote        a line under the button
+    submit_label    the button's words (default "Submit")
+    busy_label      the button's words while the request is in flight
+    submit_style    "secondary" for a subordinate route (default primary)
+    form_class      extra classes on the form
+    form_id         the form's id
+    form_attr       one extra attribute name on the form (e.g. data-relay-signup)
+    novalidate      skip the browser's own validation (the server answers)
+    status          a role=status line under the form (JS-driven success/error);
+                    status_state is "success" or "error"
+{% endcomment %}
+{% signup_form_layout form consents|default:"" skip|default:"" as layout %}
+<form
+  method="post"
+  action="{{ action }}"
+  class="registration-form{% if form_class %} {{ form_class }}{% endif %}"
+  {% if form_id %}id="{{ form_id }}"{% endif %}
+  {% if form_attr %}{{ form_attr }}{% endif %}
+  data-signup-form
+  {% if novalidate %}novalidate{% endif %}
+>
+  {% if csrf %}{% csrf_token %}{% endif %}
+  {% if page_path %}<input type="hidden" name="page" value="{{ page_path }}">{% endif %}
+  {% for field in layout.hidden %}{{ field }}{% endfor %}
+  {% if form_error %}
+    <p class="a11y-error" role="alert">
+      <span class="sr-only">Error:</span>
+      {{ form_error }}
+    </p>
+  {% endif %}
+  {% accessibility_error_summary form %}
+  {% if required_note != "no" %}
+    <p class="registration-fineprint">
+      Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
+    </p>
+  {% endif %}
+  {% for field in layout.fields %}
+    {% if field.field.widget.input_type == "checkbox" %}
+      {% include "courses/_registration_consent.html" %}
+    {% else %}
+      {% include "courses/_registration_field.html" %}
+    {% endif %}
+  {% endfor %}
+  {% if honeypot %}
+    <div class="signup-honeypot" aria-hidden="true">
+      <input type="text" name="{{ honeypot }}" tabindex="-1" autocomplete="off" value="">
+    </div>
+  {% endif %}
+  {% for field in layout.consents %}
+    {% include "courses/_registration_consent.html" %}
+  {% endfor %}
+  {% if fineprint %}<p class="registration-fineprint">{{ fineprint }}</p>{% endif %}
+  <div class="registration-actions">
+    <button
+      class="cta {% if submit_style == 'secondary' %}cta-secondary{% else %}cta-primary{% endif %} registration-submit-button interactive-lift"
+      type="submit"
+      {% if busy_label %}data-busy-label="{{ busy_label }}"{% endif %}
+      data-registration-submit
+    >{{ submit_label|default:"Submit" }}</button>
+  </div>
+  {% if footnote %}<p class="registration-fineprint">{{ footnote }}</p>{% endif %}
+</form>
+{% if status is not None %}
+  <p
+    class="newsletter-status{% if status_state %} is-{{ status_state }}{% endif %}"
+    role="status"
+    aria-live="polite"
+    {% if not status %}hidden{% endif %}
+  >{{ status }}</p>
+{% endif %}

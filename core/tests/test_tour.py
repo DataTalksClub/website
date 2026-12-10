@@ -413,7 +413,7 @@ class HomepageAboutBandTests(PublishedTourPage):
         self.assertEqual(response.status_code, 200)
         strict_read.assert_called_once_with()
         body = response.content.decode()
-        self.assertIn("Learn the fundamentals. Build real projects. Share your work.", body)
+        self.assertIn("Free courses and a community for learning data and AI", body)
         self.assertNotIn(self.page["hero_intro"], body)
 
     def test_the_homepage_read_answers_an_outage_with_no_record(self):

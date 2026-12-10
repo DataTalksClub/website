@@ -1,8 +1,8 @@
 """The optional DataTalks.Club Weekly signup beside a course download.
 
-``POST /downloads/<slug>/subscribe`` takes the course page's form (CSRF-exempt
-like ``/newsletter``: it acts on no session, and the course page stays
-cacheable); ``/downloads/subscribe/confirm`` is the emailed link, a page
+``POST /resources/<slug>/subscribe`` takes the optional signup while the ungated
+fallback is enabled (CSRF-exempt like ``/newsletter`` as it acts on no session).
+``/resources/subscribe/confirm`` is the emailed link, a page
 whose one button confirms.  The logic is ``accounts.services.course_interest``.
 """
 
@@ -15,6 +15,7 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.services import course_interest
+from content import catalogue
 
 ERRORS = {
     "invalid_email": "Enter a valid email address.",
@@ -32,6 +33,8 @@ def _private(response: HttpResponse) -> HttpResponse:
 @csrf_exempt
 @require_POST
 def course_interest_subscribe(request: HttpRequest, slug: str) -> HttpResponse:
+    if not catalogue.public_worksheet_fallback_enabled():
+        raise Http404
     download = course_interest.resolve_download(slug)
     if download is None:
         raise Http404("No course download is offered here.")
@@ -87,11 +90,17 @@ def course_interest_confirm(request: HttpRequest) -> HttpResponse:
         )
     outcome = course_interest.confirm(token)
     status = {"confirmed": 200, "opted_out": 200, "failed": 502}.get(outcome.state, 400)
-    context = {
+    from content.resource_page_settings import download_target
+
+    download_url = _download_url(outcome)
+    result_context = {
         "state": outcome.state,
         "course_title": outcome.course_title,
         "course_slug": outcome.course_slug,
         "token": token if outcome.state == "failed" else "",
-        "download_url": _download_url(outcome),
+        "download_url": download_url,
+        "custom_resource_target": bool(download_url and download_target(outcome.download_slug)),
     }
-    return _private(render(request, "account/course_interest_confirm.html", context, status=status))
+    return _private(
+        render(request, "account/course_interest_confirm.html", result_context, status=status)
+    )

@@ -357,6 +357,19 @@ def _state_sentence(campaign, signup_count) -> str:
     return " · ".join(parts)
 
 
+def _submit_label(campaign, form) -> str:
+    """The new visitor's button words (``forms/_signup_form.html``)."""
+
+    if campaign_requires_approval(campaign):
+        return "Send application"
+    intent = form["intent"].value() if form is not None and "intent" in form.fields else ""
+    if intent == "notify":
+        return "Notify me about the next cohort"
+    if intent == "self_paced":
+        return "Start self-paced"
+    return "Register"
+
+
 def registration_panel_context(
     request,
     campaign,
@@ -407,6 +420,12 @@ def registration_panel_context(
         "registration_page_path": page_path,
         "registration_action": reverse("registration_campaign", args=[campaign.slug]),
         "registration_form": form,
+        "registration_submit_label": _submit_label(campaign, form),
+        "registration_fineprint": (
+            "We email you a link to confirm your address; your "
+            f"{'application' if campaign_requires_approval(campaign) else 'registration'} "
+            "is complete when you click it. By registering you get a free DataTalks.Club account."
+        ),
         "registration": registration,
         "registration_flash": panel.flash,
         "registration_pending": panel.pending,

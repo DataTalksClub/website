@@ -246,15 +246,7 @@
     </section>
   {% endif %}
 
-  <section class="academy-section academy-band band-lavender" id="questions" aria-labelledby="faq-heading">
-    <div class="band-head">
-      <div>
-        <h2 id="faq-heading">{{ shared.faq.heading }}</h2>
-      </div>
-    </div>
-    {% include "core/_faq.html" with items=faq %}
-    {% include "academy/_contact.html" %}
-  </section>
+  {% include "core/_faq.html" with items=faq heading=shared.faq.heading section_id="questions" section_class="academy-section academy-band band-lavender" closing_html=shared.contact|academy_inline request=request only %}
   {% include "academy/_admission.html" with band="band-cream" %}
   {% include "academy/_join.html" with choose_program=False band=True %}
 {% endblock %}

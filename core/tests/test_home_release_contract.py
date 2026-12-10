@@ -10,7 +10,7 @@ from deploy.smoke import (
     screen_non_rendered_markup,
 )
 
-ADOPTED_COURSE_DISCOVERY_LEDE = "Learn data skills. For free. Together."
+ADOPTED_COURSE_DISCOVERY_LEDE = "Free data and AI courses"
 
 
 class HomeReleaseContractCoherenceTests(TestCase):

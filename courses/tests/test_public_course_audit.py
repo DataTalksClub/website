@@ -215,7 +215,7 @@ class PublicCourseAuditTests(RegistrationCampaignBase):
         self.assertContains(response, "Public audit question")
         self.assertContains(response, "Application pending review")
         self.assertNotContains(response, "Save submission")
-        self.assertNotContains(response, "Partial answers are fine")
+        self.assertNotContains(response, "You can save partial answers as often")
         self.assertNotContains(response, 'name="time_spent_lectures"')
 
     def test_pending_open_project_does_not_claim_submission_window_is_closed(self):

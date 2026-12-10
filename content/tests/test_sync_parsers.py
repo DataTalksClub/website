@@ -26,6 +26,7 @@ from community_base.knowledge_base.models import (
 )
 from django.conf import settings as settings_module
 from django.test import SimpleTestCase, TestCase
+from PIL import Image
 
 from content.media_store import (
     LocalMediaStore,
@@ -634,6 +635,18 @@ class MediaParserTests(_CheckoutCase):
             ).exists()
         )
 
+    def test_a_webp_article_image_publishes_with_its_size(self) -> None:
+        source = _source("dtc-content")
+        parser = get_parser("media")
+        out = io.BytesIO()
+        Image.new("RGB", (64, 40), (40, 120, 200)).save(out, "WEBP", quality=82)
+        tree = {"images/posts/hello-world/cover.webp": out.getvalue()}
+        with self.checkout(tree) as checkout:
+            (item,) = parser.discover(checkout, source)
+        record = item.data["record"]
+        self.assertEqual(record["content_type"], "image/webp")
+        self.assertEqual((record["width"], record["height"]), (64, 40))
+
     def test_rejects_files_the_reviewed_rules_refuse(self) -> None:
         source = _source("dtc-content")
         parser = get_parser("media")
@@ -642,6 +655,7 @@ class MediaParserTests(_CheckoutCase):
             ("images/posts/hello-world/cover.png", b"truncated"),
             ("images/posts/hello-world/cover.jpg", b"\xff\xd8\xff" + b"no terminator"),
             ("images/posts/hello-world/cover.svg", b"<script>alert(1)</script>"),
+            ("images/posts/hello-world/cover.webp", b"RIFF\x00\x00\x00\x00WAVE"),
         ):
             with self.subTest(relative=relative):
                 with self.checkout({relative: payload}) as checkout:
@@ -1058,6 +1072,34 @@ class DocsParserTests(_CheckoutCase):
                     section=SECTION_DOCS, status=STATUS_PUBLISHED
                 ).exists()
             )
+
+    def test_hub_card_front_matter_is_stored_and_a_listed_title_must_exist(self) -> None:
+        source = _source("dtc-docs")
+        parser = get_parser("docs")
+        courses = (
+            b"---\ntitle: Courses\nhub_card_pages:\n  - Curriculum\n  - Project\n---\n\nBody.\n"
+        )
+        course = b"---\ntitle: Some Zoomcamp\nparent: Courses\nhub_card: true\n---\n\nBody.\n"
+        tree = {
+            "courses/index.md": courses,
+            "courses/some/index.md": course,
+            "courses/some/curriculum.md": _docs_page("Curriculum", parent="Some Zoomcamp"),
+            "courses/some/project.md": _docs_page("Project", parent="Some Zoomcamp"),
+        }
+        with self.checkout(tree) as checkout:
+            items = {item.key: item for item in parser.discover(checkout, source)}
+            self.assertEqual(
+                items["courses"].data["record"]["hub_card_pages"], ["Curriculum", "Project"]
+            )
+            self.assertTrue(items["courses/some"].data["record"]["hub_card"])
+            self.assertFalse(items["courses/some/project"].data["record"]["hub_card"])
+
+        del tree["courses/some/project.md"]
+        with (
+            self.checkout(tree) as checkout,
+            self.assertRaisesRegex(ContentParserError, "no hub card page has"),
+        ):
+            parser.discover(checkout, source)
 
     def test_rejects_colliding_public_paths(self) -> None:
         source = _source("dtc-docs")
@@ -1684,7 +1726,8 @@ class SlackPageParserTests(_CheckoutCase):
                 record["benefits"][0]["channels"], ["#synthetic-general", "#synthetic-random"]
             )
             self.assertEqual([step["title"] for step in record["steps"]], ["One", "Two", "Three"])
-            self.assertEqual(record["faq"], [{"question": "Is it free", "answer": "Yes."}])
+            # The page has no FAQ; a source that still carries one syncs without it.
+            self.assertNotIn("faq", record)
             self.assertEqual(record["provenance"]["revision"], "a" * 40)
             result = parser.upsert(items[0], source, media_store())
         self.assertEqual(result.action, "created")
@@ -1697,6 +1740,16 @@ class SlackPageParserTests(_CheckoutCase):
         self.assertFalse(
             SyncedDocument.objects.filter(source=source, content_kind="slack_page").exists()
         )
+
+    def test_a_page_without_a_faq_list_is_published(self) -> None:
+        source = _source("dtc-content")
+        parser = get_parser("slack_page")
+        without_faq = _slack_yaml().replace(b"faq:\n- {question: Is it free, answer: Yes.}\n", b"")
+        self.assertNotIn(b"faq", without_faq)
+        with self.checkout({"slack.yaml": without_faq}) as checkout:
+            items = parser.discover(checkout, source)
+        self.assertEqual([item.key for item in items], ["slack"])
+        self.assertNotIn("faq", items[0].data["record"])
 
     def test_a_repository_without_the_page_publishes_no_row(self) -> None:
         source = _source("dtc-content")

@@ -40,6 +40,7 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
                 "slack_access.review_applications",
                 "slack_access.ban_members",
                 "slack_access.manage_invite_destination",
+                "slack_access.manage_join_enforcement",
                 "courses.read_course_launch",
                 "courses.manage_course_launch",
                 "courses.send_course_launch",
@@ -57,6 +58,8 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
                 SPONSORS_WRITE,
                 SPONSORS_EXPORT,
                 PARTNER_CODES_MANAGE,
+                "content.view_resourcepagesettings",
+                "content.change_resourcepagesettings",
             }
         ),
         "content_operator": frozenset(

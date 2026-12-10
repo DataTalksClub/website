@@ -52,6 +52,7 @@ STATIC_SEGMENT = "static"
 TEMPLATE_SEGMENTS = frozenset({"templates", "templatetags"})
 IGNORED_PREFIXES = ("email_templates/", "playwright_tests/", "e2e/", "tests_ci/")
 PRIVATE_TEMPLATE_PREFIXES = (
+    "onboarding/templates/",
     "slack_access/templates/",
     "studio_courses/templates/",
     "surveys/templates/",

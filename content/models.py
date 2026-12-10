@@ -1009,3 +1009,14 @@ class SocialImage(models.Model):
 
     def __str__(self) -> str:
         return f"{self.subject_kind}:{self.subject_key}:{self.digest[:12]}"
+
+
+class ResourcePageSettings(RevisionedModel):
+    """Website overrides that survive source resyncs without editing the worksheet."""
+
+    slug = models.SlugField(max_length=128, primary_key=True)
+    values = models.JSONField(default=dict, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return self.slug

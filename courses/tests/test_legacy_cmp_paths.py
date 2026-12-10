@@ -255,7 +255,7 @@ class LegacyCmpAliasParityTests(TestCase):
                 "/courses/ai-dev-tools-zoomcamp/2026/project/project2/list"
             ),
             "/ai-dev-tools-2026/projects?utm_source=test": (
-                "/courses/ai-dev-tools-zoomcamp/projects?year=2026&utm_source=test"
+                "/courses/projects?course=ai-dev-tools-zoomcamp&cohort=2026&utm_source=test"
             ),
         }
         for legacy, target in cases.items():
@@ -319,7 +319,7 @@ class LegacyCmpAliasParityTests(TestCase):
         self.assertEqual(r_projects.status_code, 200)
         self.assertEqual(
             r_projects.redirect_chain,
-            [("/courses/de-zoomcamp/projects?year=2024", 301)],
+            [("/courses/projects?course=de-zoomcamp&cohort=2024", 301)],
         )
 
         r_proj_list = self.client.get("/de-zoomcamp-2024/project/project1/list", follow=True)
