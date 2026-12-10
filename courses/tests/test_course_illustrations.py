@@ -226,5 +226,7 @@ class CourseIllustrationPageTests(TestCase):
         self.assertNotIn('class="hero-collage" aria-hidden', html)
         for card in response.context["hero_collage"]:
             href = reverse("course_family", args=[card["family_slug"]])
-            self.assertIn(f'class="hero-collage-card interactive-lift" href="{href}"', html)
+            self.assertIn(
+                f'class="hero-collage-card interactive-card interactive-lift" href="{href}"', html
+            )
         self.assertIn("@media (max-width: 35.99rem)", html)
