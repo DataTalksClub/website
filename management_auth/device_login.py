@@ -48,6 +48,17 @@ EVENT_SCOPES = (
     "events.manage.reminders",
     "events.manage.speakers.list",
     "events.manage.speakers.create",
+    # ``dtc events series ...`` (intake 9571d53a: hidden internal series).
+    "events.series.list",
+    "events.series.detail",
+    "events.series.create",
+    "events.series.update",
+    "events.series.attach",
+    "events.series.detach",
+    # Livestream automation status, opt-in and retry (intake 9571d53a).
+    "events.livestream.read",
+    "events.livestream.write",
+    "events.livestream.retry",
 )
 # The course page's own data the CLI edits (``dtc courses instructors``).
 COURSE_PAGE_SCOPES = (
