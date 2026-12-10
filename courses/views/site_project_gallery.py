@@ -1,4 +1,6 @@
 import json
+from datetime import UTC, datetime, timedelta
+from sys import intern
 from typing import cast
 from urllib.parse import unquote, urlencode, urlsplit
 
@@ -40,6 +42,12 @@ SITE_PROJECT_SUBMISSIONS_PAGE_SIZE = 25
 #: Vote counts and new submissions move with writes that may not bump the
 #: page-cache generation promptly, so a shared gallery page lives one minute.
 GALLERY_SHARED_TTL_SECONDS = 60
+#: A picked course's whole row index and the site's course list serve every
+#: selection under them, so one build per hour (and per generation) serves a
+#: crawler's walk through every cohort, project, sort and page of a course.
+#: Rows are hydrated fresh per page; only membership and order may lag (an
+#: anonymous reader's stored page already may, for a day).
+GALLERY_INDEX_TTL_SECONDS = 3600
 GALLERY_SORTS = frozenset({"cohort", "recent", "votes", "score"})
 #: The gallery's filters, in the order the form and every generated URL use.
 GALLERY_FILTER_KEYS = ("course", "cohort", "project", "sort", "repos")
@@ -372,7 +380,7 @@ def _facet_filters(submissions, filters, scope, selected, *, family) -> list[dic
         "project-gallery-facet-options",
         build,
         parts=(family.pk if family is not None else "", scope, _gallery_selectors(filters)),
-        ttl=GALLERY_SHARED_TTL_SECONDS,
+        ttl=GALLERY_INDEX_TTL_SECONDS,
     )
     return [{**item, "selected": selected.get(item["param"], "")} for item in shown]
 
@@ -603,27 +611,187 @@ def _check_scope_query(request) -> None:
 def _picked_scope(course_slug: str, cohort_identifier: str) -> tuple[Course | None, bool]:
     """The visible course ``?course=`` names and whether ``?cohort=`` is one of its cohorts.
 
-    Shared for a minute per (course, cohort): a gallery miss walking a
-    course's pages reads it from the cache instead of running two or three
-    lookups per page (intake d981bebb).  Off the path's prefetch list, like
-    every other value keyed by the query.
+    Read from the course's shared row index (``_course_index``), so a gallery
+    miss anywhere under one course runs no scope lookup (intake d981bebb).
     """
 
-    def build() -> tuple[Course | None, bool]:
+    index = _course_index(course_slug)
+    if index is None:
+        return None, False
+    return index.family, bool(cohort_identifier) and cohort_identifier in index.cohorts
+
+
+class _CourseIndex:
+    """Everything a picked course's gallery selections need, without its rows' columns.
+
+    ``rows`` are ``(pk, cohort, project, passed, repo_gone, submitted_us,
+    votes, score, project_key)`` in the gallery's default order; ``choices``
+    are the course's ``_choice_rows``; ``facets`` the scope's facet rows by
+    project key.  About 40 bytes a row pickled.
+    """
+
+    __slots__ = ("choices", "cohorts", "facets", "family", "rows")
+
+    def __init__(self, family, cohorts, rows, choices, facets) -> None:
+        self.family = family
+        self.cohorts = cohorts
+        self.rows = rows
+        self.choices = choices
+        self.facets = facets
+
+    def __getstate__(self):
+        return (self.family, self.cohorts, self.rows, self.choices, self.facets)
+
+    def __setstate__(self, state) -> None:
+        self.family, self.cohorts, self.rows, self.choices, self.facets = state
+
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_MICROSECOND = timedelta(microseconds=1)
+
+
+def _course_index(course_slug: str) -> _CourseIndex | None:
+    """The picked course's gallery index, shared for an hour (``None``: no such visible course).
+
+    One build (four statements) serves every cohort, project, sort, facet and
+    page of the course: the misses of a crawler's walk used to build a
+    selection's facets, scope, ordered pk list and facet options each, about
+    ten statements a page, because every value was keyed by the selection and
+    lived one minute (intake d981bebb).  A page now reads its own 25 rows and
+    their enrichment.
+    """
+
+    def build() -> _CourseIndex | None:
         family = Course.objects.filter(slug=course_slug, visible=True).first()
-        if family is None or not cohort_identifier:
-            return family, False
-        known = Cohort.objects.filter(
-            course=family, identifier=cohort_identifier, visible=True
-        ).exists()
-        return family, known
+        if family is None:
+            return None
+        cohorts = frozenset(
+            Cohort.objects.filter(course=family, visible=True).values_list("identifier", flat=True)
+        )
+        submissions = site_project_submissions().filter(project__course__course__slug=course_slug)
+        rows = []
+        choices: dict[tuple[str, str], dict] = {}
+        for (
+            pk,
+            cohort_identifier,
+            project_slug,
+            project_title,
+            passed,
+            repo_gone,
+            submitted_at,
+            votes,
+            score,
+            link,
+        ) in submissions.order_by(*submissions.query.order_by, "pk").values_list(
+            "pk",
+            "project__course__identifier",
+            "project__slug",
+            "project__title",
+            "passed",
+            "repo_gone",
+            "submitted_at",
+            "vote_count",
+            "display_score",
+            "github_link",
+        ):
+            # Interned: pickle writes a repeated string once, then references it.
+            cohort_identifier, project_slug = intern(cohort_identifier), intern(project_slug)
+            rows.append(
+                (
+                    pk,
+                    cohort_identifier,
+                    project_slug,
+                    passed,
+                    bool(repo_gone),
+                    (submitted_at - _EPOCH) // _MICROSECOND,
+                    votes,
+                    score,
+                    project_key(link) or "",
+                )
+            )
+            choices.setdefault(
+                (cohort_identifier, project_slug),
+                {
+                    "project__course__course__slug": family.slug,
+                    "project__course__course__title": family.title,
+                    "project__course__identifier": cohort_identifier,
+                    "project__slug": project_slug,
+                    "project__title": project_title,
+                },
+            )
+        facets = project_gallery_facets.scope_facet_rows(
+            {row[8] for row in rows if row[8]}, scope_for_family(course_slug)
+        )
+        return _CourseIndex(family, cohorts, tuple(rows), list(choices.values()), facets)
 
     return shared_public_value(
-        "project-gallery-picked-scope",
+        "project-gallery-course-index",
         build,
-        parts=(course_slug, cohort_identifier),
-        ttl=GALLERY_SHARED_TTL_SECONDS,
+        parts=(course_slug,),
+        ttl=GALLERY_INDEX_TTL_SECONDS,
         prefetch=False,
+    )
+
+
+_INDEX_SORTS = {
+    "recent": lambda row: (row[4], -row[5], -row[0]),
+    "votes": lambda row: (row[4], -row[6], -row[5], -row[0]),
+    "score": lambda row: (row[4], -row[7], -row[5], -row[0]),
+}
+
+
+def _index_selection(index: _CourseIndex, filters, facets: dict[str, str], scope: str):
+    """``(ordered pks, facet options)`` of a valid selection, from the course index.
+
+    The same rows, order and options ``_apply_filters``/``_facet_filters``
+    compute in SQL: a picked cohort lists passed and not-passed rows, a wider
+    selection passed rows only; "Hide unavailable" drops gone repositories;
+    the facet options count the selection's projects before the facets narrow it.
+    """
+
+    values = filters.cleaned_data
+    cohort, project = values["cohort"], values["project"]
+    available_only = values.get("repos") == "available"
+    selected = [
+        row
+        for row in index.rows
+        if (row[3] or cohort)
+        and (not cohort or row[1] == cohort)
+        and (not project or row[2] == project)
+        and not (available_only and row[4])
+    ]
+    keys = {row[8] for row in selected if row[8]}
+    options = project_gallery_facets.facet_filters_from_rows(
+        [facet for key in keys for facet in index.facets.get(key, ())], len(keys), scope
+    )
+    if facets:
+        matching = project_gallery_facets.keys_matching_rows(facets, index.facets)
+        selected = [row for row in selected if row[8] in matching]
+    order = _INDEX_SORTS.get(values["sort"])
+    if order is not None:
+        selected.sort(key=order)
+    shown = [
+        {
+            "param": item.param,
+            "label": item.label,
+            "choices": item.choices,
+            "selected": facets.get(item.param, ""),
+        }
+        for item in options
+    ]
+    return [row[0] for row in selected], shown
+
+
+def _site_choice_rows(eligible_submissions) -> list[dict]:
+    """The site's passed (course, cohort, project) facets: the Course select's options."""
+
+    return list(
+        shared_public_value(
+            "project-gallery-facets",
+            lambda: _choice_rows(eligible_submissions),
+            parts=("site", ""),
+            ttl=GALLERY_INDEX_TTL_SECONDS,
+        )
     )
 
 
@@ -712,35 +880,35 @@ def _render_gallery(
     # already refused an unknown or hidden one).
     selected_course = family.slug if family is not None else _one_query_value(request, "course")
 
-    def build_facet_rows() -> list[dict]:
-        # The site gallery lists passed work only, so its course list comes
-        # from passed rows. A picked year lists passed and not-passed rows, so
-        # the selected course offers every cohort and assignment it has public
-        # submissions for -- never another course's failed-only facets.
-        rows = _choice_rows(eligible_submissions) if family is None else []
-        if selected_course:
-            rows.extend(
-                _choice_rows(
-                    all_public_submissions.filter(project__course__course__slug=selected_course)
-                )
-            )
-        return rows
-
     # The facets are the same for every viewer: shared across workers and
-    # viewers (signed-in requests bypass the anonymous page cache).
-    facet_rows = list(
-        shared_public_value(
-            "project-gallery-facets",
-            build_facet_rows,
-            parts=("site" if family is None else "course", selected_course or ""),
-            ttl=GALLERY_SHARED_TTL_SECONDS,
+    # viewers (signed-in requests bypass the anonymous page cache).  The site
+    # gallery lists passed work only, so its course list comes from passed
+    # rows. A picked course offers every cohort and assignment it has public
+    # submissions for (its index), never another course's failed-only facets.
+    index = _course_index(selected_course) if family is None and selected_course else None
+    if family is None:
+        facet_rows = _site_choice_rows(eligible_submissions)
+        if index is not None:
+            facet_rows = [*facet_rows, *index.choices]
+        elif selected_course:
+            facet_rows = [
+                *facet_rows,
+                *_choice_rows(
+                    all_public_submissions.filter(project__course__course__slug=selected_course)
+                ),
+            ]
+    else:
+        facet_rows = list(
+            shared_public_value(
+                "project-gallery-facets",
+                lambda: _choice_rows(
+                    all_public_submissions.filter(project__course__course__slug=selected_course)
+                ),
+                parts=("course", selected_course or ""),
+                ttl=GALLERY_SHARED_TTL_SECONDS,
+            )
         )
-    )
-    picked_family = (
-        _picked_scope(selected_course, _one_query_value(request, "cohort"))[0]
-        if family is None and selected_course
-        else None
-    )
+    picked_family = index.family if index is not None else None
     filters, courses = _gallery_filters(
         request, facet_rows, family, cohort, project, picked_family=picked_family
     )
@@ -770,9 +938,15 @@ def _render_gallery(
         scoped = all_public_submissions if cohort_picked else eligible_submissions
         facet_scope = scope_for_family(selected_course) if selected_course else ""
         facets = _facet_selection(request, facet_scope)
-        context["gallery_facet_filters"] = _facet_filters(
-            scoped, filters, facet_scope, facets, family=family
-        )
+        indexed_pks = None
+        if index is not None and filters.is_valid():
+            indexed_pks, context["gallery_facet_filters"] = _index_selection(
+                index, filters, facets, facet_scope
+            )
+        else:
+            context["gallery_facet_filters"] = _facet_filters(
+                scoped, filters, facet_scope, facets, family=family
+            )
         context["gallery_facets"] = facets
         submissions_page = _shared_gallery_page(
             request,
@@ -782,6 +956,7 @@ def _render_gallery(
             family=family,
             cohort=cohort,
             facets=facets,
+            pks=indexed_pks,
         )
         paginator = submissions_page.paginator
         requested_pages = request.GET.getlist("page")
@@ -893,7 +1068,7 @@ def _gallery_selectors(filters) -> tuple:
 def _ordered_gallery_pks(
     submissions, filters, *, family, cohort, selectors, facets: dict[str, str] | None = None
 ) -> list[int]:
-    """Every gallery row's primary key in display order, shared for one minute per filter set.
+    """Every gallery row's primary key in display order, shared for an hour per filter set.
 
     Sorting the whole gallery (about 5,400 passed rows site-wide, each with a
     correlated ``repo_gone`` check) and counting it used to run on every page
@@ -924,13 +1099,21 @@ def _ordered_gallery_pks(
             selectors,
             tuple(sorted(facets.items())),
         ),
-        ttl=GALLERY_SHARED_TTL_SECONDS,
+        ttl=GALLERY_INDEX_TTL_SECONDS,
         prefetch=False,
     )
 
 
 def _shared_gallery_page(
-    request, submissions, filters, raw_page, *, family, cohort, facets: dict[str, str] | None = None
+    request,
+    submissions,
+    filters,
+    raw_page,
+    *,
+    family,
+    cohort,
+    facets: dict[str, str] | None = None,
+    pks: list[int] | None = None,
 ) -> Page:
     """One public gallery page (rows decorated, total count) shared across viewers.
 
@@ -950,15 +1133,24 @@ def _shared_gallery_page(
     selectors = _gallery_selectors(filters)
 
     def build() -> tuple[int, int, list]:
-        pks = _ordered_gallery_pks(
-            submissions, filters, family=family, cohort=cohort, selectors=selectors, facets=facets
+        ordered = (
+            pks
+            if pks is not None
+            else _ordered_gallery_pks(
+                submissions,
+                filters,
+                family=family,
+                cohort=cohort,
+                selectors=selectors,
+                facets=facets,
+            )
         )
-        page = Paginator(pks, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE).get_page(raw_page)
+        page = Paginator(ordered, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE).get_page(raw_page)
         page_ids = list(page.object_list)
         found = submissions.order_by().filter(pk__in=page_ids).in_bulk() if page_ids else {}
         rows = [found[pk] for pk in page_ids if pk in found]
         decorate_gallery_rows(rows, family, cohort)
-        return page.number, len(pks), rows
+        return page.number, len(ordered), rows
 
     if request.META.get(PAGE_CACHE_ENVIRON_KEY) == "miss":
         number, total, rows = build()
