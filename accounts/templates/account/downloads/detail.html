@@ -44,14 +44,20 @@
     {% url 'resources' as resources_url %}
     {% breadcrumbs "Resources" resources_url resource.category_label resources_url|add:"#"|add:resource.category_anchor %}
     <h1 class="page-title">{{ resource.title }}</h1>
-    {% if resource.page_lead %}<p class="resource-lede">{{ resource.page_lead }}</p>{% endif %}
+    {% if resource.page_lead %}
+      <p class="resource-lede">{{ resource.page_lead }}</p>
+    {% endif %}
   </div>
 {% endblock %}
 
 {% block page_content %}
   <div class="resource-column resource-body">
     <section class="resource-inside" aria-labelledby="inside-heading">
-      <h2 id="inside-heading">{% if resource.has_custom_target %}Inside{% else %}Inside the PDF{% endif %}</h2>
+      {% if resource.has_custom_target %}
+        <h2 id="inside-heading">Inside</h2>
+      {% else %}
+        <h2 id="inside-heading">Inside the PDF</h2>
+      {% endif %}
       <dl class="resource-stats">
         <div>
           <dd>{{ resource.modules|length }}</dd>
@@ -76,23 +82,31 @@
           the PDF itself is drawn from: real text, never a picture of it.
         {% endcomment %}
         <p class="resource-preview-note">
-          {% if resource.preview_blocks|length == 1 %}Block 1{% else %}Blocks 1 to {{ resource.preview_blocks|length }}{% endif %}
+          {% if resource.preview_blocks|length == 1 %}
+            Block 1
+          {% else %}
+            Blocks 1 to {{ resource.preview_blocks|length }}
+          {% endif %}
           of {{ resource.modules|length }}, with the same text the PDF prints.
         </p>
-        <ol class="resource-blocks">
+        <ol class="cb-list">
           {% for block in resource.preview_blocks %}
             <li>
               <article class="card resource-block">
                 <div class="resource-block-head">
-                  <span class="resource-block-number" aria-hidden="true">{{ block.number|stringformat:"02d" }}</span>
+                  <span class="resource-block-number" aria-hidden="true">{{ block.number }}</span>
                   <h3>{{ block.title }}</h3>
                 </div>
                 <p class="resource-block-focus">{{ block.focus }}</p>
-                <ul class="resource-checks">
+                <ul class="cb-list resource-checks">
                   {% for check in block.checks %}
                     <li>{{ check }}</li>
                   {% endfor %}
-                  <li class="resource-task"><span><strong>Mini task.</strong> {{ block.task }}</span></li>
+                  <li class="resource-task">
+                    <span>
+                      <strong>Mini task.</strong> {{ block.task }}
+                    </span>
+                  </li>
                 </ul>
               </article>
             </li>
@@ -102,7 +116,11 @@
     </section>
 
     <section class="resource-get" aria-labelledby="get-heading">
-      <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+      {% if resource.has_custom_target %}
+        <h2 id="get-heading">Get the resource</h2>
+      {% else %}
+        <h2 id="get-heading">Get the PDF</h2>
+      {% endif %}
       {% include "account/downloads/_get.html" %}
     </section>
   </div>

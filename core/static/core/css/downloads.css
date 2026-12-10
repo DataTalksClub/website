@@ -94,14 +94,6 @@
   margin: 0;
 }
 
-.resource-blocks {
-  display: grid;
-  gap: var(--space-4);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
 .resource-block {
   font-size: 0.95rem;
   gap: var(--space-3);
@@ -131,12 +123,9 @@
   margin: 0;
 }
 
+/* The shared .cb-list, at the tighter rhythm of one block's checks. */
 .resource-checks {
-  display: grid;
   gap: var(--space-2);
-  list-style: none;
-  margin: 0;
-  padding: 0;
 }
 
 /* A tick box as the PDF draws it: an empty square to tick on paper, so it
@@ -150,7 +139,7 @@
 
 .resource-checks li::before {
   border: 2px solid var(--line);
-  border-radius: 0.25rem;
+  border-radius: var(--radius-sm);
   content: "";
   height: 1.1rem;
   margin-top: 0.2rem;
