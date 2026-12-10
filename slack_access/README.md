@@ -36,11 +36,15 @@ review note, and takes the post URL (required) and profile URL (optional) (`serv
 `/posts/` or `/feed/update/urn:li:` for posts, `/in/` for profiles; query and
 fragment dropped). Reviewers verify (every `services.LINKEDIN_CHECKLIST` SOP item true, the
 same keys as a `checklist` object in the API; reviewer
-and time recorded) or mark mismatched with `missing`, `private` or `mismatched`
+and time recorded) or mark mismatched with `missing`, `private`, `mismatched`
+or `unverified` (the profile shows no LinkedIn identity verification; a
+work-email verification alone does not count)
 in the Studio queue or through
 `POST /api/v1/admin/slack/applications/<id>/linkedin-review`
 (`slack.applications.linkedin_review`, `slack_access.review_applications`). A
-mismatched request stays pending and the applicant resubmits. Approval on
+mismatched request stays pending and the applicant resubmits; an `unverified`
+request also tells the applicant to complete LinkedIn identity verification or
+ask a member to vouch. Approval on
 verified evidence without a sponsor records `approval_source="linkedin"`, sends
 the same approval email and 24-hour invite, and never creates an invitation
 edge. The audit row and replay record carry no URLs or code.

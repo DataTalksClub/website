@@ -285,6 +285,7 @@ class SubmitAndReviewTests(Base):
             ("missing", "Check that the link opens your published post"),
             ("private", "Set the post's audience to Anyone"),
             ("mismatched", "Publish the post from your verified profile"),
+            ("unverified", "Complete LinkedIn identity verification"),
         ):
             with self.subTest(issue=issue):
                 LinkedInEvidence.objects.update(status="submitted", issue="")
@@ -303,6 +304,53 @@ class SubmitAndReviewTests(Base):
         evidence = LinkedInEvidence.objects.get()
         self.assertEqual((evidence.status, evidence.issue), ("submitted", ""))
         self.assertIsNone(evidence.reviewed_by)
+
+    def test_unverified_reason_keeps_the_request_pending_and_names_both_ways_forward(self):
+        # A public, matching post whose author's profile shows no LinkedIn
+        # identity verification. A work-email verification alone does not count.
+        application = self.submitted()
+        self.assertEqual(
+            list(LinkedInEvidence.Issue.values),
+            ["missing", "private", "mismatched", "unverified"],
+        )
+        issue = slack_schemas()["SlackLinkedInReviewRequest"]["properties"]["issue"]
+        self.assertEqual(issue["enum"], ["", *LinkedInEvidence.Issue.values])
+        services.review_linkedin(self.staff, application.pk, outcome="mismatch", issue="unverified")
+        application.refresh_from_db()
+        evidence = application.linkedin_evidence
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertIsNone(application.sponsor_id)
+        self.assertEqual(application.approval_source, "")
+        self.assertIsNone(application.approved_at)
+        self.assertEqual((evidence.status, evidence.issue), ("mismatched", "unverified"))
+        self.assertEqual(evidence.reviewed_by, self.staff)
+        self.assertIsNotNone(evidence.reviewed_at)
+        # The same decision trail as every other correction reason.
+        self.assertEqual(
+            list(Decision.objects.filter(application=application).values_list("action", flat=True)),
+            ["apply", "linkedin_submit", "linkedin_mismatch"],
+        )
+        # A correction is not an approval: no invitation and no email.
+        self.assertEqual(application.redirect_digest, "")
+        self.assertFalse(EmailDelivery.objects.exists())
+
+        body = self.page().content.decode()
+        self.assertIn(
+            "Your LinkedIn post needs another look: "
+            "your profile does not show identity verification",
+            body,
+        )
+        for sentence in (
+            "A work-email verification alone does not count.",
+            "Complete LinkedIn identity verification, which checks a government-issued ID, "
+            "then submit the post again.",
+            "Or ask a Slack member to vouch for you.",
+        ):
+            self.assertIn(sentence, body)
+        # The vouch route and the resubmission form stay on the same page.
+        self.assertIn("Option 1: ask a member to vouch for you", body)
+        self.assertIn(str(application.vouch_key), body)
+        self.assertContains(self.page(), "Submit again")
 
     def test_approval_needs_a_vouch_or_verified_evidence(self):
         application = self.submitted()
@@ -468,6 +516,41 @@ class StudioAndApiTests(Base):
         )
         self.assertEqual(response.status_code, 403)
 
+    def test_studio_offers_the_unverified_reason_and_keeps_the_request_pending(self):
+        application = self.submitted()
+        page = self.studio.get(reverse("studio:slack-review"))
+        # Short enough that a closed select shows the whole reason on a phone.
+        self.assertContains(
+            page, '<option value="unverified">No LinkedIn identity verification</option>'
+        )
+        self.assertContains(page, "A work-email verification alone does not count.")
+        # The reasons stay mutually exclusive: verification has its own.
+        self.assertNotIn(
+            "The author, verification, template or code does not match", page.content.decode()
+        )
+        self.assertContains(page, "Mark mismatched")
+        done = self.studio_review(
+            application, outcome="mismatch", issue="unverified", idempotency_key="li-unverified"
+        )
+        self.assertEqual(done.status_code, 302)
+        evidence = LinkedInEvidence.objects.get()
+        self.assertEqual((evidence.status, evidence.issue), ("mismatched", "unverified"))
+        self.assertEqual(evidence.reviewed_by, self.staff)
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="slack.applications.linkedin_review",
+                outcome=AuditEvent.Outcome.SUCCEEDED,
+            ).exists()
+        )
+        self.assertEqual(EmailDelivery.objects.count(), 0)
+        # The queue reads the reason back and still waits for the applicant.
+        self.assertContains(
+            self.studio.get(reverse("studio:slack-review")),
+            "Marked mismatched (unverified); waiting for the applicant to resubmit",
+        )
+
     def api_token(self):
         principal = APIPrincipal.objects.create(
             kind=APIPrincipal.Kind.SERVICE,
@@ -537,6 +620,54 @@ class StudioAndApiTests(Base):
         evidence += first.content.decode()
         self.assertNotIn("linkedin.com", evidence)
         self.assertNotIn(application.linkedin_evidence.code, evidence)
+
+    def test_api_records_the_unverified_reason_as_the_cli_sends_it(self):
+        # ``dtc slack applications linkedin-correct <uuid> unverified``.
+        application = self.submitted()
+        principal, token = self.api_token()
+        path = f"/api/v1/admin/slack/applications/{application.public_id}/linkedin-review"
+
+        def post(issue, key):
+            return self.client.post(
+                path,
+                data=json.dumps(
+                    {"outcome": "mismatch", "issue": issue, "expected_status": "submitted"}
+                ),
+                content_type="application/json",
+                HTTP_IDEMPOTENCY_KEY=key,
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+
+        refused = post("no-identity-proof", "li-unverified-api-0")
+        self.assertEqual(refused.status_code, 400)
+        self.assertEqual(LinkedInEvidence.objects.get().issue, "")
+        done = post("unverified", "li-unverified-api-1")
+        self.assertEqual(done.status_code, 200, done.content)
+        self.assertEqual(done.json()["issue"], "unverified")
+        self.assertEqual(done.json()["linkedin_status"], "mismatched")
+        self.assertEqual(done.json()["application"]["state"], "pending")
+        application.refresh_from_db()
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertEqual(application.linkedin_evidence.issue, "unverified")
+        self.assertTrue(
+            Decision.objects.filter(application=application, action="linkedin_mismatch").exists()
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="slack.applications.linkedin_review", api_principal=principal
+            ).exists()
+        )
+        replay = post("unverified", "li-unverified-api-1")
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(Decision.objects.filter(action="linkedin_mismatch").count(), 1)
+        # The same readback the CLI prints after the correction.
+        listed = self.client.get(
+            "/api/v1/admin/slack/applications",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        ).json()["applications"][0]
+        self.assertEqual(listed["state"], "pending")
+        self.assertEqual(listed["linkedin"]["issue"], "unverified")
+        self.assertEqual(EmailDelivery.objects.count(), 0)
 
 
 class ModerationCopyTests(Base):

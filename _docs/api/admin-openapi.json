@@ -4485,7 +4485,8 @@
               "",
               "missing",
               "private",
-              "mismatched"
+              "mismatched",
+              "unverified"
             ],
             "type": "string"
           },
@@ -4577,7 +4578,8 @@
               "",
               "missing",
               "private",
-              "mismatched"
+              "mismatched",
+              "unverified"
             ],
             "type": "string"
           },
@@ -4606,7 +4608,8 @@
               "",
               "missing",
               "private",
-              "mismatched"
+              "mismatched",
+              "unverified"
             ],
             "type": "string"
           },

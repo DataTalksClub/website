@@ -48,9 +48,21 @@ dtc slack applications linkedin-correct <application-uuid> private
 dtc slack applications show <application-uuid>
 ```
 
-Correction reasons are `missing`, `private` and `mismatched`. The current
+Correction reasons are `missing`, `private`, `mismatched` and `unverified`.
+Use `unverified` when the post is public and matches but the author's profile
+shows no LinkedIn identity verification, including when it only shows a
+work-email verification. The applicant is told to complete LinkedIn identity
+verification and submit again, or ask a member to vouch. The current
 LinkedIn capability records the reason so the applicant can resubmit on the
 same request. Automatic moderator-decision email is tracked under #670.
+
+```sh
+dtc slack applications linkedin-correct <application-uuid> unverified
+dtc slack applications show <application-uuid>
+```
+
+Reinstall the CLI from `main` after a reason is added; an older `dtc` does not
+accept the new value.
 
 ```sh
 dtc slack applications review <application-uuid> approve

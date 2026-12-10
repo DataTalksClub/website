@@ -34,6 +34,8 @@
         <p>Check that the link opens your published post, then submit it again.</p>
       {% elif evidence.issue == 'private' %}
         <p>Set the post's audience to Anyone, or publish it again with that audience, then submit it again.</p>
+      {% elif evidence.issue == 'unverified' %}
+        <p>LinkedIn shows no identity verification on your profile. A work-email verification alone does not count. Complete LinkedIn identity verification, which checks a government-issued ID, then submit the post again. Or ask a Slack member to vouch for you.</p>
       {% else %}
         <p>Publish the post from your verified profile (the one you submit, if you add it), use the template below with your code on the final line, then submit it again.</p>
       {% endif %}

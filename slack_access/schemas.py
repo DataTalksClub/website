@@ -71,7 +71,10 @@ def slack_schemas():
         "type": "string",
         "enum": ["awaiting", "submitted", "verified", "mismatched"],
     }
-    linkedin_issue = {"type": "string", "enum": ["", "missing", "private", "mismatched"]}
+    linkedin_issue = {
+        "type": "string",
+        "enum": ["", "missing", "private", "mismatched", "unverified"],
+    }
     linkedin_url = {"type": "string", "maxLength": 500}
     destination = {
         "source": {"type": "string", "enum": ["studio", "environment", "missing", "unreadable"]},

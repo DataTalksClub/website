@@ -132,6 +132,35 @@ def test_linkedin_correction_preserves_the_pending_application(invoke):
     assert json.loads(result.output)["application"]["state"] == "pending"
 
 
+def test_linkedin_correction_records_a_profile_without_identity_verification(invoke):
+    def handler(request):
+        assert request.url.path == f"{API}/{TARGET}/linkedin-review"
+        assert json.loads(request.content) == {
+            "outcome": "mismatch",
+            "issue": "unverified",
+            "expected_status": "submitted",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "application": {"id": TARGET, "state": "pending"},
+                "linkedin_status": "mismatched",
+                "issue": "unverified",
+            },
+        )
+
+    # The reason is offered and documented, and nothing else is accepted.
+    shown = invoke(handler, "linkedin-correct", "--help")
+    assert shown.exit_code == 0, shown.output
+    assert "{missing|private|mismatched|unverified}" in "".join(shown.output.split())
+    unknown = invoke(handler, "linkedin-correct", TARGET, "no-identity-proof")
+    assert unknown.exit_code == 2
+    result = invoke(handler, "linkedin-correct", TARGET, "unverified")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["application"] == {"id": TARGET, "state": "pending"}
+    assert json.loads(result.output)["issue"] == "unverified"
+
+
 def test_linkedin_verification_requires_and_translates_all_four_checks(invoke):
     def handler(request):
         assert request.url.path == f"{API}/{TARGET}/linkedin-review"

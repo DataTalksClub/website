@@ -142,6 +142,9 @@ class LinkedInEvidence(models.Model):
         MISSING = "missing", "We could not find the post"
         PRIVATE = "private", "The post is not public"
         MISMATCHED = "mismatched", "The post does not match"
+        #: A work-email verification alone does not count: the reviewer
+        #: checks the profile for LinkedIn identity verification.
+        UNVERIFIED = "unverified", "Your profile does not show identity verification"
 
     application = models.OneToOneField(
         Application, on_delete=models.CASCADE, related_name="linkedin_evidence"

@@ -39,7 +39,7 @@
     <button class="cta cta-secondary interactive-lift" name="outcome" value="verify" type="submit">Verify evidence</button>
   </div>
 </form>
-<p>If any evidence is missing, private or mismatched, mark it here. The request stays pending and the applicant sees what to correct.</p>
+<p>If any evidence is missing, private or mismatched, or the profile lacks LinkedIn identity verification, mark it here. A work-email verification alone does not count. The request stays pending and the applicant sees what to correct.</p>
 <form method="post" action="{% url 'studio:slack-linkedin-review' %}" class="cmp-form">
   {% csrf_token %}
   <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}-linkedin-mismatch-{{ application.id }}">
@@ -51,7 +51,8 @@
       <select class="field-input" id="li-issue-{{ application.id }}" name="issue" required>
         <option value="missing">The post is missing or the link does not open it</option>
         <option value="private">The post is not public</option>
-        <option value="mismatched">The author, verification, template or code does not match</option>
+        <option value="unverified">No LinkedIn identity verification</option>
+        <option value="mismatched">The author, template or code does not match</option>
       </select>
     </div>
   </div>

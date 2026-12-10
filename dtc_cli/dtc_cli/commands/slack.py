@@ -121,7 +121,10 @@ def linkedin_verify(
 
 @applications.command("linkedin-correct")
 @click.argument("application_id", type=click.UUID)
-@click.argument("issue", type=click.Choice(["missing", "private", "mismatched"]))
+@click.argument(
+    "issue",
+    type=click.Choice(["missing", "private", "mismatched", "unverified"]),
+)
 @click.option("--idempotency-key", help="Reuse a key when retrying the same decision.")
 def linkedin_correct(application_id: UUID, issue: str, idempotency_key: str | None) -> None:
     """Record why submitted LinkedIn evidence needs correction."""

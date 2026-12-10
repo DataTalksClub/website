@@ -67,8 +67,12 @@ one was given; otherwise the reviewer checks the post author's own profile for
 LinkedIn verification); the profile displays LinkedIn identity verification; the post matches the approved template
 with the request code on the final line. The reviewer either verifies it
 (recording reviewer and time) or marks it mismatched with a reason (`missing`,
-`private`, `mismatched`); a mismatched request stays pending and the applicant
-sees the reason and resubmits. Verified evidence does not approve on its own.
+`private`, `mismatched`, `unverified`); a mismatched request stays pending and the
+applicant sees the reason and resubmits. `unverified` records that the profile
+displays no LinkedIn identity verification; a work-email (workplace)
+verification alone does not count, and the applicant is told to complete LinkedIn
+identity verification and resubmit, or ask a member to vouch. Verified evidence
+does not approve on its own.
 
 Approval happens on the website, with a staff-only review queue and explicit
 approve/reject actions. Staff approval requires a member vouch or
