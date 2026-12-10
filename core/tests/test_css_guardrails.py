@@ -85,7 +85,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/courses/_lesson_video_styles.html": 1,
     "courses/templates/courses/_module_rail_styles.html": 8,
     "courses/templates/courses/_submission_page.html": 3,
-    "courses/templates/courses/course.html": 5,
+    "courses/templates/courses/course.html": 4,
     "courses/templates/courses/course_list.html": 2,
     "courses/templates/courses/dashboard.html": 8,
     "courses/templates/courses/enrollment.html": 3,

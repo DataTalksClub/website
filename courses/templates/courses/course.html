@@ -215,7 +215,7 @@
 
       .course-closing {
         display: grid;
-        gap: var(--space-5);
+        gap: var(--space-4);
         margin-top: var(--space-section);
       }
 
@@ -227,22 +227,54 @@
         justify-items: start;
       }
 
+      .course-register-panel .registration-approval {
+        display: contents;
+      }
+
+      @media (min-width: 36rem) {
+        .course-register-panel:has(.cta) {
+          align-items: center;
+          column-gap: var(--space-5);
+          grid-template-columns: minmax(0, 1fr) auto;
+          row-gap: var(--space-1);
+        }
+
+        .course-register-panel:has(.cta) > h3,
+        .course-register-panel:has(.cta) > p,
+        .course-register-panel:has(.cta) .registration-approval > h3,
+        .course-register-panel:has(.cta) .registration-approval > p {
+          grid-column: 1;
+          margin: 0;
+        }
+
+        .course-register-panel:has(.cta) .cta {
+          align-self: center;
+          grid-column: 2;
+          grid-row: 1 / span 2;
+          justify-self: end;
+          white-space: nowrap;
+        }
+      }
+
+      .course-links {
+        display: grid;
+        gap: var(--space-2);
+      }
+
       .course-faq-line {
-        color: var(--ink);
-        font-weight: 700;
+        color: var(--body-text);
+        font-size: 0.94rem;
+        margin: 0;
       }
 
       .course-faq-line .band-link {
-        align-items: center;
-        display: inline-flex;
         font-weight: 600;
         margin-left: var(--space-2);
-        min-height: 2.75rem;
       }
 
       .course-fineprint {
         border-top: var(--seam);
-        margin-top: var(--space-5);
+        margin-top: var(--space-4);
         padding-top: var(--space-4);
       }
 
@@ -635,22 +667,26 @@
                 The FAQ pointer is a line, not a second boxed panel stacked under
                 the registration one: one panel closes the page.
               {% endcomment %}
-              {% if course_family.faq_document_url %}
-                <p class="course-faq-line">
-                  Questions before you start?
-                  <a
-                    class="band-link"
-                    href="{{ course_family.faq_document_url }}"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >Course FAQ →</a>
-                </p>
-              {% endif %}
-              {% if cohort_events_url %}
-                <p class="course-faq-line" data-testid="cohort-events-link">
-                  Live sessions, Q&amp;As and office hours for this cohort:
-                  <a class="band-link" href="{{ cohort_events_url }}">Course events →</a>
-                </p>
+              {% if course_family.faq_document_url or cohort_events_url %}
+                <div class="course-links">
+                  {% if course_family.faq_document_url %}
+                    <p class="course-faq-line">
+                      Questions before you start?
+                      <a
+                        class="band-link"
+                        href="{{ course_family.faq_document_url }}"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >Course FAQ →</a>
+                    </p>
+                  {% endif %}
+                  {% if cohort_events_url %}
+                    <p class="course-faq-line" data-testid="cohort-events-link">
+                      Live sessions, Q&amp;As and office hours for this cohort:
+                      <a class="band-link" href="{{ cohort_events_url }}">Course events →</a>
+                    </p>
+                  {% endif %}
+                </div>
               {% endif %}
             </div>
             {% comment %}
