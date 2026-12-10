@@ -256,3 +256,23 @@ invite, vouch or invitation edge, approval, roster change or ban. The result
 reads the scope back in the same transaction (`remaining_eligible` must be 0
 and every request must read as joined) or the whole command rolls back. A rerun
 finds nothing pending, so it changes nothing.
+
+### Operator handoff (reconciliation)
+
+Engineering never runs `apply` against production. After deployment:
+
+1. **Access.** The named reviewer needs `slack_access.review_applications` and a
+   credential whose scopes include `slack.reconciliation.preview` and
+   `slack.reconciliation.apply`. Existing credentials are not broadened; issue
+   or extend one explicitly. Studio users with that permission use
+   `/studio/slack/reconciliation/`.
+2. **Dry-run (read-only, no writes beyond one audit row):**
+   `dtc slack reconcile preview --limit 100`. Check `eligible_count` (expected
+   53), the `excluded` reasons, and the sample rows. No applicant notice is
+   sent by any step.
+3. **Apply:** `dtc slack reconcile apply --expected-count <eligible_count>
+   --scope-token <scope_token> --yes`. A `409 scope_conflict` means the data
+   moved: preview again.
+4. **Readback:** the apply result has `remaining_eligible: 0`; confirm with a
+   fresh preview (`eligible_count` 0) and `dtc slack applications list --state
+   joined`.
