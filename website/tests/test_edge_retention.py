@@ -37,7 +37,7 @@ class EdgeRetentionTests(TestCase):
             with self.subTest(view=view):
                 self.assertIn(cache_class, SHAREABLE_CACHE_CLASSES)
                 if cache_class in cutover._EDGE_TTL_BY_CLASS:
-                    self.assertLessEqual(cutover._EDGE_TTL_BY_CLASS[cache_class], 600)
+                    self.assertLessEqual(cutover._EDGE_TTL_BY_CLASS[cache_class], 3600)
         self.assertEqual(cutover._EDGE_RETENTION_SECONDS, DAY)
 
     def test_time_critical_views_keep_the_short_window(self):
@@ -51,28 +51,36 @@ class EdgeRetentionTests(TestCase):
             with self.subTest(view=view):
                 self.assertNotIn(view, cutover._QUIET_EDGE_VIEWS)
 
-    def _edge_headers(self, path, response=None):
+    def _edge_headers(self, path, response=None, *, view_override=None):
         request = RequestFactory().get(path, HTTP_HOST="datatalks.club", secure=True)
+        if view_override:
+            request.cache_view_override = view_override  # type: ignore[attr-defined]
         result = cutover.ApexCutoverMiddleware(Mock(return_value=response or HttpResponse("")))(
             request
         )
         return _directives(result)
 
     def test_each_public_page_family_gets_its_edge_window(self):
-        # (path, s-maxage, stale-while-revalidate): short freshness everywhere,
-        # a day of retention for the quiet long tail a crawler walks.
+        # (path, s-maxage, stale-while-revalidate): content-synced editorial
+        # families get 1h fresh TTL at every POP, with a day of total retention
+        # for the quiet long tail a crawler walks.
         families = (
-            ("/blog/some-article.html", 600, DAY - 600),
-            ("/books/some-book.html", 600, DAY - 600),
-            ("/podcast/s01/e01-some-episode", 600, DAY - 600),
-            ("/academy/some-page/", 600, DAY - 600),
-            ("/wiki/some-topic", 600, DAY - 600),
-            ("/docs/some-page/", 600, DAY - 600),
-            ("/people/some-person.html", 600, DAY - 600),
+            ("/blog/some-article.html", 3600, DAY - 3600),
+            ("/books/some-book.html", 3600, DAY - 3600),
+            ("/podcast/s01/e01-some-episode", 3600, DAY - 3600),
+            ("/academy/some-page/", 3600, DAY - 3600),
+            ("/wiki/some-topic", 3600, DAY - 3600),
+            ("/docs/some-page/", 3600, DAY - 3600),
+            ("/people/some-person.html", 3600, DAY - 3600),
+            ("/resources", 3600, DAY - 3600),
+            ("/resources/data-engineering-roadmap-tracker", 3600, DAY - 3600),
             ("/events/past", 300, DAY - 300),
             ("/books", 300, DAY - 300),
             ("/courses", 300, DAY - 300),
-            ("/courses/some-course", 600, DAY - 600),
+            ("/courses/some-course", 3600, DAY - 3600),
+            ("/courses/some-course/2026", 300, DAY - 300),
+            ("/courses/some-course/01-intro/01-lesson", 3600, DAY - 3600),
+            ("/courses/some-course/01-intro/homework", 3600, DAY - 3600),
             ("/", 300, 300),
             ("/events", 300, 300),
             ("/events/1/upcoming-talk", 300, 300),
@@ -85,6 +93,33 @@ class EdgeRetentionTests(TestCase):
                 self.assertIn(f"stale-while-revalidate={swr}", directives)
                 self.assertIn("stale-if-error=86400", directives)
                 self.assertLessEqual(s_maxage + swr, DAY)
+
+    def test_editorial_pdf_gets_public_edge_window(self):
+        response = HttpResponse(b"%PDF-1.4", content_type="application/pdf")
+        response["Cache-Control"] = "public, max-age=300"
+        directives = self._edge_headers("/academy/ai-engineering/overview.pdf", response)
+        for directive in (
+            "public",
+            "max-age=300",
+            "s-maxage=3600",
+            f"stale-while-revalidate={DAY - 3600}",
+            "stale-if-error=86400",
+        ):
+            self.assertIn(directive, directives)
+
+    def test_shared_module_override_gets_editorial_edge_window(self):
+        directives = self._edge_headers(
+            "/courses/some-course/01-intro",
+            view_override="courses.views.shared_course.shared_module_view",
+        )
+        for directive in (
+            "public",
+            "max-age=0",
+            "s-maxage=3600",
+            f"stale-while-revalidate={DAY - 3600}",
+            "stale-if-error=86400",
+        ):
+            self.assertIn(directive, directives)
 
     def test_every_day_retained_family_is_under_a_targeted_purge_path(self):
         # A page kept at the edge for a day must still show a change after its
@@ -101,9 +136,12 @@ class EdgeRetentionTests(TestCase):
             "/books/some-book.html",
             "/podcast/s01/e01-some-episode",
             "/academy/some-page/",
+            "/academy/ai-engineering/overview.pdf",
             "/wiki/some-topic",
             "/docs/some-page/",
             "/people/some-person.html",
+            "/resources",
+            "/resources/data-engineering-roadmap-tracker",
             "/events/past",
             "/events/1/past-talk",
             "/books",

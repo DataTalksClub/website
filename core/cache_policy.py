@@ -259,6 +259,11 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "core.views.sponsors": EDITORIAL_DETAIL,
     "core.views.tour": EDITORIAL_DETAIL,
     "courses.views.course.course_family_view": EDITORIAL_DETAIL,
+    # Cohort-free course curriculum pages (module, lesson, module homework):
+    # content-synced from course repos and purged on sync/deploy.
+    "courses.views.shared_course.shared_lesson_view": EDITORIAL_DETAIL,
+    "courses.views.shared_course.shared_module_view": EDITORIAL_DETAIL,
+    "courses.views.module_homework.module_homework_view": EDITORIAL_DETAIL,
     # The Resources catalogue and a resource page: public and sitemap-listed; the
     # form carries no CSRF token and every POST reply marks itself private.
     "accounts.views.downloads.downloads_index": EDITORIAL_DETAIL,
@@ -307,9 +312,6 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # bypasses every shared cache). The assignment-scoped gallery routes
     # (`project_gallery_view`) carry viewer state and stay private below.
     "courses.views.site_project_gallery.site_project_gallery_view": PUBLIC_CATALOG_DETAIL,
-    "courses.views.shared_course.shared_lesson_view": PUBLIC_CATALOG_DETAIL,
-    "courses.views.shared_course.shared_module_view": PUBLIC_CATALOG_DETAIL,
-    "courses.views.module_homework.module_homework_view": PUBLIC_CATALOG_DETAIL,
     "courses.views.wrapped.wrapped_view": PUBLIC_CATALOG_DETAIL,
     # -- Public: code-owned permanent redirects (query follows the redirect
     # contract).
@@ -671,7 +673,12 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.views.credential_rotate": PRIVATE_DYNAMIC,
     "studio.views.event_identity_detail": PRIVATE_DYNAMIC,
     "studio.views.event_identity_list": PRIVATE_DYNAMIC,
+    "event_livestream.api_views.livestream_item": PRIVATE_DYNAMIC,
+    "event_livestream.api_views.livestream_retry": PRIVATE_DYNAMIC,
     "studio.views.event_launch": PRIVATE_DYNAMIC,
+    "studio.views.event_livestream": PRIVATE_DYNAMIC,
+    "studio.views.event_livestream_read": PRIVATE_DYNAMIC,
+    "studio.views.event_livestream_retry": PRIVATE_DYNAMIC,
     "studio.views.home": PRIVATE_DYNAMIC,
     "studio.views.site_navigation": PRIVATE_DYNAMIC,
     "studio.views.site_settings": PRIVATE_DYNAMIC,

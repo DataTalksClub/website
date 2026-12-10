@@ -236,8 +236,8 @@ class ApexCutoverTests(TestCase):
         for directive in (
             "public",
             "max-age=0",
-            "s-maxage=600",
-            "stale-while-revalidate=85800",
+            "s-maxage=3600",
+            "stale-while-revalidate=82800",
             "stale-if-error=86400",
         ):
             self.assertIn(directive, response["Cache-Control"].split(", "))
@@ -331,8 +331,8 @@ class ApexCutoverTests(TestCase):
                 for directive in (
                     "max-age=0",
                     "public",
-                    "s-maxage=600",
-                    "stale-while-revalidate=85800",
+                    "s-maxage=3600",
+                    "stale-while-revalidate=82800",
                     "stale-if-error=86400",
                 ):
                     self.assertIn(directive, directives)

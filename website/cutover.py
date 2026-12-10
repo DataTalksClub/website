@@ -44,9 +44,12 @@ from core.robots import COHORT_ROBOTS_VALUE, keeps_noindex
 
 _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATALOG_DETAIL})
 # Per-class edge TTLs (spec 02):
-# - EDITORIAL_DETAIL (600 s): articles, podcasts, books, wiki, docs, FAQ, and
-#   course family pages change only on content sync or editorial edits; 10 min
-#   cuts origin refreshes 10x vs 60 s while bounding staleness.
+# - EDITORIAL_DETAIL (3600 s): articles, podcasts, books, wiki, docs, FAQ,
+#   academy pages/PDFs, resources, and course family pages change only on
+#   content sync or editorial edits (both invalidate CloudFront via
+#   deploy/edge_refresh.py); 1 hour keeps distant edge POPs warm without
+#   Origin Shield round-trips while keeping browser max-age=0 so purges take
+#   effect on the next fetch.
 # - PUBLIC_HUB_FEED (300 s): home, hubs, feeds, and event pages update more
 #   often when events are published or edited; 5 min cuts origin hits 5x while
 #   keeping newly published events visible quickly.
@@ -54,7 +57,7 @@ _PUBLIC_HTML_CLASSES = frozenset({EDITORIAL_DETAIL, PUBLIC_HUB_FEED, PUBLIC_CATA
 #   and lessons, and galleries change infrequently for anonymous readers
 #   (logged-in learners bypass the edge).
 _EDGE_TTL_BY_CLASS: dict[str, int] = {
-    EDITORIAL_DETAIL: 600,
+    EDITORIAL_DETAIL: 3600,
     PUBLIC_HUB_FEED: 300,
     PUBLIC_CATALOG_DETAIL: 300,
 }
@@ -214,6 +217,7 @@ def _enable_public_edge_cache(request, response, view):
     cache_class = ROUTE_CACHE_CLASSES.get(view)
     content_type = response.get("Content-Type", "").partition(";")[0].strip().lower()
     public_html = cache_class in _PUBLIC_HTML_CLASSES and content_type in _EDGE_PAGE_CONTENT_TYPES
+    public_pdf = cache_class == EDITORIAL_DETAIL and content_type == "application/pdf"
     public_image = cache_class == STABLE_RELEASE_ASSET and content_type.startswith("image/")
     if public_html and cache_class in _EDGE_TTL_BY_CLASS:
         if "must-revalidate" in directives:
@@ -246,6 +250,17 @@ def _enable_public_edge_cache(request, response, view):
         # Standard downstream caches also need to separate authenticated
         # viewers. CloudFront does so before lookup in its viewer policy.
         patch_vary_headers(response, ("Cookie", "Authorization"))
+    elif public_pdf:
+        if "max-age" not in directives:
+            patch_cache_control(response, max_age=300)
+        s_maxage = _EDGE_TTL_BY_CLASS[EDITORIAL_DETAIL]
+        patch_cache_control(
+            response,
+            public=True,
+            s_maxage=s_maxage,
+            stale_while_revalidate=_EDGE_RETENTION_SECONDS - s_maxage,
+            stale_if_error=_STALE_IF_ERROR_SECONDS,
+        )
     elif public_image:
         if "max-age" not in directives:
             patch_cache_control(response, max_age=_IMAGE_EDGE_TTL_SECONDS)

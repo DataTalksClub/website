@@ -125,7 +125,7 @@ class ResourcePageSettingsApiTests(TestCase):
         for path in paths:
             first = self.client.get(path, secure=True)
             self.assertContains(first, "Printable title")
-            self.assertIn("s-maxage=0", first["Cache-Control"])
+            self.assertEqual(first["Cache-Control"], "public, max-age=0, must-revalidate")
             self.assertEqual(self.client.get(path, secure=True).headers.get("X-Page-Cache"), "HIT")
 
         for title in ("Updated public title", "Updated again"):

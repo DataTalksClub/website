@@ -29,6 +29,7 @@ from django.views.decorators.http import require_safe
 from content import catalogue
 from content.public_views import permanent_public_redirect
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
+from core.middleware import mark_cookie_independent
 
 from . import documents, presentation
 from .calendars import calendar_for
@@ -144,6 +145,7 @@ def overview_pdf(request: HttpRequest, name: str, filename: str) -> HttpResponse
         response.content = b""
         response["Content-Length"] = 0
         del response["Content-Disposition"]
+    mark_cookie_independent(response)
     return response
 
 

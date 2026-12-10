@@ -44,9 +44,10 @@ def _enabled() -> None:
 
 
 def _revalidate(response: HttpResponse) -> HttpResponse:
-    # The origin stores these anonymous pages and invalidates on a committed
-    # metadata edit. Browser and edge copies must revalidate with the origin.
-    response["Cache-Control"] = "public, max-age=0, s-maxage=0, must-revalidate"
+    # Browser copies revalidate with the edge/origin; ApexCutoverMiddleware
+    # strips must-revalidate and adds s-maxage + stale-while-revalidate for
+    # anonymous public requests on datatalks.club.
+    response["Cache-Control"] = "public, max-age=0, must-revalidate"
     return response
 
 
