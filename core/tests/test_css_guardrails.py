@@ -121,7 +121,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/wiki_graph.html": 1,
     "templates/public/wiki_hub.html": 3,
     "templates/public/wiki_special.html": 1,
-    "templates/review/_docs_styles.html": 7,
+    # b778ce05's docs hub adds one small body-text rule (Start here cards and
+    # index row summaries share it), the same block as .family-proof-byline.
+    "templates/review/_docs_styles.html": 8,
     "templates/review/faq_detail.html": 2,
     "templates/review/faq_home.html": 1,
     "templates/review/slack.html": 6,
