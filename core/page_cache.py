@@ -144,6 +144,10 @@ PAGE_CACHE_TABLE = "django_anonymous_page_cache"
 #: ``/`` branch (public home) is covered by ``core.views.home``; the
 #: authenticated branch never reaches lookup or store because its requests
 #: are credential-bearing.
+#: One learner's score breakdown is deliberately *not* stored (intake
+#: 2a615bbd): a harvester requests 87% of these URLs once, so 99.7% of stored
+#: pages were never read.  Its anonymous traffic is capped route-wide in
+#: ``core.anonymous_rate_limit`` instead.
 BREAKDOWN_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_score_breakdown_view"
 FEED_VIEW_PATH = "content.feeds.site_feed"
 SECTION_SITEMAP_VIEW_PATH = "content.public_views.section_sitemap"
@@ -184,6 +188,13 @@ CACHEABLE_VIEWS = frozenset(
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
         "courses.views.module_homework.module_homework_view",
+        # A cohort homework page's anonymous render (intake 2a615bbd): the
+        # questions without the answer key, the same for every visitor and
+        # never a CSRF form.  Signed-in readers and POSTs are credentialed or
+        # private and never reach lookup; ``?homework_view=`` is in no query
+        # grammar, so it bypasses.  The deadline notice is time-dependent:
+        # the view caps the entry's lifetime at the deadline (PAGE_TTL_CAP_ATTR).
+        "courses.views.homework.homework_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
         # Scores live in private learner rows that never bump the generation;
@@ -191,12 +202,6 @@ CACHEABLE_VIEWS = frozenset(
         # drops the cohort's stored pages instead (intake 633ca85c).  Only the
         # canonical path is stored: ``?page=`` is in no query grammar.
         "courses.views.course_leaderboard.leaderboard_view",
-        # One learner's score breakdown (intake 9da950e8: a crawler walks
-        # thousands of them).  Its data lives in learner rows that never bump
-        # the generation; the stored page names the leaderboard version keys
-        # it was rendered under (PAGE_DEPENDENCIES_ATTR) and a hit re-checks
-        # them, so a score, enrollment or profile change shows at once.
-        BREAKDOWN_VIEW_PATH,
         # Public GETs that reached the origin cold every time (intake
         # 9da950e8): the Academy pages (the edge keeps them only for clean
         # anonymous requests), the FAQ JSON exports and the sitemap sections.
@@ -807,7 +812,6 @@ COUNT_FRESHNESS_SECONDS = 300
 #: unreviewed view is count-sensitive by default.
 COUNT_FREE_VIEWS = frozenset(
     {
-        BREAKDOWN_VIEW_PATH,
         # Machine documents and resource pages list content, never a count
         # (intake 3d5da444): unlisted, every registration re-rendered them.
         FEED_VIEW_PATH,
@@ -872,10 +876,13 @@ COUNT_FREE_RESPONSE_ATTR = "dtc_count_free_page"
 #: data never bumps the generation (one extra cache read, no database).
 PAGE_DEPENDENCIES_ATTR = "page_cache_dependencies"
 
-#: Per-view TTL overrides, seconds.  The score breakdown also renders a few
-#: enrollment fields (display name) that bump no version key; ten minutes
-#: bounds how long such an edit can lag.
-VIEW_TTL_SECONDS: dict[str, int] = {BREAKDOWN_VIEW_PATH: 600}
+#: Request attribute a view sets to an ``int`` number of seconds when its
+#: page turns stale at a known moment (a homework's deadline notice): the
+#: stored entry lives no longer than that.  Zero or less stores nothing.
+PAGE_TTL_CAP_ATTR = "page_cache_ttl_cap"
+
+#: Per-view TTL overrides, seconds.
+VIEW_TTL_SECONDS: dict[str, int] = {}
 
 
 def view_ttl(view_path: str | None) -> int:
@@ -1135,17 +1142,15 @@ QUERY_READ_KEYS: dict[str, frozenset[str]] = {
     "courses.views.shared_course.shared_lesson_view": frozenset({"cohort"}),
     "courses.views.shared_course.shared_module_view": frozenset({"cohort"}),
     "courses.views.course_leaderboard.leaderboard_view": frozenset({"page"}),
-    BREAKDOWN_VIEW_PATH: frozenset(),
 }
 
 #: Views on a private route name (``core.middleware.PRIVATE_ROUTE_NAMES``:
 #: never shared at the edge, ``private, no-store`` on the way out) whose
 #: *anonymous* rendering is still the same bytes for every anonymous visitor.
 #: The origin page cache may share it among anonymous visitors only; the outer
-#: response policy keeps the edge directive private.  The score breakdown
-#: shows what the learner chose to publish on the public leaderboard; only
-#: its owner and staff see more, and they are never anonymous.
-ORIGIN_SHARED_PRIVATE_VIEWS = frozenset({BREAKDOWN_VIEW_PATH})
+#: response policy keeps the edge directive private.  Empty since the score
+#: breakdown left the page cache (intake 2a615bbd).
+ORIGIN_SHARED_PRIVATE_VIEWS: frozenset[str] = frozenset()
 
 
 def _origin_shares_private_route(request: HttpRequest, view_path: str) -> bool:
@@ -1621,13 +1626,17 @@ class AnonymousPageCacheMiddleware:
         session_written = carried_session and getattr(
             getattr(request, "session", None), "modified", True
         )
-        if not request.META.get("CSRF_COOKIE_USED") and not session_written:
+        ttl = view_ttl(view_path)
+        ttl_cap = getattr(request, PAGE_TTL_CAP_ATTR, None)
+        if isinstance(ttl_cap, int):
+            ttl = min(ttl, ttl_cap)
+        if not request.META.get("CSRF_COOKIE_USED") and not session_written and ttl > 0:
             store_response(
                 key,
                 response,
                 families=families,
                 dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),
-                ttl=view_ttl(view_path),
+                ttl=ttl,
             )
         return response
 

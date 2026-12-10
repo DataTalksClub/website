@@ -89,6 +89,11 @@ for _name in [name for name in os.environ if name.startswith("PUBLIC_MEDIA_")]: 
 CACHE_REDIS_URL = ""
 ANONYMOUS_PAGE_CACHE_REDIS_URL = ""
 CACHES = cache_configuration(environment="test")  # noqa: F405
+# The default cache is not cleared between tests, so the route-wide anonymous
+# leaderboard-entry budget (core.anonymous_rate_limit, about 10 per 10 s in
+# production) would refuse unrelated tests that open score breakdowns in quick
+# succession.  Tests of the budget set it with ``override_settings``.
+ANONYMOUS_LEADERBOARD_ENTRY_RATE = (1_000_000, 10)
 
 PUBLIC_MEDIA_STORE_BACKEND = "memory"
 PUBLIC_MEDIA_LOCAL_ROOT = BASE_DIR / ".local-media" / "public"  # noqa: F405
