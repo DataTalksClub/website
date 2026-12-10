@@ -157,12 +157,10 @@ def _evaluate(applications: Iterable[Application]):
     return eligible, excluded
 
 
-def _scope(*, lock=False):
+def _scope():
     queryset = Application.objects.filter(state=Application.State.PENDING).select_related(
         "user", "sponsor"
     )
-    if lock:
-        queryset = queryset.select_for_update(of=("self",))
     eligible, excluded = _evaluate(queryset.order_by("pk"))
     fingerprint = [
         [
@@ -241,7 +239,7 @@ def apply(payload, *, context: ServiceContext):
     @transaction.atomic
     def effect():
         services._lock()
-        eligible, excluded, current = _scope(lock=True)
+        eligible, excluded, current = _scope()
         if len(eligible) != expected or not secrets.compare_digest(current, token):
             raise SlackManagementError(
                 409, "scope_conflict", "The requests changed; preview them again."
