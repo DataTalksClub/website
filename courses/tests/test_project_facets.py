@@ -167,7 +167,7 @@ class FacetValidationTests(SimpleTestCase):
         case("live_needs_live_url", lambda r: r["facets"].pop("live_url"))
         case(
             "not_a_public_https_url",
-            lambda r: r["facets"].update(live_url="http://localhost:8501"),
+            lambda r: r["facets"].update(live_url="http://demo.example.net/app"),
         )
         case("confidence_missing", lambda r: r["confidence"].pop("domain"))
         case("evidence_missing", lambda r: r["evidence"].pop("domain"))
@@ -186,6 +186,21 @@ class FacetValidationTests(SimpleTestCase):
                 problems = _problems(record)
                 self.assertTrue(problems, name)
                 self.assertTrue(any(name in problem for problem in problems), (name, problems))
+
+    def test_local_addresses_are_never_a_live_url(self) -> None:
+        for url in ("http://localhost:8000", "https://127.0.0.1:5180", "https://10.1.2.3.nip.io"):
+            with self.subTest(url=url):
+                problems = _problems(
+                    _record(
+                        facets={
+                            **_record()["facets"],
+                            "live_url": url,
+                        }
+                    )
+                )
+                self.assertIn("live_url:local_address_use_deployment_local_only", problems)
+        self.assertFalse(vocab.is_local_url("https://168.138.70.166.nip.io"))
+        self.assertFalse(vocab.is_local_url("https://demo.onrender.com"))
 
     def test_client_checked_record_needs_no_brief_but_keeps_server_checks(self) -> None:
         record = _record(evidence_checked="client", brief_sha256="ab" * 32)

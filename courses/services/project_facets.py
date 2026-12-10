@@ -757,6 +757,29 @@ _PLACEHOLDER_URL = re.compile(
 )
 
 
+_LOCAL_HOST = re.compile(
+    r"(^|\.)localhost$|^0\.0\.0\.0$|^::1$|"
+    r"(^|[.-])(127|10)(\.|-)\d+(\.|-)\d+(\.|-)\d+([.-]|$)|"
+    r"(^|[.-])192(\.|-)168(\.|-)\d+(\.|-)\d+([.-]|$)|"
+    r"(^|[.-])172(\.|-)(1[6-9]|2\d|3[01])(\.|-)\d+(\.|-)\d+([.-]|$)"
+)
+
+
+def is_local_url(url: str) -> bool:
+    """A URL that only works on the author's machine or private network (spec rule 9).
+
+    localhost, 127.x, 0.0.0.0, ::1 and private ranges, also when wrapped in a
+    wildcard-DNS host such as ``127.0.0.1.nip.io``.  Such a project is
+    ``deployment=local-only`` with no ``live_url``.
+    """
+
+    try:
+        host = (urlsplit(url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return bool(host) and _LOCAL_HOST.search(host) is not None
+
+
 def _collapse(text: str) -> str:
     return " ".join((text or "").split())
 
@@ -946,7 +969,9 @@ def validate_record(record: Any, *, course_scope: str = "") -> ValidatedRecord:
                 problems.append(f"{key}:evidence_not_verbatim")
         if spec.kind == URL:
             url = canonical[0]
-            if not _valid_live_url(url):
+            if is_local_url(url):
+                problems.append("live_url:local_address_use_deployment_local_only")
+            elif not _valid_live_url(url):
                 problems.append("live_url:not_a_public_https_url")
             elif brief_text and url.rstrip("/") not in brief_text:
                 problems.append("live_url:not_in_readme")

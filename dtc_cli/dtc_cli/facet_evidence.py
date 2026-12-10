@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 from typing import Any
+from urllib.parse import urlsplit
 
 FILE_EVIDENCE_PREFIX = "FILE:"
 CLOUD_KEYWORDS: dict[str, tuple[str, ...]] = {
@@ -37,6 +38,24 @@ _CLOUD_ALIASES = {
     "redshift": "aws", "athena": "aws", "elastic beanstalk": "aws",
     "microsoft azure": "azure", "azure ml": "azure", "azure-openai": "azure",
 }  # fmt: skip
+
+
+_LOCAL_HOST = re.compile(
+    r"(^|\.)localhost$|^0\.0\.0\.0$|^::1$|"
+    r"(^|[.-])(127|10)(\.|-)\d+(\.|-)\d+(\.|-)\d+([.-]|$)|"
+    r"(^|[.-])192(\.|-)168(\.|-)\d+(\.|-)\d+([.-]|$)|"
+    r"(^|[.-])172(\.|-)(1[6-9]|2\d|3[01])(\.|-)\d+(\.|-)\d+([.-]|$)"
+)
+
+
+def is_local_url(url: str) -> bool:
+    """localhost, 127.x, 0.0.0.0, ::1 or a private range (also inside nip.io-style hosts)."""
+
+    try:
+        host = (urlsplit(url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return bool(host) and _LOCAL_HOST.search(host) is not None
 
 
 def collapse(text: str) -> str:
@@ -75,7 +94,10 @@ def check(record: dict[str, Any], brief: str) -> tuple[dict[str, Any], list[str]
                 problems.append(f"{key}:evidence_not_verbatim")
         if key == "live_url":
             for url in _values(raw):
-                if url.strip().rstrip("/") not in text:
+                if is_local_url(url):
+                    # Spec rule 9: a local address is never a live demo.
+                    problems.append("live_url:local_address_use_deployment_local_only")
+                elif url.strip().rstrip("/") not in text:
                     problems.append("live_url:not_in_readme")
         if key == "cloud":
             haystack = f"{lower} {excerpt.lower()}"
