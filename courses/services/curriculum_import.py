@@ -1043,9 +1043,7 @@ class _CurriculumImporter:
         stale_lessons = SharedLesson.objects.filter(module=shared_module).exclude(
             source_content_id__in=incoming_ids
         )
-        _note_update(
-            SharedLesson, stale_lessons.update(published=False, retired_at=timezone.now())
-        )
+        _note_update(SharedLesson, stale_lessons.update(published=False, retired_at=timezone.now()))
 
     def _asset_references(self, unit_source: UnitSource) -> list[tuple[str, bool]]:
         """Relative image references plus declared code sources of one lesson.
@@ -1571,6 +1569,7 @@ class _CurriculumImporter:
             )
         stale.delete()
 
+        adopted_remaps: list[tuple[str, str, list[str] | None]] = []
         for index, question_source in enumerate(source.questions):
             lesson: SharedLesson | None = None
             if question_source.lesson is not None and lessons_by_slug is not None:
@@ -1582,7 +1581,7 @@ class _CurriculumImporter:
                             source_path=source.source_path,
                             pointer=f"/questions/{index}/lesson",
                         )
-            question = self._upsert_question(
+            question, adopted = self._upsert_question(
                 homework,
                 source.source_path,
                 question_source,
@@ -1591,6 +1590,68 @@ class _CurriculumImporter:
             )
             if question is not None:
                 self.counts["questions"] += 1
+                if adopted and question.source_question_id:
+                    adopted_remaps.append(
+                        (
+                            f"q-{question.pk}",
+                            question.source_question_id,
+                            list(question.source_option_ids)
+                            if question.source_option_ids
+                            else None,
+                        )
+                    )
+        if adopted_remaps:
+            self._remap_adopted_homework_drafts(homework, adopted_remaps)
+
+    @staticmethod
+    def _remap_adopted_homework_drafts(
+        homework: Homework,
+        remaps: Sequence[tuple[str, str, list[str] | None]],
+    ) -> None:
+        """Keep existing learner drafts aligned when CMP questions gain repo IDs.
+
+        Before a homework is adopted by its course repository, ``HomeworkDraft``
+        stores answers under ``q-<pk>`` with 1-based option indices.  Once the
+        repository supplies ``source_question_id`` and ``source_option_ids``,
+        translate any existing draft answers in place so pre-filled answers do
+        not disappear.
+        """
+
+        from community_base.homework_steps.models import HomeworkDraft
+        from courses.views.homework_steps import assignment_key
+
+        def remap_option(value: object, option_ids: list[str] | None) -> object:
+            if not option_ids:
+                return value
+            if isinstance(value, list):
+                out: list[object] = []
+                for item in value:
+                    if isinstance(item, str) and item.isdigit():
+                        idx = int(item)
+                        if 1 <= idx <= len(option_ids):
+                            out.append(option_ids[idx - 1])
+                            continue
+                    out.append(item)
+                return out
+            if isinstance(value, str) and value.isdigit():
+                idx = int(value)
+                if 1 <= idx <= len(option_ids):
+                    return option_ids[idx - 1]
+            return value
+
+        key = assignment_key(homework)
+        for draft in HomeworkDraft.objects.filter(assignment_key=key):
+            if not isinstance(draft.answers, dict):
+                continue
+            answers = dict(draft.answers)
+            changed = False
+            for old_key, new_key, option_ids in remaps:
+                if old_key in answers and new_key not in answers:
+                    answers[new_key] = remap_option(answers.pop(old_key), option_ids)
+                    changed = True
+            if changed:
+                draft.answers = answers
+                draft.save(update_fields=["answers"])
 
     def _upsert_question(
         self,
@@ -1600,7 +1661,7 @@ class _CurriculumImporter:
         *,
         questions_closed: bool = False,
         lesson: SharedLesson | None = None,
-    ) -> Question | None:
+    ) -> tuple[Question | None, bool]:
         source_id = source.content_id
         question = Question.objects.filter(homework=homework, source_content_id=source_id).first()
         stable_match = Question.objects.filter(
@@ -1634,7 +1695,7 @@ class _CurriculumImporter:
                         "source_question_id": source.id,
                     },
                 )
-                return None
+                return None, False
             if question is None:
                 question = Question(homework=homework)
         elif stable_match is not None and stable_match.pk != question.pk:
@@ -1682,7 +1743,7 @@ class _CurriculumImporter:
             setattr(question, field, value)
         _validate_model(question)
         _save_if_changed(question)
-        return question
+        return question, adopted
 
     @staticmethod
     def _adoptable_question(homework: Homework, definition: tuple[Any, ...]) -> Question | None:

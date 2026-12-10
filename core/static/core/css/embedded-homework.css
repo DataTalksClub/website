@@ -27,6 +27,11 @@
   margin-top: var(--space-4);
 }
 
+.eh-form > *,
+.eh-field > * {
+  min-width: 0;
+}
+
 /* One compact, sticky progress line instead of a row of step pills. */
 .eh-progress {
   background: var(--page);

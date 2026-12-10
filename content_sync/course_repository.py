@@ -625,10 +625,20 @@ def _parse_lesson_frontmatter(
 
     video_url: str | None = None
     if "video_url" in mapping:
-        video_url = _https_url(mapping["video_url"], path=source_path, pointer="/video_url")
-        hostname = (urlsplit(video_url).hostname or "").casefold()
-        if hostname not in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
-            _fail("lesson_video_url_invalid", source_path, "/video_url")
+        raw_video_url = mapping["video_url"]
+        if raw_video_url is None or (isinstance(raw_video_url, str) and not raw_video_url.strip()):
+            video_url = None
+        else:
+            video_url = _https_url(raw_video_url, path=source_path, pointer="/video_url")
+            hostname = (urlsplit(video_url).hostname or "").casefold()
+            if hostname not in {
+                "youtube.com",
+                "www.youtube.com",
+                "m.youtube.com",
+                "youtu.be",
+                "drive.google.com",
+            }:
+                _fail("lesson_video_url_invalid", source_path, "/video_url")
 
     code_sources: list[LessonCodeSource] = []
     if "code" in mapping:

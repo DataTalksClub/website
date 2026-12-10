@@ -516,3 +516,90 @@ class CurrentCohortRedirectTests(EmbeddedHomeworkTestCase):
         self.assertIn("Submit here.", second)
         self.assertRegex(content, r"data-answered-count>0</span> of 2 answered")
         self.assertNotIn("Step 1 of", content)
+
+    def test_live_existing_submission_shows_confirmation_banner_and_prefilled_answers(self) -> None:
+        enrollment = Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=enrollment,
+            homework_link="https://github.com/example/hw1",
+        )
+        Answer.objects.create(submission=submission, question=self.choice, answer_text="2")
+        Answer.objects.create(submission=submission, question=self.free_form, answer_text="42")
+        self.client.force_login(self.learner)
+
+        response = self.client.get(self.homework_page())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Submission recorded.")
+        self.assertContains(response, "Update submission")
+        self.assertRegex(response.content.decode(), r"data-answered-count>2</span> of 2 answered")
+
+    def test_relative_links_rewrite_to_lessons_and_github_and_header_links_github(self) -> None:
+        self.course.github_repo_url = "https://github.com/DataTalksClub/example-course"
+        self.course.save(update_fields=["github_repo_url"])
+        self.module.source_content_id = "11111111-1111-4111-8111-111111111111"
+        self.module.source_path = "01-intro/module.yaml"
+        self.module.source_commit_sha = "a" * 40
+        self.module.source_checksum = "b" * 64
+        self.module.save()
+        self.lesson.source_content_id = "22222222-2222-4222-8222-222222222222"
+        self.lesson.source_path = "01-intro/01-welcome.md"
+        self.lesson.source_commit_sha = "a" * 40
+        self.lesson.source_checksum = "b" * 64
+        self.lesson.save()
+        self.homework.source_content_id = "33333333-3333-4333-8333-333333333333"
+        self.homework.source_path = "cohorts/2026/homework/01-intro/homework.yaml"
+        self.homework.source_commit_sha = "a" * 40
+        self.homework.source_checksum = "b" * 64
+        self.homework.instructions_source_path = "cohorts/2026/homework/01-intro/homework.md"
+        self.homework.instructions_url = (
+            "https://github.com/DataTalksClub/example-course/blob/main/"
+            "cohorts/2026/homework/01-intro/homework.md"
+        )
+        self.homework.instructions_markdown = (
+            "See [Module 1](../../../../01-intro/README.md), "
+            "[Lesson 1](../../../../01-intro/01-welcome.md), and "
+            "[Notebook](../../../../01-intro/code/demo.ipynb).\n\n"
+            "### Question 1\n\nPick one.\n\n"
+            "### Question 2\n\nType one.\n"
+        )
+        self.homework.save()
+
+        content = self.client.get(self.homework_page()).content.decode()
+
+        self.assertIn("View&nbsp;on&nbsp;GitHub", content)
+        self.assertIn(self.homework.instructions_url, content)
+        self.assertIn(f'href="/courses/{self.course.slug}/{self.module.slug}"', content)
+        self.assertIn(
+            f'href="/courses/{self.course.slug}/{self.module.slug}/{self.lesson.slug}"',
+            content,
+        )
+        expected_nb = (
+            f"https://github.com/DataTalksClub/example-course/blob/{'a' * 40}/"
+            "01-intro/code/demo.ipynb"
+        )
+        self.assertIn(f'href="{expected_nb}"', content)
+
+    def test_draft_key_remap_preserves_answers_when_cmp_questions_gain_repo_ids(self) -> None:
+        from courses.services.curriculum_import import _CurriculumImporter
+
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        legacy_q_choice = self.choice
+        legacy_q_choice.source_question_id = None
+        legacy_q_choice.source_option_ids = None
+        legacy_q_choice.save(update_fields=["source_question_id", "source_option_ids"])
+        draft = HomeworkDraft.objects.create(
+            user=self.learner,
+            assignment_key=f"dtc:cohort:{self.cohort_2026.pk}:homework:{self.homework.pk}",
+            answers={f"q-{legacy_q_choice.pk}": "2"},
+        )
+
+        _CurriculumImporter._remap_adopted_homework_drafts(
+            self.homework,
+            [(f"q-{legacy_q_choice.pk}", "q1", ["opt-a", "opt-b", "opt-c"])],
+        )
+        draft.refresh_from_db()
+
+        self.assertEqual(draft.answers, {"q1": "opt-b"})

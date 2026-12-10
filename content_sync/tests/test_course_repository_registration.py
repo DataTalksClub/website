@@ -45,6 +45,7 @@ class RegistrationInputTests(SimpleTestCase):
                 "llm-zoomcamp",
                 "ml-zoomcamp",
                 "mlops-zoomcamp",
+                "production-ai-agents-generative-media",
                 "sma-zoomcamp",
             ],
         )
@@ -130,7 +131,7 @@ class SeedCourseRepositorySourcesTests(TestCase):
         registered = ContentSource.objects.filter(
             adapter_type=COURSE_REPOSITORY_ADAPTER_TYPE, enabled=True
         )
-        self.assertEqual(registered.count(), 6)
+        self.assertEqual(registered.count(), 7)
         self.assertTrue(all(entry["created"] for entry in report))
         self.assertEqual(
             sorted(registered.values_list("repository_name", flat=True)),
@@ -140,6 +141,7 @@ class SeedCourseRepositorySourcesTests(TestCase):
                 "llm-zoomcamp",
                 "machine-learning-zoomcamp",
                 "mlops-zoomcamp",
+                "production-ai-agents-for-media-generation",
                 "stock-markets-analytics-zoomcamp",
             ],
         )
@@ -183,6 +185,7 @@ class SeedCourseRepositorySourcesTests(TestCase):
                 "llm-zoomcamp",
                 "ml-zoomcamp",
                 "mlops-zoomcamp",
+                "production-ai-agents-generative-media",
                 "sma-zoomcamp",
             ],
         )

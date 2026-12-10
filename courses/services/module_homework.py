@@ -39,8 +39,11 @@ cached public page built from it -- can carry an answer key.
 
 from __future__ import annotations
 
+import posixpath
 import re
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from urllib.parse import urlsplit, urlunsplit
 
 from community_base.homework_steps.types import (
     Assignment,
@@ -383,6 +386,123 @@ def split_question_sections(markdown: str) -> tuple[str, list[tuple[int, str, st
     )
 
 
+_MARKDOWN_LINK_RE = re.compile(r"(?<!\!)\[([^\]]*)\]\(([^)\n]+)\)")
+_FENCED_CODE_RE = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?^[ \t]*\1[ \t]*(?:\n|$)")
+
+
+def homework_github_url(homework: Homework) -> str:
+    """The GitHub blob URL for ``homework``'s authored instructions, or ``''``."""
+
+    if homework.instructions_url:
+        return homework.instructions_url
+    source_path = homework.instructions_source_path or ""
+    course = getattr(homework.course, "course", None)
+    repo_url = getattr(course, "github_repo_url", "") if course is not None else ""
+    if not source_path or not repo_url:
+        return ""
+    from courses.services.lesson_content import canonical_github_source_url
+
+    return canonical_github_source_url(
+        repository_url=repo_url,
+        commit_sha=homework.source_commit_sha or "main",
+        source_path=source_path,
+    )
+
+
+def _rewrite_homework_markdown_links(homework: Homework, markdown: str) -> str:
+    """Rewrite repo-relative Markdown links in homework instructions.
+
+    Links to published shared lessons and modules become canonical site URLs;
+    other repo-relative files (such as notebooks or code) become GitHub blob
+    URLs so every authored resource works from the homework page.
+    """
+
+    source_path = homework.instructions_source_path or ""
+    if not markdown or not source_path:
+        return markdown
+
+    from courses.models import SharedLesson
+    from courses.services.lesson_content import canonical_github_source_url
+
+    course = getattr(homework.course, "course", None)
+    public_urls: dict[str, str] = {}
+    repo_url = ""
+    if course is not None:
+        repo_url = getattr(course, "github_repo_url", "") or ""
+        modules = SharedModule.objects.filter(
+            curriculum__course=course,
+            published=True,
+            retired_at__isnull=True,
+        ).only("id", "slug", "source_path")
+        for mod in modules:
+            mod_url = reverse("shared_module", args=[course.slug, mod.slug])
+            if mod.source_path:
+                public_urls[mod.source_path] = mod_url
+                parent = str(PurePosixPath(mod.source_path).parent)
+                if parent and parent != ".":
+                    public_urls[f"{parent}/README.md"] = mod_url
+        lessons = (
+            SharedLesson.objects.filter(
+                module__curriculum__course=course,
+                module__published=True,
+                module__retired_at__isnull=True,
+                published=True,
+                retired_at__isnull=True,
+            )
+            .select_related("module")
+            .only("slug", "source_path", "module__slug")
+        )
+        for lesson in lessons:
+            if lesson.source_path:
+                public_urls[lesson.source_path] = reverse(
+                    "shared_lesson", args=[course.slug, lesson.module.slug, lesson.slug]
+                )
+
+    if not repo_url and homework.instructions_url:
+        parsed_instr = urlsplit(homework.instructions_url)
+        parts = [part for part in parsed_instr.path.split("/") if part]
+        if len(parts) >= 2 and parsed_instr.netloc.lower() == "github.com":
+            repo_url = f"https://github.com/{parts[0]}/{parts[1]}"
+
+    commit_ref = homework.source_commit_sha or "main"
+    fenced_ranges = tuple(
+        (match.start(), match.end()) for match in _FENCED_CODE_RE.finditer(markdown)
+    )
+
+    def replace(match: re.Match[str]) -> str:
+        if any(start <= match.start() < end for start, end in fenced_ranges):
+            return match.group(0)
+        target = match.group(2).strip()
+        if target.startswith("<") and ">" in target:
+            target_value, suffix = target[1:].split(">", 1)
+            suffix = ">" + suffix
+        else:
+            target_value, separator, title = target.partition(" ")
+            suffix = f"{separator}{title}" if separator else ""
+        parsed = urlsplit(target_value)
+        if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
+            return match.group(0)
+        resolved = posixpath.normpath(str(PurePosixPath(source_path).parent / parsed.path))
+        if resolved == "." or resolved.startswith("../"):
+            return match.group(0)
+        public_url = public_urls.get(resolved)
+        if public_url is not None:
+            rewritten = urlunsplit(("", "", public_url, parsed.query, parsed.fragment))
+            return f"[{match.group(1)}]({rewritten}{suffix})"
+        if repo_url:
+            gh_url = canonical_github_source_url(
+                repository_url=repo_url,
+                commit_sha=commit_ref,
+                source_path=resolved,
+            )
+            if parsed.fragment:
+                gh_url = f"{gh_url}#{parsed.fragment}"
+            return f"[{match.group(1)}]({gh_url}{suffix})"
+        return match.group(0)
+
+    return _MARKDOWN_LINK_RE.sub(replace, markdown)
+
+
 def homework_sections(homework: Homework) -> HomeworkSections:
     """The rendered, question-bound instructions of ``homework`` (public; cached)."""
 
@@ -394,7 +514,15 @@ def homework_sections(homework: Homework) -> HomeworkSections:
     def build() -> HomeworkSections:
         if not markdown.strip():
             return HomeworkSections()
-        intro, sections, closing = split_question_sections(markdown)
+        rewritten = _rewrite_homework_markdown_links(homework, markdown)
+        intro, sections, closing = split_question_sections(rewritten)
+        if intro:
+            first_line, _, rest = intro.partition("\n")
+            if (
+                first_line.startswith(("# ", "## "))
+                and first_line.lstrip("#").strip().casefold() == homework.title.strip().casefold()
+            ):
+                intro = rest.lstrip("\n")
         questions = public_questions(homework)
         numbers = [number for number, _, _ in sections]
         if (
@@ -403,7 +531,7 @@ def homework_sections(homework: Homework) -> HomeworkSections:
             or len(sections) > len(questions)
         ):
             # Nothing to bind safely: the instructions stay one document.
-            return HomeworkSections(intro_html=render_markdown(markdown))
+            return HomeworkSections(intro_html=render_markdown(rewritten))
         prompts: dict[str, str] = {}
         labels: dict[str, str] = {}
         leads: dict[str, str] = {}

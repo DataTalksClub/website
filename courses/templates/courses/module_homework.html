@@ -33,6 +33,9 @@
             {% if embedded_mode == "live" or embedded_mode == "blocked" or embedded_mode == "public" and homework.state == "OP" %}
               · {{ embedded.cohort.identifier }} cohort · due {{ homework.due_date|date:"M j, Y" }}
             {% endif %}
+            {% if homework_github_url %}
+              · <a class="band-link" href="{{ homework_github_url }}" target="_blank" rel="noopener noreferrer">View&nbsp;on&nbsp;GitHub</a>
+            {% endif %}
           </p>
         </div>
 {% endblock %}
@@ -66,6 +69,8 @@
               </div>
             {% elif embedded_mode == "blocked" %}
               {% include "courses/_registration_approval.html" with registration_wall_blocked=True %}
+            {% elif embedded_mode == "live" and submission %}
+              {% include "core/_callout.html" with tone="info" role="status" title="Submission recorded." message=submission_recorded_message %}
             {% elif embedded_mode == "submitted" %}
               {% if homework.state == "SC" %}
                 {% include "core/_callout.html" with tone="info" title="Your submission has been graded." score_label="Score" score=submission.total_score link_url=cohort_homework_url link_label="Full results on the cohort page" %}

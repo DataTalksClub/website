@@ -57,6 +57,7 @@ from courses.services.module_homework import (
     answer_mode,
     archive_placement,
     embedded_homework_enabled,
+    homework_github_url,
     homework_sections,
     module_homework_path,
     module_homework_placement,
@@ -399,6 +400,20 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
     # The self-paced page (no cohort running, the homework not open): the
     # rail row is content only.
     self_paced = not homework_is_live(found.cohort, homework)
+    submission_recorded_message = ""
+    if found.mode == LIVE and found.submission is not None:
+        saved_at = found.submission.submitted_at
+        if saved_at is not None:
+            from django.utils import timezone as dj_timezone
+
+            stamp = dj_timezone.localtime(saved_at).strftime("%b %-d, %Y, %H:%M %Z")
+            submission_recorded_message = (
+                f"Last saved {stamp}. You can update your answers until the deadline."
+            )
+        else:
+            submission_recorded_message = (
+                "Your submitted answers are loaded below. You can update them until the deadline."
+            )
     return render(
         request,
         "courses/module_homework.html",
@@ -417,6 +432,8 @@ def module_homework_view(request: HttpRequest, course_slug: str, module_slug: st
             ),
             "rail_self_paced": self_paced,
             "homework": homework,
+            "homework_github_url": homework_github_url(homework),
+            "submission_recorded_message": submission_recorded_message,
             "module_url": reverse("shared_module", args=[course.slug, module.slug]),
             "previous_lesson": previous_lesson,
             "previous_lesson_url": (
