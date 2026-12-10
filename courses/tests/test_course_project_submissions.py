@@ -94,8 +94,8 @@ class CourseProjectSubmissionsViewBase(TestCase):
 
     def submissions_url(self):
         return (
-            reverse("family_projects", args=[self.course.course.slug])
-            + f"?year={self.course.identifier}"
+            reverse("all_projects")
+            + f"?course={self.course.course.slug}&cohort={self.course.identifier}"
         )
 
     def get_submissions_response(self, login=False):
@@ -146,7 +146,7 @@ class CourseProjectSubmissionsViewBase(TestCase):
         self.assertContains(response, leaderboard_url)
 
     def assert_project_filters(self, response):
-        self.assertContains(response, "All assignments")
+        self.assertContains(response, "All projects")
         self.assertContains(response, self.completed_project.title)
         self.assertContains(response, self.open_project.title)
 

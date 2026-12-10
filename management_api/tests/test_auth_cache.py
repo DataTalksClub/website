@@ -10,6 +10,7 @@ cache is unavailable.
 
 from __future__ import annotations
 
+import time
 from datetime import timedelta
 from unittest import mock
 
@@ -45,6 +46,15 @@ def _unavailable() -> None:
 class ManagementAuthCacheTests(TestCase):
     def setUp(self) -> None:
         rate_counters.clear_all()
+        # The counters use fixed wall-clock windows.  A test that spends a
+        # window's budget (eleven PBKDF2 calls on a loaded runner) can straddle
+        # a window edge and restart the count, so their clock is held at the
+        # start of one window; calls that pass ``now=`` still choose their own.
+        window_start = float(int(time.time()) // 60 * 60)
+        frozen = mock.Mock(time=lambda: window_start, monotonic=time.monotonic)
+        clock = mock.patch.object(rate_counters, "time", frozen)
+        clock.start()
+        self.addCleanup(clock.stop)
         bootstrap_development_owner(
             email=OWNER_EMAIL,
             password=OWNER_PASSWORD,

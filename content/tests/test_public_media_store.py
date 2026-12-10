@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import os
 import tempfile
 from pathlib import Path
@@ -169,6 +170,7 @@ _SYNTHETIC_RECORDS_BY_CONTENT_TYPE = {
     "image/png": _record("images/authors/synthetic.png", payload=b"synthetic-png"),
     "image/gif": _record("images/authors/synthetic.gif", payload=b"synthetic-gif"),
     "image/svg+xml": _record("images/authors/synthetic.svg", payload=b"synthetic-svg"),
+    "image/webp": _record("images/posts/synthetic/cover.webp", payload=b"synthetic-webp"),
 }
 for _content_type, _synthetic_record in _SYNTHETIC_RECORDS_BY_CONTENT_TYPE.items():
     _synthetic_record["content_type"] = _content_type
@@ -188,6 +190,7 @@ class MemoryMediaStoreTests(SimpleTestCase):
             "image/png": b"\x89PNG\r\n\x1a\n",
             "image/gif": b"GIF89a",
             "image/svg+xml": b"<svg",
+            "image/webp": b"RIFF",
         }
         seen = set()
         for record in _SYNTHETIC_RECORDS:
@@ -195,6 +198,15 @@ class MemoryMediaStoreTests(SimpleTestCase):
             seen.add(content_type)
             self.assertTrue(deterministic_fixture(record).startswith(signatures[content_type]))
         self.assertEqual(seen, set(signatures))
+
+    def test_the_webp_fixture_decodes_as_a_webp(self) -> None:
+        from PIL import Image
+
+        payload = deterministic_fixture(_SYNTHETIC_RECORDS_BY_CONTENT_TYPE["image/webp"])
+        self.assertEqual(int.from_bytes(payload[4:8], "little") + 8, len(payload))
+        with Image.open(io.BytesIO(payload)) as image:
+            image.load()
+            self.assertEqual((image.format, image.size), ("WEBP", (1, 1)))
 
     def test_the_jpeg_fixture_keeps_a_valid_marker_chain(self) -> None:
         """The comment segment must sit on a marker boundary after the JFIF APP0.

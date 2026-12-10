@@ -87,6 +87,9 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_registration_confirm_latency",
     "courses.tests.test_registration_flow",
     "events.tests.test_event_completeness",
+    # The course series backfill against the real completeness triggers
+    # (intake 5e92fca7).
+    "events.tests.test_course_event_series_backfill",
     "event_registrants.tests.test_signup_events",
     "event_registrants.tests.test_signup_events_concurrency",
     # The Slack rate counter's raw ON CONFLICT upsert and the one-read
@@ -95,6 +98,17 @@ CORE_POSTGRES_TEST_MODULES: Final[tuple[str, ...]] = (
     # Overlapping course-download Weekly signups race on the row lock: one
     # confirmation token and email per cooldown (intake ac98c9c5).
     "accounts.tests.test_course_interest",
+    # The registration POST's one-statement address claim, job intent and
+    # profile upserts, and two simultaneous claims for one address (intake
+    # 921b7eb3).
+    "courses.tests.test_registration_primary_statements",
+    # The reminder send's row lock (its seat's account is an outer join
+    # PostgreSQL refuses to lock), the default hosts' seats and their scoped
+    # reminder claim (intake 6b7301bf).
+    "event_registrants.tests.test_registrant_mail",
+    # The sign-in session write as one data-modifying WITH, the sign-up and
+    # first-link budgets and their takeover guards (intake 921b7eb3).
+    "accounts.tests.test_signin_primary_statements",
 )
 
 #: Fast offline pytest CI/deploy contract modules run in ``deploy-coolify.yml``'s

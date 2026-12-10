@@ -35,7 +35,9 @@ MANIFEST_PATH = ADOPTION_DIR / "copied-files.tsv"
 EXPECTED_COMMANDS = {
     "account_identity_inventory": "accounts",
     "attach_unlinked_registrations": "courses",
+    "backfill_course_event_series": "courses",
     "bootstrap_development_owner": "accounts",
+    "check_project_repos": "courses",
     "close_peer_review": "courses",
     "flag_invalid_project_repositories": "courses",
     "import_development_course_content": "courses",

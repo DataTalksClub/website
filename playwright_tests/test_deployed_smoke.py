@@ -106,9 +106,9 @@ def test_deployed_public_and_studio_html_are_exact_and_read_only(
     assert home.headers["x-robots-tag"] == ROBOTS_VALUE
     expect(page).to_have_title("DataTalks.Club — free courses for data and AI engineers")
     expect(page.get_by_role("heading", name=HOME_HEADING)).to_be_visible()
-    expect(page.get_by_text("Learn data skills. For free. Together.")).to_have_count(0)
+    expect(page.get_by_text("Free data and AI courses")).to_have_count(0)
     expect(page.get_by_text(f"Version {version}", exact=False)).to_be_visible()
-    expect(page.get_by_text("Learn data skills. For free. Together.")).to_have_count(0)
+    expect(page.get_by_text("Free data and AI courses")).to_have_count(0)
     expect(page.locator('link[rel="canonical"]')).to_have_count(1)
     expect(page.locator('link[rel="canonical"]')).to_have_attribute(
         "href", "https://datatalks.club/"
@@ -135,9 +135,7 @@ def test_deployed_public_and_studio_html_are_exact_and_read_only(
     assert courses is not None
     assert courses.status == 200
     assert courses.headers["x-robots-tag"] == ROBOTS_VALUE
-    expect(
-        page.get_by_role("heading", name="Learn data skills. For free. Together.", exact=True)
-    ).to_be_visible()
+    expect(page.get_by_role("heading", name="Free data and AI courses", exact=True)).to_be_visible()
     expect(page.locator("main .courses-hero")).to_have_count(1)
     expect(page.locator("main #courses")).to_have_count(1)
     expect(

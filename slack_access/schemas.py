@@ -1,5 +1,7 @@
 """Allowlisted OpenAPI schemas; never describe or serialize provider secrets."""
 
+from .join_schemas import member_join_parameters, member_join_schemas
+
 
 def _object(properties, required=None):
     return {
@@ -29,7 +31,7 @@ def slack_schemas():
             "enum": ["pending", "approved", "joined", "rejected", "banned"],
         },
         # "course" remains only on historical rows approved before #670.
-        "approval_source": {"type": "string", "enum": ["", "course", "staff"]},
+        "approval_source": {"type": "string", "enum": ["", "course", "staff", "linkedin"]},
     }
     slack_id = {"type": "string", "pattern": "^[UW][A-Z0-9]{5,31}$"}
     token = {"type": "string", "pattern": "^[0-9a-f]{64}$"}
@@ -47,6 +49,12 @@ def slack_schemas():
             "items": _reference("SlackBranchMember"),
         },
     }
+    linkedin_status = {
+        "type": "string",
+        "enum": ["awaiting", "submitted", "verified", "mismatched"],
+    }
+    linkedin_issue = {"type": "string", "enum": ["", "missing", "private", "mismatched"]}
+    linkedin_url = {"type": "string", "maxLength": 500}
     destination = {
         "source": {"type": "string", "enum": ["studio", "environment", "missing", "unreadable"]},
         "rotated_at": nullable_date,
@@ -73,6 +81,46 @@ def slack_schemas():
                 "who": {"type": "string", "maxLength": 500},
                 "work": {"type": "string", "maxLength": 500},
                 "what": {"type": "string", "maxLength": 2000},
+                "linkedin": {
+                    "oneOf": [{"type": "null"}, _reference("SlackLinkedInEvidence")],
+                },
+            }
+        ),
+        "SlackLinkedInEvidence": _object(
+            {
+                "status": linkedin_status,
+                "code": {"type": "string", "pattern": "^DTC-[2-9A-Z]{6}$"},
+                "profile_url": linkedin_url,
+                "post_url": linkedin_url,
+                "issue": linkedin_issue,
+                "submitted_at": nullable_date,
+                "reviewed_at": nullable_date,
+                "reviewed_by_id": nullable_identifier,
+            }
+        ),
+        "SlackLinkedInReviewRequest": _object(
+            {
+                "outcome": {"type": "string", "enum": ["verify", "mismatch"]},
+                "issue": linkedin_issue,
+                # The daily-review SOP; verify needs every item true.
+                "checklist": _object(
+                    {
+                        "post_public": {"type": "boolean"},
+                        "author_is_claimed_profile": {"type": "boolean"},
+                        "profile_identity_verified": {"type": "boolean"},
+                        "post_matches_template_and_code": {"type": "boolean"},
+                    }
+                ),
+                "expected_status": {"type": "string", "const": "submitted"},
+            },
+            required=["outcome", "expected_status"],
+        ),
+        "SlackLinkedInReviewResult": _object(
+            {
+                "application": _reference("SlackApplicationSummary"),
+                "linkedin_status": linkedin_status,
+                "issue": linkedin_issue,
+                "replayed": {"type": "boolean"},
             }
         ),
         "SlackApplications": _object(
@@ -164,10 +212,12 @@ def slack_schemas():
                 ),
             }
         ),
+        **member_join_schemas(),
     }
 
 
 def slack_parameters(key, parameters):
+    parameters = member_join_parameters(key, parameters)
     if key.startswith("slack."):
         parameters = [
             {**parameter, "schema": {"type": "string", "minLength": 1, "maxLength": 128}}
@@ -175,7 +225,7 @@ def slack_parameters(key, parameters):
             else parameter
             for parameter in parameters
         ]
-    if key == "slack.applications.review":
+    if key in {"slack.applications.review", "slack.applications.linkedin_review"}:
         return [
             *parameters,
             {

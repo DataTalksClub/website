@@ -15,7 +15,8 @@ COMMUNITY_BASE = {**COMMUNITY_BASE, "JOBS_BACKEND": "sync"}  # noqa: F405
 # owner activates them.  The daily operator registration digest is on
 # (intake f47af4b3: it replaces CMP's digest now that registrations happen
 # here).  The Slack rate-counter purge runs here, off the request path
-# (intake 7e1c92f6).
+# (intake 7e1c92f6).  The GenMedia nightly approve/reject decisions run here
+# (intake 682ebc8d: CMP's legacy cron no longer decides them).
 RELAY_SYNC_SCHEDULES = os.getenv("RELAY_SYNC_SCHEDULES", "true").strip() != "false"
 WORKER_LOCAL_SCHEDULES = tuple(
     name.strip()
@@ -27,8 +28,14 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "content.social-images-regenerate,"
             "content.media-variants-pregenerate,"
             "courses.registration-digest,"
+            "courses.genmedia-nightly-approval,"
+            "courses.project-repo-status,"
             "slack_access.rate-limit-purge,"
-            "event_registrants.plan_host_reminders.every_minute"
+            "event_registrants.plan_host_reminders.every_minute,"
+            # Attendee reminders through the shared community-base planner
+            # (intake 5e92fca7); host and attendee rows dedupe per seat,
+            # version and interval, so a reminder is sent once.
+            "event_registrants.plan_reminders.every_5_minutes"
         ),
     ).split(",")
     if name.strip()

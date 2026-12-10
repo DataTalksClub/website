@@ -161,6 +161,13 @@ def test_settings_changes_count_only_when_they_shape_html_or_asset_names() -> No
     assert plan_release(["website/settings/tests/test_x.py"]).paths == []
 
 
+def test_resource_route_release_refreshes_catalogue_and_main_sitemap_only() -> None:
+    changed = "accounts/views/downloads.py"
+    plan = plan_release([changed, "courses/views/course.py"])
+    assert plan.paths == ["/resources*", "/sitemaps/main.xml"]
+    assert plan.matched == [changed]
+
+
 def test_unknown_previous_source_refreshes_html_families_only() -> None:
     plan = plan_release(None)
     assert plan.paths == sorted(HTML_DOCUMENT_PATHS)
@@ -184,6 +191,9 @@ def test_content_sync_refreshes_only_the_families_its_files_render() -> None:
 
     plan = plan_content({"dtc-content": ["newsletter.yaml"]})
     assert plan.paths == ["/newsletter"]
+
+    plan = plan_content({"dtc-content": ["downloads/data-engineering-roadmap-tracker.yaml"]})
+    assert plan.paths == ["/courses*", "/resources*", "/sitemaps/main.xml"]
 
     # Images only: the variant URL carries the digest and pages change their own file.
     assert plan_content({"dtc-content": ["images/new.png"]}).paths == []

@@ -64,6 +64,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from courses.services.project_gallery_links import github_location  # noqa: E402
 from courses.services.project_titles import (  # noqa: E402
     clean_title,
     summary_problems,
@@ -321,13 +322,18 @@ def build_targets(submissions: list[dict[str, Any]], enriched: set[str]) -> list
 
     groups: dict[str, dict[str, Any]] = {}
     for sub in submissions:
-        identity = repo_identity(sub["github_link"])
-        if identity is None:
+        # A folder inside a repository (``/tree/<ref>/<path>``) is its own
+        # target keyed ``owner/name/<path>``: the repository around it is
+        # often the learner's course notes and must not describe the project.
+        location = github_location(sub["github_link"])
+        if location is None:
             continue
-        slug = f"{identity[0]}/{identity[1]}".lower()
+        slug = location.project_key
         if slug in enriched:
             continue
-        group = groups.setdefault(slug, {"repo": "/".join(identity), "subs": []})
+        group = groups.setdefault(
+            slug, {"repo": location.project_repo, "ref": location.ref, "subs": []}
+        )
         group["subs"].append(sub)
 
     def unique(values):
@@ -343,6 +349,7 @@ def build_targets(submissions: list[dict[str, Any]], enriched: set[str]) -> list
         targets.append(
             {
                 "repo": group["repo"],
+                "ref": group["ref"],
                 "era": "legacy-2021-2023" if legacy else "prod-2024-2026",
                 "courses": "; ".join(
                     unique(sub["cohort_title"] if legacy else sub["cohort_slug"] for sub in subs)
@@ -438,6 +445,7 @@ def build_messages(target: dict[str, Any], snapshot: dict[str, Any]) -> list[dic
     meta = snapshot["meta"] or {}
     data = (
         f"repository: {meta.get('full_name') or target['repo']}\n"
+        f"project_folder: {snapshot.get('folder') or '(repository root)'}\n"
         f"course: {target['courses']}\n"
         f"assignment: {target['assignments']}\n"
         f"github_description: {meta.get('description') or ''}\n"
@@ -581,7 +589,10 @@ def assemble_row(
 ) -> dict[str, Any]:
     """One staging row in the first release's exact key order."""
 
-    url = f"https://github.com/{target['repo']}"
+    repo_part, folder = _split_target(str(target["repo"]))
+    ref = str(target.get("ref") or snapshot.get("ref") or "")
+    folder_suffix = f"/tree/{quote(ref)}/{quote(folder)}" if folder and ref else ""
+    url = f"https://github.com/{repo_part}{folder_suffix}"
     row = {key: target.get(key) for key in ROW_KEYS}
     row["url"] = url
     if snapshot["status"] != "live":
@@ -605,7 +616,8 @@ def assemble_row(
         return {key: row[key] for key in ROW_KEYS}
     if prose is None:
         raise EnrichmentFailure("live_repository_without_prose")
-    row["effective_url"] = (snapshot["meta"] or {}).get("html_url") or url
+    html_url = (snapshot["meta"] or {}).get("html_url")
+    row["effective_url"] = f"{html_url}{folder_suffix}" if html_url else url
     row["availability"] = "live"
     row.update({key: prose[key].strip() for key in TEXT_KEYS})
     owner = str(row["repo"]).split("/")[0]
@@ -725,8 +737,19 @@ def github_token() -> str:
     return token
 
 
-def snapshot_repo(github: GitHub, repo: str, snapshots_dir: Path) -> dict[str, Any]:
-    """Probe and snapshot one repository, reusing a cached snapshot."""
+def _split_target(repo: str) -> tuple[str, str]:
+    """``owner/name/<path>`` -> (``owner/name``, ``<path>``)."""
+
+    parts = repo.split("/")
+    return "/".join(parts[:2]), "/".join(parts[2:])
+
+
+def snapshot_repo(github: GitHub, repo: str, snapshots_dir: Path, ref: str = "") -> dict[str, Any]:
+    """Probe and snapshot one repository (or a folder inside one), reusing a cache.
+
+    For a folder target the repository is probed and the README and file
+    list come from the folder at the submitted ``ref``.
+    """
 
     if is_internal_owner(repo):
         return {"requested_slug": repo, "meta": None, "readme_text": "", "status": "internal_owner"}
@@ -745,7 +768,8 @@ def snapshot_repo(github: GitHub, repo: str, snapshots_dir: Path) -> dict[str, A
         "readme_text": "",
         "status": "",
     }
-    status, body = github.get(f"repos/{quote(repo)}")
+    repo_part, folder = _split_target(repo)
+    status, body = github.get(f"repos/{quote(repo_part)}")
     if status == 200:
         meta = json.loads(body)
         snapshot["meta"] = {
@@ -769,9 +793,14 @@ def snapshot_repo(github: GitHub, repo: str, snapshots_dir: Path) -> dict[str, A
             path.write_text(json.dumps(snapshot), encoding="utf-8")
             return snapshot
         snapshot["readme_text"] = fetch_public_readme(
-            meta["full_name"], meta.get("default_branch") or "main"
+            meta["full_name"],
+            (ref if folder else "") or meta.get("default_branch") or "main",
+            folder,
         )
-        snapshot["files"] = fetch_file_list(github, meta["full_name"])
+        snapshot["files"] = fetch_file_list(github, meta["full_name"], folder)
+        if folder:
+            snapshot["folder"] = folder
+            snapshot["ref"] = ref
     elif status in (404, 451):
         snapshot["status"] = str(status)
     else:
@@ -781,10 +810,11 @@ def snapshot_repo(github: GitHub, repo: str, snapshots_dir: Path) -> dict[str, A
     return snapshot
 
 
-def fetch_file_list(github: GitHub, full_name: str) -> list[str]:
-    """The repository's top-level entries (directories end in ``/``), capped."""
+def fetch_file_list(github: GitHub, full_name: str, folder: str = "") -> list[str]:
+    """The repository's (or folder's) entries (directories end in ``/``), capped."""
 
-    status, body = github.get(f"repos/{quote(full_name)}/contents")
+    suffix = f"/{quote(folder)}" if folder else ""
+    status, body = github.get(f"repos/{quote(full_name)}/contents{suffix}")
     if status != 200:
         return []
     try:
@@ -822,7 +852,7 @@ def decode_readme(body: bytes) -> str:
     return text.replace("\x00", "")
 
 
-def fetch_public_readme(full_name: str, branch: str) -> str:
+def fetch_public_readme(full_name: str, branch: str, folder: str = "") -> str:
     """The README of a public repository, fetched without any credential.
 
     raw.githubusercontent.com serves only public content to an anonymous
@@ -832,7 +862,8 @@ def fetch_public_readme(full_name: str, branch: str) -> str:
 
     for name in README_NAMES:
         request = urllib.request.Request(
-            f"{RAW_GITHUB}/{quote(full_name)}/{quote(branch)}/{name}",
+            f"{RAW_GITHUB}/{quote(full_name)}/{quote(branch)}/"
+            f"{quote(folder + '/') if folder else ''}{name}",
             headers={"User-Agent": "dtc-project-enrichment"},
         )
         try:
@@ -1128,7 +1159,9 @@ def run(args) -> dict[str, Any]:
     skipped: dict[str, str] = {}
     for target in targets:
         try:
-            snapshot = snapshot_repo(github, target["repo"], args.snapshots_dir)
+            snapshot = snapshot_repo(
+                github, target["repo"], args.snapshots_dir, target.get("ref") or ""
+            )
         except EnrichmentFailure as error:
             failures[target["repo"]] = [str(error)]
             skipped[target["repo"]] = "fetch_failed"

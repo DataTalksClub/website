@@ -1,6 +1,7 @@
 """#670: staff-only approval, the 24-hour DTC invite, and the protected upstream invite."""
 
 import json
+import re
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -391,22 +392,35 @@ class ProtectedDestinationTests(Base):
 
 
 class SlackPromiseCopyTests(TestCase):
-    """Course copy must not promise Slack access on registration (#670)."""
+    """Course and registration copy must not promise Slack access on registration (#670).
+
+    Slack is a separate request a staff member approves, so any course or
+    registration template text that offers a Slack channel, workspace, access or
+    invite must say it follows a Slack request; none may say registering opens it.
+    """
+
+    SLACK_OFFER = re.compile(r"slack[\w ]{0,20}\b(channel|workspace|access|invit\w*)\b", re.I)
+    CONDITION = re.compile(r"\b(request|approv\w*)\b", re.I)
+
+    def text_nodes(self):
+        root = Path(__file__).resolve().parents[2] / "courses" / "templates" / "courses"
+        for path in sorted(root.glob("*.html")):
+            source = path.read_text(encoding="utf-8")
+            source = re.sub(r"{%\s*comment\s*%}.*?{%\s*endcomment\s*%}", " ", source, flags=re.S)
+            source = re.sub(r"{#.*?#}", " ", source, flags=re.S)
+            for node in re.split(r"<[^>]*>", source):
+                text = " ".join(node.split())
+                if text:
+                    yield path.name, text
 
     def test_course_templates_describe_slack_as_a_later_request(self):
-        root = Path(__file__).resolve().parents[2] / "courses" / "templates" / "courses"
-        text = " ".join(
-            " ".join((root / name).read_text(encoding="utf-8").split())
-            for name in ("course.html", "course_list.html", "course_family.html")
-        )
-        for promise in (
-            "opens the cohort Slack channel",
-            "gets you the schedule, the Slack channel",
-            "Dedicated cohort Slack channel",
-        ):
-            self.assertNotIn(promise, text)
-        self.assertIn("After registering, you can request to join the DataTalks.Club Slack.", text)
-        self.assertIn("Then request to join our Slack for course questions.", text)
+        nodes = list(self.text_nodes())
+        self.assertTrue(any("slack" in text.lower() for _, text in nodes))
+        for name, text in nodes:
+            with self.subTest(template=name, text=text):
+                self.assertNotRegex(text, re.compile(r"opens? the (cohort )?slack", re.I))
+                if self.SLACK_OFFER.search(text):
+                    self.assertRegex(text, self.CONDITION)
 
 
 class ApplicationPageStateTests(Base):
@@ -417,7 +431,7 @@ class ApplicationPageStateTests(Base):
     def test_pending_without_vouch_asks_for_one(self):
         self.apply(sponsor=False)
         page = self.page()
-        self.assertContains(page, "Ask someone you know to vouch")
+        self.assertContains(page, "Option 1: ask a member to vouch for you")
         self.assertContains(page, "/community/slack/vouch/")
         self.assertNotContains(page, "A member has vouched for you")
 
@@ -425,7 +439,7 @@ class ApplicationPageStateTests(Base):
         self.apply()
         page = self.page()
         self.assertContains(page, "A member has vouched for you")
-        self.assertNotContains(page, "Ask someone you know to vouch")
+        self.assertNotContains(page, "Option 1: ask a member to vouch for you")
         self.assertNotContains(page, "/community/slack/vouch/")
 
     @override_settings(SITE_CONTACT_EMAIL="dev+contact@dtcdev.click")

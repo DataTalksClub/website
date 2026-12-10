@@ -210,7 +210,7 @@
     below it.
   {% endcomment %}
   <p class="submission-meta" data-testid="project-meta">
-    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}">{{ project.submission_due_date|user_deadline:request }}</time></span>
+    <span class="submission-meta-due">Due <time datetime="{{ project.submission_due_date|date:"c" }}" title="{{ project.submission_due_date|user_timezone:request }}">{{ project.submission_due_date|user_deadline:request }}<span class="sr-only"> ({{ project.submission_due_date|user_timezone:request }})</span></time></span>
     <span class="time-left" data-deadline="{{ project.submission_due_date|date:"c" }}" data-prefix="false"></span>
     {% if is_authenticated %}
       {% if has_submission %}
@@ -298,7 +298,7 @@
           {% else %}
             {% url 'cohort_projects_eval' course.slug project.slug as project_eval_url %}
           {% endif %}
-          {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="The project is in the peer-reviewing phase; your submission can no longer be changed." link_url=project_eval_url link_label="Evaluate your peers here." %}
+          {% include "core/_callout.html" with tone="attention" title=submissions_closed_title message="The project is in peer review, so you can no longer change your submission." link_url=project_eval_url link_label="Evaluate your peers here." %}
         {% else %}
           {% include "core/_callout.html" with tone="info" title=submissions_closed_title message="Your submission is shown below and can no longer be changed." %}
         {% endif %}

@@ -24,34 +24,7 @@
     line-height: 1.5rem;
   }
 
-  .welcome-consent-label input[type="checkbox"] {
-    appearance: none;
-    background: var(--card);
-    border: var(--border-strong);
-    border-radius: var(--radius-sm);
-    cursor: pointer;
-    height: 1.5rem;
-    margin: 0;
-    position: relative;
-    width: 1.5rem;
-  }
-
-  .welcome-consent-label input[type="checkbox"]:checked {
-    background: var(--green);
-    border-color: var(--green);
-  }
-
-  .welcome-consent-label input[type="checkbox"]:checked::after {
-    border: solid var(--on-green);
-    border-width: 0 0.16rem 0.16rem 0;
-    content: "";
-    height: 0.6rem;
-    left: 0.38rem;
-    position: absolute;
-    top: 0.15rem;
-    transform: rotate(45deg);
-    width: 0.3rem;
-  }
+  /* The square and its centred tick: the shared rule in design-system.css. */
 
   .welcome-fold {
     margin-top: var(--space-2);
@@ -79,8 +52,8 @@
       Check these details and update anything that changed. Every course
       registration uses them.
     {% else %}
-      A few details every course registration uses, filled in once. You can
-      change them later in account settings.
+      Fill in these details once, and we use them for every course registration.
+      You can change them later in account settings.
     {% endif %}
   </p>
 {% endblock %}

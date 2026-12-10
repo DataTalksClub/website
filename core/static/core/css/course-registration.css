@@ -274,117 +274,9 @@
   font-size: 1.15rem;
 }
 
-.registration-form {
-  display: grid;
-  gap: var(--space-4);
-  /* One column that may shrink below its widest child: without it the
-     implicit auto column grows to the error summary's longest line and
-     pushes the page wider than a 320px screen under text spacing. */
-  grid-template-columns: minmax(0, 1fr);
-  margin: 0;
-}
-
-.registration-field-label {
-  color: var(--ink);
-  display: block;
-  font-size: 0.9rem;
-  font-weight: 700;
-  margin-bottom: var(--space-2);
-}
-
-/* The bound fields keep the widget classes
-   courses/views/registration_form.py gives them, so the system's
-   control treatment is attached to those classes here instead of
-   restyling the form in Python. */
-.registration-form .form-control {
-  background: var(--card);
-  border: var(--border-field);
-  border-radius: var(--radius-control);
-  color: var(--ink);
-  font: inherit;
-  min-height: 2.75rem;
-  padding: var(--space-3) var(--space-3);
-  width: 100%;
-}
-
-.registration-form .form-control[disabled],
-.registration-form .form-control[readonly] {
-  background: var(--sand);
-  color: var(--muted);
-}
-
-.registration-form textarea.form-control {
-  min-height: 7rem;
-}
-
-/* The consent checkbox: the system's square, drawn from the tokens, at
-   the 24px the target-size contract asks for. */
-.checkbox-row {
-  align-items: start;
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: 1.5rem minmax(0, 1fr);
-}
-
-.checkbox-row input[type="checkbox"] {
-  appearance: none;
-  background: var(--card);
-  border: var(--border-strong);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  height: 1.5rem;
-  margin: 0;
-  position: relative;
-  width: 1.5rem;
-}
-
-.checkbox-row input[type="checkbox"]:checked {
-  background: var(--green);
-  border-color: var(--green);
-}
-
-.checkbox-row input[type="checkbox"]:checked::after {
-  border: solid var(--on-green);
-  border-width: 0 0.16rem 0.16rem 0;
-  content: "";
-  height: 0.6rem;
-  left: 0.38rem;
-  position: absolute;
-  top: 0.15rem;
-  transform: rotate(45deg);
-  width: 0.3rem;
-}
-
-/* The label's first line box is exactly as tall as the 1.5rem square beside
-   it, so the ``align-items: start`` row above aligns the box with the first
-   line of a consent sentence that wraps rather than with the top of the
-   wrapped block.  Pinning the line box here rather than nudging the input
-   with a margin keeps the alignment correct if the body line-height or this
-   label's size ever changes. */
-.checkbox-label {
-  color: var(--ink);
-  font-size: 0.92rem;
-  font-weight: 600;
-  line-height: 1.5rem;
-}
-
-.checkbox-help {
-  color: var(--body-text);
-  font-size: 0.85rem;
-  margin-top: var(--space-2);
-}
-
-/* The accessible form primitives (.a11y-error-summary, .a11y-required,
-   .a11y-help, .a11y-error) are styled once, in design-system.css; a
-   field error there carries the dakit danger status text. */
-
-.registration-fineprint {
-  color: var(--body-text);
-  font-size: 0.85rem;
-  /* "Registering as <email>": the address is one long unbreakable token
-     and wraps inside the measure at 320px under text spacing. */
-  overflow-wrap: anywhere;
-}
+/* The signup form (.registration-form, its labels, consent rows, fineprint
+ * and actions) lives in design-system.css: every lead form on the site uses
+ * it through core/templates/forms/_signup_form.html. */
 
 /* ------------------------------------------------------------------ *
  * The signed-in "One final step" card and the signed-out gate
@@ -501,11 +393,6 @@
 .registration-handoff .cta {
   justify-content: center;
   width: 100%;
-}
-
-.registration-actions {
-  border-top: var(--seam);
-  padding-top: var(--space-5);
 }
 
 .registration-submitted {

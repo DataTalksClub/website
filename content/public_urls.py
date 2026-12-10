@@ -205,7 +205,7 @@ urlpatterns = [
         {"collection": "book"},
     ),
     path(
-        "downloads/<slug:slug>.pdf",
+        "resources/<slug:slug>.pdf",
         download_views.worksheet_pdf,
         name="download-worksheet-pdf",
     ),

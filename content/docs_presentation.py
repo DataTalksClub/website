@@ -376,16 +376,18 @@ def docs_sibling_family_pages(
 def docs_home_course_groups(
     tree: DocsNavigationTree,
 ) -> tuple[tuple[DocsNavigationItem, ...], tuple[DocsNavigationItem, ...]]:
-    """Split Zoomcamp families from shared course support guides."""
+    """Split the course guides the hub draws as cards from the shared support guides.
+
+    A course guide declares itself a card in the docs repository (``hub_card:
+    true`` on its index page). The rule used to be a title match on "Zoomcamp",
+    which put the one course whose name does not end in it among the platform
+    pages.
+    """
 
     courses = tree.by_path.get("/docs/courses/")
     if courses is None:
         return (), ()
-    families = tuple(
-        item
-        for item in courses.children
-        if item.title.casefold().endswith("zoomcamp") and item.title != "Zoomcamp Logistics"
-    )
+    families = tuple(item for item in courses.children if item.page.get("hub_card"))
     support = tuple(item for item in courses.children if item not in families)
     return families, support
 
@@ -397,6 +399,24 @@ def docs_home_areas(tree: DocsNavigationTree) -> tuple[DocsNavigationItem, ...]:
     return tuple(item for item in tree.root.children if item.public_path in wanted)
 
 
+def docs_card_pages(
+    family: DocsNavigationItem,
+    listed: tuple[str, ...],
+) -> tuple[DocsNavigationItem, ...]:
+    """The pages one course card links to: the listed titles, in the listed order.
+
+    ``listed`` is the ``hub_card_pages`` front matter of the Courses page, so every
+    card shows the same pages in the same order and a guide's extras (Q&A, What's
+    New, partner offers) stay inside the guide. A guide that lacks a listed page
+    shows fewer links. With no list declared, a card shows all of its pages.
+    """
+
+    if not listed:
+        return family.children
+    by_title = {child.title: child for child in reversed(family.children)}
+    return tuple(by_title[title] for title in listed if title in by_title)
+
+
 @dataclass(frozen=True, slots=True)
 class DocsGuideEntry:
     """One guide as the hub draws it: its own page, what it holds, its drawing."""
@@ -405,6 +425,8 @@ class DocsGuideEntry:
     page_count: int
     family_slug: str
     sections: tuple[DocsGuideEntry, ...]
+    card_pages: tuple[DocsNavigationItem, ...] = ()
+    summary: str = ""
 
     @property
     def title(self) -> str:
@@ -424,23 +446,40 @@ class DocsGuideEntry:
 
 
 @dataclass(frozen=True, slots=True)
-class DocsHub:
-    """The hub's chapters, each derived from the shape of the source tree.
+class DocsStartCard:
+    """One reader's first step, as the home page's "Start here" section writes it."""
 
-    The split between ``sectioned`` and ``platform`` is structural rather than a
-    named path: a support guide whose children have children of their own is deep
-    enough that listing only its sections would bury its pages, so it opens a
-    chapter of its own; a flat one is a row with its pages beside it.  Zoomcamp
-    Logistics is the only two-level guide today, and its leaves -- Certification,
-    Joining a Cohort, Final Project -- are the most linked-to pages in the corpus,
-    which is exactly why they no longer sit three clicks down.
+    title: str
+    body_html: str
+
+
+@dataclass(frozen=True, slots=True)
+class DocsHomeIntro:
+    """The home page body split into the hero standfirst and the "Start here" row."""
+
+    standfirst_html: str
+    start_heading: str
+    start_cards: tuple[DocsStartCard, ...]
+    remainder_html: str
+
+
+@dataclass(frozen=True, slots=True)
+class DocsHub:
+    """The hub's chapters, each derived from the source tree and its front matter.
+
+    Course cards are the guides that declare ``hub_card``. A support guide whose
+    children have children of their own (Zoomcamp Logistics) opens a chapter of
+    its own, with one card per section that holds pages; a section with no pages
+    of its own (Quick Lookup) is an index, which the "Start here" row links.
+    General and Activities are two chapters, because they serve different
+    readers: Slack rules for members, event formats for attendees and guests.
     """
 
     courses: DocsNavigationItem | None
     families: tuple[DocsGuideEntry, ...]
     sectioned: tuple[DocsGuideEntry, ...]
-    platform: tuple[DocsGuideEntry, ...]
     community: tuple[DocsGuideEntry, ...]
+    activities: tuple[DocsGuideEntry, ...]
 
 
 def docs_subtree_count(item: DocsNavigationItem) -> int:
@@ -471,7 +510,12 @@ def _illustration_slugs() -> dict[str, str]:
     return {_title_key(course.title): course.family for course in course_catalog()}
 
 
-def _guide_entry(item: DocsNavigationItem, slugs: Mapping[str, str]) -> DocsGuideEntry:
+def _guide_entry(
+    item: DocsNavigationItem,
+    slugs: Mapping[str, str],
+    *,
+    listed: tuple[str, ...] = (),
+) -> DocsGuideEntry:
     return DocsGuideEntry(
         item=item,
         page_count=docs_subtree_count(item),
@@ -484,22 +528,26 @@ def _guide_entry(item: DocsNavigationItem, slugs: Mapping[str, str]) -> DocsGuid
                 sections=(),
             )
             for child in item.children
+            if child.children
         ),
+        card_pages=docs_card_pages(item, listed),
+        summary=item.description or _page_summary(item),
     )
 
 
-def _index_rows(area: DocsNavigationItem) -> tuple[DocsNavigationItem, ...]:
-    """Draw an area as one row per child when its children hold pages of their own.
+def _page_summary(item: DocsNavigationItem) -> str:
+    """A row's one-line summary when its page has no ``description``: its first sentence."""
 
-    Activities is six flat pages, so it is one row with those six beside it.
-    General holds Community Guidelines (five pages) and Jobs (three), so drawing it
-    as a single row would hide eight pages behind two titles; it becomes four rows
-    instead, each with its own pages.
-    """
+    match = _FIRST_PARAGRAPH.search(str(item.page.get("body_html") or ""))
+    if match is None:
+        return ""
+    text = _collapse(html.unescape(_TAGS.sub("", match.group("text"))))
+    return _SENTENCE.split(text, maxsplit=1)[0] if text else ""
 
-    if any(child.children for child in area.children):
-        return area.children
-    return (area,)
+
+def _area_rows(tree: DocsNavigationTree, path: str) -> tuple[DocsNavigationItem, ...]:
+    area = tree.by_path.get(path)
+    return area.children if area is not None else ()
 
 
 def docs_hub(tree: DocsNavigationTree) -> DocsHub:
@@ -507,23 +555,62 @@ def docs_hub(tree: DocsNavigationTree) -> DocsHub:
 
     families, support = docs_home_course_groups(tree)
     slugs = _illustration_slugs()
+    courses = tree.by_path.get("/docs/courses/")
+    listed = tuple(courses.page.get("hub_card_pages") or ()) if courses is not None else ()
     return DocsHub(
-        courses=tree.by_path.get("/docs/courses/"),
-        families=tuple(_guide_entry(item, slugs) for item in families),
+        courses=courses,
+        families=tuple(_guide_entry(item, slugs, listed=listed) for item in families),
         sectioned=tuple(
             _guide_entry(item, slugs)
             for item in support
             if any(child.children for child in item.children)
         ),
-        platform=tuple(
-            _guide_entry(item, slugs)
-            for item in support
-            if not any(child.children for child in item.children)
-        ),
-        community=tuple(
-            _guide_entry(row, slugs) for area in docs_home_areas(tree) for row in _index_rows(area)
-        ),
+        community=tuple(_guide_entry(row, slugs) for row in _area_rows(tree, "/docs/general/")),
+        activities=tuple(_guide_entry(row, slugs) for row in _area_rows(tree, "/docs/activities/")),
     )
+
+
+_START_HERE_HEADING = re.compile(
+    r'<h2 id="[^"]*">(?P<label>Start here)</h2>\s*',
+    re.DOTALL | re.IGNORECASE,
+)
+_START_CARD = re.compile(
+    r'\s*<h3 id="[^"]*">(?P<title>.*?)</h3>\s*(?P<body>.*?)(?=<h[23]\b|\Z)',
+    re.DOTALL,
+)
+
+
+def docs_home_intro(rendered_body: str) -> DocsHomeIntro:
+    """Split the home page body into the hero standfirst and the "Start here" cards.
+
+    The hero carries the title, the source's first paragraph and search, nothing
+    else. The source's "Start here" section -- an H2 with one H3 per reader and a
+    short paragraph of links under each -- becomes the row of cards below the hero.
+    If the source has no such section, everything after the standfirst stays in
+    the hero as prose, so no source text is ever dropped.
+    """
+
+    first = _FIRST_PARAGRAPH.search(rendered_body)
+    if first is None:
+        return DocsHomeIntro("", "", (), rendered_body)
+    standfirst = rendered_body[: first.end()]
+    rest = rendered_body[first.end() :]
+    heading = _START_HERE_HEADING.search(rest)
+    if heading is None:
+        return DocsHomeIntro(standfirst, "", (), rest)
+    section_end = _NEXT_SECONDARY_HEADING.search(rest, heading.end())
+    section = rest[heading.end() : section_end.start() if section_end else len(rest)]
+    cards: list[DocsStartCard] = []
+    cursor = 0
+    for match in _START_CARD.finditer(section):
+        if section[cursor : match.start()].strip():
+            return DocsHomeIntro(standfirst, "", (), rest)
+        cards.append(DocsStartCard(title=match.group("title"), body_html=match.group("body")))
+        cursor = match.end()
+    if not cards or section[cursor:].strip():
+        return DocsHomeIntro(standfirst, "", (), rest)
+    remainder = rest[: heading.start()] + (rest[section_end.start() :] if section_end else "")
+    return DocsHomeIntro(standfirst, heading.group("label"), tuple(cards), remainder.strip())
 
 
 @dataclass(frozen=True, slots=True)

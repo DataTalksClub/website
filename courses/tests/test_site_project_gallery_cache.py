@@ -82,11 +82,9 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
 
     def test_filtered_malformed_and_out_of_range_requests_are_never_shared(self):
         for query in (
-            "?course=de-zoomcamp",
-            "?course=de-zoomcamp&year=2025",
             "?sort=bogus",
             "?sort=votes&sort=recent",
-            "?year=2025",
+            "?course=de-zoomcamp&project=nope",
             "?hide_unavailable=on",
             "?page=abc",
             "?page=0",
@@ -114,25 +112,26 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         self.assertEqual(second.content, first.content)
 
     def test_bounded_gallery_filters_are_served_from_the_page_cache(self):
-        # Intake 949f18e6: ?year= / ?assignment= / ?sort= always bypassed.
-        family = reverse("family_projects", args=["de-zoomcamp"])
+        # Intake 949f18e6: ?cohort= / ?project= / ?sort= always bypassed.
+        family = reverse("all_projects") + "?course=de-zoomcamp"
         for url in (
-            f"{family}?year=2025",
-            f"{family}?year=2025&assignment=capstone",
-            f"{family}?sort=votes",
-            f"{family}?year=2025&sort=recent&page=1",
+            family,
+            f"{family}&cohort=2025",
+            f"{family}&cohort=2025&project=capstone",
+            f"{family}&sort=votes",
+            f"{family}&cohort=2025&sort=recent&page=1",
             self._url("?sort=recent"),
         ):
             with self.subTest(url=url):
                 self._assert_shared(url)
 
     def test_an_unknown_filter_value_never_becomes_a_stored_page(self):
-        family = reverse("family_projects", args=["de-zoomcamp"])
+        family = reverse("all_projects") + "?course=de-zoomcamp"
         for query in (
-            "?assignment=nope",  # an assignment without a year is dropped
-            "?year=2025&assignment=nope",
-            "?sort=bogus",
-            "?sort=votes&sort=recent",
+            "&project=nope",  # a project without a cohort is dropped
+            "&cohort=2025&project=nope",
+            "&sort=bogus",
+            "&sort=votes&sort=recent",
         ):
             with self.subTest(query=query):
                 for _ in range(2):
@@ -141,10 +140,10 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                     self.assertNotIn("X-Page-Cache", response.headers)
                     self.assertTrue(PRIVATE <= _directives(response))
         # An unknown or repeated cohort is a 404, which is never stored.
-        for query in ("?year=1999", "?year=2025&year=2024"):
+        for query in ("&cohort=1999", "&cohort=2025&cohort=2024"):
             self.assertEqual(self.client.get(family + query).status_code, 404, query)
         self.assertEqual(
-            [key for key in _cache_keys() if "family_projects_view" in key and "zzz" not in key],
+            [key for key in _cache_keys() if "project=nope" in key and "zzz" not in key],
             [],
         )
 
@@ -194,10 +193,7 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
 )
 class SiteGalleryEdgeCacheTests(GalleryDatasetTestBase):
     def test_query_free_gallery_opts_in_to_the_short_edge_ttl(self):
-        for url in (
-            reverse("all_projects"),
-            reverse("family_projects", args=["de-zoomcamp"]),
-        ):
+        for url in (reverse("all_projects"),):
             with self.subTest(url=url):
                 response = self.client.get(url, HTTP_HOST="datatalks.club", secure=True)
                 self.assertEqual(response.status_code, 200)

@@ -1,0 +1,81 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs studio_filters %}
+
+{% comment %}
+  DTC override of the community-base service-announcement list (intake
+  5e92fca7), on the site's design system like the compose and detail
+  overrides: one filter form with a single primary "Filter", and the history
+  as the dashed .row-list.  Field names and the detail link are the package's.
+{% endcomment %}
+
+{% block title %}
+  Announcements · Studio · {{ brand_name }}
+{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% breadcrumbs "Studio" studio_home_url %}
+{% endblock %}
+
+{% block page_head %}
+  <div class="admin-head">
+    <h1>Announcements</h1>
+    <p class="admin-note">Emails to everyone registered for an event, a series or a course cohort, sent through Relay.</p>
+  </div>
+{% endblock %}
+
+{% block content %}
+  <section class="admin-section" aria-labelledby="announcement-filter-heading">
+    <div class="admin-section-head"><h2 id="announcement-filter-heading">Filter</h2></div>
+    <form method="get" class="admin-form" data-testid="announcement-filter-form">
+      <p>
+        <label class="field-label" for="filter-scope">Audience type</label>
+        <select class="field-input" id="filter-scope" name="scope_type">
+          <option value="" {% if not selected_scope_type %}selected{% endif %}>All</option>
+          <option value="event" {% if selected_scope_type == "event" %}selected{% endif %}>Event</option>
+          <option value="course_cohort" {% if selected_scope_type == "course_cohort" %}selected{% endif %}>Course cohort</option>
+          <option value="event_series" {% if selected_scope_type == "event_series" %}selected{% endif %}>Event series</option>
+        </select>
+      </p>
+      <p>
+        <label class="field-label" for="filter-status">Status</label>
+        <select class="field-input" id="filter-status" name="status">
+          <option value="" {% if not selected_status %}selected{% endif %}>All</option>
+          {% for value, label in statuses %}
+            <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </p>
+      <div class="admin-toolbar">
+        <button type="submit" class="cta cta-primary cta-compact">Filter</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="admin-section" aria-labelledby="announcement-list-heading">
+    <div class="admin-section-head"><h2 id="announcement-list-heading">History</h2></div>
+    {% if announcements %}
+      <div class="row-list">
+        {% for item in announcements %}
+          {% with summary=summaries|dict_get:item.pk %}
+            <article class="list-row" data-testid="announcement-history-row">
+              <div>
+                <h3><a href="{% url 'community_base_mail_announcement_detail' announcement_id=item.pk %}">{{ item.subject }}</a></h3>
+                <p class="admin-note">{{ item.scope_label|default:item.scope_id }} · {{ item.created_at|date:"j M Y, H:i" }}</p>
+              </div>
+              <dl class="admin-facts">
+                <div><dt>Status</dt><dd><span class="status-pill">{{ summary.status_label }}</span></dd></div>
+                <div>
+                  <dt>Sent</dt>
+                  <dd>{% if item.status == "draft" %}—{% else %}<span data-testid="announcement-list-sent">{{ summary.sent_count }}/{{ summary.recipient_count }}</span>{% if summary.suppressed_count %} ({{ summary.suppressed_count }} suppressed){% endif %}{% endif %}</dd>
+                </div>
+              </dl>
+            </article>
+          {% endwith %}
+        {% endfor %}
+      </div>
+    {% else %}
+      <p class="admin-note">No announcements yet.</p>
+    {% endif %}
+  </section>
+{% endblock %}

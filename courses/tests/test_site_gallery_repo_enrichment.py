@@ -140,11 +140,12 @@ class RepoEnrichmentGalleryTests(TestCase):
         self.assertContains(response, "Repository no longer available")
         self.assertNotContains(response, "github.com/learner/gone-project")
 
-    def test_coursework_repo_is_labelled(self):
+    def test_coursework_repo_has_no_pill_and_no_summary(self):
         response = self.gallery()
 
-        self.assertContains(response, "coursework")
-        # A coursework collection is labelled, but never described as a project.
+        # Owner, 2026-12-09: no "coursework" pill. The flag still hides the
+        # summary and keeps the repository out of the showcase.
+        self.assertNotContains(response, '<span class="chip">coursework</span>')
         self.assertNotContains(response, "Collection of homework notebooks")
 
     def test_unmatched_repo_renders_plainly(self):
@@ -244,7 +245,7 @@ class RepoEnrichmentGalleryTests(TestCase):
         ProjectSubmission.objects.filter(pk=self.low_submission.pk).update(passed=False)
 
         # The cohort gallery lists not-passed rows; wider discovery is passed-only.
-        url = reverse("family_projects", args=[self.family.slug]) + "?year=2026"
+        url = reverse("all_projects") + f"?course={self.family.slug}&cohort=2026"
 
         pending = self.client.get(url)
         self.assertContains(pending, "In review")

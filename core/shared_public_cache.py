@@ -38,7 +38,10 @@ manifest, keyed by the path and stamped with the generation), and the first
 shared read of the next request fetches that list together with the
 generation tokens and then every key on it with one ``get_many``: two round
 trips for a warm signed-in page, however many values it reads.  A key the list does not name yet is
-read on its own and added to the list.
+read on its own and added to the list.  A value addressed by the query string
+(one gallery page of many under one path) passes ``prefetch=False``: it is read
+on its own and never listed, or every ``?page=N`` would fetch the other pages'
+values (intake d981bebb: 5 MB per gallery request).
 
 Every backend failure -- a value that no longer unpickles included -- fails
 open to calling the builder directly.
@@ -66,7 +69,8 @@ SHARED_PUBLIC_CACHE_VERSION = 1
 SHARED_PUBLIC_CACHE_TTL_SECONDS = 3600
 
 _KEY_PREFIX = "anon-page:shared"
-_MANIFEST_PREFIX = "anon-page:shared-manifest"
+#: ``m2``: manifests from before ``prefetch=False`` listed gallery pages.
+_MANIFEST_PREFIX = "anon-page:shared-manifest-m2"
 
 #: Most keys one page's prefetch list may hold; a page reading more only
 #: prefetches the first ones.
@@ -282,11 +286,15 @@ def shared_public_value[T](
     parts: Iterable[Any] = (),
     bucket: str = "",
     ttl: int = SHARED_PUBLIC_CACHE_TTL_SECONDS,
+    prefetch: bool = True,
 ) -> T:
     """Return the public value for ``name``/``parts``, building it at most once per generation.
 
     ``builder`` must compute a value that is identical for every viewer; it
-    receives nothing about the request on purpose.
+    receives nothing about the request on purpose.  ``prefetch=False`` keeps
+    the key off the page's prefetch manifest: for a value that differs by the
+    query string, so one path's manifest would otherwise fill with values the
+    next request (another page) never reads.
     """
 
     if not _enabled():
@@ -295,7 +303,7 @@ def shared_public_value[T](
     if key is None:
         return builder()
     backend = _backend()
-    state = _prefetch(backend)
+    state = _prefetch(backend) if prefetch else None
     if state is not None and key in state.values:
         _note("hit")
         state.consumed.add(key)

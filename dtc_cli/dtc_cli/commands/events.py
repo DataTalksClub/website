@@ -165,11 +165,19 @@ def _apply_common_flags(func: Any) -> Any:
             "--platform",
             type=click.Choice(["zoom", "custom", "in_person"]),
             default=None,
+            help="Where it runs (create default: custom).",
         ),
         click.option("--start-datetime", default=None, help="ISO 8601 datetime."),
         click.option("--end-datetime", default=None, help="ISO 8601 datetime."),
         click.option("--timezone", default=None, help="IANA timezone (default Europe/Berlin)."),
-        click.option("--location", default=None, help="Public stream URL or venue."),
+        click.option(
+            "--location",
+            default=None,
+            help=(
+                "Public stream URL or venue (create default: the site's default stream URL, "
+                "https://www.youtube.com/@DataTalksClub/)."
+            ),
+        ),
         click.option("--join-url", default=None, help="Protected join URL (sent to registrants)."),
         click.option("--recording-url", default=None, help="YouTube/recording URL."),
         click.option("--speakers", default=None, help="Comma-separated speaker short keys."),

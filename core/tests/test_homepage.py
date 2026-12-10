@@ -250,7 +250,7 @@ class MainHomepageRoutingTests(TestCase):
         self.assertContains(response, "DataTalks.Club")
         self.assertContains(
             response,
-            "Learn the fundamentals. Build real projects. Share your work.",
+            "Free courses and a community for learning data and AI",
         )
         self.assertContains(response, "Explore free courses")
         self.assertContains(response, "Create free account")
@@ -272,10 +272,10 @@ class MainHomepageRoutingTests(TestCase):
         )
         self.assertNotContains(response, "and join our Slack")
         self.assertNotContains(response, "data-academy-cta")
-        self.assertContains(response, "From following tutorials to building your own projects.")
-        self.assertContains(response, "Where do I go from here?")
-        self.assertContains(response, "I’m building, with help")
-        self.assertContains(response, "I built this. What’s next?")
+        self.assertContains(response, "Three stages of a course")
+        self.assertContains(response, "Pick an area to learn")
+        self.assertContains(response, "Practice each lesson with help from the community")
+        self.assertContains(response, "Finish with a working project")
         self.assertContains(response, "Courses")
         self.assertContains(response, "AI Dev Tools Zoomcamp")
         self.assertContains(response, "Starts August 31")
@@ -379,7 +379,7 @@ class MainHomepageRoutingTests(TestCase):
             self.assertNotContains(rendered, 'id="stories-heading"')
             self.assertContains(
                 rendered,
-                "Learn the fundamentals. Build real projects. Share your work.",
+                "Free courses and a community for learning data and AI",
             )
             self.assertContains(rendered, "No free courses right now.")
             self.assertNotContains(rendered, "data-featured-course")
@@ -477,7 +477,7 @@ class MainHomepageRoutingTests(TestCase):
                 if template.origin is not None
             },
         )
-        self.assertContains(response, "Learn data skills. For free. Together.")
+        self.assertContains(response, "Free data and AI courses")
         self.assertContains(response, "No active courses right now.")
         self.assertNotContains(response, "Data Engineering Zoomcamp 2026")
         self.assertRegex(
@@ -650,7 +650,7 @@ class MainHomepageRoutingTests(TestCase):
         response = self.client.get(reverse("course_list"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Learn data skills. For free. Together.")
+        self.assertContains(response, "Free data and AI courses")
         self.assertNotContains(response, "AI Dev Tools Zoomcamp")
 
     def test_database_backed_course_family_and_cohort_paths_remain_intact(self) -> None:

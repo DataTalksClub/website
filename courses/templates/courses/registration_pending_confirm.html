@@ -51,7 +51,7 @@
             </form>
           {% elif outcome == "expired" and download_page %}
             <p class="registration-note">The link works for 7 days. Ask for the PDF again and we will email you a new one.</p>
-            <p class="registration-note"><a href="{{ download_page }}">Get the PDF again</a></p>
+            <p class="registration-note"><a href="{{ download_page }}">Get the resource again</a></p>
           {% elif outcome == "expired" %}
             <p class="registration-note">The link works for 7 days. Fill in the form on the course page again and we will send a new one.</p>
             {% if page_path %}
@@ -64,7 +64,7 @@
               <p class="registration-note">This registration is already complete.</p>
             {% endif %}
             {% if download_url %}
-              <a class="cta cta-primary interactive-lift" href="{{ download_url }}" download data-registration-download>Download the PDF</a>
+              <a class="cta cta-primary interactive-lift" href="{{ download_url }}"{% if not custom_resource_target %} download{% endif %} data-registration-download>{% if custom_resource_target %}Get the resource{% else %}Download the PDF{% endif %}</a>
               <p class="registration-note">The link works for 7 days.</p>
             {% endif %}
           {% else %}

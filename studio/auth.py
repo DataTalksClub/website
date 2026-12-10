@@ -31,9 +31,12 @@ _AUDITED_COMMAND_CAPABILITIES = frozenset(
     {
         "site.settings.write",
         "slack.applications.review",
+        "slack.applications.linkedin_review",
         "slack.branches.suspend",
         "slack.members.slack_status",
         "slack.destination.rotate",
+        "slack.member_joins.outcome",
+        "slack.member_joins.mode",
         "site.navigation.write",
         "studio.audit.export",
     }

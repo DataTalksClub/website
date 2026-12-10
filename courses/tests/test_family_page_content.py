@@ -599,7 +599,7 @@ class FamilyCourseFactsTests(SimpleTestCase):
             [(fact.label, fact.value) for fact in facts],
             [
                 ("Starts", "Mon 14 Sep 2026"),
-                ("Length", "19 weeks"),
+                ("Length", "17 weeks"),
                 ("Time", "10–15 h/week"),
                 ("Format", "Live cohort or self-paced"),
                 ("Modules", "9"),

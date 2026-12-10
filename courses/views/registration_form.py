@@ -9,6 +9,7 @@ from courses.registration_questions import (
 )
 from courses.views.registration_profile import (
     update_user_profile_from_registration,
+    write_learner_profile,
 )
 
 ACCEPTED_NEWSLETTER_WIDGET = forms.CheckboxInput(attrs={"class": "h-4 w-4"})
@@ -357,8 +358,7 @@ def save_registration_user_profile(user, registration, *, confirmed=False):
     if confirmed:
         mark_profile_confirmed(profile)
         update_fields.append("profile_confirmed_at")
-    if update_fields:
-        profile.save(update_fields=update_fields)
+    write_learner_profile(user, profile, update_fields)
 
 
 class CourseRegistrationForm(forms.ModelForm):

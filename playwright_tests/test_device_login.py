@@ -12,7 +12,8 @@ from django.test import Client
 from playwright.sync_api import Page, expect
 
 from core.models import AuditEvent
-from management_auth.device_login import LAUNCH_SCOPES
+from management_auth.device_login import DEVICE_LOGIN_SCOPES, EVENT_SCOPES, LAUNCH_SCOPES
+from management_registry import CAPABILITY_REGISTRY
 
 pytestmark = [
     pytest.mark.core,
@@ -108,7 +109,18 @@ def test_admin_device_login_browser_flow(page: Page, live_server) -> None:
     with urllib.request.urlopen(req) as resp:
         assert resp.status == 200
         identity_data = json.loads(resp.read().decode("utf-8"))
-        assert identity_data["scopes"] == sorted(LAUNCH_SCOPES)
+        # The credential mirrors the approver's own grants, never more: every
+        # device-login scope whose permission a launch manager holds (launch,
+        # plus the course-page CLI scopes gated by the same permissions), and
+        # no event scope.
+        expected = sorted(
+            scope
+            for scope in DEVICE_LOGIN_SCOPES
+            if manager.has_perm(CAPABILITY_REGISTRY.get(scope).django_permission)
+        )
+        assert identity_data["scopes"] == expected
+        assert set(LAUNCH_SCOPES) <= set(expected)
+        assert not set(EVENT_SCOPES) & set(expected)
 
     audit = AuditEvent.objects.filter(
         action="management.credential.created",

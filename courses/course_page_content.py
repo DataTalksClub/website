@@ -565,9 +565,9 @@ def course_state_line(
     It replaces a grid of labelled facts (design review D3): when the next
     cohort starts (or, while one runs, when it ends), how long a cohort is,
     the weekly time and the price.  Each part is said only when a record backs
-    it: the length is the cohort's own start-to-end span (the curated catalogue
-    length only when the cohort has no end date), the hours the catalogue
-    facet -- never the free-text ``weekly_commitment`` prose.
+    it: the length is the family's ``Course.duration_weeks`` (its modules and
+    the projects to pass), never the cohort's calendar span; the hours the
+    catalogue facet -- never the free-text ``weekly_commitment`` prose.
     """
 
     parts: list[str] = []
@@ -577,11 +577,6 @@ def course_state_line(
         parts.append(f"Starts {schedule_date(next_cohort.start_date)}")
     elif running_cohort is not None and running_cohort.end_date:
         parts.append(f"Running now · ends {schedule_date(running_cohort.end_date)}")
-    # The cohort's own dates are its length; the catalogue's curated typical
-    # length only stands in when the cohort has no end date.
-    cohort = next_cohort if next_cohort is not None else running_cohort
-    if cohort is not None and cohort.start_date and cohort.end_date:
-        duration_weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
     if duration_weeks:
         parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     hours = (hours_per_week or "").strip()
@@ -1038,16 +1033,14 @@ def family_course_facts(
 ) -> tuple[CourseSpec, ...]:
     """The facts card beside a family's intro, each fact read from a record.
 
-    The cohort the reader would join (or the one running) gives the start and,
-    with its end, the length; the catalogue's typical length stands in only
-    without one.  Nothing the records do not back is said.
+    The cohort the reader would join (or the one running) gives the start; the
+    length is the family's ``Course.duration_weeks``.  Nothing the records do
+    not back is said.
     """
 
     facts: list[CourseSpec] = []
     if cohort is not None and getattr(cohort, "start_date", None):
         facts.append(CourseSpec("Starts", schedule_date(cohort.start_date)))
-        if cohort.end_date:
-            duration_weeks = max(1, round((cohort.end_date - cohort.start_date).days / 7))
     if duration_weeks:
         facts.append(
             CourseSpec("Length", f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")

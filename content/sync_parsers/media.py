@@ -50,13 +50,17 @@ MEDIA_CONTENT_TYPES = {
     ".jpg": "image/jpeg",
     ".png": "image/png",
     ".svg": "image/svg+xml",
+    ".webp": "image/webp",
 }
 #: The Academy tree also publishes session slide decks as PDF documents
 #: (``images/academy/**/*.pdf``); no other tree accepts a PDF.
 ACADEMY_MEDIA_PREFIX = "images/academy/"
 ACADEMY_MEDIA_CONTENT_TYPES = {**MEDIA_CONTENT_TYPES, ".pdf": "application/pdf"}
-#: A profile picture never publishes as SVG, per ``_copy_people_media``.
-PEOPLE_CONTENT_TYPES = {key: value for key, value in MEDIA_CONTENT_TYPES.items() if key != ".svg"}
+#: A profile picture never publishes as SVG, per ``_copy_people_media``; the
+#: people tree has never carried WebP either, so it keeps its reviewed set.
+PEOPLE_CONTENT_TYPES = {
+    key: value for key, value in MEDIA_CONTENT_TYPES.items() if key not in {".svg", ".webp"}
+}
 
 #: The reviewed build reads media objects through a bounded read; the same
 #: ceiling travels with the parser.
@@ -81,6 +85,8 @@ def media_payload_defect(suffix: str, payload: bytes) -> str | None:
         return "PNG media signature mismatch"
     if suffix == ".gif" and not payload.startswith((b"GIF87a", b"GIF89a")):
         return "GIF media signature mismatch"
+    if suffix == ".webp" and not (payload[:4] == b"RIFF" and payload[8:12] == b"WEBP"):
+        return "WebP media signature mismatch"
     if suffix == ".pdf" and not (payload.startswith(b"%PDF-") and b"%%EOF" in payload[-1024:]):
         return "PDF media signature mismatch"
     if suffix == ".svg":
@@ -130,7 +136,7 @@ def media_item(
             checksum=builder._sha256_bytes(payload),
         ),
     }
-    if suffix in {".jpg", ".jpeg", ".png", ".gif"}:
+    if suffix in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
         try:
             with Image.open(io.BytesIO(payload)) as img:
                 record["width"], record["height"] = img.size

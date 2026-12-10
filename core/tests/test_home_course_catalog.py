@@ -35,6 +35,7 @@ from test_support.course_catalog import (
     drop_cohort,
     make_cohort,
     make_family,
+    make_shared_modules,
 )
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -302,9 +303,7 @@ class HomepageCourseRenderingTests(TestCase):
         featured = 1 if "data-featured-course" in body else 0
         self.assertEqual(rendered_cards + featured, 6)
         text = " ".join(body.split())
-        self.assertIn(
-            "One free account. Six courses. 155,000+ subscribers and 100,000+ in Slack.", text
-        )
+        self.assertIn("Six free courses, 155,000+ subscribers and 100,000+ people in Slack", text)
         self.assertNotIn("people learning with you", text)
         # The subscriber count also stays under the newsletter heading.
         self.assertIn("Join 155,000+ subscribers to our weekly newsletter.", text)
@@ -449,12 +448,12 @@ class HomepageCourseStateTests(TestCase):
     def test_the_facts_line_shows_what_the_records_hold_and_nothing_else(self) -> None:
         full = make_family("full-zoomcamp", "Full Zoomcamp")
         full.catalog_level = CatalogLevel.choices[0][0]
-        full.catalog_duration_weeks = 9
-        full.save(update_fields=["catalog_level", "catalog_duration_weeks"])
+        full.save(update_fields=["catalog_level"])
+        # Five modules, one project to pass: (5 + 1) + 3 = 9 weeks.
+        make_shared_modules(full, 5)
         make_cohort(full, self.today.year, start_date=self._day(-30))
         partial = make_family("partial-zoomcamp", "Partial Zoomcamp")
-        partial.catalog_duration_weeks = 1
-        partial.save(update_fields=["catalog_duration_weeks"])
+        make_shared_modules(partial, 1)
         _edit(
             make_cohort(partial, self._day(-200).year, start_date=self._day(-200)),
             end_date=self._day(-90),
@@ -474,7 +473,7 @@ class HomepageCourseStateTests(TestCase):
         # A finished live cohort and none announced: the family's state
         # (courses/course_state.py) is "between cohorts".
         self.assertEqual(
-            self._entry("partial-zoomcamp").facts, ("1 week", "Self-paced until the next cohort")
+            self._entry("partial-zoomcamp").facts, ("5 weeks", "Self-paced until the next cohort")
         )
         self.assertEqual(self._entry("bare-zoomcamp").facts, ("Self-paced until the next cohort",))
 
@@ -502,9 +501,9 @@ class HomepageCourseStateTests(TestCase):
         build_reviewed_catalog()
         family = Course.objects.get(slug="ml-zoomcamp")
         family.catalog_level = CatalogLevel.choices[0][0]
-        family.catalog_duration_weeks = 16
         family.github_repo_url = "https://github.com/DataTalksClub/machine-learning-zoomcamp"
-        family.save(update_fields=["catalog_level", "catalog_duration_weeks", "github_repo_url"])
+        family.save(update_fields=["catalog_level", "github_repo_url"])
+        make_shared_modules(family, 9)
 
         home = {entry.family: entry for entry in course_catalog()}
         catalogue_cards = self.client.get(reverse("course_list")).context["catalog_cards"]
@@ -668,7 +667,7 @@ class HomepageCourseOrderTests(TestCase):
         self.assertEqual(len(band), len(catalog) - 1)
         self.assertEqual(body.count("data-featured-course"), 1)
         self.assertNotIn("LLM Zoomcamp", scroller)
-        self.assertIn("One free account. Six courses.", " ".join(body.split()))
+        self.assertIn("Six free courses,", " ".join(body.split()))
 
     def test_the_catalogue_costs_the_same_however_many_families_exist(self) -> None:
         def queries() -> int:
@@ -682,9 +681,10 @@ class HomepageCourseOrderTests(TestCase):
             make_cohort(family, self.today.year - 1)
             make_cohort(family, self.today.year)
 
-        # Cohorts, their build items, every family's campaigns, and every
-        # cohort's last deadline: four reads, none of them per family.
-        self.assertEqual(before, 4)
+        # Cohorts, their build items, every family's campaigns, every
+        # cohort's last deadline, and every family's modules and homework for
+        # its length: six reads, none of them per family.
+        self.assertEqual(before, 6)
         self.assertEqual(queries(), before)
 
     def test_a_failed_state_read_leaves_the_cards_without_their_state_lines(self) -> None:
@@ -735,9 +735,8 @@ class CourseSitemapSourceTests(TestCase):
                 project__course__course__visible=True,
             ).values_list("project__course__course__slug", flat=True)
         )
-        galleries = {f"/courses/{slug}/projects" for slug in gallery_slugs}
-        if galleries:
-            galleries.add("/courses/projects")
+        # One gallery, /courses/projects; no per-course gallery entries.
+        galleries = {"/courses/projects"} if gallery_slugs else set()
         self.assertEqual(
             locations,
             {"/courses"} | {f"/courses/{slug}" for slug in family_slugs} | galleries,

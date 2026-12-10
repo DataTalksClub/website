@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+
 import click
 
 from dtc_cli.client import get_client
@@ -220,6 +222,51 @@ def project_update_cmd(
     emit(data, "json")
 
 
+# --- project repository availability (courses.project_repos.*) -----------
+
+REPO_STATUSES = ("available", "not_found", "private", "unknown")
+
+
+@courses.group("repos")
+def repos() -> None:
+    """Project repository availability (available, not_found, private, unknown)."""
+
+
+@repos.command("list")
+@click.option("--status", type=click.Choice(REPO_STATUSES), help="Only this status.")
+@click.option("--course", "course_slug", help="Only this course family slug.")
+@click.option("--format", "fmt", type=click.Choice(["json", "table", "csv"]), default="table")
+def repos_list_cmd(status: str | None, course_slug: str | None, fmt: str) -> None:
+    """List submissions with their repository status, plus counts by status."""
+    params = {key: value for key, value in (("status", status), ("course", course_slug)) if value}
+    data = get_client().get(f"{API}/project-repos", params=params or None)
+    columns = ["id", "course", "cohort", "project", "repo", "repo_status", "repo_status_checked_at"]
+    if fmt == "json":
+        emit(data, "json")
+    elif fmt == "csv":
+        writer = csv.DictWriter(
+            click.get_text_stream("stdout"),
+            fieldnames=[*columns, "github_link"],
+            extrasaction="ignore",
+        )
+        writer.writeheader()
+        writer.writerows(data.get("submissions", []))
+    else:
+        emit(data.get("submissions", []), "table", columns=columns)
+        click.echo(f"counts: {data.get('counts', {})}")
+
+
+@repos.command("set")
+@click.argument("submission_id", type=int)
+@click.argument("status", type=click.Choice(REPO_STATUSES))
+def repos_set_cmd(submission_id: int, status: str) -> None:
+    """Override a repository's status (applies to every submission of that repo)."""
+    data = get_client().patch(
+        f"{API}/project-repos/{submission_id}", json_body={"repo_status": status}
+    )
+    emit(data, "json")
+
+
 # --- course-family sponsors (courses.sponsors.*) --------------------------
 
 
@@ -362,3 +409,44 @@ def self_paced_open(course_slug: str, self_paced_only: bool) -> None:
     """
     body = {"self_paced_only": True} if self_paced_only else {}
     emit(get_client().post(f"{API}/courses/{course_slug}/self-paced", json_body=body), "json")
+
+
+@courses.command("submission-link")
+@click.argument("cohort_slug")
+@click.argument("project_slug")
+@click.argument("submission_id", type=int)
+@click.argument("github_link")
+def submission_link_cmd(
+    cohort_slug: str, project_slug: str, submission_id: int, github_link: str
+) -> None:
+    """Set a project submission's repository link (staff token).
+
+    Use the URL the learner actually submitted, e.g. the project folder
+    inside a notes repository (https://github.com/<owner>/<repo>/tree/<branch>/<path>).
+    """
+    data = get_client().patch(
+        f"/api/courses/{cohort_slug}/projects/by-slug/{project_slug}/submissions/{submission_id}/",
+        json_body={"github_link": github_link},
+    )
+    emit(data, "json")
+
+
+@courses.command("gallery-titles")
+@click.argument("rows_file", type=click.File("r"))
+@click.option("--dry-run", is_flag=True, help="Validate and report without writing.")
+def gallery_titles_cmd(rows_file, dry_run: bool) -> None:
+    """Create or update project gallery title rows from a JSONL file (staff token).
+
+    One object per line: {"repo": "owner/name[/path]", "title": "...",
+    "title_source": "readme|model|repo", "is_coursework": false,
+    "confidence": "high"}. A row keyed owner/name/<path> names a project
+    folder inside a repository.
+    """
+    import json
+
+    rows = [json.loads(line) for line in rows_file if line.strip()]
+    data = get_client().post(
+        "/api/project-gallery/titles/",
+        json_body={"rows": rows, "dry_run": dry_run},
+    )
+    emit(data, "json")

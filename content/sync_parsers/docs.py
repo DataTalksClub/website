@@ -59,6 +59,64 @@ _LIQUID_RELATIVE_URL = re.compile(
     re.DOTALL,
 )
 _IMAGE_REFERENCE = re.compile(r"(?:!\[[^\]]*\]\(|src=\")([^\s)\"]+)")
+_HUB_CARD_PAGES_MAX = 20
+_HUB_CARD_TITLE_MAX = 200
+
+
+def _hub_card_pages(value, source_path: str) -> list[str]:
+    """The page titles a section's hub cards link to, in the order the source lists them.
+
+    ``hub_card_pages`` is declared once, on the page whose children are hub cards
+    (``courses/index.md``), so the docs repository -- not website code -- says
+    which pages every course card shows. It is a short list of page titles.
+    """
+
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > _HUB_CARD_PAGES_MAX:
+        base.fail("docs hub_card_pages must be a list of page titles", source_path)
+    titles: list[str] = []
+    for entry in value:
+        title = str(entry).strip() if isinstance(entry, (str, int, float)) else ""
+        if not title or len(title) > _HUB_CARD_TITLE_MAX:
+            base.fail("docs hub_card_pages must be a list of page titles", source_path)
+        if title not in titles:
+            titles.append(title)
+    return titles
+
+
+def _check_hub_card_pages(items: list[SourceItem]) -> None:
+    """Refuse a listed card page title that no hub card under that page has.
+
+    The cards match pages by title, so renaming a page in one guide would
+    otherwise drop that link from the hub without anyone noticing.
+    """
+
+    by_parent: dict[str, list[SourceItem]] = {}
+    for item in items:
+        parent_key = item.data["parent_key"]
+        if parent_key:
+            by_parent.setdefault(parent_key, []).append(item)
+    for item in items:
+        listed = item.data["record"]["hub_card_pages"]
+        if not listed:
+            continue
+        cards = [
+            child
+            for child in by_parent.get(item.data["stable_key"], [])
+            if child.data["record"]["hub_card"]
+        ]
+        available = {
+            grandchild.data["title"]
+            for card in cards
+            for grandchild in by_parent.get(card.data["stable_key"], [])
+        }
+        for title in listed:
+            if title not in available:
+                base.fail(
+                    f"docs hub_card_pages lists {title!r}, which no hub card page has",
+                    item.data["source_path"],
+                )
 
 
 def _nav_order(value) -> int:
@@ -154,6 +212,7 @@ class DocsParser:
             if parent_key is None and has_root and item.data["stable_key"] != _INDEX_STEM:
                 parent_key = _INDEX_STEM
             item.data["parent_key"] = parent_key
+        _check_hub_card_pages(items)
         # The record derives from the page's file plus every page whose title a
         # parent reference resolves to, so the change-detection checksum covers
         # the whole derived record, not just the page's own bytes.
@@ -235,6 +294,10 @@ class DocsParser:
             "nav_order": metadata.get("nav_order"),
             "has_children": bool(metadata.get("has_children")),
             "has_toc": bool(metadata.get("toc", True)),
+            # Hub layout the docs repository declares: a page drawn as a card on
+            # the /docs/ hub, and the titles of the pages every such card links to.
+            "hub_card": bool(metadata.get("hub_card")),
+            "hub_card_pages": _hub_card_pages(metadata.get("hub_card_pages"), relative),
             "permalink": builder._string(
                 metadata.get("permalink"), field="docs permalink", maximum=500, optional=True
             ),

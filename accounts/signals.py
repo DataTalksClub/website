@@ -42,6 +42,11 @@ def _record_user_session(request, user) -> None:
     session = getattr(request, "session", None)
     if session is None or getattr(user, "pk", None) is None:
         return
+    # ``login()`` has just cycled the key in memory (accounts.session_store):
+    # the mapping rides in the session's own write at the response.
+    defer = getattr(session, "defer_user_mapping", None)
+    if defer is not None and defer(user.pk):
+        return
     session_key = getattr(session, "session_key", None)
     if not session_key:
         session.save()

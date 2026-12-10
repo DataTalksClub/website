@@ -86,9 +86,11 @@ def test_operator_creates_and_disables_a_code_and_the_link_routes(page, live_ser
     try:
         public = visitor.new_page()
         public.goto(live_server.url + "/p/acme-corp/")
-        assert public.url.endswith("/community/slack/?partner=ACME-CORP") or (
-            "/accounts/login/" in public.url and "partner%3DACME-CORP" in public.url
-        )
+        # A visitor's Slack request starts on the onboarding questionnaire
+        # (#670), which carries the code and shows it prefilled.
+        assert public.url.endswith("/onboarding/slack/?partner=ACME-CORP"), public.url
+        expect(public.get_by_text("Partner code: ACME-CORP")).to_be_visible()
+        expect(public.locator('input[name="partner"]')).to_have_value("ACME-CORP")
 
         code = PartnerCode.objects.get(code="ACME-CORP")
         page.goto(live_server.url + reverse("studio:partner-code-detail", args=[code.public_id]))

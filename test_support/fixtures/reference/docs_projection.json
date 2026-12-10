@@ -11,9 +11,9 @@
   ],
   "pages": [
     {
-      "body": "# DataTalks.Club Zoomcamps Notes and Resources\n\nWelcome to the DataTalks.Club documentation hub. Browse courses, activities, and community guidelines below.\n",
-      "body_sha256": "1d3c140d20e4c8edad547a1e932e41a221a679451eae03d22dde8319eb3884db",
-      "description": "Synthetic DataTalks.Club Zoomcamps Notes and Resources page.",
+      "body": "# DataTalks.Club Docs\n\nHow our free courses and community work: Zoomcamp guides, course logistics, Slack and community guidelines, events.\n\n## Start here\n\n### Taking a course\n\nRead [Joining](/docs/courses/zoomcamp-logistics/joining/) before the cohort starts.\n\n### New to the community\n\nStart with the [Slack guide](/docs/general/slack/), then read the [Community Guidelines](/docs/general/guidelines/).\n\n### Looking for an answer\n\nSearch the [course FAQ](/faq/).\n",
+      "body_sha256": "b9c71793a9d447e20fbf950bba2194166a4479c96121012b09068af1f3b465d6",
+      "description": "Synthetic DataTalks.Club Docs page.",
       "edit_url": "https://example.invalid/edit/README.md",
       "grand_parent": null,
       "grand_parent_path": null,
@@ -26,7 +26,7 @@
       "public_path": "/docs/",
       "source_path": "README.md",
       "source_revision": "3f23e006ffdaa498bbc69697408853b6f5eb37dc",
-      "title": "DataTalks.Club Zoomcamps Notes and Resources"
+      "title": "DataTalks.Club Docs"
     },
     {
       "body": "# General\n\nGuidelines and resources that apply across every Zoomcamp course.\n",
@@ -38,7 +38,7 @@
       "has_children": true,
       "has_toc": false,
       "nav_order": 1,
-      "parent": "DataTalks.Club Zoomcamps Notes and Resources",
+      "parent": "DataTalks.Club Docs",
       "parent_path": "/docs/",
       "permalink": null,
       "public_path": "/docs/general/",
@@ -182,13 +182,18 @@
       "has_children": true,
       "has_toc": false,
       "nav_order": 2,
-      "parent": "DataTalks.Club Zoomcamps Notes and Resources",
+      "parent": "DataTalks.Club Docs",
       "parent_path": "/docs/",
       "permalink": null,
       "public_path": "/docs/courses/",
       "source_path": "courses.md",
       "source_revision": "3f23e006ffdaa498bbc69697408853b6f5eb37dc",
-      "title": "Courses"
+      "title": "Courses",
+      "hub_card_pages": [
+        "Getting Started",
+        "Curriculum",
+        "Resources"
+      ]
     },
     {
       "body": "# AI Dev Tools Zoomcamp\n\nDocumentation for the AI Dev Tools Zoomcamp course.\n",
@@ -206,7 +211,8 @@
       "public_path": "/docs/courses/ai-dev-tools-zoomcamp/",
       "source_path": "courses/ai-dev-tools-zoomcamp/index.md",
       "source_revision": "3f23e006ffdaa498bbc69697408853b6f5eb37dc",
-      "title": "AI Dev Tools Zoomcamp"
+      "title": "AI Dev Tools Zoomcamp",
+      "hub_card": true
     },
     {
       "body": "# Getting Started\n\nFor the cross-course onboarding steps, see the [Joining](/docs/courses/zoomcamp-logistics/joining/) guide before you begin.\n\n## Star the GitHub repository\n\nStar the [AI Dev Tools Zoomcamp repository](https://github.com/DataTalksClub/ai-dev-tools-zoomcamp) so you can find it again.\n",
@@ -242,7 +248,8 @@
       "public_path": "/docs/courses/ml-zoomcamp/",
       "source_path": "courses/ml-zoomcamp/index.md",
       "source_revision": "3f23e006ffdaa498bbc69697408853b6f5eb37dc",
-      "title": "Machine Learning Zoomcamp"
+      "title": "Machine Learning Zoomcamp",
+      "hub_card": true
     },
     {
       "body": "# Curriculum\n\n## Modules\n\n[Module 1: Introduction](https://github.com/DataTalksClub/machine-learning-zoomcamp/tree/main/01-intro)\n\n- Setup, basic Python\n- NumPy, Pandas intro\n\nModule 2: Machine Learning for Regression\n\n- Linear regression basics\n\nModule 3: Machine Learning for Classification\n\n- Logistic regression\n\nModule 4: Evaluation Metrics for Classification\n\n- Accuracy and confusion matrix\n\nModule 5: Deploying Machine Learning Models\n\n- Flask and Docker\n\nModule 6: Decision Trees and Ensemble Learning\n\n- Random forest, XGBoost\n\nModule 7: Neural Networks and Deep Learning\n\n- TensorFlow, Keras\n\nCapstone Project\n\n- Build and deploy an end-to-end ML project\n\n## Learning Philosophy\n\nHands-on, project-based learning drives every module.\n\n## Pace\n\nSelf-paced with optional cohort support.\n\n## Cohort Changes\n\nCohorts run periodically; content evolves each year based on community feedback.\n",
@@ -440,7 +447,8 @@
       "public_path": "/docs/courses/llm-zoomcamp/",
       "source_path": "courses/llm-zoomcamp/index.md",
       "source_revision": "3f23e006ffdaa498bbc69697408853b6f5eb37dc",
-      "title": "LLM Zoomcamp"
+      "title": "LLM Zoomcamp",
+      "hub_card": true
     },
     {
       "body": "# Resources\n\nStay informed via the [DataTalks.Club newsletter](/newsletter.html) for course announcements.\n",
@@ -470,7 +478,7 @@
       "has_children": true,
       "has_toc": false,
       "nav_order": 3,
-      "parent": "DataTalks.Club Zoomcamps Notes and Resources",
+      "parent": "DataTalks.Club Docs",
       "parent_path": "/docs/",
       "permalink": null,
       "public_path": "/docs/activities/",

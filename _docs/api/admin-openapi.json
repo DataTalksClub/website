@@ -1764,6 +1764,7 @@
           },
           "group": {
             "enum": [
+              "events",
               "observability",
               "public_media",
               "relay",
@@ -1776,6 +1777,7 @@
               "site.origin.canonical",
               "observability.cloudwatch_metric_namespace",
               "observability.cloudwatch_metric_region",
+              "events.default_stream_url",
               "observability.event_schema_version",
               "relay.transactional_dry_run",
               "public_media.max_object_bytes",
@@ -1889,6 +1891,7 @@
           },
           "group": {
             "enum": [
+              "events",
               "observability",
               "public_media",
               "relay",
@@ -1901,6 +1904,7 @@
               "site.origin.canonical",
               "observability.cloudwatch_metric_namespace",
               "observability.cloudwatch_metric_region",
+              "events.default_stream_url",
               "observability.event_schema_version",
               "relay.transactional_dry_run",
               "public_media.max_object_bytes",
@@ -1983,8 +1987,8 @@
             "items": {
               "$ref": "#/components/schemas/OperationalSetting"
             },
-            "maxItems": 12,
-            "minItems": 12,
+            "maxItems": 13,
+            "minItems": 13,
             "type": "array"
           }
         },
@@ -2009,6 +2013,7 @@
                     "site.origin.canonical",
                     "observability.cloudwatch_metric_namespace",
                     "observability.cloudwatch_metric_region",
+                    "events.default_stream_url",
                     "observability.event_schema_version",
                     "relay.transactional_dry_run",
                     "public_media.max_object_bytes",
@@ -2036,7 +2041,7 @@
               ],
               "type": "object"
             },
-            "maxItems": 12,
+            "maxItems": 13,
             "minItems": 1,
             "type": "array"
           }
@@ -2056,7 +2061,7 @@
             "items": {
               "$ref": "#/components/schemas/OperationalSettingResult"
             },
-            "maxItems": 12,
+            "maxItems": 13,
             "minItems": 1,
             "type": "array"
           }
@@ -2065,6 +2070,289 @@
           "settings",
           "replayed"
         ],
+        "type": "object"
+      },
+      "ProjectRepoListResponse": {
+        "properties": {
+          "counts": {
+            "properties": {
+              "available": {
+                "type": "integer"
+              },
+              "not_found": {
+                "type": "integer"
+              },
+              "private": {
+                "type": "integer"
+              },
+              "unknown": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "submissions": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRepoResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "counts",
+          "submissions"
+        ],
+        "type": "object"
+      },
+      "ProjectRepoResponse": {
+        "properties": {
+          "cohort": {
+            "type": "string"
+          },
+          "course": {
+            "type": "string"
+          },
+          "github_link": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "project": {
+            "type": "string"
+          },
+          "repo": {
+            "description": "owner/name; empty for a non-GitHub link",
+            "type": "string"
+          },
+          "repo_status": {
+            "enum": [
+              "available",
+              "not_found",
+              "private",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "repo_status_checked_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "repo_status_failed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updated_submission_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "course",
+          "cohort",
+          "project",
+          "repo",
+          "github_link",
+          "repo_status"
+        ],
+        "type": "object"
+      },
+      "ProjectRepoUpdateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "repo_status": {
+            "enum": [
+              "available",
+              "not_found",
+              "private",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo_status"
+        ],
+        "type": "object"
+      },
+      "ResourcePageListResponse": {
+        "properties": {
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/ResourcePageResponse"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "resources"
+        ],
+        "type": "object"
+      },
+      "ResourcePageResponse": {
+        "properties": {
+          "category": {
+            "maxLength": 60,
+            "type": "string"
+          },
+          "changed": {
+            "items": {
+              "enum": [
+                "title",
+                "page_lead",
+                "category",
+                "course_slug",
+                "preview_image",
+                "preview_alt",
+                "target_url",
+                "inside"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "course_slug": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "delivery_kind": {
+            "enum": [
+              "generated_pdf",
+              "redirect"
+            ],
+            "type": "string"
+          },
+          "dry_run": {
+            "type": "boolean"
+          },
+          "inside": {
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": "array"
+          },
+          "page_lead": {
+            "maxLength": 1000,
+            "type": "string"
+          },
+          "page_url": {
+            "format": "uri",
+            "type": "string"
+          },
+          "preview_alt": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "preview_image": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "target_url": {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 120,
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "page_url",
+          "delivery_kind",
+          "title",
+          "page_lead",
+          "category",
+          "course_slug",
+          "preview_image",
+          "preview_alt",
+          "target_url",
+          "inside"
+        ],
+        "type": "object"
+      },
+      "ResourcePageUpdateRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "maxLength": 60,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "course_slug": {
+            "maxLength": 80,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dry_run": {
+            "default": false,
+            "type": "boolean"
+          },
+          "inside": {
+            "items": {
+              "maxLength": 400,
+              "type": "string"
+            },
+            "maxItems": 8,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "page_lead": {
+            "maxLength": 1000,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview_alt": {
+            "maxLength": 200,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview_image": {
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_url": {
+            "maxLength": 2048,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "maxLength": 120,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SiteNavigation": {
@@ -2681,13 +2969,24 @@
             "enum": [
               "",
               "course",
-              "staff"
+              "staff",
+              "linkedin"
             ],
             "type": "string"
           },
           "id": {
             "format": "uuid",
             "type": "string"
+          },
+          "linkedin": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SlackLinkedInEvidence"
+              }
+            ]
           },
           "sponsor_id": {
             "format": "uuid",
@@ -2731,7 +3030,8 @@
           "approval_source",
           "who",
           "work",
-          "what"
+          "what",
+          "linkedin"
         ],
         "type": "object"
       },
@@ -2742,7 +3042,8 @@
             "enum": [
               "",
               "course",
-              "staff"
+              "staff",
+              "linkedin"
             ],
             "type": "string"
           },
@@ -3182,6 +3483,550 @@
           "joins",
           "next_after",
           "monitor"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInEvidence": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "pattern": "^DTC-[2-9A-Z]{6}$",
+            "type": "string"
+          },
+          "issue": {
+            "enum": [
+              "",
+              "missing",
+              "private",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "post_url": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "profile_url": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "reviewed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewed_by_id": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "status": {
+            "enum": [
+              "awaiting",
+              "submitted",
+              "verified",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "code",
+          "profile_url",
+          "post_url",
+          "issue",
+          "submitted_at",
+          "reviewed_at",
+          "reviewed_by_id"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "checklist": {
+            "additionalProperties": false,
+            "properties": {
+              "author_is_claimed_profile": {
+                "type": "boolean"
+              },
+              "post_matches_template_and_code": {
+                "type": "boolean"
+              },
+              "post_public": {
+                "type": "boolean"
+              },
+              "profile_identity_verified": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "post_public",
+              "author_is_claimed_profile",
+              "profile_identity_verified",
+              "post_matches_template_and_code"
+            ],
+            "type": "object"
+          },
+          "expected_status": {
+            "const": "submitted",
+            "type": "string"
+          },
+          "issue": {
+            "enum": [
+              "",
+              "missing",
+              "private",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "verify",
+              "mismatch"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome",
+          "expected_status"
+        ],
+        "type": "object"
+      },
+      "SlackLinkedInReviewResult": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "$ref": "#/components/schemas/SlackApplicationSummary"
+          },
+          "issue": {
+            "enum": [
+              "",
+              "missing",
+              "private",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "linkedin_status": {
+            "enum": [
+              "awaiting",
+              "submitted",
+              "verified",
+              "mismatched"
+            ],
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "application",
+          "linkedin_status",
+          "issue",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackMemberJoin": {
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "classification": {
+            "enum": [
+              "baseline",
+              "website_approved",
+              "review",
+              "outside_flow"
+            ],
+            "type": "string"
+          },
+          "email_present": {
+            "type": "boolean"
+          },
+          "enforcement": {
+            "enum": [
+              "observed",
+              "not_applicable",
+              "before_cutover",
+              "enqueued"
+            ],
+            "type": "string"
+          },
+          "event_id": {
+            "maxLength": 128,
+            "type": "string"
+          },
+          "event_time": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "identity_ambiguous": {
+            "type": "boolean"
+          },
+          "intended_action": {
+            "enum": [
+              "none",
+              "review",
+              "moderator_ban"
+            ],
+            "type": "string"
+          },
+          "matched_user_id": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "observe",
+              "enforce"
+            ],
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "",
+              "confirmed_legitimate",
+              "confirmed_bypass",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "outcome_recorded_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "received_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "redeliveries": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "slack_user_id": {
+            "maxLength": 32,
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "event_id",
+          "slack_user_id",
+          "event_time",
+          "received_at",
+          "classification",
+          "reason",
+          "intended_action",
+          "mode",
+          "enforcement",
+          "email_present",
+          "identity_ambiguous",
+          "matched_user_id",
+          "application_id",
+          "redeliveries",
+          "outcome",
+          "outcome_recorded_at"
+        ],
+        "type": "object"
+      },
+      "SlackMemberJoinMode": {
+        "additionalProperties": false,
+        "properties": {
+          "enforced_since": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enforcement_connected": {
+            "type": "boolean"
+          },
+          "mode": {
+            "enum": [
+              "observe",
+              "enforce"
+            ],
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "revision": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enforcement_connected",
+          "mode",
+          "enforced_since",
+          "revision",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackMemberJoinModeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_revision": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "observe",
+              "enforce"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode",
+          "expected_revision"
+        ],
+        "type": "object"
+      },
+      "SlackMemberJoinOutcomeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "enum": [
+              "confirmed_legitimate",
+              "confirmed_bypass",
+              "unknown"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "SlackMemberJoinOutcomeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "classification": {
+            "enum": [
+              "baseline",
+              "website_approved",
+              "review",
+              "outside_flow"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "intended_action": {
+            "enum": [
+              "none",
+              "review",
+              "moderator_ban"
+            ],
+            "type": "string"
+          },
+          "outcome": {
+            "enum": [
+              "confirmed_legitimate",
+              "confirmed_bypass",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "outcome_recorded_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "classification",
+          "intended_action",
+          "outcome",
+          "outcome_recorded_at",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackMemberJoinReport": {
+        "additionalProperties": false,
+        "properties": {
+          "agreement": {
+            "additionalProperties": false,
+            "properties": {
+              "agreed": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "compared": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "missed_bypass": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "review_bypass": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "review_legitimate": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unknown": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "unrecorded": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "would_ban_legitimate": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "compared",
+              "agreed",
+              "would_ban_legitimate",
+              "missed_bypass",
+              "review_legitimate",
+              "review_bypass",
+              "unknown",
+              "unrecorded"
+            ],
+            "type": "object"
+          },
+          "counts": {
+            "additionalProperties": false,
+            "properties": {
+              "classification": {
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "intended_action": {
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "outcome": {
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "classification",
+              "intended_action",
+              "outcome"
+            ],
+            "type": "object"
+          },
+          "joins": {
+            "items": {
+              "$ref": "#/components/schemas/SlackMemberJoin"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "mode": {
+            "additionalProperties": false,
+            "properties": {
+              "enforced_since": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "enforcement_connected": {
+                "type": "boolean"
+              },
+              "mode": {
+                "enum": [
+                  "observe",
+                  "enforce"
+                ],
+                "type": "string"
+              },
+              "revision": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "enforcement_connected",
+              "mode",
+              "enforced_since",
+              "revision"
+            ],
+            "type": "object"
+          },
+          "next_after": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "mode",
+          "counts",
+          "agreement",
+          "joins",
+          "next_after"
         ],
         "type": "object"
       },
@@ -12635,6 +13480,734 @@
         "x-rate-cost": 1
       }
     },
+    "/project-repos": {
+      "get": {
+        "operationId": "admin.courses.project_repos.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRepoListResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "courses.project_repos.list"
+            ]
+          }
+        ],
+        "summary": "List project submissions' repository availability (available, not_found, ...)",
+        "x-audit-action": "courses.project_repos.list",
+        "x-capability-key": "courses.project_repos.list",
+        "x-concurrency": "none",
+        "x-django-permission": "courses.view_projectsubmission",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
+    "/project-repos/{submission_id}": {
+      "patch": {
+        "operationId": "admin.courses.project_repos.update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectRepoUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRepoResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "courses.project_repos.update"
+            ]
+          }
+        ],
+        "summary": "Set a project repository's availability by hand (all its submissions)",
+        "x-audit-action": "courses.project_repos.updated",
+        "x-capability-key": "courses.project_repos.update",
+        "x-concurrency": "none",
+        "x-django-permission": "courses.change_projectsubmission",
+        "x-idempotency": "optional",
+        "x-rate-class": "write",
+        "x-rate-cost": 2
+      }
+    },
+    "/resources": {
+      "get": {
+        "operationId": "admin.resources.catalog.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcePageListResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "resources.catalog.list"
+            ]
+          }
+        ],
+        "summary": "List published resource pages",
+        "x-audit-action": "resources.catalog.list",
+        "x-capability-key": "resources.catalog.list",
+        "x-concurrency": "none",
+        "x-django-permission": "content.view_resourcepagesettings",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
+    "/resources/{slug}": {
+      "get": {
+        "operationId": "admin.resources.catalog.read",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcePageResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "resources.catalog.read"
+            ]
+          }
+        ],
+        "summary": "Read a published resource page",
+        "x-audit-action": "resources.catalog.read",
+        "x-capability-key": "resources.catalog.read",
+        "x-concurrency": "none",
+        "x-django-permission": "content.view_resourcepagesettings",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      },
+      "patch": {
+        "operationId": "admin.resources.catalog.update",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResourcePageUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcePageResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "resources.catalog.update"
+            ]
+          }
+        ],
+        "summary": "Update a published resource page",
+        "x-audit-action": "resources.catalog.updated",
+        "x-capability-key": "resources.catalog.update",
+        "x-concurrency": "none",
+        "x-django-permission": "content.change_resourcepagesettings",
+        "x-idempotency": "optional",
+        "x-rate-class": "write",
+        "x-rate-cost": 2
+      }
+    },
     "/settings": {
       "get": {
         "operationId": "site.settings.read",
@@ -13409,6 +14982,179 @@
         "x-idempotency": "none",
         "x-rate-class": "read",
         "x-rate-cost": 1
+      }
+    },
+    "/slack/applications/{application_id}/linkedin-review": {
+      "post": {
+        "operationId": "slack.applications.linkedin_review",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "application_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackLinkedInReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackLinkedInReviewResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.applications.linkedin_review"
+            ]
+          }
+        ],
+        "summary": "Verify or mark mismatched one application's LinkedIn ownership evidence",
+        "x-audit-action": "slack.applications.linkedin_review",
+        "x-capability-key": "slack.applications.linkedin_review",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
       }
     },
     "/slack/applications/{application_id}/review": {
@@ -14380,6 +16126,530 @@
         "x-idempotency": "none",
         "x-rate-class": "read",
         "x-rate-cost": 1
+      }
+    },
+    "/slack/member-joins": {
+      "get": {
+        "operationId": "slack.member_joins.report",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "classification",
+            "schema": {
+              "enum": [
+                "baseline",
+                "website_approved",
+                "review",
+                "outside_flow"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "schema": {
+              "enum": [
+                "unrecorded",
+                "confirmed_legitimate",
+                "confirmed_bypass",
+                "unknown"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackMemberJoinReport"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.member_joins.report"
+            ]
+          }
+        ],
+        "summary": "Compare Dapier-reported Slack joins, their classification and recorded outcomes",
+        "x-audit-action": "slack.member_joins.report",
+        "x-capability-key": "slack.member_joins.report",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
+    "/slack/member-joins/mode": {
+      "post": {
+        "operationId": "slack.member_joins.mode",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackMemberJoinModeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackMemberJoinMode"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.member_joins.mode"
+            ]
+          }
+        ],
+        "summary": "Switch Slack join checks between observe and enforce",
+        "x-audit-action": "slack.member_joins.mode",
+        "x-capability-key": "slack.member_joins.mode",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.manage_join_enforcement",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
+      }
+    },
+    "/slack/member-joins/{join_id}/outcome": {
+      "post": {
+        "operationId": "slack.member_joins.outcome",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "join_id",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackMemberJoinOutcomeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackMemberJoinOutcomeResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.member_joins.outcome"
+            ]
+          }
+        ],
+        "summary": "Record the actual outcome of one reported Slack join",
+        "x-audit-action": "slack.member_joins.outcome",
+        "x-capability-key": "slack.member_joins.outcome",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
       }
     },
     "/slack/members/{slack_user_id}/slack-status": {

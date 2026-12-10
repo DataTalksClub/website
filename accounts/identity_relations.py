@@ -25,6 +25,9 @@ _MANDATORY_RELATIONS = (
     AccountRelationSpec("slack_access.Application", "approved_by", "provenance_alias"),
     AccountRelationSpec("slack_access.Decision", "actor", "provenance_alias"),
     AccountRelationSpec("slack_access.InviteDestination", "rotated_by", "provenance_alias"),
+    AccountRelationSpec("slack_access.LinkedInEvidence", "reviewed_by", "provenance_alias"),
+    AccountRelationSpec("slack_access.MemberJoinEvent", "matched_user", "reparent"),
+    AccountRelationSpec("slack_access.MemberJoinEvent", "outcome_recorded_by", "provenance_alias"),
     AccountRelationSpec(
         "accounts.User_groups",
         "user",
@@ -78,6 +81,10 @@ _MANDATORY_RELATIONS = (
     # code's creator is staff provenance.
     AccountRelationSpec("partners.PartnerRedemption", "user", "reparent"),
     AccountRelationSpec("partners.PartnerCode", "created_by", "provenance_alias"),
+    # The entrance questionnaire answers and the onboarding requests follow
+    # the person; a one-to-one answer collision fails a merge closed.
+    AccountRelationSpec("onboarding.EntranceAnswers", "user", "reparent"),
+    AccountRelationSpec("onboarding.PendingIntent", "user", "reparent"),
     AccountRelationSpec("account.EmailAddress", "user", "verified_only"),
     AccountRelationSpec("socialaccount.SocialAccount", "user", "verified_only"),
     # D3.3: the rest of this tuple was found by deriving the guard from
@@ -220,6 +227,32 @@ def _validate_relation(spec: AccountRelationSpec) -> None:
         raise LookupError(f"{spec.key} must reference the account")
 
 
+def installed_announcement_relations() -> tuple[AccountRelationSpec, ...]:
+    """Service-announcement account relations, classified only where installed.
+
+    Both are nullable ``SET_NULL`` foreign keys, so deleting an account never
+    deletes announcement history.  The author is provenance (the announcement
+    keeps its own text and audit trail; the author alias follows a merge), the
+    recipient row keeps its own address and its account link follows the
+    surviving account.  Pins that predate the models classify nothing, so the
+    stale-entry guard stays quiet on them.
+    """
+
+    mail = apps.get_app_config("cb_mail")
+    specs = []
+    if mail.models.get("serviceannouncement") is not None:
+        specs.append(
+            AccountRelationSpec("cb_mail.ServiceAnnouncement", "author", "provenance_alias")
+        )
+    if mail.models.get("serviceannouncementrecipient") is not None:
+        specs.append(
+            AccountRelationSpec("cb_mail.ServiceAnnouncementRecipient", "user", "reparent")
+        )
+    for spec in specs:
+        _validate_relation(spec)
+    return tuple(specs)
+
+
 def installed_account_relations() -> tuple[AccountRelationSpec, ...]:
     """Activate only the reviewed optional history model; fail closed on drift."""
     for spec in _MANDATORY_RELATIONS:
@@ -227,10 +260,10 @@ def installed_account_relations() -> tuple[AccountRelationSpec, ...]:
     curriculum = apps.get_app_config("cb_curriculum")
     model = curriculum.models.get("courseenrollment")
     if model is None:
-        return _MANDATORY_RELATIONS
+        return _MANDATORY_RELATIONS + installed_announcement_relations()
     optional = AccountRelationSpec("cb_curriculum.CourseEnrollment", "user", "reparent")
     _validate_relation(optional)
-    return _MANDATORY_RELATIONS + (optional,)
+    return _MANDATORY_RELATIONS + (optional,) + installed_announcement_relations()
 
 
 ACCOUNT_RELATIONS = installed_account_relations()

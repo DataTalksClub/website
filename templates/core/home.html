@@ -335,7 +335,7 @@
         grid-template-rows: subgrid;
         overflow: hidden;
         row-gap: 0;
-        transition: border-color 0.12s ease, translate 0.12s ease;
+        transition: border-color 0.12s ease;
       }
 
       @media (hover: hover) and (pointer: fine) {
@@ -639,11 +639,6 @@
           grid-template-columns: minmax(0, 1.45fr) minmax(15rem, 1fr);
         }
 
-        /* No build-items panel to sit beside -- let the main column take the row
-           instead of leaving an empty second track. */
-        .featured.featured-solo {
-          grid-template-columns: minmax(0, 1fr);
-        }
       }
 
       @media (min-width: 75rem) {
@@ -673,7 +668,7 @@
       <section class="band band-cream hero" aria-labelledby="hero-heading">
         <div class="shell hero-grid">
           <div>
-            <h1 id="hero-heading">Learn the fundamentals. Build real projects. Share your work.</h1>
+            <h1 id="hero-heading">Free courses and a community for learning data and AI</h1>
             {% if tour_content.hero_intro %}
               {% comment %}
                 The About page's own one-line definition (the same published record the
@@ -699,14 +694,14 @@
         <div class="shell">
           <div class="band-head">
             <div>
-              <h2 id="climb-heading">From following tutorials to building your own projects.</h2>
+              <h2 id="climb-heading">Three stages of a course</h2>
               <p>Take a free course in data or AI, learn alongside others, and put your skills into a project of your own.</p>
             </div>
           </div>
           <div class="card-grid card-grid-3">
-            {% include "core/_stage_card.html" with step_index=1 heading="Where do I go from here?" description="I want to learn a new area of data or AI, and tutorials alone won't get me there." illustration_template="core/_home_illustration.html" illustration_variant="stuck" %}
-            {% include "core/_stage_card.html" with step_index=2 heading="I’m building, with help" description="I put each lesson into practice, with a community to help when I get stuck." illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
-            {% include "core/_stage_card.html" with step_index=3 heading="I built this. What’s next?" description="I’ve built a working project I’m proud of. Now I’m ready for the next one." illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
+            {% include "core/_stage_card.html" with step_index=1 heading="Pick an area to learn" description="You want to learn a new area of data or AI, and tutorials alone haven't been enough." illustration_template="core/_home_illustration.html" illustration_variant="stuck" %}
+            {% include "core/_stage_card.html" with step_index=2 heading="Practice each lesson with help from the community" description="You do the homework for each lesson, and people in Slack help when you get stuck." illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
+            {% include "core/_stage_card.html" with step_index=3 heading="Finish with a working project" description="You finish with a working project you can show, and you can pick the next course." illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
           </div>
         </div>
       </section>
@@ -719,11 +714,7 @@
             </div>
           </div>
           {% if featured_catalog_entry %}
-          {% if featured_build_items %}
           <div class="featured" data-featured-course>
-          {% else %}
-          <div class="featured featured-solo" data-featured-course>
-          {% endif %}
             <div class="featured-main">
               <span class="chip chip-ink">New cohort</span>
               <h3>{{ featured_catalog_entry.title }}</h3>
@@ -766,6 +757,11 @@
                 </a>
               </div>
             </div>
+            {% comment %}
+              The second track is never left empty: with no build items the
+              course's own drawing sits there (`.featured-art`), so the short
+              story does not stretch across a half-empty slab.
+            {% endcomment %}
             {% if featured_build_items %}
               <aside class="featured-build">
                 <h4>What you'll build</h4>
@@ -777,6 +773,10 @@
                   {% endfor %}
                 </ul>
               </aside>
+            {% else %}
+              <div class="featured-art" aria-hidden="true">
+                {% include "core/_course_illustration.html" with family_slug=featured_catalog_entry.family sizes="(max-width: 55.99rem) 15rem, 240px" loading="lazy" only %}
+              </div>
             {% endif %}
           </div>
           {% endif %}
@@ -984,7 +984,7 @@
           <div class="shell">
             <div class="band-head">
               <div>
-                <h2 id="sponsors-heading">Our Sponsors</h2>
+                <h2 id="sponsors-heading">Our sponsors</h2>
                 <p>Organizations that help us keep practical learning free and open.</p>
               </div>
             </div>
@@ -1038,9 +1038,9 @@
           <div>
             <h2 id="closing-heading">
               {% if course_family_count %}
-                One free account. {{ course_family_word|capfirst }} course{{ course_family_count|pluralize }}. 155,000+ subscribers and 100,000+ in Slack.
+                {{ course_family_word|capfirst }} free course{{ course_family_count|pluralize }}, 155,000+ subscribers and 100,000+ people in Slack
               {% else %}
-                One free account. 155,000+ subscribers and 100,000+ in Slack.
+                155,000+ subscribers and 100,000+ people in Slack
               {% endif %}
             </h2>
             <p>

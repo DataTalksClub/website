@@ -26,25 +26,10 @@
       </section>
 
       {% for section in faq_sections %}
-        <section
-          class="band band-lavender faq-section"
-          id="section-{{ section.id }}"
-          aria-labelledby="section-{{ section.id }}-heading"
-        >
-          <div class="shell faq-shell">
-            <div class="band-head">
-              <div>
-                <h2 id="section-{{ section.id }}-heading">{{ section.name }}</h2>
-                <p>
-                  {{ section.questions|length }} question{{ section.questions|length|pluralize }}
-                </p>
-              </div>
-            </div>
-            {% include "core/_faq.html" with items=section.questions permalinks=True structured_data=False %}
-            <p class="band-more">
-              <a class="band-link" href="#faq-contents">Back to contents ↑</a>
-            </p>
+        <div class="band band-lavender">
+          <div class="shell">
+            {% include "core/_faq.html" with items=section.questions heading=section.name heading_id="section-"|add:section.id|add:"-heading" count=True section_id="section-"|add:section.id section_class="faq-section" closing_url="#faq-contents" closing_label="Back to contents ↑" permalinks=True structured_data=False only %}
           </div>
-        </section>
+        </div>
       {% endfor %}
       {% faq_structured_data faq_questions %}

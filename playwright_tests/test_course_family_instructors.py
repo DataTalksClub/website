@@ -2,7 +2,8 @@
 
 Owner feedback 2026-12-09: the Instructors chapter is "the usual way we
 include people to events" (``public/_person_about.html``), but compact -- a
-face, the linked name, a role and at most one short sentence, in a grid.
+face, the linked name, a role and at most one short sentence, in a grid; face
+and name are one link that opens the profile in a new tab.
 What only a browser can answer: the grid sets them side by side on a desktop
 and one a row on a 360px phone with no horizontal scroll, and an instructor
 without a profile keeps the initials fallback.
@@ -66,10 +67,16 @@ def test_instructors_use_the_event_speakers_people_block(
     expect(people).to_have_count(2)
 
     profile = people.filter(has_text=PROFILE_NAME)
-    expect(profile.get_by_role("link", name=PROFILE_NAME, exact=True)).to_have_attribute(
-        "href", "/people/synthetic-rich-profile.html"
-    )
-    expect(profile.locator("img.person-chip-portrait")).to_have_count(1)
+    # Face, name and role are one link (one tab stop) that opens the profile
+    # in a new tab (owner 2026-12-09, "let's open these in new window").
+    links = profile.get_by_role("link")
+    expect(links).to_have_count(1)
+    link = links.first
+    expect(link).to_contain_text(PROFILE_NAME)
+    expect(link).to_have_attribute("href", "/people/synthetic-rich-profile.html")
+    expect(link).to_have_attribute("target", "_blank")
+    expect(link).to_have_attribute("rel", "noopener")
+    expect(link.locator("img.person-chip-portrait")).to_have_count(1)
     expect(profile.locator(".person-about-bio")).to_have_text(PROFILE_BIO)
     expect(profile.locator(".person-about-links")).to_have_count(0)
 

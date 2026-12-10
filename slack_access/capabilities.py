@@ -80,6 +80,8 @@ def _capability(
             "scope_token",
             "invite_url",
             "dtc_display_name",
+            "profile_url",
+            "post_url",
         ),
         test_factory=_factory,
         function_policy=staff_or_active_principal,
@@ -105,6 +107,17 @@ APPLICATION_REVIEW = _capability(
     command=True,
     request_schema="SlackReviewRequest",
     fields=("action", "expected_state"),
+)
+LINKEDIN_REVIEW = _capability(
+    "slack.applications.linkedin_review",
+    "Verify or mark mismatched one application's LinkedIn ownership evidence",
+    services.review_linkedin_evidence,
+    "studio:slack-linkedin-review",
+    "applications/{application_id}/linkedin-review",
+    "SlackLinkedInReviewResult",
+    command=True,
+    request_schema="SlackLinkedInReviewRequest",
+    fields=("outcome", "issue", "checklist", "expected_status"),
 )
 BRANCH_PREVIEW = _capability(
     "slack.branches.preview",
@@ -171,6 +184,7 @@ DESTINATION_ROTATE = _capability(
 SLACK_CAPABILITIES = (
     APPLICATION_LIST,
     APPLICATION_REVIEW,
+    LINKEDIN_REVIEW,
     BRANCH_PREVIEW,
     BRANCH_SUSPEND,
     SLACK_STATUS,

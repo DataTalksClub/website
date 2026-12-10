@@ -67,8 +67,8 @@
         <section class="family-chapter family-transformation" aria-labelledby="transformation-heading">
           <div class="band-head">
             <div>
-              <h2 id="transformation-heading">Build your way to a working project</h2>
-              <p>Three stages from your first question to something you can show.</p>
+              <h2 id="transformation-heading">Three stages of the course</h2>
+              <p>Where you start, what you practice, and the project you finish with.</p>
             </div>
           </div>
           <ol class="card stage-list" role="list">
@@ -98,11 +98,13 @@
             linked to the profile, role and at most one short sentence --
             no full bio, topics or outside links (owner feedback 2026-12-09,
             "too verbose").  A grid: three a row on a desktop, two on a
-            tablet, one on a phone (.card-grid-3).
+            tablet, one on a phone (.card-grid-3).  Each person is one link,
+            face and name together, opening the profile in a new tab (owner
+            2026-12-09, "let's open these in new window").
           {% endcomment %}
           <div class="card-grid card-grid-3 person-about-list family-instructor-grid">
             {% for instructor in family_instructors %}
-              {% include "public/_person_about.html" with person=instructor role=instructor.role bio_text=instructor.line only %}
+              {% include "public/_person_about.html" with person=instructor role=instructor.role bio_text=instructor.line new_tab=True only %}
             {% endfor %}
           </div>
         </section>
@@ -133,7 +135,7 @@
         <section class="family-chapter family-proof-section" aria-labelledby="built-heading">
           <div class="band-head">
             <div>
-              <h2 id="built-heading">See what people have built</h2>
+              <h2 id="built-heading">Learner projects</h2>
               {% if family_submissions_fact %}
                 <p>{{ family_submissions_fact }} submitted by learners so far.</p>
               {% endif %}
@@ -289,27 +291,12 @@
         </section>
       {% endif %}
 
-      {% if family_faq_questions or family_has_a_real_cohort or course_family.faq_document_url %}
-        <section class="family-chapter family-faq" aria-labelledby="faq-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="faq-heading">Questions before you start?</h2>
-            </div>
-          </div>
-          {% if family_faq_questions or family_has_a_real_cohort %}
-            {% faq items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
-              {% if family_has_a_real_cohort %}
-                {% include "courses/_common_faq_items.html" %}
-              {% endif %}
-            {% endfaq %}
-          {% elif course_family.faq_document_url %}
-            <p class="family-empty">This course keeps its own frequently asked questions.</p>
-            <a
-              class="band-link"
-              href="{{ course_family.faq_document_url }}"
-              target="_blank"
-              rel="noopener noreferrer"
-            >Course FAQ →</a>
+      {% if family_faq_questions or family_has_a_real_cohort %}
+        {% faq heading="Questions before you start?" section_class="family-chapter family-faq" items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
+          {% if family_has_a_real_cohort %}
+            {% include "courses/_common_faq_items.html" %}
           {% endif %}
-        </section>
+        {% endfaq %}
+      {% elif course_family.faq_document_url %}
+        {% faq heading="Questions before you start?" section_class="family-chapter family-faq" closing="This course keeps its own frequently asked questions." closing_url=course_family.faq_document_url closing_label="Course FAQ →" closing_external=True %}{% endfaq %}
       {% endif %}

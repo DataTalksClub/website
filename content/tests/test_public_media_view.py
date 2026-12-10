@@ -619,3 +619,187 @@ class LegacyPartnerLogoTests(TestCase):
         }
         published = {record["public_path"] for record in catalogue.media()}
         self.assertEqual(restored & published, set())
+
+
+def _media_writes(redis_set: Any) -> list[str]:
+    """Shared-cache writes that carry image bytes (other caches may write their own keys)."""
+
+    return [
+        str(call.args[0])
+        for call in redis_set.call_args_list
+        if str(call.args[0]).startswith(("media_original:", "media_variant:"))
+        or any(isinstance(value, bytes) and len(value) > 1024 for value in call.args[1:2])
+    ]
+
+
+class _DiskTierMixin:
+    """Point the shared disk tier (content.media_disk_tier) at a temporary directory."""
+
+    def _enable_tier(self) -> Path:
+        from content import media_disk_tier
+
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)  # type: ignore[attr-defined]
+        root = Path(holder.name) / "image-tier"
+        override = override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=root)
+        override.enable()
+        self.addCleanup(override.disable)  # type: ignore[attr-defined]
+        media_disk_tier.reset_state()
+        self.addCleanup(media_disk_tier.reset_state)  # type: ignore[attr-defined]
+        return root
+
+
+class OriginalDiskTierTests(_DiskTierMixin, TestCase):
+    """Originals come from the shared disk tier, never stored in Redis (intake fb007a68)."""
+
+    IMAGE_PATH = LARGEST_OBJECT_PATH
+
+    def setUp(self) -> None:
+        super().setUp()
+        clear_original_cache()
+        caches["default"].clear()
+        self.store = _CountingStore()
+        patcher = patch("content.public_views.media_store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.record = catalogue.media_at(self.IMAGE_PATH)
+        assert self.record is not None
+        self.checksum = self.store.expected_checksum(self.record)
+        self.payload = self.store.fetch(self.record).payload
+        self.store.fetches = 0
+
+    def test_a_worker_placed_original_is_served_without_store_read_or_redis_write(self) -> None:
+        from content import media_disk_tier
+
+        root = self._enable_tier()
+        self.assertTrue(media_disk_tier.write_original(self.checksum, self.payload))
+        # Checksum-named, sharded by its first two hex digits: no request path on disk.
+        self.assertTrue((root / self.checksum[:2] / self.checksum).is_file())
+
+        with patch.object(caches["default"], "set") as redis_set:
+            response = self.client.get(self.IMAGE_PATH)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(_body(response), self.payload)
+        self.assertEqual(self.store.fetches, 0)
+        self.assertEqual(_media_writes(redis_set), [])
+
+    def test_a_tier_miss_falls_back_to_the_store_and_fills_the_tier(self) -> None:
+        root = self._enable_tier()
+
+        with patch.object(caches["default"], "set") as redis_set:
+            first = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.store.fetches, 1)
+        self.assertEqual(_media_writes(redis_set), [])
+        self.assertEqual((root / self.checksum[:2] / self.checksum).read_bytes(), self.payload)
+
+        clear_original_cache()  # Another replica: only the disk tier is warm.
+        second = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(_body(second), self.payload)
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_a_tier_file_that_does_not_match_its_name_is_a_miss(self) -> None:
+        root = self._enable_tier()
+        corrupted = root / self.checksum[:2] / self.checksum
+        corrupted.parent.mkdir(parents=True)
+        corrupted.write_bytes(b"not the original")
+
+        response = self.client.get(self.IMAGE_PATH)
+
+        self.assertEqual(_body(response), self.payload)
+        self.assertEqual(self.store.fetches, 1)
+
+    def test_an_absent_mount_is_a_no_op(self) -> None:
+        from content import media_disk_tier
+
+        with override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=Path("/nonexistent-mount/image-tier")):
+            media_disk_tier.reset_state()
+            self.addCleanup(media_disk_tier.reset_state)
+            self.assertIsNone(media_disk_tier.tier_root())
+            self.assertFalse(media_disk_tier.write_original(self.checksum, self.payload))
+            self.assertIsNone(media_disk_tier.read_original(self.checksum))
+            response = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(_body(response), self.payload)
+        self.assertEqual(self.store.fetches, 1)
+        self.assertFalse(Path("/nonexistent-mount").exists())
+
+    def test_without_a_tier_only_small_originals_reach_the_shared_redis(self) -> None:
+        from content import media_store as store_module
+
+        assert self.record is not None
+        record = dict(self.record)
+        for size, stored in ((64 * 1024, True), (64 * 1024 + 1, False), (170 * 1024, False)):
+            with self.subTest(size=size):
+                clear_original_cache()
+                caches["default"].clear()
+                payload = os.urandom(size)
+                checksum = hashlib.sha256(payload).hexdigest()
+                with (
+                    patch.object(self.store, "expected_checksum", return_value=checksum),
+                    patch.object(store_module, "read_media_object", return_value=payload),
+                ):
+                    self.assertEqual(
+                        store_module.read_media_object_cached(self.store, record), payload
+                    )
+                shared_key = store_module._original_shared_key(self.store, checksum)
+                self.assertEqual(caches["default"].get(shared_key) is not None, stored)
+
+
+@override_settings(CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH=True)
+class MediaIndexOffTheRequestTests(_DiskTierMixin, TestCase):
+    """An image request runs no SQL: the media index refreshes off the request."""
+
+    IMAGE_PATH = LARGEST_OBJECT_PATH
+
+    def setUp(self) -> None:
+        super().setUp()
+        clear_original_cache()
+        caches["default"].clear()
+        self.store = MemoryMediaStore()
+        patcher = patch("content.public_views.media_store", return_value=self.store)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        from content import media_disk_tier
+
+        self._enable_tier()
+        record = catalogue.media_at(self.IMAGE_PATH)  # The gunicorn warm-up's build.
+        assert record is not None
+        media_disk_tier.write_original(
+            self.store.expected_checksum(record), self.store.fetch(record).payload
+        )
+        self.holder = catalogue._MEDIA_INDEX_HOLDER
+        self.addCleanup(self.holder.clear)
+
+    def test_a_warm_image_request_runs_no_statement(self) -> None:
+        with self.assertNumQueries(0):
+            response = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_sync_stamp_change_rebuilds_off_the_request(self) -> None:
+        import time as time_module
+
+        moved = (10**6, "2099-01-01 00:00:00+00:00")
+        started: list[Any] = []
+
+        class _CapturedThread:
+            def __init__(self, *, target: Any, name: str, daemon: bool) -> None:
+                self.target = target
+
+            def start(self) -> None:
+                started.append(self.target)
+
+        self.holder._checked_at = time_module.monotonic() - 3600  # The stamps are due.
+        with (
+            patch("content.catalogue.synced_stamp", return_value=moved),
+            patch("content.catalogue.threading.Thread", _CapturedThread),
+        ):
+            with self.assertNumQueries(0):
+                response = self.client.get(self.IMAGE_PATH)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(len(started), 1)
+            # The background thread's work (run here on the test connection).
+            with patch("content.catalogue._media_index", return_value={"x": {}}) as rebuild:
+                self.holder.refresh()
+            rebuild.assert_called_once_with(moved, moved)
+            self.holder._refreshing = False

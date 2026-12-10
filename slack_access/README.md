@@ -22,7 +22,27 @@ A reviewer needs an active staff session, `core.access_studio`, and explicit
 Approval is staff-only for everyone (#670). Nothing else approves: course
 enrollment or registration, events, downloads, newsletter signup and partner
 codes leave a request pending. Staff approval requires a member invitation or
-vouch (`review()` refuses an application with no accountable sponsor).
+vouch, or reviewer-verified LinkedIn ownership evidence (`review()` refuses an
+application with neither).
+
+## LinkedIn ownership route (#670)
+
+Every request gets one `LinkedInEvidence` row with a short one-time code
+(`DTC-XXXXXX`, a bijection of the application pk, so unique without a lookup;
+older requests get theirs from a POST on the request page). The request page
+shows the exact post template with the code on the final line and the daily
+review note, and takes the post URL (required) and profile URL (optional) (`services.clean_linkedin_url`: `https` on `linkedin.com`,
+`/posts/` or `/feed/update/urn:li:` for posts, `/in/` for profiles; query and
+fragment dropped). Reviewers verify (every `services.LINKEDIN_CHECKLIST` SOP item true, the
+same keys as a `checklist` object in the API; reviewer
+and time recorded) or mark mismatched with `missing`, `private` or `mismatched`
+in the Studio queue or through
+`POST /api/v1/admin/slack/applications/<id>/linkedin-review`
+(`slack.applications.linkedin_review`, `slack_access.review_applications`). A
+mismatched request stays pending and the applicant resubmits. Approval on
+verified evidence without a sponsor records `approval_source="linkedin"`, sends
+the same approval email and 24-hour invite, and never creates an invitation
+edge. The audit row and replay record carry no URLs or code.
 
 On approval the site mints one **DTC invite** (account-bound, single-use, valid
 24 hours from issue) and records one `slack-access` approval email carrying it.
@@ -120,3 +140,34 @@ website mutations admit at most 30 attempts per identity per minute using portab
 database write fences. Throttles return 429 plus Retry-After, storage failure 503;
 repeated vouch confirmation never appends another decision. Counter rows store
 only a hashed subject/current window and expire after one day of inactivity.
+
+## Dapier join callback (#670, observation first)
+
+`POST /api/slack/member-joined` (`slack_access/join_views.py`) receives Slack
+`team_join` from the Dapier workflow `website-slack-member-joined`:
+`{"workspace_id","slack_user_id","event_id","event_time","email"|null}` with
+`Authorization: Bearer <token>`. The token must belong to an active *service*
+principal with explicit `slack_access.ingest_member_joins` and carry the
+`slack.member_joins.ingest` scope. `201` new, `200` duplicate or delayed (stored
+classification returned, nothing repeated), `400` schema, `401`/`403` auth,
+`413` > 4 KiB, `415` media type, `422` other workspace (nothing recorded), `503`
+`SLACK_WORKSPACE_ID` unset. One `MemberJoinEvent` per `event_id` and per
+(workspace, member). The email is used only for matching and never stored or
+logged. The policy and its reason codes are documented in `slack_access/joins.py`.
+
+Mode is the operational setting `slack_join_enforcement` (`observe` default,
+`enforce`), switched at `/studio/slack/joins/callback/` or
+`POST /api/v1/admin/slack/member-joins/mode` with explicit
+`slack_access.manage_join_enforcement`. Observe records the intended action
+(`none`/`review`/`moderator_ban`) and acts on nothing. Until W4b sets
+`slack_access.enforcement.CONNECTED = True`, selecting `enforce` is refused (409
+`enforcement_not_connected`) and Studio shows the switch disabled. Once connected, enforce calls
+`slack_access.enforcement.enqueue` (a no-op until W4b) once, only for outside-flow
+joins with `event_time` at or after the moment the setting became `enforce`.
+The same page and `/api/v1/admin/slack/member-joins` show totals, recent joins and
+agreement with the operator-recorded outcome
+(`POST .../member-joins/<id>/outcome`).
+
+Issue the Dapier token with
+`uv run --frozen python manage.py slack_join_callback_credential [--revoke-previous]`:
+the token is printed once on stdout, metadata on stderr; it expires after 89 days.

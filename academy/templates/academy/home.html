@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load static %}
+{% load static academy_text %}
 {% comment %}
   The Academy home page (/academy/), built section by section on the Academy
   home blueprint (_docs/design/landing-pages.md) in the course family
@@ -180,15 +180,7 @@
   {% endif %}
 
   {% if data.faq and home_faq %}
-    <section class="academy-section academy-band band-cream" id="questions" aria-labelledby="faq-heading">
-      <div class="band-head">
-        <div>
-          <h2 id="faq-heading">{{ data.faq.heading }}</h2>
-        </div>
-      </div>
-      {% include "core/_faq.html" with items=home_faq closing_url=faq_path closing_label=data.faq.link_label|add:" →" %}
-      {% include "academy/_contact.html" %}
-    </section>
+    {% include "core/_faq.html" with items=home_faq heading=data.faq.heading section_id="questions" section_class="academy-section academy-band band-cream" closing_url=faq_path closing_label=data.faq.link_label|add:" →" closing_html=shared.contact|academy_inline request=request only %}
   {% endif %}
 
   {% include "academy/_admission.html" with band="band-lavender" %}

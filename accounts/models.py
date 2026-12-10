@@ -181,13 +181,13 @@ class Token(models.Model):
     key = models.CharField(max_length=40, primary_key=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
 
+    def __str__(self):
+        return self.key
+
     def save(self, *args, **kwargs):
         if not self.key:
             self.key = secrets.token_urlsafe(16)
         super().save(*args, **kwargs)
-
-    def __str__(self):
-        return self.key
 
 
 class UserSession(models.Model):
@@ -350,6 +350,8 @@ class CourseInterestSignup(models.Model):
     course_slug = models.SlugField(max_length=80)
     #: The worksheet the signup was made beside (``downloads/<slug>.yaml``).
     download_slug = models.SlugField(max_length=120)
+    #: Validated resource contact fields, private to this email-confirmation record.
+    contact_details = models.JSONField(default=dict, blank=True)
     consent_version = models.CharField(max_length=40)
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)

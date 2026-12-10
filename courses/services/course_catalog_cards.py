@@ -128,15 +128,17 @@ class CatalogCard:
     def facts(self) -> tuple[str, ...]:
         """The card's facts line -- level, length, state -- only what the records hold.
 
-        Level and length are the family's curated catalogue fields; the last
-        fact is the family's state today (``courses.course_state``), the same
-        decision the family page's hero reads.  The length stays in weeks
-        ("19 weeks"), the unit the card was approved with.
+        Level is the family's curated catalogue field; the length is the
+        family's ``Course.duration_weeks`` (modules and projects to pass), the
+        number its page says too; the last fact is the family's state today
+        (``courses.course_state``), the same decision the family page's hero
+        reads.  The length stays in weeks ("16 weeks"), the unit the card was
+        approved with.
         """
 
         family = self.family
         level = family.get_catalog_level_display() if family.catalog_level else ""
-        count = family.catalog_duration_weeks
+        count = family.duration_weeks
         weeks = f"{count} week{'' if count == 1 else 's'}" if count else ""
         return tuple(fact for fact in (level, weeks, self.format_label) if fact)
 
@@ -216,6 +218,9 @@ def course_catalog_cards(
     last_deadlines = cohort_last_deadlines(
         cohort.pk for card in family_cards for cohort in card.cohorts
     )
+    # Every family's length (modules and projects to pass) in two reads, and
+    # set now so a card kept in the shared public cache carries it.
+    Course.prime_duration_weeks((card.family, card.cohorts) for card in family_cards)
     catalog_cards = []
     for card in family_cards:
         registration = family_registration(

@@ -12,13 +12,19 @@ member, in the default cache, and is dropped:
   dismissals) -- now and again after the write
   commits.  The registration confirm paths flip rows with a queryset
   ``UPDATE`` (no ``post_save``) and call ``forget_member_home`` themselves;
-* when any public content write bumps the anonymous page-cache generation
-  (cohorts, homework, projects, units, campaigns), and on a release that
-  changes the context's shape -- ``MEMBER_HOME_CACHE_VERSION``, a migration or
-  the source of the module that builds it (``courses.services.member_home``)
-  -- because both are part of the key check.  Any other release keeps the
-  entry: with ~6 releases an hour and the release in the stamp, the cache
-  almost never hit (intake 949f18e6: 0 hits / 15 misses in one hour);
+* when a course write commits (cohorts, homework, projects, units, campaigns:
+  the page cache's course families, ``core.page_cache.family_generation``),
+  and on a release that changes the context's shape --
+  ``MEMBER_HOME_CACHE_VERSION``, a migration or the source of the module that
+  builds it (``courses.services.member_home``) -- because both are part of the
+  key check.  Any other release keeps the entry: with ~6 releases an hour and
+  the release in the stamp, the cache almost never hit (intake 949f18e6: 0
+  hits / 15 misses in one hour).  Writes the context never reads (articles,
+  events, settings) keep it too: keyed on the whole page-cache generation,
+  only ~19% of renders hit on 9 Dec 2026 (intake 3d5da444);
+* at the top of every UTC hour (the hour is in the stamp): "due soon",
+  open-homework and cohort-state items are computed from the clock, so a
+  deadline that passes stops showing within the hour;
 * when the account's checklist inputs (dismissals, address) differ from those
   the entry was built for.
 
@@ -39,15 +45,17 @@ from typing import Any
 from django.conf import settings
 from django.core.cache import caches
 from django.db import transaction
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
 #: Bump when the shape of the cached context changes.
 MEMBER_HOME_CACHE_VERSION = 1
 #: Seconds a built context is served.  The member's own writes drop it at once
-#: (signals below), so the TTL only bounds staleness from writes that bypass
-#: them; 45 s meant a repeat visit almost always missed (intake 949f18e6).
-MEMBER_HOME_CONTEXT_TTL = 15 * 60
+#: (signals below) and the hour in the stamp retires it at the next hour, so
+#: the TTL only bounds staleness from writes that bypass both; 45 s, then
+#: 15 min, meant a repeat visit mostly missed (intakes 949f18e6, 3d5da444).
+MEMBER_HOME_CONTEXT_TTL = 60 * 60
 _KEY_PREFIX = "member-home"
 
 
@@ -72,15 +80,23 @@ def _fingerprint(user: Any) -> str:
     return hashlib.sha256(raw).hexdigest()[:24]
 
 
-def _stamp() -> tuple[str, str] | None:
-    """The context's shape and the content generation it was built under."""
+def _families() -> tuple[str, ...]:
+    """The page-cache families whose rows the context reads."""
 
-    from core.page_cache import cache_generation
+    from core.page_cache import COURSE_CATALOGUE_FAMILY, COURSES_FAMILY
 
-    generation = cache_generation()
+    return (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY)
+
+
+def _stamp() -> tuple[str, str, str] | None:
+    """The context's shape, the course generation and the UTC hour it was built in."""
+
+    from core.page_cache import family_generation
+
+    generation = family_generation(_families())
     if generation is None:
         return None
-    return (_shape_scope(), generation)
+    return (_shape_scope(), generation, timezone.now().strftime("%Y-%m-%dT%H"))
 
 
 def _shape_scope() -> str:

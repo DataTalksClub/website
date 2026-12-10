@@ -13,11 +13,13 @@
   * `links` -- items with `label`, `url` and `icon` (see core/_social_icon.html);
   * `other_episodes` -- items with `title`, `public_path`, `season_episode`;
   * `name_hidden` -- the section heading already names the one person, so the
-    chip keeps the face and role and gives the name to screen readers only.
+    chip keeps the face and role and gives the name to screen readers only;
+  * `new_tab` -- the chip is one link (face, name, role) that opens the
+    profile in a new tab (a course page's instructors).
 {% endcomment %}
 <article class="person-about">
   <div class="person-chip-lead person-about-credit">
-    {% include "public/_person_chip.html" with person=person|person_chip chip_role=role chip_name_hidden=name_hidden only %}
+    {% include "public/_person_chip.html" with person=person|person_chip chip_role=role chip_name_hidden=name_hidden chip_new_tab=new_tab only %}
   </div>
   {% if bio_blocks %}
     <div class="prose person-about-bio">

@@ -78,6 +78,7 @@ class ManagementParityTests(TestCase):
             scopes=[
                 "slack.applications.list",
                 "slack.applications.review",
+                "slack.applications.linkedin_review",
                 "slack.branches.preview",
                 "slack.branches.suspend",
                 "slack.members.slack_status",
@@ -126,6 +127,7 @@ class ManagementParityTests(TestCase):
         services = {
             "slack.applications.list": management_services.list_applications,
             "slack.applications.review": management_services.review_application,
+            "slack.applications.linkedin_review": management_services.review_linkedin_evidence,
             "slack.branches.preview": branch_management.branch_preview,
             "slack.branches.suspend": branch_management.branch_suspend,
             "slack.members.slack_status": branch_management.record_slack_status,

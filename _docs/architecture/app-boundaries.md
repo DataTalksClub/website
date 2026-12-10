@@ -61,6 +61,18 @@ mail/jobs may receive identifiers from domains, but domains do not import worker
   `course_management.package_mail` composes the purposes and keys, and
   `course_management.mail_preferences` answers the package's `MAIL_PREFERENCE_RESOLVER` from the
   category fields on the site user. The retired `email_app` and `data` apps are gone.
+- `onboarding` (issue #670): the shared signup engine. It owns the person's one
+  current entrance-questionnaire answer set (`EntranceAnswers`), the pending
+  intent (`PendingIntent`: action kind, handler-validated opaque context,
+  action answers, explicit newsletter consent, token digest, expiry,
+  completion), the verification and follow-up mail, and the action-handler
+  registry (`onboarding.registry`: `validate(context)` and
+  `complete(user, intent) -> CompletionResult(url, message)`). Handlers adapt
+  the owning domain's services (the Slack handler calls
+  `slack_access.services.apply`); domains never import onboarding views.
+  Accounts are resolved through `accounts.services.confirmed_accounts`, and
+  a ticked newsletter box becomes confirmed consent through
+  `accounts.services.newsletter_consent`.
 - `studio`: staff HTML presentation only; mutations call owning application services.
 - `api`: versioned admin JSON presentation only; mutations call the same services as Studio.
 - `jobs`: queue wrappers, scheduling, leases/fences, heartbeat, and operator diagnostics. A leased

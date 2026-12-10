@@ -1,0 +1,534 @@
+"""Sign-in writes on the primary: one session statement, leaner sign-up and first link.
+
+Intake 921b7eb3.  Captured before the change in this harness (autocommit as
+production, the read-replica router recording where each statement goes,
+caught-up standby), PostgreSQL 16:
+
+* every sign-in: ``INSERT`` new session (old data), ``DELETE`` old session,
+  ``INSERT`` UserSession, ``UPDATE`` last_login, response ``UPDATE`` session;
+* Google sign-up: 13 primary (user, identity row, social account, three
+  email-address reads, the address, then the five above minus nothing);
+* first link of an imported account: 21 primary in two transactions.
+
+Now the session work is one statement on PostgreSQL (a data-modifying
+``WITH``: insert the new row with its final data, delete the old one, record
+the UserSession row and stamp ``last_login``), the sign-up skips the address
+reads it already answered and writes ``last_login`` in its INSERT, and the
+first link is one transaction without allauth's full ``User`` save.
+Production adds ``SELECT pg_current_wal_lsn()`` for the read-your-own-writes
+cookie, which this harness stubs, so its budgets are one lower than the
+intake's.
+"""
+
+from __future__ import annotations
+
+import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
+from unittest.mock import patch
+from urllib.parse import quote
+
+from allauth.account.models import EmailAddress
+from allauth.socialaccount.models import SocialAccount
+from allauth.socialaccount.signals import social_account_added
+from django.contrib.auth.signals import user_logged_in
+from django.contrib.sessions.models import Session
+from django.core.cache import cache
+from django.db.models.signals import post_save
+from django.test import Client, TransactionTestCase
+
+from accounts.models import User, UserSession
+from accounts.session_store import SessionStore, combined_cycle_write
+from accounts.tests.test_imported_account_social_matching import ImportedAccountSignInTestCase
+from accounts.tests.test_signin_phases import (
+    PASSWORD,
+    _finish,
+    _Routed,
+    _sign_in_apps,
+    _start,
+    count_round_trips,
+    routed_statements,
+)
+from accounts_ext.models import IdentityState
+from course_management.observability.events import event_schema_version
+
+#: AC3 budgets minus production's LSN read.
+SIGNUP_PRIMARY = 7 - 1
+FIRST_LINK_PRIMARY = 12 - 1
+#: Without data-modifying ``WITH`` (SQLite) the deferred session write is the
+#: insert, the old row's delete and the UserSession insert in turn.
+SEQUENTIAL_EXTRA = 2
+
+SESSION_TABLES = ('"django_session"', '"accounts_usersession"')
+
+google_routes = ImportedAccountSignInTestCase.google_routes
+github_routes = ImportedAccountSignInTestCase.github_routes
+
+
+def _primary(routed: _Routed) -> list[str]:
+    return [sql for sql in routed.primary if sql.strip().upper() != "BEGIN"]
+
+
+def _session_writes(routed: _Routed) -> list[str]:
+    return [
+        sql
+        for sql in _primary(routed)
+        if any(table in sql for table in SESSION_TABLES)
+        and not sql.lstrip("( ").upper().startswith("SELECT")
+    ]
+
+
+def _last_login_updates(routed: _Routed) -> list[str]:
+    return [
+        sql for sql in _primary(routed) if sql.startswith('UPDATE "accounts_user" SET "last_login"')
+    ]
+
+
+@contextmanager
+def _caught_up_routing() -> Iterator[_Routed]:
+    """The production router with a standby that has replayed every write."""
+
+    with (
+        patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+        patch("core.db_router.replica_has_replayed", return_value=True),
+        routed_statements() as routed,
+    ):
+        yield routed
+
+
+def _budget(primary_budget: int) -> int:
+    return primary_budget + (0 if combined_cycle_write("default") else SEQUENTIAL_EXTRA)
+
+
+class _SignInCase(TransactionTestCase):
+    def setUp(self) -> None:
+        cache.clear()
+        _sign_in_apps()
+        # One sign-up warms the per-process provider-app and settings caches.
+        warm = Client()
+        _finish(
+            warm,
+            "google",
+            _start(warm, "google"),
+            google_routes(uid="warm-921b", email="warm-921b@example.invalid"),
+        )
+        event_schema_version()
+
+    def _callback(
+        self, provider: str, routes: dict[str, object], *, cookies: dict[str, str] | None = None
+    ) -> tuple[Client, Any, _Routed, str | None, int]:
+        client = Client()
+        for name, value in (cookies or {}).items():
+            client.cookies[name] = value
+        state = _start(client, provider)
+        pre_login_key = client.session.session_key
+        with _caught_up_routing() as routed, count_round_trips() as trips:
+            response = _finish(client, provider, state, routes)
+        return client, response, routed, pre_login_key, trips.commits
+
+    def _imported(self, email: str, **fields: Any) -> User:
+        user = User.objects.create(
+            username=email.split("@")[0], email=email, first_name="I", last_name="M", **fields
+        )
+        user.set_unusable_password()
+        user.save()
+        EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
+        return user
+
+    def assert_signed_in(self, client: Client, user: User) -> None:
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+
+    def assert_pre_login_key_is_dead(self, client: Client, pre_login_key: str | None) -> None:
+        """Session fixation: the key the visitor had before signing in is gone."""
+
+        self.assertIsNotNone(pre_login_key)
+        self.assertNotEqual(client.session.session_key, pre_login_key)
+        self.assertFalse(Session.objects.filter(session_key=pre_login_key).exists())
+        replay = Client()
+        replay.cookies["sessionid"] = str(pre_login_key)
+        self.assertNotIn("_auth_user_id", replay.session.load())
+        self.assertTrue(UserSession.objects.filter(session_key=client.session.session_key).exists())
+
+
+class SessionCycleTests(_SignInCase):
+    """AC1: one session write per sign-in, fixation protection unchanged."""
+
+    def test_every_sign_in_shape_writes_the_session_once(self) -> None:
+        returning = self._imported("returning-921b@example.invalid")
+        SocialAccount.objects.create(user=returning, provider="google", uid="g-ret-921b")
+        imported = self._imported("imported-921b@example.invalid")
+        shapes = {
+            "signup": ("google", google_routes(uid="g-new-921b", email="new-921b@example.invalid")),
+            "first_link": (
+                "google",
+                google_routes(uid="g-imp-921b", email="imported-921b@example.invalid"),
+            ),
+            "returning": (
+                "google",
+                google_routes(uid="g-ret-921b", email="returning-921b@example.invalid"),
+            ),
+        }
+        for shape, (provider, routes) in shapes.items():
+            with self.subTest(shape=shape):
+                client, response, routed, pre_login_key, _ = self._callback(provider, routes)
+                self.assertEqual(response.status_code, 302)
+                self.assert_pre_login_key_is_dead(client, pre_login_key)
+                writes = _session_writes(routed)
+                if combined_cycle_write("default"):
+                    # Was INSERT, DELETE, UserSession INSERT, response UPDATE.
+                    self.assertEqual(len(writes), 1, routed.describe())
+                    self.assertTrue(writes[0].startswith("WITH"), writes[0])
+                    self.assertFalse(_last_login_updates(routed), routed.describe())
+                self.assertFalse(
+                    [sql for sql in writes if sql.startswith('UPDATE "django_session"')],
+                    routed.describe(),
+                )
+        for user in (imported, returning):
+            user.refresh_from_db()
+            self.assertIsNotNone(user.last_login)
+
+    def test_password_login_writes_the_session_and_last_login_once(self) -> None:
+        user = User.objects.create_user(
+            username="pw-921b", email="pw-921b@example.invalid", password=PASSWORD
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        stamps: list[frozenset[str] | None] = []
+
+        def on_save(sender: Any, instance: Any, update_fields: Any = None, **kwargs: Any) -> None:
+            if instance.pk == user.pk:
+                stamps.append(update_fields)
+
+        post_save.connect(on_save, sender=User, weak=False)
+        self.addCleanup(post_save.disconnect, on_save, sender=User)
+        client = Client()
+        client.get("/accounts/login/")
+        # A visitor who browsed before signing in has a stored session.
+        session = client.session
+        session["browsed"] = True
+        session.save()
+        pre_login_key = session.session_key
+        client.cookies["sessionid"] = str(pre_login_key)
+        with _caught_up_routing() as routed:
+            client.post(
+                "/accounts/login/", {"login": "pw-921b@example.invalid", "password": PASSWORD}
+            )
+        self.assert_signed_in(client, user)
+        self.assert_pre_login_key_is_dead(client, pre_login_key)
+        self.assertTrue(client.session.get("browsed"))
+        user.refresh_from_db()
+        self.assertIsNotNone(user.last_login)
+        self.assertIn(frozenset({"last_login"}), [set_ and frozenset(set_) for set_ in stamps])
+        writes = _session_writes(routed)
+        if combined_cycle_write("default"):
+            # Was INSERT, DELETE, UserSession INSERT, last_login UPDATE and the
+            # response UPDATE: five statements, now one.
+            self.assertEqual(len(writes), 1, routed.describe())
+            self.assertIn("last_login", writes[0])
+            self.assertFalse(_last_login_updates(routed), routed.describe())
+
+    def test_sessions_are_listed_and_revoked_through_user_session_rows(self) -> None:
+        """Sign-out everywhere (first link, password rehash) finds every new session."""
+
+        imported = self._imported("everywhere-921b@example.invalid")
+        browsers = []
+        for _ in range(2):
+            browser = Client()
+            browser.force_login(imported)
+            browsers.append(browser)
+        keys = {browser.session.session_key for browser in browsers}
+        self.assertEqual(
+            set(UserSession.objects.filter(user=imported).values_list("session_key", flat=True)),
+            keys,
+        )
+        client, response, _routed, _key, _ = self._callback(
+            "google", google_routes(uid="g-ev-921b", email="everywhere-921b@example.invalid")
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assert_signed_in(client, imported)
+        # The first link signed the account's other browsers out.
+        self.assertFalse(Session.objects.filter(session_key__in=keys).exists())
+        self.assertEqual(
+            list(UserSession.objects.filter(user=imported).values_list("session_key", flat=True)),
+            [client.session.session_key],
+        )
+        client.post("/accounts/logout/")
+        self.assertFalse(UserSession.objects.filter(user=imported).exists())
+
+    def test_a_cycled_key_that_collides_is_written_under_a_fresh_key(self) -> None:
+        taken = SessionStore()
+        taken["owner"] = "someone else"
+        taken.create()
+        store = SessionStore()
+        store["k"] = "v"
+        store.create()
+        old_key = store.session_key
+        user = User.objects.create(username="collide-921b", email="collide-921b@example.invalid")
+        keys = iter([str(taken.session_key), "f" * 32])
+        with patch.object(SessionStore, "_get_new_session_key", lambda _self: next(keys)):
+            store.cycle_key()
+            self.assertTrue(store.defer_user_mapping(user.pk))
+            store.save()
+        self.assertEqual(store.session_key, "f" * 32)
+        self.assertEqual(SessionStore(str(taken.session_key))["owner"], "someone else")
+        self.assertFalse(Session.objects.filter(session_key=old_key).exists())
+        self.assertEqual(SessionStore("f" * 32)["k"], "v")
+        self.assertEqual(UserSession.objects.get(session_key="f" * 32).user_id, user.pk)
+
+    def test_an_unsaved_cycle_leaves_the_old_row_anonymous_and_flush_retires_it(self) -> None:
+        store = SessionStore()
+        store["k"] = "v"
+        store.create()
+        old_key = str(store.session_key)
+        store.cycle_key()
+        store["_auth_user_id"] = "1"
+        # A 5xx response is not saved: nothing signed in was ever written.
+        self.assertNotIn("_auth_user_id", SessionStore(old_key).load())
+        self.assertTrue(store.defer_user_mapping(0))
+        new_key = store.session_key
+        store.flush()
+        self.assertFalse(Session.objects.filter(session_key=old_key).exists())
+        self.assertFalse(UserSession.objects.filter(session_key=new_key).exists())
+
+    def test_login_signals_still_fire(self) -> None:
+        logged_in: list[int] = []
+
+        def on_login(sender: Any, request: Any, user: Any, **kwargs: Any) -> None:
+            logged_in.append(user.pk)
+
+        user_logged_in.connect(on_login, weak=False)
+        self.addCleanup(user_logged_in.disconnect, on_login)
+        client, response, _routed, _key, _ = self._callback(
+            "google", google_routes(uid="g-sig-921b", email="sig-921b@example.invalid")
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(logged_in, [int(client.session["_auth_user_id"])])
+
+
+class SignUpTests(_SignInCase):
+    """AC3 (sign-up half) and AC4."""
+
+    def test_google_signup_within_the_primary_budget(self) -> None:
+        client, response, routed, pre_login_key, commits = self._callback(
+            "google", google_routes(uid="g-bud-921b", email="budget-921b@example.invalid")
+        )
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="budget-921b@example.invalid")
+        self.assert_signed_in(client, user)
+        self.assert_pre_login_key_is_dead(client, pre_login_key)
+        primary = _primary(routed)
+        self.assertLessEqual(len(primary), _budget(SIGNUP_PRIMARY), routed.describe())
+        self.assertEqual(commits, 0)
+        # No email-address read on the primary, no separate last_login UPDATE.
+        self.assertFalse(
+            [sql for sql in primary if sql.startswith("SELECT") and "account_emailaddress" in sql],
+            routed.describe(),
+        )
+        self.assertFalse(_last_login_updates(routed), routed.describe())
+        self.assertIsNotNone(user.last_login)
+        self.assertTrue(IdentityState.objects.filter(user=user).exists())
+        address = EmailAddress.objects.get(user=user)
+        self.assertEqual(
+            (address.email, address.verified, address.primary),
+            ("budget-921b@example.invalid", True, True),
+        )
+
+    def test_github_signup_keeps_every_address_it_used_to(self) -> None:
+        """All addresses in one INSERT; the primary is the verified primary one."""
+
+        holder = User.objects.create(username="holder-921b", email="holder-921b@example.invalid")
+        EmailAddress.objects.create(
+            user=holder, email="held-921b@example.invalid", verified=False, primary=True
+        )
+        routes = github_routes(
+            uid="gh-many-921b",
+            profile_email="public-921b@example.invalid",
+            emails=(
+                ("work-921b@example.invalid", True, True),
+                ("home-921b@example.invalid", True, False),
+                ("old-921b@example.invalid", False, False),
+                # Already held by another account: never added (UNIQUE_EMAIL).
+                ("held-921b@example.invalid", False, False),
+            ),
+        )
+        client, response, routed, _key, _ = self._callback("github", routes)
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(pk=int(client.session["_auth_user_id"]))
+        addresses = {
+            address.email: (address.verified, address.primary)
+            for address in EmailAddress.objects.filter(user=user)
+        }
+        self.assertEqual(
+            addresses,
+            {
+                "public-921b@example.invalid": (False, False),
+                "work-921b@example.invalid": (True, True),
+                "home-921b@example.invalid": (True, False),
+                "old-921b@example.invalid": (False, False),
+            },
+        )
+        inserts = [sql for sql in _primary(routed) if sql.startswith('INSERT INTO "account_')]
+        self.assertEqual(len(inserts), 1, routed.describe())
+        self.assertLessEqual(len(_primary(routed)), _budget(SIGNUP_PRIMARY), routed.describe())
+
+    def test_user_created_receivers_still_run(self) -> None:
+        created: list[int] = []
+
+        def on_save(sender: Any, instance: Any, **kwargs: Any) -> None:
+            if kwargs.get("created"):
+                created.append(instance.pk)
+
+        post_save.connect(on_save, sender=User, weak=False)
+        self.addCleanup(post_save.disconnect, on_save, sender=User)
+        with self.assertLogs("course_management.observability.events", level="INFO") as logs:
+            client, response, _routed, _key, _ = self._callback(
+                "google", google_routes(uid="g-rcv-921b", email="rcv-921b@example.invalid")
+            )
+        self.assertEqual(response.status_code, 302)
+        user_id = int(client.session["_auth_user_id"])
+        self.assertEqual(created, [user_id])
+        events = [record.__dict__.get("event") for record in logs.records]
+        self.assertIn("auth.user_created", events)
+        self.assertIn("auth.login_success", events)
+
+    def test_signup_stores_the_browser_timezone_and_the_next_page_posts_none(self) -> None:
+        cases = {
+            "Europe/Berlin": "Europe/Berlin",
+            # A legacy alias is stored as its current name, as the POST does.
+            "Asia/Calcutta": "Asia/Kolkata",
+            "Mars/Olympus_Mons": "",
+            "": "",
+        }
+        for index, (cookie, stored) in enumerate(cases.items()):
+            with self.subTest(cookie=cookie):
+                email = f"tz{index}-921b@example.invalid"
+                cookies = {"browser_timezone": quote(cookie, safe="")} if cookie else {}
+                client, response, routed, _key, _ = self._callback(
+                    "google", google_routes(uid=f"g-tz{index}-921b", email=email), cookies=cookies
+                )
+                self.assertEqual(response.status_code, 302)
+                user = User.objects.get(email=email)
+                self.assertEqual(user.preferred_timezone, stored)
+                # Stored by the user INSERT itself: no extra UPDATE.
+                self.assertFalse(
+                    [sql for sql in _primary(routed) if sql.startswith('UPDATE "accounts_user"')],
+                    routed.describe(),
+                )
+                if stored:
+                    # The page carries the zone, so timezone_preference.js
+                    # has nothing to POST.
+                    home = client.get("/")
+                    self.assertContains(home, f'data-preferred-timezone="{stored}"')
+
+
+class FirstLinkTests(_SignInCase):
+    """AC3 (first-link half): one transaction, takeover guards unchanged."""
+
+    def test_first_link_within_the_primary_budget_in_one_transaction(self) -> None:
+        imported = self._imported("link-921b@example.invalid")
+        added: list[int] = []
+
+        def on_added(sender: Any, request: Any, sociallogin: Any, **kwargs: Any) -> None:
+            added.append(sociallogin.user.pk)
+
+        social_account_added.connect(on_added, weak=False)
+        self.addCleanup(social_account_added.disconnect, on_added)
+        client, response, routed, pre_login_key, commits = self._callback(
+            "google",
+            google_routes(uid="g-link-921b", email="link-921b@example.invalid"),
+            cookies={"browser_timezone": "America%2FToronto"},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assert_signed_in(client, imported)
+        self.assert_pre_login_key_is_dead(client, pre_login_key)
+        self.assertLessEqual(len(_primary(routed)), _budget(FIRST_LINK_PRIMARY), routed.describe())
+        # Was two transactions (activation, then link).
+        self.assertEqual(commits, 1)
+        self.assertEqual(added, [imported.pk])
+        imported.refresh_from_db()
+        self.assertIsNotNone(imported.last_login)
+        self.assertEqual(imported.preferred_timezone, "America/Toronto")
+        self.assertEqual(
+            SocialAccount.objects.get(provider="google", uid="g-link-921b").user_id, imported.pk
+        )
+        state = IdentityState.objects.get(user=imported)
+        self.assertEqual(state.normalized_email, "link-921b@example.invalid")
+        self.assertEqual(state.identity_state, IdentityState.States.ACTIVE)
+        # No full save of the account, no last_login UPDATE of its own.
+        self.assertFalse(
+            [sql for sql in _primary(routed) if 'SET "password"' in sql], routed.describe()
+        )
+        self.assertFalse(_last_login_updates(routed), routed.describe())
+
+    def test_first_link_keeps_a_saved_timezone(self) -> None:
+        imported = self._imported("keep-tz-921b@example.invalid", preferred_timezone="Asia/Tokyo")
+        client, response, _routed, _key, _ = self._callback(
+            "google",
+            google_routes(uid="g-keep-921b", email="keep-tz-921b@example.invalid"),
+            cookies={"browser_timezone": "Europe%2FParis"},
+        )
+        self.assertEqual(response.status_code, 302)
+        imported.refresh_from_db()
+        self.assertEqual(imported.preferred_timezone, "Asia/Tokyo")
+
+    def test_unverified_provider_email_never_links(self) -> None:
+        imported = self._imported("unverified-921b@example.invalid")
+        client, response, _routed, _key, _ = self._callback(
+            "google",
+            google_routes(
+                uid="g-unv-921b", email="unverified-921b@example.invalid", verified=False
+            ),
+        )
+        self.assertNotIn("_auth_user_id", client.session)
+        self.assertFalse(SocialAccount.objects.filter(user=imported).exists())
+        imported.refresh_from_db()
+        self.assertIsNone(imported.last_login)
+
+    def test_address_claimed_by_another_account_never_links(self) -> None:
+        """A used password account holding the address unverified is not taken over."""
+
+        holder = User.objects.create_user(
+            username="claimed-921b", email="claimed-921b@example.invalid", password=PASSWORD
+        )
+        EmailAddress.objects.create(
+            user=holder, email="claimed-921b@example.invalid", verified=False, primary=True
+        )
+        User.objects.filter(pk=holder.pk).update(last_login="2026-01-01T00:00:00Z")
+        client, response, _routed, _key, _ = self._callback(
+            "google", google_routes(uid="g-clm-921b", email="claimed-921b@example.invalid")
+        )
+        self.assertNotIn("_auth_user_id", client.session)
+        self.assertFalse(SocialAccount.objects.filter(uid="g-clm-921b").exists())
+        self.assertEqual(
+            User.objects.filter(email__iexact="claimed-921b@example.invalid").count(), 1
+        )
+        holder.refresh_from_db()
+        self.assertTrue(holder.has_usable_password())
+
+    def test_unclaimed_password_signup_is_still_taken_over(self) -> None:
+        """The takeover decision reads ``last_login`` before the link stamps it."""
+
+        signup = User.objects.create_user(
+            username="unclaimed-921b", email="unclaimed-921b@example.invalid", password=PASSWORD
+        )
+        EmailAddress.objects.create(
+            user=signup, email="unclaimed-921b@example.invalid", verified=False, primary=True
+        )
+        client, response, _routed, _key, _ = self._callback(
+            "google", google_routes(uid="g-unc-921b", email="unclaimed-921b@example.invalid")
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assert_signed_in(client, signup)
+        signup.refresh_from_db()
+        self.assertFalse(signup.has_usable_password())
+        self.assertTrue(
+            EmailAddress.objects.get(user=signup, email="unclaimed-921b@example.invalid").verified
+        )
+
+
+@unittest.skipUnless(combined_cycle_write("default"), "data-modifying WITH is PostgreSQL's")
+class CombinedWriteOnPostgresTests(_SignInCase):
+    """The core-postgres job runs the one-statement write for real."""
+
+    def test_the_session_write_is_one_statement(self) -> None:
+        self.assertTrue(combined_cycle_write("default"))

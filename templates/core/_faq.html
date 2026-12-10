@@ -1,58 +1,118 @@
 {% load faq %}
 {% comment %}
-  The site's one FAQ block (_docs/design/design-system.md#faq).  Every list of
-  questions renders here; no page writes its own question markup or CSS
-  (core/tests/test_design_faq_component.py).
+  The site's one FAQ section (_docs/design/design-system.md#faq).  Every list of
+  questions renders here: the heading, the questions, the closing line and the
+  FAQPage JSON-LD.  No page writes its own question markup, heading frame or
+  CSS (core/tests/test_design_faq_component.py).
+
+  The block is one column held to the reading width and centred in whatever
+  column holds it, so it sits in the middle of a band on every page; the heading
+  and the closing line share its left edge.
 
   Each item is a native <details>: the question is the summary, closed by
   default, and the answer stays in the page (read by search engines, found by
   the browser's find-in-page) until a reader opens it.  An item whose id is the
-  URL's fragment opens on arrival (core/accessibility.js).  One column, held to
-  the reading width and left-aligned under the section heading.
+  URL's fragment opens on arrival (core/accessibility.js).
 
-  items          question + answer_html (rendered, sanitised) or answer (plain
-                 text), optional id for a deep link.
-  closing        optional closing line text ("Have more questions?").
-  closing_url    optional link after it, labelled closing_label.
-  permalinks     True draws a visible "#id" link under each answer with an id.
+  items           question + answer_html (rendered, sanitised) or answer (plain
+                  text), optional id for a deep link.
+  heading         optional h2 text.  With a heading the block is a <section>
+                  labelled by it; without one (an article's FAQ under the body's
+                  own heading) it is a plain <div>.
+  heading_id      the h2's id (default "faq-heading").
+  note            optional subline under the heading.
+  count           True puts the number of questions under the heading instead.
+  section_id      optional id on the block, for a #questions link.
+  section_class   the page's band classes on the block (background, seams).
+  more_questions  the standard closing line, "Have more questions? Join Slack"
+                  (linked to /slack), closes every headed block that names no
+                  closing line of its own; False leaves it off.
+  closing         optional closing line text, in place of the Slack line.
+  closing_url     optional link after it, labelled closing_label;
+                  closing_external opens it in a new tab.
+  closing_html    optional closing line as a rendered, sanitised fragment (an
+                  Academy page's contact line), after the closing link if both.
+
+  Pages include it with `only` (and request=request) so a page variable never
+  reaches an option by accident; the {% faq %} block tag does the same.
+  permalinks      True draws a visible "#id" link under each answer with an id.
   structured_data False when the page emits its FAQPage once elsewhere (a page
-                 that draws several blocks calls `faq_structured_data` once).
+                  that draws several blocks calls `faq_structured_data` once).
+
+  A block renders when it has items or a closing line, so a heading over a
+  plain "see the course FAQ" link still takes the same frame.
 {% endcomment %}
-{% if items %}
-  <div class="faq-list">
-    {% for item in items %}
-      <details class="faq-list-item"{% if item.id %} id="{{ item.id }}"{% endif %}>
-        <summary class="faq-list-summary">
-          <h3 class="faq-list-question">{{ item.question }}</h3>
-          <span class="faq-list-marker" aria-hidden="true"></span>
-        </summary>
-        <div class="prose faq-list-answer">
-          {% if item.answer_html %}
-            {{ item.answer_html|safe }}
-          {% else %}
-            <p>{{ item.answer }}</p>
+{% if items or closing or closing_url or closing_html %}
+  {% if heading %}
+    <section
+      class="faq{% if section_class %} {{ section_class }}{% endif %}"
+      {% if section_id %}id="{{ section_id }}"{% endif %}
+      aria-labelledby="{{ heading_id|default:'faq-heading' }}"
+      data-faq
+    >
+  {% else %}
+    <div class="faq{% if section_class %} {{ section_class }}{% endif %}"{% if section_id %} id="{{ section_id }}"{% endif %} data-faq>
+  {% endif %}
+  <div class="faq-column">
+    {% if heading %}
+      <div class="band-head faq-head">
+        <div>
+          <h2 id="{{ heading_id|default:'faq-heading' }}">{{ heading }}</h2>
+          {% if count %}
+            <p>{{ items|length }} question{{ items|length|pluralize }}</p>
+          {% elif note %}
+            <p>{{ note }}</p>
           {% endif %}
         </div>
-        {% if permalinks and item.id %}
-          <p class="faq-list-permalink-row">
-            <a class="faq-list-permalink" href="#{{ item.id }}">
-              <span aria-hidden="true">#{{ item.id }}</span>
-              <span class="sr-only">Link to {{ item.question }}</span>
-            </a>
-          </p>
+      </div>
+    {% endif %}
+    {% if items %}
+      <div class="faq-list">
+        {% for item in items %}
+          <details class="faq-list-item"{% if item.id %} id="{{ item.id }}"{% endif %}>
+            <summary class="faq-list-summary">
+              <h3 class="faq-list-question">{{ item.question }}</h3>
+              <span class="faq-list-marker" aria-hidden="true"></span>
+            </summary>
+            <div class="prose faq-list-answer">
+              {% if item.answer_html %}
+                {{ item.answer_html|safe }}
+              {% else %}
+                <p>{{ item.answer }}</p>
+              {% endif %}
+            </div>
+            {% if permalinks and item.id %}
+              <p class="faq-list-permalink-row">
+                <a class="faq-list-permalink" href="#{{ item.id }}">
+                  <span aria-hidden="true">#{{ item.id }}</span>
+                  <span class="sr-only">Link to {{ item.question }}</span>
+                </a>
+              </p>
+            {% endif %}
+          </details>
+        {% endfor %}
+      </div>
+    {% endif %}
+    {% if closing or closing_url %}
+      <p class="faq-list-closing">
+        {{ closing }}
+        {% if closing_url %}
+          <a class="band-link" href="{{ closing_url }}"{% if closing_external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ closing_label }}</a>
         {% endif %}
-      </details>
-    {% endfor %}
+      </p>
+    {% endif %}
+    {% if closing_html %}
+      <p class="faq-list-closing">{{ closing_html|safe }}</p>
+    {% endif %}
+    {% if heading and more_questions is not False and not closing and not closing_url and not closing_html %}
+      <p class="faq-list-closing">
+        Have more questions?
+        <a class="band-link" href="{% url 'slack' %}">Join Slack</a>
+      </p>
+    {% endif %}
   </div>
-  {% if closing or closing_url %}
-    <p class="faq-list-closing">
-      {{ closing }}
-      {% if closing_url %}
-        <a class="band-link" href="{{ closing_url }}">{{ closing_label }}</a>
-      {% endif %}
-    </p>
-  {% endif %}
-  {% if structured_data is not False %}
+  {% if items and structured_data is not False %}
     {% faq_structured_data items %}
   {% endif %}
+  {% if heading %}</section>{% else %}</div>{% endif %}
 {% endif %}

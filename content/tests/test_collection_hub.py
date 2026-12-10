@@ -455,7 +455,7 @@ class CollectionHubPaginationTests(TestCase):
 
         self.assertEqual(second.status_code, 200)
         self.assertIn("<title>Articles — Page 2 — DataTalks.Club</title>", body)
-        self.assertIn('<h1 class="page-title" id="collection-heading">Latest Articles</h1>', body)
+        self.assertIn('<h1 class="page-title" id="collection-heading">Latest articles</h1>', body)
         self.assertIn('<h2 id="collection-list-heading">All articles</h2>', body)
         self.assertIn('aria-label="Article pages"', body)
         # The books explainer belongs to books, on every page of either hub.

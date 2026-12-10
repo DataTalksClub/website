@@ -1,12 +1,15 @@
 {% extends "core/content_page.html" %}
-{% load seo design_system breadcrumbs accessibility static %}
+{% load seo design_system breadcrumbs static %}
 {% comment %}
-  /downloads/<slug>: one resource.  Its one primary action is Download, the
-  form's submit (_docs/design/specs/downloads-catalog.md).  The contact fields
-  are the course registration form's own (courses/_registration_field.html)
-  when the resource's course has an eligible next cohort, else the email
-  only.  The cohort box is ticked by default and only drawn with an offer;
-  the newsletter box is never ticked by the server.
+  /resources/<slug>: one resource, the same single column for every resource
+  at every width (_docs/design/specs/downloads-catalog.md).  The page's one
+  primary action is "Send confirmation email", the form's submit: the file
+  comes from the emailed link. The page uses site-managed metadata with
+  defaults from the synced worksheet, plus an optional preview image.
+
+  The form is the shared signup include (forms/_signup_form.html) with the
+  course registration contact fields. The cohort offer is selected by
+  default when available. The required newsletter box starts unchecked.
 
   No CSRF token on purpose, like the course page's registration form: this
   render stays cacheable, and the submit only stores pending rows and emails
@@ -31,85 +34,61 @@
   {% design_system_css "course-registration" "downloads" %}
 {% endblock %}
 
+{% block page_styles %}
+  {% include "forms/_country_combobox_styles.html" %}
+{% endblock %}
+
 {% block page_header %}
-  {% url 'downloads' as downloads_url %}
-  {% breadcrumbs "Downloads" downloads_url resource.category_label downloads_url|add:"#"|add:resource.category_anchor %}
-  <h1>{{ resource.title }}</h1>
-  <p class="download-lede">{{ resource.lead }}</p>
-  <p class="mono-note">
-    Free PDF, {{ resource.modules|length }} modules
-    {% if resource.course_title %}
-      for {{ resource.course_title }}
-    {% endif %}
-  </p>
+  <div class="resource-column">
+    {% url 'resources' as resources_url %}
+    {% breadcrumbs "Resources" resources_url resource.category_label resources_url|add:"#"|add:resource.category_anchor %}
+    <h1 class="page-title">{{ resource.title }}</h1>
+    {% if resource.page_lead %}<p class="resource-lede">{{ resource.page_lead }}</p>{% endif %}
+  </div>
 {% endblock %}
 
 {% block page_content %}
-  <div class="download-layout">
-    <section class="download-preview" aria-labelledby="preview-heading">
-      <h2 id="preview-heading" class="sr-only">Preview</h2>
-      <div class="download-sheet">
-        {% if resource.eyebrow %}
-          <p class="download-sheet-kicker">{{ resource.eyebrow }}</p>
+  <div class="resource-column resource-body">
+    {% if resource.inside or resource.preview_image or resource.sample %}
+      <section class="resource-inside" aria-labelledby="inside-heading">
+        <h2 id="inside-heading">What's inside</h2>
+        {% if resource.inside %}
+          <div class="prose">
+            <ul>
+              {% for line in resource.inside %}
+                <li>{{ line }}</li>
+              {% endfor %}
+            </ul>
+          </div>
         {% endif %}
-        <p class="download-sheet-title">
-          <strong>{{ resource.title }}</strong>
-        </p>
-        <p>{{ resource.lead }}</p>
-        <ol>
-          {% for module in resource.modules %}
-            <li>
-              <strong>{{ module.title }}</strong>
-              <span>{{ module.focus }}</span>
-            </li>
-          {% endfor %}
-        </ol>
-      </div>
-    </section>
+        {% if resource.preview_image %}
+          <figure class="resource-sample">
+            <img src="{{ resource.preview_image }}" alt="{{ resource.preview_alt }}" loading="lazy" decoding="async">
+          </figure>
+        {% elif resource.sample %}
+          <figure class="resource-sample">
+            <img
+              src="{{ resource.sample.url }}"
+              width="{{ resource.sample.width }}"
+              height="{{ resource.sample.height }}"
+              alt="{{ resource.preview_alt }}"
+              loading="lazy"
+              decoding="async"
+            >
+            <figcaption class="mono-note">A detail from the PDF</figcaption>
+          </figure>
+        {% endif %}
+      </section>
+    {% endif %}
 
-    <section class="card download-form-card" aria-labelledby="get-heading">
-      <h2 id="get-heading">Get the PDF</h2>
-      <form method="post" action="{{ resource.path }}" class="registration-form" novalidate>
-        {% if form_error %}
-          <p class="a11y-error" role="alert">
-            <span class="sr-only">Error:</span>
-            {{ form_error }}
-          </p>
-        {% endif %}
-        {% accessibility_error_summary form %}
-        <p class="registration-fineprint">
-          Fields marked <span class="a11y-required" aria-hidden="true">*</span> are required.
-        </p>
-        {% for field in contact_fields %}
-          {% include "courses/_registration_field.html" %}
-        {% endfor %}
-        <div class="download-honeypot" aria-hidden="true">
-          <input type="text" name="company" tabindex="-1" autocomplete="off" value="">
-        </div>
-        <div class="download-boxes">
-          {% if form.enroll %}
-            {% include "courses/_registration_consent.html" with field=form.enroll %}
-          {% endif %}
-          {% include "courses/_registration_consent.html" with field=form.newsletter %}
-        </div>
-        <p class="registration-fineprint">
-          {% if offer %}
-            These are the course registration details. We use them only to
-            register you, and only while the cohort box is ticked.
-          {% else %}
-            We only ask for your email, to confirm the newsletter.
-          {% endif %}
-          We email you a link to confirm; nothing starts until you click it.
-        </p>
-        <button class="cta cta-primary download-submit interactive-lift" type="submit">Download</button>
-      </form>
+    <section class="resource-get" aria-labelledby="get-heading">
+      <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+      {% include "account/downloads/_get.html" %}
     </section>
   </div>
 {% endblock %}
 
 {% block page_scripts %}
   {{ block.super }}
-  {% if offer %}
-    {% include "courses/_registration_scripts.html" %}
-  {% endif %}
+  {% include "courses/_registration_scripts.html" %}
 {% endblock %}

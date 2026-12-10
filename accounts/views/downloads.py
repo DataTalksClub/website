@@ -1,4 +1,4 @@
-"""``/downloads``, ``/downloads/<slug>`` and the gated file (intake 97facc21).
+"""``/resources``, ``/resources/<slug>`` and the gated file (intakes 97facc21, a4b29400).
 
 The index and the resource page are public and cacheable: the form carries no
 CSRF token, like the course page's registration form, because a submission
@@ -11,7 +11,7 @@ is off.
 from __future__ import annotations
 
 from django.conf import settings
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse, HttpResponseRedirect
 from django.shortcuts import render
 from django.utils.cache import add_never_cache_headers
 from django.views.decorators.csrf import csrf_exempt
@@ -28,6 +28,13 @@ def _enabled() -> None:
         raise Http404
 
 
+def _revalidate(response: HttpResponse) -> HttpResponse:
+    # The origin stores these anonymous pages and invalidates on a committed
+    # metadata edit. Browser and edge copies must revalidate with the origin.
+    response["Cache-Control"] = "public, max-age=0, s-maxage=0, must-revalidate"
+    return response
+
+
 def _private(response: HttpResponse) -> HttpResponse:
     add_never_cache_headers(response)
     response["Cache-Control"] = "private, no-store, max-age=0"
@@ -38,19 +45,20 @@ def _private(response: HttpResponse) -> HttpResponse:
 def downloads_index(request: HttpRequest) -> HttpResponse:
     _enabled()
     categories = downloads_catalog.categories()
-    return render(
+    response = render(
         request,
         "account/downloads/index.html",
         {
             "categories": categories,
-            "canonical_url": f"{SITE_ORIGIN}/downloads",
-            "seo_title": "Free Downloads for Data and AI Engineers",
-            "seo_description": (
-                "Free printable roadmap trackers for DataTalks.Club courses: "
-                "data engineering, machine learning, MLOps, LLMs and AI."
-            ),
+            # One goal per page: no "learn more about the community" band
+            # under the catalogue or a resource (as on the course pages).
+            "hide_tour_cta": True,
+            "canonical_url": f"{SITE_ORIGIN}/resources",
+            "seo_title": "Free Resources for Data and AI Engineers",
+            "seo_description": "Download a worksheet for data engineering, machine learning or AI.",
         },
     )
+    return _revalidate(response)
 
 
 def _detail_context(item, form, offer) -> dict:
@@ -58,14 +66,15 @@ def _detail_context(item, form, offer) -> dict:
 
     return {
         # The country field's combobox options, as on the course page.
-        "country_options": ordered_countries() if offer is not None else [],
+        "country_options": ordered_countries(),
         "resource": item,
+        "hide_tour_cta": True,
         "form": form,
         "offer": offer,
         "contact_fields": downloads_catalog.visible_fields(form),
         "canonical_url": f"{SITE_ORIGIN}{item.path}",
-        "seo_title": f"{item.title}: Free PDF",
-        "seo_description": item.lead,
+        "seo_title": item.title if item.has_custom_target else f"{item.title}: Free PDF",
+        "seo_description": item.page_lead,
     }
 
 
@@ -79,7 +88,8 @@ def download_detail(request: HttpRequest, slug: str) -> HttpResponse:
     offer = downloads_catalog.next_cohort_offer(item)
     if request.method != "POST":
         form = downloads_catalog.download_form(item, offer=offer)
-        return render(request, "account/downloads/detail.html", _detail_context(item, form, offer))
+        context = _detail_context(item, form, offer)
+        return _revalidate(render(request, "account/downloads/detail.html", context))
     if str(request.POST.get("company") or "").strip():
         # The honeypot: nothing stored, no file; the blank form again.
         form = downloads_catalog.download_form(item, offer=offer)
@@ -96,6 +106,7 @@ def download_detail(request: HttpRequest, slug: str) -> HttpResponse:
         return _private(render(request, "account/downloads/detail.html", context, status=429))
     context = {
         "resource": item,
+        "hide_tour_cta": True,
         "offer": offer,
         "outcome": outcome,
         "file_token": outcome.file_token,
@@ -105,7 +116,7 @@ def download_detail(request: HttpRequest, slug: str) -> HttpResponse:
 
 @require_safe
 def download_file(request: HttpRequest, slug: str) -> HttpResponse:
-    """The PDF behind a fresh token; 404 otherwise.
+    """The configured resource behind a fresh token; 404 otherwise.
 
     Tokens are minted only on a proof (an emailed link's click, or the
     signed-in owner of a confirmed address, intake 223bd9d8); the address
@@ -124,8 +135,16 @@ def download_file(request: HttpRequest, slug: str) -> HttpResponse:
         raise Http404
     if not downloads_catalog.address_confirmed(address_id):
         raise Http404
-    response = HttpResponse(download_documents.worksheet(record), content_type="application/pdf")
-    response["Content-Disposition"] = f'attachment; filename="{slug}.pdf"'
+    from content.resource_page_settings import download_target
+
+    target = download_target(slug)
+    if target:
+        response: HttpResponse = HttpResponseRedirect(target)
+    else:
+        response = HttpResponse(
+            download_documents.worksheet(record), content_type="application/pdf"
+        )
+        response["Content-Disposition"] = f'attachment; filename="{slug}.pdf"'
     response["X-Content-Type-Options"] = "nosniff"
     response["X-Robots-Tag"] = "noindex"
     response["Referrer-Policy"] = "no-referrer"

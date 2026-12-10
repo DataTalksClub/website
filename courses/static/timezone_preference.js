@@ -98,9 +98,26 @@
     }
   }
 
+  // A visitor who presses a sign-in provider button carries the zone into
+  // the sign-up, which stores it with the new account (intake 921b7eb3), so
+  // the first signed-in page has no timezone to POST.  Only then: the
+  // cookie is part of the CDN's public-page cache key, so writing it on
+  // every anonymous page view would split each cached page by zone.
+  // Capture phase, so a form a later handler submits itself still counts.
+  function rememberTimezoneOnSignIn() {
+    document.addEventListener('submit', function(event) {
+      var target = event.target;
+      var form = target && target.closest ? target.closest('form.provider-choice-form') : null;
+      if (form) {
+        saveBrowserTimezoneCookie(detectBrowserTimezone());
+      }
+    }, true);
+  }
+
   function init() {
     var body = document.body;
     if (!body || body.dataset.authenticated !== 'true') {
+      rememberTimezoneOnSignIn();
       return;
     }
 

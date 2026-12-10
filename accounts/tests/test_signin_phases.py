@@ -216,8 +216,9 @@ class SignInRoundTripBudgetTests(TransactionTestCase):
         # One transaction remains: the shared, serialized login rate limiter.
         self.assertEqual(trips.commits, 1, trips.statements)
         self.assertLessEqual(trips.total, 16, trips.statements)
+        # One session write: the new row with its final data (intake 921b7eb3).
         session_statements = [sql for sql in trips.statements if "django_session" in sql]
-        self.assertEqual(len(session_statements), 2, session_statements)
+        self.assertEqual(len(session_statements), 1, session_statements)
 
 
 class SessionStoreTests(TransactionTestCase):
@@ -261,6 +262,11 @@ class SessionStoreTests(TransactionTestCase):
         old_key = store.session_key
         store.cycle_key()
         self.assertNotEqual(store.session_key, old_key)
+        # The new key is written, and the old row retired, by the next save
+        # (the session middleware's at the response; intake 921b7eb3).
+        self.assertTrue(Session.objects.filter(session_key=old_key).exists())
+        self.assertFalse(Session.objects.filter(session_key=store.session_key).exists())
+        store.save()
         self.assertFalse(Session.objects.filter(session_key=old_key).exists())
         self.assertEqual(SessionStore(store.session_key)["k"], "v")
 

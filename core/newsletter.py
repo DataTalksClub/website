@@ -55,9 +55,7 @@ NEWSLETTER_OUTCOME_SECONDS = 15 * 60
 NEWSLETTER_STATUS_SALT = "core.newsletter.status"
 
 MESSAGES: dict[str, str] = {
-    "subscribed": (
-        "You're in! Your Slack invite is on its way. It usually arrives within 3 minutes."
-    ),
+    "subscribed": ("You're in! You're subscribed to the weekly DataTalks.Club newsletter."),
     "already_subscribed": "You're already subscribed to our newsletter.",
     "not_resubscribed": (
         "This address unsubscribed earlier, so we can't add it again from this form. "
@@ -374,3 +372,22 @@ def _result(status: str, *, ok: bool, http_status: int) -> NewsletterSubscribeRe
     return NewsletterSubscribeResult(
         ok=ok, status=status, message=MESSAGES[status], http_status=http_status
     )
+
+
+def newsletter_signup_form(*, input_id: str, email: str = ""):
+    """The newsletter signup for ``forms/_signup_form.html``: one ``email`` field.
+
+    Rendering only: ``core/newsletter_signup.js`` posts it to ``/newsletter``.
+    """
+
+    from django import forms
+
+    class NewsletterSignupForm(forms.Form):
+        email = forms.EmailField(
+            label="Email",
+            widget=forms.EmailInput(
+                attrs={"class": "form-control", "autocomplete": "email", "id": input_id}
+            ),
+        )
+
+    return NewsletterSignupForm(initial={"email": email})

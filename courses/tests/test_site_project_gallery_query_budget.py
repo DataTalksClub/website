@@ -23,7 +23,7 @@ from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.views.project_gallery_groups import paginate_submissions, site_project_submissions
 
 #: Every gallery request -- any page, filter or sort -- stays within this many
-#: queries.  It is the page chrome plus: facets, count, page ids, page rows,
+#: queries.  It is the page chrome plus: facets, ordered page ids, page rows,
 #: enrichment, and at most two scope lookups and one extra facet read for a
 #: course+cohort selection.  Growing it needs a reason, not a bump.
 GALLERY_QUERY_BUDGET = 12
@@ -117,17 +117,8 @@ class GalleryDatasetTestBase(TestCase):
 
 class GalleryQueryBudgetTests(GalleryDatasetTestBase):
     def _queries(self, query):
-        # The course is the path; the rest stays a query.
-        query = dict(query)
-        course = query.pop("course", None)
-        if "cohort" in query:
-            query["year"] = query.pop("cohort")
-        if "project" in query:
-            query["assignment"] = query.pop("project")
-        if course:
-            url = reverse("family_projects", args=[course])
-        else:
-            url = reverse("all_projects")
+        # Every filter is a query on the one gallery path.
+        url = reverse("all_projects")
         self.client.get(url, query)  # warm per-process caches (settings, navigation)
         with CaptureQueriesContext(connection) as captured:
             response = self.client.get(url, query)
@@ -178,8 +169,9 @@ class GalleryQueryBudgetTests(GalleryDatasetTestBase):
                     self.assertNotIn('JOIN "courses_projectvote"', sql)
                     self.assertNotIn('JOIN "courses_peerreview"', sql)
                     self.assertNotIn("GROUP BY", sql)
+                # The total is the length of the ordered pk list (intake d981bebb).
                 counts = [sql for sql in gallery_queries if "COUNT(*)" in sql]
-                self.assertEqual(len(counts), 1, gallery_queries)
+                self.assertEqual(counts, [], gallery_queries)
 
     def test_page_rows_keep_the_full_gallery_order_and_counts(self):
         everything = list(

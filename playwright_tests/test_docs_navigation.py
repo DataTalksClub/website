@@ -126,9 +126,7 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         response = page.goto(f"{origin}/docs/", wait_until="domcontentloaded")
         assert response is not None and response.status == 200
         _dismiss_analytics_preferences(page)
-        expect(
-            page.get_by_role("heading", name="DataTalks.Club Zoomcamps Notes and Resources")
-        ).to_be_visible()
+        expect(page.get_by_role("heading", name="DataTalks.Club Docs")).to_be_visible()
         expect(page.locator("main h1")).to_have_count(1)
         hub = docs_hub(docs_navigation_tree())
         expect(page.locator(".docs-course-card")).to_have_count(len(hub.families))
@@ -138,29 +136,19 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         for title in (
             *(guide.title for guide in hub.families),
             *(guide.title for guide in hub.sectioned),
-            *(guide.title for guide in hub.platform),
+            *(row.title for row in hub.community),
         ):
             expect(page.get_by_role("link", name=title, exact=False).first).to_be_visible()
-        # The activities row lists its pages inline, separated by a CSS ``", "`` that
-        # Chrome folds into the accessible name of every link after the first, so an
-        # exact accessible name matches none of them.  Name the destination instead.
         expect(page.locator('main a[href="/docs/activities/workshops/"]')).to_be_visible()
-        # The hub reached 21 of its 105 pages before; the pages readers come for
-        # -- certification, joining a cohort, the final project -- were three
-        # clicks down.  Nearly the whole corpus is now one click, and the only
-        # pages it may leave out are the area indexes whose whole content is the
-        # list the hub itself now draws.
-        tree = docs_navigation_tree()
-        linked = set(
-            page.eval_on_selector_all(
-                'main a[href^="/docs/"]', "nodes => nodes.map(node => node.getAttribute('href'))"
+        # "Start here" is its own row of three cards under the hero, not prose
+        # inside it, and every course card links the same declared pages.
+        expect(page.locator(".docs-start-card")).to_have_count(3)
+        expect(page.locator(".docs-home-header a[href='/docs/general/slack/']")).to_have_count(0)
+        for guide in hub.families:
+            card = page.locator(
+                ".docs-course-card", has=page.locator(f'a[href="{guide.public_path}"]')
             )
-        )
-        unreachable = [
-            item.public_path for item in tree.documents if item.public_path not in linked
-        ]
-        areas = {item.public_path for item in tree.root.children}
-        assert [path for path in unreachable if path not in areas] == []
+            expect(card.locator(".docs-card-pages a")).to_have_count(len(guide.card_pages))
         _assert_repository_chrome_absent(page)
         _assert_no_page_overflow(page)
         _capture(page, "docs-home", size, "light")
@@ -248,7 +236,7 @@ def test_docs_system_hierarchy_and_responsive_evidence(
 @pytest.mark.parametrize(
     ("path", "heading_id"),
     (
-        ("/docs/", "datatalks-club-zoomcamps-notes-and-resources"),
+        ("/docs/", "datatalks-club-docs"),
         ("/docs/courses/ml-zoomcamp/curriculum/", "curriculum"),
         ("/docs/general/guidelines/ai-usage/", "ai-usage"),
     ),
@@ -318,10 +306,13 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
     # anchor, its hit area stretched over the surface, with the card's page
     # links kept above that overlay as their own targets.
     course = page.locator(".docs-course-card").first
-    assert "interactive-card" in (course.get_attribute("class") or "")
-    assert "interactive-lift" in (course.get_attribute("class") or "")
-    assert "stretched-card-link" in (course.get_attribute("class") or "")
-    assert _interactive_state(course)["cueOpacity"] == "0"
+    classes = course.get_attribute("class") or ""
+    # The docs cards carry no hover arrow and no lift: hover changes the border
+    # and the title colour only.
+    assert "interactive-card" not in classes
+    assert "interactive-lift" not in classes
+    assert "stretched-card-link" in classes
+    assert _interactive_state(course)["cueContent"] == "none"
     overlay = course.locator("h3 a.course-link").evaluate(
         "el => getComputedStyle(el, '::after').position"
     )
@@ -336,11 +327,16 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
           return hit !== null && hit.closest('a') === node;
         }"""
     )
+    title = course.locator("h3 a.course-link")
+    rest_border = course.evaluate("el => getComputedStyle(el).borderTopColor")
+    rest_title = title.evaluate("el => getComputedStyle(el).color")
     course.hover()
     page.wait_for_timeout(180)
     hovered_course = _interactive_state(course)
-    assert hovered_course["translate"] == "-2px -2px"
-    assert hovered_course["cueOpacity"] == "1"
+    assert hovered_course["translate"] == "none"
+    assert hovered_course["cueContent"] == "none"
+    assert course.evaluate("el => getComputedStyle(el).borderTopColor") != rest_border
+    assert title.evaluate("el => getComputedStyle(el).color") != rest_title
 
     page.goto(
         f"{origin}/docs/courses/ml-zoomcamp/curriculum/",
@@ -370,5 +366,5 @@ def test_docs_cards_use_whole_surface_interactions_and_reduced_motion(
     reduced_course_state = _interactive_state(reduced_course)
     assert reduced_course_state["translate"] == "none"
     assert reduced_course_state["transitionDuration"] == "0s"
-    assert reduced_course_state["cueOpacity"] == "1"
+    assert reduced_course_state["cueContent"] == "none"
     reduced_context.close()

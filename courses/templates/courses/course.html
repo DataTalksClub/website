@@ -903,6 +903,12 @@
                   >Course FAQ →</a>
                 </p>
               {% endif %}
+              {% if cohort_events_url %}
+                <p class="course-faq-line" data-testid="cohort-events-link">
+                  Live sessions, Q&amp;As and office hours for this cohort:
+                  <a class="band-link" href="{{ cohort_events_url }}">Course events →</a>
+                </p>
+              {% endif %}
             </div>
             {% comment %}
               The page's last line, as it was before the port: where the times
