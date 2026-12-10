@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 
 from management_api.dispatch import admin_capability
 from management_api.errors import APIError
@@ -42,7 +42,7 @@ def livestream_retry(request: Any, event_id: str) -> JsonResponse:
     return _invoke(request, "events.livestream.retry", {}, event_id)
 
 
-def livestream_item(request: Any, *args: Any, **kwargs: Any) -> JsonResponse:
+def livestream_item(request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
     if request.method in {"GET", "HEAD"}:
         return livestream_detail(request, *args, **kwargs)
     return livestream_update(request, *args, **kwargs)
