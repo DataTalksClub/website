@@ -10,7 +10,7 @@ from courses.models.cohort import Course
 
 
 class ZoomcampCertificateTemplateMigrationTests(TestCase):
-    def test_assigns_known_course_without_overwriting_custom_configuration(self):
+    def test_assigns_known_course_without_overwriting_custom_configuration(self) -> None:
         new_course = Course.objects.create(slug="de-zoomcamp", title="Data Engineering Zoomcamp")
         custom_course = Course.objects.create(slug="llm-zoomcamp", title="LLM Zoomcamp")
         other_course = Course.objects.create(slug="unconfigured", title="Unconfigured")

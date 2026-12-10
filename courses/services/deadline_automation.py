@@ -95,8 +95,8 @@ class DeadlineBackend:
             homework = _live_homework().filter(pk=object_id).first()
             if homework is None or not deadline_is_due(homework.due_date, now):
                 return False
-            status, _ = score_homework_submissions(str(homework.pk))
-            if status != HomeworkScoringStatus.OK:
+            homework_status, _ = score_homework_submissions(str(homework.pk))
+            if homework_status != HomeworkScoringStatus.OK:
                 raise RuntimeError("Due homework could not be scored. Check its scoring audit.")
             return True
 

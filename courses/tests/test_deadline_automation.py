@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from unittest.mock import patch
 
 from community_base.coursework.deadlines import DeadlineAction, DeadlineStage, close_due_deadlines
@@ -31,7 +32,7 @@ GRACE_CUTOFF = NOW - timedelta(hours=12)
 
 
 class DeadlineAutomationTests(TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         config = {
             **settings.COMMUNITY_BASE,
             "COURSEWORK_DEADLINE_START_AT": ACTIVATED.isoformat(),
@@ -48,12 +49,14 @@ class DeadlineAutomationTests(TestCase):
             year=2026,
         )
 
-    def homework(self, slug, deadline, *, cohort=None):
+    def homework(self, slug: str, deadline: datetime, *, cohort: Cohort | None = None) -> Homework:
         return Homework.objects.create(
             course=cohort or self.cohort, slug=slug, title=slug, due_date=deadline
         )
 
-    def project(self, slug, submit_due, review_due, **kwargs):
+    def project(
+        self, slug: str, submit_due: datetime, review_due: datetime, **kwargs: Any
+    ) -> Project:
         return Project.objects.create(
             course=self.cohort,
             slug=slug,
@@ -63,7 +66,7 @@ class DeadlineAutomationTests(TestCase):
             **kwargs,
         )
 
-    def test_sweep_uses_elapsed_grace_and_skips_historical_and_self_paced_work(self):
+    def test_sweep_uses_elapsed_grace_and_skips_historical_and_self_paced_work(self) -> None:
         past = self.homework("past", ACTIVATED - timedelta(seconds=1))
         grace = self.homework("grace", GRACE_CUTOFF + timedelta(seconds=1))
         due = self.homework("due", GRACE_CUTOFF)
@@ -95,7 +98,7 @@ class DeadlineAutomationTests(TestCase):
             1,
         )
 
-    def test_empty_project_closes_both_phases_at_their_respective_deadlines(self):
+    def test_empty_project_closes_both_phases_at_their_respective_deadlines(self) -> None:
         project = self.project("empty", GRACE_CUTOFF, GRACE_CUTOFF + timedelta(seconds=1))
         self.assertFalse(project_accepting_submissions(project))
         closed = close_due_deadlines()
@@ -116,7 +119,7 @@ class DeadlineAutomationTests(TestCase):
             ["peer_assignments", "project_results", "issue_certificates"],
         )
 
-    def test_certificate_notice_targets_only_automatically_issued_enrollment(self):
+    def test_certificate_notice_targets_only_automatically_issued_enrollment(self) -> None:
         template = CertificateTemplate.objects.create(
             course=self.course,
             banner_template="dtc-zoomcamp-certificate",
@@ -164,7 +167,9 @@ class DeadlineAutomationTests(TestCase):
         self.assertEqual(batch.members[0].delivery.recipient_email, new.student.email)
         self.assertEqual(batch.members[0].context["certificate_url"], issue.certificate_url)
 
-    def test_submissions_assign_at_grace_cutoff_and_dated_reviews_score_after_their_grace(self):
+    def test_submissions_assign_at_grace_cutoff_and_dated_reviews_score_after_their_grace(
+        self,
+    ) -> None:
         self.cohort.project_passing_score = 1
         self.cohort.save(update_fields=["project_passing_score"])
         review_due = NOW + timedelta(days=4)
@@ -200,7 +205,7 @@ class DeadlineAutomationTests(TestCase):
         self.assertTrue(project.results_final)
         self.assertEqual(project.projectsubmission_set.filter(passed=True).count(), 2)
 
-    def test_worker_outage_past_both_cutoffs_gives_new_reviews_a_full_window(self):
+    def test_worker_outage_past_both_cutoffs_gives_new_reviews_a_full_window(self) -> None:
         project = self.project(
             "delayed",
             GRACE_CUTOFF - timedelta(hours=2),

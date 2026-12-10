@@ -12,7 +12,7 @@ from courses.models.certificate import AutomatedCertificateIssue
 from courses.models.project import Project
 
 
-def _record_notice(issue, batch_key):
+def _record_notice(issue: AutomatedCertificateIssue, batch_key: str) -> EmailDelivery | None:
     enrollment = issue.enrollment
     email = normalized_user_email(enrollment.student)
     if not email:
@@ -41,12 +41,11 @@ def send_new_certificate_notices(project: Project) -> None:
         .order_by("enrollment_id")
     )
     legacy_keys = {
-        mail_idempotency_key("certificate-available", str(issue.enrollment_id))
-        for issue in issues
+        mail_idempotency_key("certificate-available", str(issue.enrollment_id)) for issue in issues
     }
     batch_keys = {f"{batch_key}:{issue.enrollment_id}" for issue in issues}
     recorded = EmailDelivery.objects.in_bulk(legacy_keys | batch_keys, field_name="idempotency_key")
-    pending = []
+    pending: list[EmailDelivery] = []
     with transaction.atomic():
         for issue in issues:
             if mail_idempotency_key("certificate-available", str(issue.enrollment_id)) in recorded:

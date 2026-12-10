@@ -1,5 +1,7 @@
 """Learner-facing deadline gates shared by the DTC forms and their writes."""
 
+from datetime import datetime
+
 from community_base.coursework.deadlines import deadline_is_due
 from django.utils import timezone
 
@@ -26,7 +28,7 @@ def project_accepting_reviews(project: Project) -> bool:
     )
 
 
-def _deadline_open(assignment, deadline) -> bool:
+def _deadline_open(assignment: Homework | Project, deadline: datetime) -> bool:
     if not deadline_is_due(deadline, timezone.now()):
         return True
     return assignment.course.delivery_mode != DeliveryMode.LIVE
