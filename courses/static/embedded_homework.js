@@ -10,7 +10,9 @@
   "use strict";
 
   function setStatus(root, text) {
-    var status = root.querySelector("[data-autosave-status]");
+    var status =
+      root.querySelector("[data-autosave-status]") ||
+      document.querySelector("[data-autosave-status]");
     if (status) {
       status.textContent = text;
     }

@@ -188,6 +188,7 @@
                     {% csrf_token %}
                     <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
                     <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
+                    <input type="hidden" name="next" value="{{ active_step.url }}">
                     {% if learning_in_public %}
                       <div class="eh-field" data-question-key="learning-in-public" data-question-kind="long_text" data-save-url="{{ learning_in_public.save_url }}">
                         <label class="field-label" for="learning-in-public">Learning in public links (one per line, up to {{ learning_in_public.cap }})</label>
