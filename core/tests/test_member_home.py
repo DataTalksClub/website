@@ -220,7 +220,10 @@ class MemberHomeStateTests(TestCase):
         rows = card.split('class="list-row checklist-row')[1:]
         self.assertEqual(len(rows), 3)
         self.assertIn("Join the DataTalks.Club Slack", rows[-1])
-        self.assertIn(f'href="{reverse("slack-access:application")}"', rows[-1])
+        # The Join Slack action is the centralized /slack join panel (intake 2955fb98).
+        from onboarding.slack_join import join_url
+
+        self.assertIn(f'href="{join_url()}"', rows[-1])
         self.assertNotIn(f'href="{reverse("slack")}"', card)
         self.assertNotIn('name="redirect_to"', card)
 
