@@ -105,9 +105,7 @@ def test_operator_creates_and_disables_a_code_and_the_link_routes(page, live_ser
         assert public.url.endswith("/slack?join=1&partner=ACME-CORP#join"), public.url
         panel = public.locator('[data-slack-join="signin"]')
         expect(panel).to_be_visible()
-        expect(
-            panel.get_by_role("link", name="Sign in", exact=True)
-        ).to_have_attribute(
+        expect(panel.get_by_role("link", name="Sign in", exact=True)).to_have_attribute(
             "href",
             "/accounts/login/?next=%2Fslack%3Fjoin%3D1%26partner%3DACME-CORP%23join",
         )

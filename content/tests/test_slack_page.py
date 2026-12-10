@@ -110,9 +110,7 @@ class SlackPageTests(TestCase):
             self.body,
         )
         self.assertEqual(
-            self.body.count(
-                'href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>'
-            ),
+            self.body.count('href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>'),
             len(joins),
         )
         # Hero and close always; the middle one sits under "Who's there",
