@@ -247,7 +247,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Course-family sponsors (courses.CourseSponsor, dtc courses sponsors) join
 # strict mypy (configuration only, no dependency change).
 # Intake 5e92fca7: the course event series backfill joins strict mypy (configuration only).
-STUDIO_COURSES_PYPROJECT_SHA256 = "40d46c4212351cf797dc9f4c97b6237943beff62d930474d9b3decf2ed1a8905"
+STUDIO_COURSES_PYPROJECT_SHA256 = "eb213131a30069963afe50b1fa2200eec42531607501983c2fd062edede808dc"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -275,8 +275,10 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "40d46c4212351cf797dc9f4c97b6237943beff62d9304
 # dependency) to the lock; nothing else in it moves.
 # Intake 5e92fca7: the community-base v0.5.45 -> v0.5.46 pin moves only the
 # community-base entry (tag and commit 7e9c0a62); nothing else in it moves.
+# Intake 5e92fca7: v0.5.46 -> v0.5.48 (Relay queued-not-sent status, f430d482)
+# moves only the community-base entry; nothing else in it moves.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "952ef1a4ac58877dc1e2333cdac22b8e18771724db5a43e26edd771efe1b72d7"
+    "ad8469fc799b3b4c7c6b4bc69e3a41c5d4654e57231b8031f4beee539fd519b1"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"
