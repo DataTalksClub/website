@@ -221,6 +221,11 @@ urlpatterns = [
         name="project-facets-import",
     ),
     path(
+        "project-enrichment/facets/clear/",
+        project_enrichment_views.project_facets_clear,
+        name="project-facets-clear",
+    ),
+    path(
         "project-enrichment/facets/vocabulary/",
         project_enrichment_views.project_facets_vocabulary,
         name="project-facets-vocabulary",

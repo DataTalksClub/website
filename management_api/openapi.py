@@ -1694,6 +1694,44 @@ def generate_document() -> dict[str, Any]:
                         },
                     },
                 },
+                "ProjectFacetsClearRequest": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["repos"],
+                    "properties": {
+                        "repos": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": 100,
+                            "items": {"type": "string"},
+                        },
+                        "dry_run": {"type": "boolean", "default": False},
+                    },
+                },
+                "ProjectFacetsClearResponse": {
+                    "type": "object",
+                    "required": ["dry_run", "total", "results"],
+                    "properties": {
+                        "dry_run": {"type": "boolean"},
+                        "total": {"type": "integer"},
+                        "cleared": {"type": "integer"},
+                        "unchanged": {"type": "integer"},
+                        "not_found": {"type": "integer"},
+                        "rejected": {"type": "integer"},
+                        "results": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "line": {"type": "integer"},
+                                    "repo": {"type": "string"},
+                                    "result": {"type": "string"},
+                                    "facts_deleted": {"type": "integer"},
+                                },
+                            },
+                        },
+                    },
+                },
                 "ProjectFacetsQueueResponse": {
                     "type": "object",
                     "required": ["schema", "total", "items"],

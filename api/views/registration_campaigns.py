@@ -4,13 +4,14 @@ from django.views.decorators.csrf import csrf_exempt
 
 from accounts.auth import token_required
 from api.safety import require_staff_token
-from api.utils import require_methods
+from api.utils import parse_json_object, require_methods
 from api.views.registration_campaign_mutations import (
     apply_campaign_patch,
     clean_campaign_payload,
     created_campaign,
 )
 from api.views.registration_campaign_registrations import (
+    move_registrations_to_waitlist,
     registration_campaign_registrations_payload,
 )
 from api.views.registration_campaign_serializers import campaign_to_dict
@@ -124,3 +125,30 @@ def registration_campaign_registrations_view(request, campaign_slug):
         return err
     response = JsonResponse(payload)
     return response
+
+
+@token_required
+@csrf_exempt
+@require_methods("POST")
+def registration_campaign_move_to_waitlist_view(request, campaign_slug):
+    staff_error = require_staff_token(request)
+    if staff_error:
+        return staff_error
+
+    campaign = get_object_or_404(
+        RegistrationCampaign.objects.select_related("current_course"),
+        slug=campaign_slug,
+    )
+    data, err = parse_json_object(request)
+    if err:
+        return err
+
+    payload, err = move_registrations_to_waitlist(
+        campaign,
+        data,
+        actor_ref=_actor_ref(request),
+        actor_id=request.user.pk,
+    )
+    if err:
+        return err
+    return JsonResponse(payload)

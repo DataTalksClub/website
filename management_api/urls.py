@@ -620,6 +620,11 @@ urlpatterns = [
         name="admin-project-facets-import",
     ),
     path(
+        "project-enrichment/facets/clear",
+        csrf_exempt(project_enrichment_views.project_facets_clear),
+        name="admin-project-facets-clear",
+    ),
+    path(
         "project-enrichment/facets/vocabulary",
         csrf_exempt(project_enrichment_views.project_facets_vocabulary),
         name="admin-project-facets-vocabulary",

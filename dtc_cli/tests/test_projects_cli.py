@@ -229,3 +229,47 @@ def test_local_live_url_is_rejected_before_sending() -> None:
     _sent, problems = facet_evidence.check(record, "Open http://localhost:8000 to use it.")
     assert "live_url:local_address_use_deployment_local_only" in problems
     assert not facet_evidence.is_local_url("https://18.197.170.116.sslip.io/app")
+
+
+def test_facets_clear_cli_chunks_plain_text_and_reports(tmp_path) -> None:
+    repo_list = tmp_path / "unavailable.txt"
+    repo_list.write_text(
+        "# comment\n" + "\n".join(f"owner/repo-{i}" for i in range(105)) + "\n",
+        encoding="utf-8",
+    )
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/admin/project-enrichment/facets/clear"
+        body = json.loads(gzip.decompress(request.content))
+        sent.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "dry_run": body["dry_run"],
+                "total": len(body["repos"]),
+                "cleared": len(body["repos"]),
+                "unchanged": 0,
+                "not_found": 0,
+                "rejected": 0,
+                "results": [
+                    {"line": i, "repo": r, "result": "cleared", "facts_deleted": 3}
+                    for i, r in enumerate(body["repos"], start=1)
+                ],
+            },
+        )
+
+    client = DtcClient("https://datatalks.club", "tok")
+    client._http = httpx.Client(
+        base_url="https://datatalks.club", transport=httpx.MockTransport(handler)
+    )
+    with patch("dtc_cli.commands.projects.get_client", return_value=client):
+        res = CliRunner().invoke(
+            cli, ["projects", "facets", "clear", "--file", str(repo_list), "--dry-run"]
+        )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.output)
+    assert data["total"] == 105
+    assert data["cleared"] == 105
+    assert [len(call["repos"]) for call in sent] == [100, 5]
+    assert all(call["dry_run"] is True for call in sent)

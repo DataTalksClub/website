@@ -425,6 +425,105 @@ def _write_facet_sets(
         note_bulk_writes(ProjectRepoFacet, ProjectRepoEnrichment)
 
 
+def _clear_facet_sets(rows: list[ProjectRepoEnrichment]) -> None:
+    """Remove every stored facet and facet metadata for ``rows`` in one transaction."""
+
+    now = timezone.now()
+    with transaction.atomic():
+        stale = ProjectRepoFacet.objects.filter(enrichment_id__in=[row.pk for row in rows])
+        stale._raw_delete(stale.db)
+        for row in rows:
+            row.facets_version = ""
+            row.facets_extracted_at = None
+            row.facets_evidence_checked = ""
+            row.facets_brief_sha256 = ""
+            row.updated_at = now
+        ProjectRepoEnrichment.objects.bulk_update(
+            rows,
+            [
+                "facets_version",
+                "facets_extracted_at",
+                "facets_evidence_checked",
+                "facets_brief_sha256",
+                "updated_at",
+            ],
+        )
+        note_bulk_writes(ProjectRepoFacet, ProjectRepoEnrichment)
+
+
+def clear_project_facets(payload: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
+    """Delete stored facets for up to 100 repositories (with dry run).
+
+    Keeps the ``ProjectRepoEnrichment`` row (description/tags) intact and clears
+    only its ``ProjectRepoFacet`` rows and facet extraction metadata.
+    """
+
+    del context
+    if set(payload) - {"repos", "dry_run"}:
+        raise ProjectEnrichmentAdminError(400, "invalid_fields", "Send repos and dry_run only.")
+    repos = payload.get("repos")
+    dry_run = payload.get("dry_run", False)
+    if not isinstance(dry_run, bool):
+        raise ProjectEnrichmentAdminError(400, "invalid_dry_run", "dry_run is a boolean.")
+    if not isinstance(repos, list) or not repos:
+        raise ProjectEnrichmentAdminError(400, "invalid_repos", "repos is a non-empty list.")
+    if len(repos) > IMPORT_MAX_ITEMS:
+        raise ProjectEnrichmentAdminError(
+            400, "too_many_items", f"Send at most {IMPORT_MAX_ITEMS} repos per request."
+        )
+
+    identities = [repo_slug(str(item or "")) if isinstance(item, str) else None for item in repos]
+    keys = {identity[1] for identity in identities if identity is not None}
+    rows, current = _rows_with_facets(keys)
+    results: list[dict[str, Any]] = []
+    to_clear: list[ProjectRepoEnrichment] = []
+    seen: set[str] = set()
+    for index, (raw, identity) in enumerate(zip(repos, identities, strict=True), start=1):
+        label = str(raw or "") if isinstance(raw, str) else ""
+        if identity is None:
+            results.append({"line": index, "repo": label, "result": "rejected", "facts_deleted": 0})
+            continue
+        if identity[1] in seen:
+            results.append(
+                {"line": index, "repo": identity[0], "result": "unchanged", "facts_deleted": 0}
+            )
+            continue
+        seen.add(identity[1])
+        row = rows.get(identity[1])
+        if row is None:
+            results.append(
+                {"line": index, "repo": identity[0], "result": "not_found", "facts_deleted": 0}
+            )
+            continue
+        stored = current.get(row.pk, [])
+        has_metadata = bool(
+            row.facets_version or row.facets_evidence_checked or row.facets_brief_sha256
+        )
+        if not stored and not has_metadata:
+            results.append(
+                {"line": index, "repo": row.repo, "result": "unchanged", "facts_deleted": 0}
+            )
+            continue
+        results.append(
+            {
+                "line": index,
+                "repo": row.repo,
+                "result": "cleared",
+                "facts_deleted": len(stored),
+            }
+        )
+        to_clear.append(row)
+
+    if not dry_run and to_clear:
+        with coalesced_invalidations():
+            _clear_facet_sets(to_clear)
+
+    counts = {"cleared": 0, "unchanged": 0, "not_found": 0, "rejected": 0}
+    for result in results:
+        counts[result["result"]] += 1
+    return {"dry_run": dry_run, "total": len(repos), **counts, "results": results}
+
+
 QUEUE_MAX_LIMIT = 5000
 
 

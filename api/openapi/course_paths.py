@@ -6,7 +6,6 @@ from .primitives import (
     response,
 )
 
-
 COURSES_LIST_REF = ref("CoursesList")
 COURSE_DETAIL_REF = ref("CourseDetail")
 COURSE_CREATE_REF = ref("CourseCreate")
@@ -182,6 +181,21 @@ REGISTRATION_CAMPAIGN_REGISTRATIONS_OPERATION = operation(
     REGISTRATION_CAMPAIGN_REGISTRATIONS_DATA
 )
 
+REGISTRATION_CAMPAIGN_MOVE_TO_WAITLIST_RESPONSES = {
+    "200": {"description": "Registrations moved to the next cohort waitlist"},
+    "400": {"description": "Invalid request or campaign still has an active cohort"},
+    "404": REGISTRATION_CAMPAIGN_NOT_FOUND_RESPONSE,
+}
+REGISTRATION_CAMPAIGN_MOVE_TO_WAITLIST_DATA = OperationData(
+    "api_registration_campaign_move_to_waitlist",
+    ["Registration Campaigns"],
+    "Move existing registrations onto the next cohort waitlist",
+    REGISTRATION_CAMPAIGN_MOVE_TO_WAITLIST_RESPONSES,
+)
+REGISTRATION_CAMPAIGN_MOVE_TO_WAITLIST_OPERATION = operation(
+    REGISTRATION_CAMPAIGN_MOVE_TO_WAITLIST_DATA
+)
+
 COURSE_PATHS_BY_URL_NAME = {
     "api_courses_list": {
         "get": COURSES_LIST_OPERATION,
@@ -201,5 +215,8 @@ COURSE_PATHS_BY_URL_NAME = {
     },
     "api_registration_campaign_registrations": {
         "get": REGISTRATION_CAMPAIGN_REGISTRATIONS_OPERATION,
+    },
+    "api_registration_campaign_move_to_waitlist": {
+        "post": REGISTRATION_CAMPAIGN_MOVE_TO_WAITLIST_OPERATION,
     },
 }
