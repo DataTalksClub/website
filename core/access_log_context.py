@@ -13,7 +13,8 @@ header, cookie value or user id reaches the log.
     ``session`` -- it carried a session or CSRF cookie but no user (a stale or
                    anonymous session);
     ``anon``    -- neither.
-``pcache`` (set by ``core.page_cache``): ``hit``, ``miss`` or ``bypass``.
+``pcache`` (set by ``core.page_cache``): ``hit``, ``miss`` or ``bypass``;
+``limited`` when ``core.anonymous_rate_limit`` refused the request with 429.
 
 Requests answered before this middleware runs (static files, health probes,
 apex redirects) log ``-`` for both.

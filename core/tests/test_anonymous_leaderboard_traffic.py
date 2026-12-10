@@ -23,6 +23,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase, override_setti
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.page_cache import reset_page_cache_state
 from courses.models import Course, Enrollment
 from courses.views.course_leaderboard_breakdown import invalidate_enrollment_breakdown_cache
@@ -168,6 +169,8 @@ class AnonymousLeaderboardRateLimitTests(LeaderboardFixture):
         self.assertGreaterEqual(int(refused["Retry-After"]), 1)
         self.assertLessEqual(int(refused["Retry-After"]), 61)
         self.assertEqual(refused["Cache-Control"], "no-store")
+        # The access log labels the refusal (intake 14588913).
+        self.assertEqual(refused.wsgi_request.META.get(PAGE_CACHE_ENVIRON_KEY), "limited")
         # Another visitor (a different viewer hop) has its own budget.
         other: dict[str, Any] = {"HTTP_X_FORWARDED_FOR": "192.0.2.44, 198.51.100.20"}
         self.assertEqual(self.client.get(self.breakdown, **other).status_code, 200)
@@ -205,6 +208,7 @@ class LeaderboardEntryRouteBudgetTests(LeaderboardFixture):
         self.assertGreaterEqual(int(refused["Retry-After"]), 1)
         self.assertLessEqual(int(refused["Retry-After"]), 11)
         self.assertEqual(refused["Cache-Control"], "no-store")
+        self.assertEqual(refused.wsgi_request.META.get(PAGE_CACHE_ENVIRON_KEY), "limited")
 
     def test_window_resets(self) -> None:
         from core.anonymous_rate_limit import admit_entry

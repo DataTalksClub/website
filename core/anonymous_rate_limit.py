@@ -27,6 +27,9 @@ also share one counter for the whole route, independent of any address
 (``ANONYMOUS_LEADERBOARD_ENTRY_RATE``, 2 per minute).  Over it the reply
 is the same 429 with ``Retry-After``; signed-in members never reach either
 counter, and a cache outage admits.
+
+A refused request is logged with ``pcache=limited`` (intake 14588913): this
+middleware answers before the page-cache middleware labels the request.
 """
 
 from __future__ import annotations
@@ -198,5 +201,10 @@ class AnonymousLeaderboardRateLimitMiddleware:
             if retry_after is None and ENTRY_PATH.match(request.path_info):
                 retry_after = admit_entry()
             if retry_after is not None:
+                from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
+
+                # Refused before the page cache runs; label it so the access log
+                # never shows a routed anonymous request without a pcache value.
+                request.META[PAGE_CACHE_ENVIRON_KEY] = "limited"
                 return too_many_requests(retry_after)
         return self.get_response(request)
