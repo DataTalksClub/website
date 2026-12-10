@@ -116,6 +116,7 @@ class HomeworkDetailViewTests(HomeworkDetailViewTestBase):
         )
         self.homework.save()
 
+        # The legacy edition-slug URL moves to the canonical page (intake 2a615bbd).
         url = reverse(
             "homework",
             kwargs={
@@ -123,7 +124,7 @@ class HomeworkDetailViewTests(HomeworkDetailViewTestBase):
                 "homework_slug": self.homework.slug,
             },
         )
-        response = self.client.get(url)
+        response = self.client.get(url, follow=True)
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Instructions")
@@ -136,6 +137,7 @@ class HomeworkDetailViewTests(HomeworkDetailViewTestBase):
         self.homework.instructions_url = ""
         self.homework.save()
 
+        # The legacy edition-slug URL moves to the canonical page (intake 2a615bbd).
         url = reverse(
             "homework",
             kwargs={
@@ -143,7 +145,7 @@ class HomeworkDetailViewTests(HomeworkDetailViewTestBase):
                 "homework_slug": self.homework.slug,
             },
         )
-        response = self.client.get(url)
+        response = self.client.get(url, follow=True)
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Instructions")

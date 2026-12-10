@@ -1,13 +1,16 @@
 """A cohort lives only in the URL path; a ``?cohort=`` query is ignored.
 
 One behavior for every course (courses/services/course_context.py): the
-delivery context comes from enrollment and the session, cohort sub-pages are
-self-canonical, and a closed shared-curriculum cohort is a legacy workspace
+delivery context comes from enrollment alone -- never a query, the session or
+a "Viewing as" switch -- cohort sub-pages are self-canonical, and a closed
+shared-curriculum cohort is a legacy workspace
 (``Cohort.legacy_workspace``).  Cohorts of other curriculum formats keep
 their pages as they were.
 """
 
 from __future__ import annotations
+
+import re
 
 from django.contrib.auth import get_user_model
 from django.template import Context, Template
@@ -16,17 +19,14 @@ from django.urls import reverse
 from courses.course_page_content import ProgramUnit, family_course_sections
 from courses.models import Enrollment, Question
 from courses.models.homework import QuestionTypes
-from courses.services.course_context import (
-    COHORT_SESSION_KEY_PREFIX,
-    resolve_delivery_context,
-)
+from courses.services.course_context import resolve_delivery_context
 from courses.tests.test_shared_course_routes import SharedWorldTestCase
 
 
 class PathOnlyWorld(SharedWorldTestCase):
     def setUp(self) -> None:
         super().setUp()
-        self.session_key = f"{COHORT_SESSION_KEY_PREFIX}{self.course.slug}"
+        self.session_key = f"course-context:{self.course.slug}"
         Question.objects.create(
             homework=self.homework,
             text="Pick one",
@@ -60,14 +60,7 @@ class PathOnlyWorld(SharedWorldTestCase):
             },
         )
 
-    def remember(self, identifier: str) -> None:
-        session = self.client.session
-        session[self.session_key] = identifier
-        session.save()
-
-    def resolve(self, user=None, remembered: str | None = None):
-        if remembered is not None:
-            self.remember(remembered)
+    def resolve(self, user=None):
         request = self.client.get(self.module_url()).wsgi_request
         if user is not None:
             request.user = user
@@ -75,21 +68,14 @@ class PathOnlyWorld(SharedWorldTestCase):
 
 
 class PrecedenceTests(PathOnlyWorld):
-    def test_sole_enrollment_beats_the_session_cohort(self) -> None:
+    def test_sole_enrollment_is_the_context(self) -> None:
         user = self.user("solo", self.cohort_2026)
-        context = self.resolve(user, remembered=self.cohort_self_paced.identifier)
+        context = self.resolve(user)
 
         self.assertEqual(context.source, "sole_enrollment")
         self.assertEqual(context.cohort, self.cohort_2026)
 
-    def test_session_cohort_beats_the_newest_enrollment(self) -> None:
-        user = self.user("multi", self.cohort_2026, self.cohort_self_paced)
-        context = self.resolve(user, remembered=self.cohort_2026.identifier)
-
-        self.assertEqual(context.source, "remembered")
-        self.assertEqual(context.cohort, self.cohort_2026)
-
-    def test_multi_enrolled_without_session_views_the_newest_own_cohort(self) -> None:
+    def test_multi_enrolled_views_the_newest_own_cohort(self) -> None:
         user = self.user("multi-fresh", self.cohort_2026, self.cohort_self_paced)
         context = self.resolve(user)
 
@@ -103,33 +89,29 @@ class PrecedenceTests(PathOnlyWorld):
         self.assertEqual(context.source, "none")
         self.assertFalse(context.varies_response)
 
-    def test_cohort_path_visit_sets_the_session_cohort(self) -> None:
+    def test_cohort_path_visits_set_no_session_cohort(self) -> None:
+        """A cohort is never remembered: the next cohort-free page ignores the visit."""
+
         user = self.user("visitor", self.cohort_2026, self.cohort_self_paced)
         self.client.force_login(user)
 
         self.client.get(self.homework_url())
-
-        self.assertEqual(self.client.session[self.session_key], self.cohort_2026.identifier)
-
-    def test_cohort_root_visit_sets_the_session_cohort(self) -> None:
-        user = self.user("root-visitor", self.cohort_2026, self.cohort_self_paced)
-        self.client.force_login(user)
-
         self.client.get(self.cohort_url())
 
-        self.assertEqual(self.client.session[self.session_key], self.cohort_2026.identifier)
-
-    def test_single_enrollment_cohort_path_visit_leaves_the_session_alone(self) -> None:
-        self.client.force_login(self.user("single-visitor", self.cohort_2026))
-
-        self.client.get(self.homework_url())
-
         self.assertNotIn(self.session_key, self.client.session)
+        response = self.client.get(self.module_url())
+        self.assertEqual(response.context["delivery_cohort"], self.cohort_self_paced)
 
-    def test_anonymous_cohort_path_visit_sets_no_session(self) -> None:
-        self.client.get(self.homework_url())
+    def test_a_session_cohort_left_by_an_old_release_is_ignored(self) -> None:
+        user = self.user("old-session", self.cohort_2026, self.cohort_self_paced)
+        self.client.force_login(user)
+        session = self.client.session
+        session[self.session_key] = self.cohort_2026.identifier
+        session.save()
 
-        self.assertNotIn(self.session_key, self.client.session)
+        response = self.client.get(self.module_url())
+
+        self.assertEqual(response.context["delivery_cohort"], self.cohort_self_paced)
 
 
 class CohortQueryIgnoredTests(PathOnlyWorld):
@@ -167,7 +149,11 @@ class NoCohortQueryInPagesTests(PathOnlyWorld):
     def assert_no_cohort_query(self, url: str) -> None:
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200, url)
-        self.assertNotIn("cohort=", response.content.decode(), url)
+        # The one project gallery (fde84ebb) filters by ?course=&cohort=; its
+        # links are a filter, not a delivery-context query on a course page.
+        gallery = reverse("all_projects")
+        body = re.sub(rf'href="{re.escape(gallery)}\?[^"]*"', 'href=""', response.content.decode())
+        self.assertNotIn("cohort=", body, url)
 
     def test_anonymous_pages(self) -> None:
         for url in (self.module_url(), self.lesson_url(), self.cohort_url(), self.homework_url()):
@@ -197,51 +183,38 @@ class NoCohortQueryInPagesTests(PathOnlyWorld):
         )
 
 
-class ViewingAsTests(PathOnlyWorld):
-    def test_multi_enrolled_rail_offers_the_switch(self) -> None:
+class NoCohortSwitchTests(PathOnlyWorld):
+    """Owner 2026-12-10: the rail's "Viewing as" switch is removed."""
+
+    def test_multi_enrolled_rail_offers_no_switch(self) -> None:
         self.client.force_login(self.user("switcher", self.cohort_2026, self.cohort_self_paced))
 
         response = self.client.get(self.module_url())
 
-        self.assertContains(response, 'data-testid="rail-viewing-as"')
-
-    def test_single_enrollment_has_no_switch(self) -> None:
-        self.client.force_login(self.user("single", self.cohort_2026))
-
-        response = self.client.get(self.module_url())
-
+        self.assertNotContains(response, "Viewing as")
         self.assertNotContains(response, 'data-testid="rail-viewing-as"')
+        self.assertNotContains(response, "<select")
 
-    def test_switch_posts_to_the_session_and_returns_to_the_clean_page(self) -> None:
+    def test_the_switch_endpoint_is_gone(self) -> None:
         self.client.force_login(self.user("poster", self.cohort_2026, self.cohort_self_paced))
 
         response = self.client.post(
-            reverse("course_viewing_as", kwargs={"course_slug": self.course.slug}),
+            f"/courses/{self.course.slug}/viewing-as",
             {"cohort": "2026", "next": self.module_url()},
         )
 
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], self.module_url())
-        self.assertEqual(self.client.session[self.session_key], "2026")
-
-    def test_switch_ignores_a_cohort_the_learner_is_not_in(self) -> None:
-        self.client.force_login(self.user("outsider", self.cohort_self_paced))
-
-        self.client.post(
-            reverse("course_viewing_as", kwargs={"course_slug": self.course.slug}),
-            {"cohort": "2026", "next": "https://evil.example/"},
-        )
-
+        self.assertIn(response.status_code, (404, 405))
         self.assertNotIn(self.session_key, self.client.session)
 
 
 class LegacyWorkspaceTests(PathOnlyWorld):
-    def test_open_cohort_homework_uses_the_stepper_and_the_rail(self) -> None:
+    def test_open_cohort_homework_is_the_one_page_form(self) -> None:
         self.client.force_login(self.user("current", self.cohort_2026))
 
         response = self.client.get(self.homework_url())
 
-        self.assertTemplateUsed(response, "homework/steps.html")
+        self.assertTemplateNotUsed(response, "homework/steps.html")
+        self.assertTemplateUsed(response, "homework/homework.html")
 
     def test_closed_cohort_homework_is_the_classic_form_without_the_rail(self) -> None:
         self.cohort_2026.finished = True
@@ -265,7 +238,7 @@ class LegacyWorkspaceTests(PathOnlyWorld):
 
         response = self.client.get(self.homework_url())
 
-        self.assertTemplateUsed(response, "homework/steps.html")
+        self.assertTemplateUsed(response, "homework/homework.html")
 
     def test_closed_cohort_step_url_lands_on_the_homework_page(self) -> None:
         self.cohort_2026.finished = True

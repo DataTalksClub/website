@@ -255,29 +255,94 @@ def dispatch_registration_created(registration, kind: str, generation: str = "")
     process instead, so a failed enqueue never loses the email or the push.
     """
 
-    from community_base.jobs import dispatch_after_commit
-
     try:
-        with transaction.atomic():
-            payload: dict[str, object] = {"registration_id": registration.pk, "kind": kind}
-            key = f"registration-created:{registration.pk}"
-            if generation:
-                # A reopened row (``self_paced.reopen_registration``) is a new
-                # registration for the next cohort: its own job and email.
-                payload["generation"] = generation
-                key = f"{key}:{generation}"
-            dispatch_after_commit(
-                REGISTRATION_CREATED_HANDLER,
-                key,
-                payload,
-                max_attempts=REGISTRATION_CREATED_MAX_ATTEMPTS,
-            )
+        payload: dict[str, object] = {"registration_id": registration.pk, "kind": kind}
+        key = f"registration-created:{registration.pk}"
+        if generation:
+            # A reopened row (``self_paced.reopen_registration``) is a new
+            # registration for the next cohort: its own job and email.
+            payload["generation"] = generation
+            key = f"{key}:{generation}"
+        insert_job_intent_once(
+            REGISTRATION_CREATED_HANDLER,
+            key,
+            payload,
+            max_attempts=REGISTRATION_CREATED_MAX_ATTEMPTS,
+        )
     except Exception:
         logger.exception(
             "registration_created_dispatch_failed",
             extra={"registration_id": registration.pk},
         )
         transaction.on_commit(partial(_send_created_effects, registration, kind, generation))
+
+
+def insert_job_intent_once(handler: str, key: str, payload: dict, *, max_attempts: int) -> bool:
+    """``community_base.jobs.dispatch_after_commit`` in one primary statement.
+
+    The stock dispatch spends six on the primary (a savepoint, a
+    ``get_or_create`` SELECT, its own savepoint, the INSERT and two
+    releases); this is one ``INSERT ... ON CONFLICT DO NOTHING RETURNING``
+    (intake 921b7eb3).  Same row, same validation (handler, payload, key,
+    attempts), same submit after commit, same answer to a repeated key: the
+    existing intent stands, and a key reused with a different handler,
+    payload or attempt limit raises ``DispatchConflict``.  Returns whether
+    this call wrote the intent.
+
+    No savepoint: the caller's transaction is the registration's, so an
+    intent the database refuses rolls the registration back with it rather
+    than committing a row without its job.  Errors before the statement
+    (handler, payload, key) raise with the transaction intact, and the
+    caller's fallback runs the effects after commit.
+    """
+
+    from community_base.jobs.dispatch import (
+        DispatchConflict,
+        DispatchError,
+        _best_effort_submit,
+        hash_key,
+        hash_payload,
+    )
+    from community_base.jobs.models import JobIntent
+    from community_base.jobs.registry import get_handler, validate_payload
+    from community_base.kernel.context import current_context
+    from django.db import connections
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    using = "default"
+    if not connections[using].in_atomic_block:
+        raise DispatchError("durable dispatch requires an active transaction")
+    get_handler(handler)
+    normalized_payload = validate_payload(payload)
+    if not 1 <= max_attempts <= 100:
+        raise DispatchError("max attempts must be between 1 and 100")
+    intent = JobIntent(
+        handler=handler,
+        key_hash=hash_key(key),
+        payload=normalized_payload,
+        payload_hash=hash_payload(normalized_payload),
+        max_attempts=max_attempts,
+        available_at=timezone.now(),
+        correlation_id=current_context().correlation_id or "",
+    )
+    query = InsertQuery(JobIntent, on_conflict=OnConflict.IGNORE)
+    query.insert_values(JobIntent._meta.concrete_fields, [intent])
+    connection = connections[using]
+    ((sql, params),) = query.get_compiler(using=using).as_sql()
+    sql = f"{sql} RETURNING {connection.ops.quote_name(JobIntent._meta.pk.column)}"
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        created = cursor.fetchone() is not None
+    if not created:
+        existing = JobIntent.objects.using(using).get(key_hash=intent.key_hash)
+        immutable = (existing.handler, existing.payload_hash, existing.max_attempts)
+        if immutable != (intent.handler, intent.payload_hash, intent.max_attempts):
+            raise DispatchConflict("deduplication key conflicts with an existing durable job")
+        return False
+    intent_id = intent.id
+    transaction.on_commit(lambda: _best_effort_submit(intent_id), using=using, robust=True)
+    return True
 
 
 def _send_created_effects(registration, kind: str, generation: str = "") -> None:
@@ -583,6 +648,7 @@ def start_pending_registration(
             )
             .first()
         )
+        existing = pending is not None
         if pending is None:
             pending = PendingCourseRegistration(
                 campaign=campaign, email=email.strip(), email_normalized=email_normalized
@@ -598,7 +664,14 @@ def start_pending_registration(
                     complete_pending_registration(pending, now=now, proven=False)
                     pending.refresh_from_db()
                 return pending
-        elif pending.send_count >= PENDING_MAX_SENDS:
+        else:
+            # A download asked on this row keeps its file through a later
+            # course-form submit (no slug) for the same course and address:
+            # the fresh link replaces the old one and must still hand it over.
+            kept_slug = (pending.payload or {}).get(DOWNLOAD_PAYLOAD_KEY)
+            if kept_slug and DOWNLOAD_PAYLOAD_KEY not in payload:
+                payload[DOWNLOAD_PAYLOAD_KEY] = kept_slug
+        if existing and pending.send_count >= PENDING_MAX_SENDS:
             pending.payload = payload
             pending.save(update_fields=["payload"])
             return pending

@@ -34,13 +34,8 @@
 
       /* --- hero ---------------------------------------------------------- */
 
-      .wiki-hero-grid {
-        align-items: center;
-        display: grid;
-        gap: var(--space-6);
-        grid-template-columns: minmax(0, 1fr);
-      }
-
+      /* The words + graph split is the shared `.media-split` primitive;
+         this page sets only its own wide-screen tracks below. */
       .wiki-hero-grid > * {
         min-width: 0;
       }
@@ -295,7 +290,7 @@
     {% include "core/_site_shell_head.html" %}
     <main id="main-content" tabindex="-1">
       <section class="band band-cream wiki-hero" aria-labelledby="wiki-heading">
-        <div class="shell wiki-hero-grid">
+        <div class="shell wiki-hero-grid media-split">
           <div class="wiki-hero-copy">
             <h1 class="page-title" id="wiki-heading">Wiki</h1>
             <p class="wiki-lede">

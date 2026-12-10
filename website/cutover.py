@@ -109,6 +109,12 @@ _IMAGE_EDGE_TTL_SECONDS = 86400
 _IMAGE_STALE_WHILE_REVALIDATE_SECONDS = 604800
 
 
+#: Response types that get the public page edge lifetime and ETag/304: HTML
+#: pages and the Atom feed, which is the same document for every reader and
+#: is served from the page cache (intake 3d5da444).
+_EDGE_PAGE_CONTENT_TYPES = frozenset({"text/html", "application/atom+xml"})
+
+
 def _resolver_match(request):
     match = getattr(request, "resolver_match", None)
     if match is None:
@@ -207,7 +213,7 @@ def _enable_public_edge_cache(request, response, view):
         return
     cache_class = ROUTE_CACHE_CLASSES.get(view)
     content_type = response.get("Content-Type", "").partition(";")[0].strip().lower()
-    public_html = cache_class in _PUBLIC_HTML_CLASSES and content_type == "text/html"
+    public_html = cache_class in _PUBLIC_HTML_CLASSES and content_type in _EDGE_PAGE_CONTENT_TYPES
     public_image = cache_class == STABLE_RELEASE_ASSET and content_type.startswith("image/")
     if public_html and cache_class in _EDGE_TTL_BY_CLASS:
         if "must-revalidate" in directives:
@@ -307,7 +313,8 @@ def _conditional_public_html(request, response):
     if (
         getattr(response, "streaming", False)
         or response.status_code != 200
-        or response.get("Content-Type", "").partition(";")[0].strip().lower() != "text/html"
+        or response.get("Content-Type", "").partition(";")[0].strip().lower()
+        not in _EDGE_PAGE_CONTENT_TYPES
         or "s-maxage" not in cache_control_directives(response.get("Cache-Control", ""))
     ):
         return response

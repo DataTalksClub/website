@@ -479,63 +479,6 @@
         max-width: none;
       }
 
-      .event-register .cmp-form-fields {
-        gap: var(--space-3);
-      }
-
-      .event-register .field {
-        align-content: start;
-        gap: var(--space-1);
-      }
-
-      .event-register .field-label {
-        font-size: 0.82rem;
-      }
-
-      .event-register .field-input {
-        border: var(--border-field);
-        border-radius: var(--radius-control);
-        font-size: 0.95rem;
-        min-height: 2.5rem;
-        padding: var(--space-2) var(--space-3);
-      }
-
-      .event-register .field-input:focus-visible {
-        border-color: var(--indigo);
-      }
-
-      .event-register .field-input.is-invalid {
-        border-color: var(--olive);
-      }
-
-      .event-register .form-check {
-        font-size: 0.88rem;
-        min-height: 2rem;
-      }
-
-      .event-register .form-check-input {
-        height: 1.1rem;
-        width: 1.1rem;
-      }
-
-      .event-register .cmp-form-actions {
-        border-top: 0;
-        margin-top: 0;
-        padding-top: 0;
-      }
-
-      @media (min-width: 48rem) {
-        .event-register-email .cmp-form-fields {
-          grid-template-columns: 1fr 1fr;
-          row-gap: var(--space-2);
-        }
-
-        .event-register-email .form-check,
-        .event-register-email .event-register-agree {
-          grid-column: 1 / -1;
-        }
-      }
-
       /* The two ways to register share a row from the tablet tier up; only a
          phone stacks them full width. */
       @media (min-width: 36rem) {
@@ -644,10 +587,10 @@
                   {% include "public/_event_art.html" with event=event clock=event.display_clock_range pill=event.kind_label %}
                 </div>
               {% endif %}
-              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event.links or event.registration_count or qna_url or event_registration_count_url %}
+              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event_location or event.links or event.registration_count or qna_url or event_registration_count_url %}
                 <ul
                   class="event-facts"
-                {% if event.art_kind and not event.links and not event.registration_count and not qna_url and not event.online_on_zoom %}
+                {% if event.art_kind and not event.links and not event.registration_count and not qna_url and not event.online_on_zoom and not event_location %}
                   hidden
                 {% endif %}
                 >
@@ -692,6 +635,45 @@
                           </a>
                         {% else %}
                           <span class="event-fact-sub" data-zoom-join-slot>Register to get the link</span>
+                        {% endif %}
+                      </span>
+                    </li>
+                  {% endif %}
+                  {% if event_location %}
+                    {% comment %}
+                      Where it happens, for an event not run on Zoom: its own
+                      stream URL or venue, else the site's default stream URL
+                      (events.stream_location).
+                    {% endcomment %}
+                    <li class="event-fact event-location" data-testid="event-location">
+                      <span class="event-tile" aria-hidden="true">
+                        {% if event_location.youtube %}
+                          <svg viewBox="0 0 24 24" focusable="false">
+                            <path d="M21.55 7.2a2.8 2.8 0 0 0-1.95-1.98C17.88 4.75 12 4.75 12 4.75s-5.88 0-7.6.47A2.8 2.8 0 0 0 2.45 7.2 29.1 29.1 0 0 0 2 12a29.1 29.1 0 0 0 .45 4.8 2.8 2.8 0 0 0 1.95 1.98c1.72.47 7.6.47 7.6.47s5.88 0 7.6-.47a2.8 2.8 0 0 0 1.95-1.98A29.1 29.1 0 0 0 22 12a29.1 29.1 0 0 0-.45-4.8Z" fill="currentColor"></path>
+                            <path d="m10 15.15 5.2-3.15L10 8.85v6.3Z" fill="var(--card)"></path>
+                          </svg>
+                        {% elif event_location.url %}
+                          <svg viewBox="0 0 24 24" focusable="false">
+                            <path d="M14 3v2h3.6l-7.3 7.3 1.4 1.4L19 6.4V10h2V3zM5 5h5V3H3v18h18v-7h-2v5H5z" fill="currentColor"></path>
+                          </svg>
+                        {% else %}
+                          <svg viewBox="0 0 24 24" focusable="false">
+                            <path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z" fill="currentColor"></path>
+                          </svg>
+                        {% endif %}
+                      </span>
+                      <span class="event-fact-text">
+                        {% if event_location.url %}
+                          {% if event_location.youtube %}
+                            <strong>Live on YouTube</strong>
+                          {% else %}
+                            <strong>Online</strong>
+                          {% endif %}
+                          <a class="band-link" href="{{ event_location.url }}" target="_blank" rel="noopener noreferrer">
+                            {{ event_location.label }}<span class="sr-only"> (opens in a new tab)</span>
+                          </a>
+                        {% else %}
+                          <strong>{{ event_location.label }}</strong>
                         {% endif %}
                       </span>
                     </li>

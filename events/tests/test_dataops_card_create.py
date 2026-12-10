@@ -8,7 +8,7 @@ from datetime import timedelta
 from typing import Any
 from unittest.mock import patch
 
-from community_base.events.models import Event
+from community_base.events.models import Event, Host
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.utils import timezone
@@ -24,6 +24,7 @@ from test_support.event_pictures import TEST_PICTURE_PAYLOAD
 
 User = get_user_model()
 URL = "/api/v1/admin/events"
+SPEAKER_UPDATE_SCOPE = "events.manage.speakers.update"
 
 
 class DataOpsCardCreateTests(TestCase):
@@ -110,6 +111,96 @@ class DataOpsCardCreateTests(TestCase):
 
     def _count(self) -> tuple[int, int]:
         return Event.objects.count(), EventOperatorConfig.objects.count()
+
+    def test_speaker_title_update_only_changes_title_and_replay_skips_save(self) -> None:
+        host = Host.objects.get(slug="card-speaker")
+        host.slug = "card-speaker-slug"
+        host.bio = "Keep this biography."
+        host.photo_url = "https://example.test/portrait.jpg"
+        host.is_active = False
+        host.save()
+        original = Host.objects.filter(pk=host.pk).values().get()
+        headers = self._principal(APIPrincipal.Kind.SERVICE, [SPEAKER_UPDATE_SCOPE])
+        title = "Staff Engineer at R&D"
+        response = self.client.patch(
+            URL + "/speakers/card-speaker",
+            {"title": f"  {title}  "},
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(
+            response.json(),
+            {"speaker": self.speaker.json()["speaker"] | {"title": title}},
+        )
+        self.assertEqual(
+            Host.objects.filter(pk=host.pk).values().get(), original | {"title": title}
+        )
+        with patch.object(Host, "save") as save:
+            replay = self.client.patch(
+                URL + "/speakers/card-speaker-slug",
+                {"title": title},
+                content_type="application/json",
+                headers=headers,
+            )
+        save.assert_not_called()
+        self.assertEqual(replay.status_code, 200, replay.content)
+        self.assertEqual(replay.json(), response.json())
+
+    def test_speaker_title_update_requires_its_own_scope(self) -> None:
+        for headers, status in (
+            ({}, 401),
+            (self._principal(APIPrincipal.Kind.SERVICE, ["events.manage.speakers.create"]), 403),
+        ):
+            response = self.client.patch(
+                URL + "/speakers/card-speaker",
+                {"title": "Engineer"},
+                content_type="application/json",
+                headers=headers,
+            )
+            self.assertEqual(response.status_code, status, response.content)
+        self.assertEqual(Host.objects.get(slug="card-speaker").title, "")
+
+    def test_speaker_title_update_rejects_unknown_speaker(self) -> None:
+        headers = self._principal(APIPrincipal.Kind.SERVICE, [SPEAKER_UPDATE_SCOPE])
+        response = self.client.patch(
+            URL + "/speakers/missing-speaker",
+            {"title": "Engineer"},
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(response.status_code, 404, response.content)
+        self.assertFalse(Host.objects.filter(slug="missing-speaker").exists())
+
+    def test_speaker_title_update_validates_payload(self) -> None:
+        headers = self._principal(APIPrincipal.Kind.SERVICE, [SPEAKER_UPDATE_SCOPE])
+        invalid_payloads = [
+            {},
+            {"title": "Engineer", "bio": "Overwrite"},
+            *(
+                {"title": value}
+                for value in (None, 42, "", "   ", "a" * 81, "<x", "x>", "x\t", "a\x7fb", "Инженер")
+            ),
+        ]
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                response = self.client.patch(
+                    URL + "/speakers/card-speaker",
+                    payload,
+                    content_type="application/json",
+                    headers=headers,
+                )
+                self.assertEqual(response.status_code, 400, response.content)
+        self.assertEqual(Host.objects.get(slug="card-speaker").title, "")
+        for title in ("x", "é" * 80):
+            response = self.client.patch(
+                URL + "/speakers/card-speaker",
+                {"title": f" {title} "},
+                content_type="application/json",
+                headers=headers,
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertEqual(response.json()["speaker"]["title"], title)
 
     def test_create_and_repeat_return_same_event_without_picture(self) -> None:
         card = str(uuid.uuid4())

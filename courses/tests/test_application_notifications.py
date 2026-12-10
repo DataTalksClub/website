@@ -289,7 +289,7 @@ class ConfirmationCopyTests(RegistrationCampaignBase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(self.campaign_url(), application_payload())
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "your application will be reviewed")
+        self.assertContains(response, "we review your application")
         self.assertNotContains(response, "You are registered")
 
     def test_open_post_submit_screen_has_no_review_copy(self):
@@ -300,7 +300,7 @@ class ConfirmationCopyTests(RegistrationCampaignBase):
             response = self.client.post(self.campaign_url(), self.registration_payload())
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Check your inbox to finish registering")
-        self.assertNotContains(response, "will be reviewed")
+        self.assertNotContains(response, "we review your application")
 
     def test_confirmed_pending_state_says_application_received(self):
         user = self.create_signed_user()

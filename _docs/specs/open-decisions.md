@@ -102,7 +102,6 @@ slug and a cohort identifier from ever landing on the same bare route.
 | `/courses/<family>/<identifier>/homework/<homework-slug>` | one cohort's assignment |
 | `/courses/<family>/<identifier>/leaderboard` | cohort leaderboard |
 | `/courses/<family>/<identifier>/dashboard` | cohort dashboard |
-| `/courses/<family>/<identifier>/projects` | cohort learner-project gallery (`?project=`, `?sort=`, `?page=` filter inside it) |
 | `/courses/<family>/<identifier>/calendar.ics` | cohort calendar feed |
 
 Cohort identifiers are stable slug-like values (`2026`, `spring-2027`, `self-paced`); `year` is

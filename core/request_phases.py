@@ -27,6 +27,13 @@ WSGI environ keys (``%({dtc.<name>}e)s`` atoms, see ``core.source_policy``):
               (``requests``/``boto3`` via urllib3, ``urllib.request``,
               ``http.client``, ``httpx``) and their wall time; a retried or
               redirected call counts once.
+``spc_hit``/``spc_miss``  shared public values (``core.shared_public_cache``)
+              served from the shared cache / built because absent (intake
+              949f18e6).
+``spc_bytes``  bytes Redis returned for those shared-value reads (the
+              serialized size this request unpickled; 0 off Redis).
+``view_ms``    wall time inside the view function itself (middleware and a
+              lazily rendered ``TemplateResponse`` excluded).
 ``gc_ms``/``gc2_n``   time this process spent in the cyclic garbage collector
               while the request ran (any thread: a collection holds the GIL,
               so it stalls every thread) and the number of full (generation
@@ -39,12 +46,14 @@ logged; no path, query, header or user data.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import gc
 import importlib
 import threading
 import time
-from collections.abc import Callable
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from typing import Any
 
@@ -64,6 +73,10 @@ CACHE_MS_KEY = "dtc.cache_ms"
 RENDER_MS_KEY = "dtc.render_ms"
 EXT_N_KEY = "dtc.ext_n"
 EXT_MS_KEY = "dtc.ext_ms"
+SPC_HIT_KEY = "dtc.spc_hit"
+SPC_MISS_KEY = "dtc.spc_miss"
+SPC_BYTES_KEY = "dtc.spc_bytes"
+VIEW_MS_KEY = "dtc.view_ms"
 GC_MS_KEY = "dtc.gc_ms"
 GC2_N_KEY = "dtc.gc2_n"
 
@@ -83,6 +96,11 @@ class _Phases:
         "ext_n",
         "render_depth",
         "render_ms",
+        "spc_bytes",
+        "spc_hit",
+        "spc_miss",
+        "spc_reading",
+        "view_ms",
     )
 
     def __init__(self) -> None:
@@ -97,6 +115,11 @@ class _Phases:
         self.ext_depth = 0
         self.ext_n = 0
         self.ext_ms = 0.0
+        self.spc_hit = 0
+        self.spc_miss = 0
+        self.spc_bytes = 0
+        self.spc_reading = False
+        self.view_ms = 0.0
 
 
 _current: ContextVar[_Phases | None] = ContextVar("dtc_request_phases", default=None)
@@ -166,18 +189,32 @@ def _db_wrapper(alias: str) -> Callable[..., Any]:
     return wrapper
 
 
+def _response_bytes(response: Any) -> int:
+    """Bytes in one Redis reply: a bulk string or an array of them (``MGET``)."""
+
+    if isinstance(response, (bytes, bytearray, memoryview)):
+        return len(response)
+    if isinstance(response, (list, tuple)):
+        return sum(len(item) for item in response if isinstance(item, (bytes, bytearray)))
+    return 0
+
+
 def _timed_redis(method: Callable[..., Any], *, counts: bool) -> Callable[..., Any]:
     def wrapper(self: Any, *args: Any, **kwargs: Any) -> Any:
         phases = _current.get()
         if phases is None:
             return method(self, *args, **kwargs)
         started = time.perf_counter()
+        response = None
         try:
-            return method(self, *args, **kwargs)
+            response = method(self, *args, **kwargs)
+            return response
         finally:
             phases.cache_ms += (time.perf_counter() - started) * 1000
             if counts:
                 phases.cache_n += 1
+                if phases.spc_reading:
+                    phases.spc_bytes += _response_bytes(response)
 
     wrapper.__dtc_request_phases__ = True  # type: ignore[attr-defined]
     wrapper.__wrapped__ = method  # type: ignore[attr-defined]
@@ -249,6 +286,75 @@ def _wrap_method(owner: Any, name: str, *, kind: str) -> None:
     setattr(owner, name, _timed_outermost(method, kind=kind))
 
 
+def note_shared_value(*, hit: bool) -> None:
+    """Count one shared public value served (``hit``) or built for this request."""
+
+    phases = _current.get()
+    if phases is None:
+        return
+    if hit:
+        phases.spc_hit += 1
+    else:
+        phases.spc_miss += 1
+
+
+@contextmanager
+def shared_read() -> Iterator[None]:
+    """Attribute the Redis replies read inside the block to ``spc_bytes``."""
+
+    phases = _current.get()
+    if phases is None:
+        yield
+        return
+    previous = phases.spc_reading
+    phases.spc_reading = True
+    try:
+        yield
+    finally:
+        phases.spc_reading = previous
+
+
+def _timed_view(view: Callable[..., Any]) -> Callable[..., Any]:
+    if asyncio.iscoroutinefunction(view) or getattr(view, "__dtc_request_phases__", False):
+        return view
+
+    @functools.wraps(view)
+    def timed(*args: Any, **kwargs: Any) -> Any:
+        phases = _current.get()
+        if phases is None:
+            return view(*args, **kwargs)
+        started = time.perf_counter()
+        try:
+            return view(*args, **kwargs)
+        finally:
+            phases.view_ms += (time.perf_counter() - started) * 1000
+
+    timed.__dtc_request_phases__ = True  # type: ignore[attr-defined]
+    return timed
+
+
+def install_view_timing() -> None:
+    """Time the view callable of every measured request.  Idempotent.
+
+    Django wraps each resolved view in ``BaseHandler.make_view_atomic`` right
+    before calling it; timing the wrapped callable there sees exactly the
+    view's own run.
+    """
+
+    from django.core.handlers.base import BaseHandler
+
+    original = BaseHandler.make_view_atomic
+    if getattr(original, "__dtc_request_phases__", False):
+        return
+
+    def make_view_atomic(self: Any, view: Callable[..., Any]) -> Callable[..., Any]:
+        return _timed_view(original(self, view))
+
+    make_view_atomic.__dtc_request_phases__ = True  # type: ignore[attr-defined]
+    make_view_atomic.__wrapped__ = original  # type: ignore[attr-defined]
+    BaseHandler.make_view_atomic = make_view_atomic  # type: ignore[method-assign]
+
+
 def install_render_timing() -> None:
     """Time Django template renders while a request is measured.  Idempotent."""
 
@@ -293,6 +399,7 @@ class RequestPhaseMiddleware:
         install_gc_timing()
         install_render_timing()
         install_outside_call_timing()
+        install_view_timing()
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         global _inflight
@@ -331,6 +438,10 @@ class RequestPhaseMiddleware:
             meta[RENDER_MS_KEY] = _fmt(phases.render_ms)
             meta[EXT_N_KEY] = str(phases.ext_n)
             meta[EXT_MS_KEY] = _fmt(phases.ext_ms)
+            meta[SPC_HIT_KEY] = str(phases.spc_hit)
+            meta[SPC_MISS_KEY] = str(phases.spc_miss)
+            meta[SPC_BYTES_KEY] = str(phases.spc_bytes)
+            meta[VIEW_MS_KEY] = _fmt(phases.view_ms)
             meta[GC_MS_KEY] = _fmt(_gc_state["total_ms"] - gc_ms_started)
             meta[GC2_N_KEY] = str(int(_gc_state["full_n"] - gc_full_started))
 

@@ -1,6 +1,8 @@
 from django.urls import path
 
 from event_qna import studio_views as qna_views
+from partners import studio_views as partner_views
+from slack_access import join_studio_views as slack_join_views
 from slack_access import studio_views as slack_views
 from surveys import studio_views as survey_views
 
@@ -12,6 +14,8 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    project_enrichment_views,
+    self_paced_views,
     views,
 )
 
@@ -20,11 +24,34 @@ app_name = "studio"
 urlpatterns = [
     path("slack/applications/", slack_views.review, name="slack-review"),
     path("slack/applications/review/", slack_views.review_action, name="slack-review-action"),
+    path(
+        "slack/applications/linkedin-review/",
+        slack_views.linkedin_review_action,
+        name="slack-linkedin-review",
+    ),
     path("slack/members/ban/", slack_views.moderation, name="slack-moderation"),
     path(
         "slack/members/ban/confirm/", slack_views.moderation_action, name="slack-moderation-action"
     ),
+    path(
+        "slack/members/slack-status/",
+        slack_views.member_status,
+        name="slack-member-status",
+    ),
     path("slack/joins/", slack_views.report, name="slack-report"),
+    path("slack/joins/callback/", slack_join_views.report, name="slack-member-joins"),
+    path(
+        "slack/joins/callback/outcome/",
+        slack_join_views.outcome,
+        name="slack-member-join-outcome",
+    ),
+    path("slack/joins/callback/mode/", slack_join_views.mode, name="slack-member-join-mode"),
+    path("slack/destination/", slack_views.destination, name="slack-destination"),
+    path(
+        "slack/destination/rotate/",
+        slack_views.destination_rotate,
+        name="slack-destination-rotate",
+    ),
     path("surveys/", survey_views.survey_list, name="survey-list"),
     path("surveys/<slug:slug>/", survey_views.survey_detail, name="survey-detail"),
     path("surveys/<slug:slug>/preview/", survey_views.survey_preview, name="survey-preview"),
@@ -32,6 +59,17 @@ urlpatterns = [
         "surveys/<slug:slug>/<slug:action>/",
         survey_views.survey_action,
         name="survey-action",
+    ),
+    path("partners/", partner_views.code_list, name="partner-code-list"),
+    path(
+        "partners/<uuid:public_id>/",
+        partner_views.code_detail,
+        name="partner-code-detail",
+    ),
+    path(
+        "partners/<uuid:public_id>/disable/",
+        partner_views.code_disable,
+        name="partner-code-disable",
     ),
     path("course-launch/", launch_views.launch_read, name="course-launch-read"),
     path("course-launch/commands/", launch_views.launch_write, name="course-launch-write"),
@@ -125,6 +163,16 @@ urlpatterns = [
         name="course-instructors-set",
     ),
     path(
+        "courses/<slug:slug>/self-paced/",
+        self_paced_views.course_self_paced,
+        name="course-self-paced",
+    ),
+    path(
+        "courses/<slug:slug>/self-paced/open/",
+        self_paced_views.course_self_paced_open,
+        name="course-self-paced-open",
+    ),
+    path(
         "courses/<slug:slug>/sponsors/",
         course_sponsor_views.course_sponsors,
         name="course-sponsors",
@@ -134,10 +182,60 @@ urlpatterns = [
         course_sponsor_views.course_sponsors_set,
         name="course-sponsors-set",
     ),
+    path(
+        "project-enrichment/",
+        project_enrichment_views.project_enrichment,
+        name="project-enrichment",
+    ),
+    path(
+        "project-enrichment/set/",
+        project_enrichment_views.project_enrichment_set,
+        name="project-enrichment-set",
+    ),
+    path(
+        "project-enrichment/import/",
+        project_enrichment_views.project_enrichment_import,
+        name="project-enrichment-import",
+    ),
+    path(
+        "project-enrichment/missing/",
+        project_enrichment_views.project_enrichment_missing,
+        name="project-enrichment-missing",
+    ),
+    path(
+        "project-enrichment/facets/",
+        project_enrichment_views.project_facets,
+        name="project-facets",
+    ),
+    path(
+        "project-enrichment/facets/set/",
+        project_enrichment_views.project_facets_set,
+        name="project-facets-set",
+    ),
+    path(
+        "project-enrichment/facets/import/",
+        project_enrichment_views.project_facets_import,
+        name="project-facets-import",
+    ),
+    path(
+        "project-enrichment/facets/vocabulary/",
+        project_enrichment_views.project_facets_vocabulary,
+        name="project-facets-vocabulary",
+    ),
+    path(
+        "project-enrichment/facets/queue/",
+        project_enrichment_views.project_facets_queue,
+        name="project-facets-queue",
+    ),
     path("events/", event_views.event_list, name="event-list"),
     path("events/create/", event_views.event_create, name="event-create"),
     path("events/speakers/", event_views.speaker_list, name="event-speaker-list"),
     path("events/speakers/create/", event_views.speaker_create, name="event-speaker-create"),
+    path(
+        "events/speakers/<str:short>/title/",
+        event_views.speaker_update,
+        name="event-speaker-update",
+    ),
     path("event-series/", event_views.series_list, name="event-series-list"),
     path("event-series/create/", event_views.series_create, name="event-series-create"),
     path(

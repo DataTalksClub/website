@@ -13,6 +13,7 @@ from .views import (
     homeworks,
     leaderboard_exports,
     project_exports,
+    project_gallery_admin,
     projects,
     questions,
     registration_campaigns,
@@ -162,6 +163,16 @@ urlpatterns = [
         "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/score/",
         projects.project_score_by_slug_view,
         name="api_project_score_by_slug",
+    ),
+    path(
+        "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/submissions/<int:submission_id>/",
+        project_gallery_admin.project_submission_link_view,
+        name="api_project_submission_link",
+    ),
+    path(
+        "project-gallery/titles/",
+        project_gallery_admin.project_gallery_titles_view,
+        name="api_project_gallery_titles",
     ),
     # Questions
     path(

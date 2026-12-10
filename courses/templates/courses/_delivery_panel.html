@@ -16,10 +16,9 @@ reader never has to pick a cohort before they can see an assignment.
     <h2 id="delivery-heading">This is an older delivery</h2>
     <p class="delivery-note">
       <strong>Older curriculum.</strong>
-      The {{ archive_cohort.identifier }} delivery is preserved on GitHub:
-      its lessons, code, and assets live in the
+      The {{ archive_cohort.identifier }} lessons, code, and assets are in the
       <a href="{{ archive_cohort.archive_url }}" target="_blank" rel="noopener noreferrer">{{ archive_cohort.identifier }} archive</a>
-      and are not shown on this site.
+      on GitHub. This site doesn't show them.
     </p>
     <p>
       <a href="{% url 'cohort' course_family.slug archive_cohort.identifier %}">View {{ archive_cohort.identifier }} cohort details →</a>

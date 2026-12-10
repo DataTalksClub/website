@@ -369,6 +369,87 @@ def _validate_model(instance: Any) -> None:
     instance.full_clean(validate_unique=False, validate_constraints=False)
 
 
+#: Columns that name the commit an import read rather than what it read (or
+#: the moment it ran).  A push that leaves a row's files alone changes only
+#: these, and saving the row anyway bumped the anonymous page cache's
+#: course families on every webhook (intake 78b03d11: 4 imports in an hour,
+#: each re-saving the whole curriculum).
+_COMMIT_SCOPED_FIELDS = frozenset(
+    {"source_commit_sha", "archive_commit_sha", "archive_url", "updated_at"}
+)
+
+
+def _differs_from_stored(instance: Any) -> bool:
+    """Whether saving ``instance`` would change a stored column other than its commit.
+
+    A new row always differs.  Values are compared with the row as stored, so
+    a type the database would normalise differently only errs towards saving.
+    """
+
+    if instance.pk is None or instance._state.adding:
+        return True
+    model = type(instance)
+    fields = [
+        field
+        for field in model._meta.concrete_fields
+        if not field.primary_key
+        and field.attname not in _COMMIT_SCOPED_FIELDS
+        and not getattr(field, "auto_now", False)
+    ]
+    stored = (
+        model._base_manager.filter(pk=instance.pk)
+        .values(*(field.attname for field in fields))
+        .first()
+    )
+    if stored is None:
+        return True
+    return any(stored[field.attname] != getattr(instance, field.attname) for field in fields)
+
+
+def _save_if_changed(instance: Any, **save_kwargs: Any) -> bool:
+    """Save ``instance`` only when a column other than its commit changed."""
+
+    if not _differs_from_stored(instance):
+        return False
+    instance.save(**save_kwargs)
+    return True
+
+
+def _update_or_create_if_changed(
+    model: type[Any], *, defaults: Mapping[str, Any], **lookup: Any
+) -> tuple[Any, bool]:
+    """``update_or_create`` that leaves a row whose values already match alone."""
+
+    instance = model._default_manager.filter(**lookup).first()
+    if instance is None:
+        return model._default_manager.create(**{**defaults, **lookup}), True
+    for field, value in defaults.items():
+        setattr(instance, field, value)
+    _save_if_changed(instance)
+    return instance, False
+
+
+def _stage_if_reordered(queryset: Any, targets: Mapping[Any, int]) -> None:
+    """Move ``queryset``'s positions out of the way only when the order changes.
+
+    ``targets`` maps each incoming ``source_content_id`` to its new position.
+    Staging every import re-wrote every row's position and so made each row
+    look changed (``_save_if_changed``); an unchanged order needs no staging.
+    """
+
+    current = dict(queryset.values_list("source_content_id", "position"))
+    wanted = set(targets.values())
+    reordered = any(
+        key in current and current[key] != position for key, position in targets.items()
+    ) or any(position in wanted for key, position in current.items() if key not in targets)
+    if not reordered:
+        return
+    offset = (
+        (queryset.aggregate(maximum=Max("position"))["maximum"] or 0) + queryset.count() + 1_000
+    )
+    queryset.update(position=F("position") + offset)
+
+
 class _CurriculumImporter:
     def __init__(self, command: CurriculumImportCommand) -> None:
         self.command = command
@@ -551,7 +632,7 @@ class _CurriculumImporter:
         for field, value in self._provenance(source, source.source_path, source.content_id).items():
             setattr(course, field, value)
         _validate_model(course)
-        course.save()
+        _save_if_changed(course)
         return course
 
     def _cohort_slug(self, course: Course, source: CohortSource) -> str:
@@ -670,7 +751,7 @@ class _CurriculumImporter:
         for field, value in self._provenance(source, source.source_path, source.content_id).items():
             setattr(cohort, field, value)
         _validate_model(cohort)
-        cohort.save()
+        _save_if_changed(cohort)
         return cohort
 
     def _display_year(self, course: Course, source: CohortSource) -> int:
@@ -736,11 +817,13 @@ class _CurriculumImporter:
         )
         if not created:
             shared.parser_version = self.command.source.parser_version
-            shared.updated_at = timezone.now()
             for field, value in self._provenance(
                 source, source.source_path, source.content_id
             ).items():
                 setattr(shared, field, value)
+            if not _differs_from_stored(shared):
+                return shared
+            shared.updated_at = timezone.now()
             _validate_model(shared)
             shared.save(
                 update_fields=(
@@ -759,12 +842,12 @@ class _CurriculumImporter:
         existing = SharedModule.objects.filter(
             curriculum=shared_curriculum, source_content_id__isnull=False
         )
-        offset = (
-            (existing.aggregate(maximum=Max("position"))["maximum"] or 0) + existing.count() + 1_000
-        )
         # Stage old positions out of the way so a reshuffle or a retirement
         # cannot collide with an incoming module's position.
-        existing.update(position=F("position") + offset)
+        _stage_if_reordered(
+            existing,
+            {module.content_id: index for index, module in enumerate(self.command.source.modules)},
+        )
         for position, module_source in enumerate(self.command.source.modules):
             incoming_ids.add(module_source.content_id)
             shared_module = self._upsert_shared_module(shared_curriculum, module_source, position)
@@ -803,7 +886,8 @@ class _CurriculumImporter:
         position: int,
     ) -> SharedModule:
         source_id = source.content_id
-        shared_module, created = SharedModule.objects.update_or_create(
+        shared_module, created = _update_or_create_if_changed(
+            SharedModule,
             curriculum=shared_curriculum,
             source_content_id=source_id,
             defaults={
@@ -928,10 +1012,9 @@ class _CurriculumImporter:
     def _upsert_shared_lessons(self, shared_module: SharedModule, source: ModuleSource) -> None:
         incoming_ids = {unit.content_id for unit in source.units}
         existing = SharedLesson.objects.filter(module=shared_module)
-        offset = (
-            (existing.aggregate(maximum=Max("position"))["maximum"] or 0) + existing.count() + 1_000
+        _stage_if_reordered(
+            existing, {unit.content_id: index for index, unit in enumerate(source.units)}
         )
-        existing.update(position=F("position") + offset)
         descriptions = source.overview.lesson_descriptions() if source.overview else {}
         for position, unit_source in enumerate(source.units):
             self._upsert_shared_lesson(
@@ -1029,7 +1112,20 @@ class _CurriculumImporter:
             content_id = str(lesson.source_content_id)
             storage_key = f"shared-lesson/{content_id}/{self.commit_sha}/{checksum}/{filename}"
             public_path = f"/course-assets/lessons/{content_id}/{checksum}/{filename}"
-            SharedCurriculumAsset.objects.update_or_create(
+            stored_asset = SharedCurriculumAsset.objects.filter(
+                lesson=lesson, source_path=source_path
+            ).first()
+            if (
+                stored_asset is not None
+                and stored_asset.public_path == public_path
+                and stored_asset.storage_key
+            ):
+                # Same bytes (the public path carries their checksum): keep the
+                # object an earlier commit stored instead of a copy per commit.
+                # The existence check below re-uploads it if it went missing.
+                storage_key = stored_asset.storage_key
+            _update_or_create_if_changed(
+                SharedCurriculumAsset,
                 lesson=lesson,
                 source_path=source_path,
                 defaults={
@@ -1056,34 +1152,40 @@ class _CurriculumImporter:
     ) -> SharedLesson:
         source_id = unit_source.content_id
         module_dir = str(PurePosixPath(unit_source.source_path).parent)
-        shared_lesson, _ = SharedLesson.objects.update_or_create(
-            module=shared_module,
-            source_content_id=source_id,
-            defaults={
-                "slug": unit_source.slug,
-                "title": unit_source.title,
-                "position": position,
-                "content_markdown": unit_source.markdown,
-                "summary": summary[:500],
-                "video_url": unit_source.metadata.video_url or "",
-                "video_duration_seconds": unit_source.metadata.video_duration_seconds,
-                "code_sources": [
-                    {"label": code.label, "source_path": code.source_path}
-                    for code in unit_source.metadata.code
-                ],
-                "published": True,
-                "retired_at": None,
-                **self._provenance(unit_source, unit_source.source_path, unit_source.content_id),
-            },
-        )
+        defaults: dict[str, Any] = {
+            "slug": unit_source.slug,
+            "title": unit_source.title,
+            "position": position,
+            "content_markdown": unit_source.markdown,
+            "summary": summary[:500],
+            "video_url": unit_source.metadata.video_url or "",
+            "video_duration_seconds": unit_source.metadata.video_duration_seconds,
+            "code_sources": [
+                {"label": code.label, "source_path": code.source_path}
+                for code in unit_source.metadata.code
+            ],
+            "published": True,
+            "retired_at": None,
+            **self._provenance(unit_source, unit_source.source_path, unit_source.content_id),
+        }
+        shared_lesson = SharedLesson.objects.filter(
+            module=shared_module, source_content_id=source_id
+        ).first()
+        if shared_lesson is None:
+            shared_lesson = SharedLesson.objects.create(
+                **{**defaults, "module": shared_module, "source_content_id": source_id}
+            )
         # Assets are validated and stored after the row exists (asset rows key
         # on it) but before the rendered HTML is finalised: a missing or
         # escaping reference fails the whole import atomically.
         asset_paths = self._import_shared_assets(shared_lesson, unit_source, module_dir)
         markdown = _rewrite_image_references(unit_source.markdown, asset_paths)
+        for field, value in defaults.items():
+            setattr(shared_lesson, field, value)
         shared_lesson.content_markdown = markdown
         shared_lesson.rendered_html = render_markdown(markdown)
-        shared_lesson.save(update_fields=("content_markdown", "rendered_html"))
+        # One write, and none when only the commit moved (intake 78b03d11).
+        _save_if_changed(shared_lesson)
         return shared_lesson
 
     def _import_shared_placements(
@@ -1139,7 +1241,8 @@ class _CurriculumImporter:
                     cohort, homework_source, shared_module=shared_module
                 )
                 bound_homework_ids.add(homework_source.content_id)
-            placement = CohortSharedModule.objects.update_or_create(
+            placement = _update_or_create_if_changed(
+                CohortSharedModule,
                 cohort=cohort,
                 shared_module=shared_module,
                 defaults={
@@ -1179,7 +1282,8 @@ class _CurriculumImporter:
         """
         criteria_sets: dict[str, ReviewCriteriaSet] = {}
         for item in source.criteria_sets:
-            criteria_set = ReviewCriteriaSet.objects.update_or_create(
+            criteria_set = _update_or_create_if_changed(
+                ReviewCriteriaSet,
                 slug=item.slug,
                 defaults={
                     "title": item.title,
@@ -1211,7 +1315,7 @@ class _CurriculumImporter:
                     self.counts["project_placements_pending"] += 1
                     continue
                 project.shared_module = shared_module
-                project.save(update_fields=["shared_module"])
+                _save_if_changed(project, update_fields=["shared_module"])
                 self.counts["project_placements"] += 1
                 continue
             if project is None:
@@ -1224,7 +1328,7 @@ class _CurriculumImporter:
             project.criteria_set = criteria_sets[item.criteria_set]
             project.shared_module = shared_module
             _validate_model(project)
-            project.save()
+            _save_if_changed(project)
             self.counts["projects"] += 1
 
     def _import_archive_cohort(self, cohort: Cohort, source: CohortSource) -> None:
@@ -1348,13 +1452,14 @@ class _CurriculumImporter:
             ).items():
                 setattr(homework, field, value)
             _validate_model(homework)
-            homework.save(
+            _save_if_changed(
+                homework,
                 update_fields=(
                     "source_content_id",
                     "source_path",
                     "source_commit_sha",
                     "source_checksum",
-                )
+                ),
             )
             self.counts["homeworks"] += 1
             return homework
@@ -1402,7 +1507,7 @@ class _CurriculumImporter:
         # the repository adds now can never be answered, has no answers to score and
         # would sit in the statistics as a question nobody saw.
         questions_closed = homework.pk is not None and homework.state == HomeworkState.SCORED.value
-        homework.save()
+        _save_if_changed(homework)
         self._upsert_questions(
             homework,
             source,
@@ -1558,7 +1663,7 @@ class _CurriculumImporter:
         for field, value in self._provenance(source, source_path, source.content_id).items():
             setattr(question, field, value)
         _validate_model(question)
-        question.save()
+        _save_if_changed(question)
         return question
 
     @staticmethod

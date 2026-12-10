@@ -86,6 +86,14 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_homework_free_form_expected_answer.py",
     "courses/tests/test_module_numbering_and_lesson_meta.py",
     "courses/tests/test_self_paced_rollover.py",
+    # `dtc courses self-paced show|open` (2026-12-09).
+    "courses/self_paced_capabilities.py",
+    "courses/services/self_paced_admin.py",
+    "courses/tests/test_self_paced_admin.py",
+    # An unchanged curriculum re-import writes nothing (intake 78b03d11).
+    "courses/tests/test_curriculum_import_unchanged.py",
+    "management_api/self_paced_views.py",
+    "studio/self_paced_views.py",
     "courses/views/self_paced.py",
     "courses/leaderboard_ranking.py",
     "courses/tests/test_leaderboard_ranks_and_stats_summary.py",
@@ -93,6 +101,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/module_homework.py",
     "courses/views/module_homework.py",
     "courses/tests/test_module_homework.py",
+    # Project gallery: a folder inside a repository is the project (links, titles, staff API).
+    "courses/services/project_gallery_links.py",
+    "courses/tests/test_project_gallery_links.py",
+    "api/views/project_gallery_admin.py",
     # Course family catalogue fields and cohort project links through the dtc CLI.
     "courses/catalog_capabilities.py",
     "courses/services/course_catalog_admin.py",
@@ -104,6 +116,19 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_course_family_sponsors.py",
     "management_api/course_sponsor_views.py",
     "studio/course_sponsor_views.py",
+    # `dtc projects enrichment|facets`: gallery descriptions, tags and facets (2026-12-09).
+    "courses/project_enrichment_capabilities.py",
+    "courses/services/project_enrichment_admin.py",
+    "courses/services/project_facets.py",
+    "courses/services/project_facets_admin.py",
+    "courses/services/project_gallery_facets.py",
+    "courses/tests/test_project_gallery_facets.py",
+    "courses/tests/test_project_facets.py",
+    "scripts/project_facets_prepare.py",
+    "scripts/tests/test_project_facets_prepare.py",
+    "courses/tests/test_project_enrichment_admin.py",
+    "management_api/project_enrichment_views.py",
+    "studio/project_enrichment_views.py",
     "courses/registration_jobs.py",
     # Course signups join the cohort kickoff/series events (intake 19573163).
     "studio_courses/views/signup_events.py",
@@ -223,6 +248,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "course_management/mail_payloads.py",
     "course_management/public_urls.py",
     "courses/management/commands/import_mail_category_optouts.py",
+    # Intake 5e92fca7: course event series backfill (shared community-base series sync).
+    "courses/management/commands/backfill_course_event_series.py",
     "courses/package_notifications.py",
     "courses/tests/test_package_notifications.py",
     "accounts/tests/test_username_allocation.py",
@@ -381,6 +408,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Course registration POST latency (intake 488a5ac3): MX cache/bound and
     # warm member + visitor query budgets; new integration code.
     "courses/tests/test_registration_post_latency.py",
+    # Registration POST primary statements (intake 921b7eb3): one-statement
+    # claim, profile and job-intent writes; new integration code.
+    "courses/tests/test_registration_primary_statements.py",
+    # Sign-in primary statements (intake 921b7eb3): one session write per
+    # sign-in, leaner sign-up and first link, timezone at sign-up.
+    "accounts/tests/test_signin_primary_statements.py",
     # Shared lesson read shape (intake 2a3f03c4): no sibling bodies or module
     # overviews on the lesson page; new integration code.
     "courses/tests/test_shared_lesson_query_shape.py",
@@ -413,6 +446,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/genmedia_policy.py",
     "courses/genmedia_approval.py",
     "courses/tests/test_genmedia_approval.py",
+    # Project repository availability (repo_status, hourly worker batches).
+    "courses/services/repo_availability.py",
+    "courses/services/project_repo_status_admin.py",
+    "courses/repo_status_jobs.py",
+    "courses/management/commands/check_project_repos.py",
+    "courses/tests/test_repo_availability.py",
     # Fast pages (intake bf001b67): the OAuth callback server-side budget.
     "accounts/tests/test_oauth_callback_budget.py",
     # Fast pages (intake bf001b67): warm query budgets for the logged-in
@@ -443,6 +482,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Site feedback 3.1: /courses catalogue facets, filters and reviews.
     "courses/catalog_facets.py",
     "courses/tests/test_course_catalog_feedback.py",
+    # Owner, 2026-12-09: course length = (modules + 1) + 3 x projects to pass.
+    "courses/tests/test_course_duration_formula.py",
     # Learner-profile gate, per-course registration questions, signup email
     # consent and the CMP learner-profile reconciler.
     "accounts/services/cmp_learner_profile_import.py",
@@ -457,6 +498,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/views/course_interest.py",
     "accounts/services/downloads_catalog.py",
     "accounts/tests/test_downloads_catalog.py",
+    "accounts/tests/test_announcement_relations.py",
     "accounts/views/downloads.py",
     "accounts/tests/test_cmp_learner_profile_import.py",
     "accounts/tests/test_signup_newsletter_consent.py",
@@ -480,6 +522,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Project gallery performance: query budget and shared-cache contract.
     "courses/tests/test_site_project_gallery_query_budget.py",
     "courses/tests/test_site_project_gallery_cache.py",
+    # Gallery rows off the prefetch list, shared pk list, robots (intake d981bebb).
+    "courses/tests/test_project_gallery_shared_prefetch.py",
     # Signed-in public parts from the shared cache (intake fd400b73).
     "courses/tests/test_signed_in_shared_cache_cohort.py",
     "courses/tests/test_signed_in_shared_cache_home.py",
@@ -489,6 +533,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_signed_in_shared_cache_family.py",
     # Background refresh of family pages and shared halves (intake 8b1768de).
     "courses/tests/test_family_page_refresh.py",
+    # Cohort page costs: dashboard, module homework, homework page cache (intake 2a615bbd).
+    "courses/tests/test_cohort_page_costs.py",
     # Personal invite links on every course (CMP referral program, generalised).
     "courses/models/invite.py",
     "courses/services/invite_links.py",
@@ -504,7 +550,6 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/models/email_verification.py",
     "courses/services/email_verification.py",
     "courses/tests/test_registration_email_identity.py",
-    "courses/middleware.py",
     "courses/tests/test_cohort_path_only.py",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts/tests/test_transactional_mail_health.py",
@@ -580,6 +625,10 @@ PRODUCTION_IMPORT_PYTHON: Final = (
     "courses/services/cmp_registration_referral_import.py",
     "courses/tests/test_cmp_registration_referral_import.py",
     "scripts/prod/import_cmp_registration_referrals.py",
+    # GenMedia decisions CMP already announced, recorded without a second email.
+    "courses/services/cmp_genmedia_decision_import.py",
+    "courses/tests/test_cmp_genmedia_decision_import.py",
+    "scripts/prod/import_cmp_genmedia_decisions.py",
     # Historical Mailchimp course registrations onto CourseRegistration.
     "courses/services/historical_certificate_import.py",
     "courses/services/historical_registration_import.py",
@@ -594,6 +643,8 @@ PRODUCTION_IMPORT_PYTHON: Final = (
 )
 TYPECHECK_PATHS: Final = (
     "slack_access",
+    "partners",
+    "onboarding",
     "manage.py",
     "website",
     "core",

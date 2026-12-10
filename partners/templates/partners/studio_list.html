@@ -1,0 +1,89 @@
+{% extends "studio/base.html" %}
+{% load breadcrumbs %}
+
+{% block title %}
+  Partner codes · Studio · {{ brand_name }}
+{% endblock %}
+
+{% block breadcrumbs_nav %}
+  {% url 'studio:home' as studio_home_url %}
+  {% breadcrumbs "Studio" studio_home_url %}
+{% endblock %}
+{% block page_head %}
+  <div class="admin-head">
+    <p class="mono-label mono-label-indigo">
+      Studio · Site
+    </p>
+    <h1>
+      Partner codes
+    </h1>
+    <p class="admin-lede">
+      A partner code attributes signups to a partner campaign and routes its link to a page
+      on this site. It never approves Slack access or skips any check.
+    </p>
+  </div>
+{% endblock %}
+
+{% block content %}
+  {% if field_errors %}
+    {% include "partners/_errors.html" %}
+  {% endif %}
+
+  <section class="admin-section" aria-labelledby="partner-code-list-heading">
+    <div class="admin-section-head">
+      <h2 id="partner-code-list-heading">Codes</h2>
+      <p class="mono-note">{{ codes|length }} record{{ codes|length|pluralize }}</p>
+    </div>
+    {% if codes %}
+      <div class="admin-scroll" tabindex="0" role="region" aria-label="Partner codes">
+        <table class="admin-table">
+          <thead>
+            <tr>
+              <th scope="col">Code</th>
+              <th scope="col">Partner</th>
+              <th scope="col">Status</th>
+              <th scope="col">Redemptions</th>
+              <th scope="col">Expires (UTC)</th>
+              <th scope="col">Destination</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in codes %}
+              <tr>
+                <th scope="row">
+                  <a href="{% url 'studio:partner-code-detail' row.code.public_id %}">{{ row.code.code }}</a>
+                </th>
+                <td>{{ row.code.partner_name }}</td>
+                <td>
+                  <span class="status-pill{% if row.status == 'active' %} status-pill-live{% endif %}">{{ row.status|capfirst }}</span>
+                </td>
+                <td>
+                  {{ row.code.redemption_count }}{% if row.code.max_redemptions %} / {{ row.code.max_redemptions }}{% endif %}
+                </td>
+                <td>{{ row.code.expires_at|date:"Y-m-d H:i" }}</td>
+                <td><code>{{ row.code.destination }}</code></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="admin-empty">
+        No partner codes yet. <a href="#create-partner-code">Create the first code</a>.
+      </p>
+    {% endif %}
+  </section>
+
+  <section class="admin-section" id="create-partner-code" aria-labelledby="create-partner-code-heading">
+    <div class="admin-section-head">
+      <h2 id="create-partner-code-heading">Create a code</h2>
+    </div>
+    <form class="admin-form" method="post" action="{% url 'studio:partner-code-list' %}">
+      {% csrf_token %}
+      {% include "partners/_fields.html" with creating=True %}
+      <div class="admin-form-actions">
+        <button class="cta cta-primary" type="submit">Create code</button>
+      </div>
+    </form>
+  </section>
+{% endblock %}

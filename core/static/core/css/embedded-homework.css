@@ -1,18 +1,18 @@
 /*
- * Homework questions embedded in the course content: the cohort-free module
- * homework page (/courses/<course>/<module>/homework) and the anchored-question
- * block on a lesson page.  Loaded only by those pages
+ * Homework embedded in the course content: the cohort-free module homework
+ * page (/courses/<course>/<module>/homework) and the anchored-question block
+ * on a lesson page.  Loaded only by those pages
  * ({% design_system_css "embedded-homework" %}).
  *
- * A question reads as a unit through space and one hairline, not a box per
- * question: a numbered drawn disc, the question text, its points, then the
- * answer row.  Option rows are the shared `.form-check` primitive, reached
- * here only through `.eh-options` so the shape stays scoped to this feature.
+ * The homework reads as ONE prose document, like a lesson: the intro, then
+ * each authored "Question N" section with its answer directly below its text,
+ * then the closing notes.  The answer is a quiet inset under the section, not
+ * a card per question, and options are a plain list of radios/checkboxes.
  */
 
 .eh-section {
   display: grid;
-  gap: var(--space-5);
+  gap: var(--space-4);
   margin-top: var(--space-6);
 }
 
@@ -21,114 +21,99 @@
   gap: var(--space-1);
 }
 
-.eh-questions {
+.eh-form {
   display: grid;
-  gap: var(--space-6);
-  list-style: none;
+  gap: var(--space-5);
+  margin-top: var(--space-4);
+}
+
+/* One compact, sticky progress line instead of a row of step pills. */
+.eh-progress {
+  background: var(--page);
+  border-bottom: var(--rule);
   margin: 0;
-  padding: 0;
+  padding: var(--space-2) 0;
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 
-.eh-question {
-  border-top: var(--rule);
-  padding-top: var(--space-5);
+.eh-doc {
+  margin-top: var(--space-5);
 }
 
-.eh-question fieldset {
-  border: 0;
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  min-inline-size: 0;
-  padding: 0;
+.eh-q {
+  scroll-margin-top: var(--space-7);
 }
 
-.eh-question-head {
-  align-items: start;
-  display: flex;
-  gap: var(--space-3);
-  padding: 0;
-  width: 100%;
+/* A question section is a wrapper inside the prose block, so it repeats the
+   prose rhythm (design-system.css ".prose > * + *") for its own children. */
+.prose > * + :is(.eh-q, .eh-lead) {
+  margin-top: var(--space-6);
 }
 
-.eh-number {
-  align-items: center;
-  background: var(--bubble);
-  border: var(--border-strong);
-  border-radius: var(--drawn-circle);
-  color: var(--on-bubble);
-  display: inline-flex;
-  flex: none;
-  font-weight: 800;
-  height: 2.25rem;
-  justify-content: center;
-  width: 2.25rem;
+:is(.eh-q, .eh-lead) > * + * {
+  margin-top: var(--space-stack);
 }
 
-.eh-question:nth-child(3n + 2) .eh-number {
-  border-radius: var(--drawn-circle-b);
+:is(.eh-q, .eh-lead) > * + :is(pre, .code-block, .prose-scroll, blockquote, figure),
+:is(.eh-q, .eh-lead) > :is(pre, .code-block, .prose-scroll, blockquote, figure) + * {
+  margin-top: var(--space-5);
 }
 
-.eh-question:nth-child(3n) .eh-number {
-  border-radius: var(--drawn-circle-c);
-}
-
-.eh-number[data-answered="true"] {
-  background: var(--green);
-  color: var(--on-green);
-}
-
-.eh-title {
-  display: grid;
-  flex: 1 1 auto;
-  gap: var(--space-1);
-  min-width: 0;
-  padding-top: var(--space-1);
+:is(.eh-q, .eh-lead) > :is(h2, h3) + * {
+  margin-top: var(--space-3);
 }
 
 .eh-text {
-  color: var(--ink);
-  font-size: 1.05rem;
-  font-weight: 700;
-  overflow-wrap: anywhere;
   white-space: pre-line;
 }
 
-.eh-body {
+/* The answer stands apart from the question text with the system's rule
+   above it, never a single-side accent rail (core.tests.test_design_accent_borders). */
+.eh-answer {
+  border: 0;
+  border-top: var(--rule);
   display: grid;
   gap: var(--space-2);
-  padding-inline-start: var(--space-7);
+  margin: var(--space-3) 0 var(--space-5);
+  min-inline-size: 0;
+  padding: var(--space-3) 0 var(--space-1);
 }
 
-@media (max-width: 47.99rem) {
-  .eh-body {
-    padding-inline-start: 0;
-  }
+.eh-answer-head {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  font-weight: 700;
+  gap: var(--space-1) var(--space-3);
+  padding: 0;
+}
+
+.eh-q[data-answered="true"] .eh-status {
+  color: var(--ink);
 }
 
 .eh-options {
   display: grid;
-  gap: var(--space-2);
-}
-
-.eh-options .form-check {
-  background: var(--card);
-  border: var(--border-soft);
-  border-radius: var(--radius-control);
-  padding: var(--space-2) var(--space-3);
-}
-
-.eh-options .form-check:has(.form-check-input:checked) {
-  background: var(--lavender-deep);
-  border-color: var(--line);
-}
-
-/* The public view lists the options as plain text: there is nothing to pick. */
-.eh-option-list {
-  display: grid;
   gap: var(--space-1);
-  margin: 0;
-  padding-inline-start: var(--space-5);
+}
+
+.eh-option {
+  align-items: baseline;
+  cursor: pointer;
+  display: flex;
+  gap: var(--space-2);
+  line-height: 1.5;
+}
+
+.eh-option input {
+  accent-color: var(--green);
+  flex: none;
+}
+
+.eh-short {
+  max-width: 22rem;
 }
 
 .eh-result {
@@ -146,15 +131,15 @@
   padding-top: var(--space-5);
 }
 
+.eh-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
 .eh-actions {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3) var(--space-4);
   margin-top: var(--space-2);
-}
-
-.eh-instructions {
-  border-bottom: var(--rule);
-  padding-bottom: var(--space-5);
 }

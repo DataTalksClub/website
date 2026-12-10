@@ -13,12 +13,6 @@
     "benefits_intro": "Synthetic benefits intro.",
     "close_text": "Synthetic closing line.",
     "close_title": "Synthetic closing title",
-    "faq": [
-      {
-        "answer": "Use the [help form](https://example.invalid/troubleshooting).",
-        "question": "Synthetic question?"
-      }
-    ],
     "lead": "Synthetic Slack lead copy.",
     "proof": "Synthetic proof line.",
     "public_path": "/slack",

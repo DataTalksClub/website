@@ -67,7 +67,7 @@ class SignedInProjectGallerySharedCacheTests(GalleryDatasetTestBase):
             base,
             f"{base}?page=2",
             f"{base}?sort=votes",
-            reverse("family_projects", args=["de-zoomcamp"]),
+            f"{base}?course=de-zoomcamp",
         ]
 
     def _get(self, user, path: str):

@@ -215,3 +215,36 @@ document.querySelectorAll("[data-registration-providers]").forEach(function (slo
       });
   });
 });
+
+
+/* "Start self-paced" / "Notify me about the next cohort" (owner decision
+   2026-12-09): both open the one registration form; the link's
+   #register-<intent> target sets its hidden intent, which decides whether the
+   registration also starts the self-paced edition
+   (courses.services.self_paced).  The section's heading, the sentence under
+   it and the submit label switch with the intent, so the three always say
+   the same thing (owner 2026-12-10). */
+(function () {
+  const PREFIX = "#register-";
+  const LABELS = { self_paced: "Start self-paced", notify: "Notify me about the next cohort" };
+  function applyIntent() {
+    const hash = window.location.hash || "";
+    if (hash.indexOf(PREFIX) !== 0) return;
+    const intent = hash.slice(PREFIX.length);
+    if (!Object.prototype.hasOwnProperty.call(LABELS, intent)) return;
+    document.querySelectorAll('[data-registration-form] input[name="intent"]').forEach(function (input) {
+      input.value = intent;
+      const form = input.form;
+      const submit = form && form.querySelector("[data-registration-submit]");
+      if (submit && submit.dataset.intentLabels !== "off") submit.textContent = LABELS[intent];
+    });
+    const heading = document.getElementById("registration-form-heading");
+    const label = heading && heading.getAttribute("data-intent-label-" + intent);
+    if (label) heading.textContent = label;
+    const sentence = document.querySelector("[data-registration-state-sentence]");
+    const words = sentence && sentence.getAttribute("data-intent-sentence-" + intent);
+    if (words) sentence.textContent = words;
+  }
+  window.addEventListener("hashchange", applyIntent);
+  applyIntent();
+})();

@@ -60,19 +60,16 @@
     {% comment %}
       A large screenshot is also offered as smaller WebP copies (srcset, from
       content/media_variants.py), so a phone fetches tens of kilobytes instead of
-      the full capture.  The figure then links to the original file, so the
-      full-size image -- and text too small to read in the column -- stays one
-      tap away.
+      the full capture.  The figure is not a link: an image never links to its
+      own file, so a click on it does not leave the article for the raw image.
     {% endcomment %}
     {% responsive_image section.src section.width section.height as responsive %}
     <figure>
       {% if responsive.srcset %}
-        <a class="prose-figure-link" href="{{ section.src }}">
-          <picture>
-            <source type="image/webp" srcset="{{ responsive.srcset }}" sizes="{{ responsive.sizes }}">
-            {% include "public/_prose_img.html" %}
-          </picture>
-        </a>
+        <picture>
+          <source type="image/webp" srcset="{{ responsive.srcset }}" sizes="{{ responsive.sizes }}">
+          {% include "public/_prose_img.html" %}
+        </picture>
       {% else %}
         {% include "public/_prose_img.html" %}
       {% endif %}

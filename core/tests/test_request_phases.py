@@ -28,6 +28,10 @@ from core.request_phases import (
 from core.source_policy import GUNICORN_ACCESS_LOG_FORMAT
 
 PHASE_FIELDS = (
+    "spc_hit",
+    "spc_miss",
+    "spc_bytes",
+    "view_ms",
     "queue_ms",
     "inflight",
     "app_ms",
@@ -141,6 +145,50 @@ class RedisTimingTests(SimpleTestCase):
         RequestPhaseMiddleware(view)(request)
         self.assertEqual(request.META[CACHE_N_KEY], "3")
         self.assertGreaterEqual(int(request.META[CACHE_MS_KEY]), 5)
+
+
+class SharedValueFieldTests(SimpleTestCase):
+    """Intake 949f18e6: spc_hit / spc_miss / spc_bytes / view_ms."""
+
+    def test_shared_reads_count_hits_misses_and_reply_bytes(self) -> None:
+        conn = SimpleNamespace()
+        read = request_phases._timed_redis(lambda self: [b"abcd", None, b"ef"], counts=True)
+        other = request_phases._timed_redis(lambda self: b"x" * 100, counts=True)
+
+        def view(request):  # type: ignore[no-untyped-def]
+            other(conn)  # a page-cache read is not a shared value
+            with request_phases.shared_read():
+                read(conn)
+            request_phases.note_shared_value(hit=True)
+            request_phases.note_shared_value(hit=True)
+            request_phases.note_shared_value(hit=False)
+            return HttpResponse("ok")
+
+        request = RequestFactory().get("/")
+        RequestPhaseMiddleware(view)(request)
+        self.assertEqual(request.META[request_phases.SPC_HIT_KEY], "2")
+        self.assertEqual(request.META[request_phases.SPC_MISS_KEY], "1")
+        self.assertEqual(request.META[request_phases.SPC_BYTES_KEY], "6")
+        request_phases.note_shared_value(hit=True)  # outside a request: no error
+
+    def test_view_time_is_the_view_callables_own_time(self) -> None:
+        request_phases.install_view_timing()
+        request_phases.install_view_timing()
+        from django.core.handlers.base import BaseHandler
+
+        def slow_view(request):  # type: ignore[no-untyped-def]
+            time.sleep(0.01)
+            return HttpResponse("done")
+
+        timed = BaseHandler().make_view_atomic(slow_view)
+
+        def outer(request):  # type: ignore[no-untyped-def]
+            self.assertEqual(timed(request).status_code, 200)
+            return HttpResponse("ok")
+
+        request = RequestFactory().get("/")
+        RequestPhaseMiddleware(outer)(request)
+        self.assertGreaterEqual(int(request.META[request_phases.VIEW_MS_KEY]), 9)
 
 
 class RenderTimingTests(SimpleTestCase):

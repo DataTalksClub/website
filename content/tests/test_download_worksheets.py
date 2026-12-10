@@ -9,7 +9,7 @@ import yaml
 from community_base.content_sync.checkout import ImmutableCheckout
 from community_base.content_sync.media import media_store
 from community_base.content_sync.parsers import get_parser
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils.html import strip_tags
 from reportlab.platypus import KeepTogether, Paragraph, Table
 
@@ -92,7 +92,7 @@ class DownloadWorksheetParserTests(TestCase):
             items = self.parser.discover(checkout, self.source)
             self.assertEqual([item.key for item in items], ["synthetic-tracker"])
             record = items[0].data["record"]
-            self.assertEqual(record["public_path"], "/downloads/synthetic-tracker.pdf")
+            self.assertEqual(record["public_path"], "/resources/synthetic-tracker")
             self.assertEqual(len(record["modules"]), 6)
             self.assertEqual(record["modules"][0]["checks"][0], "Check 1.1")
             self.assertEqual(
@@ -128,19 +128,48 @@ class DownloadWorksheetParserTests(TestCase):
                 with self.assertRaises(REJECTED):
                     self.parser.discover(checkout, self.source)
 
+    def test_the_eyebrow_is_optional_and_never_drawn(self) -> None:
+        without = {k: v for k, v in _worksheet().items() if k != "eyebrow"}
+        for data, expected in ((without, ""), (_worksheet(), "DataTalks.Club · Synthetic")):
+            tree = {"downloads/tracker.yaml": _yaml(data)}
+            with self.subTest(expected), self.checkout(tree) as checkout:
+                record = self.parser.discover(checkout, self.source)[0].data["record"]
+            self.assertEqual(record["eyebrow"], expected)
+            drawn = _words(download_documents.blocks(record))
+            self.assertNotIn("DataTalks.Club · Synthetic", drawn)
+            self.assertNotIn("DATATALKS.CLUB", drawn)
+            self.assertIn("How to use this tracker", drawn)
+
     def test_malformed_worksheets_are_rejected(self) -> None:
         cases = {
             "unknown field": _yaml(_worksheet(extra="x")),
             "missing field": _yaml({k: v for k, v in _worksheet().items() if k != "closing"}),
             "plain http link": _yaml(_worksheet(links=[{"label": "x", "url": "http://x.test/"}])),
-            "too many modules": _yaml(_worksheet(modules=[_module(n) for n in range(1, 10)])),
+            "too many modules": _yaml(_worksheet(modules=[_module(n) for n in range(1, 18)])),
             "no checks": _yaml(_worksheet(modules=[{**_module(1), "checks": []}])),
             "empty task": _yaml(_worksheet(modules=[{**_module(1), "task": " "}])),
+            "plain http learn link": _yaml(
+                _worksheet(
+                    modules=[{**_module(1), "learn": {"label": "x", "url": "http://x.test/"}}]
+                )
+            ),
         }
         for name, body in cases.items():
             with self.subTest(name), self.checkout({"downloads/tracker.yaml": body}) as checkout:
                 with self.assertRaises(REJECTED):
                     self.parser.discover(checkout, self.source)
+
+    def test_a_module_may_name_where_to_learn_it(self) -> None:
+        learn = {"label": "Lesson one", "url": "https://example.test/lesson-1"}
+        modules = [{**_module(1), "learn": learn}, _module(2)]
+        tree = {"downloads/tracker.yaml": _yaml(_worksheet(modules=modules))}
+        with self.checkout(tree) as checkout:
+            record = self.parser.discover(checkout, self.source)[0].data["record"]
+        self.assertEqual(record["modules"][0]["learn"], learn)
+        self.assertIsNone(record["modules"][1]["learn"])
+        drawn = _words(download_documents.blocks(record))
+        self.assertIn("Learn it:", drawn)
+        self.assertIn("Lesson one", drawn)
 
     def test_bad_paths_are_rejected(self) -> None:
         for path in (
@@ -153,6 +182,7 @@ class DownloadWorksheetParserTests(TestCase):
                     self.parser.discover(checkout, self.source)
 
 
+@override_settings(DOWNLOADS_CATALOG_ENABLED=False, DOWNLOADS_GATE_LEGACY_PDF=False)
 class WorksheetPdfRouteTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
@@ -165,7 +195,7 @@ class WorksheetPdfRouteTests(TestCase):
                 parser.upsert(item, source, media_store())
 
     def test_pdf_is_a_two_page_download_carrying_the_record(self) -> None:
-        response = self.client.get("/downloads/synthetic-tracker.pdf")
+        response = self.client.get("/resources/synthetic-tracker.pdf")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "application/pdf")
         self.assertEqual(
@@ -173,7 +203,7 @@ class WorksheetPdfRouteTests(TestCase):
         )
         self.assertEqual(
             response["Link"],
-            '<https://datatalks.club/downloads/synthetic-tracker.pdf>; rel="canonical"',
+            '<https://datatalks.club/resources/synthetic-tracker.pdf>; rel="canonical"',
         )
         self.assertEqual(response["X-Content-Type-Options"], "nosniff")
         self.assertIn("public", response["Cache-Control"])
@@ -193,30 +223,24 @@ class WorksheetPdfRouteTests(TestCase):
             "A synthetic lead.",
             "Step three.",
             "A synthetic closing line.",
-            "READY WHEN",
-            "MINI TASK",
-            "EVIDENCE",
-            "DONE ON",
-            "Not started",
-            "In progress",
+            "Mini task:",
         ):
             self.assertIn(expected, drawn)
         for number in range(1, 7):
             module = _module(number)
-            self.assertIn(f"MODULE {number}", drawn)
             for text in (module["title"], module["focus"], module["task"], *module["checks"]):
                 self.assertIn(text, drawn)
 
     def test_the_same_record_draws_the_same_bytes(self) -> None:
-        first = self.client.get("/downloads/synthetic-tracker.pdf")
-        second = self.client.get("/downloads/synthetic-tracker.pdf")
+        first = self.client.get("/resources/synthetic-tracker.pdf")
+        second = self.client.get("/resources/synthetic-tracker.pdf")
         self.assertEqual(first.content, second.content)
         self.assertEqual(first["ETag"], second["ETag"])
 
     def test_unknown_slug_and_unsafe_methods(self) -> None:
-        self.assertEqual(self.client.get("/downloads/no-such-sheet.pdf").status_code, 404)
-        self.assertEqual(self.client.post("/downloads/synthetic-tracker.pdf").status_code, 405)
+        self.assertEqual(self.client.get("/resources/no-such-sheet.pdf").status_code, 404)
+        self.assertEqual(self.client.post("/resources/synthetic-tracker.pdf").status_code, 405)
 
     def test_withdrawn_row_is_gone(self) -> None:
         SyncedDocument.objects.filter(content_kind="download_worksheet").delete()
-        self.assertEqual(self.client.get("/downloads/synthetic-tracker.pdf").status_code, 404)
+        self.assertEqual(self.client.get("/resources/synthetic-tracker.pdf").status_code, 404)

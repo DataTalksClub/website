@@ -70,6 +70,15 @@
                 Register for next session
               </a>
             {% endif %}
+            {% if series_course %}
+              <a
+                class="cta cta-secondary cta-compact interactive-lift"
+                href="{{ series_course.url }}"
+                data-testid="series-course-link"
+              >
+                Course: {{ series_course.title }}
+              </a>
+            {% endif %}
             <p class="series-summary-meta">
               {% if upcoming_count and past_count %}
                 {{ upcoming_count }} upcoming · {{ past_count }} past

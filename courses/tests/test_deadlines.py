@@ -7,6 +7,7 @@ from django.test import TestCase
 from accounts.services.timezones import (
     format_deadline_for_user,
     format_user_datetime,
+    format_user_timezone,
 )
 from course_management.deadlines import ceil_to_next_hour
 
@@ -183,3 +184,15 @@ class FormatUserDatetimeTest(TestCase):
         result = format_user_datetime(value, request)
 
         self.assertEqual(result, "2 July 2026 (Thu), 18:00")
+
+    def test_timezone_names_the_offset_in_force_at_the_deadline(self):
+        request = SimpleNamespace(
+            user=SimpleNamespace(preferred_timezone="Europe/Berlin"),
+            COOKIES={},
+        )
+
+        summer = format_user_timezone(datetime(2026, 7, 2, 22, tzinfo=UTC), request)
+        winter = format_user_timezone(datetime(2026, 12, 15, 0, tzinfo=UTC), request)
+
+        self.assertEqual(summer, "GMT+02:00 Europe/Berlin")
+        self.assertEqual(winter, "GMT+01:00 Europe/Berlin")

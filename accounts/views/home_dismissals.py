@@ -15,12 +15,10 @@ from django.views.decorators.http import require_POST
 
 from accounts.home_dismissals import HOME_DISMISSAL_KEYS
 
-# The checklist's "Join Slack" row both records the click and has to take the
-# member to Slack (§7.2: the action is `Join Slack` -> `/slack`, and the item
-# completes on click).  The destination is therefore an allowlist of two route
-# names, never a caller-supplied path: an arbitrary `next` here would be an
-# open redirect on an authenticated POST.
-REDIRECT_TARGETS = frozenset({"home", "slack"})
+# The redirect is always a route name from this allowlist, never a
+# caller-supplied path: an arbitrary `next` here would be an open redirect on
+# an authenticated POST.
+REDIRECT_TARGETS = frozenset({"home"})
 # The cohort page's "Your first steps" list returns its reader to the cohort page
 # they dismissed an item on.  Only a same-site path under /courses/ is
 # accepted, so this is no open redirect either.

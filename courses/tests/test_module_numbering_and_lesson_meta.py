@@ -172,9 +172,9 @@ class SharedPagesNumberingTests(SharedWorldTestCase):
         body = response.content.decode()
 
         self.assertEqual([item.number for item in response.context["rail"].modules], [1, 3])
-        rail = body[body.index('data-module="03-deep-learning"') :]
-        self.assertIn('aria-hidden="true">3</span>', rail[:600])
-        self.assertIn("Module 3 ·", body)
+        rail = body[body.index('data-testid="course-rail"') :]
+        self.assertIn("Module 3 ·", rail)
+        self.assertIn("Module 3 ·", body[: body.index('data-testid="course-rail"')])
         self.assertContains(response, '<h1 id="module-heading">Deep Learning</h1>', html=False)
         self.assertContains(response, "<title>Deep Learning — LLM Zoomcamp")
         self.assertContains(response, '<h2 id="extras-heading">Community notes</h2>', html=False)

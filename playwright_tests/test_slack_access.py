@@ -4,6 +4,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from allauth.account.models import EmailAddress
+from community_base.mail.models import EmailDelivery
 from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -63,7 +64,7 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     page.get_by_role("button", name="Request access", exact=True).click()
     expect(page.locator(".a11y-error-summary")).to_be_visible()
     page.get_by_label("Who are you?").fill("Synthetic browser applicant")
-    page.get_by_label("Where do you work?").fill("Synthetic workplace")
+    page.get_by_label("Where do you work or study?").fill("Synthetic workplace")
     page.get_by_label("What do you do?").fill("Study data")
     page.get_by_role("button", name="Request access", exact=True).click()
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
@@ -80,8 +81,12 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
     services.review(staff, application.pk, approve=True)
     _sign_in(page, live_server, applicant)
     page.goto(live_server.url + reverse("slack-access:application"))
-    page.get_by_role("button", name="Get my single-use invitation", exact=True).click()
-    page.get_by_role("link", name="Continue to your single-use invitation", exact=True).click()
+    # The request page offers the same invite the approval email carries.
+    expect(page.get_by_role("button", name="Join DataTalks.Club Slack", exact=True)).to_be_visible()
+    invite_url = EmailDelivery.objects.get(
+        template_key="slack-access", recipient_user=applicant
+    ).context_data["invite_url"]
+    page.goto(live_server.url + urlsplit(invite_url).path)
     application.refresh_from_db()
     assert application.redirect_consumed_at is None
 

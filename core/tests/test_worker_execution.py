@@ -88,6 +88,7 @@ class WorkerSettingsTests(SimpleTestCase):
             warm_faq = stack.enter_context(patch("content.faq_data.faq_courses"))
             stack.enter_context(patch("content.docs_reader.docs_page"))
             stack.enter_context(patch("content.tour_content.tour_page"))
+            warm_wiki_search = stack.enter_context(patch("content.wiki_hub.warm_index"))
             warm_families = stack.enter_context(
                 patch("courses.views.course_page_context.warm_course_family_pages")
             )
@@ -109,6 +110,7 @@ class WorkerSettingsTests(SimpleTestCase):
         warm_citations.assert_called_once_with("/wiki/_warmup")
         warm_hub_episodes.assert_called_once_with()
         warm_faq.assert_called_once_with()
+        warm_wiki_search.assert_called_once_with()
 
     def test_gunicorn_warmup_failure_is_visible_without_exception_text(self):
         config = self._load_gunicorn_config()

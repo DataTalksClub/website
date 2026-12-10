@@ -29,13 +29,13 @@
           {% if family_certificate_line %}
             <li>{{ family_certificate_line }}</li>
           {% endif %}
-          <li>A cohort Slack channel for questions</li>
+          <li>A cohort Slack channel for questions, once your Slack request is approved</li>
         </ul>
         <div class="featured-actions family-card-actions">
           {% if family_action.kind == "registered" %}
             <span class="status-pill status-pill-mint" role="status">You're registered</span>
           {% elif state.is_between %}
-            {% include "core/_button.html" with href=family_registration_href label=state.secondary_label variant="secondary" %}
+            {% include "core/_button.html" with href=family_register_notify_href|default:family_registration_href label=state.secondary_label variant="secondary" %}
           {% else %}
             {% include "core/_button.html" with href=family_registration_href label=state.primary_label variant="primary" %}
           {% endif %}
@@ -56,7 +56,7 @@
             Between cohorts and in a self-paced course, starting is
             registering: the registration section, then module 1.
           {% endcomment %}
-          {% include "core/_button.html" with href=family_registration_href label=state.primary_label variant="primary" %}
+          {% include "core/_button.html" with href=family_register_self_paced_href|default:family_registration_href label=state.primary_label variant="primary" %}
         {% elif self_paced_cohort %}
           {% url 'cohort' course_family.slug self_paced_cohort.identifier as self_paced_url %}
           {% include "core/_button.html" with href=self_paced_url label="Start module 1" variant="secondary" %}

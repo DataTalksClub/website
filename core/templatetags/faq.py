@@ -15,7 +15,7 @@ Copy that lives in a template stays there: the ``{% faq %}`` block tag
 collects its ``{% faqitem %}`` children and renders the same partial::
 
     {% load faq %}
-    {% faq items=family_faq_questions closing_url=slack_url closing_label="Join Slack" %}
+    {% faq heading="Frequent questions" items=family_faq_questions %}
       {% faqitem question="Is it really free?" unless_asked="free" %}
         Yes. Every video stays public.
       {% endfaqitem %}
@@ -142,7 +142,23 @@ def faq_structured_data(context: template.Context, items: Iterable[Any] | None) 
 
 _COLLECTOR = "_faq_collector"
 _BLOCK_OPTIONS = frozenset(
-    {"items", "closing", "closing_url", "closing_label", "permalinks", "structured_data"}
+    {
+        "items",
+        "heading",
+        "heading_id",
+        "note",
+        "count",
+        "section_id",
+        "section_class",
+        "more_questions",
+        "closing",
+        "closing_url",
+        "closing_label",
+        "closing_external",
+        "closing_html",
+        "permalinks",
+        "structured_data",
+    }
 )
 
 

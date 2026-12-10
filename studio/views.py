@@ -104,10 +104,16 @@ _NAVIGATION_EXCLUDED_CAPABILITIES = frozenset(
         "courses.certificate_template.read",
         "courses.peer_reviews.read",
         "courses.instructors.read",
+        "courses.self_paced.read",
         "courses.catalog.list",
         "courses.catalog.read",
         "courses.project.read",
         "courses.sponsors.read",
+        "courses.project_enrichment.read",
+        "courses.project_enrichment.missing",
+        "courses.project_facets.read",
+        "courses.project_facets.vocabulary",
+        "courses.project_facets.queue",
     }
 )
 

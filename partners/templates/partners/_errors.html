@@ -1,0 +1,17 @@
+<section
+  id="partner-code-errors"
+  class="a11y-error-summary"
+  role="alert"
+  aria-labelledby="partner-code-errors-heading"
+  tabindex="-1"
+>
+  <h2 id="partner-code-errors-heading">There is a problem</h2>
+  <ul>
+    {% for field, message in field_errors.items %}
+      <li><a href="#partner-{{ field|slugify }}">{{ message }}</a></li>
+    {% endfor %}
+  </ul>
+</section>
+<script>
+  document.getElementById("partner-code-errors").focus();
+</script>

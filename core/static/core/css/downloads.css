@@ -1,0 +1,195 @@
+/* The Resources catalogue (/resources), a resource's page
+   (/resources/<slug>) and the reply to its form.  Loaded only by those
+   pages. */
+
+:root {
+  --page: var(--lavender);
+}
+
+.resource-lede {
+  color: var(--body-text);
+  font-size: 1.05rem;
+  margin-top: var(--space-3);
+  max-width: var(--measure);
+}
+
+/* --- the catalogue ------------------------------------------------- */
+
+/* The category jump row is a `.filter-pills` row of links. */
+.downloads-jump {
+  margin-top: var(--space-4);
+}
+
+/* A card's lead is an `.archive-summary`; give it room for a full lead. */
+.downloads-card {
+  --clamp-lines: 4;
+}
+
+.downloads-card .mono-note {
+  margin: auto 0 0;
+  padding-top: var(--space-2);
+}
+
+/* --- a resource ---------------------------------------------------- */
+
+/* One column for every resource at every width: the reading column, left
+   aligned under the page title, so header and body share one edge. */
+.resource-column {
+  max-width: var(--reading-width);
+}
+
+.resource-column .mono-note {
+  margin-top: var(--space-3);
+}
+
+.resource-body {
+  display: grid;
+  gap: var(--space-section);
+}
+
+.resource-inside,
+.resource-get {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* What's inside: the worksheet's counts, then its first blocks whole.  The
+   blocks are markup drawn from the synced record, laid out the way the PDF
+   prints a block: the number, the concept, its checklist and, last, the
+   mini task. */
+.resource-stats {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+
+.resource-stats div {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+}
+
+.resource-stats dd {
+  color: var(--ink);
+  font-size: 1.6rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.resource-stats dt {
+  color: var(--body-text);
+  font-size: 0.85rem;
+  order: 2;
+}
+
+.resource-preview-note {
+  color: var(--body-text);
+  margin: 0;
+}
+
+.resource-block {
+  font-size: 0.95rem;
+  gap: var(--space-3);
+}
+
+.resource-block-head {
+  align-items: baseline;
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.resource-block-number {
+  color: var(--green-text);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+}
+
+.resource-block h3 {
+  font-size: 1.1rem;
+  margin: 0;
+}
+
+.resource-block-focus {
+  color: var(--body-text);
+  margin: 0;
+}
+
+/* The shared .cb-list, at the tighter rhythm of one block's checks. */
+.resource-checks {
+  gap: var(--space-2);
+}
+
+/* A tick box as the PDF draws it: an empty square to tick on paper, so it
+   is a drawing here, not a control. */
+.resource-checks li {
+  color: var(--ink);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+}
+
+.resource-checks li::before {
+  border: 2px solid var(--line);
+  border-radius: var(--radius-sm);
+  content: "";
+  height: 1.1rem;
+  margin-top: 0.2rem;
+  width: 1.1rem;
+}
+
+.resource-checks .resource-task {
+  border-top: var(--rule);
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
+}
+
+.resource-figure {
+  margin: 0;
+}
+
+.resource-figure img {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: block;
+  height: auto;
+  max-width: 100%;
+}
+
+/* --- the form's reply ---------------------------------------------- */
+
+.ready-card {
+  gap: var(--space-4);
+  max-width: 40rem;
+}
+
+.ready-card ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.ready-card li {
+  color: var(--body-text);
+}
+
+.ready-action {
+  justify-content: center;
+  width: 100%;
+}
+
+@media (min-width: 36rem) {
+  .ready-action {
+    width: auto;
+  }
+}

@@ -35,6 +35,11 @@ rejected and listed (by repository) in the report.  ``--derive-readme-titles``
 fills a blank title from the stored README title (``structured.title.value``)
 when it passes the same rules.
 
+Rows written through the management API (``source`` ``manual`` or
+``agent*``, see ``dtc projects enrichment``) are reviewed by a person or an
+agent: neither pass touches them, and the report counts them as
+``protected``.
+
 The gallery reads the database only -- public content is database-owned
 (``_docs/architecture/database-only-content.md``) -- and a submission whose
 repository has no enrichment row renders plainly.  Replay is safe: rows are
@@ -249,6 +254,11 @@ def run(
         raise ProjectRepoEnrichmentImportFailure("structured_without_enrichment_row")
 
     existing = {row.repo_lower: row for row in ProjectRepoEnrichment.objects.all()}
+    # Rows a person or an agent wrote through the management API are never
+    # replaced by a generated release.
+    protected = {repo_lower for repo_lower, row in existing.items() if row.is_protected}
+    enrichment_rows = {repo: row for repo, row in enrichment_rows.items() if repo not in protected}
+    structured_rows = {repo: row for repo, row in structured_rows.items() if repo not in protected}
     # A row an earlier import wrote for an excluded repository is removed.
     stale_excluded = [
         row.pk
@@ -302,6 +312,7 @@ def run(
             "updated": len(updates),
             "unchanged": unchanged,
         },
+        "protected": len(protected),
         "internal_or_private": {
             "skipped": len(excluded),
             "removed": len(stale_excluded),
@@ -408,6 +419,12 @@ def run_titles(
             records[repo_lower] = accepted
 
     existing = {row.repo_lower: row for row in ProjectRepoEnrichment.objects.all()}
+    protected = sorted(repo_lower for repo_lower, row in existing.items() if row.is_protected)
+    for repo_lower in protected:
+        if repo_lower in records:
+            rejected[repo_lower] = ["protected_source"]
+            del records[repo_lower]
+        del existing[repo_lower]
     unknown = sorted(set(records) - set(existing))
     for repo_lower in unknown:
         rejected[repo_lower] = ["no_enrichment_row"]
@@ -454,6 +471,7 @@ def run_titles(
             "rows_changed": len(changes),
             **counts,
             "showcase_ok_total": after_showcase,
+            "protected": len(protected),
         },
         "rejected": {repo: problems for repo, problems in sorted(rejected.items())},
         "partial": {repo: problems for repo, problems in sorted(partial.items())},

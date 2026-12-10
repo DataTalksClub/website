@@ -133,9 +133,36 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
         self.assertEqual(due(None, generation="g", day="2026-12-08", now=1001.0), "first")
 
     def test_a_held_claim_skips_the_refresh(self) -> None:
-        release = page_cache._release_identity()
-        page_cache._backend().add(public_page_refresh._claim_key(release), 1.0, 60)
+        page_cache._backend().add(public_page_refresh._claim_key(), 1.0, 60)
         self.assertFalse(public_page_refresh.refresh_once().refreshed)
+
+    def test_one_claim_covers_every_release(self) -> None:
+        """A refresher of another release holding the claim stops this one (intake 0f5c8c4d)."""
+        with override_settings(SOURCE_SHA="1" * 40):
+            other_claim = public_page_refresh._claim_key()
+        self.assertEqual(other_claim, public_page_refresh._claim_key())
+        page_cache._backend().add(other_claim, 1.0, 60)
+        self.assertFalse(public_page_refresh.refresh_once().refreshed)
+
+    def test_a_draining_release_yields_to_the_newer_one(self) -> None:
+        """Once a newer release refreshed first, the old container's age refreshes stop."""
+        with override_settings(SOURCE_SHA="1" * 40):
+            self.assertEqual(public_page_refresh.refresh_once().reason, "first")
+        with override_settings(SOURCE_SHA="2" * 40):
+            self.assertEqual(public_page_refresh.refresh_once().reason, "first")
+            self.assertEqual(page_cache._backend().get(public_page_refresh._owner_key()), "2" * 40)
+        with (
+            override_settings(SOURCE_SHA="1" * 40),
+            patch.object(public_page_refresh, "REFRESH_AGE_SECONDS", 0),
+        ):
+            self.assertFalse(public_page_refresh.refresh_once().refreshed)
+        with (
+            override_settings(SOURCE_SHA="2" * 40),
+            patch.object(public_page_refresh, "REFRESH_AGE_SECONDS", 0),
+        ):
+            again = public_page_refresh.refresh_once()
+        self.assertTrue(again.refreshed)
+        self.assertEqual(again.reason, "age")
 
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False)
     def test_nothing_runs_while_the_page_cache_is_off(self) -> None:

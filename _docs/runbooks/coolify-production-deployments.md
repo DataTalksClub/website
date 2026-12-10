@@ -31,20 +31,92 @@ authority: `_docs/ci-cd-release-design.md`. The legacy AWS ECS workflows
    core gate fails after `dev` updated, `certify-release` automatically rolls
    `dev` back to the newest certified green digest. Cancelled runs on older
    commits never block a newer certified commit.
-4. **Instant same-digest `prod` promotion (`~20s`, zero rebuild / zero re-test):**
+4. **Batched same-digest `prod` promotion every 30 minutes (zero rebuild / zero re-test):**
    `.github/workflows/deploy-coolify-prod.yml` (`deploy.coolify_promote promote-prod`)
-   promotes the exact certified `ghcr.io/datatalksclub/website:<version>` digest
-   to the native health-gated rolling production applications
-   (`nax9srpks6z7w1jgpebiuwuo` and `d18vjytnnuq6xyzi71ulnnhk`,
-   `build_pack="dockerimage"`) and `website-production-worker`
-   (`k7iwuoavkuajhiyhrvpgovr2`), then asserts
-   `datatalks.club/health/ready` serves the exact same `source_sha` and
-   `image_digest` as `dev`.
+   runs at minutes 07 and 37 of every hour and promotes the newest certified
+   `ghcr.io/datatalksclub/website:<version>` digest in one rollout, so **a fix
+   reaches production within 30 minutes of its certification** (plus the
+   rollout, a few minutes). Certified commits that landed in between ship
+   together. To release at once, dispatch it (see "Release immediately" below).
+   The rollout first rolls the migrating application `nax9srpks6z7w1jgpebiuwuo`
+   (`web-migrate`: `web_bootstrap` and migrations) and waits until its Coolify
+   deployment finished and production served the release from it; it then
+   restarts `website-production-worker` (`k7iwuoavkuajhiyhrvpgovr2`) on the same
+   digest and only then rolls `d18vjytnnuq6xyzi71ulnnhk` (`web`), which would
+   otherwise boot before its migrations exist and answer 503 on
+   `/health/ready` until A migrated (531 such lines on 9 Dec 2026). Both are
+   native health-gated rolling applications (`build_pack="dockerimage"`). It
+   finally asserts `datatalks.club/health/ready` serves the exact same
+   `source_sha` and `image_digest` as `dev`.
+
+   Until 9 Dec 2026 every certified push promoted on its own (`workflow_run`),
+   about 6 production rollouts and 20-26 gunicorn boots an hour on a CPU-starved
+   host (intake `0f5c8c4d`).
+
+### The 30-minute release timer
+
+GitHub's `schedule` trigger is best effort; for this workflow the old
+15-minute cron fired about twice a day. The schedule is therefore the Hetzner
+user timer `dtc-website-promote.timer` (alexeygrigorev/machine-management
+`deployments/`, installed with `deployments/install-dtc-website-promote.sh`).
+It runs `gh workflow run deploy-coolify-prod.yml --repo DataTalksClub/website
+--ref main -f scheduled=true` at minutes 07 and 37; `scheduled=true` adds
+the 45-minute lag guard after the promotion. A failed dispatch emails
+`dev@dtcdev.click`. The workflow's own cron at the same minutes stays as a
+backup; a promotion with nothing new to release ends `already_serving` and
+restarts nothing.
+
+Check it on the operator host with
+`systemctl --user list-timers dtc-website-promote.timer` and
+`journalctl --user -u dtc-website-promote.service`.
+
+### Release immediately
+
+Release at once only for an urgent fix, a rollback or an owner request. To
+verify an ordinary fix, wait for the next tick (minutes 07 and 37 UTC) and
+check that `curl -s https://datatalks.club/health/ready` reports your commit
+(or a later one containing it): every extra dispatch is one more rollout that
+restarts both production replicas, which is what the 30-minute batching
+removes.
+
+Once `Certify Green Release Digest` is green for your commit (about 3-5
+minutes after the push), release the newest certified release at once:
+
+```bash
+gh workflow run deploy-coolify-prod.yml --ref main
+```
+
+For an exact release or a rollback, add `-f target_version=<YYYYMMDD-HHMMSS-sha7>`
+(see "Pinning and instant rollback"). A dispatch never waits for the schedule;
+it queues only behind a promotion already in progress.
+
+### Superseded staging runs
+
+`deploy-coolify.yml` deploys every push to staging. A run whose commit is no
+longer the head of `main` when its `deploy` job starts (it waited behind the
+staging concurrency group) ends without building, deploying or certifying,
+provided the head commit has a deploy run of its own
+(`deploy.coolify_promote superseded-check`). Its core gates still run and
+still fail the run when they fail.
+
+### Staging stays quiet
+
+Staging (`website-staging`) runs `website.settings.production` on the same host
+as production web (contabo-a). `docker-compose.coolify.yaml` caps its web at
+`cpus: "1.5"` with `cpu_shares: 256` and sets `PAGE_CACHE_WARM_ON_BOOT=false`
+and `PAGE_CACHE_REFRESH=false` there, so a staging deploy no longer renders the
+whole page cache (1,378 pages, up to 15 minutes, 0.3-0.45 cores on 9 Dec 2026).
+Production's settings are separate (native applications) and unchanged.
 
 ### Promotion overlapping the Hetzner follower (issue #608)
 
-The Hetzner `coolify-rolling-web` follower also rolls `website` and
-`website-b` from green `deploy-coolify.yml` runs, one app per minute. When it
+The Hetzner `coolify-rolling-web` follower (machine-management) used to roll
+`website` and `website-b` from green `deploy-coolify.yml` runs too, one app
+per minute. From 9 Dec 2026 (intake `0f5c8c4d`) it no longer follows the
+DTC website, so the promote workflow is the only thing that releases
+production; do not add the website back to its configuration, or every push
+rolls production again. The dedupe handling below stays for any other
+overlapping deploy (for example a manual one). When it
 starts one app a few seconds before `promote-prod`, Coolify 4.4.7 skips the
 promote's `POST /api/v1/deploy` for that app ("Deployment already queued for
 this commit.") yet returns a new uuid it never stores. Polling that uuid 404s
@@ -65,9 +137,9 @@ Never bypass the core tests (`--no-verify` is forbidden). For an urgent hotfix:
    uv run python scripts/reseal_contracts.py
    ```
 2. Push straight to `main`: `dev` is live in `<= 1m`, parallel core gates certify
-   the digest in `~1.5–2m`, and `deploy-coolify-prod.yml` promotes the exact
-   digest to `prod` in `~20s` (or trigger instant manual promote immediately once
-   `certify-release` is green):
+   the digest in `~1.5–2m`, and the next 30-minute tick of
+   `deploy-coolify-prod.yml` promotes it. For a hotfix, trigger the promotion
+   immediately once `certify-release` is green:
    ```bash
    gh workflow run deploy-coolify-prod.yml --ref main
    ```
@@ -85,8 +157,8 @@ Never bypass the core tests (`--no-verify` is forbidden). For an urgent hotfix:
   ```bash
   gh variable set PROD_PIN_VERSION --body "20261207-140000-abcdef0" -R DataTalksClub/website
   ```
-- **Unpin production** to resume automatic promotion of newest certified green
-  digests:
+- **Unpin production** to resume the scheduled promotion of the newest certified green
+  digest:
   ```bash
   gh variable delete PROD_PIN_VERSION -R DataTalksClub/website
   ```
@@ -110,9 +182,10 @@ Never bypass the core tests (`--no-verify` is forbidden). For an urgent hotfix:
   via Relay `ops-alert` + `msmtp` fallback) and opens/updates a single
   deduplicated GitHub issue (`[CI] Scheduled heavy regression suite failing`),
   closing it automatically when a subsequent run on `main` recovers.
-- Every scheduled tick also runs `python3 -m deploy.coolify_promote check-lag --max-lag-minutes 15`
-  and emails `dev@dtcdev.click` if unpinned production lags the newest certified
-  green release by more than 15 minutes.
+- Every scheduled promotion is followed by `python3 -m deploy.coolify_promote check-lag --max-lag-minutes 45`,
+  which emails `dev@dtcdev.click` if unpinned production still lags the newest
+  certified green release by more than 45 minutes (a release waits up to 30
+  minutes for its tick, plus the rollout).
 
 ## Zero downtime and one-off jobs
 

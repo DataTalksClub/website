@@ -328,7 +328,7 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             override_settings(COMMUNITY_BASE=self._relay()),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
             patch(
-                "community_base.jobs.dispatch_after_commit",
+                "courses.services.registration_flow.insert_job_intent_once",
                 side_effect=RuntimeError("queue down"),
             ),
         ):
@@ -840,7 +840,7 @@ class FinishPostBudgetTests(_RegistrationPostCase):
         url = self._pending_link(email)
         with (
             patch(
-                "community_base.jobs.dispatch_after_commit",
+                "courses.services.registration_flow.insert_job_intent_once",
                 side_effect=RuntimeError("queue down"),
             ),
             self.assertLogs("courses.services.registration_flow", level="ERROR"),

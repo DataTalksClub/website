@@ -62,3 +62,20 @@ Guards:
   row is created or changed. The cohort and its audience are untouched.
 
 Check delivery state in Studio mail deliveries (`delivery_id` in the response).
+
+## Verifying receipt
+
+The test-send response is `pending`; confirm delivery in Relay, not from the
+API response:
+
+```bash
+relay operator messages list --offset <total-100> --limit 100 --json   # newest rows; find email orin@datatalks.club
+relay api GET /api/admin/clients/1/transactional/messages/<relay message id> --json
+```
+
+`delivered_at` and an `email_event` of type `delivered` mean the mailbox
+provider accepted the message. Orin's inbox can be read through the connected
+`orin@datatalks.club` Gmail account.
+
+Verified 2026-12-09 on `de-zoomcamp-2027`: both purposes delivered to Orin, and
+the campaign registration total was unchanged around the first send.

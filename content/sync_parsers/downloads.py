@@ -1,9 +1,11 @@
 """Download worksheet parser: printable worksheets the site draws as PDFs.
 
 A worksheet is authored in the structured content repository as
-``downloads/<slug>.yaml`` and published at ``/downloads/<slug>.pdf``.  The
+``downloads/<slug>.yaml``; its public page is ``/resources/<slug>``, where the
+form hands out the PDF.  The
 record carries exactly what the document prints -- the heading copy, the
-how-to steps, the modules (each with its readiness checks and its mini task),
+how-to steps, the modules (each with its checklist, its mini task and an
+optional ``learn`` link),
 the closing line and the links -- and the website draws the PDF from it at
 request time (``content.download_documents``).  Nothing stores a PDF.
 
@@ -18,10 +20,19 @@ still downloads, but no course page lists it and no newsletter signup is
 offered for it.  A record synced before the field existed reads as ``""``.
 
 A worksheet may also name the catalogue ``category`` it is listed under on
-``/downloads`` (a short plain label such as ``Data engineering``).  It is
+``/resources`` (a short plain label such as ``Data engineering``).  It is
 independent of ``course_slug``: a resource may have a category and no course,
 or a course from a different category.  A record without one reads as ``""``
-and the catalogue lists it under "Other downloads".
+and the catalogue lists it under "Other resources".
+
+A worksheet may list what is ``inside`` it for its resource page: up to four
+short plain sentences the page shows under "What's inside" (the PDF does not
+print them).  A record without the key reads as ``[]`` and the page draws no
+such list.
+
+A worksheet may also carry a ``page_lead``: the resource page's own lede,
+website copy only.  The printed ``lead`` stays what the PDF prints; a record
+without ``page_lead`` reads as ``""`` and the page falls back to ``lead``.
 """
 
 from __future__ import annotations
@@ -41,22 +52,27 @@ SOURCE_SLUG = "dtc-content"
 CONTENT_KIND = "download_worksheet"
 REPOSITORY = "DataTalksClub/content"
 DIRECTORY = "downloads"
-PUBLIC_PATH = "/downloads/{slug}.pdf"
+PUBLIC_PATH = "/resources/{slug}"
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 #: The worksheet's plain-text fields and their length caps, in reading order.
-_TEXT_FIELDS = {"eyebrow": 120, "title": 120, "lead": 400, "closing": 400}
+_TEXT_FIELDS = {"title": 120, "lead": 400, "closing": 400}
 _FIELDS = {*_TEXT_FIELDS, "how_to", "modules", "links"}
-#: Fields a worksheet may leave out.
-_OPTIONAL_FIELDS = {"course_slug", "category"}
+#: Fields a worksheet may leave out.  ``eyebrow`` is accepted for the files that
+#: still carry one, but the worksheet no longer prints it.
+_OPTIONAL_FIELDS = {"course_slug", "category", "inside", "page_lead", "eyebrow"}
+MAX_EYEBROW = 120
 MAX_COURSE_SLUG = 80
 MAX_CATEGORY = 60
 _MODULE_FIELDS = {"title": 80, "focus": 200, "task": 400}
-#: What fits a one-to-two page A4 worksheet.
-MAX_MODULES = 8
+#: What fits a printable A4 worksheet: one card per concept.
+MAX_MODULES = 16
 MAX_CHECKS = 4
 MAX_STEPS = 4
 MAX_LINKS = 4
+MAX_INSIDE = 4
+MAX_INSIDE_CHARS = 240
+MAX_PAGE_LEAD = 400
 
 
 def _texts(raw: Any, *, field: str, source_path: str, maximum: int, cap: int) -> list[str]:
@@ -68,7 +84,8 @@ def _texts(raw: Any, *, field: str, source_path: str, maximum: int, cap: int) ->
 
 
 def _module(raw: Any, source_path: str) -> dict[str, Any]:
-    if not isinstance(raw, dict) or set(raw) != {*_MODULE_FIELDS, "checks"}:
+    required = {*_MODULE_FIELDS, "checks"}
+    if not isinstance(raw, dict) or not required <= set(raw) <= required | {"learn"}:
         base.fail("download worksheet module rejected", source_path)
     module: dict[str, Any] = {
         name: builder._string(raw[name], field=f"download worksheet module {name}", maximum=cap)
@@ -77,6 +94,8 @@ def _module(raw: Any, source_path: str) -> dict[str, Any]:
     module["checks"] = _texts(
         raw["checks"], field="checks", source_path=source_path, maximum=MAX_CHECKS, cap=200
     )
+    # Optional: where to learn the concept, printed as a link under the block.
+    module["learn"] = _link(raw["learn"], source_path) if "learn" in raw else None
     return module
 
 
@@ -115,7 +134,20 @@ def worksheet_record(raw: Any, *, slug: str, source_path: str) -> dict[str, Any]
         "links": [_link(link, source_path) for link in links],
         "course_slug": _course_slug(raw, source_path),
         "category": _category(raw),
+        "inside": _inside(raw, source_path),
+        "page_lead": _page_lead(raw),
+        "eyebrow": _eyebrow(raw),
     }
+
+
+def _eyebrow(record: dict[str, Any]) -> str:
+    """The optional, unprinted eyebrow: ``""`` when the key is absent."""
+
+    if "eyebrow" not in record:
+        return ""
+    return builder._string(
+        record["eyebrow"], field="download worksheet eyebrow", maximum=MAX_EYEBROW
+    )
 
 
 def _course_slug(record: dict[str, Any], source_path: str) -> str:
@@ -136,6 +168,30 @@ def _category(record: dict[str, Any]) -> str:
         return ""
     return builder._string(
         record["category"], field="download worksheet category", maximum=MAX_CATEGORY
+    )
+
+
+def _page_lead(record: dict[str, Any]) -> str:
+    """The optional website-only lede: ``""`` when the key is absent."""
+
+    if "page_lead" not in record:
+        return ""
+    return builder._string(
+        record["page_lead"], field="download worksheet page_lead", maximum=MAX_PAGE_LEAD
+    )
+
+
+def _inside(record: dict[str, Any], source_path: str) -> list[str]:
+    """The optional "What's inside" sentences: ``[]`` when the key is absent."""
+
+    if "inside" not in record:
+        return []
+    return _texts(
+        record["inside"],
+        field="inside",
+        source_path=source_path,
+        maximum=MAX_INSIDE,
+        cap=MAX_INSIDE_CHARS,
     )
 
 

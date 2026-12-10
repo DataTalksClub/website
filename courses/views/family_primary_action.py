@@ -35,6 +35,7 @@ from courses.course_state import (
     FamilyCourseState,
 )
 from courses.models.cohort import Cohort, DeliveryMode
+from courses.services.self_paced import INTENT_SELF_PACED
 
 REGISTERED = "registered"
 APPLICATION = "application"
@@ -73,7 +74,7 @@ class FamilyPrimaryAction:
     pill_variant: str = ""
     cohort: Cohort | None = None
     #: The family state's second action (``courses.course_state``): "Browse the
-    #: program", "Start self-paced now" or "Just notify me about the next cohort".
+    #: program" or "Start self-paced now".
     secondary_label: str = ""
     secondary_href: str = ""
     secondary_target: str = ""
@@ -300,6 +301,17 @@ def _start_self_paced(
     return "", {}
 
 
+def intent_href(campaign_href: str, intent: str) -> str:
+    """The campaign link that opens its form with ``intent`` preselected.
+
+    On the page that hosts the form the link becomes ``#register-<intent>``
+    (``courses.views.course``); elsewhere the campaign URL's 301 keeps the
+    query and the panel presets the hidden field from it.
+    """
+
+    return f"{campaign_href}?intent={intent}" if campaign_href else ""
+
+
 def _state_action(
     course_state: FamilyCourseState,
     *,
@@ -315,8 +327,9 @@ def _state_action(
     Every sign-up reuses the one registration flow: the family campaign's
     section on this page.  "Start self-paced" registers through it too (a
     registration with no cohort, the self-paced path that exists today) and
-    the registered reader is then offered "Start module 1"; "Just notify me"
-    is the same form (phase 2 tells the two apart).
+    the registered reader is then offered "Start module 1".  Between cohorts
+    the hero has that one action: "Notify me about the next cohort" is said
+    once on the page, on the live-cohort card (owner 2026-12-10).
     """
 
     campaign_href = (
@@ -352,10 +365,13 @@ def _state_action(
         else:
             secondary_href, secondary_attrs = self_paced_href, self_paced_attrs
     elif state in (BETWEEN, SELF_PACED_ONLY):
-        if not href:
+        if href:
+            # The one registration form tells the two apart by its intent
+            # (courses.services.self_paced): "Start self-paced" also enrolls
+            # in the self-paced edition, "Notify me" only registers.
+            href = intent_href(campaign_href, INTENT_SELF_PACED)
+        else:
             href, attrs, kind = self_paced_href, self_paced_attrs, SELF_PACED
-        if state == BETWEEN:
-            secondary_href = campaign_href
     if not href:
         return None
     if not secondary_href:

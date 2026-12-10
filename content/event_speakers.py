@@ -95,6 +95,7 @@ def event_speaker_records(
     *,
     people_by_slug: Mapping[str, dict[str, Any]],
     people_by_path: Mapping[str, dict[str, Any]],
+    speaker_titles: Mapping[int, str] | None = None,
 ) -> tuple[dict[str, Any], ...]:
     """Join event speaker credits to their canonical profile biographies.
 
@@ -120,6 +121,9 @@ def event_speaker_records(
         if person is None and isinstance(public_path, str) and public_path:
             person = people_by_path.get(public_path)
         copied["bio_blocks"] = _bio_blocks(person)
-        copied["role"], copied["profile_links"] = _role_and_links(person)
+        profile_role, copied["profile_links"] = _role_and_links(person)
+        host_id = credit.get("host_id")
+        title = speaker_titles.get(host_id) if speaker_titles and isinstance(host_id, int) else ""
+        copied["role"] = title or profile_role
         records.append(copied)
     return tuple(records)

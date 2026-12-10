@@ -41,7 +41,7 @@ class ProjectListLinkViewTests(ProjectListViewTestBase):
         self.assertContains(response, self.submission.github_link)
         self.assertContains(response, 'target="_blank" rel="noopener noreferrer"')
         submissions_url = (
-            reverse("family_projects", args=[self.course.course.slug])
-            + f"?year={self.course.identifier}"
+            reverse("all_projects")
+            + f"?course={self.course.course.slug}&amp;cohort={self.course.identifier}"
         )
         self.assertContains(response, submissions_url)

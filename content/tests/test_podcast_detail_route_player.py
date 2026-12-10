@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
+from community_base.events.models import Host
 from django.test import TestCase
 from django.urls import reverse
 
 from content import catalogue
 from content.podcast_content import _spotify_creator_embed, episode_view
+from events.admin_services import update_speaker_title
 
 
 def _episode(slug: str) -> dict[str, Any]:
@@ -45,6 +48,26 @@ class PodcastDetailRoutePlayerTests(TestCase):
                 },
             ),
             self.record["public_path"],
+        )
+
+    def test_podcast_renders_the_stored_guest_title_verbatim(self) -> None:
+        guest_key = "synthetic-title-guest"
+        Host.objects.create(slug=guest_key, name="Test Guest")
+        synthetic = {
+            **self.record,
+            "slug": "synthetic-guest-headline",
+            "public_path": "/podcast/s24/e05-synthetic-guest-headline",
+            "guests": [guest_key],
+            "guest_profiles": [{"key": guest_key, "name": "Test Guest"}],
+        }
+        with patch("content.catalogue.podcasts", return_value=(synthetic,)):
+            self.assertNotContains(
+                self.client.get(synthetic["public_path"]), "Staff Engineer at R&amp;D"
+            )
+            update_speaker_title({"title": "Staff Engineer at R&D"}, short=guest_key)
+            response = self.client.get(synthetic["public_path"])
+        self.assertContains(
+            response, '<span class="person-chip-role">Staff Engineer at R&amp;D</span>', html=True
         )
 
     def test_youtube_player_uses_the_stored_url_identity(self) -> None:

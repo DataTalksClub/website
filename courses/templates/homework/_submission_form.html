@@ -48,7 +48,7 @@
       heading cost a paragraph to say nothing new.
     {% endcomment %}
     {% if is_authenticated and accepting_submissions and not homework.is_scored and not registration_wall_blocked %}
-      <p class="submission-support">Partial answers are fine &mdash; save as often as you like. Unanswered questions score zero, not a penalty.</p>
+      <p class="submission-support">You can save partial answers as often as you like. Questions you leave blank score zero, with no penalty.</p>
     {% endif %}
     <ol class="questions submission-fields homework-fields homework-questions cmp-form-fields">
       {% for question, answer in question_answers %}

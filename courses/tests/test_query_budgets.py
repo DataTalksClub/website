@@ -29,6 +29,7 @@ from courses.models import (
     Enrollment,
     Homework,
     Project,
+    ProjectRepoEnrichment,
     ProjectSubmission,
     RegistrationCampaign,
 )
@@ -115,6 +116,16 @@ class WarmRenderQueryBudgetTests(TestCase):
                 commit_id=f"abc{i}",
                 passed=True,
             )
+        # The family page showcases only well-described projects (68ea9375):
+        # one is, so the proof gallery draws its card and nofollow byline.
+        ProjectRepoEnrichment.objects.create(
+            repo="example/project-0",
+            repo_lower="example/project-0",
+            card_summary="A budget learner's capstone.",
+            confidence="high",
+            availability="live",
+            showcase_ok=True,
+        )
         CourseRegistration.objects.create(
             campaign=self.campaign,
             course=self.latest_cohort,

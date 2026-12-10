@@ -23,7 +23,6 @@ from datetime import timedelta
 from typing import Any
 from unittest import mock
 
-from community_base.homework_steps.models import HomeworkDraft
 from django.db import connection, connections, router
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -53,7 +52,6 @@ from courses.scoring import score_homework_submissions
 from courses.tests.homework_view_base import HomeworkDetailViewTestBase, credentials
 from courses.tests.project_view_base import ProjectViewTestBase
 from courses.tests.project_view_base import credentials as project_credentials
-from courses.views.homework_steps import assignment_key
 
 
 @contextmanager
@@ -277,20 +275,6 @@ class SignedInHomeworkLandingReadsTests(HomeworkDetailViewTestBase):
         self.assert_reads_each_learner_row_once(queries)
         self.assertLessEqual(len(queries), 7, queries)
         self.assertEqual(response.context["homework_state"].value, "closed_not_submitted")
-
-    def test_closed_draft_still_opens_the_stepper(self) -> None:
-        self.homework.state = HomeworkState.CLOSED.value
-        self.homework.save()
-        HomeworkDraft.objects.create(
-            user=self.user,
-            assignment_key=assignment_key(self.homework),
-            answers={"q": "saved"},
-        )
-
-        response = self.client.get(self.homework_url())
-
-        self.assertEqual(response.status_code, 200)
-        self.assertTemplateUsed(response, "homework/steps.html")
 
     def test_preloaded_state_matches_a_fresh_read(self) -> None:
         from courses.views.homework_states import learner_homework_state

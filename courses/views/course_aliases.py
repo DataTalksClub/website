@@ -354,7 +354,28 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
 
     if target is None:
         raise Http404("No page matches the given query.")
+    if request.method in {"GET", "HEAD"} and cohort is not None:
+        target = _canonical_homework_target(cohort, target)
     return _legacy_redirect(request, target)
+
+
+def _canonical_homework_target(cohort: Cohort, target: str) -> str:
+    """The canonical cohort homework URL for an edition-slug homework target.
+
+    ``/courses/<slug>-<year>/homework/<slug>`` itself now moves permanently to
+    ``/courses/<family>/<cohort>/homework/<slug>`` (intake 2a615bbd), so an old
+    CMP link goes there in one hop rather than two.
+    """
+
+    match = resolve(target.split("?", 1)[0])
+    if match.url_name not in {"homework", "homework_step"} or cohort.course_id is None:
+        return target
+    homework_slug = str(match.kwargs.get("homework_slug", ""))
+    if not Homework.objects.filter(course=cohort, slug=homework_slug).exists():
+        return target
+    from courses.views.url_utils import cohort_url
+
+    return cohort_url(cohort, "cohort_homework", homework_slug=homework_slug)
 
 
 def legacy_cmp_url_patterns(course_patterns: Iterable[URLPattern]) -> list[URLPattern]:

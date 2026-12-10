@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs %}
+{% load breadcrumbs academy_text %}
 {% comment %}
   The Academy FAQ (/academy/faq/): the heading and lede, then the questions
   as the site's FAQ list (core/_faq.html), server-rendered so every
@@ -37,8 +37,7 @@
 
 {% block page_content %}
   <section class="academy-reading" aria-label="{{ data.list_label }}">
-    {% include "core/_faq.html" with items=faq_items %}
-    {% include "academy/_contact.html" %}
+    {% include "core/_faq.html" with items=faq_items closing_html=shared.contact|academy_inline request=request only %}
   </section>
   {% if data.join %}
     {% include "academy/_waitlist_closing.html" with join=data.join %}

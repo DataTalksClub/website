@@ -53,6 +53,9 @@ DISCLOSURE_USERS = {
     # The invite page's folded staff-only reward setup panel (not a question).
     "courses/templates/courses/referrals.html",
 }
+#: Owner (2026-12-09): the /slack FAQ is being removed by the agent that owns
+#: that page, so it is not moved onto the section; drop this entry with it.
+FAQ_BEING_REMOVED = {"templates/review/slack.html"}
 DISCLOSURE_CLASSES = re.compile(r"\bfaq-(?:fold|panel)\b")
 
 #: Class names of the FAQ implementations the canonical block replaced.
@@ -64,6 +67,19 @@ COMPONENT_CLASS = re.compile(r"(?<![\w-])faq-list[\w-]*")
 COMPONENT_SELECTOR = re.compile(r"\.faq-list[\w-]*[^{};]*\{")
 #: A heading whose whole content is a question field: `<h3>{{ item.question }}</h3>`.
 QUESTION_HEADING = re.compile(r"<h[1-6][^>]*>\s*\{\{\s*[\w.]+\.question\s*\}\}")
+
+
+#: How a template draws the block: an include of the partial or the block tag.
+FAQ_CALL = re.compile(r'\{%\s*include\s+"core/_faq\.html"[^%]*%\}|\{%\s*faq\b[^%]*%\}')
+#: Blocks that sit under a heading the page already owns, so they take none.
+HEADLESS_FAQ_USERS = {
+    # An article's FAQ sits under the body's own "FAQ" heading.
+    "templates/public/article_detail.html",
+    # /academy/faq/: the page's h1 is the heading.
+    "academy/templates/academy/faq.html",
+    # The invite page's one "What counts as an invite?" rule.
+    "courses/templates/courses/referrals.html",
+}
 
 
 def _relative(path: Path) -> str:
@@ -114,6 +130,32 @@ class FaqComponentContractTests(SimpleTestCase):
         design_system = (REPOSITORY_ROOT / DESIGN_SYSTEM).read_text(encoding="utf-8")
         for selector in (".faq-list {", ".faq-list-item {", ".faq-list-summary {"):
             self.assertIn(selector, design_system)
+
+    def test_every_faq_is_the_shared_section(self) -> None:
+        """A page hands its heading to the block rather than drawing its own frame.
+
+        Owner (2026-12-09): "analyze all the other FAQ sections across the
+        website. They all should look the same, use the same include."
+        """
+
+        failures = []
+        users = set()
+        for path in _templates():
+            name = _relative(path)
+            if name == PARTIAL:
+                continue
+            source = path.read_text(encoding="utf-8")
+            calls = [m.group(0) for m in FAQ_CALL.finditer(source)]
+            if not calls:
+                continue
+            users.add(name)
+            for call in calls:
+                if "heading=" not in call and name not in HEADLESS_FAQ_USERS | FAQ_BEING_REMOVED:
+                    failures.append(f"{name}: {call[:80]} draws no heading; pass heading=")
+            if "ask away" in source:
+                failures.append(f"{name}: the closing line reads 'Join Slack'")
+        self.assertEqual(failures, [])
+        self.assertTrue(HEADLESS_FAQ_USERS <= users, HEADLESS_FAQ_USERS - users)
 
     def test_retired_faq_classes_are_gone(self) -> None:
         failures = []
@@ -197,13 +239,59 @@ class FaqBlockRenderTests(SimpleTestCase):
             self._render('{% include "core/_faq.html" with items=items %}', items=[]).strip(), ""
         )
 
-    def test_one_column_at_the_reading_width(self) -> None:
+    def test_one_centred_column_at_the_reading_width(self) -> None:
         css = (REPOSITORY_ROOT / DESIGN_SYSTEM).read_text(encoding="utf-8")
-        rule = css[css.index(".faq-list {") :]
+        rule = css[css.index(".faq-column {") :]
         rule = rule[: rule.index("}")]
         self.assertIn("max-width: var(--reading-width)", rule)
+        # Owner (2026-12-09): the /courses FAQ sat pushed to the left; every
+        # FAQ is centred in the column that holds it.
+        self.assertIn("margin-inline: auto", rule)
         self.assertNotIn("grid-template-columns", rule)
         self.assertNotIn("faq-list-column", css)
+
+    def test_a_heading_makes_the_block_a_labelled_section_with_the_slack_line(self) -> None:
+        items = [{"question": "Q?", "answer": "A."}]
+        html = self._render(
+            '{% include "core/_faq.html" with items=items heading="Frequent questions" '
+            'heading_id="x-faq-heading" section_id="questions" section_class="band-x" %}',
+            items=items,
+        )
+        self.assertRegex(
+            html,
+            r'<section\s+class="faq band-x"\s+id="questions"\s+'
+            r'aria-labelledby="x-faq-heading"\s+data-faq\s*>',
+        )
+        column = html[html.index('<div class="faq-column">') :]
+        self.assertLess(
+            column.index('<h2 id="x-faq-heading">Frequent questions</h2>'),
+            column.index('<div class="faq-list">'),
+        )
+        # The default closing line: "Join Slack" is the whole link text.
+        self.assertRegex(
+            html,
+            r'<p class="faq-list-closing">\s*Have more questions\?\s*'
+            r'<a class="band-link" href="/slack">Join Slack</a>\s*</p>',
+        )
+        self.assertNotIn("ask away", html)
+
+    def test_a_page_closing_line_replaces_the_slack_line(self) -> None:
+        items = [{"question": "Q?", "answer": "A."}]
+        own = self._render(
+            '{% include "core/_faq.html" with items=items heading="H" closing_url="/faq/x" '
+            'closing_label="See the full course FAQ →" %}',
+            items=items,
+        )
+        self.assertIn(">See the full course FAQ →</a>", own)
+        self.assertNotIn("Join Slack", own)
+        off = self._render(
+            '{% include "core/_faq.html" with items=items heading="H" more_questions=False %}',
+            items=items,
+        )
+        self.assertNotIn("faq-list-closing", off)
+        headless = self._render('{% include "core/_faq.html" with items=items %}', items=items)
+        self.assertNotIn("<section", headless)
+        self.assertNotIn("Join Slack", headless)
 
     def test_permalinks_sit_inside_the_fold(self) -> None:
         items = [{"id": "abc123", "question": "Q?", "answer": "A."}]

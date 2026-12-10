@@ -73,6 +73,8 @@ class DevelopmentOwnerBootstrapTests(TestCase):
                 ("management_auth", "manage_api_credentials"),
                 ("slack_access", "review_applications"),
                 ("slack_access", "ban_members"),
+                ("slack_access", "manage_invite_destination"),
+                ("slack_access", "manage_join_enforcement"),
                 ("event_qna", "view_event_qna"),
                 ("event_qna", "manage_event_qna"),
                 ("core", "read_operational_settings"),
@@ -86,6 +88,9 @@ class DevelopmentOwnerBootstrapTests(TestCase):
                 ("event_registrants", "manage_events"),
                 ("event_registrants", "message_event_registrants"),
                 ("event_registrants", "export_event_registrants"),
+                ("partners", "manage_partner_codes"),
+                ("content", "view_resourcepagesettings"),
+                ("content", "change_resourcepagesettings"),
             },
         )
 

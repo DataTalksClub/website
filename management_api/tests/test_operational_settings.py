@@ -15,6 +15,7 @@ from core.operational_settings import OPERATIONAL_SETTING_KEYS
 from core.runtime_config import get_setting, reset_runtime_settings_cache
 from management_api.openapi import generate_document
 from management_auth.models import APIPrincipal, APIRateAdmission
+from management_auth.rate_counters import clear_all as clear_management_rate_counters
 from management_auth.services import issue_credential_once
 
 OWNER_EMAIL = "operational-settings-owner@example.test"
@@ -59,6 +60,7 @@ class AdminOperationalSettingsTests(TestCase):
 
     def clear_rate_admissions(self) -> None:
         APIRateAdmission.objects.all().delete()
+        clear_management_rate_counters()
 
     def assert_private_json(self, response, status: int) -> None:
         self.assertEqual(response.status_code, status)

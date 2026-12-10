@@ -28,7 +28,9 @@ import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from django.test import SimpleTestCase, TestCase, override_settings
+from django.db import DatabaseError
+from django.http import HttpResponse
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 
 from content.article_content import article_view, prose_sections
 from content.article_faq import (
@@ -39,6 +41,12 @@ from content.article_faq import (
     render_article_faq_answer,
 )
 from content.article_faq_format import faq_anchor_id
+from content.models import SyncedDocument
+from core.db_router import (
+    READ_YOUR_OWN_WRITES_COOKIE,
+    PrimaryReplicaRouter,
+    ReadReplicaMiddleware,
+)
 
 # A slug the reviewed catalogue does not publish, so this module's rows are the
 # only ones its assertions can be reading.
@@ -154,6 +162,60 @@ class RecordingRouter:
     def db_for_read(self, model: type[Any], **hints: Any) -> None:
         self.models.append(model.__name__)
         return None
+
+
+class _RoutedAway(DatabaseError):
+    """Stops the read once the router has chosen its alias."""
+
+
+class AliasRecordingRouter(PrimaryReplicaRouter):
+    """The production router, recording the alias it picks for article rows."""
+
+    aliases: list[str] = []
+
+    def db_for_read(self, model: type[Any], **hints: Any) -> str:
+        alias = super().db_for_read(model, **hints)
+        if model is SyncedDocument:
+            self.aliases.append(alias)
+            raise _RoutedAway(alias)
+        return alias
+
+
+@override_settings(
+    DATABASES={
+        "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"},
+        "replica": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"},
+    },
+    DATABASE_ROUTERS=["content.tests.test_article_faq.AliasRecordingRouter"],
+)
+class ArticleFaqProductionRoutingTests(SimpleTestCase):
+    """The FAQ read under production's router, inside the request middleware."""
+
+    def _alias_for_blog_get(self, cookies: dict[str, str]) -> list[str]:
+        AliasRecordingRouter.aliases.clear()
+        seen: list[str] = []
+
+        def view(_request: Any) -> HttpResponse:
+            self.assertIsNone(article_faq(ARTICLE_SLUG))
+            seen.append(PrimaryReplicaRouter().db_for_read(object))
+            return HttpResponse("ok")
+
+        request = RequestFactory().get(f"/blog/{ARTICLE_SLUG}.html")
+        request.COOKIES.update(cookies)
+        ReadReplicaMiddleware(view)(request)
+        return [*AliasRecordingRouter.aliases, *seen]
+
+    def test_a_public_render_reads_the_faq_from_the_standby(self) -> None:
+        self.assertEqual(self._alias_for_blog_get({}), ["replica", "replica"])
+
+    def test_a_pinned_render_still_reads_the_faq_from_the_standby(self) -> None:
+        # A read-your-own-writes pin (the replica has not replayed the
+        # visitor's write) moves the request's other reads to the primary;
+        # the FAQ row is never the visitor's own write, so it stays local.
+        self.assertEqual(
+            self._alias_for_blog_get({READ_YOUR_OWN_WRITES_COOKIE: "1"}),
+            ["replica", "default"],
+        )
 
 
 class ArticleFaqReadTests(TestCase):
@@ -293,7 +355,7 @@ class ArticleFaqPositionTests(TestCase):
         body = self.client.get(ARTICLE_PATH).content.decode()
 
         heading = body.index('id="faqs"')
-        panel = body.index('class="article-faq')
+        panel = body.index('class="faq article-faq')
         note = body.index("A closing note.")
         self.assertLess(heading, panel)
         self.assertLess(panel, note)

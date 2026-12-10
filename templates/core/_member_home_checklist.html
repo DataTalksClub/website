@@ -2,7 +2,9 @@
   The "Getting started" checklist (signed-in-home spec §7.2).  Appears in
   every state until dismissed; once every item is complete or skipped it
   swaps once to the "You're ready to go" card, which itself carries the only
-  dismiss control.  Each item leads with its state mark (a filled green check
+  dismiss control.  Slack is the last item; it opens the site's Slack join
+  flow and is done once the member is in Slack or has asked to join, never on
+  the click (owner 2026-12-09).  Each item leads with its state mark (a filled green check
   when done, an empty drawn circle when open); a done item drops to a quiet
   title, so the open items and their one action are what the eye finds.
 {% endcomment %}
@@ -38,16 +40,7 @@
               </div>
               {% if not item.complete %}
                 <div class="checklist-row-actions">
-                  {% if item.key == "slack" %}
-                    <form method="post" action="{% url 'dismiss_home_item' %}">
-                      {% csrf_token %}
-                      <input type="hidden" name="key" value="getting_started_slack_done">
-                      <input type="hidden" name="redirect_to" value="slack">
-                      <button class="cta cta-compact cta-primary interactive-lift" type="submit">{{ item.action_label }}</button>
-                    </form>
-                  {% else %}
-                    <a class="cta cta-compact cta-primary interactive-lift" href="{{ item.action_url }}">{{ item.action_label }}</a>
-                  {% endif %}
+                  <a class="cta cta-compact cta-primary interactive-lift" href="{{ item.action_url }}">{{ item.action_label }}</a>
                   {% if item.skip_key %}
                     <form method="post" action="{% url 'dismiss_home_item' %}">
                       {% csrf_token %}

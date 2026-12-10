@@ -18,6 +18,10 @@ from courses.services.course_catalog_admin import (
     update_cohort_project,
     update_course_catalog,
 )
+from courses.services.project_repo_status_admin import (
+    WRITABLE_FIELDS as REPO_STATUS_WRITABLE_FIELDS,
+)
+from courses.services.project_repo_status_admin import list_project_repos, update_project_repo
 
 _EMPTY_ENTRY = {
     "course": "",
@@ -192,3 +196,80 @@ COURSE_CATALOG_CAPABILITIES = (
     COHORT_PROJECT_READ,
     COHORT_PROJECT_UPDATE,
 )
+
+
+_REPO_STATUS_COLLECTION = "/api/v1/admin/project-repos"
+_REPO_STATUS_DETAIL = f"{_REPO_STATUS_COLLECTION}/{{submission_id}}"
+PROJECT_REPO_SCOPES = ("courses.project_repos.list", "courses.project_repos.update")
+
+PROJECT_REPOS_LIST = Capability(
+    key="courses.project_repos.list",
+    description="List project submissions' repository availability (available, not_found, ...)",
+    service_kind=ServiceKind.QUERY,
+    service=list_project_repos,
+    django_permission="courses.view_projectsubmission",
+    studio=AdapterMetadata(
+        route="studio:project-repos-list",
+        method="GET",
+        operation_id="courses.project_repos.list.html",
+        test_only=True,
+    ),
+    admin_api=AdapterMetadata(
+        route=_REPO_STATUS_COLLECTION,
+        method="GET",
+        operation_id="admin.courses.project_repos.list",
+        scopes=("courses.project_repos.list",),
+        result_schema="ProjectRepoListResponse",
+        rate_class="read",
+        rate_cost=1,
+    ),
+    idempotency=IdempotencyPolicy.NONE,
+    concurrency=ConcurrencyPolicy.NONE,
+    audit_action="courses.project_repos.list",
+    redacted_fields=("authorization", "cookie"),
+    test_factory=lambda: {"counts": {}, "submissions": []},
+)
+
+PROJECT_REPOS_UPDATE = Capability(
+    key="courses.project_repos.update",
+    description="Set a project repository's availability by hand (all its submissions)",
+    service_kind=ServiceKind.COMMAND,
+    service=update_project_repo,
+    django_permission="courses.change_projectsubmission",
+    studio=AdapterMetadata(
+        route="studio:project-repos-update",
+        method="PATCH",
+        operation_id="courses.project_repos.update.html",
+        writable_fields=REPO_STATUS_WRITABLE_FIELDS,
+        test_only=True,
+    ),
+    admin_api=AdapterMetadata(
+        route=_REPO_STATUS_DETAIL,
+        method="PATCH",
+        operation_id="admin.courses.project_repos.update",
+        scopes=("courses.project_repos.update",),
+        request_schema="ProjectRepoUpdateRequest",
+        result_schema="ProjectRepoResponse",
+        writable_fields=REPO_STATUS_WRITABLE_FIELDS,
+        rate_class="write",
+        rate_cost=2,
+    ),
+    idempotency=IdempotencyPolicy.OPTIONAL,
+    concurrency=ConcurrencyPolicy.NONE,
+    audit_action="courses.project_repos.updated",
+    redacted_fields=("authorization", "cookie"),
+    test_factory=lambda: {
+        "id": 0,
+        "course": "",
+        "cohort": "",
+        "project": "",
+        "repo": "",
+        "github_link": "",
+        "repo_status": "unknown",
+        "repo_status_checked_at": None,
+        "repo_status_failed_at": None,
+        "updated_submission_ids": [],
+    },
+)
+
+PROJECT_REPO_CAPABILITIES = (PROJECT_REPOS_LIST, PROJECT_REPOS_UPDATE)

@@ -1,42 +1,17 @@
+{% load accessibility %}
 {% comment %}
-  The newsletter signup: an email field and Subscribe button using the shared
-  `.search-row` (Borders role "Search field"), stacked in narrow columns.
-  The form posts to /newsletter
-  through core/newsletter_signup.js.  Parameters: input_id; hide_hint drops the
-  hint line where the page sets its own proof line under the form.
+  The newsletter signup, drawn by the shared signup form include
+  (forms/_signup_form.html): an Email field and the Subscribe button, the
+  course registration form's look.  The form posts to /newsletter through
+  core/newsletter_signup.js, which writes the outcome into the status line.
+  Parameters: input_id; hide_hint drops the hint line where the page sets
+  its own proof line under the form.
 {% endcomment %}
 {% url 'newsletter' as newsletter_url %}
+{% newsletter_signup_form input_id|default:'newsletter-email' submitted_email as newsletter_form %}
 <div class="newsletter-signup">
-  <form
-    class="newsletter-form"
-    method="post"
-    action="{{ newsletter_url|default:'/newsletter' }}"
-    data-relay-signup
-    novalidate
-  >
-    <div class="search-row">
-      <label class="sr-only" for="{{ input_id|default:'newsletter-email' }}">Email address</label>
-      <input
-        id="{{ input_id|default:'newsletter-email' }}"
-        type="email"
-        name="email"
-        class="field-input"
-        placeholder="Email address"
-        autocomplete="email"
-        value="{{ submitted_email|default:'' }}"
-        required
-      >
-      <div class="newsletter-honeypot" aria-hidden="true">
-        <input type="text" name="company" tabindex="-1" autocomplete="off" value="">
-      </div>
-      <button type="submit" class="cta cta-primary interactive-lift">Subscribe</button>
-    </div>
-    {% if not hide_hint %}<p class="cta-hint">One weekly email with community news, events, and courses.</p>{% endif %}
-  </form>
-  <p
-    class="newsletter-status{% if newsletter_result %} {% if newsletter_result.ok %}is-success{% else %}is-error{% endif %}{% endif %}"
-    role="status"
-    aria-live="polite"
-    {% if not newsletter_result %}hidden{% endif %}
-  >{% if newsletter_result %}{{ newsletter_result.message }}{% endif %}</p>
+  {% if not hide_hint %}
+    {% firstof "One weekly email with community news, events, and courses." as newsletter_hint %}
+  {% endif %}
+  {% include "forms/_signup_form.html" with form=newsletter_form action=newsletter_url|default:'/newsletter' honeypot="company" required_note="no" submit_label="Subscribe" busy_label="Subscribing…" footnote=newsletter_hint form_class="newsletter-form" form_attr="data-relay-signup" novalidate=True status=newsletter_result.message|default:"" status_state=newsletter_result.ok|yesno:"success,error," %}
 </div>

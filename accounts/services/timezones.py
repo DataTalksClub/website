@@ -223,6 +223,24 @@ def format_user_datetime(
     return formatted_value
 
 
+def format_user_timezone(value: datetime, viewer=None) -> str:
+    """The viewer's timezone at ``value``, e.g. "GMT+01:00 Europe/Berlin".
+
+    The offset is the one in force at that instant (not today's), so a
+    deadline after a DST change names the offset it is actually shown in.
+    """
+    if not isinstance(value, datetime):
+        return ""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    user = getattr(viewer, "user", viewer)
+    timezone_name = user_timezone_name(user, browser_timezone_name(viewer))
+    offset = value.astimezone(ZoneInfo(timezone_name)).utcoffset()
+    if offset is None:
+        return timezone_name
+    return f"{_format_offset(int(offset.total_seconds() // 60))} {timezone_name}"
+
+
 def format_deadline_for_user(value: datetime, user=None) -> dict:
     """Render a deadline instant using the user's saved timezone."""
     if value.tzinfo is None:
@@ -242,8 +260,7 @@ def format_deadline_for_user(value: datetime, user=None) -> dict:
         "deadline_time": deadline_time,
         "deadline_timezone": timezone_name,
         "deadline_summary": (
-            f"{deadline_weekday}, {deadline_date}, "
-            f"{deadline_time} {timezone_name}"
+            f"{deadline_weekday}, {deadline_date}, {deadline_time} {timezone_name}"
         ),
     }
 

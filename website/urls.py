@@ -6,7 +6,11 @@ from django.urls import include, path, re_path
 from accounts import api as account_api
 from accounts.views.continuity import explicit_reauthentication
 from accounts.views.course_interest import course_interest_confirm, course_interest_subscribe
-from accounts.views.downloads import download_detail, download_file, downloads_index
+from accounts.views.downloads import (
+    download_detail,
+    download_file,
+    downloads_index,
+)
 from accounts.views.impersonation import admin_impersonation_exit
 from cadmin.legacy_urls import legacy_course_list_redirect
 from content import public_views, review_views
@@ -19,6 +23,8 @@ from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
 from courses.views.module_homework import save_embedded_answer
 from courses.views.shared_course_assets import shared_course_asset
+from onboarding import views as onboarding_views
+from slack_access import join_views as slack_join_views
 from studio_courses import urls as studio_course_urls
 
 #: The media kit is published from its own repository, DataTalksClub/mediakit,
@@ -64,7 +70,11 @@ urlpatterns = [
         {"target": "/community/slack/"},
         name="community-slack-slash-redirect",
     ),
+    # Anyone without a Slack request starts on the onboarding questionnaire;
+    # the request page itself stays slack_access's (issue #670).
+    path("community/slack/", onboarding_views.slack_entry, name="community-slack-entry"),
     path("community/slack/", include("slack_access.urls")),
+    path("onboarding/", include("onboarding.urls")),
     path(
         "academy",
         public_views.permanent_public_redirect,
@@ -106,6 +116,7 @@ urlpatterns = [
         name="surveys-2025-2026-ai-engineering-redirect",
     ),
     path("surveys/", include("surveys.urls")),
+    path("p/", include("partners.urls")),
     path("sitemaps/academy.xml", include("academy.sitemap_urls")),
     path("feed.xml", site_feed, name="site-feed"),
     path(
@@ -140,6 +151,7 @@ urlpatterns = [
     ),
     path("", core_views.home, name="home"),
     path("newsletter", core_views.newsletter, name="newsletter"),
+    path("newsletter/status", core_views.newsletter_status, name="newsletter-status"),
     path(
         "newsletter/",
         public_views.permanent_public_redirect,
@@ -154,21 +166,30 @@ urlpatterns = [
     ),
     # The optional Weekly signup beside a course's printable download
     # (accounts.services.course_interest); the PDF itself is content's route.
+    # New confirmation emails link /resources/subscribe/confirm; links already
+    # sent keep working at the old address.
     path(
-        "downloads/subscribe/confirm",
+        "resources/subscribe/confirm",
         course_interest_confirm,
         name="course_interest_confirm",
     ),
     path(
-        "downloads/<slug:slug>/subscribe",
+        "downloads/subscribe/confirm",
+        course_interest_confirm,
+        name="legacy_course_interest_confirm",
+    ),
+    path(
+        "resources/<slug:slug>/subscribe",
         course_interest_subscribe,
         name="course_interest_subscribe",
     ),
-    # The categorized Downloads catalogue (accounts.services.downloads_catalog),
-    # 404 while DOWNLOADS_CATALOG_ENABLED is off.
-    path("downloads", downloads_index, name="downloads"),
-    path("downloads/<slug:slug>", download_detail, name="download_detail"),
-    path("downloads/<slug:slug>/file", download_file, name="download_file"),
+    # The Resources catalogue (accounts.services.downloads_catalog), 404 while
+    # DOWNLOADS_CATALOG_ENABLED is off.
+    path("resources", downloads_index, name="resources"),
+    path("resources/<slug:slug>", download_detail, name="download_detail"),
+    path("resources/<slug:slug>/file", download_file, name="download_file"),
+    # Keep accepting existing signed file links without issuing new ones here.
+    path("downloads/<slug:slug>/file", download_file, name="legacy_download_file"),
     path("sponsors", core_views.sponsors, name="sponsors"),
     path(
         "sponsors/",
@@ -332,6 +353,8 @@ urlpatterns = [
         save_embedded_answer,
         name="embedded_homework_answer",
     ),
+    # Dapier Slack member-joined callback (#670); bearer service credential only.
+    path("api/slack/member-joined", slack_join_views.member_joined, name="slack-member-joined"),
     path("api/", include("api.urls")),
     path(
         "cadmin",

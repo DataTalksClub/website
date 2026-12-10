@@ -42,6 +42,8 @@ PRIVATE_PREFIXES = (
 PRIVATE_ROUTE_NAMES = frozenset(
     {
         "public-event-registration-card",
+        "download_file",
+        "legacy_download_file",
         "dashboard",
         "enrollment",
         "homework_submissions",
@@ -295,7 +297,7 @@ class RequestCacheMiddleware:
         self.get_response = get_response
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
-        token = bind_request_memo()
+        token = bind_request_memo(request.path_info if request.method in ("GET", "HEAD") else None)
         try:
             return self.get_response(request)
         finally:

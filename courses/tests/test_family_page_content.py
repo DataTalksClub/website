@@ -588,8 +588,7 @@ class FamilyCourseFactsTests(SimpleTestCase):
         facts = family_course_facts(
             format_label="Live cohort or self-paced",
             cohort=_program_cohort(),
-            duration_weeks=17,
-            hours_per_week="10–15",
+            today=date(2026, 10, 1),
             module_count=9,
             project_count=2,
             certificate=True,
@@ -598,9 +597,7 @@ class FamilyCourseFactsTests(SimpleTestCase):
         self.assertEqual(
             [(fact.label, fact.value) for fact in facts],
             [
-                ("Starts", "Mon 14 Sep 2026"),
-                ("Length", "19 weeks"),
-                ("Time", "10–15 h/week"),
+                ("Started", "Mon 14 Sep 2026"),
                 ("Format", "Live cohort or self-paced"),
                 ("Modules", "9"),
                 ("Projects", "2 peer-reviewed projects"),
@@ -611,6 +608,31 @@ class FamilyCourseFactsTests(SimpleTestCase):
     def test_nothing_unbacked_is_said(self):
         self.assertEqual(family_course_facts(), ())
         self.assertEqual(
-            [fact.label for fact in family_course_facts(duration_weeks=4, module_count=1)],
-            ["Length", "Modules"],
+            [fact.label for fact in family_course_facts(module_count=1)],
+            ["Modules"],
         )
+
+    def test_the_card_never_repeats_the_hero_line(self):
+        """Length, hours, price and a start date still ahead are the hero's to say."""
+
+        facts = family_course_facts(
+            format_label="Live cohort",
+            cohort=_program_cohort(),
+            today=date(2026, 9, 1),
+            module_count=4,
+        )
+
+        self.assertEqual([fact.label for fact in facts], ["Format", "Modules"])
+
+    def test_a_campaign_intro_loses_its_opening_fact_strip_beside_the_card(self):
+        from courses.course_page_content import without_fact_strip
+
+        strip = "<p>4 modules over 6 calendar weeks · ~8-10 h/week · free · open-source.</p>\n"
+        rest = "<blockquote>\n<p>How do you build it?</p>\n</blockquote>\n<p>Outcome: a · b.</p>"
+
+        self.assertEqual(without_fact_strip(strip + rest), rest)
+        # Prose that merely contains a separator, or copy that opens with
+        # anything else, is drawn as written.
+        self.assertEqual(without_fact_strip(rest), rest)
+        prose = "<p>A course about data · and <strong>models</strong> · and more · here.</p>"
+        self.assertEqual(without_fact_strip(prose), prose)

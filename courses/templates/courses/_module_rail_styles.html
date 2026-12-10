@@ -401,11 +401,11 @@
         }
       }
 
-      /* --- the course rail ---------------------------------------------
-         `courses/_shared_module_rail.html`: every module of the course, the
-         current one open into its lessons, homework and attempts.  Module
-         rows use the lesson rows' anatomy one step larger, so the two levels
-         read as one list at two depths. */
+      /* --- the module rail ---------------------------------------------
+         `courses/_shared_module_rail.html`: one module, scoped the way AI
+         Shipping Labs scopes its reader sidebar -- back to the course, the
+         module's number with its neighbours, its title, then its lessons and
+         homework.  No other module is listed. */
       .course-rail-summary {
         display: none;
       }
@@ -421,106 +421,76 @@
         padding-inline: var(--space-2);
       }
 
+      .course-rail-back {
+        color: var(--muted);
+        font-size: 0.85rem;
+        font-weight: 700;
+        margin-bottom: var(--space-2);
+        min-height: 1.75rem;
+        overflow-wrap: anywhere;
+        text-decoration: none;
+      }
+
+      .course-rail-back:hover {
+        color: var(--indigo);
+        text-decoration: underline;
+        text-underline-offset: 0.2em;
+      }
+
+      .course-rail-eyebrow {
+        align-items: center;
+        display: flex;
+        gap: var(--space-2);
+        justify-content: space-between;
+      }
+
+      .course-rail-neighbours {
+        display: inline-flex;
+        flex: none;
+        gap: var(--space-1);
+      }
+
+      .course-rail-neighbour {
+        align-items: center;
+        border: var(--border-soft);
+        border-radius: var(--radius-control);
+        color: var(--ink);
+        display: inline-flex;
+        font-size: 1.1rem;
+        font-weight: 700;
+        height: 1.75rem;
+        justify-content: center;
+        line-height: 1;
+        text-decoration: none;
+        width: 1.75rem;
+      }
+
+      a.course-rail-neighbour:hover {
+        background: var(--lavender-deep);
+        color: var(--indigo);
+      }
+
+      .course-rail-neighbour.is-disabled {
+        border-color: transparent;
+        color: var(--muted);
+        opacity: 0.45;
+      }
+
       .course-rail-title {
-        font-size: 1rem;
+        font-size: 1.05rem;
         line-height: 1.3;
+        overflow-wrap: anywhere;
       }
 
       .course-rail-title a {
         color: var(--ink);
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
+        text-decoration: none;
       }
 
       .course-rail-title a:hover {
         color: var(--indigo);
-      }
-
-      .course-rail-modules {
-        display: grid;
-        gap: var(--space-1);
-        list-style: none;
-        margin: 0;
-        padding: 0;
-      }
-
-      .course-rail-module-link {
-        align-items: center;
-        border-radius: var(--radius-control);
-        color: var(--ink);
-        display: grid;
-        font-size: 0.95rem;
-        font-weight: 700;
-        gap: var(--space-2);
-        grid-template-columns: 1.75rem minmax(0, 1fr) auto;
-        line-height: 1.3;
-        min-height: 2.25rem;
-        overflow-wrap: anywhere;
-        padding: var(--space-1) var(--space-2);
-        text-decoration: none;
-      }
-
-      .course-rail-module-link:hover .course-rail-module-title {
-        color: var(--indigo);
         text-decoration: underline;
         text-underline-offset: 0.2em;
-      }
-
-      .course-rail-module.is-open > .course-rail-module-link {
-        background: var(--lavender-deep);
-      }
-
-      .course-rail-module.is-open > .course-rail-module-link:hover .course-rail-module-title {
-        color: var(--ink);
-      }
-
-      .course-rail-module-link .read-indicator {
-        align-items: center;
-        border: var(--border-soft);
-        border-radius: var(--drawn-circle);
-        color: var(--muted);
-        display: inline-flex;
-        font-family: var(--font-sans);
-        font-size: 0.72rem;
-        font-variant-numeric: tabular-nums;
-        font-weight: 700;
-        height: 1.75rem;
-        justify-content: center;
-        width: 1.75rem;
-      }
-
-      .course-rail-module:nth-child(3n + 2) > .course-rail-module-link .read-indicator {
-        border-radius: var(--drawn-circle-b);
-      }
-
-      .course-rail-module:nth-child(3n) > .course-rail-module-link .read-indicator {
-        border-radius: var(--drawn-circle-c);
-      }
-
-      .course-rail-module.is-open > .course-rail-module-link .read-indicator {
-        background: var(--indigo);
-        border-color: var(--indigo);
-        color: var(--cream);
-      }
-
-      .course-rail-module-link .read-indicator.is-read {
-        background: var(--mint);
-        border-color: var(--green-deep);
-        color: var(--green-deep);
-      }
-
-      .course-rail-count {
-        color: var(--muted);
-        font-family: var(--font-sans);
-        font-size: 0.72rem;
-        font-variant-numeric: tabular-nums;
-        font-weight: 700;
-      }
-
-      /* The open module's own rows sit one step in, under its title. */
-      .course-rail-module > .rail-units {
-        margin: var(--space-1) 0 var(--space-2);
-        padding-inline-start: var(--space-4);
       }
 
       .rail-unit-status {
@@ -537,57 +507,10 @@
         font-variant-numeric: tabular-nums;
       }
 
-      /* Attempts no module carries close the course list, under one seam. */
-      .course-rail-modules > .rail-attempt-step {
-        margin-top: 0;
-      }
-
-      .course-rail-modules > .rail-attempt-step + .rail-attempt-step {
-        border-top: 0;
-        padding-top: 0;
-      }
-
-      /* A long module's lesson list shows a window around the reader's place;
-         the rest wait behind "Show all N lessons".  Without scripting the
-         button cannot work, so every lesson is shown and the button is not. */
-      .rail-more-row {
-        display: none;
-      }
-
-      :root.js .rail-more-row {
-        display: block;
-      }
-
-      :root.js .rail-units.is-capped:not(.is-expanded) > .rail-unit-extra {
-        display: none;
-      }
-
-      .rail-more {
-        background: none;
-        border: 0;
-        border-radius: var(--radius-control);
-        color: var(--indigo);
-        cursor: pointer;
-        font: inherit;
-        font-size: 0.85rem;
-        font-weight: 700;
-        min-height: 2.25rem;
-        padding: var(--space-1) var(--space-2);
-        padding-inline-start: calc(1.75rem + var(--space-2) + var(--space-2));
-        text-align: start;
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
-        width: 100%;
-      }
-
-      .rail-more:hover {
-        color: var(--ink);
-      }
-
       @media (max-width: 52rem) {
-        /* On a phone and a tablet the course rail opens the content as a
-           "Course contents" fold, collapsed, naming the current module; the
-           page goes on underneath it. */
+        /* On a phone and a tablet the module rail opens the content as a
+           "Module contents" fold, collapsed, naming the module; the page
+           goes on underneath it. */
         .module-layout:has(.course-rail),
         :root[data-module-rail="collapsed"] .module-layout:has(.course-rail) {
           gap: var(--space-5);
@@ -664,5 +587,11 @@
 
         .course-rail-body {
           padding: var(--space-4) var(--space-3);
+        }
+
+        /* Thumb-sized previous/next module links. */
+        .course-rail-neighbour {
+          height: 2.75rem;
+          width: 2.75rem;
         }
       }

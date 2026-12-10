@@ -83,13 +83,14 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     page.get_by_role("button", name="Register with email").click()
     expect(form).to_be_visible()
     _settle(page, dark, f"empty-{suffix}-{theme}")
-    # The shared `.field-input` treatment, not the browser default control.
+    # The shared signup form's `.form-control` treatment, not the browser default control.
     assert email.evaluate("e => getComputedStyle(e).borderTopWidth") == "1px"
     assert email.evaluate("e => e.getBoundingClientRect().height") >= 40
     assert email.evaluate("e => e.getBoundingClientRect().width") >= 200
-    assert form.locator(".form-check-input").first.evaluate(
+    # The shared signup form's 24px consent square (forms/_signup_form.html).
+    assert form.locator(".checkbox-row input[type=checkbox]").first.evaluate(
         "e => e.getBoundingClientRect().width"
-    ) == pytest.approx(17.6, abs=1)
+    ) == pytest.approx(24, abs=1)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     assert_accessible_page(page, f"event register empty {suffix} {theme}")
 

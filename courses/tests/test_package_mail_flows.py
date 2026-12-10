@@ -334,9 +334,12 @@ class EnrollmentConfirmationMailTest(TestCase):
         cohort = create_cohort()
         user = create_user("student@example.com")
 
-        with self.captureOnCommitCallbacks(execute=True):
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
             Enrollment.objects.create(student=user, course=cohort)
 
+        # Other on-commit work (e.g. the member-home cache) may run; nothing
+        # from Slack access does, and no mail is queued.
+        self.assertFalse([c for c in callbacks if c.__module__.startswith("slack_access")])
         self.assertEqual(EmailDelivery.objects.count(), 0)
         self.assertEqual(mail_jobs().count(), 0)
 
@@ -345,14 +348,15 @@ class EnrollmentConfirmationMailTest(TestCase):
         cohort = create_cohort()
         user = create_user("student@example.com")
 
-        with self.captureOnCommitCallbacks(execute=True):
+        with self.captureOnCommitCallbacks(execute=False) as callbacks:
             enrollment, created = enroll_learner(user, cohort)
             self.assertEqual(EmailDelivery.objects.count(), 0)
-            self.assertEqual(mail_jobs().count(), 0)
 
         self.assertTrue(created)
+        self.assertFalse([c for c in callbacks if c.__module__.startswith("slack_access")])
+        for callback in callbacks:
+            callback()
         self.assert_confirmation_for(enrollment, user)
-        self.assertEqual(EmailDelivery.objects.count(), 1)
         self.assertEqual(mail_jobs().count(), 1)
 
     @override_settings(**FLOW_SETTINGS)

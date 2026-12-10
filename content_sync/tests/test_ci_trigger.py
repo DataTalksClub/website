@@ -18,10 +18,13 @@ from community_base.content_sync.models import ContentSource, SyncLog, SyncStatu
 from community_base.content_sync.orchestration import (
     sync_content_source as real_sync_content_source,
 )
+from community_base.jobs.models import JobIntent
+from community_base.jobs.operations import run_due
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from content.models import SyncedDocument
 from content_sync import ci_trigger
@@ -207,6 +210,36 @@ class CITriggerTests(TestCase):
         self.assertEqual(seen, ["d" * 40])
         self.assertNotIn("DataTalksClub/content", getattr(ci_trigger._pinned, "commits", {}))
 
+    def test_a_failed_sync_logs_an_error_and_queues_an_ops_alert(self):
+        """2026-12-09: GitHub 403s failed every sync for an hour with no alert."""
+
+        failed = SyncLog.objects.create(
+            source=self.source,
+            status=SyncStatus.FAILED,
+            errors=[{"error": "GitHub request failed with status 403 (rate limited)"}],
+        )
+        with (
+            patch.object(ci_trigger, "sync_content_source", return_value=failed),
+            patch.object(ci_trigger.connections, "close_all"),
+            patch("core.operator_alerts.notify_operator_alert") as alert,
+            self.assertLogs(ci_trigger.logger, level="ERROR") as logs,
+        ):
+            ci_trigger.run_sync(self.source.pk, False)
+
+        alert.assert_called_once_with("content_sync_failed", {"sync_log_id": failed.pk})
+        self.assertIn("rate limited", logs.output[0])
+
+    def test_a_successful_sync_queues_no_alert(self):
+        done = SyncLog.objects.create(source=self.source, status=SyncStatus.SKIPPED)
+        with (
+            patch.object(ci_trigger, "sync_content_source", return_value=done),
+            patch.object(ci_trigger.connections, "close_all"),
+            patch("core.operator_alerts.notify_operator_alert") as alert,
+        ):
+            ci_trigger.run_sync(self.source.pk, False)
+
+        alert.assert_not_called()
+
     def _running_log(self, *, age_seconds, lock_age_seconds):
         from django.utils import timezone
 
@@ -298,21 +331,49 @@ class CITriggerTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
 
-    def test_start_sync_spawns_non_daemon_thread(self):
-        ran = threading.Event()
+    def test_start_sync_queues_a_worker_job_instead_of_a_web_thread(self):
+        with patch.object(threading.Thread, "start", side_effect=AssertionError("web thread")):
+            self.assertTrue(ci_trigger.start_sync(self.source.pk, True))
+            self.assertTrue(ci_trigger.start_sync(self.source.pk, True, "c" * 40))
 
-        def fake_run_sync(source_id, force, commit):
-            self.assertEqual(source_id, self.source.pk)
-            self.assertTrue(force)
-            self.assertIsNone(commit)
-            ran.set()
+        intents = list(
+            JobIntent.objects.filter(handler=ci_trigger.CONTENT_SYNC_HANDLER).order_by("created_at")
+        )
+        self.assertEqual(len(intents), 2)  # every request gets its own run
+        first, second = intents
+        # In the future, so the web process does not submit it to Relay.
+        self.assertGreater(first.available_at, timezone.now())
+        self.assertEqual(
+            first.payload, {"source_id": str(self.source.pk), "force": True, "commit": ""}
+        )
+        self.assertEqual(second.payload["commit"], "c" * 40)
 
-        with patch.object(ci_trigger, "run_sync", side_effect=fake_run_sync):
-            thread = ci_trigger.start_sync(self.source.pk, True)
-            self.assertFalse(thread.daemon)
-            thread.join(timeout=5)
+        JobIntent.objects.filter(pk__in=[first.pk, second.pk]).update(available_at=timezone.now())
+        with patch.object(ci_trigger, "run_sync") as run:
+            run_due(limit=10)
+        self.assertEqual(
+            [c.args for c in run.call_args_list],
+            [(str(self.source.pk), True, None), (str(self.source.pk), True, "c" * 40)],
+        )
+        self.assertEqual(
+            set(
+                JobIntent.objects.filter(pk__in=[first.pk, second.pk]).values_list(
+                    "status", flat=True
+                )
+            ),
+            {JobIntent.Status.SUCCEEDED},
+        )
 
-        self.assertTrue(ran.is_set())
+    def test_post_queues_the_job_and_polling_is_unchanged(self):
+        response = self.post(token(), {"source": "dtc-content", "force": False, "commit": "d" * 40})
+        self.assertEqual(response.status_code, 202)
+        requested_at = response.json()["requested_at"]
+        self.assertTrue(JobIntent.objects.filter(handler=ci_trigger.CONTENT_SYNC_HANDLER).exists())
+        # The worker's run writes a log after requested_at; GET reports it.
+        SyncLog.objects.create(source=self.source, status=SyncStatus.RUNNING)
+        latest = self.get(token()).json()["latest_sync"]
+        self.assertEqual(latest["status"], SyncStatus.RUNNING)
+        self.assertGreaterEqual(latest["started_at"], requested_at)
 
     def test_non_daemon_sync_keeps_immutable_checkout_alive_during_interpreter_shutdown(self):
         """A graceful worker exit must not run TemporaryDirectory atexit cleanup mid-sync."""
@@ -404,6 +465,14 @@ def _sample_content_tree(root: Path) -> None:
     )
 
 
+def _run_sync_thread(source_id) -> threading.Thread:
+    """Two worker processes running the same source at once."""
+
+    thread = threading.Thread(target=ci_trigger.run_sync, args=(source_id, True, None))
+    thread.start()
+    return thread
+
+
 class OverlappingSyncRegressionTests(TransactionTestCase):
     def test_overlapping_syncs_of_same_source_serialize_and_never_fail_missing_files(self):
         source, _ = ContentSource.objects.update_or_create(
@@ -464,9 +533,9 @@ class OverlappingSyncRegressionTests(TransactionTestCase):
                 patch.object(ci_trigger, "_source_lock", side_effect=observed_source_lock),
                 patch.object(ci_trigger, "sync_content_source", side_effect=wrapped_sync),
             ):
-                first = ci_trigger.start_sync(source.pk, True)
+                first = _run_sync_thread(source.pk)
                 self.assertTrue(first_entered.wait(timeout=5))
-                second = ci_trigger.start_sync(source.pk, True)
+                second = _run_sync_thread(source.pk)
                 self.assertTrue(second_waiting.wait(timeout=5))
                 release_first.set()
                 first.join(timeout=15)
@@ -617,3 +686,64 @@ class PinnedCommitGitHubClientTests(TestCase):
                 f"https://api.github.com/repos/{self.REPO}/tarball/{'1' * 40}",
             ],
         )
+
+
+class GitHubSigningKeyCacheTests(TestCase):
+    """JWKS comes from the shared cache after the first fetch (intake cc786590)."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.delete(ci_trigger.JWKS_CACHE_KEY)
+        self.addCleanup(cache.delete, ci_trigger.JWKS_CACHE_KEY)
+        ci_trigger._last_jwks_fetch = 0.0
+        self.addCleanup(setattr, ci_trigger, "_last_jwks_fetch", 0.0)
+
+    @staticmethod
+    def jwks(*pairs):
+        keys = []
+        for kid, key in pairs:
+            jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+            keys.append({**jwk, "kid": kid, "use": "sig", "alg": "RS256"})
+        return {"keys": keys}
+
+    def fetches(self, body):
+        response = type(
+            "Response",
+            (),
+            {"raise_for_status": lambda self: None, "json": lambda self: body},
+        )()
+        return patch.object(ci_trigger.requests, "get", return_value=response)
+
+    def test_first_fetch_fills_the_shared_cache_and_later_reads_skip_github(self):
+        with self.fetches(self.jwks(("k1", PRIVATE_KEY))) as fetched:
+            claims = ci_trigger.verify_token(token())
+            self.assertEqual(claims["repository"], CONFIG["repository"])
+            self.assertEqual(fetched.call_count, 1)
+            # Another worker process: nothing in memory, the cache answers.
+            ci_trigger._last_jwks_fetch = 0.0
+            ci_trigger.verify_token(token())
+            ci_trigger.verify_token(token())
+            self.assertEqual(fetched.call_count, 1)
+
+    def test_rotated_key_refetches_once_then_unknown_ids_are_refused_without_fetching(self):
+        with self.fetches(self.jwks(("k1", PRIVATE_KEY))):
+            ci_trigger.verify_token(token())
+        rotated = jwt.encode(claims(), OTHER_KEY, algorithm="RS256", headers={"kid": "k2"})
+        ci_trigger._last_jwks_fetch = 0.0
+        with self.fetches(self.jwks(("k1", PRIVATE_KEY), ("k2", OTHER_KEY))) as fetched:
+            ci_trigger.verify_token(rotated)
+            self.assertEqual(fetched.call_count, 1)
+            bogus = jwt.encode(claims(), OTHER_KEY, algorithm="RS256", headers={"kid": "zz"})
+            with self.assertRaises(ci_trigger.CITokenError) as caught:
+                ci_trigger.verify_token(bogus)
+            self.assertEqual(caught.exception.code, "signing_key_unavailable")
+            self.assertEqual(fetched.call_count, 1)
+
+    def test_github_outage_refuses_the_token(self):
+        with patch.object(
+            ci_trigger.requests, "get", side_effect=ci_trigger.requests.ConnectionError("down")
+        ):
+            with self.assertRaises(ci_trigger.CITokenError) as caught:
+                ci_trigger.verify_token(token())
+        self.assertEqual(caught.exception.code, "signing_key_unavailable")

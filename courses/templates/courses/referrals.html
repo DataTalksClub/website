@@ -35,7 +35,7 @@
         <div class="referral-hero-inner">
           <h1 id="referral-heading">Invite friends</h1>
           <p class="referral-lede">
-            Share your link to {{ course.title }}. Friends who register through it and confirm their email unlock rewards for you.
+            Share your link to {{ course.title }}. You get rewards when friends register through your invite link and confirm their email.
           </p>
         </div>
 {% endblock %}
@@ -52,7 +52,7 @@
               {% include "core/_button.html" with href=login_url label="Sign in" variant="primary" %}
             </div>
           {% elif link_state == "not_registered" %}
-            <p class="referral-note">Your invite link comes with your registration. Register first, then come back here.</p>
+            <p class="referral-note">You get an invite link when you register for the course. Register first, then come back here.</p>
             <div>
               {% include "core/_button.html" with href=course_family_url label="Register for the course" variant="primary" %}
             </div>

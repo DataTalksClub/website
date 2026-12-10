@@ -89,6 +89,11 @@ for _name in [name for name in os.environ if name.startswith("PUBLIC_MEDIA_")]: 
 CACHE_REDIS_URL = ""
 ANONYMOUS_PAGE_CACHE_REDIS_URL = ""
 CACHES = cache_configuration(environment="test")  # noqa: F405
+# The default cache is not cleared between tests, so the route-wide anonymous
+# leaderboard-entry budget (core.anonymous_rate_limit, about 10 per 10 s in
+# production) would refuse unrelated tests that open score breakdowns in quick
+# succession.  Tests of the budget set it with ``override_settings``.
+ANONYMOUS_LEADERBOARD_ENTRY_RATE = (1_000_000, 10)
 
 PUBLIC_MEDIA_STORE_BACKEND = "memory"
 PUBLIC_MEDIA_LOCAL_ROOT = BASE_DIR / ".local-media" / "public"  # noqa: F405
@@ -98,8 +103,10 @@ PUBLIC_MEDIA_S3_REGION = ""
 PUBLIC_MEDIA_S3_ENDPOINT_URL = ""
 PUBLIC_MEDIA_S3_TIMEOUT_SECONDS = 5.0
 PUBLIC_MEDIA_MAX_OBJECT_BYTES = 8 * 1024 * 1024
-# The Downloads catalogue is exercised in tests; production keeps it off.
+# The shared disk tier is off; its tests point it at a temporary directory.
+PUBLIC_MEDIA_DISK_TIER_ROOT = None
+# Every media lookup follows the live sync stamps; the holder's own tests opt in.
+CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH = False
+# Exercise the gated Resources catalogue by default, as in production.
 DOWNLOADS_CATALOG_ENABLED = True
-# Production gates the legacy PDF (intake 223bd9d8); tests that check the
-# gate turn it on with override_settings, the rest exercise the file itself.
-DOWNLOADS_GATE_LEGACY_PDF = False
+DOWNLOADS_GATE_LEGACY_PDF = True

@@ -3,6 +3,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from courses.models import Cohort, Course, DeliveryMode, Homework, Project
+from test_support.course_catalog import make_shared_modules
 
 
 class CourseCohortModelTests(TestCase):
@@ -253,9 +254,10 @@ class CanonicalCourseRouteTests(TestCase):
     def test_course_catalog_card_states_level_weeks_and_format_from_the_family(self):
         Course.objects.filter(slug="de-zoomcamp").update(
             catalog_level="beginner",
-            catalog_duration_weeks=10,
             github_repo_url="https://github.com/DataTalksClub/data-engineering-zoomcamp",
         )
+        # Six modules, one project to pass: (6 + 1) + 3 = 10 weeks.
+        make_shared_modules(Course.objects.get(slug="de-zoomcamp"), 6)
 
         response = self.client.get(reverse("course_list"))
 

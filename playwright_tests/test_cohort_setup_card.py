@@ -39,7 +39,7 @@ def _cohort_page(*, dark: bool) -> tuple[str, User]:
     user = User.objects.create_user(
         username="learner", email="learner@example.com", password="x", first_name="Learner"
     )
-    user.home_dismissals = {"getting_started_slack_done": True}
+    user.home_dismissals = {"getting_started_skip_slack": True}
     user.save(update_fields=["home_dismissals"])
     LearnerProfile.objects.update_or_create(user=user, defaults={"dark_mode": dark})
     CourseRegistration.objects.create(

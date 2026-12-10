@@ -117,7 +117,7 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
         header = self.header_html(self.get_homework_response())
         heading = header.index("submission-heading")
         deadline = header.index("homework-deadline")
-        hint = header.index("field-hint")
+        hint = header.index("submission-meta-note")
         instructions = header.index("Instructions on GitHub")
 
         self.assertLess(heading, deadline)
@@ -303,8 +303,8 @@ class HomeworkStateMatrixTests(HomeworkDetailViewTestBase):
             self.get_homework_response(),
             "info",
             "Log in to submit this homework.",
-            "You can preview the questions below; submissions are saved only "
-            "for logged-in students.",
+            "You can preview the questions here, but only logged-in students "
+            "can save submissions.",
             "Log in to submit",
         )
 

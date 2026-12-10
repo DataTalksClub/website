@@ -108,11 +108,15 @@ def _visible_course_title(course_slug: str) -> str | None:
 
 
 def _download_of(record: dict, course_title: str) -> CourseDownload:
+    from django.urls import reverse
+
+    slug = str(record["slug"])
     return CourseDownload(
-        slug=str(record["slug"]),
+        slug=slug,
         title=str(record.get("title") or ""),
         lead=str(record.get("lead") or ""),
-        pdf_path=str(record.get("public_path") or ""),
+        # The worksheet's own PDF route (the record's public path is its page).
+        pdf_path=reverse("download-worksheet-pdf", args=[slug]),
         course_slug=str(record["course_slug"]),
         course_title=course_title,
     )
@@ -139,31 +143,27 @@ def resolve_download(download_slug: str) -> CourseDownload | None:
 def downloads_for_course(course_slug: str, course_title: str) -> tuple[CourseDownload, ...]:
     """Every published worksheet naming this (visible) family, in slug order."""
 
-    from content import catalogue
+    from content import catalogue, resource_page_settings
 
+    records = sorted(catalogue.download_worksheets(), key=lambda record: str(record.get("slug")))
+    if getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
+        overrides = resource_page_settings.resource_overrides()
+        projected = []
+        for record in records:
+            metadata = resource_page_settings.page_metadata(
+                record, overrides.get(str(record["slug"]), {})
+            )
+            if metadata["course_slug"] == course_slug:
+                projected.append(
+                    _download_of(
+                        {**record, **metadata, "lead": metadata["page_lead"]}, course_title
+                    )
+                )
+        return tuple(projected)
     return tuple(
         _download_of(record, course_title)
-        for record in sorted(
-            catalogue.download_worksheets(), key=lambda record: str(record.get("slug"))
-        )
+        for record in records
         if record.get("course_slug") == course_slug
-    )
-
-
-#: (course slug, worksheet slug) pairs the course page leaves out.  The owner
-#: pulled the Data Engineering tracker off /courses/de-zoomcamp (intake
-#: 49497d1f): its content is out of date.  The worksheet keeps its
-#: ``course_slug`` and PDF for the Downloads catalogue; only this page drops it.
-COURSE_PAGE_HIDDEN_DOWNLOADS = frozenset({("de-zoomcamp", "data-engineering-roadmap-tracker")})
-
-
-def course_page_downloads(course_slug: str, course_title: str) -> tuple[CourseDownload, ...]:
-    """The worksheets the course page shows: its downloads minus the hidden pairs."""
-
-    return tuple(
-        download
-        for download in downloads_for_course(course_slug, course_title)
-        if (course_slug, download.slug) not in COURSE_PAGE_HIDDEN_DOWNLOADS
     )
 
 
@@ -224,7 +224,13 @@ def _admit(normalized: str) -> None:
 
 
 def submit(
-    download: CourseDownload, *, email: object, consent: bool, now=None, admit: bool = True
+    download: CourseDownload,
+    *,
+    email: object,
+    consent: bool,
+    now=None,
+    admit: bool = True,
+    contact_details: dict[str, str] | None = None,
 ) -> str | None:
     """Store the request and queue its confirmation email.
 
@@ -260,6 +266,8 @@ def submit(
             token = secrets.token_urlsafe(32)
             row.confirmation_token_digest = digest(token)
             row.confirmation_sent_at = now
+            if contact_details is not None:
+                row.contact_details = contact_details
         row.save()
         if send and address.confirmed_at is None:
             email_verification.note_requested(address, now)
@@ -414,3 +422,44 @@ def confirm(token: object, *, now=None) -> Confirmation:
         extra={"signup_id": row.pk, "course_slug": row.course_slug, "outcome": row.outcome},
     )
     return result if reason is None else opted_out
+
+
+# --- the form's rendering ---------------------------------------------------------------
+
+
+def weekly_signup_form(
+    download: CourseDownload,
+    *,
+    email: str = "",
+    error: str = "",
+    error_field: str = "",
+):
+    """The Weekly signup for ``forms/_signup_form.html``: ``email`` and ``consent``.
+
+    Rendering only: :func:`submit` reads the POST (``email``, ``consent=yes``,
+    the ``company`` honeypot).  On the retry page the refusal is shown on its
+    field.
+    """
+
+    from django import forms
+
+    class WeeklySignupForm(forms.Form):
+        email = forms.EmailField(
+            label="Email",
+            widget=forms.EmailInput(attrs={"class": "form-control", "autocomplete": "email"}),
+        )
+        consent = forms.BooleanField(
+            label=(
+                "Send me DataTalks.Club Weekly and note my interest in "
+                f"{download.course_title}. I can unsubscribe anytime."
+            ),
+            widget=forms.CheckboxInput(attrs={"class": "form-check-input", "value": "yes"}),
+        )
+
+    auto_id = f"download-{download.slug}-%s"
+    if not error:
+        return WeeklySignupForm(auto_id=auto_id, initial={"email": email})
+    form = WeeklySignupForm({"email": email}, auto_id=auto_id)
+    form.errors.clear()
+    form.add_error("consent" if error_field == "consent" else "email", error)
+    return form
