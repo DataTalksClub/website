@@ -79,7 +79,8 @@ class NoMonospaceUiTests(SimpleTestCase):
         offenders = []
         for path in styled_files():
             for selector, declaration in code_font_uses(path.read_text()):
-                if selector not in CODE_SELECTORS:
+                selectors = [part.strip() for part in selector.split(",") if part.strip()]
+                if not selectors or not all(part in CODE_SELECTORS for part in selectors):
                     offenders.append(f"{path.relative_to(ROOT)}: {selector} {{ {declaration} }}")
         self.assertEqual(offenders, [])
 

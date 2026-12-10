@@ -201,9 +201,8 @@
 
 .referral-count-label {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   font-weight: 400;
-  text-transform: uppercase;
 }
 
 /* The reader's own row: a card-white slab.  The slab only reinforces it;

@@ -504,6 +504,12 @@ a {
   color: var(--indigo);
 }
 
+/* Bare <code> outside genuine code blocks (.prose code / .admin-code)
+   inherits the body sans face rather than the browser's default monospace. */
+code {
+  font-family: inherit;
+}
+
 :focus-visible {
   outline: var(--outline-focus);
   outline-offset: 2px;
@@ -1475,11 +1481,9 @@ body.dark-mode .doodle-dark {
 
 .nav-group-heading {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
   padding: var(--space-1) var(--space-2) 0;
-  text-transform: uppercase;
 }
 
 .nav-group-toggle {
@@ -1523,12 +1527,10 @@ body.dark-mode .doodle-dark {
 
 .user-menu-signed-in {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
   margin: 0;
   padding: var(--space-2) var(--space-2) 0;
-  text-transform: uppercase;
 }
 
 .user-menu-identity {
@@ -2272,10 +2274,8 @@ body.dark-mode .sponsor-card::before {
   border-radius: var(--radius-pill);
   color: var(--ink);
   display: inline-flex;
-  font-size: 0.72rem;
-  letter-spacing: 0.06em;
+  font-size: 0.8rem;
   padding: var(--space-1) var(--space-2);
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -3804,12 +3804,10 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   color: var(--body-text);
   display: inline-flex;
   font-family: var(--font-sans);
-  font-size: 0.66rem;
+  font-size: 0.78rem;
   font-weight: 700;
   gap: var(--space-2);
-  letter-spacing: 0.09em;
   padding: var(--space-1) var(--space-3);
-  text-transform: uppercase;
   white-space: nowrap;
 }
 
@@ -3950,20 +3948,18 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   height: 100%;
 }
 
-/* Metadata voice: small uppercase labels (NEXT ASSIGNMENT, spec and
-   table heads) and small notes (dates, "7 of 9 homeworks").  The
-   `mono-` prefix is historical: these were once set in a monospace
-   face; they are now the body face, and the weight, size and tracking
-   keep them reading as labels.  Quicksand has no tabular figures, so
-   `tabular-nums` only takes effect in the fallback faces; number
+/* Metadata voice: crisp sans-serif labels (spec and table heads) and
+   small notes (dates, "7 of 9 homeworks").  The `mono-` prefix is
+   historical: these were once set in a monospace face and later in tiny
+   tracked all-caps; both are banned outside genuine code blocks (owner
+   decisions 2026-12-06 and 2026-12-10).  Quicksand has no tabular figures,
+   so `tabular-nums` only takes effect in the fallback faces; number
    columns align by `text-align: end`, not by figure width. */
 .mono-label {
   color: var(--muted);
   font-family: var(--font-sans);
-  font-size: 0.66rem;
+  font-size: 0.8125rem;
   font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .mono-label-indigo {
@@ -4200,14 +4196,12 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   cursor: pointer;
   display: flex;
   font-family: var(--font-sans);
-  font-size: 0.78rem;
+  font-size: 0.85rem;
   font-weight: 700;
   gap: var(--space-2);
-  letter-spacing: 0.06em;
   list-style: none;
   min-height: 2.75rem;
   padding-block: var(--space-3);
-  text-transform: uppercase;
 }
 
 .row-fold-summary::-webkit-details-marker {
@@ -5308,14 +5302,12 @@ select.form-control.is-invalid {
 }
 
 /* The event's kind as a word in the rail, set like the homepage card's
-   `.event-type`: bold uppercase indigo, no box. */
+   `.event-type`: bold indigo, no box. */
 .when-kind {
   color: var(--indigo);
   font-family: var(--font-sans);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .topic-list {
@@ -5680,10 +5672,8 @@ select.form-control.is-invalid {
 .prose h5,
 .prose h6 {
   color: var(--ink);
-  font-size: 0.9rem;
+  font-size: 0.95rem;
   font-weight: 800;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 
 .prose > * + h4,

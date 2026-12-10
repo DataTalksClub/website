@@ -185,10 +185,8 @@
   box-shadow: calc(var(--art-u) * 8) calc(var(--art-u) * 8) 0 var(--art-shadow);
   color: var(--art-pill-ink);
   font-size: calc(var(--art-u) * 44);
-  letter-spacing: 0.06em;
   line-height: 1;
   padding: calc(var(--art-u) * 20) calc(var(--art-u) * 34) calc(var(--art-u) * 22);
-  text-transform: uppercase;
   white-space: nowrap;
 }
 

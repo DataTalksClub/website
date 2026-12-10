@@ -69,8 +69,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
     "core/static/core/css/course-family.css": 5,
-    "core/static/core/css/course-registration.css": 5,
-    "core/static/core/css/design-system.css": 35,
+    "core/static/core/css/course-registration.css": 4,
+    "core/static/core/css/design-system.css": 36,
+    "core/static/core/css/embedded-homework.css": 4,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
     "core/static/core/css/podcast-player.css": 4,
@@ -83,7 +84,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "course_platform_templates/socialaccount/login_cancelled.html": 3,
     "course_platform_templates/socialaccount/signup.html": 3,
     "courses/templates/courses/_lesson_video_styles.html": 1,
-    "courses/templates/courses/_module_rail_styles.html": 8,
+    "courses/templates/courses/_module_rail_styles.html": 12,
     "courses/templates/courses/_submission_page.html": 3,
     "courses/templates/courses/course.html": 4,
     "courses/templates/courses/course_list.html": 2,
@@ -178,7 +179,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # (2026-12-10: +96 B minified).
     "design-system.css": (85_700, 16_180),
     # Module homework page and anchored lesson questions (embedded homework).
-    "embedded-homework.css": (1820, 640),
+    # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
+    "embedded-homework.css": (4400, 1200),
     # The downloads catalogue, resource and reply pages' rules, moved out of
     # their page <style> blocks (intake 223bd9d8).  2026-12-10 resource-page UX:
     # two-column sticky card layout, numbered "Inside the PDF" TOC, how-to steps,
@@ -402,4 +404,18 @@ class CssGuardrailTests(SimpleTestCase):
             {},
             "monospace fonts (--font-code / monospace) are restricted to genuine code "
             "elements; UI labels, dates, badges and counters must use --font-sans",
+        )
+
+    def test_no_fake_mono_uppercase_tracked_labels_in_ui(self) -> None:
+        violations = {
+            path: found
+            for path in css_audit.all_css_sources()
+            if (found := css_audit.fake_mono_label_violations(path))
+        }
+        self.assertEqual(
+            violations,
+            {},
+            "fake-mono uppercase/tracked UI labels (text-transform: uppercase, "
+            "especially with wide letter-spacing >= 0.06em) are banned in UI chrome "
+            "outside genuine certificate art; use normal readable --font-sans labels",
         )

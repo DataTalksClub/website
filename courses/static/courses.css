@@ -743,12 +743,10 @@ body.dark-mode .app-badge-neutral {
   width: fit-content;
 }
 
-/* Category/kicker labels (ACTIVE, ARCHIVED), not statuses. */
+/* Category/kicker labels (Active, Archived), not statuses. */
 .app-badge-upper {
   border-radius: 6px;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
 }
 
 .leaderboard-project-star {
@@ -805,10 +803,8 @@ body.dark-mode .app-badge-neutral {
 
 .wrapped-stat-label {
   color: var(--text-muted);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
 }
 
 .wrapped-stat-number {
@@ -1255,10 +1251,8 @@ body.dark-mode .dark-mode-icon-stack .dark-mode-icon-dark {
 .footer-version-label {
   color: var(--text-heading);
   flex: 0 0 auto;
-  font-size: 0.625rem;
+  font-size: 0.72rem;
   font-weight: 600;
-  letter-spacing: 0;
-  text-transform: uppercase;
 }
 
 .footer-version-value {
@@ -1646,9 +1640,8 @@ body.dark-mode .dark-mode-icon-stack .dark-mode-icon-dark {
 
 .readonly-value-label {
   color: var(--control-readonly-label);
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  text-transform: uppercase;
 }
 
 .readonly-value-content {

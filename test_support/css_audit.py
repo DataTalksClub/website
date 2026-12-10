@@ -47,6 +47,9 @@ _TEMPLATE_COMMENT = re.compile(r"\{% comment %\}.*?\{% endcomment %\}|\{#.*?#\}"
 _TEMPLATE_TAG = re.compile(r"\{%.*?%\}|\{\{.*?\}\}", re.S)
 _STYLE_ELEMENT = re.compile(r"<style\b[^>]*>(.*?)</style>", re.S)
 _PAGE_STYLES = re.compile(r"\{% block page_styles %\}(.*?)\{% endblock", re.S)
+_ALL_STYLE_BLOCKS = re.compile(
+    r"\{% block (?:page_styles|extra_styles|auth_styles) %\}(.*?)\{% endblock", re.S
+)
 _STYLE_ATTRIBUTE = re.compile(r"\sstyle=\"([^\"]*)\"")
 
 
@@ -89,16 +92,38 @@ def stylesheet_text(path: str) -> str:
     return _COMMENT.sub("", _TEMPLATE_TAG.sub("", css))
 
 
-def inline_style_attributes(path: str) -> list[str]:
-    text = _TEMPLATE_COMMENT.sub("", (ROOT / path).read_text(encoding="utf-8", errors="ignore"))
-    return [_TEMPLATE_TAG.sub("", value) for value in _STYLE_ATTRIBUTE.findall(text)]
-
-
 def css_sources() -> list[str]:
     """Every tracked file that contributes CSS."""
 
     sheets = [path for path in tracked("*.css")]
     templates = [path for path in tracked("*.html") if stylesheet_text(path).strip()]
+    return sheets + templates
+
+
+def inline_style_attributes(path: str) -> list[str]:
+    text = _TEMPLATE_COMMENT.sub("", (ROOT / path).read_text(encoding="utf-8", errors="ignore"))
+    return [_TEMPLATE_TAG.sub("", value) for value in _STYLE_ATTRIBUTE.findall(text)]
+
+
+def all_stylesheet_text(path: str) -> str:
+    """All CSS a file contributes, including ``extra_styles`` and ``auth_styles`` blocks."""
+
+    text = (ROOT / path).read_text(encoding="utf-8", errors="ignore")
+    if path.endswith(".css"):
+        return _COMMENT.sub("", text)
+    text = _TEMPLATE_COMMENT.sub("", text)
+    if is_style_partial(path):
+        css = text
+    else:
+        css = "\n".join(_STYLE_ELEMENT.findall(text) + _ALL_STYLE_BLOCKS.findall(text))
+    return _COMMENT.sub("", _TEMPLATE_TAG.sub("", css))
+
+
+def all_css_sources() -> list[str]:
+    """Every tracked CSS file and every template with any style block."""
+
+    sheets = [path for path in tracked("*.css")]
+    templates = [path for path in tracked("*.html") if all_stylesheet_text(path).strip()]
     return sheets + templates
 
 
@@ -270,6 +295,9 @@ _SPACE_DISTRIBUTE = frozenset({"space-between", "space-around", "space-evenly"})
 _MULTILINE_MIN_HEIGHT = re.compile(r"\d(?:\.\d+)?\s*(?:em|lh)\b")
 _CODE_FONT_USE = re.compile(r"var\(--font-code\)|--font-mono\b|\bmonospace\b|ui-monospace", re.I)
 CODE_FONT_SELECTORS = frozenset({".prose code", ".prose pre", ".admin-code", ".inline-code"})
+#: Genuine certificate art is the only allowed uppercase/wide-tracked CSS rule.
+FAKE_MONO_ALLOWED_SELECTORS = frozenset({".certificate-preview-sheet"})
+_WIDE_TRACKING = re.compile(r"^(?:0?\.[0-9]+|[1-9][0-9]*(?:\.[0-9]+)?)(em|rem)$", re.I)
 
 
 def card_spacing_violations(path: str) -> list[str]:
@@ -327,6 +355,43 @@ def monospace_ui_violations(path: str) -> list[str]:
             for name, value in declarations(attribute):
                 if name in ("font-family", "font") and _CODE_FONT_USE.search(value):
                     found.append(f'style="{name}: {value}"')
+    return found
+
+
+def _has_wide_tracking(value: str, threshold: float = 0.06) -> bool:
+    match = _WIDE_TRACKING.match(value.strip())
+    return bool(match and float(match.group(0)[: -len(match.group(1))]) >= threshold)
+
+
+def fake_mono_label_violations(path: str) -> list[str]:
+    """UI CSS rules using uppercase text-transform (or uppercase + wide tracking).
+
+    Owner decision 2026-12-10: tiny tracked-out all-caps UI labels look like a
+    fixed-width/monospace technical font even when set in ``--font-sans``.
+    Both monospace fonts and fake-mono uppercase/tracked labels are banned in
+    UI chrome outside genuine certificate art (``FAKE_MONO_ALLOWED_SELECTORS``).
+    """
+
+    found = []
+    for rule in rules(all_stylesheet_text(path)):
+        selectors = selector_list(rule.selector)
+        if selectors and all(sel in FAKE_MONO_ALLOWED_SELECTORS for sel in selectors):
+            continue
+        decls = dict(declarations(rule.body))
+        tt = decls.get("text-transform", "").lower()
+        ls = decls.get("letter-spacing", "")
+        if tt == "uppercase":
+            if ls and _has_wide_tracking(ls):
+                found.append(
+                    f"{rule.selector} {{ text-transform: uppercase; letter-spacing: {ls} }}"
+                )
+            else:
+                found.append(f"{rule.selector} {{ text-transform: uppercase }}")
+    if path.endswith(".html"):
+        for attribute in inline_style_attributes(path):
+            decls = dict(declarations(attribute))
+            if decls.get("text-transform", "").lower() == "uppercase":
+                found.append(f'style="{attribute.strip()}"')
     return found
 
 

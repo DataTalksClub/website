@@ -87,6 +87,7 @@ each template's `<style>` / `page_styles` block and style partial, and inline
 | Colour tokens | a hex / `rgb()` / `hsl()` / named colour appears outside the `:root` and `body.dark-mode` palette blocks (`transparent`, `currentColor`, `inherit` are fine) |
 | Type tokens | a `font-family` (or `font` shorthand) is anything but `var(--font-sans)` / `var(--font-code)` / `inherit` |
 | Monospace UI | `--font-mono` appears anywhere, or `var(--font-code)` / `monospace` / `ui-monospace` is used outside genuine code selectors (`.prose code`, `.prose pre`, `.admin-code`, `.inline-code`) |
+| Fake-mono UI labels | `text-transform: uppercase` (especially paired with wide `letter-spacing >= 0.06em`) appears in UI chrome outside genuine certificate art (`.certificate-preview-sheet`) |
 | Radius tokens | a `border-radius` is anything but a `--radius-*` / drawn-circle token, `0` or `50%` |
 | Card spacing | a vertical flex card uses `space-between`/`space-around`/`space-evenly`, or any rule reserves multi-line `em`/`lh` `min-height` boxes that stretch internal spacing on shorter text blocks |
 | Shared components | a page rule's selector is nothing but shared component classes (`.card`, `.chip`, `.cta-*`, `.pill-button`, `.pagination-*`, `.field-input`, `.form-control`, …), i.e. it forks the component |
@@ -252,19 +253,24 @@ still falls through to the system faces, as before.
 | `--font-sans` | `"Quicksand", "Quicksand Fallback", ui-rounded, "Segoe UI", system-ui, …` | the whole interface, metadata included: labels, status pills, dates, times, counts, countdowns. Quicksand (variable, 300–700) is self-hosted at `core/static/core/fonts/quicksand-latin-var.woff2` and loaded by the partial |
 | `--font-code` | `ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, …` | **code only**: `pre`/`code` inside a rendered body (`.prose`) and the Studio's JSON/token block (`.admin-code`) |
 
-**No monospace in the interface** (owner decision 2026-12-06). The site used to
-set machine-flavoured metadata — status pills, spec labels, timestamps, due dates,
-countdowns, the events date rail — in a monospace face; all of it is now the body
-face. Where a mono rule was a small uppercase label, it keeps its small size and
-letter-spacing and takes weight 700, the `.nav-group-heading` voice, so it still
-reads as a label. Where it carried numbers or times it keeps its size and adds
+**No monospace or fake-mono labels in the interface** (owner decisions 2026-12-06
+and 2026-12-10). The site used to set machine-flavoured metadata — status pills,
+spec labels, timestamps, due dates, countdowns, table headers, the events date
+rail — in a monospace face, and later in tiny tracked-out ALL CAPS (`0.66rem`,
+`letter-spacing: 0.1em`, `text-transform: uppercase`), which still read visually
+like a fixed-width technical font. Both monospace fonts and fake-mono tracked
+all-caps labels are banned in UI chrome outside genuine code blocks (and
+certificate preview art `.certificate-preview-sheet`). Labels use normal,
+readable `--font-sans` (`0.78rem`–`0.85rem`, weight `600`–`700`, normal
+`letter-spacing`, natural case). Where metadata carries numbers or times it adds
 `font-variant-numeric: tabular-nums`. Quicksand ships no tabular figures, so that
 only takes effect in the fallback faces: number columns align by `text-align: end`,
 never by switching face. `--font-code` is for code and nothing else; never reach
 for it to make a number, id or label look technical. Enforced by
 `core/tests/test_no_monospace_ui.py` and `core/tests/test_css_guardrails.py`,
-which allow the code font only on genuine code selectors and reject the retired
-`--font-mono` token.
+which allow the code font only on genuine code selectors, reject the retired
+`--font-mono` token, and ban `text-transform: uppercase` / wide-tracked fake-mono
+labels in UI chrome.
 
 The original mockups were set in different faces, so rendered type is close to them
 but will never match exactly. **That is not a bug, and the scale must not be tuned
@@ -912,9 +918,10 @@ a typeface, and all of them are set in `--font-sans`. They keep their names so
 the hundred-odd templates that use them did not churn; do not read them as
 licence to use a monospace face.
 
-- **`.mono-label`** — small uppercase label, weight 700 (spec rows, table heads,
-  stat labels; never above a heading — see **No eyebrows**); variants
-  `.mono-label-green`, `.mono-label-indigo`.
+- **`.mono-label`** — clean sans-serif metadata label (`0.8125rem`, weight 700,
+  natural case, normal letter-spacing; spec rows, table heads, stat labels; never
+  above a heading — see **No eyebrows**); variants `.mono-label-green`,
+  `.mono-label-indigo`.
 - **`.mono-note`** — small muted note (date ranges, submission counts), tabular
   figures where the face has them.
 - **`.mono-code`** — an inline literal inside running copy: a Slack channel, a
