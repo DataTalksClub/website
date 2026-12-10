@@ -175,9 +175,19 @@ urlpatterns = [
         name="api_project_submission_link",
     ),
     path(
+        "courses/<slug:course_slug>/projects/by-slug/<slug:project_slug>/submissions/<int:submission_id>/status/",
+        project_gallery_admin.project_submission_status_view,
+        name="api_project_submission_status",
+    ),
+    path(
         "project-gallery/titles/",
         project_gallery_admin.project_gallery_titles_view,
         name="api_project_gallery_titles",
+    ),
+    path(
+        "project-gallery/empty-audit/",
+        project_gallery_admin.project_gallery_empty_audit_view,
+        name="api_project_gallery_empty_audit",
     ),
     # Questions
     path(

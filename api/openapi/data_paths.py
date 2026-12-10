@@ -211,6 +211,40 @@ PROJECT_GALLERY_TITLES_DATA = OperationData(
 )
 PROJECT_GALLERY_TITLES_OPERATION = operation(PROJECT_GALLERY_TITLES_DATA)
 
+PROJECT_SUBMISSION_STATUS_RESPONSES = {
+    "200": response("Submission pass/fail status and scores before and after", JSON),
+    "400": INVALID_REQUEST_RESPONSE,
+    "404": schema_response("Submission not found", "Error"),
+}
+PROJECT_SUBMISSION_STATUS_DATA = OperationData(
+    "api_project_submission_status",
+    ["Course Data"],
+    "Set a project submission's pass/fail status and optional scores",
+    PROJECT_SUBMISSION_STATUS_RESPONSES,
+    body=request_body(JSON),
+    description=(
+        "Staff only. Updates passed and optional project_score/total_score on "
+        "one submission without modifying any enrollment certificate. "
+        'Body: {"passed": false, "project_score": 0, "total_score": 0}.'
+    ),
+)
+PROJECT_SUBMISSION_STATUS_OPERATION = operation(PROJECT_SUBMISSION_STATUS_DATA)
+
+PROJECT_GALLERY_EMPTY_AUDIT_RESPONSES = {
+    "200": response("Passed submissions whose enrichment looks empty or low-confidence", JSON),
+}
+PROJECT_GALLERY_EMPTY_AUDIT_DATA = OperationData(
+    "api_project_gallery_empty_audit",
+    ["Course Data"],
+    "List passed project submissions whose enrichment looks empty or low-confidence",
+    PROJECT_GALLERY_EMPTY_AUDIT_RESPONSES,
+    description=(
+        "Staff only. Lists passed submissions whose repository enrichment is "
+        "missing, low/baseline confidence, blank, or describes an empty repo."
+    ),
+)
+PROJECT_GALLERY_EMPTY_AUDIT_OPERATION = operation(PROJECT_GALLERY_EMPTY_AUDIT_DATA)
+
 DATA_PATHS_BY_URL_NAME = {
     "api_health": {
         "get": API_HEALTH_OPERATION,
@@ -230,8 +264,14 @@ DATA_PATHS_BY_URL_NAME = {
     "api_project_submission_link": {
         "patch": PROJECT_SUBMISSION_LINK_OPERATION,
     },
+    "api_project_submission_status": {
+        "patch": PROJECT_SUBMISSION_STATUS_OPERATION,
+    },
     "api_project_gallery_titles": {
         "post": PROJECT_GALLERY_TITLES_OPERATION,
+    },
+    "api_project_gallery_empty_audit": {
+        "get": PROJECT_GALLERY_EMPTY_AUDIT_OPERATION,
     },
     "api_course_graduates": {
         "get": COURSE_GRADUATES_OPERATION,

@@ -1101,6 +1101,40 @@ def test_courses_submission_link_and_gallery_titles_commands(tmp_path) -> None:
     )
 
 
+def test_courses_submission_status_and_empty_audit_commands() -> None:
+    runner = CliRunner()
+    fake_client = MagicMock()
+    fake_client.patch.return_value = {"id": 7, "passed": False, "changed": True}
+    fake_client.get.return_value = {"candidate_count": 0, "candidates": []}
+    with patch("dtc_cli.commands.courses.get_client", return_value=fake_client):
+        r1 = runner.invoke(
+            cli,
+            [
+                "courses",
+                "submission-status",
+                "ml-zoomcamp-2021",
+                "project-midterm",
+                "7",
+                "--failed",
+                "--project-score",
+                "0",
+                "--total-score",
+                "0",
+            ],
+        )
+        r2 = runner.invoke(cli, ["courses", "empty-project-audit"])
+    assert r1.exit_code == 0, r1.output
+    assert r2.exit_code == 0, r2.output
+    fake_client.patch.assert_called_once_with(
+        "/api/courses/ml-zoomcamp-2021/projects/by-slug/project-midterm/submissions/7/status/",
+        json_body={"passed": False, "project_score": 0, "total_score": 0},
+    )
+    fake_client.get.assert_called_once_with(
+        "/api/project-gallery/empty-audit/",
+        params=None,
+    )
+
+
 def test_courses_creation_deadline_questions_and_waitlist_commands(tmp_path) -> None:
     runner = CliRunner()
     fake = MagicMock()

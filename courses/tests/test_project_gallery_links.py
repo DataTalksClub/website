@@ -214,3 +214,99 @@ class FolderSubmissionGalleryTests(TestCase):
             content_type="application/json",
         )
         self.assertIn(response.status_code, {401, 403})
+
+    def test_staff_api_sets_submission_status_without_touching_certificate(self) -> None:
+        cert_url = "https://certificate.datatalks.club/ml-zoomcamp/2021/abc123.pdf"
+        self.submission.enrollment.certificate_url = cert_url
+        self.submission.enrollment.save(update_fields=["certificate_url"])
+        self.submission.project_score = 16
+        self.submission.total_score = 20
+        self.submission.save(update_fields=["project_score", "total_score"])
+
+        staff = User.objects.create_user(
+            username="staff_status", email="ss@example.com", password="x", is_staff=True
+        )
+        auth = issue_staff_bearer(staff)
+        url = (
+            f"/api/courses/{self.cohort.slug}/projects/by-slug/{self.project.slug}"
+            f"/submissions/{self.submission.id}/status/"
+        )
+
+        response = self.client.patch(
+            url,
+            data=json.dumps({"passed": False, "project_score": 0, "total_score": 0}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=auth,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        self.assertTrue(payload["changed"])
+        self.assertTrue(payload["previous_passed"])
+        self.assertFalse(payload["passed"])
+        self.assertEqual(payload["project_score"], 0)
+        self.assertEqual(payload["total_score"], 0)
+        self.assertTrue(payload["certificate_preserved"])
+
+        self.submission.refresh_from_db()
+        self.submission.enrollment.refresh_from_db()
+        self.assertFalse(self.submission.passed)
+        self.assertEqual(self.submission.project_score, 0)
+        self.assertEqual(self.submission.total_score, 0)
+        self.assertEqual(self.submission.enrollment.certificate_url, cert_url)
+
+    def test_staff_api_empty_audit_lists_low_confidence_and_empty_passed_submissions(self) -> None:
+        staff = User.objects.create_user(
+            username="staff_audit", email="sa@example.com", password="x", is_staff=True
+        )
+        auth = issue_staff_bearer(staff)
+
+        user_ok = User.objects.create_user(username="ok", email="ok@example.com", password="x")
+        enr_ok = Enrollment.objects.create(student=user_ok, course=self.cohort)
+        ProjectSubmission.objects.create(
+            project=self.project,
+            student=user_ok,
+            enrollment=enr_ok,
+            github_link="https://github.com/ok/real-project",
+            passed=True,
+            project_score=18,
+            total_score=18,
+        )
+        ProjectRepoEnrichment.objects.create(
+            repo="ok/real-project",
+            repo_lower="ok/real-project",
+            confidence="high",
+            card_summary="Real ML pipeline predicting house prices.",
+        )
+
+        user_empty = User.objects.create_user(
+            username="empty", email="empty@example.com", password="x"
+        )
+        enr_empty = Enrollment.objects.create(student=user_empty, course=self.cohort)
+        empty_sub = ProjectSubmission.objects.create(
+            project=self.project,
+            student=user_empty,
+            enrollment=enr_empty,
+            github_link="https://github.com/empty/blank-repo",
+            passed=True,
+            project_score=12,
+            total_score=12,
+        )
+        ProjectRepoEnrichment.objects.create(
+            repo="empty/blank-repo",
+            repo_lower="empty/blank-repo",
+            confidence="low",
+            card_summary="Data engineering project repository with no code or documentation yet.",
+        )
+
+        response = self.client.get(
+            "/api/project-gallery/empty-audit/",
+            HTTP_AUTHORIZATION=auth,
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        payload = response.json()
+        candidate_ids = {item["id"] for item in payload["candidates"]}
+        self.assertIn(empty_sub.id, candidate_ids)
+        self.assertNotIn(
+            ProjectSubmission.objects.get(student=user_ok).id,
+            candidate_ids,
+        )
