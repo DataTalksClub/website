@@ -2,8 +2,9 @@
 
 ``/resources`` lists every published worksheet (``downloads/<slug>.yaml`` in
 the content repository) grouped by its ``category``; ``/resources/<slug>`` is
-one resource's page: its lead, what is inside, a small crop of the real
-worksheet (:func:`sample_image`) and the form that hands out the file. The spec is
+one resource's page: its lead, what is inside (the worksheet's own counts and
+its first blocks, drawn as markup from the synced record) and the form that
+hands out the file. The spec is
 ``_docs/design/specs/downloads-catalog.md``.
 
 A resource's course (its ``course_slug``) is independent of its category, and
@@ -45,7 +46,6 @@ the address itself), is minted only on those two paths, and expires after
 
 from __future__ import annotations
 
-import functools
 import logging
 from dataclasses import dataclass
 from typing import Any
@@ -67,8 +67,8 @@ FILE_TOKEN_MAX_AGE = 7 * 24 * 60 * 60
 #: gate fix (those were keyed to a typed address alone).
 FILE_TOKEN_SALT = "dtc.downloads.file.v3"
 OTHER_CATEGORY = "Other resources"
-#: The static crops of the real worksheets (``scripts/build_resource_samples.py``).
-SAMPLE_DIRECTORY = "accounts/resources"
+#: How many of the worksheet's blocks the resource page prints in full.
+PREVIEW_BLOCKS = 2
 NEWSLETTER_LABEL = "Subscribe to the newsletter"
 NEWSLETTER_HELP = "DataTalks.Club Weekly: one email a week. You can unsubscribe anytime."
 NEWSLETTER_REQUIRED = "Tick this box to get the download."
@@ -111,53 +111,19 @@ class Resource:
         return list(self.record.get("modules") or [])
 
     @property
-    def sample(self) -> SampleImage | None:
-        return sample_image(self.slug) if self.preview_image is None else None
+    def check_count(self) -> int:
+        """Every checklist item of the worksheet, over all its blocks."""
 
+        return sum(len(module.get("checks") or []) for module in self.modules)
 
-@dataclass(frozen=True)
-class SampleImage:
-    """A static crop of the real worksheet: its static path, URL and pixel size.
+    @property
+    def preview_blocks(self) -> list[dict[str, Any]]:
+        """The first blocks, whole, as the PDF prints them: number, title, checks, task."""
 
-    ``url`` is resolved here, where a failure can be caught, so templates never
-    hand a runtime value to ``{% static %}``.
-    """
-
-    path: str
-    url: str
-    width: int
-    height: int
-
-
-@functools.lru_cache(maxsize=64)
-def sample_image(slug: str) -> SampleImage | None:
-    """The worksheet's crop when ``scripts/build_resource_samples.py`` drew one.
-
-    The crop is a static asset drawn from the actual PDF, so a resource
-    without one simply shows none.  Looked up once per process.
-    """
-
-    from django.contrib.staticfiles import finders
-    from django.contrib.staticfiles.storage import staticfiles_storage
-    from PIL import Image
-
-    path = f"{SAMPLE_DIRECTORY}/{slug}.webp"
-    found = finders.find(path)
-    if not found or isinstance(found, list):
-        return None
-    try:
-        with Image.open(found) as image:
-            width, height = image.size
-    except OSError:
-        return None
-    try:
-        url = staticfiles_storage.url(path)
-    except Exception:
-        # A crop missing from the built manifest costs the page its sample,
-        # never the render (same reasoning as Testimonial.portrait_url).
-        logger.warning("Resource sample could not be resolved.", extra={"sample_path": path})
-        return None
-    return SampleImage(path=path, url=url, width=width, height=height)
+        return [
+            {"number": number, **module}
+            for number, module in enumerate(self.modules[:PREVIEW_BLOCKS], start=1)
+        ]
 
 
 @dataclass(frozen=True)

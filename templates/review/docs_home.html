@@ -139,7 +139,7 @@
     {% endif %}
 
     {% if docs_hub.families %}
-      <section class="docs-chapter{% if not docs_intro.start_cards %} docs-chapter-first{% endif %}" aria-labelledby="docs-courses-heading">
+      <section class="docs-chapter{{ docs_intro.start_cards|yesno:', docs-chapter-first' }}" aria-labelledby="docs-courses-heading">
         <div class="band-head">
           <div>
             <h2 id="docs-courses-heading">Course guides</h2>

@@ -500,7 +500,6 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/tests/test_downloads_catalog.py",
     "accounts/tests/test_announcement_relations.py",
     "accounts/views/downloads.py",
-    "scripts/build_resource_samples.py",
     "accounts/tests/test_cmp_learner_profile_import.py",
     "accounts/tests/test_signup_newsletter_consent.py",
     "accounts/views/newsletter.py",
@@ -551,7 +550,6 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/models/email_verification.py",
     "courses/services/email_verification.py",
     "courses/tests/test_registration_email_identity.py",
-    "courses/middleware.py",
     "courses/tests/test_cohort_path_only.py",
     # Transactional mail health, homework answer batching, Tailwind & illustration builders.
     "accounts/tests/test_transactional_mail_health.py",

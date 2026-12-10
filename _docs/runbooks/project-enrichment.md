@@ -169,8 +169,13 @@ dtc projects facets vocab --course de
   `languages`, `agent_config`) computed by the script. Batches of 25, one
   course scope per batch; `--include-failed` adds failed projects (default:
   passed only). Resumable through `--cache-dir`.
-- `import` merges each worker line with its `batch-NNN.briefs.jsonl` (brief
-  and file facets) and sends 25 per request. The server validates (proposal
+- `import` merges each worker line with its `batch-NNN.briefs.jsonl` file
+  facets and checks the brief-dependent rules locally (evidence verbatim in
+  the brief, `live_url` in the README, cloud service keyword, plain `looker`):
+  the edge refuses request bodies over 8 KB, so the brief never travels. It
+  sends `evidence_checked: "client"` plus the brief's SHA-256 (stored on the
+  row as `facets_evidence_checked`/`facets_brief_sha256`) and chunks requests
+  under 7 KB. `dtc projects enrichment import` chunks by size the same way. The server validates (proposal
   6.1): vocabulary after aliases, keys in the course's scope, `none` only
   with a full README, confidence and evidence on every fact, evidence
   verbatim in the brief or starting `FILE:`, `live_url` https and in the

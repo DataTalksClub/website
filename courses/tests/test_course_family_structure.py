@@ -213,8 +213,11 @@ class FamilyPageStructureTests(TestCase):
         card = body[start : body.index("</dl>", start)]
 
         self.assertLess(body.index('id="registration-about-heading"'), start)
-        for label in ("Starts", "Format", "Modules"):
+        for label in ("Format", "Modules"):
             self.assertIn(f"<dt>{label}</dt>", card)
+        # The hero's one line says the length, the hours and the price.
+        for label in ("Length", "Time"):
+            self.assertNotIn(f"<dt>{label}</dt>", card)
         self.assertIn("<dd>1</dd>", card)
 
     def test_dropped_chapters_are_gone(self):

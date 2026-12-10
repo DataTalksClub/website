@@ -41,11 +41,14 @@ TEXT_LINK_BUTTON_CLASSES = {
     "episode-topics-more",
     "wiki-episodes-more",
     "chapters-more",
-    "rail-more",
     "summary-more",
     # The member home's quiet inline control under a course row (self-paced "Change").
     "your-course-invite-copy",
 }
+
+
+#: Whole-card links the docs hub draws without the shared card primitive.
+DOCS_HUB_CARDS = frozenset({"docs-course-card", "docs-section-card"})
 
 
 class InteractiveSurfaceContractTests(SimpleTestCase):
@@ -99,6 +102,12 @@ class InteractiveSurfaceContractTests(SimpleTestCase):
                     }
                 )
                 if not is_whole_card:
+                    continue
+                if classes & DOCS_HUB_CARDS:
+                    # The docs hub's course and section cards answer hover with
+                    # their own border and title colour and show no → cue
+                    # (owner, b778ce05); content.tests.test_docs_pages pins that
+                    # they carry neither primitive.
                     continue
                 with self.subTest(template=path.name, classes=classes):
                     self.assertIn("interactive-card", classes)

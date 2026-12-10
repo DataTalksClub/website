@@ -776,6 +776,26 @@ class MediaIndexOffTheRequestTests(_DiskTierMixin, TestCase):
             response = self.client.get(self.IMAGE_PATH)
         self.assertEqual(response.status_code, 200)
 
+    def test_a_social_card_write_does_not_make_the_next_image_request_query(self) -> None:
+        # A web replica stores social cards (and episode pictures) on requests;
+        # such a write in the same process must not force an inline rebuild.
+        from content.models import PodcastEpisodePicture, SocialImage
+        from core.ttl_cache import invalidate_ttl_caches_for_model
+
+        invalidate_ttl_caches_for_model(SocialImage)
+        invalidate_ttl_caches_for_model(PodcastEpisodePicture)
+        self.assertFalse(self.holder._dirty)
+        with self.assertNumQueries(0):
+            response = self.client.get(self.IMAGE_PATH)
+        self.assertEqual(response.status_code, 200)
+
+    def test_a_synced_document_write_still_marks_the_index_dirty(self) -> None:
+        from content.models import SyncedDocument
+        from core.ttl_cache import invalidate_ttl_caches_for_model
+
+        invalidate_ttl_caches_for_model(SyncedDocument)
+        self.assertTrue(self.holder._dirty)
+
     def test_a_sync_stamp_change_rebuilds_off_the_request(self) -> None:
         import time as time_module
 

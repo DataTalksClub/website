@@ -13,7 +13,7 @@ Storage:
   from the box;
 * a self-paced start adds an ``Enrollment`` in the family's self-paced cohort
   (``delivery_mode=self_paced``, ungraded practice only), so the course is
-  under "Your courses" and the content can be read at once.  "Just notify me"
+  under "Your courses" and the content can be read at once.  "Notify me"
   is the registration without that enrollment.
 
 Rollover: opening a cohort on the campaign (``open_new_cohort`` and every

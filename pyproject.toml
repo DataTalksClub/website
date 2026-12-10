@@ -376,7 +376,6 @@ module = [
     "accounts.services.downloads_catalog",
     "accounts.tests.test_downloads_catalog",
     "accounts.views.downloads",
-    "scripts.build_resource_samples",
     "accounts.tests.test_announcement_relations",
     "accounts.tests.test_cmp_learner_profile_import",
     "accounts.tests.test_signup_newsletter_consent",
@@ -552,7 +551,6 @@ module = [
     "courses.models.email_verification",
     "courses.services.email_verification",
     "courses.tests.test_registration_email_identity",
-    "courses.middleware",
     "courses.tests.test_cohort_path_only",
     # CMP registration referrals onto referred_by.
     "courses.services.cmp_registration_referral_import",

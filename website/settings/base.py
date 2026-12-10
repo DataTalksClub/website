@@ -261,9 +261,6 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "allauth.account.middleware.AccountMiddleware",
-    # A signed-in learner's /courses/<family>/<cohort>/... visit sets their
-    # session cohort (courses.middleware).
-    "courses.middleware.CohortPathContextMiddleware",
 ]
 
 # POST routes that read from the local standby until their first write, like

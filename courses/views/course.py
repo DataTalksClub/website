@@ -89,11 +89,7 @@ def _render_cohort_page(
     cohort_identifier: str | int | None,
     public: dict | None = None,
 ) -> HttpResponse:
-    from .shared_course import remember_path_cohort
-
     data = course_page_data(course_slug, request.user, cohort_identifier, public=public)
-    # A signed-in learner on this cohort's page now views this cohort.
-    remember_path_cohort(request, data.course.course.slug, data.course.identifier)
     # The canonical-URL context processor reads the routed cohort from here
     # instead of loading the same row again.
     request._resolved_cohort = data.course  # type: ignore[attr-defined]
@@ -160,7 +156,7 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         context["family_registration_href"] = "#register"
         # The primary action's own register links jump to the section too.
         campaign_url = reverse("registration_campaign", args=[campaign.slug])
-        # A link that names an intent ("Start self-paced", "Just notify me")
+        # A link that names an intent ("Start self-paced", "Notify me")
         # becomes ``#register-<intent>``: the section's script presets the
         # form's hidden intent from it (courses/registration.js).
         context["family_register_self_paced_href"] = "#register-self_paced"

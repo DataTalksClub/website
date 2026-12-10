@@ -5,6 +5,7 @@ from urllib.parse import unquote, urlencode, urlsplit
 from community_base.coursework.project_criteria import max_points
 from django import forms
 from django.core.paginator import Page, Paginator
+from django.db.models import F, FilteredRelation, Q
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
@@ -22,7 +23,7 @@ from courses.models.project import (
     criteria_for_project,
     project_yaml_criteria,
 )
-from courses.models.project_repo_enrichment import ProjectRepoEnrichment, ProjectRepoFacet
+from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.services import project_gallery_facets
 from courses.services.project_facets import CHIP_KEYS, scope_for_family
 from courses.services.project_gallery_links import folder_url, github_location, project_key
@@ -487,17 +488,28 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
             slugs.setdefault(slug, None)
         if submission.project_key:
             slugs.setdefault(submission.project_key, None)
-    if slugs:
-        for found_enrichment in ProjectRepoEnrichment.objects.filter(repo_lower__in=slugs):
-            slugs[found_enrichment.repo_lower] = found_enrichment
-    # One read for every card's facet chips and live-demo link, whatever the
-    # page holds (a fixed query count per page).
+    # One read for every card's enrichment, facet chips and live-demo link,
+    # whatever the page holds: the card facets come in on a LEFT JOIN, one
+    # result row per (enrichment, facet), so the page stays at two statements
+    # with its rows (intake d981bebb).
     facet_rows: dict[int, list[tuple[str, str]]] = {}
     if slugs:
-        for enrichment_id, key, value in ProjectRepoFacet.objects.filter(
-            enrichment__repo_lower__in=slugs, key__in=CARD_FACET_KEYS
-        ).values_list("enrichment_id", "key", "value"):
-            facet_rows.setdefault(enrichment_id, []).append((key, value))
+        for found_enrichment in (
+            ProjectRepoEnrichment.objects.filter(repo_lower__in=slugs)
+            .annotate(
+                card_facet=FilteredRelation(
+                    "facet_rows", condition=Q(facet_rows__key__in=CARD_FACET_KEYS)
+                )
+            )
+            .annotate(card_key=F("card_facet__key"), card_value=F("card_facet__value"))
+            .order_by("pk", "card_facet__id")
+        ):
+            known = slugs.get(found_enrichment.repo_lower)
+            if known is None:
+                known = slugs[found_enrichment.repo_lower] = found_enrichment
+            rows = facet_rows.setdefault(known.pk, [])
+            if found_enrichment.card_key is not None:
+                rows.append((found_enrichment.card_key, found_enrichment.card_value))
     for submission in submissions:
         repo_enrichment = slugs.get(submission.repo_slug)
         location = submission.project_location
@@ -583,14 +595,36 @@ def _check_scope_query(request) -> None:
     supplied_course = _one_query_value(request, "course")
     supplied_cohort = _one_query_value(request, "cohort")
     if supplied_course:
-        family = get_object_or_404(Course, slug=supplied_course, visible=True)
-        if (
-            supplied_cohort
-            and not Cohort.objects.filter(
-                course=family, identifier=supplied_cohort, visible=True
-            ).exists()
-        ):
+        family, cohort_known = _picked_scope(supplied_course, supplied_cohort)
+        if family is None or (supplied_cohort and not cohort_known):
             raise Http404
+
+
+def _picked_scope(course_slug: str, cohort_identifier: str) -> tuple[Course | None, bool]:
+    """The visible course ``?course=`` names and whether ``?cohort=`` is one of its cohorts.
+
+    Shared for a minute per (course, cohort): a gallery miss walking a
+    course's pages reads it from the cache instead of running two or three
+    lookups per page (intake d981bebb).  Off the path's prefetch list, like
+    every other value keyed by the query.
+    """
+
+    def build() -> tuple[Course | None, bool]:
+        family = Course.objects.filter(slug=course_slug, visible=True).first()
+        if family is None or not cohort_identifier:
+            return family, False
+        known = Cohort.objects.filter(
+            course=family, identifier=cohort_identifier, visible=True
+        ).exists()
+        return family, known
+
+    return shared_public_value(
+        "project-gallery-picked-scope",
+        build,
+        parts=(course_slug, cohort_identifier),
+        ttl=GALLERY_SHARED_TTL_SECONDS,
+        prefetch=False,
+    )
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -703,7 +737,7 @@ def _render_gallery(
         )
     )
     picked_family = (
-        Course.objects.filter(slug=selected_course, visible=True).first()
+        _picked_scope(selected_course, _one_query_value(request, "cohort"))[0]
         if family is None and selected_course
         else None
     )

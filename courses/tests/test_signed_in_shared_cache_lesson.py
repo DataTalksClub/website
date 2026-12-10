@@ -26,7 +26,6 @@ from core.db_router import _is_write_sql
 from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
 from core.tests.test_shared_public_cache import _CSRF_VALUES, _stored_shared_values
 from courses.models import Enrollment, SharedLesson, SharedLessonReadState
-from courses.services.course_context import COHORT_SESSION_KEY_PREFIX
 from courses.tests.test_shared_course_routes import SharedWorldTestCase, provenance
 
 # CSRF values, plus the timestamp and signature of any django.core.signing
@@ -185,31 +184,24 @@ class SignedInLessonSharedCacheTests(SharedWorldTestCase):
             kwargs={"course_slug": self.course.slug, "cohort_identifier": cohort.identifier},
         )
 
-    def test_repeat_cohort_page_view_writes_nothing(self) -> None:
-        # remember_path_cohort assigns only when the cohort changes: a
-        # modified session is an UPDATE plus a WAL position read on the
-        # primary (prod dbp_n=2 on 26% of signed-in lesson renders).
+    def test_cohort_page_views_write_nothing(self) -> None:
+        # A cohort is never kept in the session, so a cohort page view by a
+        # learner in several cohorts never modifies it: a modified session is
+        # an UPDATE plus a WAL position read on the primary.
         Enrollment.objects.create(student=self.alice, course=self.cohort_self_paced)
         self._get(self.alice, self._cohort_page(self.cohort_2026))
         self._get(self.alice, self.lesson_url())
-        self._get(self.alice, self._cohort_page(self.cohort_2026))
         with CaptureQueriesContext(connection) as warm:
-            self.assertEqual(self.client.get(self._cohort_page(self.cohort_2026)).status_code, 200)
+            self.assertEqual(
+                self.client.get(self._cohort_page(self.cohort_self_paced)).status_code, 200
+            )
         writes = [
             query["sql"]
             for query in warm
             if PAGE_CACHE_TABLE not in query["sql"] and _is_write_sql(query["sql"])
         ]
         self.assertEqual(writes, [])
-        key = f"{COHORT_SESSION_KEY_PREFIX}{self.course.slug}"
-        self.assertEqual(self.client.session.get(key), self.cohort_2026.identifier)
-
-    def test_changing_the_cohort_still_remembers_it(self) -> None:
-        Enrollment.objects.create(student=self.alice, course=self.cohort_self_paced)
-        self._get(self.alice, self._cohort_page(self.cohort_2026))
-        self._get(self.alice, self._cohort_page(self.cohort_self_paced))
-        key = f"{COHORT_SESSION_KEY_PREFIX}{self.course.slug}"
-        self.assertEqual(self.client.session.get(key), self.cohort_self_paced.identifier)
+        self.assertNotIn(f"course-context:{self.course.slug}", self.client.session)
 
     def test_unknown_lesson_still_404s(self) -> None:
         missing = reverse(

@@ -3455,9 +3455,10 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             (f"/courses/{course}/{module}/{lesson}", curriculum_lastmod.get(course, ""))
             for course, module, lesson in shared_lessons
         )
-        # A course with embedded homework also publishes each module's
-        # cohort-free homework page, dated by its curriculum's last import
-        # (a rollover to the next cohort's homework is such an import).
+        # Every shared course also publishes each module's cohort-free
+        # homework page (the homework as course content), dated by its
+        # curriculum's last import (a rollover to the next cohort's homework
+        # is such an import).
         homework_modules = (
             CohortSharedModule.objects.filter(
                 terminal_homework__isnull=False,
@@ -3465,7 +3466,6 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
                 shared_module__published=True,
                 shared_module__retired_at__isnull=True,
                 shared_module__curriculum__course__visible=True,
-                shared_module__curriculum__course__embedded_homework=True,
             )
             .order_by("shared_module__curriculum__course__slug", "shared_module__position", "id")
             .values_list(
