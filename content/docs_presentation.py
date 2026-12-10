@@ -258,10 +258,14 @@ def docs_guide_root(
     """
 
     levels = [item for item in docs_ancestry(tree, public_path) if item is not tree.root]
+    if not levels:
+        return None
+    if levels[0].public_path in {"/docs/general/", "/docs/activities/"}:
+        return levels[0]
     candidates = [item for item in levels[:2] if item.children]
     if candidates:
         return candidates[-1]
-    return levels[0] if levels else None
+    return levels[0]
 
 
 def _rail_unit(
@@ -274,7 +278,7 @@ def _rail_unit(
     is_current = item.public_path == public_path
     # One level of nesting, and only under the group the reader is in: the rail
     # shows a guide, never the whole 105-page tree.
-    is_open = not nested and not is_current and item.public_path in ancestry and bool(item.children)
+    is_open = not nested and item.public_path in ancestry and bool(item.children)
     return DocsRailUnit(
         item=item,
         is_current=is_current,

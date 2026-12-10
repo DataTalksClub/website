@@ -112,10 +112,10 @@
     </section>
   {% else %}
     {% comment %}
-      Five chapters in reader order: one first step per reader, the course
-      guides, the logistics every Zoomcamp shares, the community's rules, and
-      its events.  Each opens with the family landing's rule and band-head; the
-      first takes no rule -- the band seam above it is one.
+      Five chapters in reader order: one first step per reader, general
+      community docs, the logistics every Zoomcamp shares, the course guides,
+      and community events.  Each opens with the family landing's rule and
+      band-head; the first takes no rule -- the band seam above it is one.
     {% endcomment %}
     {% if docs_intro.start_cards %}
       <section class="docs-chapter docs-chapter-first" aria-labelledby="docs-start-heading">
@@ -138,39 +138,27 @@
       </section>
     {% endif %}
 
-    {% if docs_hub.families %}
-      <section class="docs-chapter{{ docs_intro.start_cards|yesno:', docs-chapter-first' }}" aria-labelledby="docs-courses-heading">
+    {% if docs_hub.community %}
+      <section class="docs-chapter{{ docs_intro.start_cards|yesno:', docs-chapter-first' }}" aria-labelledby="docs-community-heading">
         <div class="band-head">
           <div>
-            <h2 id="docs-courses-heading">Course guides</h2>
-            <p>All our courses are free. Each card links to the same core pages of its guide.</p>
+            <h2 id="docs-community-heading">Community</h2>
+            <p>Join our Slack, read the rules for posting, and find or post a job.</p>
           </div>
         </div>
-        {% comment %}
-          Which pages a card links to, and in what order, is the Courses page's
-          own ``hub_card_pages`` front matter, so every card has the same link
-          block and a guide's extras stay inside the guide.  The card answers
-          the pointer with its border and title colour only: no arrow, no lift.
-        {% endcomment %}
-        <div class="card-grid docs-cards docs-pair-cards docs-course-cards">
-          {% for guide in docs_hub.families %}
-            <article class="card stretched-card-link docs-course-card">
-              <div class="docs-course-figure">
-                {% include "core/_course_illustration.html" with family_slug=guide.family_slug sizes="96px" loading="lazy" only %}
-              </div>
+        <div class="card-grid docs-cards docs-pair-cards docs-section-cards">
+          {% for section in docs_hub.community %}
+            <article class="card stretched-card-link docs-section-card">
               <h3>
-                <a class="course-link" href="{{ guide.public_path }}">{{ guide.title }}</a>
+                <a class="course-link" href="{{ section.public_path }}">{{ section.title }}</a>
               </h3>
-              <p class="docs-course-summary">{{ guide.description }}</p>
-              {% include "review/_docs_page_list.html" with pages=guide.card_pages list_class="docs-card-pages" only %}
+              {% if section.summary %}
+                <p>{{ section.summary }}</p>
+              {% endif %}
+              {% include "review/_docs_page_list.html" with pages=section.pages list_class="docs-card-pages" only %}
             </article>
           {% endfor %}
         </div>
-        {% if docs_hub.courses %}
-          <p class="band-more">
-            <a class="band-link" href="{{ docs_hub.courses.public_path }}">all course guides →</a>
-          </p>
-        {% endif %}
       </section>
     {% endif %}
 
@@ -209,15 +197,39 @@
       </section>
     {% endfor %}
 
-    {% if docs_hub.community %}
-      <section class="docs-chapter" aria-labelledby="docs-community-heading">
+    {% if docs_hub.families %}
+      <section class="docs-chapter" aria-labelledby="docs-courses-heading">
         <div class="band-head">
           <div>
-            <h2 id="docs-community-heading">Community</h2>
-            <p>Join our Slack, read the rules for posting, and find or post a job.</p>
+            <h2 id="docs-courses-heading">Course guides</h2>
+            <p>All our courses are free. Each card links to the same core pages of its guide.</p>
           </div>
         </div>
-        {% include "review/_docs_index_rows.html" with rows=docs_hub.community only %}
+        {% comment %}
+          Which pages a card links to, and in what order, is the Courses page's
+          own ``hub_card_pages`` front matter, so every card has the same link
+          block and a guide's extras stay inside the guide.  The card answers
+          the pointer with its border and title colour only: no arrow, no lift.
+        {% endcomment %}
+        <div class="card-grid docs-cards docs-pair-cards docs-course-cards">
+          {% for guide in docs_hub.families %}
+            <article class="card stretched-card-link docs-course-card">
+              <div class="docs-course-figure">
+                {% include "core/_course_illustration.html" with family_slug=guide.family_slug sizes="96px" loading="lazy" only %}
+              </div>
+              <h3>
+                <a class="course-link" href="{{ guide.public_path }}">{{ guide.title }}</a>
+              </h3>
+              <p class="docs-course-summary">{{ guide.description }}</p>
+              {% include "review/_docs_page_list.html" with pages=guide.card_pages list_class="docs-card-pages" only %}
+            </article>
+          {% endfor %}
+        </div>
+        {% if docs_hub.courses %}
+          <p class="band-more">
+            <a class="band-link" href="{{ docs_hub.courses.public_path }}">all course guides →</a>
+          </p>
+        {% endif %}
       </section>
     {% endif %}
 
