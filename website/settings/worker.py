@@ -36,6 +36,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # gives one to every confirmed registrant without (intake 8885c3d4).
             "courses.invite-codes-backfill,"
             "courses.project-repo-status,"
+            # Event livestream automation: T-60 prepare, host-gated start,
+            # live check, then the one launch batch (intake 9571d53a).
+            "events.livestream-reconcile,"
             "slack_access.rate-limit-purge,"
             # Unconfirmed onboarding intents past their resend window
             # (intake 3ce11420); a submit no longer purges them.

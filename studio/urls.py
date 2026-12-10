@@ -298,6 +298,21 @@ urlpatterns = [
     ),
     path("events/<uuid:event_id>/launch/", views.event_launch, name="event-launch"),
     path(
+        "events/<uuid:event_id>/livestream/",
+        views.event_livestream_read,
+        name="event-livestream-read",
+    ),
+    path(
+        "events/<uuid:event_id>/livestream/mode/",
+        views.event_livestream,
+        name="event-livestream",
+    ),
+    path(
+        "events/<uuid:event_id>/livestream/retry/",
+        views.event_livestream_retry,
+        name="event-livestream-retry",
+    ),
+    path(
         "events/<int:event_id>/qna/",
         qna_views.event_qna_detail,
         name="event-qna-detail",

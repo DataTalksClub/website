@@ -1,6 +1,7 @@
 from django.urls import path
 from django.views.decorators.csrf import csrf_exempt
 
+from event_livestream import api_views as livestream_api
 from slack_access import admin_api as slack_api
 from slack_access import join_admin_api as slack_join_api
 
@@ -483,6 +484,16 @@ urlpatterns = [
         name="event-identity-detail",
     ),
     path("events/<str:event_id>", event_item, name="admin-event-detail"),
+    path(
+        "events/<str:event_id>/livestream",
+        livestream_api.livestream_item,
+        name="admin-event-livestream",
+    ),
+    path(
+        "events/<str:event_id>/livestream/retry",
+        livestream_api.livestream_retry,
+        name="admin-event-livestream-retry",
+    ),
     path("events/<str:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
     path("events/<str:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),
     path("events/<str:event_id>/complete", event_views.event_complete, name="admin-event-complete"),

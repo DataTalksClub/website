@@ -37,6 +37,7 @@ from courses.peer_review_capabilities import PEER_REVIEW_ADMIN_CAPABILITIES
 from courses.project_enrichment_capabilities import PROJECT_ENRICHMENT_CAPABILITIES
 from courses.self_paced_capabilities import COURSE_SELF_PACED_CAPABILITIES
 from courses.sponsor_capabilities import COURSE_SPONSOR_CAPABILITIES
+from event_livestream.capabilities import LIVESTREAM_CAPABILITIES
 from event_qna.capabilities import QNA_CAPABILITIES
 from events.admin_capabilities import EVENT_ADMIN_CAPABILITIES
 from events.capabilities import EVENT_IDENTITY_CAPABILITIES
@@ -209,6 +210,7 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *EVENT_IDENTITY_CAPABILITIES,
         *EVENT_ADMIN_CAPABILITIES,
         *QNA_CAPABILITIES,
+        *LIVESTREAM_CAPABILITIES,
         *SLACK_CAPABILITIES,
         *MEMBER_JOIN_CAPABILITIES,
         *CREDENTIAL_FIXTURE_CAPABILITIES,

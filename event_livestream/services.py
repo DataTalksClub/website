@@ -1,0 +1,476 @@
+"""The livestream state machine for one event occurrence.
+
+Timeline for an ``auto`` row (all provider work goes through Dapier):
+
+* before start − 60 min: ``waiting``;
+* from start − 60 min: ``prepare`` creates or reconciles the YouTube broadcast
+  and stream and points the Zoom meeting's custom livestream at them
+  (``prepared``); a reschedule re-prepares against the same ids;
+* from the scheduled start: ``start`` asks Dapier to start Zoom's livestream,
+  which Dapier refuses until Zoom reports the meeting as started by the host —
+  so the stream never goes out early (``starting``);
+* YouTube auto-starts on ingest; ``check`` confirms ``live``;
+* only then the existing launch path (``events.admin_services.launch_event``)
+  saves the watch URL and queues the one launch email batch (``sent``).
+
+``manual`` suspends every provider call: the operator's own Zoom "Stream on
+YouTube" plus the Studio paste-and-save form keep working unchanged.
+"""
+
+from __future__ import annotations
+
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from community_base.events.models import Event
+from community_base.kernel.services import ServiceContext
+from django.db import transaction
+from django.urls import reverse
+from django.utils import timezone
+
+from core.mail_context import site_url
+from events.lifecycle import has_ended, is_published
+
+from . import dapier
+from .dapier import DapierError
+from .models import EventLivestream
+
+PREPARE_LEAD = timedelta(minutes=60)
+MAX_ATTEMPTS = 6
+#: Look this far around now for rows the reconcile tick should advance.
+HORIZON_PAST = timedelta(hours=6)
+HORIZON_FUTURE = timedelta(days=30)
+#: After this long without YouTube reporting live, record it for the operator.
+LIVE_GRACE = timedelta(minutes=10)
+_ZOOM_ID = re.compile(r"[0-9]{9,12}")
+_SOURCE_REF = re.compile(r"[a-z0-9:._-]{0,120}")
+_TITLE_UNSAFE = re.compile(r"[<>]")
+
+State = EventLivestream.State
+Mode = EventLivestream.Mode
+
+
+class LivestreamError(Exception):
+    def __init__(self, message: str, *, status: int = 400, code: str = "invalid_livestream"):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value else None
+
+
+def _resolve(event_id: uuid.UUID | str) -> Event:
+    """The event by UUID, public id or slug, like every admin event route."""
+    from events.admin_services import EventAdminError, _resolve_event
+
+    try:
+        return _resolve_event(event_id)
+    except EventAdminError as exc:
+        raise LivestreamError("Unknown event.", status=404, code="not_found") from exc
+
+
+def event_ref(event: Event) -> str:
+    return f"dtc-event-{event.content_id}"
+
+
+def prepare_at(event: Event) -> datetime:
+    return event.start_datetime - PREPARE_LEAD
+
+
+def serialize(row: EventLivestream) -> dict[str, Any]:
+    event = row.event
+    error = None
+    if row.last_error_code:
+        error = {
+            "code": row.last_error_code,
+            "message": row.last_error_message,
+            "at": _iso(row.last_error_at),
+        }
+    return {
+        "event_id": str(event.content_id),
+        "mode": row.mode,
+        "zoom_meeting_id": row.zoom_meeting_id or None,
+        "zoom_meeting_created": row.zoom_meeting_created,
+        "source_ref": row.source_ref,
+        "privacy": row.privacy,
+        "state": row.state,
+        "state_label": EventLivestream.State(row.state).label,
+        "provider_ready": row.provider_ready,
+        "watch_url": row.watch_url or None,
+        "studio_url": row.studio_url or None,
+        "prepare_at": _iso(prepare_at(event)),
+        "prepared_at": _iso(row.prepared_at),
+        "started_at": _iso(row.started_at),
+        "live_at": _iso(row.live_at),
+        "sent_at": _iso(row.sent_at),
+        "last_error": error,
+        "attempts": row.attempts,
+        "studio_page_url": site_url()
+        + reverse("studio:event-identity-detail", kwargs={"event_id": event.content_id}),
+        "updated_at": _iso(row.updated_at),
+    }
+
+
+def _row(event: Event, *, lock: bool = False) -> EventLivestream:
+    manager = EventLivestream.objects.select_for_update() if lock else EventLivestream.objects
+    row = manager.select_related("event").filter(event=event).first()
+    if row is None:
+        row, _ = EventLivestream.objects.get_or_create(event=event)
+        if lock:
+            row = EventLivestream.objects.select_for_update().select_related("event").get(pk=row.pk)
+    return row
+
+
+def get_livestream(
+    payload: dict[str, Any] | None = None,
+    *,
+    event_id: uuid.UUID | str,
+    context: ServiceContext | None = None,
+) -> dict[str, Any]:
+    event = _resolve(event_id)
+    row = EventLivestream.objects.select_related("event").filter(event=event).first()
+    if row is None:
+        row = EventLivestream(event=event)
+    return {"livestream": serialize(row)}
+
+
+def _clean_config(payload: dict[str, Any], row: EventLivestream) -> dict[str, Any]:
+    mode = payload.get("mode", row.mode)
+    if mode not in Mode.values:
+        raise LivestreamError("mode must be off, auto or manual.")
+    zoom = payload.get("zoom_meeting_id", row.zoom_meeting_id)
+    zoom = re.sub(r"[\s-]", "", str(zoom or ""))
+    if zoom and not _ZOOM_ID.fullmatch(zoom):
+        raise LivestreamError("zoom_meeting_id must be a 9–12 digit Zoom meeting id.")
+    if not zoom and row.zoom_meeting_created:
+        # The Card has no meeting of its own: keep the one automation created.
+        zoom = row.zoom_meeting_id
+    privacy = payload.get("privacy", row.privacy)
+    if privacy not in EventLivestream.Privacy.values:
+        raise LivestreamError("privacy must be public or unlisted.")
+    source_ref = str(payload.get("source_ref", row.source_ref) or "").strip().lower()
+    if not _SOURCE_REF.fullmatch(source_ref):
+        raise LivestreamError("source_ref must be a short reference such as dataops:card:<id>.")
+    return {"mode": mode, "zoom_meeting_id": zoom, "privacy": privacy, "source_ref": source_ref}
+
+
+@transaction.atomic
+def configure_livestream(
+    payload: dict[str, Any],
+    *,
+    event_id: uuid.UUID | str,
+    context: ServiceContext | None = None,
+) -> dict[str, Any]:
+    """Apply the Card's opt-in; the reconcile tick does every provider call."""
+
+    event = _resolve(event_id)
+    row = _row(event, lock=True)
+    clean = _clean_config(dict(payload or {}), row)
+    if clean["mode"] == Mode.AUTO and not is_published(event):
+        raise LivestreamError("Publish the event before enabling automation.", status=409)
+    resources_changed = (
+        clean["zoom_meeting_id"] != row.zoom_meeting_id or clean["privacy"] != row.privacy
+    )
+    if clean["zoom_meeting_id"] != row.zoom_meeting_id:
+        # A meeting the Card names is the Card's own, never ours to delete.
+        row.zoom_meeting_created = False
+    for name, value in clean.items():
+        setattr(row, name, value)
+    if resources_changed:
+        row.prepared_for_start = None
+    in_flight = row.state in {State.STARTING, State.LIVE, State.SENT}
+    if row.mode == Mode.OFF and not in_flight:
+        row.state = State.OFF
+    elif row.mode == Mode.MANUAL and row.state != State.SENT:
+        row.state = State.MANUAL
+    elif row.mode == Mode.AUTO and row.state in {
+        State.OFF,
+        State.MANUAL,
+        State.CANCELLED,
+        State.FINISHED,
+    }:
+        row.state = State.WAITING
+        row.next_attempt_at = None
+    row.save()
+    return {"livestream": serialize(row)}
+
+
+@transaction.atomic
+def retry_livestream(
+    payload: dict[str, Any] | None = None,
+    *,
+    event_id: uuid.UUID | str,
+    context: ServiceContext | None = None,
+) -> dict[str, Any]:
+    """Clear the failure and let the next tick reconcile from the stored ids."""
+
+    event = _resolve(event_id)
+    row = _row(event, lock=True)
+    if row.mode != Mode.AUTO:
+        raise LivestreamError("Only automatic livestreams can be retried.", status=409)
+    if row.state == State.FAILED:
+        if row.live_at:
+            row.state = State.LIVE
+        elif row.started_at:
+            row.state = State.STARTING
+        elif row.broadcast_id:
+            row.state = State.PREPARED
+            row.prepared_for_start = None
+        else:
+            row.state = State.WAITING
+    row.attempts = 0
+    row.next_attempt_at = None
+    row.last_error_code = row.last_error_message = ""
+    row.last_error_at = None
+    row.save()
+    return {"livestream": serialize(row)}
+
+
+# --- reconcile -------------------------------------------------------------
+
+
+def _record_error(row: EventLivestream, error: DapierError, now: datetime) -> None:
+    row.attempts += 1
+    row.last_error_code = error.code
+    row.last_error_message = error.message[:300]
+    row.last_error_at = now
+    if error.code == "missing_scopes":
+        row.provider_ready = False
+    if not error.retryable or row.attempts >= MAX_ATTEMPTS:
+        row.state = State.FAILED
+        row.next_attempt_at = None
+    else:
+        row.next_attempt_at = now + timedelta(minutes=min(row.attempts, 5))
+
+
+def _clear_error(row: EventLivestream) -> None:
+    row.attempts = 0
+    row.next_attempt_at = None
+    row.last_error_code = row.last_error_message = ""
+    row.last_error_at = None
+
+
+def _youtube_title(event: Event) -> str:
+    return _TITLE_UNSAFE.sub("", event.title).strip()[:100] or "DataTalks.Club live"
+
+
+def _zoom_create(event: Event) -> dict[str, Any]:
+    """What Dapier needs to reuse or create this event's own Zoom meeting."""
+    end = event.end_datetime or event.start_datetime + timedelta(hours=1)
+    minutes = int((end - event.start_datetime).total_seconds() // 60)
+    return {
+        "topic": _youtube_title(event)[:200],
+        "start_time": event.start_datetime.astimezone(UTC).isoformat(),
+        "duration_minutes": max(15, min(480, minutes)),
+        "timezone": event.timezone or "Europe/Berlin",
+    }
+
+
+def _prepare(row: EventLivestream, event: Event, now: datetime) -> None:
+    from event_registrants.registrant_mail import event_page_url
+
+    payload: dict[str, Any] = {
+        "event_ref": event_ref(event),
+        "title": _youtube_title(event),
+        "description": f"{event.title}\n\n{event_page_url(event)}",
+        "scheduled_start": event.start_datetime.isoformat(),
+        "privacy": row.privacy,
+        "zoom_meeting_id": row.zoom_meeting_id or None,
+        "broadcast_id": row.broadcast_id or None,
+        "stream_id": row.stream_id or None,
+    }
+    if not row.zoom_meeting_id or row.zoom_meeting_created:
+        # No Card meeting: Dapier reuses the meeting carrying this event's
+        # marker (also after a reschedule) or creates it, never a second one.
+        payload["zoom_meeting_id"] = None
+        payload["zoom_create"] = _zoom_create(event)
+    result = dapier.call("prepare", payload)
+    if "zoom_create" in payload:
+        meeting = re.sub(r"\D", "", str(result.get("zoom_meeting_id") or ""))
+        if not _ZOOM_ID.fullmatch(meeting):
+            raise DapierError("dapier_error", "Dapier prepared no Zoom meeting.")
+        row.zoom_meeting_id = meeting
+        row.zoom_meeting_created = bool(result.get("zoom_meeting_created", True))
+        row.save(update_fields=("zoom_meeting_id", "zoom_meeting_created", "updated_at"))
+    row.broadcast_id = str(result.get("broadcast_id") or "")[:64]
+    row.stream_id = str(result.get("stream_id") or "")[:128]
+    row.watch_url = str(result.get("watch_url") or "")[:300]
+    row.studio_url = str(result.get("studio_url") or "")[:300]
+    if not row.broadcast_id or not row.watch_url:
+        raise DapierError("dapier_error", "Dapier prepared no broadcast.")
+    row.provider_ready = True
+    row.prepared_for_start = event.start_datetime
+    row.prepared_at = now
+    row.state = State.PREPARED
+
+
+def _start(row: EventLivestream, now: datetime) -> bool:
+    try:
+        dapier.call(
+            "start",
+            {
+                "zoom_meeting_id": row.zoom_meeting_id,
+                "broadcast_id": row.broadcast_id,
+                "stream_id": row.stream_id,
+            },
+        )
+    except DapierError as error:
+        if error.code in dapier.WAITING_CODES:
+            return False
+        raise
+    row.started_at = now
+    row.state = State.STARTING
+    return True
+
+
+def _check(row: EventLivestream, now: datetime) -> None:
+    result = dapier.call("check", {"broadcast_id": row.broadcast_id, "stream_id": row.stream_id})
+    if result.get("life_cycle_status") == "live":
+        row.live_at = now
+        row.state = State.LIVE
+    elif row.started_at and now - row.started_at > LIVE_GRACE:
+        raise DapierError(
+            "not_live",
+            "Zoom started streaming but YouTube has not reported the broadcast as live.",
+        )
+
+
+def _send(row: EventLivestream, event: Event, now: datetime) -> None:
+    """The existing launch path: save the watch URL and queue one batch."""
+    from events.admin_services import EventAdminError, launch_event
+    from events.launch_mail import _latest_launch
+    from events.series_mail import _member_key
+    from events.stream_location import youtube_stream_url
+
+    latest = _latest_launch(event.pk)
+    canonical = youtube_stream_url(row.watch_url) or row.watch_url
+    if latest is not None and latest.payload.get("stream_ref") != _member_key(canonical):
+        # Someone already launched this occurrence by hand: never email twice.
+        row.state = State.MANUAL
+        row.mode = Mode.MANUAL
+        row.last_error_code = "manual_launch_exists"
+        row.last_error_message = "A launch email was already sent from Studio; automation stopped."
+        row.last_error_at = now
+        return
+    try:
+        launch_event(
+            event.content_id,
+            row.watch_url,
+            expected_sequence=event.ics_sequence,
+            context=ServiceContext.from_current(actor_ref="system:event-livestream"),
+        )
+    except EventAdminError as error:
+        raise DapierError("launch_failed", str(error)[:300]) from None
+    row.sent_at = now
+    row.state = State.SENT
+
+
+def _cleanup(row: EventLivestream) -> None:
+    """Delete this event's own not-yet-live broadcast and stream."""
+    if not row.broadcast_id and not row.stream_id:
+        return
+    if row.live_at or row.state in {State.STARTING, State.LIVE, State.SENT}:
+        return
+    result = dapier.call(
+        "delete",
+        {
+            "event_ref": event_ref(row.event),
+            "broadcast_id": row.broadcast_id or None,
+            "stream_id": row.stream_id or None,
+            "zoom_meeting_id": row.zoom_meeting_id if row.zoom_meeting_created else None,
+        },
+    )
+    if row.zoom_meeting_created and result.get("zoom_meeting_deleted"):
+        row.zoom_meeting_id = ""
+        row.zoom_meeting_created = False
+    row.broadcast_id = row.stream_id = row.watch_url = row.studio_url = ""
+    row.prepared_for_start = row.prepared_at = None
+
+
+def advance(row: EventLivestream, now: datetime) -> None:
+    """Move one row as far as the clock and the providers allow; persist ids each step."""
+
+    event = row.event
+    if row.next_attempt_at and now < row.next_attempt_at:
+        return
+    try:
+        if row.mode == Mode.OFF or not is_published(event):
+            target = State.OFF if row.mode == Mode.OFF else State.CANCELLED
+            if row.state not in {State.LIVE, State.SENT, State.STARTING}:
+                _cleanup(row)
+                row.state = target
+            _clear_error(row)
+            return
+        if row.mode == Mode.MANUAL or row.state in {State.SENT, State.FAILED}:
+            return
+        if has_ended(event.start_datetime, event.end_datetime, now):
+            if row.state != State.FINISHED:
+                row.state = State.FINISHED
+            return
+        if now < prepare_at(event):
+            if row.state not in {State.STARTING, State.LIVE}:
+                if row.broadcast_id and row.prepared_for_start != event.start_datetime:
+                    # Rescheduled later than the prepare window: keep ids, refresh at T-60.
+                    row.state = State.WAITING
+                elif not row.broadcast_id:
+                    row.state = State.WAITING
+            return
+        if row.state not in {State.STARTING, State.LIVE} and (
+            not row.broadcast_id or row.prepared_for_start != event.start_datetime
+        ):
+            _prepare(row, event, now)
+            row.save()
+        if row.state == State.PREPARED and now >= event.start_datetime:
+            if not _start(row, now):
+                return
+            row.save()
+        if row.state == State.STARTING:
+            _check(row, now)
+            row.save()
+        if row.state == State.LIVE:
+            _send(row, event, now)
+        if row.state != State.MANUAL:
+            # A manual hand-over keeps its reason visible to the operator.
+            _clear_error(row)
+    except DapierError as error:
+        _record_error(row, error, now)
+    finally:
+        row.save()
+
+
+def due_rows(now: datetime):
+    return (
+        EventLivestream.objects.select_related("event")
+        .filter(
+            event__start_datetime__gte=now - HORIZON_PAST,
+            event__start_datetime__lte=now + HORIZON_FUTURE,
+        )
+        .exclude(state__in=(State.SENT, State.FINISHED))
+        .exclude(mode=Mode.OFF, broadcast_id="", stream_id="", state=State.OFF)
+        .exclude(mode=Mode.MANUAL, state=State.MANUAL)
+        .order_by("event__start_datetime")
+    )
+
+
+def reconcile_due(now: datetime | None = None) -> int:
+    """Advance every due row, each under its own row lock."""
+
+    now = now or timezone.now()
+    advanced = 0
+    for pk in list(due_rows(now).values_list("pk", flat=True)[:200]):
+        with transaction.atomic():
+            row = (
+                EventLivestream.objects.select_for_update(skip_locked=True)
+                .select_related("event")
+                .filter(pk=pk)
+                .first()
+            )
+            if row is None:
+                continue
+            advance(row, now)
+            advanced += 1
+    return advanced
