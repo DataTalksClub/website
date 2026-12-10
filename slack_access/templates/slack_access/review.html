@@ -3,7 +3,7 @@
 {% block breadcrumbs %}{% url 'studio:home' as studio_home_url %}{% breadcrumbs "Studio" studio_home_url %}{% endblock %}
 {% block title %}Slack applications{% endblock %}
 {% block content %}
-<p><a href="{% url 'studio:slack-report' %}">Slack join monitoring report</a> · <a href="{% url 'studio:slack-moderation' %}">Moderate access</a> · <a href="{% url 'studio:slack-destination' %}">Upstream Slack invite</a></p>
+<p><a href="{% url 'studio:slack-report' %}">Slack join monitoring report</a> · <a href="{% url 'studio:slack-moderation' %}">Moderate access</a> · <a href="{% url 'studio:slack-destination' %}">Upstream Slack invite</a> · <a href="{% url 'studio:slack-reconciliation' %}">Reconcile existing members</a></p>
 {% if applications %}<div class="row-list">{% endif %}
 {% for application in applications %}
   <section class="list-row" style="--row-cols: minmax(0, 1fr)">

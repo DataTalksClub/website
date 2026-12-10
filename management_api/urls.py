@@ -4,6 +4,7 @@ from django.views.decorators.csrf import csrf_exempt
 from event_livestream import api_views as livestream_api
 from slack_access import admin_api as slack_api
 from slack_access import join_admin_api as slack_join_api
+from slack_access import reconciliation_api as slack_reconciliation_api
 
 from . import (
     catalog_views,
@@ -454,6 +455,11 @@ urlpatterns = [
         name="admin-slack-appeal-decide",
     ),
     path("slack/destination", slack_destination, name="admin-slack-destination"),
+    path(
+        "slack/reconciliation/already-members",
+        slack_reconciliation_api.collection,
+        name="admin-slack-reconciliation",
+    ),
     path("events", events_collection, name="admin-event-list"),
     path("event-series", event_series_collection, name="admin-event-series-list"),
     path("event-series/<str:series_ref>", event_series_item, name="admin-event-series-detail"),
