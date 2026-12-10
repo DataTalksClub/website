@@ -107,6 +107,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_cohort_series_link_cache.py",
     "courses/tests/test_homework_draft_reads.py",
     "courses/tests/test_invite_code_off_request.py",
+    "courses/versioned_cache.py",
+    "courses/tests/test_homework_stats_per_homework.py",
+    "courses/tests/test_project_list_page_cache.py",
     # Project gallery: a folder inside a repository is the project (links, titles, staff API).
     "courses/services/project_gallery_links.py",
     "courses/tests/test_project_gallery_links.py",

@@ -16,11 +16,13 @@ from django.views.decorators.http import require_http_methods
 from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.breadcrumbs import trail
 from core.middleware import apply_private_no_store
+from core.page_cache import PAGE_DEPENDENCIES_ATTR, PAGE_TTL_CAP_ATTR
 from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
     UNAVAILABLE_REPO_STATUSES,
     Project,
+    ProjectState,
     RepoStatus,
     criteria_for_project,
     project_yaml_criteria,
@@ -29,6 +31,7 @@ from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.services import project_gallery_facets
 from courses.services.project_facets import CHIP_KEYS, scope_for_family
 from courses.services.project_gallery_links import folder_url, github_location, project_key
+from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
 from courses.views.project_gallery_groups import site_project_submissions
 from courses.views.project_submission_listing import (
     project_submission_rows,
@@ -857,7 +860,8 @@ def project_gallery_view(
         if project is None:
             raise ValueError("Only an assignment-scoped gallery accepts votes")
         return project_vote_response(request, cohort, project)
-    return _render_gallery(request, family, cohort, project)
+    # A nearest-page variant is never stored (``_shared_cache_policy``).
+    return _shared_cache_policy(request, _render_gallery(request, family, cohort, project))
 
 
 def _render_gallery(
@@ -916,21 +920,29 @@ def _render_gallery(
     cohort_picked = bool(filters.is_valid() and filters.cleaned_data.get("cohort"))
 
     context = {}
-    public_rows_decorated = False
     if project:
         viewer_state = project_viewer_state(project, cohort, request.user)
         public_rows = None
         if not request.user.is_authenticated:
             # An anonymous reader has no votes, reviews or own submission, so
             # the whole row list is public: one worker builds it (the vote and
-            # review counts are the expensive part) for every anonymous miss.
-            # A signed-in reader keeps fresh rows, so a vote they just cast
+            # review counts are the expensive part), kept until a vote,
+            # submission or review of this project (intake 8885c3d4).  The
+            # page joins the anonymous page cache on the same version.  A
+            # signed-in reader keeps fresh rows, so a vote they just cast
             # shows in its count at once.
-            public_rows = _shared_project_rows(family, cohort, project)
-            public_rows_decorated = True
+            public_rows, dependency = _shared_project_rows(project)
+            setattr(request, PAGE_DEPENDENCIES_ATTR, dependency)
+            if project.state != ProjectState.COMPLETED.value:
+                setattr(request, PAGE_TTL_CAP_ATTR, PROJECT_LIST_ROWS_TTL_SECONDS)
         submissions_page = project_submissions_page(
             request, project, viewer_state, submissions_list=public_rows
         )
+        requested_pages = request.GET.getlist("page")
+        if requested_pages and requested_pages != [str(submissions_page.number)]:
+            # A malformed, duplicated or out-of-range page renders the nearest
+            # real page; that variant must never become a shared cache entry.
+            request.private_response_required = True
         context.update(projects_list_context(cohort, project, submissions_page, viewer_state))
     else:
         # One picked cohort lists its passed and not-passed rows, with their
@@ -974,9 +986,9 @@ def _render_gallery(
             }
         )
 
-    if project is not None and not public_rows_decorated:
-        # The non-assignment page and the anonymous assignment rows arrive
-        # decorated from the shared cache.
+    if project is not None:
+        # Only the requested page's rows (25), never the whole assignment; the
+        # non-assignment page's rows arrive decorated from the shared cache.
         decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
     picked_values = filters.cleaned_data if filters.is_valid() else {}
     # A page link carries what the reader picked on this page.
@@ -1027,23 +1039,32 @@ def _render_gallery(
     return render(request, "projects/site_gallery.html", context)
 
 
-def _shared_project_rows(family, cohort, project) -> list:
-    """An assignment's public submission rows, decorated, shared across viewers."""
+#: How long an assignment's anonymous rows (and its stored list pages) are kept
+#: without a write; a completed project's rows only change with a vote.
+PROJECT_LIST_ROWS_TTL_SECONDS = 3600
+COMPLETED_PROJECT_LIST_ROWS_TTL_SECONDS = 24 * 3600
 
-    def build() -> list:
-        rows = project_submission_rows(project)
-        decorate_gallery_rows(rows, family, cohort, project)
-        return rows
 
-    return list(
-        shared_public_value(
-            "project-list-rows",
-            build,
-            parts=(project.pk,),
-            ttl=GALLERY_SHARED_TTL_SECONDS,
-            prefetch=False,
-        )
+def _shared_project_rows(project) -> tuple[list, dict]:
+    """An assignment's public submission rows (undecorated) and their page dependency.
+
+    Shared across viewers and workers per project version
+    (``courses.versioned_cache``): a vote, submission, review or project write
+    replaces it, so a stored anonymous page shows it on its next request.
+    """
+
+    ttl = (
+        COMPLETED_PROJECT_LIST_ROWS_TTL_SECONDS
+        if project.state == ProjectState.COMPLETED.value
+        else PROJECT_LIST_ROWS_TTL_SECONDS
     )
+    rows, dependency = PROJECT_LIST_ROWS_CACHE.get_or_compute_for(
+        project.pk,
+        (project.pk, project.state),
+        lambda: project_submission_rows(project),
+        ttl_seconds=ttl,
+    )
+    return list(rows), dependency
 
 
 class _CountOnly:

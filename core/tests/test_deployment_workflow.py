@@ -247,7 +247,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # Course-family sponsors (courses.CourseSponsor, dtc courses sponsors) join
 # strict mypy (configuration only, no dependency change).
 # Intake 5e92fca7: the course event series backfill joins strict mypy (configuration only).
-STUDIO_COURSES_PYPROJECT_SHA256 = "c6e4dd5ed4ab447130c9af4d05802f9c7c4d740e49ed272c4a232ec5435d54a7"
+STUDIO_COURSES_PYPROJECT_SHA256 = "289e7963a272900ddd03d4624827a7c042be97000890020ad2988701a0c397ec"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

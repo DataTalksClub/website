@@ -1,17 +1,19 @@
 from dataclasses import dataclass, replace
 
 from django.contrib import messages
+from django.db.models import Count, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
 from core.page_cache import PAGE_DEPENDENCIES_ATTR, PAGE_TTL_CAP_ATTR
 from core.seo import PRODUCTION_CANONICAL_HOST
-from core.ttl_cache import SharedTTLCache
 from courses.assignment_statistics import homework_statistics_preview
 from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
 from courses.models.homework import Homework, HomeworkStatistics, Submission
+from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
 from courses.views.homework_context import _savepoint_scope, homework_detail_objects
 from courses.views.url_utils import canonical_cohort_url_kwargs
 
@@ -20,22 +22,6 @@ from courses.views.url_utils import canonical_cohort_url_kwargs
 class HomeworkStatsPageData:
     stats: HomeworkStatistics
     question_stats: list[QuestionStat]
-
-
-#: A scored homework's statistics only change when it is rescored, and the
-#: aggregate behind them reads every Answer row of the homework (seconds of
-#: CPU on a large cohort), so one worker computes it for all of them.  Rescoring
-#: saves the homework and its HomeworkStatistics row, and either write replaces
-#: the generation at once; the TTL only bounds writes that send no signal.
-_HOMEWORK_STATS_PAGE_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], HomeworkStatsPageData] = (
-    SharedTTLCache(
-        "courses.homework_stats_page",
-        ttl_seconds=3600.0,
-        invalidated_by_labels=frozenset(
-            {"courses.homework", "courses.homeworkstatistics", "courses.question"}
-        ),
-    )
-)
 
 
 class _DegradedStatistics(Exception):
@@ -52,6 +38,10 @@ class _DegradedStatistics(Exception):
 
 
 def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
+    return homework_stats_page_entry(homework)[0]
+
+
+def homework_stats_page_entry(homework: Homework) -> tuple[HomeworkStatsPageData, dict]:
     """The page's statistics, read without a single write (intake 5dc7f3e2).
 
     A homework with no statistics row yet, or one written before its
@@ -60,14 +50,27 @@ def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
     it (``courses.homework_statistics_jobs``), and that write replaces this
     cache's generation.  The first view used to create the row on the
     primary inside the GET.
+
+    Returns the data and the page-cache dependency read before it was built:
+    the homework's own version (``courses.versioned_cache``), so a write
+    to another homework leaves this page stored (intake 8885c3d4).
     """
 
     def compute() -> HomeworkStatsPageData:
-        stats = HomeworkStatistics.objects.filter(homework=homework).first()
-        if (
-            stats is None
-            or stats.total_submissions != Submission.objects.filter(homework=homework).count()
-        ):
+        # The row and its homework's current submission count in one statement.
+        submissions = (
+            Submission.objects.filter(homework_id=OuterRef("homework_id"))
+            .order_by()
+            .values("homework_id")
+            .annotate(count=Count("id"))
+            .values("count")
+        )
+        stats = (
+            HomeworkStatistics.objects.filter(homework=homework)
+            .annotate(current_submissions=Coalesce(Subquery(submissions), 0))
+            .first()
+        )
+        if stats is None or stats.total_submissions != stats.current_submissions:
             stats = homework_statistics_preview(homework)
         page_data = HomeworkStatsPageData(
             stats=stats,
@@ -79,9 +82,9 @@ def homework_stats_page_data(homework: Homework) -> HomeworkStatsPageData:
 
     key = (homework.pk, _savepoint_scope())
     try:
-        return _HOMEWORK_STATS_PAGE_CACHE.get_or_compute(key, compute)
+        return HOMEWORK_STATS_PAGE_CACHE.get_or_compute_for(homework.pk, key, compute)
     except _DegradedStatistics as degraded:
-        return degraded.page_data
+        return degraded.page_data, {}
 
 
 def unscored_homework_statistics_response(
@@ -123,20 +126,17 @@ def scored_homework_statistics_response(
     course: Cohort,
     homework: Homework,
 ):
+    page_data, dependency = homework_stats_page_entry(homework)
     if not request.user.is_authenticated:
         # The anonymous render joins the page cache (intake 5dc7f3e2): it is
         # the same for every visitor (no answer key) and is served only while
-        # the statistics it was rendered from are current.  Read before the
-        # statistics, so a rescoring during the render leaves it stale.
-        try:
-            setattr(
-                request,
-                PAGE_DEPENDENCIES_ATTR,
-                _HOMEWORK_STATS_PAGE_CACHE.generation_dependency(),
-            )
-        except Exception:  # Unknown freshness: store nothing.
+        # this homework's statistics are current: the dependency was read
+        # before the statistics, so a rescoring during the render leaves it
+        # stale.  A degraded render (no answer key) has none and is not stored.
+        if dependency:
+            setattr(request, PAGE_DEPENDENCIES_ATTR, dependency)
+        else:
             setattr(request, PAGE_TTL_CAP_ATTR, 0)
-    page_data = homework_stats_page_data(homework)
     question_stats = page_data.question_stats
     if not request.user.is_authenticated:
         question_stats = [_without_answer_key(stat) for stat in question_stats]

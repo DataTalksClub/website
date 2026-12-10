@@ -172,7 +172,9 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         self.assertNotIn("X-Page-Cache", fresh.headers)
         self.assertNotContains(fresh, "Staff-only reviewer note")
 
-    def test_assignment_scoped_gallery_stays_private(self):
+    def test_assignment_scoped_gallery_is_stored_at_the_origin_only(self):
+        """Private at the edge; the origin's page cache stores it (intake 8885c3d4)."""
+
         url = reverse(
             "cohort_project_list",
             kwargs={
@@ -181,10 +183,12 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                 "project_slug": "capstone",
             },
         )
+        hits = []
         for _ in range(2):
             response = self.client.get(url)
-            self.assertNotIn("X-Page-Cache", response.headers)
+            hits.append(response.headers.get("X-Page-Cache") == "HIT")
             self.assertTrue(PRIVATE <= _directives(response), response.get("Cache-Control"))
+        self.assertEqual(hits, [False, True])
 
 
 @override_settings(

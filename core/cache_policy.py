@@ -123,6 +123,10 @@ QUERY_ALLOWLISTS: dict[str, frozenset[str]] = {
     "courses.views.site_project_gallery.site_project_gallery_view": frozenset(
         {"page", "course", "cohort", "project", "sort", "repos", *GALLERY_FACET_PARAMS}
     ),
+    # One assignment's submission list pages (intake 8885c3d4): the origin's
+    # anonymous page cache only; the route stays private at the edge.  An
+    # out-of-range or malformed page makes the response private.
+    "courses.views.site_project_gallery.project_gallery_view": frozenset({"page"}),
 }
 
 #: Every resolved Django view, classified.  Views join the registry at review

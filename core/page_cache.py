@@ -183,6 +183,11 @@ CACHEABLE_VIEWS = frozenset(
         "content.review_views.slack",
         "courses.views.course_list.course_list",
         "courses.views.site_project_gallery.site_project_gallery_view",
+        # One assignment's submission list (intake 8885c3d4): the anonymous
+        # render has no vote form, CSRF token or viewer flag; its rows are kept
+        # on the project's version (PAGE_DEPENDENCIES_ATTR), which a vote,
+        # submission or review replaces.
+        "courses.views.site_project_gallery.project_gallery_view",
         "courses.views.course.course_family_view",
         "courses.views.course.course_view",
         "courses.views.shared_course.shared_lesson_view",
@@ -425,6 +430,19 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     # other page leaves the opt-in family out and survives an import.
     "courses.views.site_project_gallery.site_project_gallery_view": ALL_FAMILIES,
     "courses.views.course.course_family_view": ALL_FAMILIES,
+    # A scored homework's statistics (intake 8885c3d4): its own rows are kept
+    # fresh by the homework's version (PAGE_DEPENDENCIES_ATTR,
+    # courses.versioned_cache); left in the courses family, every learner
+    # submission anywhere dropped every stats page.
+    "courses.views.homework_statistics.homework_statistics": (COURSE_CATALOGUE_FAMILY,),
+    # Votes, submissions and reviews are private writes: the project's version
+    # (courses.versioned_cache) refreshes the list; enrichment rows are the
+    # opt-in gallery family.
+    "courses.views.site_project_gallery.project_gallery_view": (
+        COURSE_CATALOGUE_FAMILY,
+        COURSES_FAMILY,
+        PROJECT_GALLERY_FAMILY,
+    ),
     "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
@@ -1081,6 +1099,7 @@ COUNT_FREE_VIEWS = frozenset(
         "courses.views.homework_statistics.homework_statistics",
         "courses.views.project_statistics.project_statistics",
         "courses.views.site_project_gallery.site_project_gallery_view",
+        "courses.views.site_project_gallery.project_gallery_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
         "courses.views.course_leaderboard.leaderboard_view",

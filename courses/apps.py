@@ -21,8 +21,10 @@ class CoursesConfig(AppConfig):
         )
         from courses.services.email_verification import on_account_email_confirmed
         from courses.services.member_home_cache import connect_member_home_invalidation
+        from courses.versioned_cache import connect_versioned_cache_invalidation
 
         email_confirmed.connect(
             on_account_email_confirmed, dispatch_uid="courses.email_verification.account_link"
         )
         connect_member_home_invalidation()
+        connect_versioned_cache_invalidation()
