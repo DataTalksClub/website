@@ -17,8 +17,10 @@ from onboarding.models import PendingIntent
 from . import appeals, services
 from .existing_member import WORKSPACE_URL, current_member
 from .forms import (
+    KNOWN_MEMBER_VOUCH_WARNING,
     VOUCH_WARNING,
     ApplicationForm,
+    KnownMemberVouchForm,
     LinkedInEvidenceForm,
     VouchForm,
     linkedin_post_lines,
@@ -238,7 +240,9 @@ def appeal(request):
 @require_http_methods(["GET", "HEAD", "POST"])
 def vouch(request, key):
     current = get_object_or_404(Application, vouch_key=key)
-    form = VouchForm(request.POST or None)
+    is_appeal = current.state == Application.State.BANNED and services.appealing(current)
+    form_class = KnownMemberVouchForm if is_appeal else VouchForm
+    form = form_class(request.POST or None)
     confirmed = False
     if request.method == "POST":
         if not request.user.is_authenticated:
@@ -251,9 +255,9 @@ def vouch(request, key):
         "slack_access/vouch.html",
         {
             "form": form,
-            "warning": VOUCH_WARNING,
+            "warning": KNOWN_MEMBER_VOUCH_WARNING if is_appeal else VOUCH_WARNING,
             "confirmed": confirmed,
-            "is_appeal": current.state == Application.State.BANNED and services.appealing(current),
+            "is_appeal": is_appeal,
             "pending": current.state == Application.State.PENDING and not current.sponsor_id,
             "automatic_approval": current.state == Application.State.APPROVED
             and current.approval_source == Application.VOUCH_APPROVAL,
@@ -269,7 +273,7 @@ def vouch(request, key):
 @require_http_methods(["GET", "HEAD", "POST"])
 def member_invite(request):
     member = services.active_member(request.user)
-    form = VouchForm(request.POST or None)
+    form = KnownMemberVouchForm(request.POST or None)
     invite_url = ""
     if request.method == "POST" and form.is_valid():
         token = signing.dumps(member.pk, salt="slack-member-invite")
@@ -283,7 +287,7 @@ def member_invite(request):
         "slack_access/invite.html",
         {
             "form": form,
-            "warning": VOUCH_WARNING,
+            "warning": KNOWN_MEMBER_VOUCH_WARNING,
             "invite_url": invite_url,
         },
     )

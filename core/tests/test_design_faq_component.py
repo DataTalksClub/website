@@ -52,6 +52,9 @@ DISCLOSURE_USERS = {
     "courses/templates/courses/dashboard.html",
     # The invite page's folded staff-only reward setup panel (not a question).
     "courses/templates/courses/referrals.html",
+    # A pending Slack request's sample post that asks for a vouch (#670): one
+    # quoted post carrying the request's own link, kept under its copy field.
+    "slack_access/templates/slack_access/_vouch_sharing.html",
 }
 #: Owner (2026-12-09): the /slack FAQ is being removed by the agent that owns
 #: that page, so it is not moved onto the section; drop this entry with it.

@@ -24,11 +24,34 @@ the questionnaire or email address.
 
 An existing, verified, active Slack member can sponsor an applicant through an
 invitation or a shareable vouch-request link. A site account alone does not prove
-Slack membership. The vouch page must display this before confirmation (#670):
+Slack membership. A member may vouch for a pending applicant they have not met,
+after checking that the applicant's public profile belongs to a real person. The
+vouch page must display this before the checkbox and the confirmation button
+(#670), with the owner's exact wording:
 
-> By vouching, you take responsibility for this person with your own Slack
-> account. If someone you vouched for is confirmed to be a spammer, both accounts
-> can be suspended. Only vouch for people you know and trust.
+> If you know this person, vouch only if you trust them to join. If you haven't
+> met them, look at their public profile and check that it belongs to a real
+> person before you decide. If you're unsure, leave the request unconfirmed. By
+> vouching, you take responsibility for this person with your own Slack account.
+> If someone you vouch for is confirmed to be a spammer, both accounts can be
+> suspended.
+
+The required acknowledgement then reads “I've checked who this person is and
+accept responsibility for vouching for them.” The member invitation page and the
+vouch page of a join-flow appeal keep the wording for a member who knows the
+person: both still need one.
+
+The pending request page provides a copyable public post using the per-request
+vouch link, never a single-use invitation. It keeps questionnaire answers
+private. The applicant supplies the public introduction and can share their
+profile so that a voucher can check it.
+
+A pending request that still awaits either route may receive one transactional
+follow-up explaining both, in the owner's wording
+(`email_templates/slack-pending-reminder.md`). It is not newsletter enrollment
+and does not recur: an operator queues it only for the batch the owner approved,
+and each request is checked again at enqueue
+(`_docs/runbooks/slack-pending-reminder.md`).
 
 Vouching requires an explicit acknowledgement and a CSRF-protected authenticated
 POST. Self-vouching, banned sponsors, replay that changes the accountable sponsor,

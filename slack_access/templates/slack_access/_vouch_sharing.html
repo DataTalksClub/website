@@ -1,0 +1,43 @@
+{% load static %}
+{% comment %}
+  The first way a pending Slack request gets approved (#670): the applicant's
+  own vouch link, and a sample post that carries it.
+
+  The link is the request's per-application vouch URL and nothing else: never
+  the single-use invitation, and none of the questionnaire answers (those stay
+  on the vouch page's far side, visible to staff only). A member who has not
+  met the applicant can read their public profile and still vouch, so the
+  sample post asks in public. It is the owner's text with the link in place of
+  its placeholder, folded away behind its heading (the design system's
+  disclosure fold) so the one next step, copying the link, stays on top.
+
+  ``vouch_sharing.js`` turns each ``[data-vouch-copy]`` region into a
+  design-system ``.copy-field`` and gives it its copy button; the buttons live
+  in a ``<template>`` so that without JavaScript nothing is drawn that cannot
+  work (the link stays selectable in its field and the post stays readable).
+{% endcomment %}
+<h2>Option 1: ask a member to vouch for you</h2>
+<p>Share your vouch link with a DataTalks.Club Slack member. If you haven't met, they can check your public profile before deciding. Your application answers stay private.</p>
+<div data-vouch-copy data-vouch-link-field>
+  <input class="field-input" type="text" aria-label="Your vouch link" value="{{ vouch_url }}" readonly data-copy-value>
+  <template><button class="cta cta-compact cta-secondary interactive-lift" type="button">Copy vouch link</button></template>
+  <span class="sr-only" role="status"></span>
+</div>
+<div class="faq-panel panel panel-outlined">
+  <details class="faq-fold" data-vouch-copy>
+    <summary class="faq-fold-summary">
+      <h3 class="faq-question-title">Sample post to ask for a vouch</h3>
+      <span class="faq-fold-marker" aria-hidden="true"></span>
+    </summary>
+    <div class="prose faq-answer">
+      {# One paragraph per copied line, written tight: the script copies each line's own text. #}
+      <blockquote data-copy-value>
+        <p>Hey everyone! I'm [name], and I [say a little about what you do]. I'd like to join the DataTalks.Club Slack to [say what you want to learn or discuss]. If you're already a member and feel comfortable vouching for me, would you use my vouch link?</p>
+        <p>{{ vouch_url }}</p>
+      </blockquote>
+      <template><button class="cta cta-compact cta-secondary interactive-lift" type="button">Copy sample post</button></template>
+      <span class="sr-only" role="status"></span>
+    </div>
+  </details>
+</div>
+<script src="{% static 'slack_access/vouch_sharing.js' %}" defer></script>

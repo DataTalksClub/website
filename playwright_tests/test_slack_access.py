@@ -60,7 +60,9 @@ def test_slack_forms_submit_with_browser_csrf_and_private_redirect(
 
     _sign_in(page, live_server, sponsor)
     page.goto(live_server.url + reverse("slack-access:vouch", args=[application.vouch_key]))
-    page.get_by_label("I know this person and accept this responsibility.").check()
+    page.get_by_label(
+        "I've checked who this person is and accept responsibility for vouching for them."
+    ).check()
     page.get_by_role("button", name="Confirm my vouch", exact=True).click()
     expect(page.get_by_text("Your vouch is recorded.", exact=False)).to_be_visible()
     application.refresh_from_db()

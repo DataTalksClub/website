@@ -6,6 +6,13 @@ from . import services
 from .models import Application
 
 VOUCH_WARNING = (
+    "If you know this person, vouch only if you trust them to join. "
+    "If you haven't met them, look at their public profile and check that it belongs to a "
+    "real person before you decide. If you're unsure, leave the request unconfirmed. "
+    "By vouching, you take responsibility for this person with your own Slack account. "
+    "If someone you vouch for is confirmed to be a spammer, both accounts can be suspended."
+)
+KNOWN_MEMBER_VOUCH_WARNING = (
     "By vouching, you take responsibility for this person with your own Slack account. "
     "If someone you vouched for is confirmed to be a spammer, both accounts can be suspended. "
     "Only vouch for people you know and trust."
@@ -41,7 +48,7 @@ class ApplicationForm(forms.ModelForm):
 
 class VouchForm(forms.Form):
     acknowledge = forms.BooleanField(
-        label="I know this person and accept this responsibility.",
+        label="I've checked who this person is and accept responsibility for vouching for them.",
         help_text="Confirm only after reading the responsibility warning.",
         widget=forms.CheckboxInput(
             attrs={
@@ -50,6 +57,12 @@ class VouchForm(forms.Form):
             }
         ),
     )
+
+
+class KnownMemberVouchForm(VouchForm):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["acknowledge"].label = "I know this person and accept this responsibility."
 
 
 class LinkedInEvidenceForm(forms.Form):

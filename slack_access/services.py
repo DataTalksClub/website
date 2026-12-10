@@ -13,10 +13,11 @@ from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
-from accounts.identity_resolution import identity_state_eligible
+from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES, identity_state_eligible
 from accounts.identity_values import normalize_account_email
 from accounts.services.email_verification import is_account_email_verified
 from accounts.studio_authorization import has_explicit_permission
+from accounts_ext.models import IdentityState
 from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
@@ -54,6 +55,25 @@ def _verified(user):
         or not is_account_email_verified(user, user.email)
     ):
         raise PermissionDenied("A verified active account is required.")
+
+
+def lock_pending_reminder_recipient(user_id):
+    """Keep the current verified address and identity stable until enqueue commits."""
+    user = get_user_model().objects.select_for_update().filter(pk=user_id).first()
+    if user is None or not user.is_active:
+        return None
+    identity = IdentityState.objects.select_for_update().filter(user_id=user_id).first()
+    if identity is not None and identity.identity_state not in IDENTITY_ELIGIBLE_STATES:
+        return None
+    email = normalize_account_email(user.email)
+    if (
+        email
+        and EmailAddress.objects.select_for_update()
+        .filter(user_id=user_id, email__iexact=email, verified=True)
+        .exists()
+    ):
+        return user, email
+    return None
 
 
 def _verified_unbanned(user):
