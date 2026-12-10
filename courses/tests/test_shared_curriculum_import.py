@@ -226,9 +226,7 @@ class SharedCurriculumImportTests(TestCase):
         snapshot = fixture_snapshot()
         start = snapshot["course.yaml"].index(b"progression:\n")
         end = snapshot["course.yaml"].index(b"outcome:", start)
-        snapshot["course.yaml"] = (
-            snapshot["course.yaml"][:start] + snapshot["course.yaml"][end:]
-        )
+        snapshot["course.yaml"] = snapshot["course.yaml"][:start] + snapshot["course.yaml"][end:]
 
         import_course_repository_curriculum(make_command(snapshot, commit_sha="e" * 40))
 
@@ -242,9 +240,7 @@ class SharedCurriculumImportTests(TestCase):
         self.assertEqual(cohort_2025.curriculum_source, "github_archive")
         self.assertEqual(cohort_2025.curriculum_format, "legacy")
         self.assertIsNone(cohort_2025.shared_curriculum)
-        self.assertEqual(
-            CohortSharedModule.objects.filter(cohort=cohort_2025).count(), 0
-        )
+        self.assertEqual(CohortSharedModule.objects.filter(cohort=cohort_2025).count(), 0)
         self.assertEqual(cohort_2025.archive_notice_path, "cohorts/2025/README.md")
         self.assertEqual(cohort_2025.archive_commit_sha, COMMIT_SHA)
         self.assertEqual(
@@ -255,11 +251,7 @@ class SharedCurriculumImportTests(TestCase):
         )
         # Only the explicitly mapped archive homework is registered; the
         # archive's opaque module/lesson tree created zero rows.
-        self.assertTrue(
-            Homework.objects.filter(
-                course=cohort_2025, slug="hw-old"
-            ).exists()
-        )
+        self.assertTrue(Homework.objects.filter(course=cohort_2025, slug="hw-old").exists())
         self.assertEqual(SharedLesson.objects.count(), 2)
 
     def test_relative_assets_are_stored_and_rewritten(self) -> None:
@@ -289,9 +281,7 @@ class SharedCurriculumImportTests(TestCase):
             b"---\nvideo_url: https://www.youtube.com/watch?v=fixture-intro\n---\n\n"
             b"# Introduction\n\nUpdated body.\n"
         )
-        import_course_repository_curriculum(
-            make_command(snapshot, commit_sha="d" * 40)
-        )
+        import_course_repository_curriculum(make_command(snapshot, commit_sha="d" * 40))
 
         self.assertEqual(SharedLesson.objects.count(), 2)
         lesson = SharedLesson.objects.get(slug="01-lesson")
@@ -310,18 +300,14 @@ class SharedCurriculumImportTests(TestCase):
         self.import_fixture()
         snapshot = fixture_snapshot()
         for key in [key for key in snapshot if key.startswith("01-agentic-rag/")]:
-            snapshot["01-renamed-rag/" + key.removeprefix("01-agentic-rag/")] = (
-                snapshot.pop(key)
-            )
-        snapshot["01-renamed-rag/module.yaml"] = snapshot[
-            "01-renamed-rag/module.yaml"
-        ].replace(b"01-agentic-rag", b"01-renamed-rag")
-        snapshot["cohorts/2026/cohort.yaml"] = snapshot[
-            "cohorts/2026/cohort.yaml"
-        ].replace(b"module: 01-agentic-rag", b"module: 01-renamed-rag")
-        snapshot["cohorts/2026/cohort.yaml"] = snapshot[
-            "cohorts/2026/cohort.yaml"
-        ].replace(
+            snapshot["01-renamed-rag/" + key.removeprefix("01-agentic-rag/")] = snapshot.pop(key)
+        snapshot["01-renamed-rag/module.yaml"] = snapshot["01-renamed-rag/module.yaml"].replace(
+            b"01-agentic-rag", b"01-renamed-rag"
+        )
+        snapshot["cohorts/2026/cohort.yaml"] = snapshot["cohorts/2026/cohort.yaml"].replace(
+            b"module: 01-agentic-rag", b"module: 01-renamed-rag"
+        )
+        snapshot["cohorts/2026/cohort.yaml"] = snapshot["cohorts/2026/cohort.yaml"].replace(
             b"cohorts/2026/homework/01-agentic-rag/",
             b"cohorts/2026/homework/01-renamed-rag/",
         )
@@ -332,15 +318,11 @@ class SharedCurriculumImportTests(TestCase):
             "cohorts/2026/homework/01-agentic-rag/homework.md"
         )
 
-        import_course_repository_curriculum(
-            make_command(snapshot, commit_sha="e" * 40)
-        )
+        import_course_repository_curriculum(make_command(snapshot, commit_sha="e" * 40))
 
         # Same stable ID keeps its database identity; the old slug is gone and
         # an explicit CurriculumRouteAlias is the only bridge for old links.
-        module = SharedModule.objects.get(
-            source_content_id="22222222-2222-4222-8222-222222222222"
-        )
+        module = SharedModule.objects.get(source_content_id="22222222-2222-4222-8222-222222222222")
         self.assertEqual(module.slug, "01-renamed-rag")
 
     def test_missing_asset_fails_atomically_leaving_previous_rows(self) -> None:
@@ -354,9 +336,7 @@ class SharedCurriculumImportTests(TestCase):
         )
 
         with self.assertRaises(CurriculumImportError) as raised:
-            import_course_repository_curriculum(
-                make_command(snapshot, commit_sha="f" * 40)
-            )
+            import_course_repository_curriculum(make_command(snapshot, commit_sha="f" * 40))
         self.assertEqual(raised.exception.code, "shared_asset_reference_missing")
         # The previously imported current graph is intact.
         self.assertEqual(SharedModule.objects.count(), 1)
@@ -395,12 +375,10 @@ class SharedCurriculumImportTests(TestCase):
         ]
         for key in [key for key in snapshot if key.startswith("01-agentic-rag/")]:
             snapshot.pop(key)
-        snapshot["cohorts/2026/cohort.yaml"] = snapshot[
-            "cohorts/2026/cohort.yaml"
-        ].replace(b"module: 01-agentic-rag", b"module: 02-replacement")
-        snapshot["cohorts/2026/cohort.yaml"] = snapshot[
-            "cohorts/2026/cohort.yaml"
-        ].replace(
+        snapshot["cohorts/2026/cohort.yaml"] = snapshot["cohorts/2026/cohort.yaml"].replace(
+            b"module: 01-agentic-rag", b"module: 02-replacement"
+        )
+        snapshot["cohorts/2026/cohort.yaml"] = snapshot["cohorts/2026/cohort.yaml"].replace(
             b"cohorts/2026/homework/01-agentic-rag/",
             b"cohorts/2026/homework/02-replacement/",
         )
@@ -410,12 +388,8 @@ class SharedCurriculumImportTests(TestCase):
         snapshot["cohorts/2026/homework/02-replacement/homework.md"] = snapshot.pop(
             "cohorts/2026/homework/01-agentic-rag/homework.md"
         )
-        import_course_repository_curriculum(
-            make_command(snapshot, commit_sha="2" * 40)
-        )
-        module = SharedModule.objects.get(
-            source_content_id="22222222-2222-4222-8222-222222222222"
-        )
+        import_course_repository_curriculum(make_command(snapshot, commit_sha="2" * 40))
+        module = SharedModule.objects.get(source_content_id="22222222-2222-4222-8222-222222222222")
         self.assertFalse(module.published)
         self.assertIsNotNone(module.retired_at)
         replacement = SharedModule.objects.get(
@@ -423,3 +397,83 @@ class SharedCurriculumImportTests(TestCase):
         )
         self.assertTrue(replacement.published)
         self.assertIsNone(replacement.retired_at)
+
+    def test_relative_lesson_and_module_links_are_rewritten_on_import(self) -> None:
+        snapshot = fixture_snapshot()
+        # Add a second module so cross-module links can resolve.
+        snapshot["02-evaluation/module.yaml"] = (
+            b"schema_version: 2\n"
+            b'content_id: "29999999-9999-4999-8999-999999999999"\n'
+            b"slug: 02-evaluation\n"
+            b"title: Evaluation\n"
+            b"units:\n"
+            b"  - path: 01-eval.md\n"
+            b'    content_id: "38888888-8888-4888-8888-888888888888"\n'
+            b"    slug: 01-eval\n"
+            b"    title: Evaluation Basics\n"
+        )
+        snapshot["02-evaluation/01-eval.md"] = b"# Evaluation Basics\n\nEval body.\n"
+        snapshot["01-agentic-rag/01-lesson.md"] = (
+            b"---\nvideo_url: https://www.youtube.com/watch?v=fixture-intro\n---\n\n"
+            b"# Introduction\n\n"
+            b"Next: [Practice](02-practice.md) and [Seeds](./02-practice.md#seeds).\n\n"
+            b"Back to [Overview](README.md).\n\n"
+            b"Later: [Eval](../02-evaluation/01-eval.md) and [Eval Mod](../02-evaluation/).\n\n"
+            b"External: [Docs](https://example.com/guide.md).\n\n"
+            b"```markdown\n"
+            b"[Fenced](02-practice.md)\n"
+            b"```\n"
+        )
+
+        import_course_repository_curriculum(make_command(snapshot, commit_sha="3" * 40))
+
+        lesson = SharedLesson.objects.get(slug="01-lesson")
+        self.assertIn(
+            'href="/courses/llm-zoomcamp/01-agentic-rag/02-practice"',
+            lesson.rendered_html,
+        )
+        self.assertIn(
+            'href="/courses/llm-zoomcamp/01-agentic-rag/02-practice#seeds"',
+            lesson.rendered_html,
+        )
+        self.assertIn(
+            'href="/courses/llm-zoomcamp/01-agentic-rag"',
+            lesson.rendered_html,
+        )
+        self.assertIn(
+            'href="/courses/llm-zoomcamp/02-evaluation/01-eval"',
+            lesson.rendered_html,
+        )
+        self.assertIn(
+            'href="/courses/llm-zoomcamp/02-evaluation"',
+            lesson.rendered_html,
+        )
+        self.assertIn('href="https://example.com/guide.md"', lesson.rendered_html)
+        self.assertIn("[Fenced](02-practice.md)", lesson.content_markdown)
+        self.assertNotIn('href="02-practice.md"', lesson.rendered_html)
+
+    def test_migration_rewrites_stored_shared_lesson_links(self) -> None:
+        import importlib
+
+        from django.apps import apps
+
+        self.import_fixture()
+        lesson = SharedLesson.objects.get(slug="01-lesson")
+        lesson.content_markdown = "Next: [Practice](02-practice.md)."
+        lesson.rendered_html = '<p>Next: <a href="02-practice.md">Practice</a>.</p>'
+        lesson.save(update_fields=["content_markdown", "rendered_html"])
+
+        migration_mod = importlib.import_module(
+            "courses.migrations.0081_rewrite_shared_lesson_md_links"
+        )
+        migration_mod.rewrite_stored_shared_curriculum_links(apps, None)
+
+        lesson.refresh_from_db()
+        self.assertIn(
+            "[Practice](/courses/llm-zoomcamp/01-agentic-rag/02-practice)",
+            lesson.content_markdown,
+        )
+        self.assertIn(
+            'href="/courses/llm-zoomcamp/01-agentic-rag/02-practice"',
+            lesson.rendered_html,
+        )

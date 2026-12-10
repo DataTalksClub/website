@@ -7,7 +7,7 @@ import json
 import logging
 import posixpath
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from datetime import date, datetime
 from pathlib import PurePosixPath
@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from community_base.coursework.models import ReviewCriteriaSet
+from community_base.curriculum.md_links import MODULE_OVERVIEW_SENTINEL, rewrite_md_links
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
@@ -865,10 +866,23 @@ class _CurriculumImporter:
             existing,
             {module.content_id: index for index, module in enumerate(self.command.source.modules)},
         )
+        course_slug = shared_curriculum.course.slug
+        unit_lookup = self._build_shared_unit_lookup()
         for position, module_source in enumerate(self.command.source.modules):
             incoming_ids.add(module_source.content_id)
-            shared_module = self._upsert_shared_module(shared_curriculum, module_source, position)
-            self._upsert_shared_lessons(shared_module, module_source)
+            shared_module = self._upsert_shared_module(
+                shared_curriculum,
+                module_source,
+                position,
+                course_slug=course_slug,
+                unit_lookup=unit_lookup,
+            )
+            self._upsert_shared_lessons(
+                shared_module,
+                module_source,
+                course_slug=course_slug,
+                unit_lookup=unit_lookup,
+            )
         # Source-scoped soft retirement: removed modules stay as inactive rows
         # for rollback/audit and never disappear under existing read state.
         stale_modules = SharedModule.objects.filter(
@@ -896,25 +910,60 @@ class _CurriculumImporter:
             return source.slug
         return _MODULE_SLUG_NUMERIC_PREFIX.sub("", source.slug)
 
+    def _build_shared_unit_lookup(self) -> dict[str, dict[str, Any]]:
+        """Build the nested module/unit lookup for ``rewrite_md_links``."""
+
+        lookup: dict[str, dict[str, Any]] = {}
+        for module_source in self.command.source.modules:
+            mod_slug = self._shared_module_slug(module_source)
+            dir_name = PurePosixPath(module_source.source_path).parent.name or mod_slug
+            files: dict[str, str] = {"README.md": MODULE_OVERVIEW_SENTINEL}
+            for unit_source in module_source.units:
+                filename = PurePosixPath(unit_source.source_path).name
+                if filename:
+                    files[filename] = unit_source.slug
+                files.setdefault(f"{unit_source.slug}.md", unit_source.slug)
+            lookup[mod_slug] = {
+                "dir_name": dir_name,
+                "files": files,
+                "children": {},
+            }
+        return lookup
+
     def _upsert_shared_module(
         self,
         shared_curriculum: SharedCurriculum,
         source: ModuleSource,
         position: int,
+        *,
+        course_slug: str = "",
+        unit_lookup: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> SharedModule:
         source_id = source.content_id
+        module_slug = self._shared_module_slug(source)
+        overview_markdown = (
+            rewrite_md_links(
+                source.overview_markdown,
+                course_slug=course_slug,
+                module_slug=module_slug,
+                unit_lookup=unit_lookup,
+                source_path=source.source_path,
+            )
+            if source.overview_markdown
+            else ""
+        )
         shared_module, created = _update_or_create_if_changed(
             SharedModule,
             curriculum=shared_curriculum,
             source_content_id=source_id,
             defaults={
-                "slug": self._shared_module_slug(source),
+                "slug": module_slug,
                 "title": source.title,
                 "summary": source.summary,
                 "position": position,
-                "overview_markdown": source.overview_markdown or "",
+                "overview_markdown": overview_markdown,
                 "overview_rendered_html": (
-                    render_markdown(source.overview_markdown) if source.overview_markdown else ""
+                    render_markdown(overview_markdown) if overview_markdown else ""
                 ),
                 **self._module_overview_fields(source),
                 "published": True,
@@ -1026,7 +1075,14 @@ class _CurriculumImporter:
             return self._readme_target_url(module_dir, "code/", set())
         return ""
 
-    def _upsert_shared_lessons(self, shared_module: SharedModule, source: ModuleSource) -> None:
+    def _upsert_shared_lessons(
+        self,
+        shared_module: SharedModule,
+        source: ModuleSource,
+        *,
+        course_slug: str = "",
+        unit_lookup: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> None:
         incoming_ids = {unit.content_id for unit in source.units}
         existing = SharedLesson.objects.filter(module=shared_module)
         _stage_if_reordered(
@@ -1039,6 +1095,8 @@ class _CurriculumImporter:
                 unit_source,
                 position,
                 summary=descriptions.get(unit_source.slug, ""),
+                course_slug=course_slug,
+                unit_lookup=unit_lookup,
             )
             self.counts["shared_lessons"] += 1
         stale_lessons = SharedLesson.objects.filter(module=shared_module).exclude(
@@ -1166,6 +1224,8 @@ class _CurriculumImporter:
         position: int,
         *,
         summary: str = "",
+        course_slug: str = "",
+        unit_lookup: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> SharedLesson:
         source_id = unit_source.content_id
         module_dir = str(PurePosixPath(unit_source.source_path).parent)
@@ -1197,6 +1257,14 @@ class _CurriculumImporter:
         # escaping reference fails the whole import atomically.
         asset_paths = self._import_shared_assets(shared_lesson, unit_source, module_dir)
         markdown = _rewrite_image_references(unit_source.markdown, asset_paths)
+        if course_slug and unit_lookup is not None:
+            markdown = rewrite_md_links(
+                markdown,
+                course_slug=course_slug,
+                module_slug=shared_module.slug,
+                unit_lookup=unit_lookup,
+                source_path=unit_source.source_path,
+            )
         for field, value in defaults.items():
             setattr(shared_lesson, field, value)
         shared_lesson.content_markdown = markdown
