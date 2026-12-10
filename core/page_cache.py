@@ -557,27 +557,34 @@ def _tokens_with_companions() -> dict[str, str] | None:
     """
 
     keys = _all_generation_keys()
-    try:
-        from core.shared_public_cache import token_companion_keys
-
-        companions = token_companion_keys()
-    except Exception:
-        companions = []
+    companions = _companion_keys()
     try:
         found = _backend().get_many([*keys, *companions])
-        if companions:
-            from core.request_cache import current_memo
-
-            memo = current_memo()
-            if memo is not None:
-                memo[COMPANION_MEMO_KEY] = {key: found.get(key) for key in companions}
+        _remember_companions(found, companions)
         return _seed_tokens(found, keys)
     except Exception:  # A cache backend outage renders normally.
         return None
 
 
-def _remember_tokens(found: dict[str, Any]) -> None:
-    """Memoise the tokens a page-cache lookup already read, when it read them all."""
+def _companion_keys() -> list[str]:
+    try:
+        from core.shared_public_cache import token_companion_keys
+
+        return token_companion_keys()
+    except Exception:
+        return []
+
+
+def _remember_companions(found: dict[str, Any], companions: list[str]) -> None:
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if companions and memo is not None:
+        memo[COMPANION_MEMO_KEY] = {key: found.get(key) for key in companions}
+
+
+def _remember_tokens(found: dict[str, Any], companions: tuple[str, ...] | list[str] = ()) -> None:
+    """Memoise the tokens (and companions) a page-cache lookup already read."""
 
     from core.request_cache import current_memo
 
@@ -585,6 +592,7 @@ def _remember_tokens(found: dict[str, Any]) -> None:
     keys = _all_generation_keys()
     if memo is not None and all(found.get(key) for key in keys):
         memo[_GENERATION_MEMO_KEY] = {key: found[key] for key in keys}
+        _remember_companions(found, list(companions))
 
 
 def _forget_generation() -> None:
@@ -1257,12 +1265,17 @@ QUERY_READ_KEYS: dict[str, frozenset[str]] = {
     "content.review_views.faq_course": frozenset(),
     "content.review_views.slack": frozenset(),
     "courses.views.course_list.course_list": frozenset(),
-    # ``?invite=`` records the invite visit in the session; ``?cohort=``
-    # selects (and remembers) the delivery on the course and lesson pages.
-    "courses.views.course.course_family_view": frozenset({"invite", "cohort"}),
-    "courses.views.course.course_view": frozenset({"invite", "cohort"}),
-    "courses.views.shared_course.shared_lesson_view": frozenset({"cohort"}),
-    "courses.views.shared_course.shared_module_view": frozenset({"cohort"}),
+    # ``?ref=`` (``courses.services.invite_links.INVITE_QUERY_PARAM``; listed
+    # as ``invite`` until fa3ac061, so an anonymous invite visit was served
+    # the stored page and never recorded) records the visit in the session.
+    # ``?cohort=`` is read nowhere since fed3a200 (a cohort lives only in the
+    # URL path, ``courses.services.course_context``), so a lesson or module
+    # URL carrying it is the bare page (intake fa3ac061: 85 full renders a
+    # night).  Module URLs resolve to ``course_view``.
+    "courses.views.course.course_family_view": frozenset({"ref"}),
+    "courses.views.course.course_view": frozenset({"ref"}),
+    "courses.views.shared_course.shared_lesson_view": frozenset(),
+    "courses.views.shared_course.shared_module_view": frozenset(),
     "courses.views.course_leaderboard.leaderboard_view": frozenset({"page"}),
 }
 
@@ -1617,14 +1630,16 @@ def cached_response(
 
     family_keys = [_family_key(family) for family in families]
     generation_keys = _all_generation_keys()
+    companions = _companion_keys()
     try:
-        # One round trip for the entry, every generation and the count mark.
-        found = _backend().get_many([key, _COUNTS_CHANGED_KEY, *generation_keys])
+        # One round trip for the entry, every generation, the count mark and
+        # the page's shared prefetch manifest (intake fa3ac061).
+        found = _backend().get_many([key, _COUNTS_CHANGED_KEY, *generation_keys, *companions])
     except Exception:  # A cache backend outage renders normally.
         logger.warning("anonymous page cache lookup failed", exc_info=True)
         return None
     # A miss renders next; its shared values and its store reuse this read.
-    _remember_tokens(found)
+    _remember_tokens(found, companions)
     entry = found.get(key)
     if not isinstance(entry, dict):
         return None
@@ -1749,6 +1764,12 @@ class AnonymousPageCacheMiddleware:
             getattr(request, "session", None), "modified", True
         )
         ttl = view_ttl(view_path)
+        if getattr(response, COUNT_FREE_RESPONSE_ATTR, False):
+            # No count on the page can still move (a past event, a person with
+            # only past events): it changes only with a content write, which
+            # bumps its generation, so it is kept as long as the edge keeps it
+            # (intake fa3ac061: past events lived an hour here, a day there).
+            ttl = max(ttl, RELEASE_STABLE_PAGE_TTL_SECONDS)
         ttl_cap = getattr(request, PAGE_TTL_CAP_ATTR, None)
         if isinstance(ttl_cap, int):
             ttl = min(ttl, ttl_cap)

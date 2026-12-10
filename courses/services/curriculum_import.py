@@ -450,6 +450,19 @@ def _stage_if_reordered(queryset: Any, targets: Mapping[Any, int]) -> None:
     queryset.update(position=F("position") + offset)
 
 
+def _note_update(model: type[Any], count: int) -> None:
+    """A queryset update sends no ``post_save``: bump the page caches when rows changed.
+
+    Lesson and module values live 24 h in the shared cache (intake fa3ac061),
+    so a sync that only retires a lesson must still refresh them at once.
+    """
+
+    if count:
+        from core.page_cache import note_model_write
+
+        note_model_write(model)
+
+
 class _CurriculumImporter:
     def __init__(self, command: CurriculumImportCommand) -> None:
         self.command = command
@@ -512,9 +525,12 @@ class _CurriculumImporter:
         """Reconcile repository-owned copy onto existing legacy syllabus rows."""
 
         for source in self.command.source.course.homework_summaries:
-            Homework.objects.filter(course__course=course, slug=source.slug).exclude(
-                description=source.summary
-            ).update(description=source.summary)
+            _note_update(
+                Homework,
+                Homework.objects.filter(course__course=course, slug=source.slug)
+                .exclude(description=source.summary)
+                .update(description=source.summary),
+            )
 
     def _provenance(self, source: object, path: str, content_id: str) -> dict[str, object]:
         if (
@@ -859,13 +875,13 @@ class _CurriculumImporter:
             source_content_id__isnull=False,
         ).exclude(source_content_id__in=incoming_ids)
         now = timezone.now()
-        stale_modules.update(published=False, retired_at=now)
+        _note_update(SharedModule, stale_modules.update(published=False, retired_at=now))
         stale_lessons = SharedLesson.objects.filter(
             module__curriculum=shared_curriculum,
             module__source_content_id__isnull=False,
             source_content_id__isnull=False,
         ).exclude(module__source_content_id__in=incoming_ids)
-        stale_lessons.update(published=False, retired_at=now)
+        _note_update(SharedLesson, stale_lessons.update(published=False, retired_at=now))
 
     def _shared_module_slug(self, source: ModuleSource) -> str:
         """Return the published slug for one shared module.
@@ -1027,7 +1043,9 @@ class _CurriculumImporter:
         stale_lessons = SharedLesson.objects.filter(module=shared_module).exclude(
             source_content_id__in=incoming_ids
         )
-        stale_lessons.update(published=False, retired_at=timezone.now())
+        _note_update(
+            SharedLesson, stale_lessons.update(published=False, retired_at=timezone.now())
+        )
 
     def _asset_references(self, unit_source: UnitSource) -> list[tuple[str, bool]]:
         """Relative image references plus declared code sources of one lesson.

@@ -17,7 +17,7 @@ from django.db import connection
 from django.db.models import Count, Q
 from django.urls import reverse
 
-from core.shared_public_cache import shared_public_value
+from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from core.ttl_cache import SharedTTLCache
 from courses.models import (
     CohortSharedModule,
@@ -200,7 +200,9 @@ def rail_placement(course, module: SharedModule, delivery_cohort):
         )
 
     # Public ids only: which cohort runs the module is the same for everyone.
-    return shared_public_value("rail-placement", build, parts=(module_id, cohort_id))
+    return shared_public_value(
+        "rail-placement", build, parts=(module_id, cohort_id), ttl=CONTENT_VALUE_TTL_SECONDS
+    )
 
 
 def lessons_of(module: SharedModule) -> list[SharedLesson]:
@@ -213,4 +215,5 @@ def lessons_of(module: SharedModule) -> list[SharedLesson]:
             ).order_by("position", "id")
         ),
         parts=(module_id,),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
     )

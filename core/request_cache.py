@@ -50,10 +50,43 @@ def bind_request_memo(read_path: str | None = None) -> Token:
     return _request_memo.set({READ_PATH_MEMO_KEY: read_path} if read_path else {})
 
 
-def reset_request_memo(token: Token) -> None:
-    """Release one request's memo dict."""
+#: Memo key holding callbacks to run once when the request's memo is released.
+_END_CALLBACKS_MEMO_KEY = ("core.request_cache", "end_callbacks")
 
-    _request_memo.reset(token)
+
+def on_request_end(key: Hashable, callback: Callable[[], None]) -> bool:
+    """Run ``callback`` once when this request's memo is released.
+
+    ``key`` deduplicates: a second registration under the same key is a
+    no-op.  Returns ``False`` (and registers nothing) outside a request, so
+    the caller does its work at once instead.  ``core.shared_public_cache``
+    writes a request's built values and its page's prefetch manifest here in
+    one round trip instead of one write per value (intake fa3ac061).
+    """
+
+    memo = _request_memo.get()
+    if memo is None:
+        return False
+    callbacks = memo.setdefault(_END_CALLBACKS_MEMO_KEY, {})
+    callbacks.setdefault(key, callback)
+    return True
+
+
+def reset_request_memo(token: Token) -> None:
+    """Run the request's end callbacks, then release its memo dict."""
+
+    memo = _request_memo.get()
+    callbacks = memo.pop(_END_CALLBACKS_MEMO_KEY, None) if memo is not None else None
+    try:
+        for callback in (callbacks or {}).values():
+            try:
+                callback()
+            except Exception:  # An end-of-request write must never fail the response.
+                import logging
+
+                logging.getLogger(__name__).warning("request end callback failed", exc_info=True)
+    finally:
+        _request_memo.reset(token)
 
 
 def memoized[T](key: Hashable, compute: Callable[[], T]) -> T:
