@@ -48,9 +48,6 @@ PLAYWRIGHT_EXCLUSIONS: Final = (
 ADOPTION_INTEGRATION_PYTHON: Final = (
     # Survey sign-up-to-fill (issue 596): the confirmed-address account resolver.
     "accounts/services/confirmed_accounts.py",
-    # Slack profile step (intake 2955fb98): the X profile link helper and its test.
-    "accounts/profile_links.py",
-    "courses/tests/test_public_profile_x_link.py",
     "courses/wrapped_statistics/events.py",
     "courses/wrapped_statistics/share.py",
     "courses/tests/test_wrapped_share.py",

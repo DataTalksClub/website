@@ -489,9 +489,6 @@ module = [
     "accounts.checks",
     # Survey sign-up-to-fill (issue 596).
     "accounts.services.confirmed_accounts",
-    # Slack profile step (intake 2955fb98).
-    "accounts.profile_links",
-    "courses.tests.test_public_profile_x_link",
     "accounts.tests.provider_fixtures",
     "accounts.tests.test_account_entry",
     "accounts.tests.test_unconfigured_provider",
