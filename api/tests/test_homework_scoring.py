@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from community_base.jobs.models import JobIntent
 from django.utils import timezone
 
 from api.tests.homework_api_base import HomeworkAPITestBase
@@ -18,6 +19,13 @@ class HomeworkScoringAPITestCase(HomeworkAPITestBase):
         self._assert_homework_score_response(response)
         submission.refresh_from_db()
         self.assertEqual(submission.total_score, 2)
+        intents = JobIntent.objects.filter(
+            handler="coursework.deadline_action",
+            payload={"action": "homework_results", "target_id": homework.pk},
+        )
+        self.assertEqual(intents.count(), 1)
+        self.assertEqual(self.client.post(url).status_code, 400)
+        self.assertEqual(intents.count(), 1)
 
     def test_score_homework_by_slug_blocked_when_closed(self):
         homework = self._create_homework(

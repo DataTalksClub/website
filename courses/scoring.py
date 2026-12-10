@@ -4,7 +4,11 @@ from dataclasses import dataclass
 from enum import Enum
 from time import time
 
-from community_base.coursework.deadlines import effective_deadline
+from community_base.coursework.deadlines import (
+    DeadlineStage,
+    effective_deadline,
+    queue_deadline_followups,
+)
 from django.db import transaction
 from django.utils import timezone
 
@@ -168,6 +172,8 @@ def _score_and_persist_homework_submissions(homework_id):
 def score_homework_submissions(
     homework_id: str,
     force: bool = False,
+    *,
+    notify: bool = False,
 ) -> tuple[HomeworkScoringStatus, str]:
     with transaction.atomic():
         t0 = time()
@@ -200,6 +206,8 @@ def score_homework_submissions(
         assignment_statistics.serialize_homework_statistics_writes(homework.pk)
         _score_and_persist_homework_submissions(homework_id)
         _mark_homework_scored(homework)
+        if notify:
+            queue_deadline_followups(DeadlineStage.HOMEWORK, homework.pk)
         record_event(
             "homework.scored",
             properties={

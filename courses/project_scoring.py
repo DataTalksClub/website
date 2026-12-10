@@ -1,7 +1,11 @@
 import logging
 from time import time
 
-from community_base.coursework.deadlines import effective_deadline
+from community_base.coursework.deadlines import (
+    DeadlineStage,
+    effective_deadline,
+    queue_deadline_followups,
+)
 from django.db import transaction
 from django.utils import timezone
 
@@ -127,6 +131,8 @@ def _score_project_with_reviews(project, peer_reviews):
 
 def score_project(
     project: Project,
+    *,
+    notify: bool = False,
 ) -> tuple[project_assignment.ProjectActionStatus, str]:
     with transaction.atomic():
         t0 = time()
@@ -162,6 +168,8 @@ def score_project(
             )
             return (project_assignment.ProjectActionStatus.FAIL, str(error))
 
+        if notify:
+            queue_deadline_followups(DeadlineStage.PROJECT_REVIEW, project.pk)
         t_end = time()
 
         logger.info(f"Project {project.id} scored in {t_end - t0:.2f} seconds.")

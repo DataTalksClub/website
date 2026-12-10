@@ -271,7 +271,7 @@
                   </button>
                 </form>
                 {% if hw.can_score %}
-                  <form method="post" action="{% url 'studio_courses_homework_score' course.slug hw.slug %}" data-confirm-message="Score all submissions for {{ hw.title }}?">
+                  <form method="post" action="{% url 'studio_courses_homework_score' course.slug hw.slug %}" data-confirm-message="Score all submissions for {{ hw.title }} and notify learners?">
                     {% csrf_token %}
                     <button type="submit" class="admin-menu-item">
                       Score submissions
@@ -282,7 +282,7 @@
                   <form method="post" action="{% url 'studio_courses_homework_notify_scores' course.slug hw.slug %}" data-confirm-message="Email score notifications to all students who submitted {{ hw.title }}?">
                     {% csrf_token %}
                     <button type="submit" class="admin-menu-item">
-                      Notify students of scores
+                      Recover score emails
                     </button>
                   </form>
                 {% endif %}
@@ -350,7 +350,7 @@
                   {% include 'studio_courses/_extend_deadline_menu.html' with extend_url=proj_extend_url title=proj.title deadline_label=proj.extend_deadline_label %}
                 {% endif %}
                 {% if proj.needs_review_assignment %}
-                  <form method="post" action="{% url 'studio_courses_project_assign_reviews' course.slug proj.slug %}" data-confirm-message="Assign peer reviews for {{ proj.title }}?">
+                  <form method="post" action="{% url 'studio_courses_project_assign_reviews' course.slug proj.slug %}" data-confirm-message="Assign peer reviews for {{ proj.title }} and notify reviewers?">
                     {% csrf_token %}
                     <button type="submit" class="admin-menu-item">
                       Assign peer reviews
@@ -358,7 +358,7 @@
                   </form>
                 {% endif %}
                 {% if proj.needs_scoring %}
-                  <form method="post" action="{% url 'studio_courses_project_score' course.slug proj.slug %}" data-confirm-message="Score all submissions for {{ proj.title }}?">
+                  <form method="post" action="{% url 'studio_courses_project_score' course.slug proj.slug %}" data-confirm-message="Score all submissions for {{ proj.title }} and notify learners?">
                     {% csrf_token %}
                     <button type="submit" class="admin-menu-item">
                       Score projects

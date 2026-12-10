@@ -175,7 +175,7 @@ def create_pending_peer_review(author_submission, reviewer):
 def assert_peer_review_reminder_deliveries(test_case, expectation, submit_mock):
     submit_mock.assert_called_once()
     kwargs = submit_mock.call_args.kwargs
-    test_case.assertEqual(kwargs["category"], "email_deadline_reminders")
+    test_case.assertEqual(kwargs["category"], "deadline-reminders")
     members = {m["email"]: m for m in kwargs["members"]}
     test_case.assertEqual(
         set(members),

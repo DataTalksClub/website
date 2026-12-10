@@ -38,8 +38,7 @@ EMAIL_PREFERENCE_CATEGORIES = {
             field="email_deadline_reminders",
             label="Deadline reminders",
             description=(
-                "Sends reminders when homework or peer review deadlines "
-                "are within 24 hours and you have not submitted."
+                "Sends reminders when homework, projects, or assigned peer reviews are still due."
             ),
         ),
         EmailPreferenceCategory(

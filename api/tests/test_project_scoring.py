@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+from community_base.jobs.models import JobIntent
 from django.utils import timezone
 
 from api.tests.project_api_base import ProjectAPITestBase
@@ -57,6 +58,12 @@ class ProjectScoringAPITestCase(ProjectAPITestBase):
         )
 
         self.assert_project_scored_response(response)
+        self.assertCountEqual(
+            JobIntent.objects.filter(handler="coursework.deadline_action").values_list(
+                "payload__action", flat=True
+            ),
+            ["project_results", "issue_certificates"],
+        )
 
     def test_score_project_by_slug_blocked_without_peer_reviews(self):
         self.course.project_passing_score = 1

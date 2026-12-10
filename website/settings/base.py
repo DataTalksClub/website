@@ -668,9 +668,17 @@ CONTENT_SYNC_CI = {
 COMMUNITY_BASE: dict[str, Any] = {
     "SITE_KEY": "dtc",
     "COURSEWORK_DEADLINE_BACKEND": "courses.services.deadline_automation.DeadlineBackend",
+    "COURSEWORK_REMINDER_BACKEND": "courses.services.deadline_reminders.ReminderBackend",
     "COURSEWORK_DEADLINE_START_AT": os.getenv("COURSEWORK_DEADLINE_START_AT", ""),
     "ACCESS_POLICY": "community_base.kernel.access.RegisteredOnlyPolicy",
     "JOBS_BACKEND": "relay",
+    "JOBS_DEFERRED_HANDLERS": (
+        "coursework.deadline_action",
+        "coursework.deadline_reminder",
+        "courses.scoring.homework",
+        "courses.scoring.homework_notify",
+        "courses.scoring.project",
+    ),
     "MAIL_BACKEND": "relay",
     "STUDIO_TITLE": "DataTalks.Club Studio",
     "STUDIO_AUTHORIZER": "studio.auth.package_studio_authorizer",

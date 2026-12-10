@@ -8,9 +8,8 @@ The context assembly ports the pure builders the Datamailer payloads used.
 
 from __future__ import annotations
 
-import logging
-
 from accounts.services.timezones import format_deadline_for_user
+from core.mail_context import greeting_name, site_name
 from course_management.mail_payloads import (
     normalized_user_email as _normalized_email,
 )
@@ -36,6 +35,13 @@ def latest_submissions_per_student(submissions):
         seen_students.add(submission.student_id)
         latest.append(submission)
     return latest
+
+
+def _submission_mail_recipients(submissions):
+    eligible = submissions.filter(student__is_active=True).exclude(
+        student__email_submission_confirmations=False
+    )
+    return latest_submissions_per_student(eligible)
 
 
 def score_notification_urls(course, assignment, route_name, slug_kwarg):
@@ -117,7 +123,7 @@ def send_homework_score_notification(homework) -> int:
         "homework__course",
     )
     members = []
-    for submission in latest_submissions_per_student(submissions):
+    for submission in _submission_mail_recipients(submissions):
         email = _normalized_email(submission.student)
         if not email:
             continue
@@ -126,6 +132,7 @@ def send_homework_score_notification(homework) -> int:
                 "source_object_key": f"submission-{submission.pk}",
                 "email": email,
                 "metadata": {
+                    "user_name": greeting_name(submission.student),
                     "questions_score": submission.questions_score,
                     "learning_in_public_score": submission.learning_in_public_score,
                     "faq_score": submission.faq_score,
@@ -140,7 +147,7 @@ def send_homework_score_notification(homework) -> int:
         name=f"Homework score: {homework.title}",
         template_key="homework-score-notification",
         idempotency_key=f"homework-score:{homework.course.slug}:{homework.slug}",
-        context=context,
+        context=context | {"site_name": site_name()},
         members=members,
         category=SUBMISSION_RESULTS_CATEGORY,
     )
@@ -184,7 +191,7 @@ def send_project_score_notification(project) -> int:
         "project__course",
     )
     members = []
-    for submission in latest_submissions_per_student(submissions):
+    for submission in _submission_mail_recipients(submissions):
         email = _normalized_email(submission.student)
         if not email:
             continue
@@ -193,6 +200,7 @@ def send_project_score_notification(project) -> int:
                 "source_object_key": f"project-submission-{submission.pk}",
                 "email": email,
                 "metadata": {
+                    "user_name": greeting_name(submission.student),
                     "project_score": submission.project_score,
                     "project_learning_in_public_score": (
                         submission.project_learning_in_public_score
@@ -215,7 +223,7 @@ def send_project_score_notification(project) -> int:
         name=f"Project score: {project.title}",
         template_key="project-score-notification",
         idempotency_key=f"project-score:{project.course.slug}:{project.slug}",
-        context=context,
+        context=context | {"site_name": site_name()},
         members=members,
         category=SUBMISSION_RESULTS_CATEGORY,
     )
@@ -276,7 +284,7 @@ def peer_review_assignment_context(submission) -> dict:
         project.peer_review_due_date,
         submission.student,
     )
-    num_peers = project.number_of_peers_to_evaluate
+    num_peers = len(reviews)
     context = {
         "course_slug": course.slug,
         "course_title": course.title,
@@ -317,15 +325,18 @@ def send_peer_review_assignment_notification(project) -> int:
         "project__course",
     ).prefetch_related(assigned_reviews_prefetch())
     members = []
-    for submission in latest_submissions_per_student(submissions):
+    for submission in _submission_mail_recipients(submissions):
         email = _normalized_email(submission.student)
         if not email:
+            continue
+        context = peer_review_assignment_context(submission)
+        if not context["assigned_reviews"]:
             continue
         members.append(
             {
                 "source_object_key": f"peer-review-{submission.pk}",
                 "email": email,
-                "metadata": peer_review_assignment_context(submission),
+                "metadata": context | {"user_name": greeting_name(submission.student)},
             }
         )
     if not members:
@@ -335,23 +346,8 @@ def send_peer_review_assignment_notification(project) -> int:
         name=f"Peer review open: {project.title}",
         template_key="peer-review-assignment",
         idempotency_key=f"peer-review-assignment:{project.course.slug}:{project.slug}",
-        context={},
+        context={"site_name": site_name()},
         members=members,
         category=SUBMISSION_RESULTS_CATEGORY,
     )
     return len(members)
-
-
-def notify_peer_review_assignment(project) -> int:
-    """Send the assignment email after reviews were assigned; never fail the assignment.
-
-    Assignment has already committed when this runs, so a mail transport failure is
-    logged (by project id) instead of turning a successful assignment into an error.
-    """
-    try:
-        return send_peer_review_assignment_notification(project)
-    except Exception:
-        logging.getLogger(__name__).exception(
-            "Peer review assignment email failed for project %s", project.pk
-        )
-        return 0

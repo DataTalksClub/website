@@ -96,7 +96,7 @@ def homework_score(request, course_slug, homework_slug):
         enqueue_homework_score(homework.id)
     messages.success(
         request,
-        f"Scoring queued for {homework.title}. Track progress in Admin > Job intents.",
+        f"Scoring queued for {homework.title}. Learners are notified after scoring succeeds.",
     )
 
     return redirect_after_action(request, "studio_courses_course", course_slug=course_slug)

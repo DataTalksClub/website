@@ -74,6 +74,7 @@ class Project(TimingOwner, models.Model):
 
     learning_in_public_cap_project = models.IntegerField(default=14)
     peer_review_due_date = models.DateTimeField()
+    peer_review_opened_at = models.DateTimeField(null=True, blank=True, editable=False)
     review_deadline_rescheduled_from = models.DateTimeField(null=True, blank=True, editable=False)
     time_spent_project_field = models.BooleanField(default=True)
 

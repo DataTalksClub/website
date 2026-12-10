@@ -4,7 +4,12 @@ from datetime import timedelta
 from enum import Enum
 from time import time
 
-from community_base.coursework.deadlines import effective_deadline, review_deadline_after_assignment
+from community_base.coursework.deadlines import (
+    DeadlineStage,
+    effective_deadline,
+    queue_deadline_followups,
+    review_deadline_after_assignment,
+)
 from django.db import transaction
 from django.utils import timezone
 
@@ -103,6 +108,7 @@ def _open_peer_review_window(project: Project, *, preserve_review_deadline: bool
     else:
         project.peer_review_due_date = ceil_to_next_hour(now + PEER_REVIEW_WINDOW)
     project.state = ProjectState.PEER_REVIEWING.value
+    project.peer_review_opened_at = now
     project.save()
 
 
@@ -137,7 +143,7 @@ def _log_peer_review_assignment(data: PeerReviewAssignmentData) -> None:
 
 
 def assign_peer_reviews_for_project(
-    project: Project, *, preserve_review_deadline: bool = False
+    project: Project, *, preserve_review_deadline: bool = False, notify: bool = False
 ) -> tuple[ProjectActionStatus, str]:
     requested_project = project
     with transaction.atomic():
@@ -167,8 +173,11 @@ def assign_peer_reviews_for_project(
             return failure
 
         _assign_peer_reviews(data, preserve_review_deadline=preserve_review_deadline)
+        if notify:
+            queue_deadline_followups(DeadlineStage.PROJECT_SUBMISSION, project.pk)
         requested_project.state = project.state
         requested_project.peer_review_due_date = project.peer_review_due_date
+        requested_project.peer_review_opened_at = project.peer_review_opened_at
         requested_project.review_deadline_rescheduled_from = (
             project.review_deadline_rescheduled_from
         )

@@ -1,6 +1,5 @@
 from datetime import timedelta
-from unittest.mock import patch
-
+from community_base.jobs.models import JobIntent
 from django.utils import timezone
 
 from api.tests.project_api_base import ProjectAPITestBase
@@ -33,15 +32,19 @@ class ProjectActionsAPITestCase(ProjectAPITestBase):
         for index in range(4):
             self._create_project_submission(project, f"student-{index}")
 
-        with patch(
-            "api.views.project_actions.notify_peer_review_assignment"
-        ) as notify:
-            response = self.client.post(
-                f"/api/courses/{self.course.slug}/projects/{project.id}/assign-reviews/"
-            )
+        url = f"/api/courses/{self.course.slug}/projects/{project.id}/assign-reviews/"
+        response = self.client.post(url)
 
         self.assertEqual(response.status_code, 200)
-        notify.assert_called_once_with(project)
+        project.refresh_from_db()
+        self.assertIsNotNone(project.peer_review_opened_at)
+        intents = JobIntent.objects.filter(
+            handler="coursework.deadline_action",
+            payload={"action": "peer_assignments", "target_id": project.pk},
+        )
+        self.assertEqual(intents.count(), 1)
+        self.assertEqual(self.client.post(url).status_code, 400)
+        self.assertEqual(intents.count(), 1)
         data = response.json()
         self.assertEqual(data["status"], "OK")
         self.assertEqual(data["project_slug"], "proj1")
@@ -92,13 +95,10 @@ class ProjectActionsAPITestCase(ProjectAPITestBase):
             "assign-reviews/"
         )
 
-        with patch(
-            "api.views.project_actions.notify_peer_review_assignment"
-        ) as notify:
-            response = self.client.post(url)
+        response = self.client.post(url)
 
         self.assertEqual(response.status_code, 400)
-        notify.assert_not_called()
+        self.assertFalse(JobIntent.objects.filter(handler="coursework.deadline_action").exists())
         data = response.json()
         self.assertEqual(data["status"], "FAIL")
         self.assertIn("no review criteria", data["message"].lower())

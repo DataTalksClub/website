@@ -1,7 +1,6 @@
 from django.http import JsonResponse
 
 from courses.models.project import PeerReview
-from courses.package_notifications import notify_peer_review_assignment
 from courses.project_assignment import (
     ProjectActionStatus,
     assign_peer_reviews_for_project,
@@ -25,12 +24,11 @@ def project_assign_reviews_response(project):
         submission_under_evaluation__project=project,
     )
     before_count = peer_reviews.count()
-    status, message = assign_peer_reviews_for_project(project)
+    status, message = assign_peer_reviews_for_project(project, notify=True)
     after_count = peer_reviews.count()
     if status == ProjectActionStatus.OK:
         assigned_peer_reviews_count = after_count - before_count
         response_status = 200
-        notify_peer_review_assignment(project)
     else:
         assigned_peer_reviews_count = 0
         response_status = 400
@@ -53,7 +51,7 @@ def project_score_response(project):
         peer_reviews.values("submission_under_evaluation").distinct()
     )
     scorable_submissions_count = scorable_submissions.count()
-    status, message = score_project(project)
+    status, message = score_project(project, notify=True)
     submissions = project.projectsubmission_set.all()
     response_status = 400
     scored_count = 0

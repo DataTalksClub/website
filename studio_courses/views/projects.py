@@ -4,14 +4,11 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from courses.models.cohort import Cohort
 from courses.models.project import Project
-from courses.package_notifications import (
-    send_peer_review_assignment_notification,
-)
 from courses.project_assignment import (
     ProjectActionStatus,
     assign_peer_reviews_for_project,
 )
-from courses.scoring_jobs import enqueue_project_notify, enqueue_project_score
+from courses.scoring_jobs import enqueue_project_score
 from studio_courses.deadline_extension import (
     extend_deadlines,
     project_extension_plan,
@@ -78,11 +75,10 @@ def project_assign_reviews(request, course_slug, project_slug):
         Project, course=course, slug=project_slug
     )
 
-    status, message = assign_peer_reviews_for_project(project)
+    status, message = assign_peer_reviews_for_project(project, notify=True)
 
     if status == ProjectActionStatus.OK:
         messages.success(request, message)
-        send_peer_review_assignment_notification(project)
     else:
         messages.warning(request, message)
 
@@ -104,11 +100,10 @@ def project_score(request, course_slug, project_slug):
 
     with transaction.atomic():
         enqueue_project_score(project.id)
-        enqueue_project_notify(project.id)
 
     messages.success(
         request,
-        f"Scoring queued for {project.title}. Track progress in Admin > Job intents.",
+        f"Scoring queued for {project.title}. Learners are notified after scoring succeeds.",
     )
 
     return redirect_after_action(
