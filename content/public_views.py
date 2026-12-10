@@ -84,10 +84,9 @@ from .event_content import (
     event_groups,
 )
 from .event_page_values import (
+    ended_event_page,
     ended_event_qna_link,
-    event_has_ended,
     event_page_parts,
-    past_event_parts,
 )
 from .faq_data import faq_courses
 from .media_store import (
@@ -830,15 +829,16 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         return permanent_public_redirect(request, target=merged_path)
     if redirect_path is not None:
         return permanent_public_redirect(request, target=redirect_path)
-    event, event_state = _event_page_record(identity)
-    # An event that is over reads its composed record and Q&A link from the
-    # shared cache (``content.event_page_values``, intake fa3ac061); one that
-    # is ahead or under way composes them per request as before.
-    ended = event_state == "past" and event_has_ended(event)
-    if ended:
-        parts = past_event_parts(identity, event, event_state, event_id)
+    # An event that is over reads its record, composed parts and Q&A link from
+    # the shared cache (``content.event_page_values``, intake fa3ac061); one
+    # that is ahead or under way composes them per request as before.
+    parts = ended_event_page(identity, event_id)
+    ended = parts is not None
+    if parts is not None:
+        event_state = parts["event_state"]
         qna_link = ended_event_qna_link(identity)
     else:
+        event, event_state = _event_page_record(identity)
         parts = event_page_parts(identity, event, event_state, event_id)
         # Q&A room writes never bump the page-cache generation (``event_qna``
         # is a non-public app there), so the entry lives one minute, and the

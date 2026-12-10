@@ -142,7 +142,7 @@ class EventPageRenderCostTests(TestCase):
     def test_an_ended_events_miss_runs_at_most_two_statements(self) -> None:
         path = self._ended_event()["public_path"]
         first, cold_statements, recorder = self._miss(path)
-        self.assertIn("event-page-past", recorder.built)
+        self.assertIn("event-page-ended", recorder.built)
         self.assertIn("ended-event-qna-links", recorder.built)
         self.assertIn("event-host-titles", recorder.built)
         # A later miss (the page expired, or a family it does not read moved):
@@ -185,10 +185,45 @@ class EventPageRenderCostTests(TestCase):
         for record in ended[1:]:
             with self.subTest(path=record["public_path"]):
                 _, statements, recorder = self._miss(record["public_path"])
-                self.assertIn("event-page-past", recorder.built)
+                self.assertIn("event-page-ended", recorder.built)
                 self.assertNotIn("event-host-titles", recorder.built)
                 self.assertNotIn("ended-event-qna-links", recorder.built)
                 self.assertLessEqual(len(statements), 2, statements)
+
+    @override_settings(CATALOGUE_MEDIA_INDEX_BACKGROUND_REFRESH=True)
+    def test_a_sweep_minutes_apart_reads_no_catalogue_stamps(self) -> None:
+        # Production, 10 Dec after 36479e50: crawler misses on past events
+        # came a minute or more apart, so the catalogue's stamp caches (a
+        # minute long) had expired before each one and every page paid their
+        # aggregates (db_n p50 6).  The ended page's record and profiles are
+        # held for the generation instead.
+        from core.navigation import public_primary_navigation
+        from core.site_settings import public_announcement
+        from core.ttl_cache import clear_all_ttl_caches
+
+        ended = self._ended_events()[:4]
+        if len(ended) < 3:
+            self.skipTest("the fixture catalogue has fewer than three ended events")
+        self._miss(ended[0]["public_path"])
+        for record in ended[1:]:
+            with self.subTest(path=record["public_path"]):
+                clear_all_ttl_caches()
+                # The site chrome every other route refreshes meanwhile.
+                public_announcement()
+                public_primary_navigation()
+                _, statements, recorder = self._miss(record["public_path"])
+                self.assertIn("event-page-ended", recorder.built)
+                self.assertLessEqual(len(statements), 2, statements)
+        # A later miss on a page whose value is built: the event row, and the
+        # site-wide catalogue stamp the speaker chips read (shared with every
+        # page that names a person) at most.
+        clear_all_ttl_caches()
+        public_announcement()
+        public_primary_navigation()
+        _, statements, recorder = self._miss(ended[1]["public_path"])
+        self.assertEqual(recorder.built, [])
+        self.assertLessEqual(len(statements), 2, statements)
+        self.assertIn("events_event", statements[0])
 
     def test_an_event_edit_refreshes_the_page(self) -> None:
         from community_base.events.models import Event
@@ -222,7 +257,7 @@ class EventPageRenderCostTests(TestCase):
     def test_an_upcoming_event_keeps_the_minute_link_and_the_hour(self) -> None:
         path = self._create_event(timezone.now() + timedelta(days=5))
         _, _, recorder = self._miss(path)
-        self.assertNotIn("event-page-past", recorder.built)
+        self.assertNotIn("event-page-ended", recorder.built)
         self.assertIn("event-qna-link", recorder.built)
         self.assertTrue(any(name == "event-qna-link" and bucket for name, bucket in recorder.keys))
         self.assertEqual(recorder.page_ttls, [PAGE_CACHE_TTL_SECONDS])
@@ -231,7 +266,7 @@ class EventPageRenderCostTests(TestCase):
         now = timezone.now()
         path = self._create_event(now - timedelta(minutes=30), now + timedelta(hours=1))
         _, _, recorder = self._miss(path)
-        self.assertNotIn("event-page-past", recorder.built)
+        self.assertNotIn("event-page-ended", recorder.built)
         self.assertTrue(any(name == "event-qna-link" and bucket for name, bucket in recorder.keys))
         self.assertEqual(recorder.page_ttls, [PAGE_CACHE_TTL_SECONDS])
 

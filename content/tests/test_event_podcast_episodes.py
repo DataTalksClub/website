@@ -324,9 +324,12 @@ class PastPodcastEventLinkTests(StableEventClockTestCase):
             self.past["identity_id"]: self.link,
             self.upcoming["identity_id"]: self.link,
         }
-        patcher = patch("content.public_views.event_episodes", return_value=episodes)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        # The list reads it in ``content.public_views``; the detail page's
+        # builder (``content.event_page_values``) from ``content.podcast_hub``.
+        for target in ("content.public_views.event_episodes", "content.podcast_hub.event_episodes"):
+            patcher = patch(target, return_value=episodes)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_the_past_list_card_links_the_episode(self) -> None:
         body = self.client.get("/events/past").content.decode()

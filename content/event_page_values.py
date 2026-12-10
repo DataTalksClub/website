@@ -7,7 +7,7 @@ speaker biographies, social card digest, JSON-LD -- built per request.
 
 An event that is over now reads:
 
-* its composed record as one shared value (``past_event_parts``);
+* its record and composed parts as one shared value (``ended_event_page``);
 * the host titles of every event as one site-wide value, so a crawler
   sweeping past events after an events write pays that statement once, not
   per event;
@@ -23,6 +23,7 @@ catalogue write re-keys them at once.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,6 +42,40 @@ EVENT_VALUE_FAMILIES = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY)
 PAST_EVENT_VALUE_TTL_SECONDS = 3 * 24 * 3600
 
 _YOUTUBE_HOSTS = frozenset({"youtube.com", "youtu.be", "m.youtube.com"})
+
+#: name -> (generation, value): site-wide reads an ended event's page builds
+#: from, held per process for one events/catalogue/global generation.
+_GENERATION_MEMO: dict[str, tuple[str, Any]] = {}
+
+
+def _by_generation[T](name: str, read: Callable[[], T]) -> T:
+    """``read()`` once per events/catalogue/global generation in this process.
+
+    The catalogue readers behind an event page (the grouped event records, the
+    people profiles, the podcast event index) re-check their database stamps
+    once a minute.  A crawler sweeping past events builds each page's value
+    cold, a minute or more apart, so every one of them paid those aggregates
+    (production 10 Dec, after 36479e50: db_n p50 6 on past-event misses with
+    the site-wide values hit).  The generation the request already read moves
+    on every write those readers follow -- the same token the event's shared
+    value is keyed by -- so it is as fresh as the value it builds.
+    """
+
+    from django.conf import settings
+
+    from core.page_cache import cache_generation
+
+    # Off (most tests), nothing moves the generation: read live.
+    enabled = getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False)
+    generation = cache_generation(EVENT_VALUE_FAMILIES) if enabled else None
+    if generation is None:
+        return read()
+    held = _GENERATION_MEMO.get(name)
+    if held is not None and held[0] == generation:
+        return held[1]
+    value = read()
+    _GENERATION_MEMO[name] = (generation, value)
+    return value
 
 
 def event_has_ended(event: dict[str, Any]) -> bool:
@@ -95,12 +130,17 @@ def event_page_parts(
     event_id: str,
     *,
     titles: dict[int, str] | None = None,
+    held: bool = False,
 ) -> dict[str, Any]:
     """The event page's viewer-independent parts: the record with its speakers, and its heads.
 
     ``titles`` are the host titles by id; without them the event's own hosts
-    are read.
+    are read.  ``held`` reads the site-wide catalogue collections once per
+    generation (``_by_generation``) instead of re-checking their stamps.
     """
+
+    def site_wide[T](name: str, read: Callable[[], T]) -> T:
+        return _by_generation(name, read) if held else read()
 
     from content import catalogue
     from content.event_banners import event_banner_url
@@ -124,8 +164,8 @@ def event_page_parts(
     # drift from the profile it came from.
     event["speakers"] = event_speaker_records(
         event["speakers"],
-        people_by_slug=catalogue.people_by_slug(),
-        people_by_path=catalogue.people_by_path(),
+        people_by_slug=site_wide("people-by-slug", catalogue.people_by_slug),
+        people_by_path=site_wide("people-by-path", catalogue.people_by_path),
         speaker_titles=(
             {pk: titles[pk] for pk in host_ids if pk in titles}
             if titles is not None
@@ -133,7 +173,11 @@ def event_page_parts(
         ),
     )
     # A past podcast's next step is the published episode it recorded.
-    episode = event_episodes().get(str(identity.content_id)) if event_state == "past" else None
+    episode = (
+        site_wide("event-episodes", event_episodes).get(str(identity.content_id))
+        if event_state == "past"
+        else None
+    )
     entity: dict[str, Any] = {
         "@type": "Event",
         "url": _canonical(canonical_path),
@@ -193,15 +237,44 @@ def event_page_parts(
     }
 
 
-def past_event_parts(
-    identity: Any, event: dict[str, Any], event_state: str, event_id: str
-) -> dict[str, Any]:
-    """``event_page_parts`` of an event that is over, from the shared cache."""
+def ended_event_page(identity: Any, event_id: str) -> dict[str, Any] | None:
+    """An event that is over: its record and page parts from the shared cache, or ``None``.
 
-    record = dict(event)
+    Decided from the event row the route already read, before the catalogue:
+    a hit reads nothing else, and a miss finds the record in the grouped
+    events and the speakers' profiles held for the generation
+    (``_by_generation``), so a sweep of past events pays no stamp aggregates.
+    ``None`` -- an event still ahead or under way, or one the grouped
+    catalogue does not list as started -- leaves the page to the live path.
+    """
+
+    from events.identity import canonical_detail_path
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    if identity.status not in PUBLISHED_STATUSES or not has_ended(
+        identity.start_datetime, identity.end_datetime
+    ):
+        return None
+
+    def build() -> dict[str, Any] | None:
+        from content.event_content import event_groups
+
+        content_id = str(identity.content_id)
+        grouped = _by_generation("event-groups", event_groups)
+        item = next(
+            (item for item in grouped.recent if item.get("identity_id") == content_id), None
+        )
+        if item is None:
+            return None
+        event = {**item, "public_path": canonical_detail_path(identity)}
+        if not event_has_ended(event):
+            return None
+        parts = event_page_parts(identity, event, "past", event_id, titles=host_titles(), held=True)
+        return {**parts, "event_state": "past"}
+
     return shared_public_value(
-        "event-page-past",
-        lambda: event_page_parts(identity, record, event_state, event_id, titles=host_titles()),
+        "event-page-ended",
+        build,
         parts=(identity.pk, event_id),
         families=EVENT_VALUE_FAMILIES,
         ttl=PAST_EVENT_VALUE_TTL_SECONDS,
