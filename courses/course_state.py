@@ -35,8 +35,6 @@ from typing import Any
 from django.db.models import Max
 from django.utils import timezone
 
-from courses.catalog_facets import span_weeks
-
 LIVE_RUNNING = "live_running"
 UPCOMING_ANNOUNCED = "upcoming_announced"
 BETWEEN = "between"
@@ -66,6 +64,20 @@ def _as_date(value: date | datetime | None) -> date | None:
     if isinstance(value, datetime):
         return timezone.localdate(value) if timezone.is_aware(value) else value.date()
     return value
+
+
+def span_weeks(start: date | None, end: date | None) -> int | None:
+    """How many whole weeks a cohort runs from ``start`` to ``end``.
+
+    ``None`` unless both dates are on record and the end is after the start.
+    The running hero's "Week N of M" (``_week_of``) and a family recorded with
+    ``catalog_duration_from_cohort_dates`` (``Course.duration_weeks``) both
+    take their total from here, so they never disagree.
+    """
+
+    if start is None or end is None or end <= start:
+        return None
+    return max(1, round((end - start).days / 7))
 
 
 def cohort_last_deadlines(cohort_ids: Iterable[int]) -> dict[int, date | None]:

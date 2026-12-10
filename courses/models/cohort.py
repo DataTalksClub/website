@@ -15,10 +15,10 @@ from courses.catalog_facets import (
     CatalogLevel,
     CatalogTopic,
     course_duration_weeks,
-    span_weeks,
     validate_catalog_fits,
     validate_catalog_tools,
 )
+from courses.course_state import span_weeks
 from courses.curriculum_source_validators import validate_course_progression
 from courses.genmedia_policy import UKRAINE_REGION_CHOICES
 from courses.random_names import generate_random_name

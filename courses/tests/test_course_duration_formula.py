@@ -16,7 +16,8 @@ from datetime import date
 
 from django.test import SimpleTestCase, TestCase
 
-from courses.catalog_facets import course_duration_weeks, span_weeks
+from courses.catalog_facets import course_duration_weeks
+from courses.course_state import span_weeks
 from courses.models import Cohort, Course
 from test_support.course_catalog import make_cohort, make_family, make_shared_modules
 
