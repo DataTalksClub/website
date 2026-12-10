@@ -53,7 +53,9 @@
             <h3 class="archive-title">
               <a href="{{ resource.path }}">{{ resource.title }}</a>
             </h3>
-            {% if resource.page_lead %}<p class="archive-summary">{{ resource.page_lead }}</p>{% endif %}
+            {% if resource.page_lead %}
+              <p class="archive-summary">{{ resource.page_lead }}</p>
+            {% endif %}
           </article>
         {% endfor %}
       </div>
