@@ -23,13 +23,14 @@ from datetime import timedelta
 from typing import Any
 from unittest import mock
 
-from django.db import connection, router
+from django.db import connection, connections, router
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from content.tests.test_public_page_query_budgets import _drop_process_caches
+from core import db_router
 from core.db_router import PrimaryReplicaRouter
 from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
 from core.ttl_cache import clear_all_ttl_caches
@@ -55,21 +56,41 @@ from courses.tests.project_view_base import credentials as project_credentials
 
 @contextmanager
 def primary_routing() -> Iterator[list[str]]:
-    """Install the production router and record every model sent to the primary.
+    """Install the production router and record every statement sent to the primary.
 
-    ``db_for_write`` is how Django picks the alias for an INSERT/UPDATE and for
-    ``get_or_create``'s lookup, so an empty list means the request sent no
-    statement to the primary.
+    The middleware runs with a standby configured, so a safe request reads
+    from it unless the client is pinned (``READ_YOUR_OWN_WRITES_COOKIE``) or
+    the request wrote.  Both ``db_for_write`` (an INSERT/UPDATE, or the lookup
+    of ``get_or_create``) and every ``db_for_read`` that would land on the
+    primary in production are recorded, so an empty list means the request
+    sent no statement to the primary.  Only the two transactions ``TestCase``
+    wraps each test in are discounted; an ``atomic`` block the request opens
+    itself still counts as primary reads.
     """
 
     calls: list[str] = []
+    outer_atomic_depth = len(connections["default"].atomic_blocks)
 
     class SpyRouter(PrimaryReplicaRouter):
+        def db_for_read(self, model: type[Any], **hints: Any) -> str:
+            reads_standby = (
+                db_router._use_replica.get()
+                and not db_router._wrote_in_request.get()
+                and len(connections["default"].atomic_blocks) <= outer_atomic_depth
+            )
+            if not reads_standby:
+                calls.append(f"read:{model._meta.label_lower}")
+            return super().db_for_read(model, **hints)
+
         def db_for_write(self, model: type[Any], **hints: Any) -> str:
-            calls.append(model._meta.label_lower)
+            calls.append(f"write:{model._meta.label_lower}")
             return super().db_for_write(model, **hints)
 
-    with mock.patch.dict(router.__dict__, {"routers": [SpyRouter()]}):
+    databases = {**db_router.settings.DATABASES, "replica": {}}
+    with (
+        mock.patch.dict(router.__dict__, {"routers": [SpyRouter()]}),
+        mock.patch.object(db_router.settings, "DATABASES", databases),
+    ):
         yield calls
 
 
@@ -152,6 +173,37 @@ class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
         self.assertEqual(_reads_of(queries, "courses_question"), 0)
         self.assertEqual(second.context["question_stats"], first.context["question_stats"])
         self.assertEqual(second.context["stats"].pk, first.context["stats"].pk)
+
+    def test_first_view_on_a_lagging_standby_shows_the_primary_row(self) -> None:
+        """The standby has not replayed the statistics row the primary already has.
+
+        The view's read misses it, ``calculate_homework_statistics`` finds the
+        existing row on the primary (no write), and the retry still misses on
+        the standby: the page shows that row, uncached, instead of a 500.
+        """
+
+        self.client.get(self.stats_url())  # the primary now holds the row
+        clear_all_ttl_caches()
+        lagging = mock.Mock()
+        lagging.objects.filter.return_value.first.return_value = None
+
+        with mock.patch("courses.views.homework_statistics.HomeworkStatistics", lagging):
+            response = self.client.get(self.stats_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self._question1_stat(response).total, 1)
+        self.assertEqual(
+            response.context["stats"].pk,
+            HomeworkStatistics.objects.get(homework=self.homework).pk,
+        )
+        self.assertEqual(HomeworkStatistics.objects.filter(homework=self.homework).count(), 1)
+
+        # Once the standby has the row, the next view computes and stores it.
+        with primary_routing() as primary:
+            self.client.get(self.stats_url())
+            cached = self.client.get(self.stats_url())
+        self.assertEqual(primary, [])
+        self.assertEqual(cached.status_code, 200)
 
     def test_rescoring_replaces_the_cached_statistics(self) -> None:
         before = self.client.get(self.stats_url())
@@ -262,6 +314,59 @@ class ProjectPageViewDoesNotEnrollTests(ProjectViewTestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(primary, [])
+        self.assertFalse(Enrollment.objects.exists())
+
+    def test_view_after_the_standby_replayed_a_recent_write_stays_off_the_primary(
+        self,
+    ) -> None:
+        self.client.get(self.project_url())
+        self.client.cookies[db_router.READ_YOUR_OWN_WRITES_COOKIE] = "16/B374D848"
+
+        with (
+            mock.patch.object(db_router, "replica_has_replayed", return_value=True),
+            primary_routing() as primary,
+        ):
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        self.assertNotIn(db_router.READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def test_view_sets_no_recent_write_pin(self) -> None:
+        """A GET that writes nothing never pins the reader's next views to the primary."""
+
+        with primary_routing():
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(db_router.READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+    def test_spy_sees_reads_of_a_client_whose_own_write_is_not_on_the_standby_yet(
+        self,
+    ) -> None:
+        """The only primary reads left on this GET are the site-wide read-your-writes rule.
+
+        ``ReadReplicaMiddleware`` keeps a client on the primary only until the
+        standby has replayed that client's own write (an LSN cookie, at most
+        ``READ_YOUR_OWN_WRITES_PIN_SECONDS``), e.g. the redirect right after
+        the project submit, which must show the submission it just stored.
+        The page itself adds nothing: no write, no pin.  This also proves the
+        spy above counts primary reads, not only writes.
+        """
+
+        self.client.get(self.project_url())
+        self.client.cookies[db_router.READ_YOUR_OWN_WRITES_COOKIE] = "16/B374D848"
+
+        with (
+            mock.patch.object(db_router, "replica_has_replayed", return_value=False),
+            primary_routing() as primary,
+        ):
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(primary)
+        self.assertTrue(all(call.startswith("read:") for call in primary), primary)
+        self.assertNotIn(db_router.READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
         self.assertFalse(Enrollment.objects.exists())
 
     def test_profile_certificate_name_prefills_without_an_enrollment(self) -> None:
