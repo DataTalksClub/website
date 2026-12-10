@@ -231,7 +231,7 @@ def _filter_choices(
     )
 
 
-def _gallery_filters(request, rows, family=None, cohort=None, project=None):
+def _gallery_filters(request, rows, family=None, cohort=None, project=None, picked_family=None):
     """The filter form: ``course``, ``cohort``, ``project`` and ``sort``.
 
     ``family``/``cohort``/``project`` are the fixed scope of a project's own
@@ -260,7 +260,8 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None):
         rows,
         selected_course=data.get("course", ""),
         selected_cohort=data.get("cohort", ""),
-        family=family,
+        # A picked course with no listed work is still a valid choice.
+        family=family or picked_family,
         cohort=cohort,
         project=project,
     )
@@ -603,7 +604,14 @@ def _render_gallery(
             ttl=GALLERY_SHARED_TTL_SECONDS,
         )
     )
-    filters, courses = _gallery_filters(request, facet_rows, family, cohort, project)
+    picked_family = (
+        Course.objects.filter(slug=selected_course, visible=True).first()
+        if family is None and selected_course
+        else None
+    )
+    filters, courses = _gallery_filters(
+        request, facet_rows, family, cohort, project, picked_family=picked_family
+    )
     _keep_unbounded_filters_private(request, filters)
     cohort_picked = bool(filters.is_valid() and filters.cleaned_data.get("cohort"))
 

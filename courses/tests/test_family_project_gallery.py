@@ -335,6 +335,9 @@ class FamilyProjectGalleryEmptyCaseTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "No submissions match these filters")
+        # The picked course stays selected even with nothing listed for it.
+        self.assertContains(response, f'<option value="{family.slug}" selected>')
+        self.assertFalse(response.context["gallery_filters"].errors)
 
     def test_an_unknown_family_404s(self):
         response = self.client.get(
