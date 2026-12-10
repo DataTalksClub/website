@@ -217,6 +217,24 @@ class GalleryUncachedPageStatementTests(GalleryDatasetTestBase):
         _response, queries = self._anonymous_miss(f"{base}?course=de-zoomcamp&page=2")
         self.assertLessEqual(len(queries), 2, [sql[:160] for sql in queries])
 
+    def test_a_new_selection_under_a_read_course_runs_at_most_two_statements(self) -> None:
+        # Production, 10 Dec: most misses were the first page of a cohort or
+        # project selection nobody had read that minute, so every value keyed
+        # by the selection was cold and a miss ran 10-13 statements.  The
+        # course's index serves every selection under it.
+        base = reverse("all_projects")
+        self._anonymous_miss(f"{base}?course=de-zoomcamp")
+        for query in (
+            "course=de-zoomcamp&cohort=2025",
+            "course=de-zoomcamp&cohort=2024&sort=votes",
+            "course=de-zoomcamp&cohort=2024&project=capstone&sort=recent",
+            "course=de-zoomcamp&sort=score&page=2",
+            "course=de-zoomcamp&repos=available",
+        ):
+            with self.subTest(query=query):
+                _response, queries = self._anonymous_miss(f"{base}?{query}")
+                self.assertLessEqual(len(queries), 2, [sql[:160] for sql in queries])
+
     def test_ordering_counts_and_pagination_are_unchanged(self) -> None:
         base = reverse("all_projects")
         eligible = site_project_submissions().filter(passed=True)
@@ -244,6 +262,60 @@ class GalleryUncachedPageStatementTests(GalleryDatasetTestBase):
                     )
                     self.assertEqual(response.context["gallery_total"], expected.paginator.count)
                     self.assertEqual(response.context["submissions_page"].number, expected.number)
+
+
+class CourseIndexSelectionTests(GalleryDatasetTestBase):
+    """A picked course's selections from its index list what the SQL path lists."""
+
+    def test_index_rows_order_counts_and_options_match_the_query_path(self) -> None:
+        base = reverse("all_projects")
+        for query in (
+            {"course": "de-zoomcamp"},
+            {"course": "ml-zoomcamp", "sort": "votes"},
+            {"course": "de-zoomcamp", "cohort": "2025"},
+            {"course": "de-zoomcamp", "cohort": "2024", "sort": "recent"},
+            {"course": "ml-zoomcamp", "cohort": "2025", "project": "capstone", "sort": "score"},
+            {"course": "de-zoomcamp", "repos": "available"},
+            {"course": "ml-zoomcamp", "cohort": "2024", "repos": "available", "sort": "votes"},
+        ):
+            for page in ("1", "2", "999"):
+                with self.subTest(query=query, page=page):
+                    indexed = self.client.get(base, {**query, "page": page})
+                    self.assertEqual(indexed.status_code, 200)
+                    # The query path: no index (its scope check reads the index too).
+                    with (
+                        mock.patch(
+                            "courses.views.site_project_gallery._course_index", return_value=None
+                        ),
+                        mock.patch("courses.views.site_project_gallery._check_scope_query"),
+                    ):
+                        reference = self.client.get(base, {**query, "page": page})
+                    self.assertEqual(
+                        [row.pk for row in indexed.context["submissions"]],
+                        [row.pk for row in reference.context["submissions"]],
+                    )
+                    self.assertTrue(indexed.context["submissions"])
+                    for name in ("gallery_total", "gallery_facet_filters", "gallery_course_count"):
+                        self.assertEqual(indexed.context[name], reference.context[name], name)
+                    self.assertEqual(
+                        indexed.context["submissions_page"].number,
+                        reference.context["submissions_page"].number,
+                    )
+                    for field in ("course", "cohort", "project"):
+                        self.assertEqual(
+                            list(indexed.context["gallery_filters"].fields[field].choices),
+                            list(reference.context["gallery_filters"].fields[field].choices),
+                        )
+
+    def test_unknown_course_and_cohort_still_404(self) -> None:
+        base = reverse("all_projects")
+        self.assertEqual(self.client.get(base, {"course": "no-such-course"}).status_code, 404)
+        self.assertEqual(
+            self.client.get(base, {"course": "de-zoomcamp", "cohort": "1999"}).status_code, 404
+        )
+        self.assertEqual(
+            self.client.get(base, {"course": "de-zoomcamp", "cohort": "2024"}).status_code, 200
+        )
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)

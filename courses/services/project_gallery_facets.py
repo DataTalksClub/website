@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from sys import intern
 
 from django.db.models import Q
 
@@ -111,25 +112,83 @@ def matching_project_keys(selected: dict[str, str]) -> set[str]:
     return keys or set()
 
 
+def _row_matches(param: str, value: str, key: str, row_value: str) -> bool:
+    """``_value_filter`` in Python, for one ``(key, value)`` facet row."""
+
+    if param == "practice":
+        wanted = dict((name, practice) for name, practice, _label in PRACTICES).get(value, "")
+        return key == wanted and row_value == vocab.TRUE
+    return key == param and row_value == value
+
+
+def keys_matching_rows(
+    selected: dict[str, str], rows_by_key: dict[str, tuple[tuple[int, str, str], ...]]
+) -> set[str]:
+    """``matching_project_keys`` over facet rows already read (``scope_facet_rows``).
+
+    ``selected`` holds only values ``valid_value`` accepted for the scope the
+    rows were read for, so every key a selection can name is among them.
+    """
+
+    return {
+        project
+        for project, rows in rows_by_key.items()
+        if all(
+            any(_row_matches(param, value, key, row_value) for _id, key, row_value in rows)
+            for param, value in selected.items()
+        )
+    }
+
+
+def scope_facet_keys(scope: str) -> list[str]:
+    """Every facet key the filters of ``scope`` read (their params and the practices)."""
+
+    keys = {param for param in candidate_params(scope) if param != "practice"}
+    keys |= {key for _name, key, _label in PRACTICES}
+    return sorted(keys)
+
+
+def scope_facet_rows(
+    repo_slugs: set[str], scope: str
+) -> dict[str, tuple[tuple[int, str, str], ...]]:
+    """``(enrichment_id, key, value)`` of every repository in ``repo_slugs``, by project key."""
+
+    found: dict[str, list[tuple[int, str, str]]] = {}
+    if repo_slugs:
+        for repo_lower, enrichment_id, key, value in ProjectRepoFacet.objects.filter(
+            enrichment__repo_lower__in=list(repo_slugs), key__in=scope_facet_keys(scope)
+        ).values_list("enrichment__repo_lower", "enrichment_id", "key", "value"):
+            # Interned: a shared value pickles each repeated key and value once.
+            found.setdefault(repo_lower, []).append((enrichment_id, intern(key), intern(value)))
+    return {repo: tuple(rows) for repo, rows in found.items()}
+
+
 def facet_filters(repo_slugs: set[str], scope: str) -> list[FacetFilter]:
     """The facet selects to show for the repositories in scope, with counts."""
 
-    params = candidate_params(scope)
     if not repo_slugs:
         return []
-    keys = {param for param in params if param != "practice"}
-    keys |= {key for _name, key, _label in PRACTICES}
     rows = list(
         ProjectRepoFacet.objects.filter(
-            enrichment__repo_lower__in=list(repo_slugs), key__in=sorted(keys)
+            enrichment__repo_lower__in=list(repo_slugs), key__in=scope_facet_keys(scope)
         ).values_list("enrichment_id", "key", "value")
     )
+    return facet_filters_from_rows(rows, len(repo_slugs), scope)
+
+
+def facet_filters_from_rows(
+    rows: list[tuple[int, str, str]], total: int, scope: str
+) -> list[FacetFilter]:
+    """``facet_filters`` for facet rows already read: ``total`` repositories in scope."""
+
+    params = candidate_params(scope)
+    if not total:
+        return []
     covered: dict[str, set[int]] = {}
     counts: Counter[tuple[str, str]] = Counter()
     for enrichment_id, key, value in rows:
         covered.setdefault(key, set()).add(enrichment_id)
         counts[(key, value)] += 1
-    total = len(repo_slugs)
     threshold = total * vocab.FILTER_MIN_COVERAGE
 
     def shown(key: str) -> bool:

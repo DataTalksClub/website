@@ -208,7 +208,12 @@ class ReaderEnrollments:
 def reader_enrollments(user, course: Course) -> ReaderEnrollments:
     if not getattr(user, "is_authenticated", False):
         return ReaderEnrollments()
-    rows = Enrollment.objects.filter(student=user, course__course=course).select_related("course")
+    # The request-memoized snapshot of every enrollment the reader holds: the
+    # self-paced practice notice reads the same rows, so a practice page pays
+    # for them once (intake 2a615bbd).
+    from courses.services.viewer_state import viewer_enrollments
+
+    rows = [row for row in viewer_enrollments(user) if row.course.course_id == course.pk]
     return ReaderEnrollments(by_cohort={row.course_id: row for row in rows})
 
 
