@@ -23,5 +23,5 @@
     <button type="submit" class="cta cta-secondary interactive-lift">Send the link again</button>
   </div>
 </form>
-<p>Wrong address? <a href="{% url 'onboarding:start' handler.kind %}">Start again</a></p>
+<p>Wrong address? <a href="{% if handler.kind == 'slack' %}/slack?join=1#join{% else %}{% url 'onboarding:start' handler.kind %}{% endif %}">Start again</a></p>
 {% endblock %}

@@ -86,10 +86,20 @@ class ResolveTests(TestCase):
                 services.clean_destination(value)
 
     def test_destination_url_prefills_the_partner_parameter(self):
-        code = make_code(destination="/community/slack/?utm_source=x&partner=OLD")
-        self.assertEqual(
-            services.destination_url(code), "/community/slack/?utm_source=x&partner=SYNTH"
-        )
+        code = make_code(destination="/events/?utm_source=x&partner=OLD")
+        self.assertEqual(services.destination_url(code), "/events/?utm_source=x&partner=SYNTH")
+
+    def test_a_slack_destination_opens_the_join_section(self):
+        # Both Slack destinations land on the Join Slack section of /slack,
+        # keeping their own query (intake 2955fb98).
+        for destination in ("/community/slack/?utm_source=x&partner=OLD", "/slack?utm_source=x"):
+            with self.subTest(destination):
+                PartnerCode.objects.all().delete()
+                code = make_code(destination=destination)
+                self.assertEqual(
+                    services.destination_url(code),
+                    "/slack?join=1&utm_source=x&partner=SYNTH#join",
+                )
 
 
 class EmailRuleTests(TestCase):
@@ -222,7 +232,7 @@ class PartnerLinkTests(TestCase):
         make_code(destination="/community/slack/")
         response = self.client.get("/p/synth/")
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/community/slack/?partner=SYNTH")
+        self.assertEqual(response["Location"], "/slack?join=1&partner=SYNTH#join")
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(self.client.session[services.SESSION_KEY], "SYNTH")
 

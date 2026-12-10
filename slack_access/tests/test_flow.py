@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
@@ -58,6 +59,8 @@ class FlowTests(TestCase):
             "work": "Synthetic workplace",
             "what": "Study data",
         }
+        # The request page's form is the profile-completion step (intake 2955fb98).
+        self.profile = {"about_me": "Study data"}
 
     def apply(self, user=None, sponsor=True):
         return services.apply(
@@ -79,12 +82,13 @@ class FlowTests(TestCase):
         with self.assertRaises(PermissionDenied):
             self.apply(self.person("unverified", verified=False))
         self.client.force_login(self.applicant)
-        response = self.client.post(reverse("slack-access:application"), self.answers)
+        # The request is made on the Join Slack form of /slack (AC revisions 4-5).
+        response = self.client.post("/slack?join=1", self.profile)
         self.assertEqual(response.status_code, 302)
         application = Application.objects.get(user=self.applicant)
         response = self.client.get(reverse("slack-access:vouch", args=[application.vouch_key]))
         self.assertContains(response, VOUCH_WARNING)
-        self.assertNotContains(response, self.answers["work"])
+        self.assertNotContains(response, self.profile["about_me"])
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(response["Referrer-Policy"], "same-origin")
         # The newsletter is managed separately: applying neither subscribes nor
@@ -215,11 +219,14 @@ class FlowTests(TestCase):
         url = reverse("slack-access:invite")
         self.assertContains(self.client.get(url), VOUCH_WARNING)
         response = self.client.post(url, {"acknowledge": "on"})
-        token = response.context["invite_url"].split("invite=")[1]
+        invite_url = response.context["invite_url"]
+        self.assertTrue(invite_url.startswith("http://testserver/slack?join=1&invite="))
+        self.assertTrue(invite_url.endswith("#join"))
+        query = urlsplit(invite_url).query
+        token = parse_qs(query)["invite"][0]
         self.client.force_login(self.applicant)
-        response = self.client.post(
-            reverse("slack-access:application") + "?invite=" + token, self.answers
-        )
+        self.assertContains(self.client.get(f"/slack?{query}"), f'name="invite" value="{token}"')
+        response = self.client.post(f"/slack?{query}", {**self.profile, "invite": token})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(Application.objects.get(user=self.applicant).sponsor, self.member)
         services.ban(self.staff, self.member.pk)

@@ -19,7 +19,8 @@ from django.http import (
 from django.shortcuts import render
 from django.template.loader import render_to_string
 from django.urls import reverse
-from django.views.decorators.csrf import csrf_exempt
+from django.utils.cache import patch_vary_headers
+from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_safe
 
 from core.breadcrumbs import trail
@@ -484,9 +485,28 @@ def faq_asset(request: HttpRequest, course_slug: str, asset: str) -> FileRespons
     return FileResponse(path.open("rb"), content_type=faq_asset_content_type(path))
 
 
+def _slack_join_post(request: HttpRequest) -> HttpResponse:
+    """The Join Slack form's POST (intake 2955fb98): CSRF-checked and rate limited."""
+
+    from onboarding.slack_join import submit
+    from slack_access.rate_limits import business_rate
+
+    @csrf_protect
+    @business_rate
+    def handle(request: HttpRequest) -> HttpResponse:
+        outcome = submit(request)
+        if isinstance(outcome, HttpResponse):
+            return outcome
+        return slack(request, join_form=outcome)
+
+    return handle(request)
+
+
 @csrf_exempt
-def slack(request: HttpRequest) -> HttpResponse:
-    if request.method not in {"GET", "HEAD"}:
+def slack(request: HttpRequest, join_form: Any = None) -> HttpResponse:
+    if request.method == "POST" and join_form is None and request.GET.get("join") == "1":
+        return _slack_join_post(request)
+    if request.method not in {"GET", "HEAD"} and join_form is None:
         response = HttpResponseNotAllowed(("GET", "HEAD"))
         response["Cache-Control"] = "no-store, max-age=0"
         return response
@@ -505,11 +525,26 @@ def slack(request: HttpRequest) -> HttpResponse:
         "title": title,
         "lead": lead,
     }
-    return _render(
+    context: dict[str, Any] = {"slack": page, "tour_content": tour_page(), "hide_tour_cta": True}
+    joining = request.GET.get("join") == "1"
+    if joining:
+        # The Join Slack state (intake 2955fb98): the same landing with one
+        # personalised panel. Private to the viewer, never a shared response:
+        # it may carry a CSRF token, account state and prefilled profile values.
+        from onboarding.slack_join import join_panel
+
+        context["join_panel"] = join_panel(request, form=join_form)
+    response = _render(
         request,
         "review/slack.html",
         path=page["public_path"],
         title=title,
         description=lead,
-        context={"slack": page, "tour_content": tour_page(), "hide_tour_cta": True},
+        context=context,
     )
+    if joining:
+        response["Cache-Control"] = "private, no-store, max-age=0"
+        response["Referrer-Policy"] = "same-origin"
+        response["X-Robots-Tag"] = "noindex, nofollow"
+        patch_vary_headers(response, ("Cookie",))
+    return response

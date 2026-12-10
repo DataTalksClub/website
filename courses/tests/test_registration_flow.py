@@ -30,6 +30,9 @@ from onboarding.tests.helpers import answered_member
 from slack_access.models import Application
 
 SLACK_ANSWERS = {"who": "Test learner", "work": "Test workplace", "what": "Study data"}
+#: The Slack request is the profile step on /slack (intake 2955fb98).
+SLACK_JOIN = "/slack?join=1"
+SLACK_PROFILE = {"about_me": "Study data"}
 
 
 @override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
@@ -183,7 +186,7 @@ class NewVisitorTests(RegistrationFlowBase):
         self.assertIn("Go to the course", done)
         # Course registration never approves Slack access (#670): the request
         # waits for the ordinary staff review.
-        slack = other_device.post(reverse("slack-access:application"), SLACK_ANSWERS)
+        slack = other_device.post(SLACK_JOIN, SLACK_PROFILE)
         self.assertEqual(slack.status_code, 302)
         self.assertEqual(Application.objects.get(user=account).state, Application.State.PENDING)
 
@@ -310,7 +313,7 @@ class MemberTests(RegistrationFlowBase):
         self.assertIn("Check your inbox to finish registering", pending_page)
 
         slack_url = reverse("slack-access:application")
-        self.assertEqual(self.client.post(slack_url, SLACK_ANSWERS).status_code, 302)
+        self.assertEqual(self.client.post(SLACK_JOIN, SLACK_PROFILE).status_code, 302)
         application = Application.objects.get(user=account)
         self.assertEqual(application.state, Application.State.PENDING)
 

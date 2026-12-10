@@ -2,7 +2,23 @@
 
 The approved design is `_docs/specs/slack-invite-approval.md` (issue #521).
 
-Entry: `/community/slack/`; review: `/studio/slack/applications/`; report:
+Entry: the Join Slack section of the public landing, `/slack?join=1#join`
+(intake 2955fb98). Signed out, it offers **Sign in to join Slack** and
+**Create a free account**, both returning there with any `invite`, `partner`
+or `code` query; there is no anonymous form. Signed in, the private (`no-store`)
+section shows workspace access to a current member (`existing_member.current_member`:
+the trusted roster's linked, present, unbanned, unsuspended membership with an
+active baseline-validated roster row in `SLACK_WORKSPACE_ID`, a verified active
+account and no conflicting join identity; read-only, nothing written or sent),
+the status of an existing request, or the profile-completion form: a required
+short bio plus optional LinkedIn, X and personal-website links, saved on the
+account's `LearnerProfile` (the same fields Account settings edits; visibility
+unchanged) and posted back to `/slack` through the onboarding engine's
+`start_intent` (CSRF, rate limit, account-email verification link, newsletter
+consent, invite and partner code). Name and work come from saved answers.
+`/onboarding/slack/` no longer exists (404). `/community/slack/` stays the
+request page and its actions; without a request it redirects to the join
+section. Review: `/studio/slack/applications/`; report:
 `/studio/slack/joins/`; branch preview and website suspension:
 `/studio/slack/members/ban/`; protected upstream invite: `/studio/slack/destination/`.
 The public `/slack` page links to the application. No existing signup mail,

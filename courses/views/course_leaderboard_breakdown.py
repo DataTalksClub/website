@@ -79,6 +79,7 @@ def _serialize_public_profile(profile) -> dict | None:
         "github_url": profile.github_url,
         "linkedin_url": profile.linkedin_url,
         "personal_website_url": profile.personal_website_url,
+        "x_url": profile.x_url,
     }
 
 

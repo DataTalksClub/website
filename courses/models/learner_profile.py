@@ -77,6 +77,14 @@ class LearnerProfile(models.Model):
         blank=True,
         null=True,
     )
+    #: The person's X profile (intake 2955fb98); shown only where the
+    #: existing public-profile setting already shows the other links.
+    x_url = models.URLField(
+        verbose_name="X profile URL",
+        max_length=200,
+        blank=True,
+        default="",
+    )
     about_me = models.TextField(  # noqa: DJ001 - mirrors the nullable moved column
         verbose_name="About me",
         blank=True,

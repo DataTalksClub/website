@@ -52,6 +52,21 @@ def _writes(ctx):
     ]
 
 
+JOIN = "/slack?join=1"
+#: Measured when the request moved to the Join Slack form (AC revisions 4-5;
+#: the old request-page POST was 12): session, user, rate counter, the
+#: existing-request check, saved answers, the newsletter question's course and
+#: event registration reads, the intent insert, the graph lock, standing,
+#: application, decision, LinkedIn evidence (lookup + insert), the profile
+#: (read, get_or_create, update), the intent's completion, the follow-up job,
+#: the session save, and their savepoints.
+JOIN_POST_BUDGET = 31
+
+
+def _describe(ctx):
+    return f"{len(ctx)} queries:\n" + "\n".join(q["sql"][:140] for q in ctx.captured_queries)
+
+
 @override_settings(SLACK_INVITE_URL="https://join.slack.com/t/synthetic/shared_invite/test")
 class SlackPostRoundTripTests(TestCase):
     def person(self, name, *, verified=True):
@@ -65,25 +80,21 @@ class SlackPostRoundTripTests(TestCase):
         self.member = Membership.objects.create(user=self.sponsor, slack_user_id="U000001")
         MonitorState.objects.get_or_create(key="graph")
 
-    def test_application_post_stays_within_budget(self):
+    def test_join_post_creates_the_request_within_budget(self):
+        # The request is made on the Join Slack form of /slack (AC revisions
+        # 4-5), through the onboarding engine; the request page no longer
+        # takes a questionnaire.
         self.client.force_login(self.applicant)
-        url = reverse("slack-access:application")
         with CaptureQueriesContext(connection) as ctx:
-            response = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
-        self.assertEqual(response.status_code, 302)
-        # Session, user, rate counter, the transaction, lock, standing,
-        # application read + insert, decision.  Was 29, then 13 with the
-        # in-request retention DELETE, then 12 with the view's own Application
-        # read before the service's locked one (intake 7e1c92f6), then 11 with
-        # course eligibility still checked here (removed by #670), and 11 again
-        # with the request's LinkedIn evidence row (one insert), then 12: the
-        # code is random rather than derived from the row id (which leaked how
-        # many applications exist), so one lookup keeps it unique (#670 W7).
-        self.assertLessEqual(len(ctx), 12, msg=f"Expected <= 12 queries, got {len(ctx)}")
-        self.assertEqual(len(self._application_reads(ctx)), 1)
+            response = self.client.post(JOIN, {"about_me": "c"})
+        self.assertRedirects(
+            response, reverse("slack-access:application"), fetch_redirect_response=False
+        )
+        self.assertLessEqual(len(ctx), JOIN_POST_BUDGET, msg=_describe(ctx))
         self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)
         self.assertEqual(application.state, Application.State.PENDING)
+        self.assertEqual(application.what, "c")
         self.assertEqual(
             list(Decision.objects.filter(application=application).values_list("action", flat=True)),
             ["apply"],
@@ -253,17 +264,27 @@ class SlackPostRoundTripTests(TestCase):
         self.assertEqual(len(self._application_reads(ctx)), 1)
         self.assertTrue(Application.objects.get(user=self.applicant).redirect_digest)
 
-    def test_apply_branch_and_get_still_show_the_questionnaire(self):
+    def test_without_a_request_the_page_and_its_post_lead_to_the_join_form(self):
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
-        # A member with no request starts on the onboarding questionnaire (#670).
-        page = self.client.get(url, follow=True)
+        # A member with no request starts on the Join Slack section of /slack.
+        entry = self.client.get(url)
+        self.assertEqual(entry["Location"], "/slack?join=1#join")
+        stray = self.client.post(url, {"about_me": "c"})
+        self.assertEqual(stray["Location"], "/slack?join=1#join")
+        self.assertFalse(Application.objects.filter(user=self.applicant).exists())
+        page = self.client.get(JOIN)
+        if page.status_code == 404:
+            # The landing's own record is seeded only in some test databases.
+            self.skipTest("The Slack landing record is not seeded in this database.")
+        self.assertContains(page, 'data-slack-join="form"')
         self.assertContains(page, "Request access")
-        invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
+        invalid = self.client.post(JOIN, {"about_me": ""})
         self.assertEqual(invalid.status_code, 200)
         self.assertContains(invalid, "Request access")
+        self.assertContains(invalid, "a11y-error-summary")
         self.assertFalse(Application.objects.filter(user=self.applicant).exists())
-        applied = self.client.post(url, {"who": "a", "work": "b", "what": "c"})
+        applied = self.client.post(JOIN, {"about_me": "c"})
         self.assertEqual(applied.status_code, 302)
         pending = self.client.get(url)
         self.assertContains(pending, "Option 1: ask a member to vouch for you")
@@ -273,15 +294,16 @@ class SlackPostRoundTripTests(TestCase):
         application = services.apply(self.applicant, who="a", work="b", what="c")
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
-        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
-        self.assertRedirects(response, url, fetch_redirect_response=False)
+        response = self.client.post(url, {"about_me": "z"})
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Option 1: ask a member to vouch for you")
+        self.assertNotContains(response, "Request access")
+        # The join form refuses too: it sends the person back to the panel.
+        again = self.client.post(JOIN, {"about_me": "z"})
+        self.assertEqual(again["Location"], "/slack?join=1#join")
         self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
         application.refresh_from_db()
         self.assertEqual((application.who, application.work, application.what), ("a", "b", "c"))
-        invalid = self.client.post(url, {"who": "", "work": "", "what": ""})
-        self.assertEqual(invalid.status_code, 200)
-        self.assertContains(invalid, "Option 1: ask a member to vouch for you")
-        self.assertNotContains(invalid, "Request access")
 
     def test_refused_applicant_posting_the_questionnaire_sees_the_status_page(self):
         Application.objects.create(
@@ -289,17 +311,19 @@ class SlackPostRoundTripTests(TestCase):
         )
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
-        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
+        response = self.client.post(url, {"about_me": "z"})
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "Request access")
         self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
 
-    def test_unverified_account_without_application_is_still_refused(self):
+    def test_unverified_account_gets_the_confirmation_link_not_a_request(self):
         unverified = self.person("unverified", verified=False)
         self.client.force_login(unverified)
         url = reverse("slack-access:application")
-        response = self.client.post(url, {"who": "x", "work": "y", "what": "z"})
-        self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.post(url, {"about_me": "z"})["Location"], "/slack?join=1#join")
+        response = self.client.post(JOIN, {"about_me": "z"})
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/onboarding/sent/"))
         self.assertFalse(Application.objects.filter(user=unverified).exists())
 
     def test_limiter_still_guards_the_button_posts(self):

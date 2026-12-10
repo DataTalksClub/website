@@ -15,13 +15,14 @@ from community_base.jobs.registry import JobContext
 from community_base.mail.models import EmailDelivery
 from django.core import signing
 from django.core.exceptions import ValidationError
-from django.test import TestCase
-from django.urls import reverse
+from django.test import Client, RequestFactory, TestCase
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from accounts.models import User
 from accounts.services.newsletter_relay import CONSENT_HANDLER
-from onboarding import partners, services
+from courses.models.learner_profile import LearnerProfile
+from onboarding import entry, partners, services
 from onboarding.jobs import run_purge_expired
 from onboarding.models import EntranceAnswers, PendingIntent
 from onboarding.registry import CompletionResult, get_handler, register, registered_kinds
@@ -32,6 +33,12 @@ ANSWERS = {
     "who": "A synthetic data engineer",
     "what": "I build synthetic pipelines",
     "work": "Synthetic Corp",
+}
+#: The Slack questionnaire is a profile-completion step (intake 2955fb98):
+#: a short bio and optional links, never the entrance questions.
+SLACK_PROFILE = {
+    "about_me": "I build synthetic pipelines",
+    "linkedin_url": "https://www.linkedin.com/in/synthetic-engineer/",
 }
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
@@ -116,33 +123,99 @@ class ModelAndRegistryTests(TestCase):
             handler.validate({"invite": "x" * 600})
 
 
-class AnonymousSlackJourneyTests(TestCase):
-    def _start(self, name="visitor", **extra):
-        data = {"email": _address(name), **ANSWERS, **extra}
-        return self.client.post(reverse("onboarding:start", args=["slack"]), data)
+JOIN = "/slack?join=1"
 
-    def test_anonymous_slack_page_starts_the_questionnaire(self):
+
+def _join(client, data, query: str = ""):
+    """Post the Join Slack form on /slack (AC revisions 4-5: the only Slack form)."""
+
+    return client.post(f"{JOIN}{query}", data)
+
+
+class SlackEntryTests(TestCase):
+    """Where a Slack journey starts now that /onboarding/slack/ is retired."""
+
+    def test_retired_onboarding_slack_route_is_a_plain_404(self):
+        with self.assertRaises(NoReverseMatch):
+            reverse("onboarding:start", args=["slack"])
+        for method in ("get", "post"):
+            response = getattr(self.client, method)("/onboarding/slack/")
+            self.assertEqual(response.status_code, 404)
+            self.assertNotIn("Location", response)
+        # The other actions keep their entrance.
+        self.assertEqual(
+            reverse("onboarding:start", args=["newsletter"]), "/onboarding/newsletter/"
+        )
+
+    def test_anonymous_entry_goes_to_the_join_section_and_asks_to_sign_in(self):
         response = self.client.get("/community/slack/")
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/onboarding/slack/")
-        page = self.client.get(response["Location"])
-        self.assertContains(page, "Who are you?")
-        self.assertContains(page, "What do you do?")
-        self.assertContains(page, "Where do you work or study?")
-        self.assertContains(page, "not currently working or studying")
-        self.assertContains(page, "Request access")
+        self.assertEqual(response["Location"], "/slack?join=1#join")
+        self.assertIn("no-store", response["Cache-Control"])
+        page = self.client.get(JOIN)
+        self.assertContains(page, 'data-slack-join="signin"')
+        self.assertContains(page, "Sign in to join Slack")
+        self.assertContains(page, "Create a free account")
+        self.assertNotContains(page, 'name="about_me"')
+        self.assertNotContains(page, 'name="email"')
         self.assertIn("no-store", page["Cache-Control"])
-        self.assertEqual(page["X-Robots-Tag"], "noindex, nofollow")
 
-    def test_questionnaire_validates_work_or_explicit_not_working(self):
-        response = self._start(work="")
+    def test_signed_in_join_section_shows_the_profile_step(self):
+        self.client.force_login(_member("viewer"))
+        page = self.client.get(JOIN)
+        self.assertContains(page, 'data-slack-join="form"')
+        self.assertContains(page, "Complete your profile")
+        self.assertContains(page, "Short bio")
+        for name in ("about_me", "linkedin_url", "x_url", "personal_website_url"):
+            self.assertContains(page, f'name="{name}"')
+        # Name, work, study and the email are never asked on the Slack step.
+        for name in ("email", "who", "work", "not_working"):
+            self.assertNotContains(page, f'name="{name}"')
+        self.assertContains(page, "Request access")
+
+    def test_a_domain_hand_off_to_slack_goes_to_the_join_section(self):
+        request = RequestFactory().get("/")
+        request.session = {}
+        response = entry.begin(request, "slack", context={})
+        self.assertEqual(response["Location"], "/slack?join=1#join")
+        self.assertIn("no-store", response["Cache-Control"])
+        self.assertEqual(request.session, {})
+
+    def test_unauthenticated_post_goes_to_sign_in_and_writes_nothing(self):
+        response = _join(self.client, SLACK_PROFILE)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(response["Location"].startswith("/accounts/login/?next="))
+        self.assertFalse(PendingIntent.objects.exists())
+
+
+class UnverifiedSlackJourneyTests(TestCase):
+    """A signed-in account whose email is not verified yet: one link, then the request."""
+
+    def setUp(self):
+        self.member = _member("visitor", verified=False)
+        self.client.force_login(self.member)
+
+    def _start(self, **extra):
+        return _join(self.client, {**SLACK_PROFILE, **extra})
+
+    def test_questionnaire_requires_a_bio_and_valid_links(self):
+        response = self._start(about_me="")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "a11y-error-summary")
         self.assertFalse(PendingIntent.objects.exists())
-        response = self._start(work="", not_working="on")
+        response = self._start(x_url="https://example.com/not-x")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Enter a valid X profile URL")
+        self.assertFalse(PendingIntent.objects.exists())
+        response = self._start(x_url="https://twitter.com/synthetic_dev")
         self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            PendingIntent.objects.get().answers["x_url"], "https://x.com/synthetic_dev"
+        )
 
     def test_start_sends_one_link_and_creates_nothing_yet(self):
+        page = self.client.get(JOIN)
+        self.assertContains(page, "first to confirm your email")
         response = self._start()
         intent = PendingIntent.objects.get()
         self.assertRedirects(
@@ -150,14 +223,18 @@ class AnonymousSlackJourneyTests(TestCase):
             reverse("onboarding:sent", args=[intent.public_id]),
             fetch_redirect_response=False,
         )
+        self.assertEqual(intent.user_id, self.member.pk)
         self.assertEqual(_deliveries(services.VERIFY_PURPOSE).count(), 1)
         delivery = _deliveries(services.VERIFY_PURPOSE).get()
+        self.assertEqual(delivery.recipient_email, _address("visitor"))
         self.assertEqual(delivery.context_data["action_title"], "join DataTalks.Club Slack")
-        self.assertFalse(User.objects.filter(email=_address("visitor")).exists())
         self.assertFalse(Application.objects.exists())
+        self.assertFalse(LearnerProfile.objects.filter(user=self.member).exists())
         self.assertNotIn(_address("visitor"), delivery.context_data["confirm_url"])
         sent = self.client.get(response["Location"])
         self.assertContains(sent, "Check your email")
+        # "Wrong address? Start again" returns to the Join Slack section.
+        self.assertContains(sent, 'href="/slack?join=1#join">Start again')
         # Another browser cannot read the page.
         self.client.logout()
         self.assertEqual(self.client.get(response["Location"]).status_code, 404)
@@ -169,10 +246,10 @@ class AnonymousSlackJourneyTests(TestCase):
         self.assertEqual(self.client.head(url).status_code, 200)
         intent = PendingIntent.objects.get()
         self.assertIsNone(intent.completed_at)
-        self.assertFalse(User.objects.filter(email=_address("visitor")).exists())
+        self.assertFalse(Application.objects.exists())
         self.assertFalse(_deliveries(services.FOLLOWUP_PURPOSE).exists())
 
-    def test_confirm_creates_account_request_and_one_followup(self):
+    def test_confirm_creates_request_profile_and_one_followup(self):
         self._start()
         url = reverse("onboarding:confirm", args=[_last_token()])
         # The follow-up is one job row written with the intent; it is
@@ -180,23 +257,24 @@ class AnonymousSlackJourneyTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             response = self.client.post(url)
         self.assertRedirects(response, "/community/slack/", fetch_redirect_response=False)
-        user = User.objects.get(email=_address("visitor"))
-        self.assertEqual(int(self.client.session["_auth_user_id"]), user.pk)
-        self.assertTrue(EmailAddress.objects.get(user=user).verified)
-        answers = EntranceAnswers.objects.get(user=user)
-        self.assertEqual(answers.who, ANSWERS["who"])
-        application = Application.objects.get(user=user)
+        self.assertTrue(EmailAddress.objects.get(user=self.member).verified)
+        # The Slack step completes the profile, not the entrance answers.
+        self.assertFalse(EntranceAnswers.objects.filter(user=self.member).exists())
+        profile = LearnerProfile.objects.get(user=self.member)
+        self.assertEqual(profile.about_me, SLACK_PROFILE["about_me"])
+        self.assertEqual(profile.linkedin_url, SLACK_PROFILE["linkedin_url"])
+        application = Application.objects.get(user=self.member)
         self.assertEqual(application.state, Application.State.PENDING)
-        self.assertEqual(application.work, "Synthetic Corp")
+        self.assertEqual(application.what, SLACK_PROFILE["about_me"])
         intent = PendingIntent.objects.get()
         self.assertIsNotNone(intent.completed_at)
         self.assertIsNotNone(intent.verified_at)
         self.assertEqual(intent.entrance, {})
+        self.assertEqual(intent.answers, {})
         followup = _deliveries(services.FOLLOWUP_PURPOSE).get()
         self.assertTrue(followup.context_data["slack_url"].endswith("/community/slack/"))
         self.assertTrue(followup.context_data["slack_request"])
         self.assertNotIn("slack.com", str(followup.context_data))
-        self.assertFalse(user.newsletter_subscribed)
         page = self.client.get("/community/slack/")
         self.assertContains(page, "Status: Awaiting approval")
 
@@ -299,94 +377,127 @@ class AnonymousSlackJourneyTests(TestCase):
     def test_resubmit_reuses_the_open_intent(self):
         self._start()
         PendingIntent.objects.update(last_sent_at=timezone.now() - timedelta(minutes=5))
-        self._start(who="Changed answer")
+        self._start(about_me="Changed bio")
         intent = PendingIntent.objects.get()
-        self.assertEqual(intent.entrance["who"], "Changed answer")
+        self.assertEqual(intent.answers["about_me"], "Changed bio")
         self.assertEqual(intent.send_count, 2)
 
     def test_unknown_link_is_a_404(self):
         response = self.client.get(reverse("onboarding:confirm", args=["not-a-token"]))
         self.assertEqual(response.status_code, 404)
 
-    def test_existing_account_is_linked_but_never_signed_in(self):
-        member = _member("existing", verified=False)
-        self._start(name="existing")
-        response = self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
+    def test_confirming_in_another_browser_never_signs_anyone_in(self):
+        self._start()
+        other = Client()
+        response = other.post(reverse("onboarding:confirm", args=[_last_token()]))
         intent = PendingIntent.objects.get()
         self.assertRedirects(
             response,
             reverse("onboarding:done", args=[intent.public_id]),
             fetch_redirect_response=False,
         )
-        self.assertNotIn("_auth_user_id", self.client.session)
-        self.assertEqual(intent.user_id, member.pk)
-        self.assertTrue(EmailAddress.objects.get(user=member).verified)
-        self.assertEqual(Application.objects.get().user_id, member.pk)
-        done = self.client.get(response["Location"])
+        self.assertNotIn("_auth_user_id", other.session)
+        self.assertEqual(intent.user_id, self.member.pk)
+        self.assertTrue(EmailAddress.objects.get(user=self.member).verified)
+        self.assertEqual(Application.objects.get().user_id, self.member.pk)
+        done = other.get(response["Location"])
         self.assertContains(done, "Sign in to see your request")
         self.assertContains(done, "Your request to join DataTalks.Club Slack is in.")
 
-    def test_member_invitation_link_is_carried_through_onboarding(self):
+    def test_member_invitation_link_is_carried_into_the_request(self):
         sponsor_user = _member("sponsor")
         sponsor = Membership.objects.create(user=sponsor_user, slack_user_id="USYNTHONB")
         token = signing.dumps(sponsor.pk, salt="slack-member-invite")
         response = self.client.get(f"/community/slack/?invite={token}")
-        self.assertEqual(response["Location"], f"/onboarding/slack/?{urlencode({'invite': token})}")
-        self.assertContains(self.client.get(response["Location"]), f'value="{token}"')
+        self.assertEqual(
+            response["Location"], f"/slack?{urlencode({'join': 1, 'invite': token})}#join"
+        )
+        page = self.client.get(f"{JOIN}&{urlencode({'invite': token})}")
+        self.assertContains(page, f'name="invite" value="{token}"')
         self._start(invite=token)
         self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
         self.assertEqual(Application.objects.get().sponsor_id, sponsor.pk)
 
 
 class MemberJourneyTests(TestCase):
-    def test_returning_member_reuses_answers_and_verified_email(self):
+    def test_returning_member_sees_prefilled_profile_and_completes_at_once(self):
         member = _member("returning", answers=True)
+        LearnerProfile.objects.create(
+            user=member, linkedin_url="https://www.linkedin.com/in/returning/"
+        )
         self.client.force_login(member)
         response = self.client.get("/community/slack/")
-        self.assertEqual(response["Location"], "/onboarding/slack/")
-        page = self.client.get("/onboarding/slack/")
-        self.assertContains(page, "Is this still correct?")
-        self.assertContains(page, "Returning Corp")
+        self.assertEqual(response["Location"], "/slack?join=1#join")
+        page = self.client.get(JOIN)
+        self.assertContains(page, "Complete your profile")
+        # A saved intro fills an empty bio; the saved LinkedIn URL is prefilled.
+        self.assertContains(page, "Returning work")
+        self.assertContains(page, 'value="https://www.linkedin.com/in/returning/"')
         self.assertNotContains(page, 'name="who"')
         self.assertNotContains(page, 'name="email"')
+        self.assertNotContains(page, "first to confirm your email")
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post("/onboarding/slack/")
+            response = _join(
+                self.client,
+                {
+                    "about_me": "Returning work",
+                    "linkedin_url": "https://www.linkedin.com/in/returning/",
+                    "x_url": "https://x.com/returning",
+                },
+            )
         self.assertRedirects(response, "/community/slack/", fetch_redirect_response=False)
         self.assertFalse(_deliveries(services.VERIFY_PURPOSE).exists())
         application = Application.objects.get(user=member)
+        # Name and work come from the saved answers, not the form.
         self.assertEqual(application.who, "A returning member")
+        self.assertEqual(application.work, "Returning Corp")
+        self.assertEqual(application.what, "Returning work")
+        profile = LearnerProfile.objects.get(user=member)
+        self.assertEqual(profile.x_url, "https://x.com/returning")
+        self.assertEqual(profile.about_me, "Returning work")
         self.assertEqual(_deliveries(services.FOLLOWUP_PURPOSE).count(), 1)
         intent = PendingIntent.objects.get()
         self.assertIsNone(intent.verified_at)
-        # The request now exists: the Slack page is the request page itself.
+        # The request now exists: the Slack page is the request page itself,
+        # and the join section shows the request instead of the form.
         self.assertContains(self.client.get("/community/slack/"), "Status: Awaiting approval")
+        self.assertContains(self.client.get(JOIN), 'data-slack-join="application"')
 
-    def test_explicit_request_resumes_the_one_application(self):
+    def test_a_second_post_with_a_request_writes_nothing(self):
         member = _member("resume", answers=True)
         self.client.force_login(member)
-        self.client.post("/onboarding/slack/")
-        self.client.post("/onboarding/slack/")
+        _join(self.client, SLACK_PROFILE)
+        again = _join(self.client, {"about_me": "Something else"})
+        self.assertEqual(again["Location"], "/slack?join=1#join")
         self.assertEqual(Application.objects.filter(user=member).count(), 1)
+        self.assertEqual(PendingIntent.objects.count(), 1)
+        self.assertEqual(
+            LearnerProfile.objects.get(user=member).about_me, SLACK_PROFILE["about_me"]
+        )
 
     def test_verified_member_without_answers_completes_without_email(self):
         member = _member("fresh")
         self.client.force_login(member)
-        page = self.client.get("/onboarding/slack/")
-        self.assertContains(page, 'name="who"')
+        page = self.client.get(JOIN)
+        self.assertContains(page, 'name="about_me"')
+        self.assertNotContains(page, 'name="who"')
         self.assertNotContains(page, 'name="email"')
-        self.client.post("/onboarding/slack/", ANSWERS)
-        self.assertTrue(EntranceAnswers.objects.filter(user=member).exists())
+        _join(self.client, SLACK_PROFILE)
+        self.assertFalse(EntranceAnswers.objects.filter(user=member).exists())
         self.assertTrue(Application.objects.filter(user=member).exists())
         self.assertFalse(_deliveries(services.VERIFY_PURPOSE).exists())
 
-    def test_edit_updates_the_one_current_answer_set(self):
+    def test_the_form_prefills_and_saves_the_profile_bio(self):
         member = _member("edit", answers=True)
+        LearnerProfile.objects.create(user=member, about_me="Old bio")
         self.client.force_login(member)
-        page = self.client.get("/onboarding/slack/?edit=1")
-        self.assertContains(page, 'name="who"')
-        self.client.post("/onboarding/slack/", {**ANSWERS, "edit": "1"})
-        self.assertEqual(EntranceAnswers.objects.get(user=member).who, ANSWERS["who"])
-        self.assertEqual(EntranceAnswers.objects.count(), 1)
+        page = self.client.get(JOIN)
+        self.assertContains(page, "Old bio")
+        _join(self.client, {"about_me": "New bio"})
+        self.assertEqual(LearnerProfile.objects.get(user=member).about_me, "New bio")
+        self.assertEqual(Application.objects.get(user=member).what, "New bio")
+        # The entrance answers are not the Slack step's to change.
+        self.assertEqual(EntranceAnswers.objects.get(user=member).what, "Returning work")
 
     def test_changed_email_must_be_verified_again(self):
         member = _member("changing", answers=True)
@@ -394,9 +505,9 @@ class MemberJourneyTests(TestCase):
         member.save(update_fields=["email"])
         self.assertFalse(services.member_can_reuse(member))
         self.client.force_login(member)
-        page = self.client.get("/onboarding/slack/")
+        page = self.client.get(JOIN)
         self.assertContains(page, "first to confirm your email")
-        self.client.post("/onboarding/slack/", ANSWERS)
+        _join(self.client, SLACK_PROFILE)
         self.assertFalse(Application.objects.exists())
         delivery = _deliveries(services.VERIFY_PURPOSE).get()
         self.assertEqual(delivery.recipient_email, _address("changed"))
@@ -407,12 +518,13 @@ class MemberJourneyTests(TestCase):
     def test_email_changed_after_the_link_was_sent_fails_closed(self):
         member = _member("moving", verified=False)
         self.client.force_login(member)
-        self.client.post("/onboarding/slack/", ANSWERS)
+        _join(self.client, SLACK_PROFILE)
         token = _last_token()
         member.email = _address("moved")
         member.save(update_fields=["email"])
         response = self.client.post(reverse("onboarding:confirm", args=[token]))
         self.assertEqual(response.status_code, 409)
+        self.assertContains(response, 'href="/slack?join=1#join">Start again', status_code=409)
         self.assertFalse(Application.objects.exists())
         self.assertIsNone(PendingIntent.objects.get().completed_at)
 
@@ -469,14 +581,15 @@ class NewsletterTests(TestCase):
     def test_slack_signup_subscribes_only_when_the_box_is_ticked(self):
         for name, ticked in (("unticked", False), ("ticked", True)):
             with self.subTest(ticked=ticked):
-                self.client.logout()
-                data = {"email": _address(name), **ANSWERS}
+                member = _member(name, verified=False)
+                self.client.force_login(member)
+                data = dict(SLACK_PROFILE)
                 if ticked:
                     data["newsletter"] = "on"
-                self.client.post("/onboarding/slack/", data)
+                _join(self.client, data)
                 self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
-                user = User.objects.get(email=_address(name))
-                self.assertEqual(user.newsletter_subscribed, ticked)
+                member.refresh_from_db()
+                self.assertEqual(member.newsletter_subscribed, ticked)
 
     def test_no_newsletter_message_promises_a_slack_invite(self):
         from core.newsletter import MESSAGES
@@ -506,24 +619,22 @@ class PartnerHookTests(TestCase):
             expires_at=timezone.now() + timedelta(days=30),
         )
         redirect = self.client.get("/community/slack/?code=ACME-2027")
-        self.assertEqual(redirect["Location"], "/onboarding/slack/?code=ACME-2027")
-        self.client.post(
-            "/onboarding/slack/", {"email": _address("partner"), **ANSWERS, "code": "ACME-2027"}
-        )
+        self.assertEqual(redirect["Location"], "/slack?join=1&code=ACME-2027#join")
+        partner = _member("partner", verified=False)
+        self.client.force_login(partner)
+        _join(self.client, {**SLACK_PROFILE, "code": "ACME-2027"}, "&code=ACME-2027")
         self.assertEqual(PendingIntent.objects.get().context, {"partner_code": "ACME-2027"})
         with self.assertLogs("onboarding.partners", "ERROR") as logs:
             self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
         self.assertEqual(len(logs.output), 1)
-        user = User.objects.get(email=_address("partner"))
-        self.assertEqual(seen, [(user.pk, "ACME-2027")])
-        self.assertTrue(Application.objects.filter(user=user).exists())
+        self.assertEqual(seen, [(partner.pk, "ACME-2027")])
+        self.assertTrue(Application.objects.filter(user=partner).exists())
 
     def test_malformed_partner_code_is_dropped(self):
         self.assertEqual(partners.clean_partner_code("bad code!"), "")
         self.assertEqual(partners.clean_partner_code(None), "")
-        self.client.post(
-            "/onboarding/slack/", {"email": _address("odd"), **ANSWERS, "code": "bad code!"}
-        )
+        self.client.force_login(_member("odd", verified=False))
+        _join(self.client, {**SLACK_PROFILE, "code": "bad code!"})
         self.assertEqual(PendingIntent.objects.get().context, {})
 
 
@@ -541,8 +652,10 @@ class HandlerContractTests(TestCase):
         member = _member("banned", answers=True)
         Membership.objects.create(user=member, slack_user_id="USYNTHBAN", banned_at=timezone.now())
         self.client.force_login(member)
-        self.client.post("/onboarding/slack/")
+        _join(self.client, SLACK_PROFILE)
         self.assertFalse(Application.objects.exists())
         self.assertIn("could not open", PendingIntent.objects.get().result_message)
         response = self.client.get("/community/slack/")
+        # No loop back to the join form: the request page explains.
+        self.assertNotIn("join=1", response.get("Location", ""))
         self.assertNotEqual(response.get("Location"), "/onboarding/slack/")

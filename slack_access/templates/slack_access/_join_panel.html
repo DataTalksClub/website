@@ -1,0 +1,68 @@
+{% comment %}
+  The Join Slack panel on /slack?join=1#join (intake 2955fb98). Rendered only
+  in the private, no-store join state: it may carry a CSRF token, account
+  state and the viewer's own profile values. One primary action per state.
+{% endcomment %}
+<div class="panel panel-outlined slack-join-panel" data-slack-join="{{ panel.state }}">
+  {% if panel.state == "signin" %}
+    <div class="slack-join-copy">
+      <h2 id="slack-join-heading">Sign in to join Slack</h2>
+      <p>Joining starts from your free DataTalks.Club account: we use its confirmed email and profile to review your request. After you sign in, you come straight back here.</p>
+      <p class="fineprint">Then ask a Slack member to <a href="#member-vouch">vouch for you</a> or <a href="#linkedin-verification">verify your LinkedIn profile</a> with a public post.</p>
+    </div>
+    <div class="slack-join-body">
+      <a class="cta cta-primary interactive-lift" href="{{ panel.login_url }}" data-slack-join-signin>Sign in to join Slack</a>
+      <p>New here? <a href="{{ panel.signup_url }}" data-slack-join-signup>Create a free account</a></p>
+    </div>
+  {% elif panel.state == "member" %}
+    <div class="slack-join-copy">
+      <h2 id="slack-join-heading">You're already in DataTalks.Club Slack</h2>
+      <p>Your account is linked to an active member of the DataTalks.Club Slack workspace, so there is nothing to request.</p>
+    </div>
+    <div class="slack-join-body">
+      <a class="cta cta-primary interactive-lift" href="{{ panel.workspace_url }}" rel="noopener" data-slack-already-member>Open Slack</a>
+      <p>Want other members to know more about you? Add a short bio and links in <a href="{% url 'account_settings' %}">Account settings</a>.</p>
+      <p><a href="{% url 'slack-access:invite' %}">Invite someone you know</a></p>
+    </div>
+  {% elif panel.state == "application" %}
+    <div class="slack-join-copy">
+      <h2 id="slack-join-heading">Your Slack request</h2>
+      {% if panel.application %}
+        <p><strong>Status: {{ panel.application.get_state_display }}</strong></p>
+      {% endif %}
+      <p>You already have a request, so there is nothing new to fill in. Your request page shows its status and what to do next.</p>
+    </div>
+    <div class="slack-join-body">
+      <a class="cta cta-primary interactive-lift" href="{{ panel.request_url }}">Open your Slack request</a>
+    </div>
+  {% else %}
+    <div class="slack-join-copy">
+      <h2 id="slack-join-heading">{{ panel.title }}</h2>
+      <p>{{ panel.lede }}</p>
+      <p class="fineprint">After you send it, ask a Slack member to <a href="#member-vouch">vouch for you</a> or <a href="#linkedin-verification">verify your LinkedIn profile</a> with a public post.</p>
+      {% if panel.needs_verification %}
+        <p>We'll send a link to <strong>{{ panel.account_email }}</strong> first to confirm your email.</p>
+      {% endif %}
+    </div>
+    <form method="post" action="{{ panel.action }}" class="cmp-form slack-join-body" novalidate data-onboarding-form="slack">
+      {% csrf_token %}
+      {% include "accessibility/error_summary.html" with form=panel.form %}
+      {% for name, value in panel.hidden.items %}
+        <input type="hidden" name="{{ name }}" value="{{ value }}">
+      {% endfor %}
+      {% if panel.partner_code %}
+        <p class="fineprint" data-onboarding-partner>Partner code: <strong>{{ panel.partner_code.code }}</strong></p>
+      {% endif %}
+      <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+      <div class="cmp-form-fields">
+        {% for field in panel.form %}{% include "onboarding/_field.html" with field=field %}{% endfor %}
+      </div>
+      {% if "newsletter" in panel.form.fields %}
+        <p class="fineprint">The newsletter is separate from Slack and optional.</p>
+      {% endif %}
+      <div class="cmp-form-actions">
+        <button type="submit" class="cta cta-primary interactive-lift">Request access</button>
+      </div>
+    </form>
+  {% endif %}
+</div>

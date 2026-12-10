@@ -34,6 +34,7 @@ from playwright.sync_api import Page, expect
 
 from accounts.models import User
 from core.models import PendingNewsletterSignup
+from courses.models.learner_profile import LearnerProfile
 from onboarding import services
 from playwright_tests.accessibility_support import assert_accessible_page
 from slack_access.models import Application
@@ -75,43 +76,71 @@ def _email_shot(page: Page, purpose: str, email: str, name: str, width: int) -> 
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_direct_slack_visitor_returns_to_their_request(page: Page, live_server, width):
+def test_unverified_member_confirms_then_returns_to_their_request(page: Page, live_server, width):
+    """Slack joins only on /slack (intake 2955fb98): sign in, complete the
+    profile, confirm the account email through the shared link, land on the
+    request."""
+
+    from allauth.account.models import EmailAddress
+    from django.conf import settings as django_settings
+    from django.test import Client
+
     email = f"dev+onboarding-slack-{width}@dtcdev.click"
+    user = User.objects.create_user(username=f"onboarding-slack-{width}", email=email)
+    EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(live_server.url + "/community/slack/")
-    expect(page).to_have_url(re.compile(r"/onboarding/slack/(#[\w-]*)?$"))
-    expect(page.get_by_role("heading", name="Join DataTalks.Club Slack", level=1)).to_be_visible()
-    assert_accessible_page(page, f"onboarding.start.slack.{width}")
+    expect(page).to_have_url(re.compile(r"/slack\?join=1#join$"))
+    expect(page.locator('[data-slack-join="signin"]')).to_be_visible()
 
-    page.get_by_role("button", name="Request access", exact=True).click()
+    client = Client()
+    client.force_login(user)
+    page.context.clear_cookies()
+    page.context.add_cookies(
+        [
+            {
+                "name": django_settings.SESSION_COOKIE_NAME,
+                "value": client.cookies[django_settings.SESSION_COOKIE_NAME].value,
+                "url": live_server.url,
+            }
+        ]
+    )
+    # A fresh load (the redirect already left the browser on this URL).
+    page.goto(live_server.url + "/slack?join=1")
+    panel = page.locator('[data-slack-join="form"]')
+    panel.get_by_role("button", name="Request access", exact=True).click()
     expect(page.locator(".a11y-error-summary")).to_be_visible()
     _shot(page, "questionnaire-errors", width)
-    page.get_by_label("Email").fill(email)
-    page.get_by_label("Who are you?").fill("A synthetic analyst")
-    page.get_by_label("What do you do?").fill("Synthetic dashboards")
-    page.get_by_label("I’m not currently working or studying").check()
+    page.get_by_label("Short bio").fill("I build synthetic dashboards")
+    page.get_by_label("LinkedIn profile URL").fill("https://www.linkedin.com/in/synthetic-analyst/")
     _shot(page, "questionnaire", width)
-    page.get_by_role("button", name="Request access", exact=True).click()
+    page.locator('[data-slack-join="form"]').get_by_role(
+        "button", name="Request access", exact=True
+    ).click()
 
     expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
     assert_accessible_page(page, f"onboarding.sent.{width}")
     _shot(page, "check-your-email", width)
-    assert not User.objects.filter(email=email).exists()
+    expect(page.get_by_role("link", name="Start again")).to_have_attribute(
+        "href", "/slack?join=1#join"
+    )
+    assert not Application.objects.exists()
     _email_shot(page, services.VERIFY_PURPOSE, email, "email-verify", width)
 
     page.goto(live_server.url + _confirm_path(email))
     expect(page.get_by_role("heading", name="Confirm your email", level=1)).to_be_visible()
     assert_accessible_page(page, f"onboarding.confirm.{width}")
     _shot(page, "confirm", width)
-    assert not Application.objects.exists()
-
     page.get_by_role("button", name="Confirm my email", exact=True).click()
     expect(page).to_have_url(re.compile(r"/community/slack/(#[\w-]*)?$"))
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
     _shot(page, "slack-request", width)
     application = Application.objects.get(user__email=email)
     assert application.state == Application.State.PENDING
-    assert application.work == "Not currently working"
+    assert application.what == "I build synthetic dashboards"
+    profile = LearnerProfile.objects.get(user=application.user)
+    assert profile.about_me == "I build synthetic dashboards"
+    assert profile.linkedin_url == "https://www.linkedin.com/in/synthetic-analyst/"
     _email_shot(page, services.FOLLOWUP_PURPOSE, email, "email-followup-slack", width)
 
 

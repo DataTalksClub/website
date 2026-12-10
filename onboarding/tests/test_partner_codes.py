@@ -15,7 +15,7 @@ from partners import services as partner_services
 from partners.models import PartnerCode, PartnerRedemption
 from slack_access.models import Application
 
-from .test_engine import ANSWERS, _address, _last_token, _member
+from .test_engine import SLACK_PROFILE, _address, _last_token, _member
 
 
 def _code(**overrides) -> PartnerCode:
@@ -30,26 +30,28 @@ def _code(**overrides) -> PartnerCode:
 
 
 class PartnerCodeOnboardingTests(TestCase):
-    def _signup(self, name: str, query: str = "?partner=SYNTH-ONB", **data) -> None:
-        self.client.post(
-            f"/onboarding/slack/{query}",
-            {"email": _address(name), **ANSWERS, "partner": "SYNTH-ONB", **data},
-        )
+    def _signup(self, name: str, query: str = "&partner=SYNTH-ONB", **data) -> None:
+        # The Join Slack form on /slack (AC revisions 4-5), signed in on an
+        # account whose address the emailed link still has to confirm.
+        self.client.force_login(_member(name, verified=False))
+        self.client.post(f"/slack?join=1{query}", {**SLACK_PROFILE, "partner": "SYNTH-ONB", **data})
 
     def test_partner_link_carries_the_code_into_the_questionnaire(self):
         _code()
         redirect = self.client.get("/community/slack/?partner=SYNTH-ONB")
-        self.assertEqual(redirect["Location"], "/onboarding/slack/?partner=SYNTH-ONB")
-        page = self.client.get(redirect["Location"])
+        self.assertEqual(redirect["Location"], "/slack?join=1&partner=SYNTH-ONB#join")
+        self.client.force_login(_member("viewer"))
+        page = self.client.get("/slack?join=1&partner=SYNTH-ONB")
         self.assertContains(page, "Partner code: <strong>SYNTH-ONB</strong>", html=False)
         self.assertContains(page, 'name="partner" value="SYNTH-ONB"')
 
     def test_a_remembered_partner_link_prefills_the_code(self):
         code = _code()
+        self.client.force_login(_member("remembered"))
         session = self.client.session
         session[partner_services.SESSION_KEY] = code.code
         session.save()
-        page = self.client.get("/onboarding/slack/")
+        page = self.client.get("/slack?join=1")
         self.assertContains(page, "Partner code: <strong>SYNTH-ONB</strong>", html=False)
 
     def test_code_through_verification_and_completion_redeems_once(self):
@@ -117,7 +119,11 @@ class PartnerCodeOnboardingTests(TestCase):
         member = _member("member", answers=True)
         _code()
         self.client.force_login(member)
-        self.client.post("/onboarding/slack/?partner=SYNTH-ONB", {"partner": "SYNTH-ONB"})
-        self.client.post("/onboarding/slack/?partner=SYNTH-ONB", {"partner": "SYNTH-ONB"})
+        self.client.post(
+            "/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **SLACK_PROFILE}
+        )
+        self.client.post(
+            "/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **SLACK_PROFILE}
+        )
         self.assertEqual(PartnerRedemption.objects.filter(user=member).count(), 1)
         self.assertEqual(PartnerCode.objects.get().redemption_count, 1)

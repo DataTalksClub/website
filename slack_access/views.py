@@ -12,7 +12,10 @@ from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from onboarding.models import PendingIntent
+
 from . import appeals, services
+from .existing_member import WORKSPACE_URL, current_member
 from .forms import (
     VOUCH_WARNING,
     ApplicationForm,
@@ -85,33 +88,43 @@ def application(request):
         return _application_page(
             request, _own_application(request.user), linkedin_form=linkedin_form
         )
-    if request.method == "POST":
-        # A valid questionnaire goes straight to the service, which reads the
-        # Application under the graph lock and leaves an existing one as it
-        # is, so the request does not read it first (intake 7e1c92f6).
-        form = ApplicationForm(request.POST)
-        if form.is_valid():
-            sponsor = _invite_sponsor(request.GET["invite"]) if request.GET.get("invite") else None
-            try:
-                services.apply(request.user, sponsor=sponsor, **form.cleaned_data)
-            except PermissionDenied:
-                # An applicant whose existing request was refused still sees
-                # its status page, as before; anyone else gets the 403.
-                current = _own_application(request.user)
-                if current is None:
-                    raise
-                return _application_page(request, current)
-            return redirect("slack-access:application")
-        current = _own_application(request.user)
-        return _application_page(request, current, form=form if current is None else None)
-    return _application_page(request, _own_application(request.user))
+    current = _own_application(request.user)
+    if (
+        current is None
+        and current_member(request.user) is None
+        # A completed Slack signup that could not open a request (a revoked
+        # account) keeps this page's own explanation instead of a loop.
+        and not PendingIntent.objects.filter(
+            user=request.user, action="slack", completed_at__isnull=False
+        ).exists()
+    ):
+        # The Slack form lives only on /slack (intake 2955fb98, ac_revision 4):
+        # without a request, this page (and a stray questionnaire POST) sends
+        # the person to the Join Slack section with the link's own context.
+        from onboarding.slack_join import redirect_to_join
+
+        return redirect_to_join(request.GET)
+    return _application_page(request, current)
 
 
 def _own_application(user):
     return Application.objects.filter(user=user).first()
 
 
-def _application_page(request, current, *, form=None, linkedin_form=None, error="", status=200):
+def _application_page(request, current, *, linkedin_form=None, error="", status=200):
+    # A current Slack member with no request (or one still pending) sees
+    # workspace access instead of a questionnaire or the approval routes. A
+    # declined, revoked, approved or joined request keeps its own page. Read
+    # only: the request, the roster and the graph stay as they are.
+    if (current is None or current.state == Application.State.PENDING) and current_member(
+        request.user
+    ) is not None:
+        return render(
+            request,
+            "slack_access/already_member.html",
+            {"workspace_url": WORKSPACE_URL},
+            status=status,
+        )
     evidence = (
         LinkedInEvidence.objects.filter(application=current).first()
         if current is not None and current.state == Application.State.PENDING
@@ -137,8 +150,6 @@ def _application_page(request, current, *, form=None, linkedin_form=None, error=
             and current.suspension == Suspension.JOIN_FLOW,
             # The site's published contact address (also on the legal pages).
             "contact_email": settings.SITE_CONTACT_EMAIL,
-            # Only the no-application page shows the questionnaire.
-            "form": form if form is not None or current else ApplicationForm(),
             "error": error,
             "evidence": evidence,
             "linkedin_form": linkedin_form,
@@ -262,9 +273,11 @@ def member_invite(request):
     invite_url = ""
     if request.method == "POST" and form.is_valid():
         token = signing.dumps(member.pk, salt="slack-member-invite")
-        invite_url = (
-            request.build_absolute_uri(reverse("slack-access:application")) + "?invite=" + token
-        )
+        # The invitation opens the Join Slack section of /slack, which keeps
+        # the signed token through sign-in (intake 2955fb98).
+        from onboarding.slack_join import join_url
+
+        invite_url = request.build_absolute_uri(join_url({"invite": token}))
     return render(
         request,
         "slack_access/invite.html",

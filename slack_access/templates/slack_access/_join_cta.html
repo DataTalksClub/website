@@ -1,0 +1,12 @@
+{% comment %}
+  The landing's Join Slack action (intake 2955fb98, ac_revision 4). Signed out:
+  one primary "Sign in to join Slack" and a secondary "Create a free account",
+  both returning to the join section. The shared anonymous page carries only
+  these fixed links: no account data and no CSRF token.
+{% endcomment %}
+{% if user.is_authenticated %}
+  <a class="cta cta-primary interactive-lift" href="/slack?join=1#join">Join Slack</a>
+{% else %}
+  <a class="cta cta-primary interactive-lift" href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in to join Slack</a>
+  <a class="band-link slack-join-signup" href="/accounts/signup/?next=%2Fslack%3Fjoin%3D1%23join">Create a free account</a>
+{% endif %}
