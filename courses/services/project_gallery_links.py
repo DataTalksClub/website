@@ -236,6 +236,10 @@ def _title_row(raw: Any) -> dict[str, Any]:
     return row
 
 
+#: The columns a title upsert can change on an existing row.
+_TITLE_UPDATE_FIELDS = ("title", "title_source", "is_coursework", "confidence", "showcase_ok")
+
+
 def upsert_project_titles(rows: Any, *, dry_run: bool = False) -> dict[str, Any]:
     """Create or update the enrichment rows that name submitted projects.
 
@@ -243,9 +247,15 @@ def upsert_project_titles(rows: Any, *, dry_run: bool = False) -> dict[str, Any]
     created with the repository row's availability, so a deleted repository
     still renders as gone. Every row is validated before anything is written;
     the writes share one transaction.
+
+    The statements and cache calls do not grow with the rows (intake
+    5dc7f3e2): one read of the named rows and their repositories, one insert
+    and one update for all of them; bulk writes send no signal, so the page
+    cache is told once and the showcase preview cache replaced once.
     """
 
     from django.db import transaction
+    from django.utils import timezone
 
     from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 
@@ -259,18 +269,19 @@ def upsert_project_titles(rows: Any, *, dry_run: bool = False) -> dict[str, Any]
         raise ProjectLinkError("duplicate_repo", "Each repo may appear once")
     report: dict[str, Any] = {"created": [], "updated": [], "unchanged": [], "dry_run": dry_run}
     with transaction.atomic():
-        existing = {
-            row.repo_lower: row for row in ProjectRepoEnrichment.objects.filter(repo_lower__in=keys)
-        }
         repo_keys = {"/".join(key.split("/")[:2]) for key in keys}
-        repos = {
+        # The named rows and the repository rows around folders, in one read.
+        found = {
             row.repo_lower: row
-            for row in ProjectRepoEnrichment.objects.filter(repo_lower__in=repo_keys)
+            for row in ProjectRepoEnrichment.objects.filter(repo_lower__in={*keys, *repo_keys})
         }
+        now = timezone.now()
+        created: list[Any] = []
+        updated: list[Any] = []
         for row, key in zip(cleaned, keys, strict=True):
-            current = existing.get(key)
+            current = found.get(key)
             if current is None:
-                parent = repos.get("/".join(key.split("/")[:2]))
+                parent = found.get("/".join(key.split("/")[:2]))
                 current = ProjectRepoEnrichment(
                     repo=row["repo"],
                     repo_lower=key,
@@ -293,11 +304,34 @@ def upsert_project_titles(rows: Any, *, dry_run: bool = False) -> dict[str, Any]
                 report["unchanged"].append(row["repo"])
                 continue
             report[bucket].append(row["repo"])
-            if not dry_run:
-                current.save()
-        if dry_run:
-            transaction.set_rollback(True)
+            current.updated_at = now
+            (created if bucket == "created" else updated).append(current)
+        if not dry_run and (created or updated):
+            if created:
+                ProjectRepoEnrichment.objects.bulk_create(created)
+            if updated:
+                ProjectRepoEnrichment.objects.bulk_update(
+                    updated, [*_TITLE_UPDATE_FIELDS, "updated_at"]
+                )
+            _note_title_writes(ProjectRepoEnrichment)
     return {
         **report,
         "counts": {name: len(report[name]) for name in ("created", "updated", "unchanged")},
     }
+
+
+def _note_title_writes(model: Any) -> None:
+    """One page-cache note and one showcase preview replacement for a bulk title write."""
+
+    from django.db import transaction
+
+    from core.page_cache import note_model_write
+
+    note_model_write(model)
+
+    def after_commit() -> None:
+        from courses.views.course_page_context import _GALLERY_PREVIEW_CACHE
+
+        _GALLERY_PREVIEW_CACHE.clear()
+
+    transaction.on_commit(after_commit)

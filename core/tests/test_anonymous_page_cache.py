@@ -1146,8 +1146,8 @@ class ContentFamilyInvalidationTests(TestCase):
         from core.page_cache import (
             _FAMILY_BY_APP,
             _FAMILY_BY_MODEL,
+            ALL_FAMILIES,
             CACHEABLE_VIEWS,
-            FAMILIES,
             VIEW_FAMILIES,
         )
 
@@ -1157,9 +1157,9 @@ class ContentFamilyInvalidationTests(TestCase):
         self.assertEqual(set(_FAMILY_BY_MODEL) - model_labels, set())
         self.assertEqual(set(VIEW_FAMILIES) - set(CACHEABLE_VIEWS), set())
         for family in (*_FAMILY_BY_APP.values(), *_FAMILY_BY_MODEL.values()):
-            self.assertIn(family, FAMILIES)
+            self.assertIn(family, ALL_FAMILIES)
         for families in VIEW_FAMILIES.values():
-            self.assertEqual(set(families) - set(FAMILIES), set())
+            self.assertEqual(set(families) - set(ALL_FAMILIES), set())
 
     def test_scoped_views_read_no_table_of_a_family_they_do_not_declare(self) -> None:
         """A cold render's SQL proves the view's declared families are complete.

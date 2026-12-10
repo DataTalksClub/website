@@ -200,7 +200,7 @@ class SectionSitemapPageCacheTests(_PageCacheCase):
                 self._store("/sitemaps/courses.xml")
                 self._commit_write(label)
                 self.assertTrue(self._is_hit("/sitemaps/courses.xml"))
-        # Gallery pages are unlisted in VIEW_FAMILIES, so they still refresh.
+        # Gallery pages opt in to the family (VIEW_FAMILIES), so they still refresh.
         self.assertIn(
             PROJECT_GALLERY_FAMILY,
             view_families("courses.views.site_project_gallery.site_project_gallery_view"),

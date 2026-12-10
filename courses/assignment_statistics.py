@@ -155,6 +155,53 @@ def calculate_homework_statistics(homework, force=False):
     return stats
 
 
+def homework_statistics_preview(homework):
+    """The row ``calculate_homework_statistics`` would store, computed without a write.
+
+    The stats page shows it while a homework has no row yet (or a row that
+    predates its submissions): a page view never writes (intake 5dc7f3e2).
+    The worker stores the row (``backfill_homework_statistics``).
+    """
+    # By id: assigning the related object to an unsaved row asks the router
+    # for the write database.
+    stats = HomeworkStatistics(homework_id=homework.pk)
+    HomeworkStatistics.homework.field.set_cached_value(stats, homework)
+    _persist_field_stats(
+        stats, calculate_raw_homework_statistics(homework), HOMEWORK_STAT_FIELDS
+    )
+    return stats
+
+
+#: Most homeworks one backfill run stores rows for.
+BACKFILL_LIMIT = 200
+
+
+def homeworks_needing_statistics():
+    """Scored homeworks with no statistics row, or one that miscounts their submissions."""
+    from django.db.models import Count, F, Q
+
+    from .models.homework import Homework
+
+    return (
+        Homework.objects.filter(state=HomeworkState.SCORED.value)
+        .annotate(submission_count=Count("submission"))
+        .filter(
+            Q(statistics__isnull=True)
+            | ~Q(statistics__total_submissions=F("submission_count"))
+        )
+        .order_by("pk")
+    )
+
+
+def backfill_homework_statistics(limit=BACKFILL_LIMIT):
+    """Store the missing or stale statistics rows; return how many were written."""
+    written = 0
+    for homework in list(homeworks_needing_statistics()[:limit]):
+        calculate_homework_statistics(homework, force=False)
+        written += 1
+    return written
+
+
 def calculate_raw_project_statistics(project):
     # Single query to get all the fields we need, avoiding the N+1 problem
     submission_rows = ProjectSubmission.objects.filter(

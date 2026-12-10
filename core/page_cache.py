@@ -195,6 +195,11 @@ CACHEABLE_VIEWS = frozenset(
         # grammar, so it bypasses.  The deadline notice is time-dependent:
         # the view caps the entry's lifetime at the deadline (PAGE_TTL_CAP_ATTR).
         "courses.views.homework.homework_view",
+        # A scored homework's statistics (intake 5dc7f3e2): the anonymous
+        # render shows no answer key and is the same for every visitor; the
+        # view keys it on the statistics cache's generation
+        # (PAGE_DEPENDENCIES_ATTR), which rescoring replaces.
+        "courses.views.homework_statistics.homework_statistics",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
         # Scores live in private learner rows that never bump the generation;
@@ -301,19 +306,29 @@ COURSES_FAMILY = "courses"
 #: one docs push re-saved ~110 pages and, with no family, each save orphaned
 #: every stored page (intake 78b03d11).
 KNOWLEDGE_BASE_FAMILY = "knowledge-base"
-#: The public project gallery's per-repository enrichment and facet rows.  An
-#: enrichment import saves them one row per commit: on 10 Dec 2026, filed under
-#: ``courses``, ~4,300 bumps in two hours dropped every course page, the
-#: courses sitemap on each crawler sweep and every member's home entry
-#: (intake 3d5da444).  Only the gallery surfaces read them.
-PROJECT_GALLERY_FAMILY = "project-gallery"
 FAMILIES: tuple[str, ...] = (
     EVENTS_FAMILY,
     COURSE_CATALOGUE_FAMILY,
     COURSES_FAMILY,
     KNOWLEDGE_BASE_FAMILY,
-    PROJECT_GALLERY_FAMILY,
 )
+#: The public project gallery's per-repository enrichment and facet rows
+#: (``courses.projectrepo*``).  An enrichment import saved them one row per
+#: commit: on 10 Dec 2026, filed under ``courses``, ~4,300 bumps in two hours
+#: dropped every course page, the courses sitemap on each crawler sweep and
+#: every member's home entry (intakes 3d5da444, 5dc7f3e2).  Opt-in: outside
+#: ``FAMILIES``, so only the pages and values that name it (the project
+#: gallery, the course landing's showcase) carry its token; an unreviewed view
+#: or an unscoped value never re-renders for an import.
+PROJECT_GALLERY_FAMILY = "project-gallery"
+OPT_IN_FAMILIES: tuple[str, ...] = (PROJECT_GALLERY_FAMILY,)
+#: Every family with a token: the default set plus the opt-in ones.
+ALL_FAMILIES: tuple[str, ...] = FAMILIES + OPT_IN_FAMILIES
+#: Families whose token turns over at most once per this many seconds (a
+#: minimum re-render age, as ``COUNT_FRESHNESS_SECONDS`` is for counts).  A
+#: write inside the window is recorded as pending and the first lookup after
+#: the window rotates the token, so a page is at most that much behind.
+FAMILY_MIN_RERENDER_SECONDS: dict[str, int] = {PROJECT_GALLERY_FAMILY: 60}
 
 #: Models (``label_lower``) of a family, checked before the app-level map.
 _FAMILY_BY_MODEL: dict[str, str] = {
@@ -396,6 +411,11 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     # Module pages resolve to ``courses.views.course.course_view`` (it owns
     # the two-segment shape) and keep every family.
     "courses.views.shared_course.shared_lesson_view": (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY),
+    # The project gallery and the course landing's showcase are the only
+    # pages that read enrichment and facet rows (intake 5dc7f3e2); every
+    # other page leaves the opt-in family out and survives an import.
+    "courses.views.site_project_gallery.site_project_gallery_view": ALL_FAMILIES,
+    "courses.views.course.course_family_view": ALL_FAMILIES,
     "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
@@ -463,7 +483,7 @@ def _seed_tokens(found: dict[str, Any], keys: list[str]) -> dict[str, str] | Non
         if existing:
             tokens[key] = existing
             continue
-        seeded = uuid.uuid4().hex
+        seeded = _new_token()
         added = backend.add(key, seeded, _GENERATION_TTL_SECONDS)
         stored = backend.get(key)
         if stored:
@@ -491,7 +511,8 @@ def cache_generation(families: tuple[str, ...] | None = None) -> str | None:
     Callers outside the page cache (``core.shared_public_cache``,
     ``core.public_page_refresh``, the member home) key public values on it.
     Without ``families`` it combines the global generation with every
-    family's; with them, the global generation and only those families, so a
+    default family's (``FAMILIES``; an opt-in family such as the project
+    gallery only when named); with them, the global generation and only those families, so a
     value that never reads, say, events survives an event write (intake
     78b03d11).  ``None`` means the backend is failing right now; callers treat
     that as "do not trust stored values".
@@ -500,9 +521,12 @@ def cache_generation(families: tuple[str, ...] | None = None) -> str | None:
     tokens = _request_tokens()
     if tokens is None:
         return None
-    if families is not None:
-        wanted = {_GENERATION_KEY, *(_family_key(family) for family in families)}
-        tokens = {key: value for key, value in tokens.items() if key in wanted}
+    # Without ``families``: the default set; opt-in families only by name.
+    wanted = {
+        _GENERATION_KEY,
+        *(_family_key(family) for family in (FAMILIES if families is None else families)),
+    }
+    tokens = {key: value for key, value in tokens.items() if key in wanted}
     return hashlib.sha256("|".join(tokens[key] for key in sorted(tokens)).encode()).hexdigest()[:32]
 
 
@@ -526,7 +550,85 @@ def family_generation(families: tuple[str, ...]) -> str | None:
 
 
 def _all_generation_keys() -> list[str]:
-    return [_GENERATION_KEY, *(_family_key(family) for family in FAMILIES)]
+    return [_GENERATION_KEY, *(_family_key(family) for family in ALL_FAMILIES)]
+
+
+def _pending_key(family: str) -> str:
+    """A throttled family's write that has not turned its token over yet."""
+
+    return f"{_family_key(family)}:pending"
+
+
+def _pending_keys() -> list[str]:
+    return [_pending_key(family) for family in FAMILY_MIN_RERENDER_SECONDS]
+
+
+def _clock() -> float:
+    """Wall-clock seconds for token ages (one seam for tests)."""
+
+    return time.time()
+
+
+def _new_token(now: float | None = None) -> str:
+    """A fresh generation token that records when it was made (``_token_born``)."""
+
+    return f"{uuid.uuid4().hex}.{_clock() if now is None else now:.3f}"
+
+
+def _token_born(token: Any) -> float | None:
+    """When ``token`` was made; ``None`` for a token from before tokens were dated."""
+
+    if not isinstance(token, str) or "." not in token:
+        return None
+    try:
+        return float(token.split(".", 1)[1])
+    except ValueError:
+        return None
+
+
+def _rotate_throttled(family: str, current: Any, reason: str, now: float) -> str | None:
+    """Replace ``family``'s token ``current``; ``None`` when another process just did.
+
+    One claim per token value: concurrent lookups that all find the same
+    token due elect one of them, so the family turns over once.
+    """
+
+    backend = _backend()
+    key = _family_key(family)
+    if not backend.add(f"{key}:rotating:{current}", 1, FAMILY_MIN_RERENDER_SECONDS[family]):
+        return None
+    token = _new_token(now)
+    backend.set(key, token, _GENERATION_TTL_SECONDS)
+    _forget_generation()
+    logger.info("anonymous_page_cache_invalidated model=%s family=%s", reason or "-", family)
+    return token
+
+
+def _settle_throttled(found: dict[str, Any]) -> None:
+    """Turn over each throttled family whose pending write has waited out its window.
+
+    ``found`` is a lookup's ``get_many`` result (tokens and pending marks);
+    a rotated token replaces the one in ``found``.  Never raises.
+    """
+
+    now = _clock()
+    for family, min_age in FAMILY_MIN_RERENDER_SECONDS.items():
+        pending = found.get(_pending_key(family))
+        current = found.get(_family_key(family))
+        if not isinstance(pending, dict) or not current:
+            continue
+        born = _token_born(current)
+        at = pending.get("at")
+        if born is not None and (
+            not isinstance(at, (int, float)) or at <= born or now - born < min_age
+        ):
+            continue
+        try:
+            rotated = _rotate_throttled(family, current, str(pending.get("reason") or ""), now)
+        except Exception:  # A cache backend outage keeps the current token.
+            continue
+        if rotated is not None:
+            found[_family_key(family)] = rotated
 
 
 def _request_tokens() -> dict[str, str] | None:
@@ -559,7 +661,8 @@ def _tokens_with_companions() -> dict[str, str] | None:
     keys = _all_generation_keys()
     companions = _companion_keys()
     try:
-        found = _backend().get_many([*keys, *companions])
+        found = _backend().get_many([*keys, *_pending_keys(), *companions])
+        _settle_throttled(found)
         _remember_companions(found, companions)
         return _seed_tokens(found, keys)
     except Exception:  # A cache backend outage renders normally.
@@ -626,8 +729,11 @@ def invalidate_anonymous_page_cache(*, reason: str = "", family: str | None = No
     """
 
     key = _GENERATION_KEY if family is None else _family_key(family)
+    if family in FAMILY_MIN_RERENDER_SECONDS:
+        _invalidate_throttled(family, reason)
+        return
     try:
-        _backend().set(key, uuid.uuid4().hex, _GENERATION_TTL_SECONDS)
+        _backend().set(key, _new_token(), _GENERATION_TTL_SECONDS)
         # The next read in this request sees the new token, not the memo.
         _forget_generation()
         if reason:
@@ -636,6 +742,31 @@ def invalidate_anonymous_page_cache(*, reason: str = "", family: str | None = No
                 reason,
                 family or "all",
             )
+    except Exception:  # A cache backend outage must never fail the writer.
+        logger.warning("anonymous page cache invalidation failed", exc_info=True)
+
+
+def _invalidate_throttled(family: str, reason: str) -> None:
+    """Turn ``family`` over now if its token is old enough, else mark the write pending.
+
+    A pending write is applied by the first lookup after the token's
+    ``FAMILY_MIN_RERENDER_SECONDS`` (``_settle_throttled``), so an import
+    that writes every few seconds re-renders the family's pages at most once
+    per window and logs one invalidation per window, not one per call.
+    """
+
+    now = _clock()
+    key = _family_key(family)
+    try:
+        backend = _backend()
+        current = backend.get(key)
+        born = _token_born(current)
+        if (
+            current is None or born is None or now - born >= FAMILY_MIN_RERENDER_SECONDS[family]
+        ) and _rotate_throttled(family, current, reason, now) is not None:
+            return
+        backend.set(_pending_key(family), {"at": now, "reason": reason}, _GENERATION_TTL_SECONDS)
+        _forget_generation()
     except Exception:  # A cache backend outage must never fail the writer.
         logger.warning("anonymous page cache invalidation failed", exc_info=True)
 
@@ -923,6 +1054,7 @@ COUNT_FREE_VIEWS = frozenset(
         "courses.views.shared_course.shared_lesson_view",
         "courses.views.shared_course.shared_module_view",
         "courses.views.module_homework.module_homework_view",
+        "courses.views.homework_statistics.homework_statistics",
         "courses.views.site_project_gallery.site_project_gallery_view",
         "courses.views.wrapped.wrapped_view",
         "courses.views.registration.registration_providers_fragment_view",
@@ -1634,10 +1766,13 @@ def cached_response(
     try:
         # One round trip for the entry, every generation, the count mark and
         # the page's shared prefetch manifest (intake fa3ac061).
-        found = _backend().get_many([key, _COUNTS_CHANGED_KEY, *generation_keys, *companions])
+        found = _backend().get_many(
+            [key, _COUNTS_CHANGED_KEY, *generation_keys, *_pending_keys(), *companions]
+        )
     except Exception:  # A cache backend outage renders normally.
         logger.warning("anonymous page cache lookup failed", exc_info=True)
         return None
+    _settle_throttled(found)
     # A miss renders next; its shared values and its store reuse this read.
     _remember_tokens(found, companions)
     entry = found.get(key)

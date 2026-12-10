@@ -139,17 +139,54 @@ class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
             if stat.question_id == self.question1.pk
         )
 
-    def test_first_view_creates_the_statistics_row(self) -> None:
+    def test_first_view_writes_nothing_and_sends_nothing_to_the_primary(self) -> None:
+        """Intake 5dc7f3e2: the first view used to create the row on the primary (8 of 17)."""
+
         self.assertFalse(HomeworkStatistics.objects.filter(homework=self.homework).exists())
 
-        response = self.client.get(self.stats_url())
+        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.stats_url())
 
         self.assertEqual(response.status_code, 200)
-        self.assertTrue(HomeworkStatistics.objects.filter(homework=self.homework).exists())
+        self.assertEqual(primary, [])
+        writes = [
+            sql
+            for sql in _app_queries(captured)
+            if sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
+        ]
+        self.assertEqual(writes, [])
+        self.assertFalse(HomeworkStatistics.objects.filter(homework=self.homework).exists())
+        # The page shows the row the worker will store, computed in memory.
+        self.assertEqual(response.context["stats"].total_submissions, 1)
         self.assertEqual(self._question1_stat(response).total, 1)
 
+    def test_the_worker_stores_missing_and_stale_rows(self) -> None:
+        from courses.assignment_statistics import backfill_homework_statistics
+
+        self.assertEqual(backfill_homework_statistics(), 1)
+        stored = HomeworkStatistics.objects.get(homework=self.homework)
+        self.assertEqual(stored.total_submissions, 1)
+        self.assertEqual(backfill_homework_statistics(), 0)
+        HomeworkStatistics.objects.filter(pk=stored.pk).update(total_submissions=0)
+        self.assertEqual(backfill_homework_statistics(), 1)
+        self.assertEqual(HomeworkStatistics.objects.get(pk=stored.pk).total_submissions, 1)
+
+    def test_the_backfill_is_a_worker_schedule(self) -> None:
+        from community_base.jobs.registry import registered_schedules
+        from django.conf import settings
+
+        from courses.homework_statistics_jobs import HOMEWORK_STATISTICS_SCHEDULE
+
+        self.assertIn(HOMEWORK_STATISTICS_SCHEDULE, {item.name for item in registered_schedules()})
+        # The production worker's settings cannot load under test settings;
+        # its default allowlist must name the schedule or it never fires.
+        worker_settings = (settings.BASE_DIR / "website" / "settings" / "worker.py").read_text()
+        self.assertIn(f'"{HOMEWORK_STATISTICS_SCHEDULE},"', worker_settings)
+
     def test_a_stored_row_is_read_without_the_primary(self) -> None:
-        self.client.get(self.stats_url())
+        from courses.assignment_statistics import backfill_homework_statistics
+
+        backfill_homework_statistics()
         clear_all_ttl_caches()  # the shared entry expired: only the database row is left
 
         with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
@@ -158,6 +195,10 @@ class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(primary, [])
         self.assertEqual(_reads_of(_app_queries(captured), "courses_answer"), 1)
+        self.assertEqual(
+            response.context["stats"].pk,
+            HomeworkStatistics.objects.get(homework=self.homework).pk,
+        )
 
     def test_second_request_runs_no_aggregation_and_no_primary_statement(self) -> None:
         first = self.client.get(self.stats_url())
@@ -172,38 +213,24 @@ class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
         self.assertEqual(_reads_of(queries, "courses_homeworkstatistics"), 0)
         self.assertEqual(_reads_of(queries, "courses_question"), 0)
         self.assertEqual(second.context["question_stats"], first.context["question_stats"])
-        self.assertEqual(second.context["stats"].pk, first.context["stats"].pk)
-
-    def test_first_view_on_a_lagging_standby_shows_the_primary_row(self) -> None:
-        """The standby has not replayed the statistics row the primary already has.
-
-        The view's read misses it, ``calculate_homework_statistics`` finds the
-        existing row on the primary (no write), and the retry still misses on
-        the standby: the page shows that row, uncached, instead of a 500.
-        """
-
-        self.client.get(self.stats_url())  # the primary now holds the row
-        clear_all_ttl_caches()
-        lagging = mock.Mock()
-        lagging.objects.filter.return_value.first.return_value = None
-
-        with mock.patch("courses.views.homework_statistics.HomeworkStatistics", lagging):
-            response = self.client.get(self.stats_url())
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self._question1_stat(response).total, 1)
         self.assertEqual(
-            response.context["stats"].pk,
+            second.context["stats"].total_submissions, first.context["stats"].total_submissions
+        )
+
+    def test_a_row_stored_by_the_worker_replaces_the_computed_one(self) -> None:
+        from courses.assignment_statistics import backfill_homework_statistics
+
+        first = self.client.get(self.stats_url())
+        self.assertIsNone(first.context["stats"].pk)
+        backfill_homework_statistics()
+
+        second = self.client.get(self.stats_url())
+
+        self.assertEqual(
+            second.context["stats"].pk,
             HomeworkStatistics.objects.get(homework=self.homework).pk,
         )
-        self.assertEqual(HomeworkStatistics.objects.filter(homework=self.homework).count(), 1)
-
-        # Once the standby has the row, the next view computes and stores it.
-        with primary_routing() as primary:
-            self.client.get(self.stats_url())
-            cached = self.client.get(self.stats_url())
-        self.assertEqual(primary, [])
-        self.assertEqual(cached.status_code, 200)
+        self.assertEqual(second.context["question_stats"], first.context["question_stats"])
 
     def test_rescoring_replaces_the_cached_statistics(self) -> None:
         before = self.client.get(self.stats_url())
@@ -226,6 +253,96 @@ class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
         self.assertEqual(after.status_code, 200)
         self.assertEqual(self._question1_stat(after).total, 2)
         self.assertEqual(after.context["stats"].total_submissions, 2)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class AnonymousHomeworkStatsPageCacheTests(HomeworkDetailViewTestBase):
+    """Intake 5dc7f3e2: the anonymous stats page was always ``pcache=bypass``."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+        enrollment = Enrollment.objects.create(student=self.user, course=self.course)
+        submission = Submission.objects.create(
+            homework=self.homework, student=self.user, enrollment=enrollment
+        )
+        Answer.objects.create(
+            submission=submission, question=self.question1, answer_text="1", is_correct=True
+        )
+        self.client.logout()
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def stats_url(self) -> str:
+        return reverse(
+            "cohort_homework_statistics",
+            kwargs={
+                "course_slug": self.course.course.slug,
+                "cohort_identifier": self.course.identifier,
+                "homework_slug": self.homework.slug,
+            },
+        )
+
+    def test_a_repeat_anonymous_view_is_served_from_the_page_cache_without_the_answer_key(
+        self,
+    ) -> None:
+        first = self.client.get(self.stats_url())
+        self.assertEqual(first.status_code, 200)
+        self.assertNotEqual(first.headers.get("X-Page-Cache"), "HIT")
+
+        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+            second = self.client.get(self.stats_url())
+
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(primary, [])
+        self.assertEqual(_app_queries(captured), [])
+        self.assertEqual(second.content, first.content)
+        self.assertNotContains(second, "correct answer")
+        self.assertNotContains(second, 'class="stats-option stats-option-correct"')
+
+    def test_a_signed_in_view_is_never_stored_and_keeps_the_answer_key(self) -> None:
+        self.client.get(self.stats_url())
+        self.client.login(**credentials)
+        signed_in = self.client.get(self.stats_url())
+        self.assertNotEqual(signed_in.headers.get("X-Page-Cache"), "HIT")
+        self.assertContains(signed_in, "correct answer")
+        self.client.logout()
+        self.assertNotContains(self.client.get(self.stats_url()), "correct answer")
+
+    def test_rescoring_refreshes_the_stored_page(self) -> None:
+        self.client.get(self.stats_url())
+        self.assertEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
+
+        other = User.objects.create_user(username="third-learner", password="12345")
+        other_enrollment = Enrollment.objects.create(student=other, course=self.course)
+        other_submission = Submission.objects.create(
+            homework=self.homework, student=other, enrollment=other_enrollment
+        )
+        Answer.objects.create(submission=other_submission, question=self.question1, answer_text="2")
+        self.homework.state = HomeworkState.OPEN.value
+        self.homework.due_date = timezone.now() - timedelta(days=1)
+        self.homework.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            status, message = score_homework_submissions(self.homework.pk, force=True)
+        self.assertEqual(status.name, "OK", message)
+
+        after = self.client.get(self.stats_url())
+
+        self.assertNotEqual(after.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(after.context["stats"].total_submissions, 2)
+        self.assertEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
+
+    def test_a_row_stored_by_the_worker_alone_refreshes_the_page(self) -> None:
+        from courses.assignment_statistics import backfill_homework_statistics
+
+        self.client.get(self.stats_url())
+        backfill_homework_statistics()
+        self.assertNotEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
 
 
 class SignedInHomeworkLandingReadsTests(HomeworkDetailViewTestBase):

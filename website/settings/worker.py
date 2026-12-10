@@ -29,6 +29,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             "content.media-variants-pregenerate,"
             "courses.registration-digest,"
             "courses.genmedia-nightly-approval,"
+            # The stats page no longer writes a missing statistics row on a
+            # GET; this stores them every 10 minutes (intake 5dc7f3e2).
+            "courses.homework-statistics-backfill,"
             "courses.project-repo-status,"
             "slack_access.rate-limit-purge,"
             # Join-flow enforcement read-back (#670 W4b): a no-op until

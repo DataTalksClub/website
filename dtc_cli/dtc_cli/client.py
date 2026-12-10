@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gzip
+import json
 import os
 import uuid
 from typing import Any
@@ -144,6 +146,31 @@ class DtcClient:
         if extra_headers:
             headers.update(extra_headers)
         return self._request("POST", path, json=json_body or {}, headers=headers)
+
+    def post_gzip(
+        self,
+        path: str,
+        *,
+        json_body: dict[str, Any],
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """POST ``json_body`` gzip-encoded (the management API reads gzip bodies)."""
+
+        headers = {
+            "Idempotency-Key": idempotency_key or str(uuid.uuid4()),
+            "Content-Type": "application/json",
+            "Content-Encoding": "gzip",
+        }
+        return self._request("POST", path, content=gzip_body(json_body), headers=headers)
+
+
+def gzip_body(body: dict[str, Any]) -> bytes:
+    """``body`` as the gzip-encoded JSON bytes ``post_gzip`` sends.
+
+    ``mtime=0`` keeps the bytes the same for the same body.
+    """
+
+    return gzip.compress(json.dumps(body).encode("utf-8"), compresslevel=9, mtime=0)
 
     def put(
         self,

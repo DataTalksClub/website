@@ -85,21 +85,33 @@ def repo_slug(raw: str) -> tuple[str, str] | None:
     return key, key.lower()
 
 
-def _submission(value: Any) -> ProjectSubmission:
+def _submission_pk(value: Any) -> int:
     try:
-        pk = int(value)
+        return int(value)
     except (TypeError, ValueError) as error:
         raise ProjectEnrichmentAdminError(
             400, "invalid_submission", "submission must be a submission id."
         ) from error
-    submission = ProjectSubmission.objects.filter(pk=pk).only("pk", "github_link").first()
+
+
+def _submission(value: Any, known: dict[int, ProjectSubmission] | None = None) -> ProjectSubmission:
+    pk = _submission_pk(value)
+    if known is not None:
+        submission = known.get(pk)
+    else:
+        submission = ProjectSubmission.objects.filter(pk=pk).only("pk", "github_link").first()
     if submission is None:
         raise ProjectEnrichmentAdminError(404, "unknown_submission", "Submission was not found.")
     return submission
 
 
-def _target(payload: dict[str, Any]) -> tuple[str, str, int | None]:
-    """``(repo, repo_lower, submission id)`` named by ``submission`` or ``repo``."""
+def _target(
+    payload: dict[str, Any], submissions: dict[int, ProjectSubmission] | None = None
+) -> tuple[str, str, int | None]:
+    """``(repo, repo_lower, submission id)`` named by ``submission`` or ``repo``.
+
+    ``submissions`` are the submissions a bulk import already read by id.
+    """
 
     submission_value = payload.get("submission")
     repo_value = payload.get("repo")
@@ -110,7 +122,7 @@ def _target(payload: dict[str, Any]) -> tuple[str, str, int | None]:
     submission_id = None
     identity = None
     if submission_value not in (None, ""):
-        submission = _submission(submission_value)
+        submission = _submission(submission_value, submissions)
         submission_id = submission.pk
         identity = repo_slug(submission.github_link)
         if identity is None:
@@ -251,7 +263,9 @@ def _source(value: Any) -> str:
     return source
 
 
-def _validated(record: dict[str, Any]) -> tuple[str, str, int | None, dict[str, Any]]:
+def _validated(
+    record: dict[str, Any], submissions: dict[int, ProjectSubmission] | None = None
+) -> tuple[str, str, int | None, dict[str, Any]]:
     """The target and the field values one set/import record writes."""
 
     if not isinstance(record, dict):
@@ -261,7 +275,7 @@ def _validated(record: dict[str, Any]) -> tuple[str, str, int | None, dict[str, 
         raise ProjectEnrichmentAdminError(
             400, "invalid_fields", f"Unknown field(s): {', '.join(unknown)}."
         )
-    repo, repo_lower, submission_id = _target(record)
+    repo, repo_lower, submission_id = _target(record, submissions)
     values: dict[str, Any] = {}
     if "description" in record:
         values["card_summary"] = _description(record["description"], repo.split("/")[0])
@@ -359,13 +373,57 @@ def set_project_enrichment(payload: dict[str, Any], *, context: Any = None) -> d
     }
 
 
+def note_bulk_writes(*models: Any) -> None:
+    """Tell the caches about bulk writes to ``models``: bulk operations send no signal.
+
+    The page cache records each model's family (one bump per family per
+    commit, or per ``coalesced_invalidations`` block), and every shared TTL
+    cache that reads a model is replaced once when the transaction commits,
+    as one ``post_save`` would have done (intake 5dc7f3e2).
+    """
+
+    from core.page_cache import note_model_write
+    from core.ttl_cache import invalidate_ttl_caches_for_model
+
+    for model in models:
+        note_model_write(model)
+
+    def after_commit() -> None:
+        for model in models:
+            invalidate_ttl_caches_for_model(model)
+
+    transaction.on_commit(after_commit)
+
+
+def _bulk_submissions(records: list[Any]) -> dict[int, ProjectSubmission]:
+    """The submissions the records name by id, read in one statement."""
+
+    ids: set[int] = set()
+    for record in records:
+        if isinstance(record, dict) and record.get("submission") not in (None, ""):
+            try:
+                ids.add(int(record["submission"]))
+            except (TypeError, ValueError):
+                continue
+    if not ids:
+        return {}
+    return {
+        submission.pk: submission
+        for submission in ProjectSubmission.objects.filter(pk__in=ids).only("pk", "github_link")
+    }
+
+
 def import_project_enrichment(payload: dict[str, Any], *, context: Any = None) -> dict[str, Any]:
     """Validate every record, then upsert them all in one transaction.
 
     One bad record refuses the whole batch (nothing is written) and the
     report names each failing line.  ``dry_run`` reports the same counts and
-    writes nothing.
+    writes nothing.  The statements do not grow with the records (intake
+    5dc7f3e2): one read of the named submissions, one of the rows, then one
+    insert and one update for all of them, and one project-gallery bump.
     """
+
+    from core.page_cache import coalesced_invalidations
 
     records = payload.get("records")
     dry_run = payload.get("dry_run", False)
@@ -379,11 +437,12 @@ def import_project_enrichment(payload: dict[str, Any], *, context: Any = None) -
         raise ProjectEnrichmentAdminError(
             400, "too_many_records", f"Send at most {IMPORT_MAX_RECORDS} records per request."
         )
+    submissions = _bulk_submissions(records)
     accepted: dict[str, tuple[str, dict[str, Any]]] = {}
     errors: list[dict[str, Any]] = []
     for index, record in enumerate(records, start=1):
         try:
-            repo, repo_lower, _submission_id, values = _validated(record)
+            repo, repo_lower, _submission_id, values = _validated(record, submissions)
         except ProjectEnrichmentAdminError as error:
             errors.append({"line": index, "code": error.code, "message": str(error)})
             continue
@@ -397,22 +456,42 @@ def import_project_enrichment(payload: dict[str, Any], *, context: Any = None) -
     results: list[dict[str, str]] = []
     if not errors:
         editor = _editor(context)
-        with transaction.atomic():
+        with coalesced_invalidations(), transaction.atomic():
             existing = {
                 row.repo_lower: row
                 for row in ProjectRepoEnrichment.objects.filter(repo_lower__in=list(accepted))
             }
+            now = timezone.now()
+            created: list[ProjectRepoEnrichment] = []
+            updated: list[ProjectRepoEnrichment] = []
+            fields: set[str] = set()
             for repo_lower, (repo, values) in accepted.items():
-                outcome = _apply(
-                    repo,
-                    repo_lower,
-                    values,
-                    editor=editor,
-                    apply=not dry_run,
-                    existing=existing.get(repo_lower),
-                )
+                row = existing.get(repo_lower)
+                outcome, changed = _stage(values, row, editor, now)
+                if outcome == "created":
+                    created.append(
+                        ProjectRepoEnrichment(
+                            repo=repo,
+                            repo_lower=repo_lower,
+                            edited_by=editor,
+                            edited_at=now,
+                            updated_at=now,
+                            **values,
+                        )
+                    )
+                elif outcome == "updated" and row is not None:
+                    fields.update(changed)
+                    updated.append(row)
                 counts[outcome] += 1
                 results.append({"repo": repo, "result": outcome})
+            if not dry_run and (created or updated):
+                if created:
+                    ProjectRepoEnrichment.objects.bulk_create(created)
+                if updated:
+                    ProjectRepoEnrichment.objects.bulk_update(
+                        updated, sorted(fields | {"edited_by", "edited_at", "updated_at"})
+                    )
+                note_bulk_writes(ProjectRepoEnrichment)
     return {
         "dry_run": dry_run,
         "applied": not dry_run and not errors,
@@ -421,6 +500,24 @@ def import_project_enrichment(payload: dict[str, Any], *, context: Any = None) -
         "errors": errors,
         "results": results,
     }
+
+
+def _stage(
+    values: dict[str, Any], existing: ProjectRepoEnrichment | None, editor: str, now: Any
+) -> tuple[str, set[str]]:
+    """``_apply``'s outcome for one record and the fields it changes, staged on ``existing``."""
+
+    if existing is None:
+        return "created", set(values)
+    changed = {field: value for field, value in values.items() if getattr(existing, field) != value}
+    if not changed:
+        return "unchanged", set()
+    for field, value in changed.items():
+        setattr(existing, field, value)
+    existing.edited_by = editor
+    existing.edited_at = now
+    existing.updated_at = now
+    return "updated", set(changed)
 
 
 def list_missing_enrichment(payload: dict[str, Any], *, context: Any = None) -> dict[str, Any]:

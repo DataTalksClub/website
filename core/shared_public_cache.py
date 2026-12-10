@@ -75,8 +75,10 @@ from typing import Any
 from django.conf import settings
 
 from core.page_cache import (
+    ALL_FAMILIES,
     COURSE_CATALOGUE_FAMILY,
     COURSES_FAMILY,
+    FAMILIES,
     _backend,
     _write_family,
     _write_kind,
@@ -126,6 +128,9 @@ BUILDER_MODULE_FAMILIES: dict[str, tuple[str, ...]] = {
     "courses.services.registration_campaigns": COURSE_FAMILIES,
     "courses.templatetags.attempt_rail": COURSE_FAMILIES,
     "courses.views.shared_course": COURSE_FAMILIES,
+    # The gallery's values read enrichment and facet rows: they add the
+    # opt-in project-gallery family (intake 5dc7f3e2).
+    "courses.views.site_project_gallery": ALL_FAMILIES,
 }
 
 _MISSING = object()
@@ -449,8 +454,11 @@ def _audited_build[T](name: str, builder: Callable[[], T], families: tuple[str, 
     does not declare would stay stale after a write to that table.
     """
 
-    if families is None or not getattr(settings, "SHARED_PUBLIC_FAMILY_AUDIT", False):
+    if not getattr(settings, "SHARED_PUBLIC_FAMILY_AUDIT", False):
         return builder()
+    # An unscoped value keys on the default families: it must not read an
+    # opt-in family's table either (intake 5dc7f3e2).
+    declared = FAMILIES if families is None else families
     import re
 
     from django.apps import apps
@@ -475,11 +483,11 @@ def _audited_build[T](name: str, builder: Callable[[], T], families: tuple[str, 
     undeclared = {
         table: family_by_table[table]
         for table in tables
-        if family_by_table.get(table) is not None and family_by_table[table] not in families
+        if family_by_table.get(table) is not None and family_by_table[table] not in declared
     }
     if undeclared:
         raise AssertionError(
-            f"shared public value {name!r} reads {undeclared} outside its families {families}"
+            f"shared public value {name!r} reads {undeclared} outside its families {declared}"
         )
     return value
 

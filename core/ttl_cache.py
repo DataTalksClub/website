@@ -164,6 +164,17 @@ class SharedTTLCache[K: Hashable, V]:
     def clear(self) -> None:
         self._backend().set(self._generation_key(), uuid.uuid4().hex, _SHARED_GENERATION_TIMEOUT)
 
+    def generation_dependency(self) -> dict[str, Any]:
+        """``{generation key: current value}``: a page rendered from this cache keeps it.
+
+        The anonymous page cache re-checks it on every hit
+        (``core.page_cache.PAGE_DEPENDENCIES_ATTR``), so a stored page goes
+        stale exactly when an invalidating write replaces the generation.
+        """
+
+        key = self._generation_key()
+        return {key: self._backend().get(key)}
+
     def matches_model(self, sender: type[Model]) -> bool:
         return _matches_model(sender, self.invalidated_by_labels, self.invalidated_by_apps)
 

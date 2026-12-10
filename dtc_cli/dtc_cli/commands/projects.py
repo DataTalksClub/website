@@ -14,41 +14,44 @@ from typing import Any
 import click
 
 from dtc_cli import facet_evidence
-from dtc_cli.client import get_client
+from dtc_cli.client import get_client, gzip_body
 from dtc_cli.output import emit
 
 API = "/api/v1/admin/project-enrichment"
-#: The site's edge refuses request bodies over 8 KB; stay under it.
+#: The site's edge refuses request bodies over 8 KB; stay under it.  Import
+#: bodies are sent gzip-encoded, so the limit applies to the compressed bytes.
 MAX_REQUEST_BYTES = 7000
 #: Items per request the server accepts at most (enrichment 500, facets 100).
 MAX_ITEMS = 100
 
 
-def _size(value: Any) -> int:
-    return len(json.dumps(value).encode("utf-8"))
-
-
-def byte_chunks(
+def gzip_chunks(
     items: list[dict[str, Any]], *, key: str = "items", extra: dict[str, Any] | None = None
 ) -> list[list[dict[str, Any]]]:
-    """Split ``items`` into requests whose JSON body stays under ``MAX_REQUEST_BYTES``."""
+    """Split ``items`` into requests of at most ``MAX_ITEMS`` whose gzip body fits the edge.
 
-    base = _size({key: [], **(extra or {})})
+    On 10 Dec 2026 the plain 7,000-byte bodies held one or two facet records,
+    so an import of a few thousand repositories made thousands of calls
+    (intake 5dc7f3e2); compressed, a request carries up to 100.
+    """
+
+    def compressed(chunk: list[dict[str, Any]]) -> int:
+        return len(gzip_body({key: chunk, **(extra or {})}))
+
     chunks: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
-    size = base
     for item in items:
-        item_size = _size(item) + 2
-        if base + item_size > MAX_REQUEST_BYTES:
+        if compressed([item]) > MAX_REQUEST_BYTES:
             raise click.ClickException(
-                f"{item.get('repo') or item.get('submission')}: one record is "
-                f"{item_size} bytes, over the {MAX_REQUEST_BYTES}-byte request limit."
+                f"{item.get('repo') or item.get('submission')}: one record is over the "
+                f"{MAX_REQUEST_BYTES}-byte request limit even compressed."
             )
-        if current and (size + item_size > MAX_REQUEST_BYTES or len(current) >= MAX_ITEMS):
+        if current and (
+            len(current) >= MAX_ITEMS or compressed([*current, item]) > MAX_REQUEST_BYTES
+        ):
             chunks.append(current)
-            current, size = [], base
+            current = []
         current.append(item)
-        size += item_size
     if current:
         chunks.append(current)
     return chunks
@@ -156,8 +159,8 @@ def _import(records: list[dict[str, Any]], *, dry_run: bool) -> dict[str, Any]:
         "results": [],
     }
     start = 0
-    for chunk in byte_chunks(records, key="records", extra={"dry_run": dry_run}):
-        data = client.post(f"{API}/import", json_body={"records": chunk, "dry_run": dry_run})
+    for chunk in gzip_chunks(records, key="records", extra={"dry_run": dry_run}):
+        data = client.post_gzip(f"{API}/import", json_body={"records": chunk, "dry_run": dry_run})
         for key in ("created", "updated", "unchanged"):
             total[key] += int(data.get(key, 0))
         total["errors"] += [
@@ -329,8 +332,10 @@ def facets_import_cmd(path: Path, briefs: Path | None, dry_run: bool) -> None:
         "results": list(local),
     }
     start = 0
-    for chunk in byte_chunks(items, extra={"dry_run": dry_run}):
-        data = client.post(f"{FACETS_API}/import", json_body={"items": chunk, "dry_run": dry_run})
+    for chunk in gzip_chunks(items, extra={"dry_run": dry_run}):
+        data = client.post_gzip(
+            f"{FACETS_API}/import", json_body={"items": chunk, "dry_run": dry_run}
+        )
         for key in ("created", "updated", "unchanged", "rejected"):
             total[key] += int(data.get(key, 0))
         total["results"] += [

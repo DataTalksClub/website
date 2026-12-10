@@ -105,6 +105,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/project_gallery_links.py",
     "courses/tests/test_project_gallery_links.py",
     "api/views/project_gallery_admin.py",
+    # Project enrichment imports (intake 5dc7f3e2): the opt-in gallery cache
+    # family, bulk imports and the worker's homework statistics backfill.
+    "courses/tests/test_project_gallery_cache_family.py",
+    "courses/tests/test_project_import_costs.py",
+    "courses/homework_statistics_jobs.py",
     # Course family catalogue fields and cohort project links through the dtc CLI.
     "courses/catalog_capabilities.py",
     "courses/services/course_catalog_admin.py",
