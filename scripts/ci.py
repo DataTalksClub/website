@@ -163,6 +163,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/management/commands/newsletter_sync_health.py",
     "courses/tests/test_registration_contacts.py",
     "courses/services/cross_sell.py",
+    "accounts/profile_links.py",
+    "courses/tests/test_public_profile_x_link.py",
     "courses/services/viewer_state.py",
     "courses/tests/test_cross_sell.py",
     "courses/tests/test_query_budgets.py",
