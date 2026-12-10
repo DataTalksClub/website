@@ -447,3 +447,50 @@ class CohortAssignmentCreatesTheCourseSeriesTests(TestCase):
         set_event_cohort(legacy, "llm-zoomcamp/2027")
         legacy.refresh_from_db()
         self.assertIsNone(legacy.event_series_id)
+
+
+class CourseSeriesPublicLinksTests(TestCase):
+    """The course cohort page and its course series link to each other."""
+
+    def setUp(self):
+        course = Course.objects.create(slug="de-zoomcamp-links", title="Data Engineering Zoomcamp")
+        self.cohort = Cohort.objects.create(
+            course=course, identifier="2027", slug="de-zoomcamp-links-2027", title="2027"
+        )
+        # A content-discovered event: series membership only, no EventCohort row.
+        self.event = _complete_event(
+            content_id=uuid.uuid4(),
+            public_id=96_001,
+            slug="de-2027-launch",
+            title="Data Engineering Zoomcamp 2027 launch",
+            start_datetime=timezone.now() + timedelta(days=3),
+            status="upcoming",
+        )
+        backfill_course_event_series()
+        self.event.refresh_from_db()
+        self.series = self.event.event_series
+
+    def test_the_series_page_links_back_to_its_cohort_without_event_cohort_rows(self):
+        self.assertIsNotNone(self.series)
+        response = self.client.get(f"/events/series/{self.series.slug}")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-testid="series-course-link"')
+        self.assertContains(response, 'href="/courses/de-zoomcamp-links/2027"')
+        self.assertContains(response, "Course: Data Engineering Zoomcamp 2027")
+        # The link lives inside the page's one main landmark.
+        self.assertEqual(response.content.decode().count("<main"), 1)
+
+    def test_the_cohort_page_links_to_its_series_unless_hidden(self):
+        from courses.views.course import cohort_series_path
+
+        self.assertEqual(cohort_series_path(self.cohort), f"/events/series/{self.series.slug}")
+        EventSeries.objects.filter(pk=self.series.pk).update(visibility="hidden")
+        self.assertEqual(cohort_series_path(self.cohort), "")
+        EventSeries.objects.filter(pk=self.series.pk).update(visibility="public", is_active=False)
+        self.assertEqual(cohort_series_path(self.cohort), "")
+
+    def test_the_cohort_page_renders_the_series_link(self):
+        response = self.client.get("/courses/de-zoomcamp-links/2027")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-testid="cohort-events-link"')
+        self.assertContains(response, f'href="/events/series/{self.series.slug}"')

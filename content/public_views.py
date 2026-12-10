@@ -660,6 +660,35 @@ def _series_seo_description(series: Any, count: int) -> str:
     return f"{series.name} — free live event series at DataTalks.Club ({count} {noun})."
 
 
+def _series_course(series) -> dict[str, str] | None:
+    """The course cohort a course series belongs to, for its back-link.
+
+    Read from the authoritative ``CohortSignupEvents`` series -> cohort binding,
+    so a series whose events were discovered by content (no EventCohort rows)
+    still links back to its course.
+    """
+
+    from django.urls import reverse
+
+    from event_registrants.models import CohortSignupEvents
+
+    binding = (
+        CohortSignupEvents.objects.filter(event_series=series)
+        .select_related("cohort__course")
+        .order_by("pk")
+        .first()
+    )
+    if binding is None:
+        return None
+    cohort = binding.cohort
+    return {
+        "title": cohort.title
+        if cohort.course.title in cohort.title
+        else f"{cohort.course.title} {cohort.title}",
+        "url": reverse("cohort", args=(cohort.course.slug, cohort.identifier)),
+    }
+
+
 @_public_event_route
 def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
     resolved = event_series_public_detail(slug)
@@ -738,6 +767,7 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
         description=seo_description,
         context={
             "series": series,
+            "series_course": _series_course(series),
             "schedule_label": schedule_label,
             "upcoming_groups": upcoming_groups,
             "past_groups": past_groups,
