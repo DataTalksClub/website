@@ -121,6 +121,54 @@ class StableMigrationModuleTests(unittest.TestCase):
         )
         self.assertIn("OK", result.stdout)
 
+    def test_migration_0081_loads_and_renders_without_application_imports(self) -> None:
+        migration_path = ROOT / "courses" / "migrations" / "0081_rewrite_shared_lesson_md_links.py"
+        assert_stable_migration_module_isolation(migration_path)
+
+        script = textwrap.dedent(
+            f"""
+            import importlib.util
+            import sys
+
+            from django.conf import settings
+
+            _ = settings.INSTALLED_APPS
+
+            spec = importlib.util.spec_from_file_location(
+                "courses.migrations._isolated_0081_rewrite_shared_lesson_md_links",
+                {str(migration_path)!r},
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+
+            rendered = module._render_markdown(
+                "# Heading\\n\\n[Join](https://example.com/join){{.button-primary}}\\n"
+            )
+            assert 'target="_blank"' in rendered
+            assert "courses.registration" not in sys.modules
+            assert "core.markdown_actions" not in sys.modules
+            assert "core.markdown_fences" not in sys.modules
+            assert "core.seo" not in sys.modules
+            print("OK")
+            """
+        )
+        env = {key: value for key, value in os.environ.items() if not key.startswith("DTC_")}
+        env.setdefault("DJANGO_SETTINGS_MODULE", "website.settings.test")
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"isolated 0081 import failed:\nstdout={result.stdout}\nstderr={result.stderr}",
+        )
+        self.assertIn("OK", result.stdout)
+
     def test_the_boundary_rejects_a_transitive_current_app_import(self) -> None:
         layout = settings.TEST_RUNTIME.worker("migration-import-boundary")
         unsafe_module = layout.artifacts / "unsafe_migration_validator.py"

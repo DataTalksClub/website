@@ -10,8 +10,10 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
+import pytest
 from django.core.files.storage import default_storage
 from django.test import TestCase
+from django.utils import timezone
 
 from content_sync.course_repository import parse_course_repository
 from courses.models import (
@@ -33,6 +35,7 @@ from courses.services.curriculum_import import (
     CurriculumImportError,
     import_course_repository_curriculum,
 )
+from test_support.migrations import MigrationWindowTestCase
 
 FIXTURE_ROOT = (
     Path(__file__).resolve().parents[2]
@@ -284,9 +287,7 @@ class SharedCurriculumImportTests(TestCase):
             b'<table><tr><td><img src="assets/sample.webp" alt="Sample"></td>'
             b'<td><audio src="assets/greeting.mp3" controls></audio></td></tr></table>\n'
         )
-        import_course_repository_curriculum(
-            make_command(snapshot, commit_sha="e" * 40)
-        )
+        import_course_repository_curriculum(make_command(snapshot, commit_sha="e" * 40))
 
         lesson = SharedLesson.objects.get(slug="01-lesson")
         img_asset = SharedCurriculumAsset.objects.get(
@@ -504,3 +505,249 @@ class SharedCurriculumImportTests(TestCase):
             'href="/courses/llm-zoomcamp/01-agentic-rag/02-practice"',
             lesson.rendered_html,
         )
+
+    def test_migration_0081_frozen_renderer_matches_live_course_markdown(self) -> None:
+        import importlib
+
+        from courses.registration import render_markdown
+
+        migration_mod = importlib.import_module(
+            "courses.migrations.0081_rewrite_shared_lesson_md_links"
+        )
+        asset_sha = "a" * 64
+        samples = (
+            "",
+            (
+                "# Top Heading\n\n## Subheading\n\n"
+                "Links: [Ext](https://example.com/a?b=1&c=2), "
+                "[DTC](https://datatalks.club/courses/de), "
+                "[WWW](https://www.datatalks.club/blog), "
+                "[Rel](/courses/llm-zoomcamp/01-agentic-rag/02-practice#seeds)."
+            ),
+            (
+                "[Join cohort](https://example.com/join?x=1&y=2){.button-primary}\n\n"
+                "[Course overview](/courses/llm-zoomcamp){.button}\n\n"
+                "[Slack](https://datatalks.club/slack){.button}\n\n"
+                "Inline [link](https://example.com){.btn} drops unknown marker."
+            ),
+            (
+                "> [!NOTE]\n> Single note.\n\n"
+                "> [!CAUTION]\n> Watch out.\n> Second line.\n\n"
+                "> Plain blockquote."
+            ),
+            "| Step | Link |\n| --- | --- |\n| 1 | [Repo](https://github.com/DataTalksClub) |",
+            (
+                "```python\nprint(1 < 2)\n```\n\n"
+                "```mermaid\ngraph TD;\n  A-->B;\n```\n\n"
+                "- Item with flush-left fence body:\n  ```bash\necho hi\n      ```"
+            ),
+            (
+                '<img src="/course-assets/lessons/22222222-2222-4222-8222-222222222222/'
+                f'{asset_sha}/diagram.svg" alt="Diagram">'
+                '<img src="relative/dropped.png" alt="Dropped">'
+                '<audio src="https://cdn.example.com/clip.mp3" controls></audio>'
+                "<script>alert(1)</script>"
+            ),
+        )
+        for sample in samples:
+            with self.subTest(sample=sample[:40]):
+                self.assertEqual(migration_mod._render_markdown(sample), render_markdown(sample))
+
+
+@pytest.mark.django_db(transaction=True)
+class SharedCurriculumLinkRewriteMigrationWindowTests(MigrationWindowTestCase):
+    """Exercise 0080 -> 0081 upgrade, idempotent re-run, and 0081 -> 0080 reversal."""
+
+    BEFORE = ("courses", "0080_remove_live_url_facets")
+    AFTER = ("courses", "0081_rewrite_shared_lesson_md_links")
+
+    def test_upgrade_from_0080_rewrites_published_modules_and_lessons(self) -> None:
+        from courses.registration import render_markdown
+
+        old_apps = self.migrate(self.BEFORE)
+        Course = old_apps.get_model("courses", "Course")
+        SharedCurriculum = old_apps.get_model("courses", "SharedCurriculum")
+        SharedModule = old_apps.get_model("courses", "SharedModule")
+        SharedLesson = old_apps.get_model("courses", "SharedLesson")
+
+        sha1 = "c" * 40
+        sha256 = "a" * 64
+        course = Course.objects.create(
+            slug="de-zoomcamp",
+            title="Data Engineering Zoomcamp",
+        )
+        curriculum = SharedCurriculum.objects.create(
+            course=course,
+            parser_version="v2",
+            source_content_id="de-zoomcamp",
+            source_path="course.yaml",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+        mod1 = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=0,
+            slug="01-docker-terraform",
+            title="Module 1: Docker and Terraform",
+            overview_markdown=(
+                "Start with [Ingestion](02_ingestion.md) "
+                "or [Module 2](../02-workflow/01-kestra.md)."
+            ),
+            overview_rendered_html='<p>Start with <a href="02_ingestion.md">Ingestion</a>.</p>',
+            published=True,
+            source_content_id="de-zoomcamp/01-docker-terraform",
+            source_path="01-docker-terraform/module.yaml",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+        mod2 = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=1,
+            slug="02-workflow",
+            title="Module 2: Workflow Orchestration",
+            overview_markdown="No relative markdown links here.",
+            overview_rendered_html="<p>Sentinel overview HTML.</p>",
+            published=True,
+            source_content_id="de-zoomcamp/02-workflow",
+            source_path="02-workflow/module.yaml",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+        retired_mod = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=2,
+            slug="99-retired",
+            title="Retired Module",
+            overview_markdown="Stale [Ingestion](../01-docker-terraform/02_ingestion.md).",
+            overview_rendered_html="<p>Retired sentinel.</p>",
+            published=False,
+            retired_at=timezone.now(),
+            source_content_id="de-zoomcamp/99-retired",
+            source_path="99-retired/module.yaml",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+        lesson_rewrite = SharedLesson.objects.create(
+            module=mod1,
+            position=0,
+            slug="docker-sql",
+            title="Docker and SQL",
+            content_markdown=(
+                "# Setup\n\n"
+                "Next: [Ingestion](02_ingestion.md#load), [Overview](README.md), "
+                "and [Kestra](../02-workflow/01-kestra.md).\n\n"
+                "[Start ingestion](02_ingestion.md){.button}\n\n"
+                "> [!TIP]\n> Check [Docs](https://example.com/docs.md).\n"
+            ),
+            rendered_html="<p>Old stale HTML</p>",
+            published=True,
+            source_content_id="de-zoomcamp/01-docker-terraform/docker-sql",
+            source_path="01-docker-terraform/01_docker_sql.md",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+        SharedLesson.objects.create(
+            module=mod1,
+            position=1,
+            slug="ingestion",
+            title="Ingestion",
+            content_markdown="Already clean prose.",
+            rendered_html="<p>Clean sentinel HTML</p>",
+            published=True,
+            source_content_id="de-zoomcamp/01-docker-terraform/ingestion",
+            source_path="01-docker-terraform/02_ingestion.md",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+        SharedLesson.objects.create(
+            module=mod2,
+            position=0,
+            slug="01-kestra",
+            title="Kestra",
+            content_markdown="Workflow body.",
+            rendered_html="<p>Workflow body.</p>",
+            published=True,
+            source_content_id="de-zoomcamp/02-workflow/01-kestra",
+            source_path="02-workflow/01-kestra.md",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+        retired_lesson = SharedLesson.objects.create(
+            module=mod1,
+            position=2,
+            slug="old-lesson",
+            title="Old Lesson",
+            content_markdown="Old [Ingestion](02_ingestion.md).",
+            rendered_html="<p>Retired lesson sentinel</p>",
+            published=False,
+            retired_at=timezone.now(),
+            source_content_id="de-zoomcamp/01-docker-terraform/old-lesson",
+            source_path="01-docker-terraform/99_old.md",
+            source_commit_sha=sha1,
+            source_checksum=sha256,
+        )
+
+        new_apps = self.migrate(self.AFTER)
+        NewSharedModule = new_apps.get_model("courses", "SharedModule")
+        NewSharedLesson = new_apps.get_model("courses", "SharedLesson")
+
+        migrated_mod1 = NewSharedModule.objects.get(pk=mod1.pk)
+        self.assertEqual(
+            migrated_mod1.overview_markdown,
+            "Start with [Ingestion](/courses/de-zoomcamp/01-docker-terraform/ingestion) "
+            "or [Module 2](/courses/de-zoomcamp/02-workflow/01-kestra).",
+        )
+        self.assertEqual(
+            migrated_mod1.overview_rendered_html,
+            render_markdown(migrated_mod1.overview_markdown),
+        )
+
+        # Unchanged and retired modules are not re-rendered.
+        self.assertEqual(
+            NewSharedModule.objects.get(pk=mod2.pk).overview_rendered_html,
+            "<p>Sentinel overview HTML.</p>",
+        )
+        self.assertEqual(
+            NewSharedModule.objects.get(pk=retired_mod.pk).overview_rendered_html,
+            "<p>Retired sentinel.</p>",
+        )
+
+        migrated_lesson = NewSharedLesson.objects.get(pk=lesson_rewrite.pk)
+        self.assertIn(
+            "[Ingestion](/courses/de-zoomcamp/01-docker-terraform/ingestion#load)",
+            migrated_lesson.content_markdown,
+        )
+        self.assertIn(
+            "[Overview](/courses/de-zoomcamp/01-docker-terraform)",
+            migrated_lesson.content_markdown,
+        )
+        self.assertIn(
+            "[Kestra](/courses/de-zoomcamp/02-workflow/01-kestra)",
+            migrated_lesson.content_markdown,
+        )
+        self.assertEqual(
+            migrated_lesson.rendered_html,
+            render_markdown(migrated_lesson.content_markdown),
+        )
+        self.assertIn('class="callout callout-info"', migrated_lesson.rendered_html)
+        self.assertIn('class="cta cta-secondary interactive-lift"', migrated_lesson.rendered_html)
+        self.assertIn('target="_blank"', migrated_lesson.rendered_html)
+
+        # Unchanged and retired lessons keep their sentinel HTML untouched.
+        self.assertEqual(
+            NewSharedLesson.objects.get(slug="ingestion").rendered_html,
+            "<p>Clean sentinel HTML</p>",
+        )
+        self.assertEqual(
+            NewSharedLesson.objects.get(pk=retired_lesson.pk).rendered_html,
+            "<p>Retired lesson sentinel</p>",
+        )
+
+        # Reversing 0081 -> 0080 (RunPython.noop) and re-applying 0080 -> 0081 is idempotent.
+        self.migrate(self.BEFORE)
+        reapplied_apps = self.migrate(self.AFTER)
+        reapplied_lesson = reapplied_apps.get_model("courses", "SharedLesson").objects.get(
+            pk=lesson_rewrite.pk
+        )
+        self.assertEqual(reapplied_lesson.content_markdown, migrated_lesson.content_markdown)
+        self.assertEqual(reapplied_lesson.rendered_html, migrated_lesson.rendered_html)
