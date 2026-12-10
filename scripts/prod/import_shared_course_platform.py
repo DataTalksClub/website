@@ -847,9 +847,16 @@ def _mapping() -> dict[
             "state": _COPIED,
             "criteria_set": "not copied (DTC standalone ReviewCriteriaSet FK)",
             "shared_module": "not copied (site-side placement in the shared curriculum)",
+            "review_deadline_rescheduled_from": (
+                "not copied (site-side deadline automation, #704)"
+            ),
             "evaluation_criteria": _COPIED,
         },
-        written(site.Project, {"course", "criteria_set", "shared_module"}) | {"cohort"},
+        written(
+            site.Project,
+            {"course", "criteria_set", "shared_module", "review_deadline_rescheduled_from"},
+        )
+        | {"cohort"},
         # Decision 18: DTC has no pooled review window; deriving one from a past due date
         # would fabricate an operator knob, so the package default (7 days) stands.
         # C5.2m: DTC modules stay site-side and submissions already collect commit IDs.
