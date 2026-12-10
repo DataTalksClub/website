@@ -293,6 +293,44 @@ class DtcServiceAnnouncementAdapterTests(TestCase):
             {"a@dtc.test", "approved_campaign@dtc.test", "approved_direct@dtc.test"},
         )
 
+    def test_cohort_skips_deactivated_accounts_like_aisl(self):
+        campaign = RegistrationCampaign.objects.create(
+            slug="ml-zoomcamp", title="ML Zoomcamp", current_course=self.cohort_1
+        )
+        # user_a is enrolled and also has a userless registration row with the
+        # same address; deactivating the account removes both.
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_1,
+            email="a@dtc.test",
+            name="User A",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=True,
+        )
+        gone = User.objects.create_user(username="gone", email="gone@dtc.test", is_active=False)
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort_1,
+            user=gone,
+            email="gone@dtc.test",
+            name="Gone",
+            country="DE",
+            region="EU",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            status=CourseRegistration.Status.APPROVED,
+            email_confirmed=True,
+        )
+        from studio.announcement_adapter import DtcAnnouncementAdapter
+
+        before = DtcAnnouncementAdapter().resolve_audience("course_cohort", str(self.cohort_1.pk))
+        self.assertEqual([r.email for r in before.recipients], ["a@dtc.test"])
+        User.objects.filter(pk=self.user_a.pk).update(is_active=False)
+        after = DtcAnnouncementAdapter().resolve_audience("course_cohort", str(self.cohort_1.pk))
+        self.assertEqual(after.recipients, ())
+
 
 class EventBlastExcludesUnverifiedSeatsTests(TestCase):
     """No blast mode reaches an address that never confirmed its seat."""

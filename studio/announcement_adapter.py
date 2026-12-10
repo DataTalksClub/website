@@ -211,9 +211,21 @@ class DtcAnnouncementAdapter:
             "course_title": cohort.course.title,
             "cohort_title": cohort.title,
         }
+        # Parity with AISL's cohort audience: a deactivated account is not
+        # emailed, through its enrollment or through a registration row that
+        # carries the same address.
+        inactive_students = enrollments.filter(student__is_active=False).values_list(
+            "student__email", flat=True
+        )
+        inactive_users = registrations.filter(user__is_active=False).values_list(
+            "user__email", flat=True
+        )
+        deactivated = {
+            email.strip().lower() for email in [*inactive_students, *inactive_users] if email
+        }
         by_email: dict[str, AnnouncementRecipient] = {}
         for item in enrollments:
-            if not item.student or not item.student.email:
+            if not item.student or not item.student.email or not item.student.is_active:
                 continue
             normalized = item.student.email.strip().lower()
             if normalized and normalized not in by_email:
@@ -224,7 +236,9 @@ class DtcAnnouncementAdapter:
                 )
         for reg in registrations:
             raw_email = (reg.email_normalized or reg.email or "").strip().lower()
-            if not raw_email:
+            if not raw_email or raw_email in deactivated:
+                continue
+            if reg.user is not None and not reg.user.is_active:
                 continue
             existing = by_email.get(raw_email)
             if existing is None:
