@@ -29,6 +29,11 @@
       </script>
     {% endif %}
     {% design_system_css "event-art" "event-series" %}
+    <style>
+      {% include "account/_entrance_styles.html" %}
+      {% include "account/_auth_card_styles.html" %}
+      {% include "public/_event_register_dialog_styles.html" %}
+    </style>
   </head>
   {% url 'update_timezone_preference' as timezone_update_url %}
   <body
@@ -78,18 +83,23 @@
               </div>
             {% elif user.is_authenticated %}
               {% if signup.can_register %}
-                {% include "forms/_signup_form.html" with form=signup.form action=register_url csrf=True required_note="no" form_class="series-register-form" form_id="series-register-cta" submit_label="Register for all sessions" %}
+                {% comment %}
+                  The signed-in one-click form, inside the shared registration
+                  modal (`public/_event_register_dialog.html`): the same modal
+                  the single event page opens.
+                {% endcomment %}
+                {% include "public/_event_register_dialog.html" with register_dialog_id="series-register-dialog" register_title_id="series-register-title" register_trigger_label="Register for all sessions" register_trigger_testid="series-register-cta" register_dialog_title="Register for all sessions" register_kind="oneclick" register_form=signup.form register_action=register_url register_csrf=True register_submit_label="Register for all sessions" register_form_id="series-register-form" register_form_class="series-register-form" register_outcome="" %}
               {% else %}
                 <p>Registration for this series requires additional access.</p>
               {% endif %}
             {% else %}
-              <a
-                class="cta cta-primary cta-compact interactive-lift"
-                href="{{ account_login_url }}"
-                data-testid="series-register-cta"
-              >
-                Register for all sessions
-              </a>
+              {% comment %}
+                A signed-out visitor registers for every eligible session
+                through the same modal as the single event page: the social
+                logins on top, "or", the email form.  A ?registered= error
+                outcome opens the dialog carrying its errors.
+              {% endcomment %}
+              {% include "public/_event_register_dialog.html" with register_dialog_id="series-register-dialog" register_title_id="series-register-title" register_trigger_label="Register for all sessions" register_trigger_testid="series-register-cta" register_dialog_title="Register for all sessions" register_kind="email" register_form=series_register_form register_action=register_url register_submit_label="Register for all sessions" register_form_id="series-register-email-form" register_form_class="series-register-form series-register-email" register_login_providers=series_login_providers register_login_url=account_login_url register_outcome=series_register_outcome %}
             {% endif %}
             {% if series_course %}
               <a
@@ -131,6 +141,18 @@
         </div>
       </section>
     </main>
+    <script src="{% static 'core/event_register_dialog.js' %}"></script>
+    <script>
+      /* The registration modal's shared behavior
+         (`core/event_register_dialog.js`): the Register trigger opens the
+         dialog, the social provider buttons mint their CSRF token lazily,
+         and the register button stays disabled until the form can succeed.
+         Without JS the dialog stands in as the static registration card. */
+      (function () {
+        if (window.dtcEventRegisterDialog) window.dtcEventRegisterDialog(document);
+        if (window.dtcEventRegisterGate) window.dtcEventRegisterGate(document);
+      })();
+    </script>
     {% include "core/_site_shell_foot.html" %}
   </body>
 </html>

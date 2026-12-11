@@ -5,6 +5,11 @@
   browser whose own state (a pending or confirmed email registration, the
   one-click account offer) must never enter the shared, cached page.  Expects
   ``registered`` (the ``?registered=`` outcome) from the including template.
+
+  A visitor who still has to register gets a Register call to action that
+  opens the shared registration modal
+  (``public/_event_register_dialog.html``); every status (registered,
+  pending, closed, gated) stays inline in this section.
 {% endcomment %}
 <section
   class="event-register"
@@ -180,45 +185,23 @@
       {% if registration_rule and not registration_rule.eligible %}
         {% comment %}The rule above carries this state's one action.{% endcomment %}
       {% elif request.user.is_authenticated and request.user.email %}
+        {% comment %}
+          A signed-in visitor registers in one click, inside the shared
+          registration modal; the trigger below is the card's one action.
+        {% endcomment %}
+        {% event_signup_form event as event_form %}
         {% with viewer_name=request.user.get_full_name|default:request.user.email %}
-          <p class="event-register-greeting">Welcome, {{ request.user.first_name|default:viewer_name }}! To join the event, please register below.</p>
-          <div class="event-register-who">
-            <span class="event-register-avatar" aria-hidden="true">{{ viewer_name|first|upper }}</span>
-            <span class="event-register-who-name">{{ viewer_name }}</span>
-            <span class="event-register-who-email">{{ request.user.email }}</span>
-          </div>
-          {% event_signup_form event as event_form %}{% with register_action=event.public_path|add:"/register" %}
-            {% include "forms/_signup_form.html" with form=event_form action=register_action skip="email,display_name" csrf=True required_note="no" submit_label="Register" form_class="event-register-form event-register-one-click" form_attr="data-register-gate" %}
-          {% endwith %}
+          {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-heading" register_trigger_label="Register" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="oneclick" register_viewer_first_name=request.user.first_name register_viewer_name=viewer_name register_viewer_email=request.user.email register_form=event_form register_action=event.public_path|add:"/register" register_csrf=True register_skip="email,display_name" register_submit_label="Register" register_form_id="event-register-one-click-form" register_form_class="event-register-form event-register-one-click" register_outcome=registered %}
         {% endwith %}
       {% else %}
-        {% if event_login_providers %}
-          <div
-            class="event-register-providers"
-            data-event-providers
-            data-registration-csrf-url="{% url 'registration_csrf_token' %}"
-            data-registration-login-url="{{ account_login_url }}"
-          >
-            {% include "account/_social_provider_choices.html" with provider_list=event_login_providers provider_url_mode="provided" provider_container_class="auth-choices" provider_omit_csrf=True %}
-          </div>
-          <p class="auth-or">
-            <span>or</span>
-          </p>
-        {% endif %}
-        {% event_signup_form event as event_form %}{% with register_action=event.public_path|add:"/register" %}
-          {% include "forms/_signup_form.html" with form=event_form action=register_action required_note="no" submit_label="Register" form_id="event-register-email-form" form_class="event-register-form event-register-email" form_attr="data-register-gate" %}
-        {% endwith %}
-        <div class="auth-foot">
-          <p class="auth-account-links">
-            Already have an account?
-            <a
-              href="{{ account_login_url }}"
-              class="event-register-login-toggle"
-              aria-haspopup="dialog"
-              data-dialog-title="Log in to register"
-            >Sign in</a>
-          </p>
-        </div>
+        {% comment %}
+          A signed-out visitor registers inside the same modal: the social
+          logins on top, "or", the email form, the same look as the account
+          form.  The Sign in link opens the sign-in dialog; a ?registered=
+          error outcome opens this dialog carrying its errors.
+        {% endcomment %}
+        {% event_signup_form event as event_form %}
+        {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-heading" register_trigger_label="Register for this event" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="email" register_form=event_form register_action=event.public_path|add:"/register" register_submit_label="Register" register_form_id="event-register-email-form" register_form_class="event-register-form event-register-email" register_login_providers=event_login_providers register_login_url=account_login_url register_sign_in_dialog=True register_sign_in_title="Log in to register" register_outcome=registered %}
       {% endif %}
     {% endif %}
     {% if event_state == "upcoming" and not request.user.is_authenticated %}

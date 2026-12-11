@@ -86,11 +86,24 @@ def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -
     page.goto(f"{live_server.url}/events/series/{series.slug}", wait_until="networkidle")
 
     expect(page.get_by_role("heading", level=1, name=series.name)).to_be_visible()
-    register = page.get_by_role("link", name="Register for all sessions")
+    register = page.get_by_test_id("series-register-cta")
     expect(register).to_be_visible()
-    expect(register).to_have_attribute(
+    expect(register).to_have_text("Register for all sessions")
+    # The registration form lives in the shared modal: the button opens it.
+    expect(page.locator("dialog#series-register-dialog")).not_to_be_visible()
+    page.screenshot(path=str(screenshots_dir / "series-closed.png"), full_page=False)
+    register.click()
+    series_dialog = page.locator("dialog#series-register-dialog")
+    expect(series_dialog).to_be_visible()
+    expect(series_dialog.get_by_role("heading", name="Register for all sessions")).to_be_visible()
+    assert series_dialog.evaluate("d => d.matches(':modal')")
+    # The no-JS path: the Sign in link in the dialog goes to the login page,
+    # coming back to this series.
+    expect(series_dialog.get_by_role("link", name="Sign in")).to_have_attribute(
         "href", f"{reverse('login')}?next=%2Fevents%2Fseries%2F{series.slug}"
     )
+    expect(series_dialog.locator("form.series-register-email")).to_be_visible()
+    page.screenshot(path=str(screenshots_dir / "series-dialog.png"), full_page=False)
     expect(page.get_by_test_id("series-upcoming-section")).to_contain_text(upcoming.title)
     expect(page.get_by_test_id("series-past-section")).to_contain_text(past.title)
     page.screenshot(path=str(screenshots_dir / "series-desktop.png"), full_page=True)
@@ -146,7 +159,10 @@ def test_signed_in_series_registration_design_and_cancel(page: Page, live_server
     )
     series_url = f"{live_server.url}/events/series/{series.slug}"
     page.goto(series_url)
-    page.get_by_role("button", name="Register for all sessions").click()
+    page.get_by_test_id("series-register-cta").click()
+    series_dialog = page.locator("dialog#series-register-dialog")
+    expect(series_dialog).to_be_visible()
+    series_dialog.get_by_role("button", name="Register for all sessions").click()
     expect(page.get_by_test_id("series-registration-active")).to_be_visible()
     skip = page.get_by_role("button", name=f"Skip this session: {upcoming.title}")
     expect(skip).to_be_visible()
@@ -167,5 +183,5 @@ def test_signed_in_series_registration_design_and_cancel(page: Page, live_server
     skip.click()
     expect(page.get_by_test_id("series-upcoming-section")).to_contain_text("Skipped")
     page.get_by_role("button", name="Cancel series registration").click()
-    expect(page.get_by_role("button", name="Register for all sessions")).to_be_visible()
+    expect(page.get_by_test_id("series-register-cta")).to_be_visible()
     expect(page.get_by_test_id("series-registration-active")).to_have_count(0)

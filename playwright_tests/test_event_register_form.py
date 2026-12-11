@@ -88,7 +88,20 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     past = _event_path(title="Synthetic finished webinar", days=-10)
 
     page.goto(f"{live_server.url}{upcoming}")
-    form = page.locator("form.event-register-form")
+    # The registration form lives in a modal: the page shows a Register call
+    # to action that opens it.
+    closed_trigger = page.get_by_role("button", name="Register for this event")
+    expect(closed_trigger).to_be_visible()
+    expect(page.locator("dialog#event-register-dialog")).not_to_be_visible()
+    SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=SCREENSHOTS / f"closed-{suffix}-{theme}.png")
+    closed_trigger.click()
+    dialog = page.locator("dialog#event-register-dialog")
+    expect(dialog).to_be_visible()
+    expect(dialog).to_have_attribute("aria-labelledby", "event-register-heading")
+    assert dialog.evaluate("d => d.matches(':modal')")
+    assert dialog.evaluate("d => d.contains(document.activeElement)")
+    form = dialog.locator("form.event-register-form")
     email = form.locator("#id_reg_email")
     # Social logins sit directly above the email form so visitors never lose them.
     expect(page.get_by_role("button", name="Continue with Google")).to_be_visible()
@@ -122,6 +135,8 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     email.fill("not-an-email")
     form.evaluate(SUBMIT_PAST_BROWSER_CHECKS)
     page.wait_for_url("**registered=invalid_email")
+    # The outcome carries its errors in the dialog, which opens on page load.
+    expect(dialog).to_be_visible()
     summary = page.locator(".a11y-error-summary")
     expect(summary).to_be_focused()
     expect(summary.get_by_role("link")).to_have_attribute("href", "#id_reg_email")
@@ -134,6 +149,7 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     email.fill("event-form@example.com")
     form.evaluate(SUBMIT_PAST_BROWSER_CHECKS)
     page.wait_for_url("**registered=newsletter_required")
+    expect(dialog).to_be_visible()
     summary = page.locator(".a11y-error-summary")
     expect(summary).to_be_focused()
     expect(summary.get_by_role("link")).to_have_attribute("href", "#id_reg_newsletter_consent")
@@ -177,6 +193,14 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     profile.dark_mode = dark
     profile.save(update_fields=["dark_mode"])
     page.reload()
+    # A signed-in member registers in one click, inside the modal too.
+    member_trigger = page.get_by_test_id("event-register-open")
+    expect(member_trigger).to_be_visible()
+    expect(member_trigger).to_have_text("Register")
+    member_trigger.click()
+    expect(dialog).to_be_visible()
+    expect(page.locator(".event-register-one-click")).to_be_visible()
+    expect(page.locator(".event-register-who-email")).to_have_text("event-form@example.com")
     _settle(page, dark, f"registered-{suffix}-{theme}")
     assert_accessible_page(page, f"event register ok {suffix} {theme}")
 

@@ -714,6 +714,26 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
     social_card = social_subjects.series_card_from_series(series, raw_records)
     seo_description = _series_seo_description(series, len(raw_records))
 
+    # The shared registration modal: a signed-out visitor gets the social
+    # logins and the email form (the page stays free of CSRF cookies, the
+    # token is minted lazily on provider click); a signed-in visitor's
+    # one-click form comes from the series_signup tag in the template.
+    series_login_providers: list[dict[str, str]] = []
+    series_register_form = None
+    if not request.user.is_authenticated:
+        from accounts.views.login import get_available_providers
+
+        try:
+            series_login_providers = list(get_available_providers(canonical_path))
+        except Exception:
+            series_login_providers = []
+        series_register_form = event_signup_form(
+            {},
+            asks_newsletter=True,
+            newsletter_required=_newsletter_consent_required(),
+            outcome=request.GET.get("registered", ""),
+        )
+
     sub_events = []
     for item in decorated:
         sub_event: dict[str, Any] = {
@@ -767,6 +787,9 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
         context={
             "series": series,
             "series_course": _series_course(series),
+            "series_login_providers": series_login_providers,
+            "series_register_form": series_register_form,
+            "series_register_outcome": request.GET.get("registered", ""),
             "schedule_label": schedule_label,
             "upcoming_groups": upcoming_groups,
             "past_groups": past_groups,

@@ -1,4 +1,4 @@
-{% load breadcrumbs seo people design_system %}
+{% load breadcrumbs seo people design_system static %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -404,84 +404,7 @@
         overflow-wrap: anywhere;
       }
 
-      /* The sign-in dialog: the login page's own card body
-         (account/_auth_card_styles.html) in a soft popover frame, centred
-         over a dimmed page; a full-screen sheet on a phone. */
-      .auth-dialog {
-        background: var(--card);
-        border: var(--border-soft);
-        border-radius: var(--radius-card);
-        box-shadow: var(--shadow-popover);
-        color: var(--body-text);
-        max-height: calc(100dvh - 2 * var(--space-4));
-        max-width: calc(100vw - 2 * var(--shell-gutter));
-        overflow: auto;
-        overscroll-behavior: contain;
-        padding: 0;
-        width: 28rem;
-      }
-
-      .auth-dialog::backdrop {
-        background: color-mix(in srgb, var(--ink) 48%, transparent);
-      }
-
-      .auth-dialog-bar {
-        display: flex;
-        justify-content: flex-end;
-        padding: var(--space-2) var(--space-2) 0;
-      }
-
-      .auth-dialog-close {
-        align-items: center;
-        background: transparent;
-        border: 0;
-        border-radius: var(--radius-control);
-        color: var(--ink);
-        cursor: pointer;
-        display: inline-flex;
-        font: inherit;
-        font-size: 1.6rem;
-        height: 2.75rem;
-        justify-content: center;
-        line-height: 1;
-        width: 2.75rem;
-      }
-
-      .auth-dialog-close:hover {
-        background: var(--lavender);
-      }
-
-      .auth-dialog-view {
-        padding: 0 var(--space-6) var(--space-6);
-      }
-
-      .auth-dialog-view[hidden],
-      .auth-dialog-error[hidden] {
-        display: none;
-      }
-
-      .auth-dialog .auth-head .auth-title {
-        font-size: 1.6rem;
-      }
-
-      .auth-dialog-error {
-        margin: 0;
-      }
-
-      @media (max-width: 35.99rem) {
-        .auth-dialog {
-          border: 0;
-          border-radius: 0;
-          height: 100dvh;
-          max-height: none;
-          max-width: none;
-          width: 100vw;
-        }
-
-        .auth-dialog-view {
-          padding: 0 var(--space-4) var(--space-5);
-        }
-      }
+      {% include "public/_event_register_dialog_styles.html" %}
 
       .event-section h2 {
         font-size: 1.15rem;
@@ -824,12 +747,16 @@
               {% with registered=request.GET.registered %}
               {% if event_state == "upcoming" or registered == "closed" %}
                 {% include "public/_event_registration_card.html" %}
+                <script src="{% static 'core/event_register_dialog.js' %}"></script>
                 <script>
-                  /* The registration card's in-place flows: the email/login choices,
-                     inline sign-in (pop-up per provider, or the development owner's
-                     password form) and the one-click account after a confirmed email
-                     registration.  Each swaps in the card (and, once signed in, the
-                     masthead) from a fresh copy of the page: no navigation, no lost
+                  /* The registration card's in-place flows: the Register trigger
+                     opens the registration modal (social logins, the email
+                     form, or the one-click form once signed in), the Sign in
+                     link inside it opens the sign-in dialog (pop-up per
+                     provider, or the development owner's password form), and
+                     the one-click account after a confirmed email registration.
+                     Each swaps in the card (and, once signed in, the masthead)
+                     from a fresh copy of the page: no navigation, no lost
                      scroll.  Without JS every form posts and returns here. */
                   (function () {
                     var card = document.querySelector(".event-register");
@@ -866,21 +793,23 @@
                     function swapCard(doc) {
                       var fresh = doc.querySelector(".event-register");
                       if (!fresh) return false;
-                      var dialog = card.querySelector("[data-auth-dialog]");
-                      if (dialog && dialog.open) dialog.close();
+                      card.querySelectorAll("dialog[open]").forEach(function (openDialog) {
+                        openDialog.close();
+                      });
                       card.replaceWith(fresh);
                       card = fresh;
                       if (fresh.dataset.signedIn === "true") swapMasthead(doc);
-                      if (window.dtcEventRegisterGate) window.dtcEventRegisterGate(fresh);
                       bind();
-                      var next = fresh.querySelector(".event-register-one-click button[type=submit]")
+                      var next = fresh.querySelector("[data-register-dialog-open]")
                         || fresh.querySelector(".event-register-account-ready")
                         || fresh.querySelector(".event-register-notice");
                       if (next) next.focus({ preventScroll: true });
                       return true;
                     }
 
-                    /* After a sign-in, swap this card for the signed-in one. */
+                    /* After a sign-in, swap this card for the signed-in one and
+                       continue into the registration dialog the visitor started
+                       from. */
                     function refreshCard(fromPopup) {
                       return freshPage()
                         .then(function (doc) {
@@ -890,7 +819,10 @@
                             return false;
                           }
                           waiting = false;
-                          return swapCard(doc);
+                          var swapped = swapCard(doc);
+                          var trigger = card.querySelector("[data-register-dialog-open]");
+                          if (swapped && trigger) trigger.click();
+                          return swapped;
                         })
                         .catch(function () {
                           showError("Could not refresh the registration. Reload the page.");
@@ -917,41 +849,14 @@
                     });
 
                     function bind() {
-                      /* Social provider buttons on the registration card mint
-                         a CSRF token lazily on click so the event page stays
-                         free of CSRF cookies in the anonymous page cache. */
-                      var providersSlot = card.querySelector("[data-event-providers]");
-                      if (providersSlot) {
-                        var csrfUrl = providersSlot.getAttribute("data-registration-csrf-url");
-                        var loginUrl = providersSlot.getAttribute("data-registration-login-url");
-                        providersSlot.addEventListener("submit", function (event) {
-                          var form = event.target && event.target.closest
-                            ? event.target.closest("form.provider-choice-form")
-                            : null;
-                          if (!form || !csrfUrl) return;
-                          if (form.querySelector('input[name="csrfmiddlewaretoken"]')) return;
-                          event.preventDefault();
-                          var submitButton = form.querySelector('button[type="submit"]');
-                          if (submitButton) submitButton.disabled = true;
-                          fetch(csrfUrl, { credentials: "same-origin" })
-                            .then(function (response) { return response.ok ? response.json() : null; })
-                            .then(function (payload) {
-                              if (payload && payload.csrfToken) {
-                                var input = document.createElement("input");
-                                input.type = "hidden";
-                                input.name = "csrfmiddlewaretoken";
-                                input.value = payload.csrfToken;
-                                form.appendChild(input);
-                                form.submit();
-                                return;
-                              }
-                              if (loginUrl) window.location.href = loginUrl;
-                            })
-                            .catch(function () {
-                              if (loginUrl) window.location.href = loginUrl;
-                            });
-                        });
-                      }
+                      /* The registration modal (the Register trigger, its
+                         dialog, the social provider buttons' lazy CSRF) and
+                         the register-button gate live in the shared
+                         `core/event_register_dialog.js`, used by the event
+                         series page too; the sign-in dialog and the card
+                         swaps below stay this page's own. */
+                      if (window.dtcEventRegisterDialog) window.dtcEventRegisterDialog(card);
+                      if (window.dtcEventRegisterGate) window.dtcEventRegisterGate(card);
 
                       /* "Log in to register" opens the sign-in dialog: a native
                          modal <dialog>, so focus stays inside it, Esc closes it
@@ -1202,7 +1107,6 @@
                           card.replaceWith(fresh);
                           card = fresh;
                           shown = fresh;
-                          if (window.dtcEventRegisterGate) window.dtcEventRegisterGate(fresh);
                           bind();
                           showZoomLink(fresh);
                           var notice = fresh.querySelector("[data-focus-error-summary]");
@@ -1214,31 +1118,6 @@
                           shown.removeAttribute("aria-busy");
                         });
                     }
-                  })();
-                </script>
-                <script>
-                  /* Register stays disabled until the form can succeed: a
-                     valid-looking email (the email form) and the newsletter
-                     agreement (wherever it is asked).  Without JS the button is
-                     enabled and the server validates. */
-                  window.dtcEventRegisterGate = function (root) {
-                    root.querySelectorAll("form[data-register-gate]").forEach(function (form) {
-                      var button = form.querySelector("button[type=submit]");
-                      var email = form.querySelector("input[type=email]");
-                      var agree = form.querySelector("input[name=newsletter_consent]");
-                      if (!button || (!email && !agree)) return;
-                      function update() {
-                        var emailOk = !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.value.trim());
-                        button.disabled = !(emailOk && (!agree || !agree.required || agree.checked));
-                      }
-                      form.addEventListener("input", update);
-                      form.addEventListener("change", update);
-                      update();
-                    });
-                  };
-                  (function () {
-                    var card = document.querySelector(".event-register");
-                    if (card) window.dtcEventRegisterGate(card);
                   })();
                 </script>
               {% endif %}

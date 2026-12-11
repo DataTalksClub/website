@@ -1,0 +1,104 @@
+{% load design_system %}
+{% comment %}
+  The registration modal: one shared dialog for the event page's
+  registration card and the event series page's "Register for all sessions".
+  A Register call to action opens it; inside is the unified form (the social
+  logins on top, "or", the email form, the same look as the account form) or,
+  for a signed-in visitor, the one-click form.  Statuses (registered, pending,
+  closed, gated) stay inline on the page itself, never in a dialog.
+
+  A native modal `<dialog>`, so focus stays inside it, Esc closes it and the
+  page behind is inert; the trigger's focus is given back on close
+  (`core/event_register_dialog.js`).  Without JavaScript the `no-js` rules in
+  `_event_register_dialog_styles.html` stand the dialog in as the page's
+  static registration card and hide the trigger.
+
+  Parameters
+    register_dialog_id        the dialog's id; the trigger opens it by id
+    register_trigger_label    the Register call to action
+    register_trigger_testid   the trigger's data-testid hook
+    register_dialog_title     the dialog's heading
+    register_dialog_lede      optional line under the heading
+    register_kind             "email" (social logins + email form) or
+                              "oneclick" (the signed-in one-click form)
+    register_form             the Django form drawn by forms/_signup_form.html
+    register_action           the form's POST target
+    register_form_id          the form's id
+    register_form_class       extra classes on the form
+    register_skip             fields the caller draws itself (one-click)
+    register_csrf             draw {% csrf_token %} (signed-in pages only)
+    register_submit_label     the submit button's words
+    register_login_providers  social providers (email kind, anonymous only)
+    register_login_url        the account login URL (next is this page)
+    register_sign_in_dialog   the Sign in link opens the page's sign-in dialog
+                              (the event page); otherwise it is a plain link
+                              to the login page (the series page)
+    register_sign_in_title    the sign-in dialog's title for the toggle
+    register_viewer_first_name  one-click account first name (the event page;
+                              falls back to the name below in the greeting)
+    register_viewer_name      one-click account name (the event page)
+    register_viewer_email     one-click account address (the event page)
+    register_title_id         the dialog heading's id (labels the section too)
+    register_outcome          the ?registered= outcome; an error outcome opens
+                              the dialog on page load carrying its errors
+{% endcomment %}
+{% button label=register_trigger_label tag="button" type="button" variant="primary" classes="event-register-open" data_testid=register_trigger_testid data_register_dialog_open=register_dialog_id aria_haspopup="dialog" aria_controls=register_dialog_id %}
+<dialog
+  id="{{ register_dialog_id }}"
+  class="auth-dialog event-register-dialog"
+  data-register-dialog
+  {% if register_outcome == "invalid_email" or register_outcome == "newsletter_required" %}data-register-auto-open{% endif %}
+  aria-labelledby="{{ register_title_id }}"
+>
+  <div class="auth-dialog-bar">
+    <button type="button" class="auth-dialog-close interactive-lift" data-register-close aria-label="Close">
+      <span aria-hidden="true">×</span>
+    </button>
+  </div>
+  <div class="auth-panel auth-dialog-view">
+    <div class="auth-head">
+      <h2 id="{{ register_title_id }}" class="auth-title">{{ register_dialog_title }}</h2>
+      {% if register_dialog_lede %}
+        <p class="auth-lede">{{ register_dialog_lede }}</p>
+      {% endif %}
+    </div>
+    {% if register_kind == "email" %}
+      {% if register_login_providers %}
+        <div
+          data-register-providers
+          data-registration-csrf-url="{% url 'registration_csrf_token' %}"
+          data-registration-login-url="{{ register_login_url }}"
+        >
+          {% include "account/_social_provider_choices.html" with provider_list=register_login_providers provider_url_mode="provided" provider_container_class="auth-choices" provider_omit_csrf=True %}
+        </div>
+        <p class="auth-or">
+          <span>or</span>
+        </p>
+      {% endif %}
+      {% include "forms/_signup_form.html" with form=register_form action=register_action required_note="no" submit_label=register_submit_label form_id=register_form_id form_class=register_form_class form_attr="data-register-gate" %}
+      <div class="auth-foot">
+        <p class="auth-account-links">
+          Already have an account?
+          <a
+            href="{{ register_login_url }}"
+            {% if register_sign_in_dialog %}
+              class="event-register-login-toggle"
+              aria-haspopup="dialog"
+              data-dialog-title="{{ register_sign_in_title }}"
+            {% endif %}
+          >Sign in</a>
+        </p>
+      </div>
+    {% else %}
+      {% if register_viewer_name %}
+        <p class="event-register-greeting">Welcome, {{ register_viewer_first_name|default:register_viewer_name }}! To join the event, please register below.</p>
+        <div class="event-register-who">
+          <span class="event-register-avatar" aria-hidden="true">{{ register_viewer_name|first|upper }}</span>
+          <span class="event-register-who-name">{{ register_viewer_name }}</span>
+          <span class="event-register-who-email">{{ register_viewer_email }}</span>
+        </div>
+      {% endif %}
+      {% include "forms/_signup_form.html" with form=register_form action=register_action csrf=register_csrf skip=register_skip required_note="no" submit_label=register_submit_label form_id=register_form_id form_class=register_form_class form_attr="data-register-gate" %}
+    {% endif %}
+  </div>
+</dialog>

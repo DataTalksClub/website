@@ -1,10 +1,11 @@
 """The event page's sign-in dialog, used in a real browser.
 
-"Log in to register" opens a modal <dialog> drawing the login page's own card
-(social buttons, or, email and password, Sign in, Forgot password, Create an
-account).  Esc and the close button dismiss it; a password sign-in inside it
-swaps the registration card for the signed-in one without leaving the event.
-Without JavaScript the trigger is a link to the login page back to the event.
+The Sign in link inside the registration modal opens a modal <dialog> drawing
+the login page's own card (social buttons, or, email and password, Sign in,
+Forgot password, Create an account).  Esc and the close button dismiss it; a
+password sign-in inside it swaps the registration card for the signed-in one
+without leaving the event.  Without JavaScript the trigger is a link to the
+login page back to the event.
 """
 
 from __future__ import annotations
@@ -75,7 +76,12 @@ def test_log_in_to_register_opens_a_dialog_and_signs_in_on_the_event(
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
 
     page.goto(f"{live_server.url}{event_path}")
-    trigger = page.locator(".event-register").get_by_role("link", name="Sign in")
+    # The registration form lives in a modal: open it, then the Sign in link
+    # inside it opens the sign-in dialog.
+    page.get_by_role("button", name="Register for this event").click()
+    register_dialog = page.locator("dialog#event-register-dialog")
+    expect(register_dialog).to_be_visible()
+    trigger = register_dialog.get_by_role("link", name="Sign in")
     # The no-JS path: the login page, coming back to this event.
     expect(trigger).to_have_attribute("href", f"/accounts/login/?next={quote(event_path, safe='')}")
     dialog = page.locator("dialog#event-sign-in")

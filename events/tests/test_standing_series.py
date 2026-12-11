@@ -84,6 +84,50 @@ class StandingSeriesTests(TestCase):
         self.assertNotContains(response, "series-summary-meta")
         self.assertNotContains(response, "Sign up once for eligible")
 
+    def test_anonymous_email_registers_through_the_shared_onboarding_entrance(self):
+        response = self.client.post(
+            self.register,
+            {
+                "email": "series-visitor@example.test",
+                "display_name": "Series Visitor",
+                "newsletter_consent": "on",
+            },
+        )
+        self.assertRedirects(response, reverse("onboarding:start", args=["series"]))
+        carry = self.client.session["onboarding_carry"]["series"]
+        self.assertEqual(carry["context"], {"series": str(self.series.pk)})
+        self.assertEqual(carry["email"], "series-visitor@example.test")
+        self.assertEqual(carry["answers"], {"display_name": "Series Visitor"})
+        self.assertTrue(carry["newsletter"])
+        self.assertFalse(SeriesRegistration.objects.exists())
+
+    def test_anonymous_invalid_email_returns_to_the_series_modal_with_an_outcome(self):
+        response = self.client.post(
+            self.register, {"email": "not-an-email", "newsletter_consent": "on"}
+        )
+        self.assertRedirects(response, f"{self.page}?registered=invalid_email")
+        body = self.client.get(f"{self.page}?registered=invalid_email").content.decode()
+        self.assertIn('id="series-register-dialog"', body)
+        self.assertIn("data-register-auto-open", body)
+        self.assertIn('id="series-register-email-form"', body)
+        self.assertIn("Please enter a valid email address.", body)
+
+    def test_anonymous_missing_newsletter_consent_returns_to_the_series_modal(self):
+        response = self.client.post(
+            self.register,
+            {"email": "series-visitor@example.test", "display_name": "Series Visitor"},
+        )
+        self.assertRedirects(response, f"{self.page}?registered=newsletter_required")
+        body = self.client.get(f"{self.page}?registered=newsletter_required").content.decode()
+        self.assertIn("data-register-auto-open", body)
+
+    def test_anonymous_series_page_modal_carries_no_csrf_cookie(self):
+        body = self.client.get(self.page).content.decode()
+        self.assertIn('id="series-register-dialog"', body)
+        self.assertIn('id="series-register-email-form"', body)
+        self.assertNotIn('name="csrfmiddlewaretoken"', body)
+        self.assertNotIn("csrftoken", self.client.cookies)
+
     def test_signin_uses_canonical_return_and_unverified_member_goes_to_onboarding(self):
         response = self.client.post(self.register)
         self.assertEqual(parse_qs(urlsplit(response["Location"]).query)["next"], [self.page])

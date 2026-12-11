@@ -1,0 +1,112 @@
+{% comment %}
+  The registration modal both the event page and the event series page open
+  (`public/_event_register_dialog.html`).  The frame is the sign-in dialog's
+  own (a soft popover frame, centred over a dimmed page; a full-screen sheet
+  on a phone): the registration form and the sign-in form are one design, so
+  their dialogs are one frame.  Included inside each page's `<style>` block,
+  next to `account/_auth_card_styles.html`, whose `.auth-panel` the dialog
+  body draws.
+
+  Without JavaScript the trigger button is dead and a closed `<dialog>` is
+  hidden, so the `no-js` rules below stand the dialog in as the page's static
+  registration card and hide the trigger: the email form still posts and
+  returns here, exactly like the inline card it replaces.
+{% endcomment %}
+/* The registration dialog: the sign-in dialog's frame, centred over a
+   dimmed page; a full-screen sheet on a phone. */
+.auth-dialog {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-popover);
+  color: var(--body-text);
+  max-height: calc(100dvh - 2 * var(--space-4));
+  max-width: calc(100vw - 2 * var(--shell-gutter));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0;
+  width: 28rem;
+}
+
+.auth-dialog::backdrop {
+  background: color-mix(in srgb, var(--ink) 48%, transparent);
+}
+
+.auth-dialog-bar {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-2) var(--space-2) 0;
+}
+
+.auth-dialog-close {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 1.6rem;
+  height: 2.75rem;
+  justify-content: center;
+  line-height: 1;
+  width: 2.75rem;
+}
+
+.auth-dialog-close:hover {
+  background: var(--lavender);
+}
+
+.auth-dialog-view {
+  padding: 0 var(--space-6) var(--space-6);
+}
+
+.auth-dialog-view[hidden],
+.auth-dialog-error[hidden] {
+  display: none;
+}
+
+.auth-dialog .auth-head .auth-title {
+  font-size: 1.6rem;
+}
+
+.auth-dialog-error {
+  margin: 0;
+}
+
+/* The Register call to action that opens the dialog: the card's one primary
+   action, full width like the form's own submit. */
+.event-register-open {
+  width: 100%;
+}
+
+@media (max-width: 35.99rem) {
+  .auth-dialog {
+    border: 0;
+    border-radius: 0;
+    height: 100dvh;
+    max-height: none;
+    max-width: none;
+    width: 100vw;
+  }
+
+  .auth-dialog-view {
+    padding: 0 var(--space-4) var(--space-5);
+  }
+}
+
+html.no-js [data-register-dialog-open] {
+  display: none;
+}
+
+html.no-js dialog.event-register-dialog {
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: block;
+  margin: 0;
+  max-height: none;
+  max-width: none;
+  position: static;
+  width: auto;
+}
