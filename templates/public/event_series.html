@@ -10,6 +10,7 @@
     </script>
     <title>{{ seo_title }}</title>
     {% canonical_link canonical_url %}
+    {% include "core/_favicons.html" %}
     <meta name="description" content="{{ seo_description }}">
     {% if is_noindex %}
       <meta name="robots" content="noindex, nofollow">

@@ -10,6 +10,7 @@
 {% endcomment %}
 <title>{{ seo_title }}</title>
 {% canonical_link canonical_url %}
+{% include "core/_favicons.html" %}
 <meta name="description" content="{{ seo_description }}">
 <meta property="og:type" content="{{ og_type|default:'website' }}">
 <meta property="og:site_name" content="DataTalks.Club">

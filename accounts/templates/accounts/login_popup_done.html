@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex">
     <title>{% if signed_in %}Signed in{% else %}Not signed in{% endif %} — DataTalks.Club</title>
+    {% include "core/_favicons.html" %}
     <style>
       body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem 1rem; text-align: center; color: #1f1d3a; background: #fff; }
       @media (prefers-color-scheme: dark) { body { color: #ecebf7; background: #17162a; } a { color: #b9bff0; } }

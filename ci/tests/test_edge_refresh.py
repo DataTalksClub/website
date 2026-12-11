@@ -22,6 +22,7 @@ from deploy import edge_refresh
 from deploy.edge_refresh import (
     HTML_DOCUMENT_PATHS,
     HUB_PATHS,
+    ROOT_ICON_PATHS,
     EdgeRefreshError,
     plan_content,
     plan_release,
@@ -202,8 +203,22 @@ def test_resource_route_release_refreshes_catalogue_and_main_sitemap_only() -> N
 
 def test_unknown_previous_source_refreshes_html_families_only() -> None:
     plan = plan_release(None)
-    assert plan.paths == sorted(HTML_DOCUMENT_PATHS)
+    assert plan.paths == sorted([*HTML_DOCUMENT_PATHS, *ROOT_ICON_PATHS])
     assert "/*" not in plan.paths
+
+
+def test_root_icon_change_refreshes_hub_pages_and_icon_objects() -> None:
+    plan = plan_release(["core/root_static/favicon.ico"])
+    assert plan.paths == sorted([*HUB_PATHS, "/favicon.ico"])
+    assert plan.matched == ["core/root_static/favicon.ico"]
+
+    plan = plan_release(["core/root_static/favicon.svg", "core/root_static/site.webmanifest"])
+    assert plan.paths == sorted([*HUB_PATHS, "/favicon.svg", "/site.webmanifest"])
+
+    # A non-icon root file (robots.txt) refreshes hub pages but no icon objects.
+    plan = plan_release(["core/root_static/robots.txt"])
+    assert plan.paths == sorted(HUB_PATHS)
+    assert all(path not in ROOT_ICON_PATHS for path in plan.paths)
 
 
 def test_content_sync_refreshes_only_the_families_its_files_render() -> None:

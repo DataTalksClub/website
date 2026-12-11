@@ -22,6 +22,7 @@ viewer's zone and Expires is an m:ss countdown on the server clock (§4.2, F6).
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
+{% include "core/_favicons.html" %}
 <title>{% if result == "approved" %}Device authorized{% elif result == "denied" %}Request denied{% elif facts %}Authorize this device?{% elif error and not field_error %}Code not found{% else %}Authorize a device{% endif %} · DataTalks.Club</title>
 <link rel="stylesheet" href="{% static 'community_base/device_login/dakit.css' %}">
 </head>

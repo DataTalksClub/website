@@ -1,0 +1,28 @@
+{% comment %}
+  Shared favicon and app-manifest head tags (favicon fix follow-up).
+
+  The white-D mark on brand blue ships as root static files served by
+  WhiteNoise (core/root_static): /favicon.ico, /favicon.svg,
+  /favicon-16x16.png, /favicon-32x32.png, /apple-touch-icon.png,
+  /icon-192.png, /icon-512.png and /site.webmanifest.
+
+  Every public document head includes this partial instead of copying the
+  tags, so the set cannot diverge again (the original fix wired only
+  course_platform_templates/base.html while the homepage, course, event,
+  blog, docs and Slack pages render through other documents and fell back
+  to the stale /favicon.ico).
+
+  The ?v={{ VERSION }} query busts the browser cache on each release: a new
+  release renders new URLs, so a repeat visitor fetches the new mark instead
+  of reusing the old bytes. The CloudFront edge refresh invalidates the
+  root icon paths themselves when they change
+  (deploy/edge_refresh.py ROOT_ICON_PATHS), which also covers the
+  query-less /favicon.ico fallback browsers request without reading HTML.
+{% endcomment %}
+<link rel="icon" href="/favicon.ico?v={{ VERSION }}" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg?v={{ VERSION }}">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v={{ VERSION }}">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png?v={{ VERSION }}">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v={{ VERSION }}">
+<link rel="manifest" href="/site.webmanifest?v={{ VERSION }}">
+<meta name="theme-color" content="#234E97">

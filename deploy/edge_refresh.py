@@ -106,6 +106,28 @@ HUB_PATHS: tuple[str, ...] = (
     "/wiki",
 )
 
+#: Root icon and manifest files served by WhiteNoise from ``core/root_static``
+#: (the white-D favicon set).  Browsers request ``/favicon.ico`` without
+#: reading HTML, and the link tags carry ``?v=`` versioned URLs, so when these
+#: bytes change the edge must drop the old object: the narrow HTML refresh
+#: alone leaves visitors on the stale mark (6885-byte old ``/favicon.ico``
+#: served after the 6214-byte fix shipped).  Exact object paths only, never
+#: ``/*``: each costs one invalidation path and none touches hashed assets.
+ROOT_ICON_PATHS: tuple[str, ...] = (
+    "/favicon.ico",
+    "/favicon.svg",
+    "/favicon-16x16.png",
+    "/favicon-32x32.png",
+    "/apple-touch-icon.png",
+    "/apple-touch-icon-precomposed.png",
+    "/icon-192.png",
+    "/icon-512.png",
+    "/site.webmanifest",
+)
+
+#: Repository files backing ``ROOT_ICON_PATHS``.
+_ROOT_ICON_FILES = frozenset(f"core/root_static/{name.lstrip('/')}" for name in ROOT_ICON_PATHS)
+
 #: Path prefixes an invalidation must never touch: hashed release assets and
 #: digest-addressed image variants.  A wildcard whose prefix covers one of
 #: them (``/*``, ``/s*``, ``/static*``) is refused as well.
@@ -283,7 +305,8 @@ def plan_release(
 
     if changed_files is None:
         return RefreshPlan(
-            validate_paths(HTML_DOCUMENT_PATHS), "previous production source unknown"
+            validate_paths([*HTML_DOCUMENT_PATHS, *ROOT_ICON_PATHS]),
+            "previous production source unknown; refreshing HTML families and root icons",
         )
     diffs = settings_diffs or {}
 
@@ -296,17 +319,34 @@ def plan_release(
         return diff is None or settings_diff_changes_html(diff)
 
     matched = sorted(path for path in changed_files if changes_html(path))
+    icon_paths = sorted(set(changed_files).intersection(_ROOT_ICON_FILES))
+    icon_urls = sorted(f"/{PurePosixPath(path).name}" for path in icon_paths)
     if not matched:
         resource_changes = sorted(_RESOURCE_RELEASE_FILES.intersection(changed_files))
         if resource_changes:
             return RefreshPlan(
                 validate_paths(RESOURCE_PATHS), "release changes Resources routes", resource_changes
             )
+        if icon_urls:
+            return RefreshPlan(
+                validate_paths(icon_urls),
+                "release changes root icons only; refreshing the icon objects",
+                icon_paths,
+            )
         return RefreshPlan(
             [],
             f"release changes no template, static input, lock or settings file "
             f"({len(changed_files)} files changed); hashed assets are unchanged and "
             f"pages refresh on their origin s-maxage",
+        )
+    if icon_urls:
+        return RefreshPlan(
+            validate_paths([*HUB_PATHS, *icon_urls]),
+            f"release changes {len(matched)} template/static/build files "
+            f"including {len(icon_urls)} root icons; "
+            f"refreshing {len(HUB_PATHS)} hub pages and the icon objects, "
+            f"the long tail refreshes on its s-maxage",
+            matched,
         )
     return RefreshPlan(
         validate_paths(HUB_PATHS),
