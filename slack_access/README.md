@@ -303,3 +303,53 @@ Engineering never runs `apply` against production. After deployment:
 4. **Readback:** the apply result has `remaining_eligible: 0`; confirm with a
    fresh preview (`eligible_count` 0) and `dtc slack applications list --state
    joined`.
+
+## Operator invite recovery (intake f21bf1fc)
+
+When the upstream Slack destination fails, approved applicants redeem their DTC
+invite and land on a dead Slack link: the invite is then `used`, and neither
+`reissue` nor the vouch manual renewal (both applicant-initiated, and both
+refuse a consumed invite) can help. `slack_access/invite_recovery.py` lets an
+operator send exactly one fresh invite to exactly one such applicant. The bearer
+API (`/api/v1/admin/slack/recovery/invites`) and `dtc slack recover` are the
+only adapters; there is no Studio page.
+
+- `slack.invite_recovery.preview` (GET, read-only): the destination's `source`,
+  `usable` flag and `rotated_at` (never its value), `eligible_count`, aggregate
+  `excluded` counts and a page of eligible rows, each with its own
+  `scope_token`. `application_id=<uuid>` reads back exactly one application.
+- `slack.invite_recovery.apply` (POST, idempotency key required): takes
+  `application_id`, `confirmed` and that row's `scope_token`.
+
+Both need `slack_access.review_applications` and the capability scope.
+Eligible means all of: `approved`, no joined date; verified, active, eligible,
+unbanned account; not a current active roster member (`slack_active`; Slack
+accounts that are only invited are never active members) and no present
+linked membership (`joined`); no active DTC invite (`invite_active`); the
+original approval still stands: a sponsor that can still vouch
+(`sponsor_revoked`) or verified LinkedIn evidence (`approval_unproven`); and,
+for a `used` invite, a Studio destination rotation after it was consumed
+(`destination_unchanged`), so the applicant really hit the failed destination.
+
+Apply, under the graph lock in one transaction, refuses with `409
+destination_unavailable`, `not_eligible` or `scope_conflict`; otherwise it
+replaces the digest (the old token stops working), clears the consumption,
+mints one account-bound, single-use, 24-hour invite, enqueues the existing
+`slack-access` email under `slack-access:recovery-<replaced issue epoch>:<id>`,
+writes one `invite_recovery` `Decision` and one audit event, and reads the
+result back before commit. Approval source, approver, time and sponsor are
+untouched. Results and audits carry no token, destination or email address.
+
+### Operator handoff (invite recovery)
+
+Engineering never applies this to real applicants. After deployment:
+
+1. Rotate the destination at `/studio/slack/destination/` to a working Slack
+   link and open it once in a private window to confirm it joins the workspace.
+2. `dtc slack recover preview --limit 100`: check `destination.usable`, the
+   eligible rows and the `excluded` reasons.
+3. Per applicant: `dtc slack recover preview --application-id <id>`, then
+   `dtc slack recover apply <id> --scope-token <row scope_token> --yes` (the
+   default idempotency key is derived from both, so a retry replays).
+4. Read back with `dtc slack recover preview --application-id <id>`: it is now
+   excluded as `invite_active`.

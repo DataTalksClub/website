@@ -36,6 +36,7 @@ _AUDITED_COMMAND_CAPABILITIES = frozenset(
         "slack.members.slack_status",
         "slack.destination.rotate",
         "slack.reconciliation.apply",
+        "slack.invite_recovery.apply",
         "slack.member_joins.outcome",
         "slack.member_joins.mode",
         "slack.appeals.decide",

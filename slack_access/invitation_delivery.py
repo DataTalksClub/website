@@ -23,8 +23,12 @@ def mint_invite(application):
     return token
 
 
-def issue_invite(application):
-    """Record the delivery in the approval transaction."""
+def issue_invite(application, *, delivery=None):
+    """Record the delivery in the approval transaction.
+
+    ``delivery`` names the mail's idempotency slot; an operator recovery passes
+    its own so the one-per-approval slot never swallows the fresh invite.
+    """
     from course_management.package_mail import (
         PURPOSE_SLACK_ACCESS,
         mail_idempotency_key,
@@ -34,10 +38,11 @@ def issue_invite(application):
     token = mint_invite(application)
     site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
     expires_at = application.invite_expires_at.astimezone(UTC)
-    delivery = "approval"
-    if application.approval_source == Application.VOUCH_RENEWAL:
-        delivery = Application.VOUCH_RENEWAL
-    send_package_mail(
+    if delivery is None:
+        delivery = "approval"
+        if application.approval_source == Application.VOUCH_RENEWAL:
+            delivery = Application.VOUCH_RENEWAL
+    return send_package_mail(
         purpose=PURPOSE_SLACK_ACCESS,
         to=application.user.email,
         context={

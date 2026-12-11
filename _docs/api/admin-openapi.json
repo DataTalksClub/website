@@ -4660,6 +4660,281 @@
         ],
         "type": "object"
       },
+      "SlackInviteRecoveryPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "applications": {
+            "items": {
+              "$ref": "#/components/schemas/SlackInviteRecoveryRow"
+            },
+            "maxItems": 100,
+            "type": "array"
+          },
+          "destination": {
+            "additionalProperties": false,
+            "properties": {
+              "rotated_at": {
+                "format": "date-time",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "enum": [
+                  "studio",
+                  "environment",
+                  "missing",
+                  "unreadable"
+                ],
+                "type": "string"
+              },
+              "usable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "source",
+              "usable",
+              "rotated_at"
+            ],
+            "type": "object"
+          },
+          "eligible_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "excluded": {
+            "additionalProperties": false,
+            "properties": {
+              "approval_unproven": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "banned": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "destination_unchanged": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "identity_ineligible": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "invite_active": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "joined": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "not_approved": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "slack_active": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "sponsor_revoked": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "not_approved",
+              "banned",
+              "identity_ineligible",
+              "slack_active",
+              "joined",
+              "invite_active",
+              "sponsor_revoked",
+              "approval_unproven",
+              "destination_unchanged"
+            ],
+            "type": "object"
+          },
+          "next_after": {
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "destination",
+          "eligible_count",
+          "excluded",
+          "applications",
+          "next_after"
+        ],
+        "type": "object"
+      },
+      "SlackInviteRecoveryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "confirmed": {
+            "const": true,
+            "type": "boolean"
+          },
+          "scope_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "application_id",
+          "confirmed",
+          "scope_token"
+        ],
+        "type": "object"
+      },
+      "SlackInviteRecoveryResult": {
+        "additionalProperties": false,
+        "properties": {
+          "application_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "approval_source": {
+            "maxLength": 16,
+            "type": "string"
+          },
+          "delivery_id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "delivery_key": {
+            "maxLength": 200,
+            "type": "string"
+          },
+          "delivery_state": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "invite_expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "invite_issued_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "invite_status": {
+            "const": "active",
+            "type": "string"
+          },
+          "previous_invite_status": {
+            "enum": [
+              "used",
+              "active",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "sponsor_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "application_id",
+          "approval_source",
+          "sponsor_id",
+          "previous_invite_status",
+          "invite_status",
+          "invite_issued_at",
+          "invite_expires_at",
+          "delivery_id",
+          "delivery_state",
+          "delivery_key",
+          "replayed"
+        ],
+        "type": "object"
+      },
+      "SlackInviteRecoveryRow": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_source": {
+            "maxLength": 16,
+            "type": "string"
+          },
+          "approved_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "invite_consumed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invite_issued_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invite_status": {
+            "enum": [
+              "used",
+              "active",
+              "expired"
+            ],
+            "type": "string"
+          },
+          "scope_token": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "sponsor_id": {
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "user_id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "approval_source",
+          "sponsor_id",
+          "approved_at",
+          "invite_status",
+          "invite_issued_at",
+          "invite_consumed_at",
+          "scope_token"
+        ],
+        "type": "object"
+      },
       "SlackJoinObservation": {
         "additionalProperties": false,
         "properties": {
@@ -21644,6 +21919,337 @@
         "summary": "Mark exactly the previewed already-member requests as joined, with no mail or approval",
         "x-audit-action": "slack.reconciliation.apply",
         "x-capability-key": "slack.reconciliation.apply",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 5
+      }
+    },
+    "/slack/recovery/invites": {
+      "get": {
+        "operationId": "slack.invite_recovery.preview",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "after",
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "application_id",
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackInviteRecoveryPreview"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.invite_recovery.preview"
+            ]
+          }
+        ],
+        "summary": "Preview approved Slack applicants whose DTC invite can be recovered (read-only)",
+        "x-audit-action": "slack.invite_recovery.preview",
+        "x-capability-key": "slack.invite_recovery.preview",
+        "x-concurrency": "none",
+        "x-django-permission": "slack_access.review_applications",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      },
+      "post": {
+        "operationId": "slack.invite_recovery.apply",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SlackInviteRecoveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlackInviteRecoveryResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "slack.invite_recovery.apply"
+            ]
+          }
+        ],
+        "summary": "Send one fresh account-bound DTC invite to exactly one previewed approved applicant",
+        "x-audit-action": "slack.invite_recovery.apply",
+        "x-capability-key": "slack.invite_recovery.apply",
         "x-concurrency": "none",
         "x-django-permission": "slack_access.review_applications",
         "x-idempotency": "required",

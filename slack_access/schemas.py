@@ -1,5 +1,6 @@
 """Allowlisted OpenAPI schemas; never describe or serialize provider secrets."""
 
+from .invite_recovery_schemas import invite_recovery_parameters, invite_recovery_schemas
 from .join_schemas import member_join_parameters, member_join_schemas
 from .models import Application
 from .moderator_decisions import MAX_DECLINE_REASON_LENGTH
@@ -268,11 +269,13 @@ def slack_schemas():
         ),
         **member_join_schemas(),
         **reconciliation_schemas(),
+        **invite_recovery_schemas(),
     }
 
 
 def slack_parameters(key, parameters):
     parameters = reconciliation_parameters(key, member_join_parameters(key, parameters))
+    parameters = invite_recovery_parameters(key, parameters)
     if key.startswith("slack."):
         parameters = [
             {**parameter, "schema": {"type": "string", "minLength": 1, "maxLength": 128}}
