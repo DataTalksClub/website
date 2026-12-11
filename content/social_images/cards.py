@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 #: Bump on any change to the drawing (template, layout, fonts, palette): every
 #: digest changes with it, so every page names a new URL and previews refetch.
-TEMPLATE_VERSION = "2"
+TEMPLATE_VERSION = "3"
 
 WIDTH = 1200
 HEIGHT = 630
@@ -96,7 +96,8 @@ class SocialCard:
     subline); ``date_line`` is the accent line under it; ``illustration``
     is a static asset path (e.g. ``core/illustrations/course-de-zoomcamp.webp``)
     drawn in the left field; ``motif`` names a vector motif (``"events"`` or
-    ``"blog"``) when neither portraits nor an illustration are shown.
+    ``"blog"``) when neither portraits nor an illustration are shown;
+    ``photos_only`` draws ``people`` as nothing but their photographs.
     """
 
     kind: str
@@ -107,6 +108,10 @@ class SocialCard:
     date_line: str = ""
     illustration: str = ""
     motif: str = ""
+    #: The people are a bare strip of real photographs beside the illustration:
+    #: no names line, no count, no initials, and nobody without a photo (a
+    #: course card's instructors).
+    photos_only: bool = False
 
     @property
     def palette(self) -> dict[str, str]:
@@ -114,6 +119,8 @@ class SocialCard:
 
     @property
     def names_line(self) -> str:
+        if self.photos_only:
+            return ""
         if self.people_line:
             return self.people_line
         names = [person.name for person in self.people if person.name]
@@ -136,6 +143,7 @@ class SocialCard:
             "date_line": self.date_line,
             "illustration": self.illustration,
             "motif": self.motif,
+            "photos_only": self.photos_only,
         }
         encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()[:20]

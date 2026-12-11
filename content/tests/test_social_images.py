@@ -75,6 +75,7 @@ class CardDigestTests(SimpleTestCase):
             "photo": _card(people=(CardPerson("Ada Lovelace", "b" * 64),)),
             "kind": _card(kind="workshop"),
             "chip": _card(chip="workshop"),
+            "photos_only": dataclasses.replace(_card(), photos_only=True),
         }
         for name, card in changed.items():
             with self.subTest(changed=name):
@@ -346,6 +347,23 @@ class CourseSocialImageTests(TestCase):
         Course.objects.filter(pk=self.family.pk).update(visible=False)
         self.assertEqual(self.client.get("/courses/practical-course/social").status_code, 404)
 
+    def test_one_to_many_instructors_are_a_photographs_only_row(self) -> None:
+        names = ("A One", "B Two", "C Three", "D Four")
+        for count in range(1, len(names) + 1):
+            with self.subTest(instructors=count):
+                self.family.instructors = [{"name": name, "url": ""} for name in names[:count]]
+                self.family.save(update_fields=["instructors"])
+                card = subjects.course_card_from_course(self.family)
+                self.assertEqual([person.name for person in card.people], list(names[:count]))
+                self.assertTrue(card.photos_only)
+                self.assertEqual(card.names_line, "")
+                ctx = render.layout(card)
+                self.assertEqual(ctx["names"]["lines"], [])
+                # None of these instructors is in the people records: no row at all.
+                self.assertEqual(ctx["inline_faces"], [])
+                self.assertEqual(ctx["faces"], [])
+                self.assertIsNotNone(ctx["illustration"])
+
     def test_course_card_resolves_instructor_avatar_without_full_people_catalogue(self) -> None:
         from content.person_chip import person_chip
 
@@ -390,6 +408,9 @@ class CourseSocialImageTests(TestCase):
         self.assertEqual(len(card.people), 1)
         self.assertEqual(card.people[0].name, person["title"])
         self.assertEqual(card.people[0].photo_ref, expected_ref)
+        self.assertTrue(card.photos_only)
+        self.assertEqual(render.layout(card)["names"]["lines"], [])
+        self.assertEqual(len(render.layout(card)["inline_faces"]), 1)
         self.assertTrue(og.endswith(f"/courses/{self.family.slug}/social/{card.digest()}.png"))
 
 
@@ -442,6 +463,103 @@ class CardPeopleTests(SimpleTestCase):
         self.assertEqual(faces[0].photo_ref, "")
 
 
+class CourseCardTests(SimpleTestCase):
+    """A course card shows its instructors as photographs and nothing else (owner, 2026-12-11)."""
+
+    @staticmethod
+    def _course(
+        people: tuple[CardPerson, ...], date_line: str = "Next cohort starts 18 Jan 2027"
+    ) -> SocialCard:
+        return SocialCard(
+            kind="course",
+            chip="Free course",
+            title="Data Engineering Zoomcamp",
+            people=people,
+            photos_only=True,
+            date_line=date_line,
+            illustration="core/illustrations/course-de-zoomcamp.webp",
+        )
+
+    def test_instructors_are_drawn_as_photographs_never_as_words(self) -> None:
+        for count in range(0, 6):
+            people = tuple(
+                CardPerson(f"Person {index}", str(index), _loader((index * 40, 80, 120)))
+                for index in range(count)
+            )
+            with self.subTest(instructors=count):
+                card = self._course(people)
+                ctx = render.layout(card)
+                self.assertEqual(ctx["names"]["lines"], [])
+                self.assertEqual(ctx["faces"], [])
+                self.assertEqual(len(ctx["inline_faces"]), min(count, 3))
+                svg = render.render_svg(card)
+                self.assertNotIn("instructor", svg)
+                self.assertNotIn("Person", svg)
+                self.assertNotRegex(svg, r">P\d</text>")
+                self.assertIn("Data Engineering Zoomcamp", svg)
+                self.assertIn("Next cohort starts 18 Jan 2027", svg)
+                self.assertEqual(_size(render.render_png(card).png), (1200, 630))
+
+    def test_an_instructor_without_a_usable_photograph_is_not_drawn_at_all(self) -> None:
+        people = (
+            CardPerson("Ada Lovelace", "a", _portrait),
+            CardPerson("Grace Hopper"),  # the people records hold no portrait
+            CardPerson("Alan Turing", "t", lambda: b"not an image"),  # unreadable
+            CardPerson("Mary Jackson", "m", _loader((40, 120, 60))),
+        )
+        ctx = render.layout(self._course(people))
+        self.assertEqual(len(ctx["inline_faces"]), 2)
+        self.assertTrue(all(face.photo_uri and not face.initials for face in ctx["inline_faces"]))
+        # The second photograph takes the next slot: no gap where the others fell out.
+        self.assertEqual(
+            [face.x for face in ctx["inline_faces"]],
+            [render.COLUMN_X, render.COLUMN_X + render.INLINE_FACE_STEP],
+        )
+        self.assertEqual(ctx["names"]["lines"], [])
+
+    def test_instructors_without_any_photograph_leave_no_row(self) -> None:
+        card = self._course((CardPerson("Ada Lovelace"), CardPerson("Grace Hopper")))
+        ctx = render.layout(card)
+        self.assertEqual(ctx["inline_faces"], [])
+        self.assertEqual(ctx["names"]["lines"], [])
+        self.assertEqual(ctx["faces"], [])
+        self.assertIsNotNone(ctx["illustration"])
+        self.assertIn("Next cohort starts 18 Jan 2027", render.render_svg(card))
+
+    def test_the_photographs_take_the_line_the_names_held(self) -> None:
+        photos = tuple(CardPerson(f"Person {index}", str(index), _portrait) for index in range(3))
+        dated = render.layout(self._course(photos))
+        undated = render.layout(self._course(photos, date_line=""))
+        # Above the date, clear of its letters and of the title.
+        strip = dated["inline_faces"][0]
+        self.assertLess(strip.y + strip.d, dated["date"]["line"]["y"] - render.DATE_FONT)
+        self.assertLess(dated["title"]["lines"][-1]["y"], strip.y)
+        # On the bottom margin without a date, clear of the title and the canvas edge.
+        bottom = undated["inline_faces"][0]
+        self.assertAlmostEqual(
+            bottom.cy, render.BOTTOM_BASELINE - render.NAMES_FONT * 0.45, delta=1
+        )
+        self.assertLess(undated["title"]["lines"][-1]["y"], bottom.y)
+        self.assertLess(bottom.y + bottom.d + bottom.shadow, render.HEIGHT)
+
+    def test_only_a_photos_only_card_drops_the_names_line(self) -> None:
+        people = tuple(CardPerson(name) for name in ("A One", "B Two", "C Three", "D Four"))
+        for kind in ("webinar", "podcast", "article", "series"):
+            with self.subTest(kind=kind):
+                svg = render.render_svg(_card(kind=kind, people=people[:3]))
+                self.assertIn("A One, B Two &amp; C Three", svg)
+        self.assertIn("4 speakers", render.render_svg(_card(people=people)))
+        # The courses index shares the course kind and keeps its own subline.
+        index = subjects.page_card("courses")
+        assert index is not None
+        self.assertFalse(index.photos_only)
+        lines = render.layout(index)["names"]["lines"]
+        self.assertEqual(
+            " ".join(line["text"] for line in lines), "Homework, peer review & certificates"
+        )
+        self.assertEqual(self._course(people[:2]).names_line, "")
+
+
 class RedesignAndNewKindsTests(SimpleTestCase):
     def test_page_cards_use_illustrations_or_motifs_not_lone_logo_disc(self) -> None:
         for key in ("home", "events", "courses", "podcast", "blog"):
@@ -455,21 +573,6 @@ class RedesignAndNewKindsTests(SimpleTestCase):
             )
             png = render.render_png(card).png
             self.assertEqual(_size(png), (1200, 630))
-
-    def test_course_card_omits_initials_circles_and_uses_illustration(self) -> None:
-        card = SocialCard(
-            kind="course",
-            chip="Free course",
-            title="Data Engineering Zoomcamp",
-            people=(CardPerson("Ada Lovelace"), CardPerson("Grace Hopper")),
-            date_line="Next cohort starts 18 Jan 2027",
-            illustration="core/illustrations/course-de-zoomcamp.webp",
-        )
-        svg = render.render_svg(card)
-        self.assertNotIn(">AL</text>", svg)
-        self.assertNotIn(">GH</text>", svg)
-        self.assertIn("Ada Lovelace &amp; Grace Hopper", svg)
-        self.assertEqual(_size(render.render_png(card).png), (1200, 630))
 
     def test_series_card_renders_from_plain_inputs(self) -> None:
         card = subjects.series_card(

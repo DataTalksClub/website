@@ -469,7 +469,7 @@ def layout(card: SocialCard) -> dict:
                 "w": w,
                 "h": h,
             }
-            if card.kind == "course" and card.people:
+            if card.photos_only:
                 inline_faces = _inline_photo_faces(card)
     if illustration_ctx is None:
         if card.motif:
@@ -499,7 +499,8 @@ def layout(card: SocialCard) -> dict:
                 motif_svg = _blog_motif_svg()
         elif card.kind == "series" and not card.people:
             motif_svg = _events_motif_svg()
-        else:
+        elif not card.photos_only:
+            # A photographs-only card has no stand-in faces to fall back on.
             faces = _faces(card)
 
     # The bottom block (names, then date) sits on the bottom margin; the title
@@ -521,15 +522,15 @@ def layout(card: SocialCard) -> dict:
     for index, line in enumerate(reversed(names)):
         name_lines.insert(0, {"y": baseline - index * NAMES_LEADING, "text": line})
     if inline_faces:
-        # Vertically centre the small avatar strip against the names block.
-        if len(name_lines) == 1:
-            strip_y = round(name_lines[0]["y"] - NAMES_FONT * 0.45 - INLINE_FACE_D / 2)
+        # Vertically centre the small avatar strip against the names block; a
+        # photographs-only strip takes the line the names would have held.
+        if not name_lines:
+            centre = baseline - NAMES_FONT * 0.45
+        elif len(name_lines) == 1:
+            centre = name_lines[0]["y"] - NAMES_FONT * 0.45
         else:
-            strip_y = round(
-                (name_lines[0]["y"] + name_lines[-1]["y"]) / 2
-                - NAMES_FONT * 0.35
-                - INLINE_FACE_D / 2
-            )
+            centre = (name_lines[0]["y"] + name_lines[-1]["y"]) / 2 - NAMES_FONT * 0.35
+        strip_y = round(centre - INLINE_FACE_D / 2)
         inline_faces = [
             _Face(
                 f.x,
@@ -544,10 +545,10 @@ def layout(card: SocialCard) -> dict:
             for f in inline_faces
         ]
     block_top = baseline - (len(names) - 1) * NAMES_LEADING - NAMES_FONT if names else baseline
-    if inline_faces:
-        block_top = min(block_top, inline_faces[0].y)
     if not names and date_line:
         block_top = date_line["y"] - DATE_FONT
+    if inline_faces:
+        block_top = min(block_top, inline_faces[0].y)
     title_bottom = block_top - META_GAP
 
     title = card.title.strip() or "DataTalks.Club"

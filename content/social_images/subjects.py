@@ -223,7 +223,7 @@ def _course_illustration(slug: str) -> str:
 
 
 def course_card_from_course(course: Any, *, today: dt.date | None = None) -> SocialCard:
-    """The card of a course family: its illustration, title, instructors and next cohort."""
+    """The card of a course family: illustration, title, instructors' photographs, next cohort."""
 
     from courses.models import Cohort
 
@@ -278,9 +278,10 @@ def course_card_from_course(course: Any, *, today: dt.date | None = None) -> Soc
         kind="course",
         chip="Free course",
         title=str(course.title),
+        # The instructors are their photographs and nothing else: no count,
+        # names, initials or stand-ins (owner, 2026-12-11).
         people=faces,
-        # The event art says "N speakers" past three faces; a course has instructors.
-        people_line=f"{len(faces)} instructors" if len(faces) > 3 else "",
+        photos_only=True,
         date_line=date_line,
         illustration=_course_illustration(str(course.slug)),
     )
