@@ -475,6 +475,48 @@
   width: auto;
 }
 
+/* --- brand asset previews -------------------------------------------------
+   The brand-assets guide embeds full-size @3x PNGs as previews beside
+   download links that serve the originals.  The source marks each preview
+   with `brand-preview` plus a light/dark ground and a size variant; the
+   caps below keep every preview a thumbnail (never taller than 15rem) while
+   the linked files stay full size.  Transparent logos read against the
+   contrasting ground: ink for the white artwork, card for the rest. */
+
+.docs-body img.brand-preview {
+  border-radius: var(--radius-control);
+  display: inline-block;
+  height: auto;
+  max-height: 15rem;
+  max-width: 100%;
+  object-fit: contain;
+  padding: var(--space-4);
+  width: auto;
+}
+
+.docs-body img.brand-preview-logo {
+  max-width: 22rem;
+}
+
+.docs-body img.brand-preview-avatar {
+  max-height: 12rem;
+  max-width: 12rem;
+}
+
+.docs-body img.brand-preview-icon {
+  max-height: 8rem;
+  max-width: 10rem;
+}
+
+.docs-body img.brand-preview-light {
+  background-color: var(--card);
+  border: 1px solid var(--line-soft);
+}
+
+.docs-body img.brand-preview-dark {
+  background-color: var(--ink);
+}
+
 .docs-on-page {
   border-bottom: var(--seam);
   border-top: var(--seam);
