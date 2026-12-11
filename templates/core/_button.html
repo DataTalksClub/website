@@ -19,12 +19,17 @@
     {% if title %}title="{{ title }}"{% endif %}
     {% if onclick %}onclick="{{ onclick }}"{% endif %}
     {% if disabled %}disabled{% endif %}
-    {% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %} {{ attr_name }}{% else %} {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %}
+    {% for attr_name, attr_value in extra_attrs %}
+      {% if attr_value is True %}
+        {{ attr_name }}
+      {% else %}
+        {{ attr_name }}="{{ attr_value }}"
+      {% endif %}
+    {% endfor %}
   >{{ label }}</button>
 {% else %}
   <a
     class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
-    href="{{ href }}"
     {% if id %}id="{{ id }}"{% endif %}
     {% if target %}target="{{ target }}"{% endif %}
     {% if rel %}rel="{{ rel }}"{% endif %}
@@ -32,6 +37,12 @@
     {% if aria_describedby %}aria-describedby="{{ aria_describedby }}"{% endif %}
     {% if title %}title="{{ title }}"{% endif %}
     {% if onclick %}onclick="{{ onclick }}"{% endif %}
-    {% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %} {{ attr_name }}{% else %} {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %}
-  >{{ label }}</a>
+    {% for attr_name, attr_value in extra_attrs %}
+      {% if attr_value is True %}
+        {{ attr_name }}
+      {% else %}
+        {{ attr_name }}="{{ attr_value }}"
+      {% endif %}
+    {% endfor %}
+    href="{{ href }}">{{ label }}</a>
 {% endif %}
