@@ -1,19 +1,23 @@
 {% extends "events/qna/_base.html" %}
-{% load static %}
+{% load static breadcrumbs %}
 {% block qna_title %}Present Q&amp;A · {{ event.title }}{% endblock %}
 {% block qna_body_class %}qna-present-page{% endblock %}
 {% block qna_main_attributes %}data-qna-mode="presentation"{% endblock %}
+{% block qna_header %}
+  {% breadcrumbs "Events" "/events" event.title event_url "Q&A" qna.share_url %}
+  <div class="qna-head-row">
+    <h1 class="qna-title">Questions</h1>
+    <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
+  </div>
+  <p class="qna-event">Live Q&amp;A · {{ event.title }}</p>
+  <p id="qna-connection" class="qna-connection" role="status" hidden></p>
+{% endblock %}
 {% block qna_content %}
-      <h1>Questions</h1>
-      <p class="qna-event">Live Q&amp;A · {{ event.title }}</p>
-      <p id="qna-banner" class="qna-banner" role="status">{{ session.state|capfirst }}</p>
-      <p id="qna-connection" class="qna-connection" role="status" hidden></p>
-      <p id="qna-connection" class="qna-connection" role="status" hidden></p>
-      <ol id="qna-list" class="qna-list qna-presentation-list"></ol>
-      <p id="qna-empty" class="qna-muted">No questions yet.</p>
+  <ol id="qna-list" class="qna-list qna-presentation-list"></ol>
+  <p id="qna-empty" class="qna-empty">No questions yet.</p>
 {% endblock %}
 {% block qna_scripts %}
-    {{ qna_config|json_script:"qna-config" }}
-    <script src="{% static 'events/qna/qna.js' %}"></script>
-    <script src="{% static 'events/qna/present.js' %}"></script>
+  {{ qna_config|json_script:"qna-config" }}
+  <script src="{% static 'events/qna/qna.js' %}"></script>
+  <script src="{% static 'events/qna/present.js' %}"></script>
 {% endblock %}

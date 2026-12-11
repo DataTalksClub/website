@@ -30,6 +30,10 @@ TRAILED = (
     "templates/public/wiki_special.html",
     "templates/public/podcast_detail.html",
     "templates/public/event_detail.html",
+    "templates/events/qna/public.html",
+    "templates/events/qna/host.html",
+    "templates/events/qna/present.html",
+    "templates/events/qna/cohost_gate.html",
     "templates/public/person_detail.html",
     # Docs and FAQ.
     "templates/review/docs_detail.html",
@@ -136,9 +140,6 @@ UNTRAILED = (
     "onboarding/templates/onboarding/sent.html",
     "onboarding/templates/onboarding/confirm.html",
     "onboarding/templates/onboarding/done.html",
-    "templates/events/qna/public.html",
-    "templates/events/qna/host.html",
-    "templates/events/qna/present.html",
 )
 
 #: Text that names an ad-hoc way up: "← all …", "← Back to …", or a link or

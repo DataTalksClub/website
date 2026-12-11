@@ -1,28 +1,34 @@
 {% extends "events/qna/_base.html" %}
-{% load static %}
+{% load static breadcrumbs %}
 {% block qna_title %}Moderate Q&amp;A · {{ event.title }}{% endblock %}
 {% block qna_body_class %}qna-host-page{% endblock %}
 {% block qna_main_attributes %}data-qna-mode="host"{% endblock %}
+{% block qna_header %}
+  {% breadcrumbs "Events" "/events" event.title event_url "Q&A" qna.share_url %}
+  <div class="qna-head-row">
+    <h1 class="qna-title">Moderate event Q&amp;A</h1>
+    <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
+  </div>
+  <p class="qna-event">Studio / co-host · {{ event.title }}</p>
+  <div class="qna-host-actions">
+    <a class="cta cta-secondary cta-compact interactive-lift" href="{{ qna.present_url }}">Presentation view</a>
+    <a class="cta cta-secondary cta-compact interactive-lift" href="{{ qna.share_url }}">Participant view</a>
+  </div>
+  <p id="qna-connection" class="qna-connection" role="status" hidden></p>
+{% endblock %}
 {% block qna_content %}
-      <h1>Moderate event Q&amp;A</h1>
-      <p class="qna-event">Studio / co-host · {{ event.title }}</p>
-      <p id="qna-banner" class="qna-banner" role="status">{{ session.state|capfirst }}</p>
-      <p id="qna-connection" class="qna-connection" role="status" hidden></p>
-      <p id="qna-connection" class="qna-connection" role="status" hidden></p>
-      <div class="qna-host-actions">
-        <a class="qna-button qna-button-secondary" href="{{ qna.present_url }}">Presentation view</a>
-        <a class="qna-button qna-button-secondary" href="{{ qna.share_url }}">Participant view</a>
+  <section class="qna-questions" aria-labelledby="moderation-heading">
+    <div class="qna-section-head">
+      <div class="qna-section-title">
+        <h2 id="moderation-heading">Moderation queue</h2>
+        <span id="qna-counts" class="qna-muted"></span>
       </div>
-      <section class="qna-card" aria-labelledby="moderation-heading">
-        <div class="qna-section-head">
-          <h2 id="moderation-heading">Moderation queue</h2>
-          <span id="qna-counts" class="qna-muted"></span>
-        </div>
-        <ol id="qna-list" class="qna-list"></ol>
-      </section>
+    </div>
+    <ol id="qna-list" class="qna-list"></ol>
+  </section>
 {% endblock %}
 {% block qna_scripts %}
-    {{ qna_config|json_script:"qna-config" }}
-    <script src="{% static 'events/qna/qna.js' %}"></script>
-    <script src="{% static 'events/qna/admin.js' %}"></script>
+  {{ qna_config|json_script:"qna-config" }}
+  <script src="{% static 'events/qna/qna.js' %}"></script>
+  <script src="{% static 'events/qna/admin.js' %}"></script>
 {% endblock %}

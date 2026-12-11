@@ -1,17 +1,29 @@
 {% extends "events/qna/_base.html" %}
+{% load breadcrumbs %}
 {% block qna_title %}Co-host access · {{ event.title }}{% endblock %}
 {% block qna_body_class %}qna-cohost-page{% endblock %}
+{% block qna_header %}
+  {% breadcrumbs "Events" "/events" event.title event_url %}
+  <h1 class="qna-title">Enter co-host passcode</h1>
+  <p class="qna-event">
+    <a href="/events/{{ event.public_id }}/{{ event.slug }}/qna/">{{ event.title }}</a>
+  </p>
+{% endblock %}
 {% block qna_content %}
-      <h1>Enter co-host passcode</h1>
-      <p class="qna-event"><a href="/events/{{ event.public_id }}/{{ event.slug }}/qna/">{{ event.title }}</a></p>
-      <p>Ask the event operator for the separate passcode for this link.</p>
-      <section class="qna-card" aria-label="Co-host verification">
-        {% if error %}<p class="qna-error qna-error-callout" role="alert">{{ error }}</p>{% endif %}
-        <form method="post">
-          {% csrf_token %}
-          <label for="passcode">Passcode</label>
-          <input id="passcode" name="passcode" autocomplete="one-time-code" required>
-          <button type="submit">Continue</button>
-        </form>
-      </section>
+  <section class="qna-card" aria-label="Co-host verification">
+    <p class="qna-muted">Ask the event operator for the separate passcode for this link.</p>
+    {% if error %}
+      <p class="qna-error qna-error-callout" role="alert">{{ error }}</p>
+    {% endif %}
+    <form class="qna-form" method="post">
+      {% csrf_token %}
+      <div class="qna-field">
+        <label class="field-label" for="passcode">Passcode</label>
+        <input id="passcode" class="field-input" name="passcode" autocomplete="one-time-code" required>
+      </div>
+      <div class="qna-form-actions">
+        <button type="submit" class="cta cta-primary cta-compact interactive-lift">Continue</button>
+      </div>
+    </form>
+  </section>
 {% endblock %}

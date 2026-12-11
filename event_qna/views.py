@@ -262,6 +262,7 @@ def _render_public_qna(
             "events/qna/public.html",
             {
                 "event": event,
+                "event_url": f"/events/{event.public_id}/{event.slug}",
                 "session": session,
                 # The cohort whose shared room this is, when the event hosts one.
                 "qna_cohort": _hosted_cohort(event) if not session.is_event_override else None,
@@ -584,7 +585,13 @@ def qna_cohost_gate(request: HttpRequest, event_id: str, slug: str, name: str) -
                 render(
                     request,
                     "events/qna/cohost_gate.html",
-                    {"event": event, "session": session, "name": name, "error": ""},
+                    {
+                        "event": event,
+                        "event_url": f"/events/{event.public_id}/{event.slug}",
+                        "session": session,
+                        "name": name,
+                        "error": "",
+                    },
                 )
             )
         if request.method != "POST":
@@ -601,7 +608,13 @@ def qna_cohost_gate(request: HttpRequest, event_id: str, slug: str, name: str) -
                 render(
                     request,
                     "events/qna/cohost_gate.html",
-                    {"event": event, "session": session, "name": name, "error": error},
+                    {
+                        "event": event,
+                        "event_url": f"/events/{event.public_id}/{event.slug}",
+                        "session": session,
+                        "name": name,
+                        "error": error,
+                    },
                     status=403,
                 )
             )
@@ -640,6 +653,7 @@ def _host_page(
                 template,
                 {
                     "event": event,
+                    "event_url": f"/events/{event.public_id}/{event.slug}",
                     "session": session,
                     "qna": _config(session, event, moderator=True),
                     "qna_config": _config(session, event, moderator=True),

@@ -48,33 +48,45 @@
 
   function buildRow(li, item) {
     var key = String(item.question_id);
+    var main = document.createElement("div");
+    main.className = "qna-item-main";
+    li.appendChild(main);
+
     var text = document.createElement("p");
     text.className = "qna-question-text";
-    li.appendChild(text);
+    main.appendChild(text);
+
     var meta = document.createElement("p");
     meta.className = "qna-meta";
-    li.appendChild(meta);
+    main.appendChild(meta);
+
     var note = document.createElement("p");
     note.className = "qna-item-note";
     note.setAttribute("role", "status");
-    li.appendChild(note);
+    main.appendChild(note);
+
+    var actionsRow = document.createElement("div");
+    actionsRow.className = "qna-item-actions";
+    li.appendChild(actionsRow);
+
     var buttons = {};
     var current = item;
     function update(item) {
       current = item;
       li.classList.toggle("is-pinned", !!item.pinned);
       text.textContent = item.text;
-      meta.textContent = (item.author_name || "Anonymous") + " · " + item.score + " votes · " + item.status;
+      var voteLabel = item.score === 1 ? "1 vote" : item.score + " votes";
+      meta.textContent = (item.author_name || "Anonymous") + " · " + voteLabel + " · " + item.status;
       ACTIONS.forEach(function (action) {
         if (!buttons[action.name]) {
           var button = document.createElement("button");
           button.type = "button";
-          button.className = "qna-button qna-button-small";
+          button.className = "cta cta-secondary cta-compact interactive-lift";
           button.setAttribute("data-qna-action", action.name);
           button.addEventListener("click", function () {
             onAction(current, action);
           });
-          li.insertBefore(button, note);
+          actionsRow.appendChild(button);
           buttons[action.name] = button;
         }
         buttons[action.name].textContent = action.label(item);
@@ -113,6 +125,7 @@
     var banner = document.getElementById("qna-banner");
     if (banner && value.state) {
       banner.textContent = value.state.charAt(0).toUpperCase() + value.state.slice(1);
+      banner.setAttribute("data-state", value.state);
     }
     rerender();
   }

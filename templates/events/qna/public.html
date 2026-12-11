@@ -1,52 +1,84 @@
 {% extends "events/qna/_base.html" %}
-{% load static %}
+{% load static breadcrumbs %}
 {% block qna_title %}Q&amp;A · {{ event.title }}{% endblock %}
 {% block qna_main_attributes %}data-qna-mode="participant"{% endblock %}
-{% block qna_content %}
-      {% if qna_cohort %}
-        <h1>Course Q&amp;A</h1>
-        <p class="qna-event">One room for every event of <a href="{{ qna_cohort.path }}">{{ qna_cohort.title }}</a></p>
-      {% else %}
-        <h1>{% if session.series_id %}Series{% else %}Event{% endif %} Q&amp;A</h1>
-        <p class="qna-event"><a href="/events/{{ event.public_id }}/{{ event.slug }}">{{ event.title }}</a></p>
+{% block qna_header %}
+  {% if qna_cohort %}
+    {% breadcrumbs "Courses" "/courses" qna_cohort.title qna_cohort.path %}
+  {% else %}
+    {% breadcrumbs "Events" "/events" event.title event_url %}
+  {% endif %}
+  <div class="qna-head-row">
+    {% if qna_cohort %}
+      <h1 class="qna-title">Course Q&amp;A</h1>
+    {% else %}
+      <h1 class="qna-title">{% if session.series_id %}Series{% else %}Event{% endif %} Q&amp;A</h1>
+    {% endif %}
+    <p id="qna-banner" class="status-pill qna-status-pill" data-state="{{ session.state }}" role="status">{{ session.state|capfirst }}</p>
+  </div>
+  {% if qna_cohort %}
+    <p class="qna-event">
+      One room for every event of
+      <a href="{{ qna_cohort.path }}">{{ qna_cohort.title }}</a>
+    </p>
+  {% else %}
+    <p class="qna-event">
+      <a href="/events/{{ event.public_id }}/{{ event.slug }}">{{ event.title }}</a>
+      {% if event.start_datetime %}
+        <span class="qna-event-sep" aria-hidden="true">·</span>
+        <time class="qna-event-date" datetime="{{ event.start_datetime|date:'c' }}">{{ event.start_datetime|date:"F j, Y" }}</time>
       {% endif %}
-      <p id="qna-banner" class="qna-banner" role="status">{{ session.state|capfirst }}</p>
-      {# UX-07: connection trouble reports here; the banner stays lifecycle-only. #}
-      <p id="qna-connection" class="qna-connection" role="status" hidden></p>
-      <section class="qna-card" aria-labelledby="ask-heading">
-        <h2 id="ask-heading">Ask a question</h2>
-        {# UX-08: a real POST form — room.js keeps the JSON path when the scripts run; without them the native submit hits the page view, same service and rate limits. #}
-        <form id="qna-question-form" method="post"{% if not qna_config.can_ask %} hidden{% endif %}>
-          {% csrf_token %}
-          <noscript><p class="qna-muted">JavaScript is off: submitting posts the form directly and reloads this page.</p></noscript>
-          <label for="qna-text">Question</label>
-          <textarea id="qna-text" name="text" maxlength="315" required rows="4">{{ form_text }}</textarea>
-          {% if session.allow_names %}
-            <label for="qna-name">Name{% if session.require_names %} (required){% else %} (optional){% endif %}</label>
-            <input id="qna-name" name="author_name" maxlength="60" value="{{ form_name }}"{% if session.require_names %} required{% endif %}>
-          {% endif %}
-          <button type="submit" class="qna-button">Submit question</button>
-          <p id="qna-form-error" class="qna-error" role="alert">{{ form_error }}</p>
-        </form>
-        <p id="qna-ask-closed" class="qna-muted" role="status"{% if qna_config.can_ask %} hidden{% endif %}>Questions are closed for this session. You can still read the questions already asked.</p>
-      </section>
-      <section class="qna-card" aria-labelledby="questions-heading">
-        <div class="qna-section-head">
-          <h2 id="questions-heading">Questions</h2>
-          <label>Sort
-            <select id="qna-sort" name="sort">
-              <option value="popular"{% if qna_config.settings.default_sort == 'popular' %} selected{% endif %}>Popular</option>
-              <option value="recent"{% if qna_config.settings.default_sort == 'recent' %} selected{% endif %}>Recent</option>
-            </select>
-          </label>
+    </p>
+  {% endif %}
+  {# UX-07: connection trouble reports here; the banner stays lifecycle-only. #}
+  <p id="qna-connection" class="qna-connection" role="status" hidden></p>
+{% endblock %}
+{% block qna_content %}
+  <section class="qna-card" aria-labelledby="ask-heading">
+    <h2 id="ask-heading">Ask a question</h2>
+    {# UX-08: a real POST form — room.js keeps the JSON path when the scripts run; without them the native submit hits the page view, same service and rate limits. #}
+    <form class="qna-form" id="qna-question-form" method="post"{% if not qna_config.can_ask %} hidden{% endif %}>
+      {% csrf_token %}
+      <noscript>
+        <p class="qna-muted">JavaScript is off: submitting posts the form directly and reloads this page.</p>
+      </noscript>
+      <div class="qna-field">
+        <label class="field-label" for="qna-text">Question</label>
+        <textarea id="qna-text" class="field-input qna-textarea" name="text" maxlength="315" required rows="3" placeholder="What would you like to ask?">{{ form_text }}</textarea>
+      </div>
+      {% if session.allow_names %}
+        <div class="qna-field">
+          <label class="field-label" for="qna-name">Name{% if session.require_names %} (required){% else %} (optional){% endif %}</label>
+          <input id="qna-name" class="field-input" name="author_name" maxlength="60" value="{{ form_name }}" placeholder="Your name"{% if session.require_names %} required{% endif %}>
         </div>
+      {% endif %}
+      <div class="qna-form-actions">
+        <button type="submit" class="cta cta-primary cta-compact interactive-lift">Submit question</button>
+      </div>
+      <p id="qna-form-error" class="a11y-error qna-error" role="alert">{{ form_error }}</p>
+    </form>
+    <p id="qna-ask-closed" class="qna-muted" role="status"{% if qna_config.can_ask %} hidden{% endif %}>Questions are closed for this session. You can still read the questions already asked.</p>
+  </section>
+  <section class="qna-questions" aria-labelledby="questions-heading">
+    <div class="qna-section-head">
+      <div class="qna-section-title">
+        <h2 id="questions-heading">Questions</h2>
         <p id="qna-counts" class="qna-muted" aria-live="polite"></p>
-        <ol id="qna-list" class="qna-list"></ol>
-        <p id="qna-empty" class="qna-muted">No questions yet.</p>
-      </section>
+      </div>
+      <div class="qna-sort-control">
+        <label class="field-label qna-sort-label" for="qna-sort">Sort</label>
+        <select id="qna-sort" class="field-input qna-sort-select" name="sort">
+          <option value="popular"{% if qna_config.settings.default_sort == 'popular' %} selected{% endif %}>Popular</option>
+          <option value="recent"{% if qna_config.settings.default_sort == 'recent' %} selected{% endif %}>Recent</option>
+        </select>
+      </div>
+    </div>
+    <ol id="qna-list" class="qna-list"></ol>
+    <p id="qna-empty" class="qna-empty">No questions yet. Be the first to ask one above.</p>
+  </section>
 {% endblock %}
 {% block qna_scripts %}
-    {{ qna_config|json_script:"qna-config" }}
-    <script src="{% static 'events/qna/qna.js' %}"></script>
-    <script src="{% static 'events/qna/room.js' %}"></script>
+  {{ qna_config|json_script:"qna-config" }}
+  <script src="{% static 'events/qna/qna.js' %}"></script>
+  <script src="{% static 'events/qna/room.js' %}"></script>
 {% endblock %}

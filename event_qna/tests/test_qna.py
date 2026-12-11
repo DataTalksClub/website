@@ -159,7 +159,8 @@ class EventQnaHttpTests(TestCase):
     def test_participant_and_cohost_gate_share_the_distraction_free_shell(self) -> None:
         participant = self.client.get(self.page_url)
         self.assertTemplateUsed(participant, "events/qna/_base.html")
-        self.assertContains(participant, 'class="qna-skip-link"')
+        self.assertTemplateUsed(participant, "core/content_page.html")
+        self.assertContains(participant, 'class="skip-link"')
         self.assertContains(participant, 'data-qna-mode="participant"')
         self.assertContains(participant, 'id="qna-sort"')
 

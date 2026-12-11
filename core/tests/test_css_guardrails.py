@@ -24,7 +24,6 @@ COLOUR_LITERALS: dict[str, int] = {
     "courses/static/courses.css": 191,
     "courses/templates/courses/dashboard.html": 1,
     "courses/templates/courses/leaderboard_score_breakdown.html": 1,
-    "event_qna/static/events/qna/qna.css": 4,
     "templates/community_base/mail/email.html": 13,
     "templates/core/home.html": 1,
 }
@@ -34,7 +33,6 @@ FONT_FAMILY_LITERALS: dict[str, int] = {
     "accounts/templates/accounts/login_popup_done.html": 1,
     "content/faq_assets/css/main.css": 2,
     "core/templates/accessibility/email.html": 1,
-    "event_qna/static/events/qna/qna.css": 1,
     "templates/community_base/mail/email.html": 1,
 }
 
@@ -50,7 +48,6 @@ RADIUS_LITERALS: dict[str, int] = {
     "course_platform_templates/socialaccount/authentication_error.html": 1,
     "course_platform_templates/socialaccount/connections.html": 1,
     "courses/static/courses.css": 30,
-    "event_qna/static/events/qna/qna.css": 6,
 }
 
 #: Page rules that restyle a shared component on its own, per file.
@@ -103,7 +100,6 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/courses/wrapped.html": 6,
     "courses/templates/homework/stats.html": 9,
     "courses/templates/projects/_base.html": 10,
-    "event_qna/static/events/qna/qna.css": 2,
     "surveys/templates/surveys/take.html": 2,
     "templates/core/home.html": 5,
     "templates/core/member_home.html": 4,

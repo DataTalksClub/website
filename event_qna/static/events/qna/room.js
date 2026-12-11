@@ -25,6 +25,26 @@
     return state.charAt(0).toUpperCase() + state.slice(1);
   }
 
+  function formatTimestamp(iso) {
+    if (!iso) return "";
+    var date = new Date(iso);
+    if (isNaN(date.getTime())) return "";
+    try {
+      return new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(date);
+    } catch (e) {
+      return "";
+    }
+  }
+
+  function formatVotes(score) {
+    return score === 1 ? "1 vote" : score + " votes";
+  }
+
   // One server payload moves banner, ask form, and vote availability
   // together; the next drawAll re-gates the per-row vote buttons.
   function applyState(value) {
@@ -33,7 +53,10 @@
     lifecycle.canAsk = capabilities.can_ask === true;
     lifecycle.canVote = capabilities.can_vote === true;
     var banner = document.getElementById("qna-banner");
-    if (banner) banner.textContent = stateLabel(value.state);
+    if (banner) {
+      banner.textContent = stateLabel(value.state);
+      banner.setAttribute("data-state", value.state);
+    }
     if (form) form.hidden = !lifecycle.canAsk;
     var closedNote = document.getElementById("qna-ask-closed");
     if (closedNote) closedNote.hidden = lifecycle.canAsk;
@@ -68,42 +91,83 @@
 
   function buildRow(li, item) {
     var key = String(item.question_id);
+    var main = document.createElement("div");
+    main.className = "qna-item-main";
+    li.appendChild(main);
+
     var text = document.createElement("p");
     text.className = "qna-question-text";
-    li.appendChild(text);
+    main.appendChild(text);
+
     var meta = document.createElement("p");
     meta.className = "qna-meta";
-    li.appendChild(meta);
+    var metaText = document.createElement("span");
+    meta.appendChild(metaText);
+    var pinnedBadge = document.createElement("span");
+    pinnedBadge.className = "qna-badge";
+    pinnedBadge.textContent = "Pinned";
+    pinnedBadge.hidden = true;
+    meta.appendChild(pinnedBadge);
+    var answeredBadge = document.createElement("span");
+    answeredBadge.className = "qna-badge qna-badge-answered";
+    answeredBadge.textContent = "Answered";
+    answeredBadge.hidden = true;
+    meta.appendChild(answeredBadge);
+    main.appendChild(meta);
+
     var note = document.createElement("p");
     note.className = "qna-item-note";
     note.setAttribute("role", "status");
-    li.appendChild(note);
+    main.appendChild(note);
+
     var vote = null;
+    var voteCount = null;
     var current = item;
     function update(item) {
       current = item;
       li.classList.toggle("is-pinned", !!item.pinned);
       li.classList.toggle("is-pending", !!item.pending);
       text.textContent = item.text;
-      meta.textContent = item.pending
-        ? (item.author_name || "Anonymous") + " · Submitting…"
-        : (item.author_name || "Anonymous") + " · " + item.score + " votes";
+      pinnedBadge.hidden = !item.pinned;
+      answeredBadge.hidden = item.status !== "answered";
+
+      var author = item.author_name || "Anonymous";
+      if (item.pending) {
+        metaText.textContent = author + " · Submitting…";
+      } else {
+        var parts = [author];
+        var when = formatTimestamp(item.created_at);
+        if (when) parts.push(when);
+        if (!lifecycle.canVote) parts.push(formatVotes(item.score));
+        metaText.textContent = parts.join(" · ");
+      }
+
       if (item.question_id && !item.pending && lifecycle.canVote) {
         if (!vote) {
           vote = document.createElement("button");
           vote.type = "button";
           vote.className = "qna-vote";
           vote.setAttribute("data-qna-action", "vote");
+          var arrow = document.createElement("span");
+          arrow.className = "qna-vote-arrow";
+          arrow.setAttribute("aria-hidden", "true");
+          arrow.textContent = "▲";
+          voteCount = document.createElement("span");
+          voteCount.className = "qna-vote-count";
+          vote.appendChild(arrow);
+          vote.appendChild(voteCount);
           vote.addEventListener("click", function () { onVote(current, update); });
-          li.insertBefore(vote, note);
+          li.appendChild(vote);
         }
-        vote.textContent = (item.voted ? "Remove vote" : "Upvote") + " (" + item.score + ")";
+        voteCount.textContent = String(item.score);
+        vote.setAttribute("aria-label", (item.voted ? "Remove vote" : "Upvote") + " (" + item.score + ")");
         vote.setAttribute("aria-pressed", item.voted ? "true" : "false");
       } else if (vote) {
         // A closed session withdraws the vote affordance entirely instead
         // of leaving an enabled control the server would reject.
         vote.remove();
         vote = null;
+        voteCount = null;
       }
       note.textContent = item.pending ? "" : voteNotes[key] || "";
     }

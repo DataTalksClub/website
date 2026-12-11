@@ -90,7 +90,7 @@
     if (!liveRegion) {
       liveRegion = document.createElement("p");
       liveRegion.id = "qna-live";
-      liveRegion.className = "qna-sr-only";
+      liveRegion.className = "sr-only";
       liveRegion.setAttribute("role", "status");
       document.body.appendChild(liveRegion);
     }

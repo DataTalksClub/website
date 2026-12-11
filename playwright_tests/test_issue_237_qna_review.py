@@ -84,7 +84,10 @@ def test_qna_participant_cohost_and_error_shells(
         assert detail.status == 200
         # UX-08 added the CSRF token as a hidden input: not an interactive
         # target, so the tap-target contract skips it.
-        for target in page.locator("button, textarea, input:not([type='hidden']), select").all():
+        for target in page.locator(
+            "#main-content button, #main-content textarea, "
+            "#main-content input:not([type='hidden']), #main-content select"
+        ).all():
             box = target.bounding_box()
             assert box is not None and box["height"] >= 44
         sort = page.locator("#qna-sort")
@@ -107,7 +110,7 @@ def test_qna_participant_cohost_and_error_shells(
             "return [style.color, style.backgroundColor]; }"
         )
         if color_scheme == "dark":
-            assert button_colors == ["rgb(23, 21, 27)", "rgb(183, 173, 255)"]
+            assert button_colors == ["rgb(255, 255, 255)", "rgb(45, 125, 56)"]
         page.screenshot(path=EVIDENCE / f"cohost-{label}.png", full_page=True)
 
         passcode.fill("incorrect-review-code")

@@ -204,7 +204,7 @@ def test_participant_focus_survives_poll_updates(
             "aria-pressed", "true"
         )
         poll_now(page)
-        expect(first).to_contain_text("(2)")
+        expect(first).to_contain_text("2")
         assert focused_action(page) == before
         assert focused_is(page, qna_room.first, "vote")
 
@@ -240,7 +240,7 @@ def test_participant_vote_reports_failure_next_to_the_action(
         page.route("**/questions/*/vote/", reject)
         page.keyboard.press("Enter")
         expect(first).to_have_attribute("aria-pressed", "false")
-        expect(first).to_contain_text("(1)")
+        expect(first).to_contain_text("1")
         expect(row_note(page, qna_room.first)).not_to_have_text("")
         assert focused_action(page) == on_action
         EVIDENCE.mkdir(parents=True, exist_ok=True)
@@ -250,7 +250,7 @@ def test_participant_vote_reports_failure_next_to_the_action(
         click_action(page, qna_room.first, "vote")
         page.wait_for_timeout(200)
         expect(first).to_have_attribute("aria-pressed", "true")
-        expect(first).to_contain_text("(2)")
+        expect(first).to_contain_text("2")
         expect(row_note(page, qna_room.first)).to_have_text("")
         assert focused_action(page) == on_action
         assert focused_is(page, qna_room.first, "vote")

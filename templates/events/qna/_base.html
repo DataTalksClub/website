@@ -1,18 +1,25 @@
+{% extends "core/content_page.html" %}
 {% load static %}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="robots" content="noindex,nofollow">
-    <title>{% block qna_title %}Event Q&amp;A{% endblock %}</title>
-    <link rel="stylesheet" href="{% static 'events/qna/qna.css' %}">
-  </head>
-  <body class="qna-page {% block qna_body_class %}{% endblock %}">
-    <a class="qna-skip-link" href="#main-content">Skip to Q&amp;A</a>
-    <main id="main-content" class="qna-shell" {% block qna_main_attributes %}{% endblock %}>
-      {% block qna_content %}{% endblock %}
-    </main>
-    {% block qna_scripts %}{% endblock %}
-  </body>
-</html>
+{% block document_title %}{% block qna_title %}Event Q&amp;A{% endblock %} · DataTalks.Club{% endblock %}
+{% block metadata %}
+  <meta name="robots" content="noindex,nofollow">
+{% endblock %}
+{% block head_extra %}
+  <link rel="stylesheet" href="{% static 'events/qna/qna.css' %}">
+{% endblock %}
+{% block header_band_class %}qna-header-band{% endblock %}
+{% block content_band_class %}qna-content-band {% block qna_body_class %}{% endblock %}{% endblock %}
+{% block content_attributes %}{% block qna_main_attributes %}{% endblock %}{% endblock %}
+{% block page_header %}
+  <div class="qna-column">
+    {% block qna_header %}{% endblock %}
+  </div>
+{% endblock %}
+{% block page_content %}
+  <div class="qna-column">
+    {% block qna_content %}{% endblock %}
+  </div>
+{% endblock %}
+{% block page_scripts %}
+  {% block qna_scripts %}{% endblock %}
+{% endblock %}

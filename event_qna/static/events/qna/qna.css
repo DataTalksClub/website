@@ -1,56 +1,400 @@
+/* Event Q&A — extends the DataTalks.Club design system (core/content_page.html).
+   All colours, spacing, radii, borders and typography come from design-system.css. */
+
 :root {
-  color-scheme: light dark;
-  --qna-bg: #f2eef9;
-  --qna-surface: #fff;
-  --qna-ink: #1d1b20;
-  --qna-muted: #655f6b;
-  --qna-accent: #5a4fcf;
-  --qna-border: #d9d4de;
-  --qna-focus: #ef7d00;
-  --qna-on-accent: #fff;
+  --page: var(--lavender);
 }
-* { box-sizing: border-box; }
-body { background: var(--qna-bg); color: var(--qna-ink); font: 1rem/1.55 system-ui, sans-serif; margin: 0; }
-a { color: var(--qna-accent); text-underline-offset: .18em; }
-.qna-skip-link { background: var(--qna-ink); color: var(--qna-surface); left: 1rem; padding: .65rem .9rem; position: fixed; top: -5rem; z-index: 10; }
-.qna-skip-link:focus { top: 1rem; }
-.qna-shell { margin: 0 auto; max-width: 52rem; padding: clamp(1.5rem, 5vw, 3.5rem) 1rem 5rem; }
-.qna-shell > h1 { font-size: clamp(2rem, 7vw, 3.75rem); letter-spacing: -.035em; line-height: 1.04; margin-block: .4rem 1rem; }
-.qna-event { color: var(--qna-muted); font-size: .9rem; font-weight: 700; margin: 0; }
-.qna-event a { align-items: center; display: inline-flex; min-height: 2.75rem; }
-/* Notices take a surface and a full border, never a coloured left rail. */
-.qna-banner { background: var(--qna-surface); border: 2px solid var(--qna-border); border-radius: .55rem; color: var(--qna-muted); font-weight: 700; padding: .65rem .8rem; }
-/* UX-07: connection status lives under the banner and is quiet until a
-   poll fails; it never restyles the lifecycle banner. */
-.qna-connection { color: var(--qna-muted); font-size: .9rem; font-weight: 700; margin: .5rem 0 0; }
-.qna-connection[hidden] { display: none; }
-.qna-card { background: var(--qna-surface); border: 2px solid var(--qna-border); border-radius: .85rem; box-shadow: .28rem .28rem 0 color-mix(in srgb, var(--qna-border), transparent 20%); margin: 1.5rem 0; padding: clamp(1rem, 3vw, 1.5rem); }
-.qna-card h2 { font-size: clamp(1.3rem, 3vw, 1.65rem); margin-top: 0; }
-.qna-section-head { align-items: end; display: flex; gap: 1rem; justify-content: space-between; }
-.qna-section-head label { margin: 0; min-width: 8.5rem; }
-label { display: block; font-weight: 700; margin: .9rem 0 .3rem; }
-textarea, input, select { background: var(--qna-surface); border: 2px solid var(--qna-border); border-radius: .4rem; color: inherit; display: block; font: inherit; min-height: 2.75rem; max-width: 100%; padding: .65rem; width: 100%; }
-textarea { resize: vertical; }
-.qna-button, button { background: var(--qna-accent); border: 0; border-radius: .35rem; color: var(--qna-on-accent); cursor: pointer; font: inherit; font-weight: 650; margin-top: .8rem; min-height: 2.75rem; padding: .55rem .9rem; }
-.qna-button-secondary { align-items: center; background: transparent; border: 2px solid var(--qna-accent); color: var(--qna-accent); display: inline-flex; text-decoration: none; }
-.qna-button-small { font-size: .9rem; min-height: 2.75rem; margin: .35rem .35rem 0 0; }
-.qna-host-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
-.qna-list { display: grid; gap: .75rem; list-style: none; margin: 0; padding: 0; }
-.qna-item { background: var(--qna-surface); border: 1px solid var(--qna-border); border-radius: .55rem; padding: 1rem; }
-.qna-item.is-pinned { border-color: var(--qna-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--qna-accent), transparent 80%); }
-.qna-item.is-pending { border-style: dashed; opacity: .75; }
-button:disabled { cursor: progress; opacity: .6; }
-.qna-question-text { font-size: 1.05rem; margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
-.qna-meta, .qna-muted { color: var(--qna-muted); font-size: .9rem; }
-.qna-vote { background: transparent; border: 2px solid var(--qna-accent); color: var(--qna-accent); min-height: 2.75rem; }
-.qna-error { color: #a31d31; min-height: 1.5rem; }
-.qna-item-note { color: #a31d31; margin: .5rem 0 0; }
-.qna-sr-only { clip-path: inset(50%); height: 1px; overflow: hidden; position: absolute; white-space: nowrap; width: 1px; }
-.qna-error-callout { background: color-mix(in srgb, #a31d31, transparent 92%); border: 2px solid #a31d31; border-radius: .55rem; padding: .75rem; }
-.qna-presentation-list { grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr)); }
-.qna-present-item .qna-question-text { font-size: clamp(1.25rem, 3vw, 2.5rem); }
-[href]:focus-visible, button:focus-visible, textarea:focus-visible, input:focus-visible, select:focus-visible, [tabindex="-1"]:focus-visible { outline: 3px solid var(--qna-focus); outline-offset: 3px; }
-[hidden] { display: none !important; }
-@media (max-width: 34rem) { .qna-section-head { align-items: stretch; display: grid; } .qna-section-head label { min-width: 0; } .qna-host-actions { display: grid; } .qna-button-secondary { justify-content: center; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
-@media (prefers-color-scheme: dark) { :root { --qna-bg: #17151b; --qna-surface: #242129; --qna-ink: #f4eff6; --qna-muted: #c2bac8; --qna-border: #62576f; --qna-accent: #b7adff; --qna-focus: #ffb44a; --qna-on-accent: #17151b; } }
+
+.qna-column {
+  display: grid;
+  gap: var(--space-5);
+  margin-inline: auto;
+  max-width: var(--reading-width);
+  width: 100%;
+}
+
+.qna-header-band .qna-column {
+  gap: var(--space-2);
+}
+
+.qna-head-row {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
+}
+
+.qna-title {
+  font-size: clamp(1.85rem, 3.6vw, 2.5rem);
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  margin: 0;
+}
+
+.qna-status-pill {
+  margin: 0;
+}
+
+.qna-status-pill[data-state="open"] {
+  background: var(--mint);
+  border-color: var(--green-ship);
+  color: var(--green-ship);
+}
+
+.qna-status-pill[data-state="closed"],
+.qna-status-pill[data-state="archived"] {
+  background: var(--sand);
+  border-color: var(--line-soft);
+  color: var(--olive);
+}
+
+.qna-event {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.95rem;
+  font-weight: 600;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.qna-event a {
+  align-items: center;
+  color: var(--indigo);
+  display: inline-flex;
+  min-height: 2.75rem;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.qna-event a:hover,
+.qna-event a:focus-visible {
+  color: var(--ink);
+}
+
+.qna-event-sep {
+  color: var(--muted);
+}
+
+.qna-event-date {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* UX-07: connection status lives under the header and stays hidden until a poll fails. */
+.qna-connection {
+  background: var(--sand);
+  border: var(--border-soft);
+  border-radius: var(--radius-control);
+  color: var(--olive);
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) var(--space-3);
+}
+
+.qna-connection[hidden] {
+  display: none;
+}
+
+.qna-host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
+.qna-card {
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-card);
+}
+
+.qna-card h2,
+.qna-questions h2 {
+  font-size: clamp(1.25rem, 2.6vw, 1.55rem);
+  line-height: 1.2;
+  margin: 0;
+}
+
+.qna-form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.qna-field {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.qna-textarea {
+  min-height: 6.5rem;
+  resize: vertical;
+}
+
+.qna-form-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding-top: var(--space-1);
+}
+
+.qna-error {
+  margin: 0;
+}
+
+.qna-error:empty {
+  display: none;
+}
+
+.qna-error-callout {
+  background: var(--sand);
+  border: var(--border-soft);
+  border-color: var(--olive);
+  border-radius: var(--radius-control);
+  color: var(--olive);
+  font-weight: 600;
+  padding: var(--space-3) var(--space-4);
+}
+
+.qna-questions {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.qna-section-head {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  justify-content: space-between;
+}
+
+.qna-section-title {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.qna-muted {
+  color: var(--muted);
+  font-size: 0.9rem;
+  margin: 0;
+}
+
+.qna-sort-control {
+  align-items: center;
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+}
+
+.qna-sort-label {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin: 0;
+}
+
+.qna-sort-select {
+  min-width: 8.5rem;
+  width: auto;
+}
+
+.qna-list {
+  display: grid;
+  gap: var(--space-3);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.qna-list:empty {
+  display: none;
+}
+
+.qna-item {
+  align-items: start;
+  background: var(--card);
+  border: var(--border-soft);
+  border-radius: var(--radius-card);
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: var(--space-5);
+}
+
+.qna-item.is-pinned {
+  border-color: var(--indigo);
+}
+
+.qna-item.is-pending {
+  border: var(--border-quiet);
+  opacity: 0.78;
+}
+
+.qna-item-main {
+  align-content: start;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.qna-question-text {
+  color: var(--ink);
+  font-size: 1.05rem;
+  font-weight: 500;
+  line-height: 1.55;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.qna-meta {
+  align-items: center;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.qna-badge {
+  background: var(--lavender);
+  border: var(--border-soft);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  display: inline-flex;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding: var(--space-1) var(--space-2);
+}
+
+.qna-badge-answered {
+  background: var(--mint);
+  border-color: var(--green-ship);
+  color: var(--green-ship);
+}
+
+.qna-vote {
+  align-items: center;
+  appearance: none;
+  background: var(--cream);
+  border: var(--border-soft);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  gap: var(--space-2);
+  justify-content: center;
+  min-height: 2.75rem;
+  min-width: 3.75rem;
+  padding: var(--space-2) var(--space-3);
+}
+
+.qna-vote:hover,
+.qna-vote:focus-visible {
+  border-color: var(--indigo);
+  color: var(--indigo);
+}
+
+.qna-vote[aria-pressed="true"] {
+  background: var(--mint);
+  border-color: var(--green-ship);
+  color: var(--green-ship);
+}
+
+.qna-vote-arrow {
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.qna-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  grid-column: 1 / -1;
+}
+
+.qna-item-note {
+  color: var(--danger-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin: 0;
+}
+
+.qna-item-note:empty {
+  display: none;
+}
+
+.qna-empty {
+  background: var(--card);
+  border: var(--border-quiet);
+  border-radius: var(--radius-card);
+  color: var(--muted);
+  font-size: 0.95rem;
+  margin: 0;
+  padding: var(--space-6) var(--space-5);
+  text-align: center;
+}
+
+.qna-present-page .qna-column {
+  max-width: var(--content-width);
+}
+
+.qna-presentation-list {
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+}
+
+.qna-present-item {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.qna-present-item .qna-question-text {
+  font-size: clamp(1.25rem, 2.8vw, 2rem);
+  line-height: 1.3;
+}
+
+.qna-content-band button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 34rem) {
+  .qna-section-head {
+    align-items: stretch;
+  }
+
+  .qna-sort-control {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .qna-item {
+    gap: var(--space-3);
+    grid-template-columns: minmax(0, 1fr);
+    padding: var(--space-4);
+  }
+
+  .qna-vote {
+    justify-self: start;
+  }
+
+  .qna-host-actions {
+    display: grid;
+  }
+}
