@@ -4624,8 +4624,12 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
    and unnumbered homeworks draw a clean empty circle on the card colour.
    Each row's date sits under the title on a phone and right-aligned in a date
    column once the frame is 36rem.  The one "Next deadline" row takes the mint
-   ground and the live status pill; a past row keeps its title and body at full
-   contrast and mutes only its date. */
+   ground and an outline marker: the solid live-green fill is the same fill
+   .cta-primary uses, so as a pill the marker reads as a button that goes
+   nowhere (owner 2026-12-11).  The transparent ground with the green edge
+   and green text keeps the marker while retiring the button read, the same
+   outline pattern .chip-green already uses.  A past row keeps its title and
+   body at full contrast and mutes only its date. */
 .steps-schedule {
   --steps-gap: 0;
 }
@@ -4639,6 +4643,16 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
 
 .steps-schedule > .is-next {
   background: var(--mint);
+}
+
+/* The "Next deadline" marker is information, not a call to action: it keeps
+   the status pill's shape but drops the solid fill, which is the primary
+   button's fill.  Outline badge, readable in both themes on the mint row
+   (green-text on mint clears AA either way). */
+.steps-schedule .steps-next .status-pill {
+  background: transparent;
+  border-color: var(--green-text);
+  color: var(--green-text);
 }
 
 .steps-project > .steps-badge,

@@ -173,8 +173,10 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # (2026-12-10: nothing below the site footer, ~+220 B minified).
     # Wide tables (.prose-scroll:has(th:nth-child(4))) inside .module-layout
     # stay within .module-main instead of breaking out across the sticky rail
-    # (2026-12-10: +96 B minified).
-    "design-system.css": (85_700, 16_180),
+    # (2026-12-10: +96 B minified).  The schedule's "Next deadline" marker
+    # drops the solid live-green fill for the outline treatment so it stops
+    # reading as a button (owner, 2026-12-11: +122 B minified, +8 B gzipped).
+    "design-system.css": (85_800, 16_200),
     # Module homework page and anchored lesson questions (embedded homework).
     # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
     "embedded-homework.css": (4400, 1200),

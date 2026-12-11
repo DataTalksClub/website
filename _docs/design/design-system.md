@@ -1868,7 +1868,8 @@ state line says its date the same way. From a `36rem` frame the date stands in a
 `--timeline-day-col` column with its label (HOMEWORK DUE, PROJECT) above it; narrower,
 it is a plain chip under the title. The states are decided on the server for the day
 the cached body is built: the first row with a date on or after today is the one
-*Next deadline* (`.status-pill-live`, `--mint` row); a row whose dates have all passed
+*Next deadline* (the `status-pill-live` pill in its outline schedule treatment on
+the `--mint` row); a row whose dates have all passed
 mutes only its dates, each behind a check; once the cohort is over there is no next
 deadline, every row is past and the subline says "finished". A family with no dated
 cohort draws the plain *Program*: no dates, projects as link-only rows.
