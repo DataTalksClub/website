@@ -251,7 +251,9 @@ class TeachOutTests(MediaGenMailBase):
         account = self.member("member@example.com")
         registration = self.start_self_paced(account, intent=self_paced.INTENT_SELF_PACED)
 
-        self.assertTrue(self_paced.self_paced_enrollment(registration).course == self.self_paced)
+        enrollment = self_paced.self_paced_enrollment(registration)
+        assert enrollment is not None
+        self.assertEqual(enrollment.course, self.self_paced)
         delivery, rendered = self.render(SELF_PACED, "member@example.com")
         self.assertIs(delivery.context_data["teach_out"], True)
         self.assertTrue(delivery.context_data["rollover"])
@@ -297,7 +299,9 @@ class DormantWhileApplicationsAreOpenTests(MediaGenMailBase):
 
         delivery, rendered = self.render(PENDING, "applicant@example.com")
         self.assertIs(delivery.context_data["notify_only"], False)
-        started = f"{self.live.start_date:%B {self.live.start_date.day}, %Y}"
+        starts_on = self.live.start_date
+        assert starts_on is not None
+        started = f"{starts_on:%B {starts_on.day}, %Y}"
         self.assertEqual(delivery.context_data["start_date"], started)
         self.assert_wording(
             rendered, "your application for", "Confirm and apply", f"(starts {started}"

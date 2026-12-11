@@ -632,6 +632,8 @@ module = [
     # schema (intake 763286ac).
     "courses.course_structured_data",
     "courses.tests.test_course_structured_data",
+    # MediaGen's next-edition and teach-out mail (intake 86d65727).
+    "courses.tests.test_mediagen_mail_wording",
 ]
 ignore_errors = false
 
