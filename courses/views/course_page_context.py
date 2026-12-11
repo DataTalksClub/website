@@ -2126,8 +2126,6 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
                 ).capitalize(),
                 cohort=schedule_cohort,
                 today=today,
-                module_count=len(program_modules),
-                project_count=len(program_projects),
                 certificate=certificate_cohort is not None,
             ),
         ),

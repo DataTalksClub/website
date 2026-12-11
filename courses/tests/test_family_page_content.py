@@ -641,8 +641,6 @@ class FamilyCourseFactsTests(SimpleTestCase):
             format_label="Live cohort or self-paced",
             cohort=_program_cohort(),
             today=date(2026, 10, 1),
-            module_count=9,
-            project_count=2,
             certificate=True,
         )
 
@@ -651,8 +649,6 @@ class FamilyCourseFactsTests(SimpleTestCase):
             [
                 ("Started", "Mon 14 Sep 2026"),
                 ("Format", "Live cohort or self-paced"),
-                ("Modules", "9"),
-                ("Projects", "2 peer-reviewed projects"),
                 ("Certificate", "For completing the cohort"),
             ],
         )
@@ -660,8 +656,8 @@ class FamilyCourseFactsTests(SimpleTestCase):
     def test_nothing_unbacked_is_said(self):
         self.assertEqual(family_course_facts(), ())
         self.assertEqual(
-            [fact.label for fact in family_course_facts(module_count=1)],
-            ["Modules"],
+            [fact.label for fact in family_course_facts(certificate=True)],
+            ["Certificate"],
         )
 
     def test_the_card_never_repeats_the_hero_line(self):
@@ -671,10 +667,9 @@ class FamilyCourseFactsTests(SimpleTestCase):
             format_label="Live cohort",
             cohort=_program_cohort(),
             today=date(2026, 9, 1),
-            module_count=4,
         )
 
-        self.assertEqual([fact.label for fact in facts], ["Format", "Modules"])
+        self.assertEqual([fact.label for fact in facts], ["Format"])
 
     def test_a_campaign_intro_loses_its_opening_fact_strip_beside_the_card(self):
         from courses.course_page_content import without_fact_strip

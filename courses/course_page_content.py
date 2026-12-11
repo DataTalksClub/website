@@ -1057,18 +1057,18 @@ def family_course_facts(
     format_label: str = "",
     cohort=None,
     today: date | None = None,
-    module_count: int = 0,
-    project_count: int = 0,
     certificate: bool = False,
 ) -> tuple[CourseSpec, ...]:
     """The facts card beside a family's intro, each fact read from a record.
 
     Only what the hero above it does not already say (owner 2026-12-10: the
-    overview repeated the hero): the hero's one line carries the length, the
-    weekly hours, the price and -- for a cohort still ahead -- its start
-    date, so the card says none of them.  A cohort that has started is the
-    one date the hero does not give ("Running now · ends ..."), so the card
-    says when it started.  Nothing the records do not back is said.
+    overview repeated the hero; owner 2026-12-11: drop Modules and Projects
+    so the card stays compact beside the intro copy): the hero's one line
+    carries the length, the weekly hours, the price and -- for a cohort still
+    ahead -- its start date, so the card says none of them.  A cohort that
+    has started is the one date the hero does not give ("Running now · ends
+    ..."), so the card says when it started.  Nothing the records do not back
+    is said.
     """
 
     facts: list[CourseSpec] = []
@@ -1077,15 +1077,6 @@ def family_course_facts(
         facts.append(CourseSpec("Started", schedule_date(start)))
     if format_label:
         facts.append(CourseSpec("Format", format_label))
-    if module_count:
-        facts.append(CourseSpec("Modules", str(module_count)))
-    if project_count:
-        facts.append(
-            CourseSpec(
-                "Projects",
-                f"{project_count} peer-reviewed project{'' if project_count == 1 else 's'}",
-            )
-        )
     if certificate:
         facts.append(CourseSpec("Certificate", "For completing the cohort"))
     return tuple(facts)
