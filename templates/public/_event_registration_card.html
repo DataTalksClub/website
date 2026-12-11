@@ -178,7 +178,7 @@
       {% if registration_rule and not registration_rule.eligible %}
         {% comment %}The rule above carries this state's one action.{% endcomment %}
       {% elif request.user.is_authenticated and request.user.email %}
-        {% with viewer_name=request.user.get_full_name|default:request.user.username %}
+        {% with viewer_name=request.user.get_full_name|default:request.user.email %}
           <p class="event-register-greeting">Welcome, {{ request.user.first_name|default:viewer_name }}! To join the event, please register below.</p>
           <div class="event-register-who">
             <span class="event-register-avatar" aria-hidden="true">{{ viewer_name|first|upper }}</span>

@@ -98,7 +98,7 @@
           <div class="card auth-panel">
             <div class="auth-notice">
               {% if user.is_authenticated %}
-                You are currently signed in as <strong>{{ user.username }}</strong>.
+                You are currently signed in as <strong>{{ user.email|default:user.get_full_name|default:user.username }}</strong>.
               {% else %}
                 You are about to sign out.
               {% endif %}

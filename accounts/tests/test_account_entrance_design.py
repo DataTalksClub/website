@@ -24,6 +24,7 @@ import re
 from urllib.parse import urlencode
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.middleware.csrf import get_token
 from django.template import Context, Template
 from django.test import RequestFactory, TestCase
@@ -221,3 +222,44 @@ class SignupProviderChoiceTests(TestCase):
             body,
         )
         self.assertIn("Connect GitHub", body)
+
+    def test_logout_page_shows_email_instead_of_random_username(self) -> None:
+        user = get_user_model().objects.create_user(
+            username="v5obn028",
+            email="orin@datatalks.club",
+            password="TestPassword12345!",
+        )
+        self.client.force_login(user)
+
+        response = self.client.get("/accounts/logout/")
+
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertIn(
+            "You are currently signed in as <strong>orin@datatalks.club</strong>.",
+            body,
+        )
+        self.assertNotIn("v5obn028", body)
+
+    def test_logout_page_falls_back_when_email_is_empty(self) -> None:
+        user_model = get_user_model()
+        named = user_model.objects.create_user(
+            username="u8abc123",
+            email="",
+            first_name="Orin",
+            last_name="Vale",
+            password="TestPassword12345!",
+        )
+        self.client.force_login(named)
+        named_body = self.client.get("/accounts/logout/").content.decode()
+        self.assertIn("You are currently signed in as <strong>Orin Vale</strong>.", named_body)
+        self.assertNotIn("<strong>u8abc123</strong>", named_body)
+
+        nameless = user_model.objects.create_user(
+            username="u9xyz456",
+            email="",
+            password="TestPassword12345!",
+        )
+        self.client.force_login(nameless)
+        nameless_body = self.client.get("/accounts/logout/").content.decode()
+        self.assertIn("You are currently signed in as <strong>u9xyz456</strong>.", nameless_body)
