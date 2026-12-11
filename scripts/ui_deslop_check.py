@@ -5,9 +5,10 @@ that surfaces recurring UI slop patterns:
 
 1. ``buttons`` — raw ``.cta`` anchor/button markup bypassing ``core/_button.html``
    / ``{% button %}``, rogue button variants (``cta-ink``, ``btn-dark``, bare
-   ``btn`` in a class attribute, etc.), inline styles on buttons, and submit
+   ``btn`` in a class attribute, etc.), inline styles on buttons, submit
    controls (``<button type="submit">``, ``<input type="submit|button|image">``)
-   that bypass the canonical include.
+   that bypass the canonical include, and non-interactive status/badge/pill/chip
+   selectors styled with the primary button fill.
 2. ``monospace_labels`` — ``monospace`` / ``font-mono`` / ``tabular-nums`` and
    uppercase + wide ``letter-spacing`` (>= 0.05em) UI labels outside code or
    certificate art.
@@ -158,6 +159,25 @@ _COVERED_BUTTON_CLASS_RE = re.compile(
 _SUBMIT_SKIP_FRAGMENTS: Final[tuple[str, ...]] = (
     "course_platform_templates/base.html",
     "/admin/",
+)
+#: A non-interactive status/badge/pill/chip selector reusing the primary button
+#: fill (``background: var(--green)``).  The shared ``.status-pill-live`` tone
+#: used to do exactly this, so next to a real ``.cta-primary`` a "Passed" or
+#: "Next deadline" pill read as a button that goes nowhere (owner 2026-12-11);
+#: the live tone is now the transparent ``--green-text`` outline.  Interactive
+#: selectors (``.cta``, buttons, filter pills, vote controls) keep their fill.
+_NONINTERACTIVE_PILL_SELECTOR_RE = re.compile(
+    r"\.[a-z0-9_-]*?(?:status-pill|cb-badge|badge|chip)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_INTERACTIVE_SELECTOR_HINT_RE = re.compile(
+    r"cta|pill-button|filter-pill|cb-button|-button\b|\bbutton\b|"
+    r"is-active|is-voted|\[aria-|:(?:hover|active|focus)",
+    re.IGNORECASE,
+)
+_PRIMARY_FILL_RE = re.compile(
+    r"background(?:-color)?\s*:\s*(?:var\(--green\)|#2b7a35\b)",
+    re.IGNORECASE,
 )
 _INLINE_STYLE_ATTR_RE = re.compile(
     r"<(?P<tag>[a-zA-Z][a-zA-Z0-9:-]*)\b(?P<before>[^>]*?)\bstyle\s*=\s*(?P<quote>['\"])(?P<val>.*?)(?P=quote)",
@@ -374,6 +394,30 @@ def _scan_css_block(
                         snippet=_snippet_at(raw_lines, rule_line),
                     )
                 )
+            # A status/badge/pill/chip is information, never a call to action:
+            # flag the primary button fill on a non-interactive selector so a
+            # "Passed"/"Next deadline" pill can never read as a button again.
+            if _NONINTERACTIVE_PILL_SELECTOR_RE.search(
+                selector
+            ) and not _INTERACTIVE_SELECTOR_HINT_RE.search(selector):
+                for fill_match in _PRIMARY_FILL_RE.finditer(body):
+                    line_no = start_line_offset + _line_number(
+                        css_text, body_start + fill_match.start()
+                    )
+                    findings.append(
+                        Finding(
+                            category="buttons",
+                            rule="non-interactive-primary-fill",
+                            path=rel_posix,
+                            line=line_no,
+                            message=(
+                                f"Non-interactive '{selector[:60]}' uses the primary "
+                                "button fill; use the outline/tinted status-pill tone "
+                                "(transparent ground, --green-text edge and text)."
+                            ),
+                            snippet=_snippet_at(raw_lines, line_no),
+                        )
+                    )
 
         # 2. Monospace & fake-mono uppercase labels
         if (

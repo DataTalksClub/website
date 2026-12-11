@@ -125,8 +125,9 @@ uv run python scripts/ui_deslop_check.py --json
 
 It checks seven categories: `buttons` (raw `.cta` markup bypassing `core/_button.html` /
 `{% button %}`, rogue variants like `.cta-ink` / `.btn-dark` / bare `.btn`, inline
-button styles, and submit controls — `<button type="submit">`, `<input
-type="submit|button|image">` — that bypass the include),
+button styles, submit controls — `<button type="submit">`, `<input
+type="submit|button|image">` — that bypass the include, and non-interactive
+status/badge/pill/chip selectors styled with the primary button fill),
 `monospace_labels` (monospace/`tabular-nums` and uppercase + wide tracking outside code
 or certificate art), `dashed_dividers` (dashed borders on form/action wrappers and stray
 `<hr>` inside `<form>`), `hardcoded_stats` (hardcoded community counts instead of
@@ -889,10 +890,14 @@ to this document — do not fork it locally.
   text), and `subtle` (transparent), plus optional `compact=True` (`.cta-compact`,
   row-sized: `min-height: 2.75rem`). Do **not** write raw `<a class="cta...">` or
   `<button class="cta...">` tags, bare `<button type="submit">` / `<input
-  type="submit">` controls, inline button styles, or rogue variants such as
-  `.cta-ink` or `.btn-dark` — `{% button %}` rejects non-canonical variants and classes
-  at render time, and `scripts/ui_deslop_check.py --category buttons` flags raw/rogue
-  button markup as well as submit controls that bypass the include.
+  type="submit">` controls, inline button styles, rogue variants such as
+  `.cta-ink` or `.btn-dark`, or non-interactive status/badge/pill/chip selectors
+  with the primary fill (`background: var(--green)` with white text — the live status
+  tone is the transparent `--green-text` outline instead) — `{% button %}` rejects
+  non-canonical variants and classes at render time, and
+  `scripts/ui_deslop_check.py --category buttons` flags raw/rogue
+  button markup, submit controls that bypass the include, and
+  `non-interactive-primary-fill` restores of the button fill on status labels.
   A CTA inside a Markdown body uses the `{.button}` marker (`{.button-primary}` for the primary
   variant); see `_docs/content-authoring.md`.
 - **The pill** — one shape (`--border-strong`, `--radius-pill`, `min-height:
@@ -942,12 +947,18 @@ restyle `.band-more`. Enforced by `core/tests/test_design_section_links.py`.
   | Variant | Surface | Use |
   | --- | --- | --- |
   | *(bare)* | cream, soft border | quiet facts: "enrolled · week 9 of 10" |
-  | `status-pill-live` | `--green`, white text | a running cohort, a live event |
+  | `status-pill-live` | transparent, `--green-text` edge and text | a running cohort, a live event, a passed project, the next deadline |
   | `status-pill-open` | `--lavender-deep`, ink text | registration open, next cohort dates |
   | `status-pill-wait` | `--sand`, olive text | waitlist, finished courses, past events |
   | `status-pill-mint` | `--mint`, `--green-ship` text | podcast kind, season/episode |
 
-  **The words carry the state; colour is reinforcement only.**
+  **The words carry the state; colour is reinforcement only.** A status pill is
+  information, never a call to action: no variant may reuse the primary button
+  fill (`--green` with white text), the strong button border or a button shadow —
+  the live tone is an outline (`transparent` ground, `--green-text` edge and text,
+  the `.chip-green` pattern). `scripts/ui_deslop_check.py --category buttons` flags
+  any non-interactive status/badge/pill/chip selector that restores the primary fill
+  (`non-interactive-primary-fill`).
 
 The `mono-` class names below are historical: they name the metadata voice, not
 a typeface, and all of them are set in `--font-sans`. They keep their names so
@@ -1875,7 +1886,7 @@ state line says its date the same way. From a `36rem` frame the date stands in a
 `--timeline-day-col` column with its label (HOMEWORK DUE, PROJECT) above it; narrower,
 it is a plain chip under the title. The states are decided on the server for the day
 the cached body is built: the first row with a date on or after today is the one
-*Next deadline* (the `status-pill-live` pill in its outline schedule treatment on
+*Next deadline* (the `status-pill-live` outline pill on
 the `--mint` row); a row whose dates have all passed
 mutes only its dates, each behind a check; once the cohort is over there is no next
 deadline, every row is past and the subline says "finished". A family with no dated

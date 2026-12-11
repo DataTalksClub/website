@@ -112,6 +112,42 @@ def test_buttons_detector_ignores_canonical_include_tag_and_button_partial(tmp_p
     assert findings == []
 
 
+def test_buttons_detector_flags_non_interactive_primary_fill(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "core/static/core/css/badges.css",
+        """
+        .status-pill-live {
+          background: var(--green);
+          color: #ffffff;
+        }
+        .review-badge-passed {
+          background-color: #2b7a35;
+        }
+        .status-pill-mint {
+          background: var(--mint);
+          color: var(--green-ship);
+        }
+        .cta.is-voted {
+          background: var(--green);
+        }
+        .project-vote-button.is-voted {
+          background: var(--green);
+        }
+        """,
+    )
+
+    findings, _ = checker.scan_repository(tmp_path, categories={"buttons"})
+    by_path_rule = {(f.path, f.rule) for f in findings}
+    assert ("core/static/core/css/badges.css", "non-interactive-primary-fill") in by_path_rule
+    flagged = [f for f in findings if f.rule == "non-interactive-primary-fill"]
+    assert any("status-pill-live" in f.message for f in flagged)
+    assert any("review-badge-passed" in f.message for f in flagged)
+    # The outline live tone, the tinted mint tone and real voting buttons pass.
+    assert not any("status-pill-mint" in f.message for f in flagged)
+    assert not any("is-voted" in f.message for f in flagged)
+
+
 def test_monospace_labels_catches_ui_chrome_and_ignores_code_and_certificates(
     tmp_path: Path,
 ) -> None:

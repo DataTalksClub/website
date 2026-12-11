@@ -3847,12 +3847,15 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
 /* Status pills: uppercase state markers (ACTIVE, REGISTRATION OPEN,
    NEXT COHORT · …, WAITLIST, SEASON 24 · EPISODE 9).  Unlike the round
    .chip, a status pill is a soft rectangle.  The bare class is the quiet
-   cream variant ("enrolled · week 9 of 10"). */
+   cream variant ("enrolled · week 9 of 10").  A pill is information, never
+   a call to action: soft edge, small radius, no button border or shadow,
+   even where a variant retones the edge. */
 .status-pill {
   align-items: center;
   background: var(--cream);
   border: var(--border-soft);
   border-radius: var(--radius-sm);
+  box-shadow: none;
   color: var(--body-text);
   display: inline-flex;
   font-family: var(--font-sans);
@@ -3863,16 +3866,16 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   white-space: nowrap;
 }
 
-/* The mockup fills the live pill with --green-bright, but its 0.66rem
-   label is small text and white on that green is only 3:1.  The pill
-   therefore takes the primary --green, the same fill .cta-primary and
-   .chip-live already use, which clears 4.5:1 with the same white label
-   and reads as the same live green.  Dark mode maps both greens to one
-   value, so nothing changes there. */
+/* The live pill used to take the primary --green fill, the same fill
+   .cta-primary uses, so next to a real button (leaderboard "Passed",
+   schedule "Next deadline", owner 2026-12-11) it read as a button that
+   goes nowhere.  It keeps the pill shape with a transparent ground, a
+   green edge and green text -- the same outline pattern .chip-green
+   already uses -- readable in both themes on cream, card and mint. */
 .status-pill-live {
-  background: var(--green);
-  border-color: var(--line);
-  color: var(--on-green);
+  background: transparent;
+  border-color: var(--green-text);
+  color: var(--green-text);
 }
 
 .status-pill-open {
@@ -4625,12 +4628,8 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
    dot in place of the digit.
    Each row's date sits under the title on a phone and right-aligned in a date
    column once the frame is 36rem.  The one "Next deadline" row takes the mint
-   ground and an outline marker: the solid live-green fill is the same fill
-   .cta-primary uses, so as a pill the marker reads as a button that goes
-   nowhere (owner 2026-12-11).  The transparent ground with the green edge
-   and green text keeps the marker while retiring the button read, the same
-   outline pattern .chip-green already uses.  A past row keeps its title and
-   body at full contrast and mutes only its date. */
+   ground and the live outline pill; a past row keeps its title and body at
+   full contrast and mutes only its date. */
 .steps-schedule {
   --steps-gap: 0;
 }
@@ -4644,16 +4643,6 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
 
 .steps-schedule > .is-next {
   background: var(--mint);
-}
-
-/* The "Next deadline" marker is information, not a call to action: it keeps
-   the status pill's shape but drops the solid fill, which is the primary
-   button's fill.  Outline badge, readable in both themes on the mint row
-   (green-text on mint clears AA either way). */
-.steps-schedule .steps-next .status-pill {
-  background: transparent;
-  border-color: var(--green-text);
-  color: var(--green-text);
 }
 
 /* An unnumbered badge is the module's own disc -- the same lavender and ink
