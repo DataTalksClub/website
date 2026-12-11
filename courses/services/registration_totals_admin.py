@@ -116,6 +116,8 @@ def _baseline_adjustments(
     )
     for campaign in campaigns:
         cohort_id = campaign.registration_baseline_cohort_id
+        if cohort_id is None:
+            continue
         baselines[cohort_id] = baselines.get(cohort_id, 0) + campaign.registration_baseline_count
         if campaign.registration_native_start_at is not None:
             count = CourseRegistration.objects.filter(

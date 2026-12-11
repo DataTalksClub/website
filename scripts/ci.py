@@ -110,6 +110,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/views/module_homework.py",
     "courses/tests/test_module_homework.py",
     "courses/tests/test_embedded_homework_design.py",
+    # `dtc courses registrations-total` (registration totals admin API).
+    "courses/registration_totals_capabilities.py",
+    "courses/services/registration_totals_admin.py",
+    "courses/tests/test_course_registration_totals_admin.py",
     # Learner pages without writes on a GET (intake 8885c3d4): unsaved homework
     # drafts, invite codes off the request, the cohort's series link cached.
     "courses/invite_code_jobs.py",
