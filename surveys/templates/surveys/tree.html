@@ -24,6 +24,7 @@
 {% endblock %}
 {% block actions %}
 {% if survey_open %}
-  <a class="cta cta-primary interactive-lift" href="{% url 'surveys:take' survey.slug %}">Plant one too: fill in the survey</a>
+  {% url 'surveys:take' survey.slug as survey_take_url %}
+  {% include "core/_button.html" with href=survey_take_url label="Plant one too: fill in the survey" variant="primary" %}
 {% endif %}
 {% endblock %}

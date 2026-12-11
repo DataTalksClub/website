@@ -33,7 +33,7 @@
   <p>One click to finish: confirm your email for the {{ survey.title }}. This creates your free DataTalks.Club account (or links your answers to the one you have) and saves your profile answers.</p>
   <form method="post">
     {% csrf_token %}
-    <button type="submit" class="cta cta-primary interactive-lift">Confirm my email</button>
+    {% include "core/_button.html" with tag="button" type="submit" label="Confirm my email" variant="primary" %}
   </form>
 {% endif %}
 {% endblock %}

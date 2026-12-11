@@ -5,4 +5,4 @@
 {% block content %}
 <p>This survey is closed and no longer accepts answers. Thank you to everyone who took part.</p>
 {% endblock %}
-{% block actions %}{% if survey.results_public %}<a class="cta cta-primary interactive-lift" href="{% url 'surveys:results' survey.slug %}">See the aggregate results</a>{% endif %}{% endblock %}
+{% block actions %}{% if survey.results_public %}{% url 'surveys:results' survey.slug as survey_results_url %}{% include "core/_button.html" with href=survey_results_url label="See the aggregate results" variant="primary" %}{% endif %}{% endblock %}
