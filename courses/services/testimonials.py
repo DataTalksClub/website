@@ -110,6 +110,12 @@ def import_homepage_testimonials(path: Path) -> TestimonialImportReport:
 
     Replaying writes nothing.  Rows an editor added by hand are untouched: this
     only claims the (placement, source link) pairs the reviewed file names.
+
+    Updates go through ``save()``, never a queryset ``update()``: the updated
+    rows must send ``post_save`` so the anonymous page cache, the shared
+    public values and the TTL caches are invalidated on commit.  A queryset
+    ``update()`` skips the signals, so a data-only import would leave the
+    homepage and the course family pages serving the pre-import bytes.
     """
 
     entries = load_reviewed_homepage_testimonials(path)
@@ -158,7 +164,12 @@ def import_homepage_testimonials(path: Path) -> TestimonialImportReport:
             if current != incoming:
                 changed[field] = value
         if changed:
-            Testimonial.objects.filter(pk=existing.pk).update(**changed)
+            for field, value in changed.items():
+                if field == "course":
+                    existing.course = course
+                else:
+                    setattr(existing, field, value)
+            existing.save(update_fields=sorted(changed))
             updated += 1
     return TestimonialImportReport(total=len(entries), created=created, updated=updated)
 

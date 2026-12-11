@@ -329,6 +329,49 @@ class HomepageTestimonialImportTests(TestCase):
             before,
         )
 
+    def test_an_updated_row_saves_so_model_signals_fire(self) -> None:
+        """An import that changes a row must send ``post_save``.
+
+        The update path used to write through a queryset ``update()``, which
+        skips the signals: the database held the new quote while the page
+        cache, the shared public values and the TTL caches kept serving the
+        old one.  Saving the row keeps the import on the same invalidation
+        path as an admin edit.
+        """
+        from django.db.models.signals import post_save
+
+        seen: list[int] = []
+
+        def receiver(sender, instance, **kwargs) -> None:  # noqa: ANN001, ANN002
+            del sender, kwargs
+            seen.append(instance.pk)
+
+        post_save.connect(receiver, sender=Testimonial, weak=False)
+        self.addCleanup(post_save.disconnect, receiver, sender=Testimonial)
+
+        payload = {
+            "schema_version": 1,
+            "testimonials": [
+                {
+                    "name": "Synthetic Learner 1",
+                    "attribution": "Data Engineer · Spain",
+                    "quote": "An updated quote.",
+                    "source_url": "https://example.invalid/synthetic-testimonial-1",
+                    "portrait_asset_key": "testimonials/alexander-daniel-rios.jpg",
+                }
+            ],
+        }
+        report = import_homepage_testimonials(self._write(payload))
+
+        self.assertEqual((report.total, report.created, report.updated), (1, 0, 1))
+        row = Testimonial.objects.get(
+            placement=TestimonialPlacement.HOMEPAGE,
+            source_url="https://example.invalid/synthetic-testimonial-1",
+        )
+        self.assertEqual(row.attribution, "Data Engineer · Spain")
+        self.assertEqual(row.quote, "An updated quote.")
+        self.assertIn(row.pk, seen)
+
     def test_it_bootstraps_an_empty_table_and_reports_what_it_created(self) -> None:
         Testimonial.objects.all().delete()
 
