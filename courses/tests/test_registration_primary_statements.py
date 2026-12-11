@@ -200,7 +200,7 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         self.assertEqual(profile.certificate_name, "Bare Member")
         self.assertEqual(profile.country, "Germany")
         self.assertEqual(profile.registration_role, CourseRegistration.Role.DATA_ENGINEER)
-        # The "is this still correct?" stamp rides in the same INSERT.
+        # The "is this still correct?" stamp rides in the same UPDATE.
         self.assertIsNotNone(profile.profile_confirmed_at)
         intent = JobIntent.objects.get(
             handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
