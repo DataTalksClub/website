@@ -211,7 +211,31 @@ def episode_spec(record: Mapping[str, Any]) -> EpisodeSpec:
     return EpisodeSpec(
         title=str(episode.title),
         speakers=_speakers(item.people),
-        series=f"DataTalks.Club · S{episode.season} E{episode.episode}",
+        series=episode_series(episode.season, episode.episode),
+    )
+
+
+def episode_series(season: object, episode: object) -> str:
+    """The season and episode line every episode picture carries."""
+
+    return f"DataTalks.Club · S{season} E{episode}"
+
+
+def draft_episode_spec(event: Mapping[str, Any], *, season: int, episode: int) -> EpisodeSpec:
+    """The spec of a recorded episode that is not published yet.
+
+    Before the episode's own record is published, its verified draft facts are
+    those of the podcast event that recorded it (a record from
+    :func:`content.event_content.event_groups`): its exact title and its guests,
+    with the season and episode the episode will be published as.  The event's
+    day and time are never read, so the picture is the same date-free episode
+    artwork the published episode gets.
+    """
+
+    return EpisodeSpec(
+        title=str(event["title"]),
+        speakers=_speakers(event.get("speakers") or ()),
+        series=episode_series(season, episode),
     )
 
 

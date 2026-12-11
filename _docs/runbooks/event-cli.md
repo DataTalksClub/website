@@ -85,6 +85,8 @@ This document answers all 10 open questions in `bots-management/agents/contracts
     See [automatic event picture](#3-automatic-event-picture) for permissions and formats.
   - **Download podcast episode artwork** (CLI 0.4.0 or later): `dtc podcast pictures download <source-slug> --format spotify|youtube [--output FILE]`.
     The episode's own date-free picture; see [podcast episode artwork](#podcast-episode-artwork-date-free).
+  - **Download a recorded, unpublished episode's artwork** (CLI 0.5.0 or later):
+    `dtc podcast pictures draft <source-slug> --event <recording-event> --format spotify|youtube [--output FILE]`.
   - **Create** (published by default; pass `--no-publish` for `draft`). Supply the description
     and verified speakers. The CLI automatically renders and uploads the standard picture in
     the same command. Omit `--banner` for routine events. The CLI finds the renderer via
@@ -251,6 +253,33 @@ the event picture), and no finished episode picture can carry a recording day.
   an event's public id, slug or UUID: an event reference, or a slug that is not a
   published episode, answers `episode_not_found`. Nothing is uploaded: posting the
   picture to Spotify or YouTube stays a separate, deliberate step.
+
+- **Before the episode is published** (CLI 0.5.0 or later): a recorded episode has
+  no episode record yet, so `download` answers `episode_not_found`. Take the same
+  artwork from the podcast event that recorded it:
+  `dtc podcast pictures draft <source-slug> --event <recording-event> --format spotify|youtube [--output FILE]`.
+  It calls the read-only route
+  `GET /api/v1/admin/podcast/episodes/<source-slug>/pictures/draft?event=<ref>&format=spotify|youtube`
+  under the same `events.manage.detail` profile, rate budget and template, at the
+  same exact sizes and default filename. The verified draft facts are the
+  recording event's exact title and speakers (the published Madhu S26E2 episode's
+  title and guest match its recording event 453) and the season and episode the
+  source slug starts with (`s26e03-...` is S26 E3). The event's day and time are
+  never read. Nothing is stored, and neither the event nor the episode changes or
+  gets published.
+
+  ```bash
+  dtc podcast pictures draft s26e03-how-reliable-are-ai-agents-that-query-live-data --event 456 --format spotify
+  dtc podcast pictures draft s26e03-how-reliable-are-ai-agents-that-query-live-data --event 456 --format youtube
+  ```
+  `--event` takes the event's public id, slug or UUID (`dtc events list --status past`
+  lists recent podcast recordings). Refusals name what is missing or wrong:
+  `event_required`, `unknown_picture_format`, `invalid_episode_slug` (the slug must
+  start with `s<season>e<episode>-`), `event_not_found`, `not_a_podcast_recording`,
+  `episode_mismatch` (the event's own season/episode tags disagree with the slug),
+  `event_not_published` and `draft_metadata_incomplete` (no title or speakers).
+  Once the episode is published, `draft` answers `episode_published` and
+  `download` is the one source of its picture.
 
 ---
 

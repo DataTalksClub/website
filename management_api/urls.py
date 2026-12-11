@@ -551,6 +551,14 @@ urlpatterns = [
         podcast_views.episode_picture_download,
         name="admin-podcast-episode-picture-download",
     ),
+    # A recorded episode that is not published yet: the same date-free artwork,
+    # from the podcast event that recorded it (``?event=``), by the source slug
+    # the episode will be published under.  Read-only; refuses a published slug.
+    path(
+        "podcast/episodes/<str:slug>/pictures/draft",
+        podcast_views.episode_draft_picture_download,
+        name="admin-podcast-episode-draft-picture-download",
+    ),
     path("course-launch", launch_views.launch_read, name="course-launch-read"),
     path("course-launch/commands", launch_views.launch_write, name="course-launch-write"),
     path("course-launch/dispatch", launch_views.launch_send, name="course-launch-send"),
