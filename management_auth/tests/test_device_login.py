@@ -18,9 +18,9 @@ class DeviceLoginTests(TestCase):
         self.studio = _permission("core", "access_studio")
         self.review = _permission("slack_access", "review_applications")
 
-    def _approve(self):
+    def _approve(self, label="Synthetic CLI"):
         grant = self.client.post(
-            "/api/auth/device", {"label": "Synthetic CLI"}, content_type="application/json"
+            "/api/auth/device", {"label": label}, content_type="application/json"
         )
         self.assertEqual(grant.status_code, 200)
         self.client.force_login(self.user)
@@ -66,6 +66,54 @@ class DeviceLoginTests(TestCase):
         )
         self.user.user_permissions.remove(self.review)
         self.assertEqual(self.client.get(applications, headers=header).status_code, 403)
+
+    def test_slack_recovery_device_receives_only_recovery_scopes(self):
+        self.user.user_permissions.add(
+            self.studio,
+            self.review,
+            _permission("courses", "manage_course_launch"),
+            _permission("courses", "read_course_launch"),
+        )
+        response = self._poll(self._approve("DTC Slack invite recovery"))
+        self.assertEqual(response.status_code, 200)
+        credential = APICredential.objects.get(principal__user=self.user)
+        self.assertCountEqual(
+            credential.scopes,
+            ["studio.home.read", "slack.invite_recovery.preview", "slack.invite_recovery.apply"],
+        )
+        header = {"Authorization": f"Bearer {response.json()['token']}"}
+        recovery = "/api/v1/admin/slack/recovery/invites"
+        self.assertEqual(self.client.get("/api/v1/admin/health", headers=header).status_code, 200)
+        self.assertEqual(self.client.get(recovery, headers=header).status_code, 200)
+        missing_application = {
+            "application_id": "00000000-0000-4000-8000-000000000001",
+            "confirmed": True,
+            "scope_token": "0" * 64,
+        }
+        apply = self.client.post(
+            recovery,
+            missing_application,
+            content_type="application/json",
+            headers={**header, "Idempotency-Key": "recovery-device-probe"},
+        )
+        self.assertEqual(apply.status_code, 404)
+        self.assertEqual(apply.json()["error"]["code"], "not_found")
+        self.assertEqual(
+            self.client.get("/api/v1/admin/slack/applications", headers=header).status_code, 403
+        )
+        self.user.user_permissions.remove(self.review)
+        self.assertEqual(self.client.get(recovery, headers=header).status_code, 403)
+
+    def test_course_operator_cannot_mint_a_slack_recovery_device(self):
+        self.user.user_permissions.add(
+            self.studio,
+            _permission("courses", "manage_course_launch"),
+            _permission("courses", "read_course_launch"),
+        )
+        response = self._poll(self._approve("DTC Slack invite recovery"))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "access_denied")
+        self.assertFalse(APICredential.objects.exists())
 
     def test_reviewer_permission_revoked_after_approval_cannot_mint(self):
         self.user.user_permissions.add(self.studio, self.review)

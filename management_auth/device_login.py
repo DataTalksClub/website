@@ -132,6 +132,12 @@ _SLACK_REVIEW_SCOPES = (
     "slack.applications.review",
     "slack.applications.linkedin_review",
 )
+_SLACK_INVITE_RECOVERY_DEVICE_LABEL = "DTC Slack invite recovery"
+_SLACK_INVITE_RECOVERY_SCOPES = (
+    "studio.home.read",
+    "slack.invite_recovery.preview",
+    "slack.invite_recovery.apply",
+)
 
 
 def _can_manage_courses_or_events(user) -> bool:
@@ -199,12 +205,13 @@ def _entitled_permissions(user, candidates: tuple[str, ...]) -> dict[str, Permis
     return entitled
 
 
-def mint_device_credential(*, user, label: str, request) -> dict:
-    from management_auth.models import APICredential
-
-    if not getattr(user, "is_active", False) or not identity_state_eligible(user):
-        raise ValueError("approver is not eligible for device login")
-
+def _device_permissions(user, label: str) -> dict[str, Permission]:
+    # The separately approved recovery device stays within the 64-scope credential
+    # limit without removing normal scopes or broadening its bearer permissions.
+    if label == _SLACK_INVITE_RECOVERY_DEVICE_LABEL:
+        if not _can_review_slack(user):
+            raise ValueError("approver needs Slack review access")
+        return _entitled_permissions(user, _SLACK_INVITE_RECOVERY_SCOPES)
     entitled = {}
     if _can_manage_courses_or_events(user):
         legacy = _entitled_permissions(user, DEVICE_LOGIN_SCOPES)
@@ -221,6 +228,16 @@ def mint_device_credential(*, user, label: str, request) -> dict:
         slack_review = _entitled_permissions(user, _SLACK_REVIEW_SCOPES)
         if {"studio.home.read", "slack.applications.list"} <= slack_review.keys():
             entitled.update(slack_review)
+    return entitled
+
+
+def mint_device_credential(*, user, label: str, request) -> dict:
+    from management_auth.models import APICredential
+
+    if not getattr(user, "is_active", False) or not identity_state_eligible(user):
+        raise ValueError("approver is not eligible for device login")
+
+    entitled = _device_permissions(user, label)
     if not entitled:
         raise ValueError("approver needs course launch, event management, or Slack review access")
 
