@@ -207,7 +207,7 @@ class SectionAndContactTests(TestCase):
         email = [i for i in anonymous.inputs if i.get("name") == "contact_email"][0]
         self.assertEqual(email.get("value", ""), "")
         self.assertContains(
-            self.client.get(self.url), "ask you about it here before anything is published"
+            self.client.get(self.url), "ask you about a testimonial here before publishing it"
         )
         member = User.objects.create_user(username="s@example.invalid", email="s@example.invalid")
         self.client.force_login(member)

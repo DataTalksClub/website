@@ -12,30 +12,14 @@
   name the certificate goes out unnamed; without an address the box is not
   offered).
   Signed out: an optional name (on the certificate only, never on the public
-  tree page) and an optional email address, which a certificate needs.  The
+  tree page) and an optional email address, which a certificate needs; both
+  come before the box, so the address it needs is already above it.  The
   address also gets the one-click confirmation that creates or links the
   account and saves the profile answers.  The newsletter box is separate and
   counts only after a confirmation click; neither box needs the other.
 {% endcomment %}
 <h2 class="survey-section-title">Your tree</h2>
 <p>For every response we'll plant a tree. We'll email you a certificate with your name if you want.</p>
-{% if respondent_user and not account_email %}
-  <p class="field-hint" id="certificate-hint">
-    To get a certificate by email,
-    <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">add an email address in your account settings</a> and reload this page.
-  </p>
-{% else %}
-<div class="field">
-  {% with type="checkbox" name="certificate" value="yes" label="Email me my tree certificate" id_prefix="" label_prefix="label-" group="certificate" index=1 row_class="" %}
-    {% include "forms/_choice_row.html" with checked=certificate_checked %}
-  {% endwith %}
-  {% if respondent_user and not profile_name %}
-    <p class="field-hint" id="certificate-hint">
-      <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">Add your full name in your account settings</a> to have it on the certificate.
-    </p>
-  {% endif %}
-</div>
-{% endif %}
 {% if not respondent_user and not preview %}
   <div class="field">
     <label class="field-label" for="certificate_name">Name on the certificate (optional)</label>
@@ -56,16 +40,7 @@
   <div class="field">
     <label class="field-label" for="contact_email">Email (optional)</label>
     <p class="field-hint" id="contact-hint">
-      Needed for the certificate. We'll ask you to confirm it with one click; confirming creates
-      your free DataTalks.Club account (or links your answers to the one you have), so the answers
-      marked "Goes to your profile" are saved there.
-      {% if contact.purpose == "results_testimonial" %}
-        If you said yes to a testimonial, we'll also ask you about it here before anything is published.
-      {% elif contact.purpose == "results_update" %}
-        We'll also send you the survey results once.
-      {% elif contact.purpose == "raffle" %}
-        It also enters you in the prize draw.
-      {% endif %}
+      Needed for the certificate. One click confirms it and saves your answers to a free account.{% if contact.purpose == "results_testimonial" %} We'd also ask you about a testimonial here before publishing it.{% elif contact.purpose == "results_update" %} We'd also send you the results once.{% elif contact.purpose == "raffle" %} It also enters you in the prize draw.{% endif %}
       Leave it empty to stay anonymous.
     </p>
     <input
@@ -82,6 +57,23 @@
       {% include "forms/_field_error.html" with error_id="contact_email-error" message=contact_error %}
     {% endif %}
   </div>
+{% endif %}
+{% if respondent_user and not account_email %}
+  <p class="field-hint" id="certificate-hint">
+    To get a certificate by email,
+    <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">add an email address in your account settings</a> and reload this page.
+  </p>
+{% else %}
+<div class="field">
+  {% with type="checkbox" name="certificate" value="yes" label="Email me my tree certificate" id_prefix="" label_prefix="label-" group="certificate" index=1 row_class="" %}
+    {% include "forms/_choice_row.html" with checked=certificate_checked %}
+  {% endwith %}
+  {% if respondent_user and not profile_name %}
+    <p class="field-hint" id="certificate-hint">
+      <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">Add your full name in your account settings</a> to have it on the certificate.
+    </p>
+  {% endif %}
+</div>
 {% endif %}
 {% if asks_newsletter %}
   <div class="field">
