@@ -105,9 +105,10 @@
             </div>
             <form method="post" action="{% url 'account_logout' %}">
               {% csrf_token %}
+              {% url 'course_list' as sign_out_cancel_url %}
               <div class="auth-actions">
-                <button class="cta cta-ink" type="submit">Sign Out</button>
-                <a class="cta cta-secondary" href="{% url 'course_list' %}">Cancel</a>
+                {% include "core/_button.html" with tag="button" type="submit" label="Sign Out" variant="primary" %}
+                {% include "core/_button.html" with href=sign_out_cancel_url label="Cancel" variant="secondary" %}
               </div>
             </form>
           </div>
