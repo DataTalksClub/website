@@ -188,81 +188,16 @@
       {% endif %}
 
       {% if family_stories %}
-        <section class="family-chapter family-stories" aria-labelledby="stories-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="stories-heading">People who finished it</h2>
-            </div>
-            <div class="scroller-controls" aria-label="Course stories controls">
-              <button
-                class="scroller-button interactive-lift"
-                type="button"
-                data-scroll="-1"
-                data-scroll-target="family-stories-scroller"
-                aria-label="Scroll course stories left"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M15 5l-7 7 7 7"/>
-                </svg>
-              </button>
-              <button
-                class="scroller-button interactive-lift"
-                type="button"
-                data-scroll="1"
-                data-scroll-target="family-stories-scroller"
-                aria-label="Scroll course stories right"
-              >
-                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                  <path d="M9 5l7 7-7 7"/>
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div
-            class="stories-scroller"
-            id="family-stories-scroller"
-            role="group"
-            aria-label="Course stories"
-            tabindex="0"
-          >
-            {% for story in family_stories %}
-              <figure class="card">
-                {% if story.role_before and story.role_after %}
-                  <div class="story-transition">
-                    <span class="chip chip-plain">{{ story.role_before }}</span>
-                    <span aria-hidden="true">→</span>
-                    <span class="chip chip-plain chip-green">{{ story.role_after }}</span>
-                  </div>
-                {% endif %}
-                <blockquote class="story-quote">“{{ story.quote }}”</blockquote>
-                <figcaption class="story-person">
-                  <span class="story-identity">
-                    {% if story.portrait_url %}
-                      <img class="avatar" src="{{ story.portrait_url }}" alt="" loading="lazy">
-                    {% else %}
-                      <span class="avatar" aria-hidden="true"></span>
-                    {% endif %}
-                    <span>
-                      <strong>
-                        {% if story.source_url %}
-                          <a href="{{ story.source_url }}" target="_blank" rel="noopener noreferrer">
-                            {{ story.name }}
-                            <span class="sr-only"> (opens in a new tab)</span>
-                          </a>
-                        {% else %}
-                          {{ story.name }}
-                        {% endif %}
-                      </strong>
-                      <span class="story-context">{{ story.attribution }}</span>
-                    </span>
-                  </span>
-                  {% if story.elapsed %}
-                    <span class="story-elapsed">{{ story.elapsed }}</span>
-                  {% endif %}
-                </figcaption>
-              </figure>
-            {% endfor %}
-          </div>
+        {% comment %}
+          The graduate stories read through the same band the homepage's
+          "What people say" renders (public/_stories_section.html): the same
+          cards, the same under-row arrows, the same carousel contract.  The
+          section breaks out to the homepage column (`shell-breakout`) so the
+          three-up desktop cards match the homepage's size; the page's other
+          chapters stay on the narrower family column.
+        {% endcomment %}
+        <section class="family-chapter family-stories shell-breakout" aria-labelledby="stories-heading">
+          {% include "public/_stories_section.html" with heading="People who finished it" heading_id="stories-heading" scroller_id="family-stories-scroller" scroller_label="Course stories" controls_subject="course stories" stories=family_stories only %}
         </section>
       {% endif %}
 

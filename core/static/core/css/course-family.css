@@ -587,6 +587,14 @@
   padding: 0;
 }
 
+/* --- what people say ------------------------------------------------ */
+
+/* The stories band renders the homepage's shared section
+   (public/_stories_section.html): the same cards and the same under-row
+   arrows, so its footer wears the shared end-aligned shape.  The section
+   itself breaks out to the homepage column (`shell-breakout` in the
+   markup) so the three-up desktop cards match the homepage's size. */
+
 /* --- wide ------------------------------------------------------------ */
 
 @media (min-width: 48rem) {
@@ -638,6 +646,12 @@
   .family-chapter,
   .registration-section {
     margin-top: var(--space-7);
+  }
+
+  /* The stories arrows hide on a phone, as on the homepage: a thumb
+     pages the fixed-width cards, and the next one peeks in as the cue. */
+  .family-stories .stories-footer {
+    display: none;
   }
 
   .featured.family-register-card {

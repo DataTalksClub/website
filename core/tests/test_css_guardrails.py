@@ -67,7 +67,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "accounts/templates/account/_entrance_styles.html": 3,
     "core/static/core/css/course-family.css": 5,
     "core/static/core/css/course-registration.css": 4,
-    "core/static/core/css/design-system.css": 36,
+    "core/static/core/css/design-system.css": 35,
     "core/static/core/css/embedded-homework.css": 4,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
@@ -175,8 +175,11 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # (2026-12-10: +96 B minified).  The live status pill drops the solid
     # primary-green fill for the transparent --green-text outline so no status
     # label reads as a button (owner, 2026-12-11; the schedule's scoped
-    # override is folded into this global tone).
-    "design-system.css": (85_800, 16_200),
+    # override is folded into this global tone).  The member-stories strip
+    # keeps one desktop-width track below the three-up tier and both bands
+    # share one under-row footer (owner, 2026-12-11; +85 B minified,
+    # +7 B gzipped).
+    "design-system.css": (85_900, 16_250),
     # Module homework page and anchored lesson questions (embedded homework).
     # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
     "embedded-homework.css": (4400, 1200),

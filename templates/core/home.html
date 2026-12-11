@@ -1,4 +1,4 @@
-{% load seo static people design_system %}
+{% load seo static design_system %}
 <!DOCTYPE html>
 <html lang="en" class="no-js">
   <head>
@@ -92,10 +92,10 @@
       /* --- member stories -------------------------------------------------
          The member-story card itself (.story-transition/.story-quote/
          .story-person/...) is a shared component, drawn once in
-         core/css/design-system.css so a course family page's graduate stories
-         render with the exact same card.  Only the homepage strip's shape
-         lives here: its footer controls and its two-up column math, scoped
-         to #stories-scroller so the family page keeps its own density. */
+         core/css/design-system.css, and the band itself
+         (public/_stories_section.html) is shared with the course family
+         pages.  Only the homepage's footer visibility lives here: no arrows
+         on a phone, where a thumb pages the row. */
 
       /* --- catalogue ---------------------------------------------------- */
 
@@ -208,12 +208,6 @@
         margin-top: var(--space-2);
       }
 
-      .stories-footer {
-        display: flex;
-        justify-content: flex-end;
-        margin-top: var(--space-2);
-      }
-
       .catalog-footer .band-link,
       .events-footer .band-link {
         align-items: center;
@@ -241,10 +235,11 @@
          peeks in as the swipe cue) and no arrows, since a thumb already
          pages the row (owner feedback 2026-12-06; `html.js` outranks the
          shared rule that shows them).  Member stories instead keep the
-         desktop card size (see below), so their quotes never stretch wider
-         than on a desktop.  From the tablet tier up the rows keep their own
-         column math and the arrow pair under them.  Scoped to the homepage
-         ids so a course family page keeps its own density. */
+         desktop card size at every width -- the shared `.stories-scroller`
+         rule in `core/css/design-system.css` -- so their quotes never
+         stretch wider than on a desktop.  From the tablet tier up the rows
+         keep their own column math and the arrow pair under them.  Scoped
+         to the homepage ids so a course family page keeps its own density. */
       @media (max-width: 47.99rem) {
         #catalog-scroller,
         #events-scroller {
@@ -255,21 +250,6 @@
         html.js .events-footer .scroller-controls,
         .stories-footer {
           display: none;
-        }
-      }
-
-      /* Homepage events read two cards on tablets and three cards on
-         desktop.  Member stories instead keep the desktop card size at every
-         width below the three-up tier: one desktop-width card at a time with
-         the next one peeking in as the swipe cue, never a stretched card, so
-         a quote wraps exactly as it does on a desktop (owner feedback
-         2026-12-11).  On phones narrower than one card the track caps at the
-         content width minus one gap, keeping the peek.  The 23.33rem is the
-         three-up desktop card at the capped shell: (76rem - 2 * 1.5rem
-         gutter - 2 * 1.5rem gaps) / 3. */
-      @media (max-width: 61.99rem) {
-        #stories-scroller {
-          grid-auto-columns: min(23.33rem, calc(100% - var(--space-grid)));
         }
       }
 
@@ -428,9 +408,9 @@
 
       /* Homepage events read two cards on tablets, and three whole cards on
          wide desktop (the phone width is the shared swipe rule above).
-         Member stories keep the fixed desktop-width track from the rule
-         above at every width below the desktop tier, so only events change
-         here. */
+         Member stories keep the shared fixed desktop-width track below the
+         desktop tier, so only events change here; the desktop three-up for
+         both strips matches the shared `.stories-scroller` rule. */
       @media (min-width: 48rem) {
         #events-scroller {
           grid-auto-columns: calc((100% - var(--space-grid)) / 2);
@@ -1031,40 +1011,13 @@
       {% if member_stories %}
         <section class="band band-cream" aria-labelledby="stories-heading">
           <div class="shell">
-            <div class="band-head">
-              <div>
-                <h2 id="stories-heading">What people say</h2>
-              </div>
-            </div>
-            <div
-              class="stories-scroller"
-              id="stories-scroller"
-              role="group"
-              aria-label="Member stories"
-              tabindex="0"
-            >
-              {% for story in member_stories %}
-                <figure class="card">
-                  {% if story.role_before and story.role_after %}
-                    <div class="story-transition">
-                      <span class="chip chip-plain">{{ story.role_before }}</span>
-                      <span aria-hidden="true">→</span>
-                      <span class="chip chip-plain chip-green">{{ story.role_after }}</span>
-                    </div>
-                  {% endif %}
-                  <blockquote class="story-quote">“{{ story.quote }}”</blockquote>
-                  <figcaption class="story-person">
-                    {% include "public/_person_chip.html" with person=story|story_chip chip_role=story.attribution chip_external=True only %}
-                    {% if story.elapsed %}
-                      <span class="story-elapsed">{{ story.elapsed }}</span>
-                    {% endif %}
-                  </figcaption>
-                </figure>
-              {% endfor %}
-            </div>
-            <div class="band-more stories-footer">
-              {% include "core/_scroller_controls.html" with target="stories-scroller" subject="member stories" %}
-            </div>
+            {% comment %}
+              The stories band itself is the shared section
+              (public/_stories_section.html): the homepage only names its
+              heading and scroller, the same include a course family page
+              renders with its own.
+            {% endcomment %}
+            {% include "public/_stories_section.html" with heading="What people say" heading_id="stories-heading" scroller_id="stories-scroller" scroller_label="Member stories" controls_subject="member stories" stories=member_stories only %}
           </div>
         </section>
       {% endif %}

@@ -2827,12 +2827,12 @@ html.js .scroller-controls {
 
 /* The "people who were exactly where you are" strip is the shared
    carousel above (with the shared `.scroller-button`/`.scroller-controls`
-   arrows).  It differs only in its column math: the cards read one-up on
-   narrow and tablet screens (the same density `.card-grid-3` showed before
-   62rem) and three-up at 62rem and wider (the same density `.card-grid-3`
-   showed there), so converting the static grid to a carousel does not
-   change how many cards are visible at a glance, only how the rest are
-   reached. */
+   arrows), drawn once for the homepage band and every course family band
+   through `public/_stories_section.html`.  It differs only in its column
+   math: below the three-up tier the track is one desktop-width card at a
+   time with the next one peeking in (owner feedback 2026-12-11: a stretched
+   card wraps its quote wider than on a desktop), three-up at 62rem and
+   wider. */
 .stories-scroller {
   grid-auto-columns: 100%;
 }
@@ -2841,6 +2841,16 @@ html.js .scroller-controls {
   min-width: 0;
   max-width: 100%;
   width: 100%;
+}
+
+/* The under-row arrows both stories bands share
+   (public/_stories_section.html): end-aligned, mirroring the catalogue
+   and events footers.  Each page hides them on a phone in its own narrow
+   rules, where a thumb pages the fixed-width cards instead. */
+.stories-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--space-2);
 }
 
 /* --- announcement / impersonation --------------------------------- */
@@ -6425,12 +6435,26 @@ select.form-control.is-invalid {
     gap: var(--space-grid);
   }
 
-  /* Carousels stay carousels at every width; phones just see a
-     narrower card so the next one peeks in from the edge. */
+  /* The catalogue and events carousels stay carousels at every width;
+     phones just see a narrower card so the next one peeks in from the
+     edge.  Member stories keep the desktop card size instead (see below),
+     so they are not in this list. */
   .catalog-scroller,
-  .stories-scroller,
   .events-scroller {
     grid-auto-columns: minmax(min(17rem, 82%), 1fr);
+  }
+}
+
+/* Member stories keep the desktop card size at every width below the
+   three-up tier: one desktop-width card at a time with the next one
+   peeking in as the swipe cue, never a stretched card, so a quote wraps
+   exactly as it does on a desktop (owner feedback 2026-12-11).  On phones
+   narrower than one card the track caps at the content width minus one
+   gap, keeping the peek.  The 23.33rem is the three-up desktop card at the
+   capped shell: (76rem - 2 * 1.5rem gutter - 2 * 1.5rem gaps) / 3. */
+@media (max-width: 61.99rem) {
+  .stories-scroller {
+    grid-auto-columns: min(23.33rem, calc(100% - var(--space-grid)));
   }
 }
 

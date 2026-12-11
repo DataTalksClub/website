@@ -827,33 +827,51 @@ class MemberStoriesCarouselTests(TestCase):
         self.assertIn('data-scroll-target="stories-scroller"', footer)
         # End-aligned like the catalogue footer: the footer pushes its
         # controls to the inline end rather than floating them beside a link.
+        # The footer shape itself is the shared `.stories-footer` rule both
+        # stories bands wear, so the layout lives in the shared stylesheet.
         self.assertIn(".stories-footer", body)
-        self.assertIn("justify-content: flex-end", body)
+        design_system = (REPO_ROOT / "core/static/core/css/design-system.css").read_text(
+            encoding="utf-8"
+        )
+        footer_rule = design_system.split(".stories-footer {")[1].split("}")[0]
+        self.assertIn("justify-content: flex-end", footer_rule)
 
-    def test_homepage_stories_keep_the_desktop_card_size_on_small_screens(self) -> None:
-        """Homepage stories keep the desktop card width below the desktop tier.
+    def test_homepage_and_family_stories_share_one_section_and_card_size(self) -> None:
+        """Both stories bands render the shared section, card and track size.
 
-        On small viewports the track is one fixed desktop-width card with the
-        next one peeking in -- never the stretched 90% phone card and never
-        the tablet two-up -- so a quote wraps exactly as it does on a desktop
-        (owner feedback 2026-12-11).  The responsive column rules stay scoped
-        to #stories-scroller so the course family page keeps its own density
-        and heading-side controls.
+        The homepage "What people say" and every course family "People who
+        finished it" draw through public/_stories_section.html (cards:
+        public/_story_card.html, arrows: the shared scroller controls under
+        the cards), and the desktop-width track below the desktop tier lives
+        once in the shared stylesheet -- so a quote wraps exactly as it does
+        on a desktop on both pages, and the two bands cannot drift apart
+        (owner feedback 2026-12-11).
         """
 
-        body = self.client.get(reverse("home")).content.decode()
-        self.assertIn("#stories-scroller", body)
-        self.assertIn("grid-auto-columns: min(23.33rem, calc(100% - var(--space-grid)))", body)
-        self.assertIn("calc((100% - 2 * var(--space-grid)) / 3)", body)
-        self.assertIn("scroller.id === 'stories-scroller'", body)
-        # The 90% phone card and the two-up tablet track now belong to the
-        # catalogue and events rows only; no #stories-scroller rule uses them.
-        self.assertIsNone(re.search(r"#stories-scroller[^{]*\{\s*grid-auto-columns:\s*90%", body))
+        design_system = (REPO_ROOT / "core/static/core/css/design-system.css").read_text(
+            encoding="utf-8"
+        )
+        narrow = design_system.split("@media (max-width: 61.99rem)")[1].split("@media")[0]
+        self.assertIn(".stories-scroller", narrow)
+        self.assertIn("grid-auto-columns: min(23.33rem, calc(100% - var(--space-grid)))", narrow)
+        self.assertIn("calc((100% - 2 * var(--space-grid)) / 3)", design_system)
+
+        home = (REPO_ROOT / "templates/core/home.html").read_text(encoding="utf-8")
+        self.assertIn("_stories_section.html", home)
+        # The homepage names its heading and scroller; the section include
+        # draws the rest, so no per-page card or track markup remains here.
+        self.assertIn('scroller_id="stories-scroller"', home)
+        self.assertIn('controls_subject="member stories"', home)
+        self.assertNotIn('<figure class="card">', home)
+        self.assertNotIn("story-identity", home)
+        self.assertNotIn("story-context", home)
+        # The 90% phone card and the two-up tablet track belong to the
+        # catalogue and events rows only; no narrow rule touches the
+        # homepage stories scroller, which follows the shared track.
         self.assertIsNone(
             re.search(
-                r"#stories-scroller[^{]*\{\s*grid-auto-columns:\s*"
-                r"calc\(\(100% - var\(--space-grid\)\) / 2\)",
-                body,
+                r"@media \(max-width[^)]*\)\s*\{[^}]*#stories-scroller",
+                home,
             )
         )
 
@@ -866,12 +884,34 @@ class MemberStoriesCarouselTests(TestCase):
             / "courses"
             / "_family_public_body.html"
         ).read_text(encoding="utf-8")
-        self.assertIn('id="family-stories-scroller"', family_template)
-        self.assertNotIn("stories-footer", family_template)
-        # The family band keeps its heading-side controls; only the homepage
-        # moves its pair under the cards.
-        family_head = family_template.split('id="family-stories-scroller"')[0]
-        self.assertIn('data-scroll-target="family-stories-scroller"', family_head)
+        self.assertIn("_stories_section.html", family_template)
+        self.assertIn('scroller_id="family-stories-scroller"', family_template)
+        self.assertIn('controls_subject="course stories"', family_template)
+        # The bespoke family card (striped avatar, heading-side arrows) is
+        # gone: the shared section draws the cards and the under-row footer.
+        self.assertNotIn('<figure class="card">', family_template)
+        self.assertNotIn("story-identity", family_template)
+        self.assertNotIn("story-context", family_template)
+        self.assertNotIn("data-scroll-target", family_template)
+        # The under-row arrows come from the shared section (its footer),
+        # not from bespoke family markup: the controls sit after the
+        # scroller and target the family scroller through the shared
+        # controls include.
+        shared_section = (REPO_ROOT / "templates/public/_stories_section.html").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("stories-footer", shared_section)
+        self.assertIn('_scroller_controls.html" with target=scroller_id', shared_section)
+        self.assertLess(
+            shared_section.index('class="stories-scroller"'),
+            shared_section.index("stories-footer"),
+        )
+        # The stories chapter breaks out to the homepage column so its
+        # three-up desktop cards match the homepage's size.
+        self.assertIn(
+            '<section class="family-chapter family-stories shell-breakout"',
+            family_template,
+        )
 
     def test_a_story_without_a_photo_falls_back_to_the_initials_disc(self) -> None:
         Testimonial.objects.filter(placement=TestimonialPlacement.HOMEPAGE).delete()

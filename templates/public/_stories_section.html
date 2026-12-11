@@ -1,0 +1,31 @@
+{% comment %}
+  One member-stories band, shared by the homepage "What people say" section
+  and every course family "People who finished it" section: the heading, the
+  card carousel, then the arrow pair under the cards, end-aligned (the
+  catalogue's under-row footer shape).  Both pages render this one template
+  with their own heading and scroller identity so the two bands cannot drift
+  apart; each page keeps its own width and responsive column math around it.
+
+  Pass `heading`, `heading_id`, `scroller_id`, `scroller_label`,
+  `controls_subject` ("member stories" on the homepage, "course stories" on
+  a family page) and `stories` (homepage testimonials or family story rows).
+{% endcomment %}
+<div class="band-head">
+  <div>
+    <h2 id="{{ heading_id }}">{{ heading }}</h2>
+  </div>
+</div>
+<div
+  class="stories-scroller"
+  id="{{ scroller_id }}"
+  role="group"
+  aria-label="{{ scroller_label }}"
+  tabindex="0"
+>
+  {% for story in stories %}
+    {% include "public/_story_card.html" with story=story only %}
+  {% endfor %}
+</div>
+<div class="band-more stories-footer">
+  {% include "core/_scroller_controls.html" with target=scroller_id subject=controls_subject %}
+</div>

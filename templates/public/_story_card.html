@@ -1,0 +1,27 @@
+{% load people %}
+{% comment %}
+  One member-story card, shared by the homepage "What people say" band and
+  every course family "People who finished it" band: an optional
+  role-transition pair, the quote, then the person row -- the shared person
+  chip (the story's own photo when it has one, the initials disc otherwise,
+  never a striped stand-in), the attribution under the name, and the elapsed
+  pill at the edge.  Both bands render this one template so a quote reads the
+  same wherever it is shown.  Pass a `Testimonial` or a `FamilyStory` as
+  `story`; both carry the same fields.
+{% endcomment %}
+<figure class="card">
+  {% if story.role_before and story.role_after %}
+    <div class="story-transition">
+      <span class="chip chip-plain">{{ story.role_before }}</span>
+      <span aria-hidden="true">→</span>
+      <span class="chip chip-plain chip-green">{{ story.role_after }}</span>
+    </div>
+  {% endif %}
+  <blockquote class="story-quote">“{{ story.quote }}”</blockquote>
+  <figcaption class="story-person">
+    {% include "public/_person_chip.html" with person=story|story_chip chip_role=story.attribution chip_external=True only %}
+    {% if story.elapsed %}
+      <span class="story-elapsed">{{ story.elapsed }}</span>
+    {% endif %}
+  </figcaption>
+</figure>
