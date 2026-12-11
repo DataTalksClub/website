@@ -2257,6 +2257,28 @@ error and release the lock, and the workflow re-requests such a sync up to twice
 A by-hand `manage.py sync_content` of a CI source does not heartbeat, so a CI run
 during it may reap its log after 90 s; the hand run still writes its own final status.
 
+**A parser change and the content that needs it ship importer-first.** The sync
+runs in production with the importers of the release production serves, and a
+release lands only after its certification and the next 30-minute promotion; the
+content repository's HEAD is read within ten minutes. A push that needs a newer
+importer than production runs fails every sync as `partial` until the release
+lands: the other content kinds still sync, the refused kind keeps its previous
+rows, and `last_synced_commit` does not advance. On 11 Dec 2026
+`DataTalksClub/content` commit `d8c8adc` moved `newsletter.yaml`'s `issue_parts`
+to `example_title`/`example_url` at 22:19 UTC, 63 minutes before website
+`df50958d9` (the importer for those fields) reached production (`dbab9f3` →
+`997b7cc`), and the six sync runs from 22:23 to 23:13 UTC failed with
+`newsletter page issue_parts entry rejected: newsletter.yaml`. So push the parser
+change first, wait until `https://datatalks.club/health/ready` reports its
+commit, then push the content. `DataTalksClub/content`'s "Validate content"
+workflow holds each push to that order: it runs
+`manage.py check_content_checkout` from the website commit production serves over
+the pushed tree (the sync's discovery and nothing after it: no row, no media, no
+`SyncLog`), so a file the running importers refuse fails that repository's CI with
+the sync's own message. Before pushing a schema change by hand, run the same
+command from a website checkout: `uv run --frozen python manage.py
+check_content_checkout <content-checkout>`.
+
 There is no shared secret. The workflow presents a GitHub Actions OIDC token for the
 audience in `settings.CONTENT_SYNC_CI`; production verifies it against GitHub's signing
 keys and accepts only this repository (name and immutable id), this workflow file on
