@@ -122,9 +122,32 @@ class StandingSeriesTests(TestCase):
         self.assertIn("data-register-auto-open", body)
 
     def test_anonymous_series_page_modal_carries_no_csrf_cookie(self):
+        from allauth.socialaccount.models import SocialApp
+        from django.contrib.sites.models import Site
+        from django.core.cache import cache
+
+        cache.delete("available_providers")
+        site = Site.objects.get_current()
+        for provider, name in (("google", "Google"), ("github", "GitHub"), ("slack", "Slack")):
+            app, _ = SocialApp.objects.get_or_create(
+                provider=provider,
+                defaults={"name": name, "client_id": f"{provider}-client", "secret": "sec"},
+            )
+            app.sites.add(site)
+        self.addCleanup(cache.delete, "available_providers")
+
         body = self.client.get(self.page).content.decode()
         self.assertIn('id="series-register-dialog"', body)
         self.assertIn('id="series-register-email-form"', body)
+        self.assertIn("Continue with Google", body)
+        self.assertIn("Continue with GitHub", body)
+        self.assertIn("Continue with Slack", body)
+        self.assertIn('class="auth-or"', body)
+        self.assertIn("Already have an account?", body)
+        # Social buttons appear before the email form.
+        self.assertLess(
+            body.index("Continue with Google"), body.index('id="series-register-email-form"')
+        )
         self.assertNotIn('name="csrfmiddlewaretoken"', body)
         self.assertNotIn("csrftoken", self.client.cookies)
 

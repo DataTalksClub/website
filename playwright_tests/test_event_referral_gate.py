@@ -153,8 +153,10 @@ def test_gated_event_states_have_one_primary_action(
         page.context.clear_cookies()
         _sign_in(page, live_server, username, dark=dark)
         page.goto(f"{live_server.url}{path}")
-        expect(card.locator(".cta-primary")).to_have_count(1)
-        expect(card.locator(".cta-primary")).to_have_text(primary)
+        # One visible primary action per state; the registration modal's own
+        # submit stays hidden in its closed dialog.
+        expect(card.locator(".cta-primary:visible")).to_have_count(1)
+        expect(card.locator(".cta-primary:visible")).to_have_text(primary)
         _settle(page, dark, f"{state}-{suffix}-{theme}")
         assert_accessible_page(page, f"referral gate {state} {suffix} {theme}")
     # No card wider than the phone: nothing scrolls sideways.

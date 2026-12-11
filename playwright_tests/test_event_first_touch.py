@@ -66,7 +66,7 @@ def test_unconfirmed_member_waits_on_the_email_link(
     consent = one_click.locator('input[name="newsletter_consent"]')
     if consent.count():
         consent.first.check()
-    one_click.locator('button[type=submit]').click()
+    one_click.locator("button[type=submit]").click()
     page.wait_for_load_state()
 
     pending = page.locator(".event-register-pending")

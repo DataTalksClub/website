@@ -114,7 +114,7 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     expect(closed_trigger).to_be_visible()
     expect(page.locator("dialog#event-register-dialog")).not_to_be_visible()
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
-    page.screenshot(path=SCREENSHOTS / f"closed-{suffix}-{theme}.png")
+    page.screenshot(path=SCREENSHOTS / f"modal-closed-{suffix}-{theme}.png")
     assert_accessible_page(page, f"event register closed {suffix} {theme}")
     closed_trigger.click()
     dialog = page.locator("dialog#event-register-dialog")

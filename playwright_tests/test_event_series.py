@@ -75,6 +75,18 @@ def _seed_series_fixture() -> tuple[EventSeries, Event, Event]:
 
 def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -> None:
     series, upcoming, past = _seed_series_fixture()
+    from allauth.socialaccount.models import SocialApp
+    from django.contrib.sites.models import Site
+    from django.core.cache import cache
+
+    cache.delete("available_providers")
+    site = Site.objects.get_current()
+    for provider, name in (("google", "Google"), ("github", "GitHub"), ("slack", "Slack")):
+        app, _ = SocialApp.objects.get_or_create(
+            provider=provider,
+            defaults={"name": name, "client_id": f"{provider}-id", "secret": f"{provider}-sec"},
+        )
+        app.sites.add(site)
     page.context.add_cookies(
         [{"name": "dtc_analytics_consent", "value": "v1.deny", "url": live_server.url}]
     )
@@ -97,6 +109,10 @@ def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -
     expect(series_dialog).to_be_visible()
     expect(series_dialog.get_by_role("heading", name="Register for all sessions")).to_be_visible()
     assert series_dialog.evaluate("d => d.matches(':modal')")
+    # The shared unified form: the social logins on top, "or", the email form.
+    expect(series_dialog.get_by_role("button", name="Continue with Google")).to_be_visible()
+    expect(series_dialog.get_by_role("button", name="Continue with GitHub")).to_be_visible()
+    expect(series_dialog.get_by_role("button", name="Continue with Slack")).to_be_visible()
     # The no-JS path: the Sign in link in the dialog goes to the login page,
     # coming back to this series.
     expect(series_dialog.get_by_role("link", name="Sign in")).to_have_attribute(
