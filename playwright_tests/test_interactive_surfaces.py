@@ -330,7 +330,7 @@ def test_homepage_story_controls_page_only_the_story_row(
     page.get_by_role("button", name="Keep analytics off").click()
     stories = page.get_by_role("group", name="Member stories")
     row = stories
-    # Widened mobile card: almost the full content width, with a peek of next.
+    # Desktop-size card capped by the viewport, with a peek of the next one.
     _assert_phone_row_swipes_without_arrows(page, row, "figure.card", "member stories")
     # Quotes, bylines and links survive the widening.
     expect(stories.locator("blockquote").first).to_be_visible()

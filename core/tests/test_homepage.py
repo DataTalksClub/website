@@ -830,19 +830,32 @@ class MemberStoriesCarouselTests(TestCase):
         self.assertIn(".stories-footer", body)
         self.assertIn("justify-content: flex-end", body)
 
-    def test_homepage_stories_widen_without_touching_family_density(self) -> None:
-        """Homepage stories use phone peek, two-up on tablet, and three-up on desktop.
+    def test_homepage_stories_keep_the_desktop_card_size_on_small_screens(self) -> None:
+        """Homepage stories keep the desktop card width below the desktop tier.
 
-        The responsive column rules are scoped to #stories-scroller so the
-        course family page keeps its own density and heading-side controls.
+        On small viewports the track is one fixed desktop-width card with the
+        next one peeking in -- never the stretched 90% phone card and never
+        the tablet two-up -- so a quote wraps exactly as it does on a desktop
+        (owner feedback 2026-12-11).  The responsive column rules stay scoped
+        to #stories-scroller so the course family page keeps its own density
+        and heading-side controls.
         """
 
         body = self.client.get(reverse("home")).content.decode()
         self.assertIn("#stories-scroller", body)
-        self.assertIn("grid-auto-columns: 90%", body)
-        self.assertIn("calc((100% - var(--space-grid)) / 2)", body)
+        self.assertIn("grid-auto-columns: min(23.33rem, calc(100% - var(--space-grid)))", body)
         self.assertIn("calc((100% - 2 * var(--space-grid)) / 3)", body)
         self.assertIn("scroller.id === 'stories-scroller'", body)
+        # The 90% phone card and the two-up tablet track now belong to the
+        # catalogue and events rows only; no #stories-scroller rule uses them.
+        self.assertIsNone(re.search(r"#stories-scroller[^{]*\{\s*grid-auto-columns:\s*90%", body))
+        self.assertIsNone(
+            re.search(
+                r"#stories-scroller[^{]*\{\s*grid-auto-columns:\s*"
+                r"calc\(\(100% - var\(--space-grid\)\) / 2\)",
+                body,
+            )
+        )
 
         # The family landing's stories band lives in its public chapters
         # partial (intake 912defc0).

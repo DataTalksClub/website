@@ -236,17 +236,18 @@
         translate: none;
       }
 
-      /* On a phone the three homepage rows -- free courses, events, member
-         stories -- are one swipe pattern: each card almost the full content
-         width (a sliver of the next one peeks in as the swipe cue) and no
-         arrows, since a thumb already pages the row (owner feedback
-         2026-12-06; `html.js` outranks the shared rule that shows them).  From the tablet tier up the rows keep their own column
-         math and the arrow pair under them.  Scoped to the homepage ids so a
-         course family page keeps its own density. */
+      /* On a phone the free-courses and events rows are one swipe pattern:
+         each card almost the full content width (a sliver of the next one
+         peeks in as the swipe cue) and no arrows, since a thumb already
+         pages the row (owner feedback 2026-12-06; `html.js` outranks the
+         shared rule that shows them).  Member stories instead keep the
+         desktop card size (see below), so their quotes never stretch wider
+         than on a desktop.  From the tablet tier up the rows keep their own
+         column math and the arrow pair under them.  Scoped to the homepage
+         ids so a course family page keeps its own density. */
       @media (max-width: 47.99rem) {
         #catalog-scroller,
-        #events-scroller,
-        #stories-scroller {
+        #events-scroller {
           grid-auto-columns: 90%;
         }
 
@@ -257,9 +258,26 @@
         }
       }
 
-      /* Homepage stories and events both read two cards on tablets and three
-         cards on desktop (restoring the pre-3f4ff3b6 three-up desktop density
-         for member stories, matching the shared `.stories-scroller` rule). */
+      /* Homepage events read two cards on tablets and three cards on
+         desktop.  Member stories instead keep the desktop card size at every
+         width below the three-up tier: one desktop-width card at a time with
+         the next one peeking in as the swipe cue, never a stretched card, so
+         a quote wraps exactly as it does on a desktop (owner feedback
+         2026-12-11).  On phones narrower than one card the track caps at the
+         content width minus one gap, keeping the peek.  The 23.33rem is the
+         three-up desktop card at the capped shell: (76rem - 2 * 1.5rem
+         gutter - 2 * 1.5rem gaps) / 3. */
+      @media (max-width: 61.99rem) {
+        #stories-scroller {
+          grid-auto-columns: min(23.33rem, calc(100% - var(--space-grid)));
+        }
+      }
+
+      /* Homepage events read two cards on tablets (the phone width is the
+         shared swipe rule above).  Both the events and the stories strips
+         read three cards on desktop (restoring the pre-3f4ff3b6 three-up
+         desktop density for member stories, matching the shared
+         `.stories-scroller` rule). */
 
       /* Both strips are scroll containers, and `overflow-x: auto` clips on both
          axes -- a neighbouring `overflow-y: visible` computes to `auto` -- so a
@@ -408,12 +426,13 @@
         width: 1rem;
       }
 
-      /* Homepage events and member stories read two cards on tablets, and
-         three whole cards on wide desktop (the phone width is the shared swipe
-         rule above). */
+      /* Homepage events read two cards on tablets, and three whole cards on
+         wide desktop (the phone width is the shared swipe rule above).
+         Member stories keep the fixed desktop-width track from the rule
+         above at every width below the desktop tier, so only events change
+         here. */
       @media (min-width: 48rem) {
-        #events-scroller,
-        #stories-scroller {
+        #events-scroller {
           grid-auto-columns: calc((100% - var(--space-grid)) / 2);
         }
       }
