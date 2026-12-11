@@ -105,6 +105,10 @@
   margin-top: var(--space-5);
 }
 
+.registration-count + .registration-state {
+  margin-top: var(--space-2);
+}
+
 /* The state line is a statement, not a section, so it keeps the weight
    it had rather than becoming a heading in the page's outline. */
 .registration-state-title {

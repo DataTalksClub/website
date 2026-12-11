@@ -800,7 +800,42 @@ def visible_course_editions(course: Cohort) -> list[Cohort]:
 
 
 #: The longest opening sentence a compact instructor card keeps.
-_INSTRUCTOR_LINE_MAX = 160
+_INSTRUCTOR_LINE_MAX = 90
+_INSTRUCTOR_ROLE_MAX = 80
+
+
+def _instructor_role(record: dict[str, Any]) -> str:
+    """Short 1-line role/title for the course landing's instructor grid.
+
+    Uses the person's explicit ``role`` when present; otherwise distils a
+    concise role from a bio opening like "<Name> is <role> and an instructor
+    of <course>." so the grid never renders a multi-sentence bio paragraph.
+    """
+
+    role = str(record.get("role") or "").strip()
+    if role:
+        return role
+    name = str(record.get("name") or "").strip()
+    for block in record.get("bio_blocks") or ():
+        if block.get("kind") != "paragraph":
+            continue
+        first = re.split(r"(?<=[.!?])\s+", str(block.get("text", "")).strip(), maxsplit=1)[0]
+        if not first:
+            continue
+        pattern = rf"^{re.escape(name)}\s+is\s+(?:an?\s+)?" if name else r"^[A-Z][^.]*?\s+is\s+(?:an?\s+)?"
+        distilled, count = re.subn(pattern, "", first, count=1, flags=re.IGNORECASE)
+        if not count:
+            return ""
+        distilled = re.sub(
+            r"\s+and\s+(?:an?\s+)?instructor\s+(?:of|for|on)\b.*$",
+            "",
+            distilled,
+            flags=re.IGNORECASE,
+        ).strip(" .")
+        if distilled and len(distilled) <= _INSTRUCTOR_ROLE_MAX:
+            return distilled[0].upper() + distilled[1:]
+        return ""
+    return ""
 
 
 def _instructor_line(record: dict[str, Any]) -> str:
@@ -868,16 +903,19 @@ def _family_instructors(family: Any) -> tuple[dict[str, Any], ...]:
     records = event_speaker_records(
         credits, people_by_slug=people_by_slug, people_by_path=people_by_path
     )
-    return tuple(
-        {
-            "key": record["key"],
-            "name": record["name"],
-            "public_path": record["public_path"],
-            "role": record["role"],
-            "line": _instructor_line(record),
-        }
-        for record in records
-    )
+    result = []
+    for record in records:
+        role = _instructor_role(record)
+        result.append(
+            {
+                "key": record["key"],
+                "name": record["name"],
+                "public_path": record["public_path"],
+                "role": role,
+                "line": "" if role else _instructor_line(record),
+            }
+        )
+    return tuple(result)
 
 
 def _family_sponsors(family: Any) -> dict[str, Any]:
@@ -1994,7 +2032,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             else (campaign.edition_label or "Next cohort")
         )
         if approval:
-            pills.append("application · limited seats")
+            pills.append("application")
     count_line = ""
     if campaign is not None and registered and not state_driven:
         count_line = f"{registered:,} already registered" + (

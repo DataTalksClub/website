@@ -278,8 +278,13 @@
   scroll-margin-top: 1.5rem;
 }
 
-/* Instructors: the shared people block in a grid.  The list's divider
+/* Instructors: the shared people block in a grid.  Top-align every person
+   so short roles and plain names sit on one baseline; the list's divider
    between stacked people would cut across a grid row, so it goes. */
+.family-instructor-grid {
+  align-items: start;
+}
+
 .family-instructor-grid > .person-about + .person-about {
   border-top: 0;
   padding-top: 0;

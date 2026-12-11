@@ -594,6 +594,46 @@ class FamilyProgramScheduleTests(SimpleTestCase):
         self.assertEqual(midterm.summary, "Train and deploy a model on a dataset you pick.")
         self.assertEqual(midterm.brief_url, "https://github.com/x/projects/README.md")
 
+    def test_undated_trailing_module_precedes_dated_capstone_project(self):
+        cohort = SimpleNamespace(
+            identifier="2026",
+            start_date=date(2026, 11, 16),
+            end_date=date(2027, 2, 5),
+            finished=False,
+        )
+        modules = (
+            ProgramUnit("Module 1", due=date(2026, 12, 11), number="1"),
+            ProgramUnit("Module 2", due=date(2026, 12, 14), number="2"),
+            ProgramUnit("Module 3", due=date(2026, 12, 21), number="3"),
+            ProgramUnit("Evaluation, Observability and Production", due=None, number="4"),
+        )
+        capstone = FamilySyllabusRow(
+            index="",
+            title="Capstone Project",
+            is_project=True,
+            attempts=(
+                FamilyProjectAttempt(
+                    title="Capstone Project",
+                    url="/p/capstone",
+                    submission_due=date(2027, 1, 7),
+                ),
+            ),
+        )
+
+        section = family_program_schedule(
+            cohort=cohort,
+            today=date(2026, 12, 11),
+            modules=modules,
+            projects=(capstone,),
+        )
+        assert section is not None
+        titles = [row.title for row in section.rows]
+        self.assertLess(
+            titles.index("Evaluation, Observability and Production"),
+            titles.index("Capstone Project"),
+        )
+        self.assertLess(titles.index("Capstone Project"), titles.index("Course ends"))
+
 
 class FamilyCourseFactsTests(SimpleTestCase):
     def test_every_fact_is_read_from_a_record(self):

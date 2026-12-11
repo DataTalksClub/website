@@ -88,7 +88,7 @@ class RegistrationCourseHeroTests(SimpleTestCase):
             start_course_url="/courses/x/2027",
         )
 
-        self.assertEqual(hero.pills, ("2027 cohort", "application · limited seats"))
+        self.assertEqual(hero.pills, ("2027 cohort", "application"))
         self.assertEqual(hero.count_line, "890 already registered for 2027 cohort")
         self.assertEqual(hero.state_title, "Registration is open.")
         self.assertEqual(hero.heading_id, "registration-heading")

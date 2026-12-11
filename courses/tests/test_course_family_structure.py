@@ -82,6 +82,26 @@ class FamilyInstructorsTests(SimpleTestCase):
         self.assertEqual(_instructor_line(record("A" * 200 + ". Short.")), "")
         self.assertEqual(_instructor_line({"role": "", "bio_blocks": ()}), "")
 
+    def test_instructor_role_distills_short_role_from_bio_without_role(self):
+        from courses.views.course_page_context import _instructor_role
+
+        record = {
+            "name": "Mikhail Rozhkov",
+            "role": "",
+            "bio_blocks": (
+                {
+                    "kind": "paragraph",
+                    "text": (
+                        "Mikhail Rozhkov is Senior Product Manager for Serverless AI at Nebius "
+                        "and an instructor of Production AI Agents for Generative Media."
+                    ),
+                },
+            ),
+        }
+        self.assertEqual(
+            _instructor_role(record), "Senior Product Manager for Serverless AI at Nebius"
+        )
+
 
 class FamilyCourseSectionsTests(SimpleTestCase):
     def test_records_fill_the_intro_and_the_one_program_and_schedule(self):

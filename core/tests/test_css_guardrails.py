@@ -144,7 +144,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # The worksheet chapter and the optional Weekly signup's retry form.
     "course-download.css": (640, 320),
     # The signup form rules moved to design-system.css (2026-12-09).
-    "course-registration.css": (5500, 1420),
+    # Tighten .registration-count + .registration-state hero spacing (2026-12-11).
+    "course-registration.css": (5600, 1440),
     # The cohort "Invite friends" page (intake 8c371ed0); its redesign with the
     # milestone track, grouped rewards and the separate invite leaderboard page
     # (2026-12-09: +1229 B minified, +235 B gzipped).

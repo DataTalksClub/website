@@ -633,7 +633,7 @@ def registration_course_hero(
 
     pills = [campaign.edition_label or "Next edition"]
     if campaign.requires_approval:
-        pills.append("application · limited seats")
+        pills.append("application")
     count_line = ""
     if signup_count:
         count_line = f"{signup_count} already registered" + (
@@ -872,6 +872,10 @@ def _ordered_program(
                     slot = index
                 else:
                     break
+            # Trailing undated modules (e.g. a final module with no homework
+            # deadline) still precede capstone/post-module milestones.
+            if slot == dated_modules[-1][0]:
+                slot = last
         after.setdefault(slot, []).append((kind, item))
 
     ordered: list[tuple[str, Any, int]] = [(kind, item, 0) for kind, item in after.get(-1, [])]
