@@ -1,5 +1,5 @@
 {% extends "account/auth_page.html" %}
-{% load breadcrumbs %}
+{% load breadcrumbs design_system %}
 {% comment %}
   After the course download's Weekly form: the same page for every valid
   address, so it says nothing about whether the address is already on the list.
@@ -25,6 +25,6 @@
 
 {% block auth_content %}
   <div class="entrance-actions">
-    <a class="cta cta-secondary interactive-lift" href="{{ download.pdf_path }}" download>Download the PDF</a>
+    {% button "Download the PDF" variant="secondary" href=download.pdf_path download=True %}
   </div>
 {% endblock %}

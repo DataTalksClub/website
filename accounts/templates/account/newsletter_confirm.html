@@ -30,7 +30,8 @@
 
 {% block auth_content %}
   <div class="entrance-actions">
-    <a class="cta cta-primary interactive-lift" href="{% url 'home' %}">Go to DataTalks.Club</a>
+    {% url 'home' as newsletter_home_url %}
+    {% include "core/_button.html" with href=newsletter_home_url label="Go to DataTalks.Club" variant="primary" %}
   </div>
   <p class="entrance-alternative">
     <a class="band-link" href="{% url 'account_settings' %}">Account settings</a>

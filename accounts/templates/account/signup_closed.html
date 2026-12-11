@@ -57,7 +57,8 @@
       without an account.
     </p>
     <div class="entrance-actions">
-      <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Browse courses</a>
+      {% url 'course_list' as closed_courses_url %}
+      {% include "core/_button.html" with href=closed_courses_url label="Browse courses" variant="primary" %}
     </div>
   {% endif %}
 {% endblock %}

@@ -1,4 +1,5 @@
 {% extends "account/auth_page.html" %}
+{% load design_system %}
 {% comment %}
   "Is this still up to date?" -- the review step course registration shows when
   the learner profile was last saved or confirmed longer ago than
@@ -54,9 +55,7 @@
     {% csrf_token %}
     <input type="hidden" name="next" value="{{ next_url }}">
     <div class="entrance-actions">
-      <button class="cta cta-primary interactive-lift" type="submit" data-profile-confirm>
-        Yes, still correct
-      </button>
+      {% button "Yes, still correct" variant="primary" tag="button" type="submit" data_profile_confirm=True %}
     </div>
   </form>
   <p class="entrance-alternative">

@@ -22,7 +22,7 @@
     {% elif safe_next %}
       <input type="hidden" name="next" value="{{ safe_next }}">
     {% endif %}
-    <button class="cta cta-primary interactive-lift auth-submit" type="submit">Create account</button>
+    {% include "core/_button.html" with tag="button" type="submit" label="Create account" variant="primary" classes="auth-submit" %}
     <p class="entrance-legal">
       By creating an account, you agree to the
       <a href="{% url 'terms' %}">Terms of Service</a>
