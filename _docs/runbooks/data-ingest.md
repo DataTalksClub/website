@@ -2230,7 +2230,13 @@ and do not confuse the plural course-repository `scripts/content.py checkouts` (
 which never covered this repository.
 
 **`DataTalksClub/content` is synchronised automatically by CI/CD.**
-`.github/workflows/content-sync.yml` is scheduled every ten minutes, but GitHub throttles scheduled workflows (measured 2026-11-25: one run every several hours), so treat it as a safety net and dispatch it after a content merge; it also runs on manual dispatch (with an
+`.github/workflows/content-sync.yml` is dispatched every ten minutes by the operator
+host's `dtc-website-content-sync.timer` (alexeygrigorev/machine-management
+`deployments/`, installed with `deployments/install-dtc-website-content-sync.sh`). Its own
+GitHub cron stays only as a safety net: GitHub throttles scheduled workflows to about two
+runs a day (53 between 20 Nov and 11 Dec 2026), and until the timer existed a content push
+stayed unpublished until somebody dispatched the workflow by hand. The workflow also runs
+on manual dispatch (with an
 optional `force` input) and on a `repository_dispatch` of type `content-push`. Each run
 compares the content repository's HEAD with the production source's
 `last_synced_commit`; when they differ it asks production to sync and waits for the
@@ -2252,11 +2258,12 @@ audience in `settings.CONTENT_SYNC_CI`; production verifies it against GitHub's 
 keys and accepts only this repository (name and immutable id), this workflow file on
 `refs/heads/main`, and the three triggers above. Only the sources listed in
 `CONTENT_SYNC_CI["sources"]` (today `dtc-content`, `dtc-main-site`, `dtc-faq`, and `dtc-docs`; the workflow runs them one after the other as a matrix) can be synced this way. The content
-repositories have no webhook to production; to re-publish at once after a push, dispatch the
-workflow (`gh workflow run content-sync.yml -R DataTalksClub/website`, add
+repositories have no webhook to production; the timer publishes a push within ten minutes.
+To publish at once, dispatch the workflow yourself
+(`gh workflow run content-sync.yml -R DataTalksClub/website`; add
 `-f force=true` to re-run the parsers at an already synchronised commit). If the web
 process restarts mid-sync, the engine's source lock expires after ten minutes and the next
-scheduled run converges.
+timer run converges.
 
 The manual commands below remain for the other sources and for break-glass use; they are
 not how `dtc-content` is published.

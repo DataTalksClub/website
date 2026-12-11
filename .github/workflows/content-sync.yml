@@ -7,9 +7,11 @@ name: Content Sync
 # workflow with a GitHub Actions OIDC token: there is no shared secret, and only
 # this file on main may call the endpoint.
 #
-# Triggers: a schedule (the content repository has no webhook to us), a manual
+# Triggers: the operator host's dtc-website-content-sync.timer, which dispatches
+# the workflow every ten minutes (GitHub throttles the cron below to about two
+# runs a day, and the content repository has no webhook to us), a manual
 # dispatch (`force` re-runs the parsers at an already synchronised commit), and
-# `repository_dispatch` type `content-push` so a push hook can wake it at once.
+# `repository_dispatch` type `content-push`.
 # See _docs/runbooks/data-ingest.md section 10.3.
 
 on:
