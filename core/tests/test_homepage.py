@@ -1473,14 +1473,15 @@ class HomepageDesignReviewTests(TestCase):
         self.assertNotIn("Free Zoomcamps: multi-week courses", hero)
         self.assertIn("Free Zoomcamps: multi-week courses in data and AI", courses)
 
-    def test_course_cards_stack_consistently_and_never_end_a_line_on_a_dot(self) -> None:
+    def test_course_cards_stack_consistently_and_never_start_a_line_on_a_dot(self) -> None:
         self.assertNotIn("min-height:", self.rule(self.home, ".course-card h3"))
         self.assertNotIn("min-height:", self.rule(self.home, ".course-cohort"))
         self.assertIn("margin-top: auto;", self.rule(self.home, ".course-link"))
         self.assertIn(
-            'content: "· " / "";', self.rule(self.home, ".course-facts span + span::before")
+            'content: " ·" / "";',
+            self.rule(self.home, ".course-facts span:not(:last-child)::after"),
         )
-        self.assertNotIn(":not(:last-child)::after", self.home)
+        self.assertNotIn("span + span::before", self.home)
 
     def test_every_band_heading_shares_one_size(self) -> None:
         band = self.rule(self.design_system, ".band-head h2")

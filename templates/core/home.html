@@ -153,9 +153,9 @@
       }
 
       /* The /courses catalogue card's facts line (level · weeks · format), in
-         the same muted weight.  The separator opens each fact after the first,
-         so it wraps with the fact it introduces and a line never ends on a
-         dangling dot; its empty alternative keeps it out of speech. */
+         the same muted weight.  The separator rides the end of each fact, so
+         a wrapped line never starts with a dot; its empty alternative keeps
+         it out of speech. */
       .course-facts {
         color: var(--muted);
         font-size: 0.82rem;
@@ -167,8 +167,8 @@
         white-space: nowrap;
       }
 
-      .course-facts span + span::before {
-        content: "· " / "";
+      .course-facts span:not(:last-child)::after {
+        content: " ·" / "";
       }
 
       .course-link {
