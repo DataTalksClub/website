@@ -76,6 +76,7 @@ class DevelopmentOwnerBootstrapTests(TestCase):
                 ("courses", "change_projectsubmission"),
                 ("courses", "view_certificatetemplate"),
                 ("courses", "change_certificatetemplate"),
+                ("courses", "change_testimonial"),
                 ("core", "browse_audit"),
                 ("core", "export_audit"),
                 ("management_auth", "manage_api_credentials"),
