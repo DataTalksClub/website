@@ -12,7 +12,13 @@ UPDATE -- 18, plus ``pg_current_wal_lsn()`` in production.
 
 Now: the three reads go to the standby until the first write
 (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``), the claim is one upsert, the profile
-of a member without a row is one upsert, the intent is one insert-or-nothing.
+is one UPDATE, the intent is one insert-or-nothing.
+
+A member on this path always has a profile row: the one-click path needs the
+questionnaire's bio, which lives on that row (91a111ba), and
+``answered_member`` creates it.  The budget test renames nobody; a rename is
+the leaderboard's own reads (``courses.leaderboard``), pinned by the test after
+it.
 """
 
 from __future__ import annotations
@@ -38,7 +44,14 @@ from accounts.models import User
 from accounts.tests.test_signin_phases import routed_statements
 from course_management.observability.events import event_schema_version
 from courses.email_validation import clear_mx_cache
-from courses.models import Cohort, Course, CourseRegistration, LearnerProfile, RegistrationCampaign
+from courses.models import (
+    Cohort,
+    Course,
+    CourseRegistration,
+    Enrollment,
+    LearnerProfile,
+    RegistrationCampaign,
+)
 from courses.models.email_verification import EmailVerification
 from courses.services import email_verification
 from courses.services.registration_flow import (
@@ -108,6 +121,17 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         LearnerProfile.objects.filter(user=account).delete()
         return account
 
+    def _named_member(self, email: str):
+        """A one-click member whose profile row holds the questionnaire's bio and a name.
+
+        Nothing else: the registration fills in the country and the role.
+        """
+
+        account = self._bare_member(email=email)
+        answered_member(account)
+        LearnerProfile.objects.filter(user=account).update(certificate_name="Bare Member")
+        return account
+
     def _data(self) -> dict[str, str]:
         return {
             "page": self.page,
@@ -139,11 +163,11 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         event_schema_version()
         JobIntent.objects.all().delete()
 
-    def test_member_without_a_profile_row_registers_within_the_primary_budget(self) -> None:
+    def test_member_registers_within_the_primary_budget(self) -> None:
         self._warm()
-        account = self._bare_member("bare-921b@example.com")
+        account = self._named_member("bare-921b@example.com")
         client = Client()
-        client.force_login(answered_member(account))
+        client.force_login(account)
         response, routed = self._post(client, self._data())
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
@@ -154,12 +178,19 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         self.assertFalse([sql for sql in primary if "SAVEPOINT" in sql.upper()])
         self.assertEqual(
             [sql.split('"')[1] for sql in primary if sql.startswith("INSERT")],
+            ["courses_emailverification", "courses_courseregistration", "cb_jobs_jobintent"],
+            routed.describe(),
+        )
+        # The member's profile row is written in place, once.  The posted name
+        # is the stored one, so the write renames nobody and the leaderboard
+        # signal never reads for their public enrollments.
+        self.assertEqual(
             [
-                "courses_emailverification",
-                "courses_courseregistration",
-                "courses_learnerprofile",
-                "cb_jobs_jobintent",
+                sql.split('"')[1]
+                for sql in primary
+                if sql.startswith("UPDATE") and "learnerprofile" in sql
             ],
+            ["courses_learnerprofile"],
             routed.describe(),
         )
         registration = CourseRegistration.objects.get(user=account)
@@ -179,6 +210,35 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         )
         address = EmailVerification.objects.get(email_normalized="bare-921b@example.com")
         self.assertIsNotNone(address.requested_at)
+
+    def test_a_registration_that_renames_the_member_drops_their_public_pages(self) -> None:
+        """The reads a rename costs are the leaderboard's own, and they stay in the budget.
+
+        A member shown on a leaderboard under their account profile gets a
+        ``certificate_name`` with this registration, so ``courses.leaderboard``
+        reads their public enrollments and project submissions, then drops
+        those pages' caches.
+        """
+
+        self._warm()
+        account = self._bare_member("renamed-921b@example.com")
+        cohort = Cohort.objects.get(slug="prim-zoomcamp-2027")
+        enrollment = Enrollment.objects.create(
+            student=account, course=cohort, display_public_profile=True
+        )
+        version_key = f"leaderboard_cache_version:{enrollment.course_id}"
+        before = cache.get(version_key, 1)
+        client = Client()
+        client.force_login(answered_member(account))
+        response, routed = self._post(client, self._data())
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(cache.get(version_key, 1), before + 1)
+        primary = _real(routed.primary)
+        self.assertLessEqual(len(primary), PRIMARY_BUDGET, routed.describe())
+        lookups = [sql.split('"')[1] for sql in primary if sql.upper().startswith("SELECT")]
+        self.assertEqual(
+            lookups, ["courses_enrollment", "courses_projectsubmission"], routed.describe()
+        )
 
     def test_duplicate_submit_returns_the_first_registration(self) -> None:
         self._warm()
