@@ -15,7 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from course_management.relay_campaigns import RelayCampaignError
-from slack_access.pending_reminder import BatchChanged, enqueue, snapshot
+from slack_access.pending_reminder import BatchChanged, cancel, enqueue, readback, snapshot
 
 #: The one switch that can queue the batch: the digest of the dry run the owner
 #: approved, present in this process's environment and nowhere else.
@@ -36,8 +36,27 @@ class Command(BaseCommand):
             action="store_true",
             help="Submit the owner-approved batch to Relay in one request.",
         )
+        parser.add_argument(
+            "--readback",
+            action="store_true",
+            help="Print Relay's aggregate counts for the approved batch.",
+        )
+        parser.add_argument(
+            "--cancel",
+            action="store_true",
+            help="Withdraw every message of the approved batch Relay has not started sending.",
+        )
 
     def handle(self, *args, **options):
+        if options["readback"] or options["cancel"]:
+            if options["enqueue"] or (options["readback"] and options["cancel"]):
+                raise CommandError("Use one of --enqueue, --readback or --cancel.")
+            action = cancel if options["cancel"] else readback
+            try:
+                self.stdout.write(json.dumps(action(self._approved_digest())))
+            except RelayCampaignError as error:
+                raise CommandError(str(error)) from None
+            return
         if not options["cutoff"]:
             raise CommandError("--cutoff is required (the timestamp the dry run used).")
         try:

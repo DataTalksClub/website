@@ -77,21 +77,36 @@ bounced, complained or globally unsubscribed, and reports them as skipped.
 
 The command prints Relay's acknowledgement as counts: batch key, members,
 created, enqueued, skipped and idempotent replays, with nothing per recipient.
-Record the release, template version, cutoff, digest and those counts. Later
-delivery status is Relay's: read it from Relay's message records. Keep
+Every message is pinned to the approved template version (`template_version`
+in the request); the command fails if Relay's receipt does not confirm it.
+
+Later status comes from Relay, keyed by the batch, as aggregate counts only
+(status counts, pending, skip reasons, template versions):
+
+```bash
+env SLACK_PENDING_REMINDER_OWNER_APPROVED_BATCH=<approved-batch-digest> \
+  python manage.py slack_pending_reminder --readback
+```
+
+Record the release, template version, cutoff, digest and those counts. Keep
 recipient addresses, vouch URLs and invitation URLs out of logs and reports.
 
-## Known Relay gaps (deployed endpoint, Relay `origin/main` 97b5dbb)
+## Withdraw the batch before delivery
 
-- No template version pin on the transient endpoint. Mitigated by refusing
-  the batch unless Relay's newest published version is the approved one; a
-  publish between that read and the submission would still render the newer
-  version.
-- No readback keyed by the transient list. After the synchronous
-  acknowledgement, status is only available per message or through
-  `GET /api/transactional/messages?since=` for the whole client.
-- No supported undo for created transient messages: cancel exists only for
-  campaigns. A submitted batch cannot be withdrawn through the API.
+```bash
+env SLACK_PENDING_REMINDER_OWNER_APPROVED_BATCH=<approved-batch-digest> \
+  python manage.py slack_pending_reminder --cancel
+```
 
-These are tracked with the Relay owner; none of them is worked around with
-per-recipient jobs.
+Relay withdraws every message of the batch it has not started sending (they
+become skipped with reason `batch_cancelled` and are never handed to the
+provider). Messages already sending or sent are reported as
+`not_cancellable_count`. Repeating the cancel changes nothing.
+
+## Relay support
+
+The pin, the batch readback (`GET /api/transient-recipient-lists/batches/<key>`)
+and the cancel (`POST .../batches/<key>/cancel`) need the Relay release that
+adds transient batch controls. Against an older Relay, the submission is still
+guarded by the newest-published-version check above, the receipt check fails
+after Relay accepted the batch, and readback and cancel return an error.

@@ -69,6 +69,7 @@ class FakeTransientRelay:
                 "member_count": members if self.member_count is None else self.member_count,
             },
             "template_key": payload["template_key"],
+            "template_version": payload.get("template_version"),
             "idempotency_key": payload["idempotency_key"],
             "created_count": members,
             "enqueued_count": members,
@@ -279,6 +280,7 @@ class PendingReminderTests(TestCase):
                     "member_count": len(body["members"]),
                 },
                 "template_key": body["template_key"],
+                "template_version": body.get("template_version"),
                 "idempotency_key": body["idempotency_key"],
                 "created_count": 2,
                 "enqueued_count": 2,
@@ -307,11 +309,77 @@ class PendingReminderTests(TestCase):
         )
         self.assertEqual(body["list"], {"key": key, "name": "Slack pending request follow-up"})
         self.assertEqual(body["idempotency_key"], key)
+        self.assertEqual(body["template_version"], 3)
         self.assertNotIn("category_tag", body)
         self.assertEqual(
             {member["email"] for member in body["members"]},
             {application.user.email, other.user.email},
         )
+
+    def test_a_receipt_without_the_pinned_version_is_an_error(self):
+        self.application("pending")
+        self.publish()
+        cutoff = timezone.now()
+        relay = FakeTransientRelay()
+        unpinned = relay.submit
+
+        def submit(**payload):
+            return unpinned(**payload) | {"template_version": None}
+
+        relay.submit = submit
+        with (
+            relay.installed(),
+            self.assertRaisesMessage(RelayCampaignError, "approved template version"),
+        ):
+            pending_reminder.enqueue(cutoff, self.approved_digest(cutoff))
+
+    def test_readback_and_cancel_address_the_approved_batch_only(self):
+        digest = "a" * 64
+        key = f"{PURPOSE}-{'a' * 32}"
+        calls = []
+
+        def fake_request(method, url, **kwargs):
+            calls.append((method, url, kwargs.get("json")))
+            response = Mock(status_code=200, content=b"{}")
+            response.json.return_value = {
+                "idempotency_key": key,
+                "message_count": 2,
+                "status_counts": {"skipped": 2},
+                "pending_count": 0,
+                "skip_reasons": {"batch_cancelled": 2},
+                "template_versions": [3],
+                "cancelled_count": 2,
+                "not_cancellable_count": 0,
+                "first_created_at": "2026-12-11T00:00:00Z",
+            }
+            return response
+
+        relay_settings = {
+            **settings.COMMUNITY_BASE,
+            "RELAY_BASE_URL": "https://relay.invalid",
+            "RELAY_API_KEY": "relay-test-key",
+        }
+        with (
+            override_settings(COMMUNITY_BASE=relay_settings),
+            patch("course_management.relay_campaigns.requests.request", side_effect=fake_request),
+            patch.dict("os.environ", {APPROVAL_ENV: digest}),
+        ):
+            read_out, cancel_out = StringIO(), StringIO()
+            call_command("slack_pending_reminder", readback=True, stdout=read_out)
+            call_command("slack_pending_reminder", cancel=True, stdout=cancel_out)
+            with self.assertRaisesMessage(CommandError, "Use one of"):
+                call_command("slack_pending_reminder", readback=True, cancel=True)
+        base = "https://relay.invalid/api/transient-recipient-lists/batches/"
+        self.assertEqual(
+            [(method, url) for method, url, _ in calls],
+            [("GET", base + key), ("POST", base + key + "/cancel")],
+        )
+        cancelled = json.loads(cancel_out.getvalue())
+        self.assertEqual(cancelled["batch_key"], key)
+        self.assertEqual(cancelled["cancelled_count"], 2)
+        self.assertEqual(cancelled["skip_reasons"], {"batch_cancelled": 2})
+        self.assertNotIn("first_created_at", cancelled)
+        self.assertEqual(json.loads(read_out.getvalue())["status_counts"], {"skipped": 2})
 
     def test_an_unacknowledged_submission_is_an_error(self):
         self.application("pending")

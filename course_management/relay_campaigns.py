@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from urllib.parse import quote
 
 import requests
 from community_base.kernel.conf import get as get_cb_setting
@@ -99,9 +100,13 @@ def submit_transient_list(
     context: dict | None = None,
     category: str = "",
     audience: str | None = None,
+    template_version: int | None = None,
     session=None,
 ) -> dict:
-    """Submit a transient recipient list and all members in ONE request to Relay."""
+    """Submit a transient recipient list and all members in ONE request to Relay.
+
+    ``template_version`` pins every message to exactly that published version.
+    """
     payload = {
         "audience": audience or get_cb_setting("RELAY_AUDIENCE") or DEFAULT_AUDIENCE,
         "client": get_cb_setting("RELAY_CLIENT"),
@@ -113,10 +118,31 @@ def submit_transient_list(
     }
     if category:
         payload["category_tag"] = category
+    if template_version is not None:
+        payload["template_version"] = template_version
     return _relay_request(
         "POST",
         "/api/transient-recipient-lists/transactional-send",
         payload=payload,
+        session=session,
+    )
+
+
+def get_transient_batch(idempotency_key: str, *, session=None) -> dict:
+    """Relay's aggregate counts for one transient batch (no recipient data)."""
+    return _relay_request(
+        "GET",
+        f"/api/transient-recipient-lists/batches/{quote(idempotency_key, safe='')}",
+        session=session,
+    )
+
+
+def cancel_transient_batch(idempotency_key: str, *, session=None) -> dict:
+    """Withdraw every message of one transient batch that Relay has not started sending."""
+    return _relay_request(
+        "POST",
+        f"/api/transient-recipient-lists/batches/{quote(idempotency_key, safe='')}/cancel",
+        payload={},
         session=session,
     )
 

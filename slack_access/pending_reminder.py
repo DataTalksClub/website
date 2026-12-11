@@ -17,7 +17,12 @@ from core.mail_context import site_name
 from core.mail_templates import override_loader
 from core.models import MailTemplatePublication
 from core.runtime_config import get_bool_setting
-from course_management.relay_campaigns import RelayCampaignError, submit_transient_list
+from course_management.relay_campaigns import (
+    RelayCampaignError,
+    cancel_transient_batch,
+    get_transient_batch,
+    submit_transient_list,
+)
 
 from . import services
 from .models import Application, Decision, LinkedInEvidence, Membership
@@ -132,14 +137,18 @@ def snapshot(cutoff):
 
 def batch_key(batch):
     """Relay's list and idempotency key: bound to the approved batch, nothing personal."""
-    return f"{PURPOSE}-{batch.approval_digest[:32]}"
+    return key_for_digest(batch.approval_digest)
+
+
+def key_for_digest(approved_digest):
+    return f"{PURPOSE}-{approved_digest[:32]}"
 
 
 def relay_published_version():
     """The newest version Relay holds for the reminder template.
 
-    The transient-list endpoint renders the latest published version and takes
-    no version pin, so the batch is only submitted while that is the approved one.
+    The submission also pins the approved version; this check keeps the batch
+    from going out while Relay already holds a newer, unapproved version.
     """
 
     from community_base.mail.relay import configured_client
@@ -201,6 +210,7 @@ def enqueue(cutoff, approved_digest):
             idempotency_key=key,
             context={"request_url": batch.request_url, "site_name": site_name()},
             members=members,
+            template_version=batch.template_version,
         )
     transient_list = receipt.get("transient_recipient_list")
     if (
@@ -211,6 +221,8 @@ def enqueue(cutoff, approved_digest):
         or transient_list.get("member_count") != len(members)
     ):
         raise RelayCampaignError("Relay did not acknowledge the reminder batch.")
+    if receipt.get("template_version") != batch.template_version:
+        raise RelayCampaignError("Relay did not confirm the approved template version.")
     return {
         "batch_key": key,
         "members": len(members),
@@ -225,3 +237,32 @@ def enqueue(cutoff, approved_digest):
             if isinstance(receipt.get(name), int)
         },
     }
+
+
+#: Counts Relay reports for a batch; nothing per recipient.
+READBACK_FIELDS = (
+    "message_count",
+    "status_counts",
+    "pending_count",
+    "skip_reasons",
+    "template_versions",
+    "cancelled_count",
+    "not_cancellable_count",
+)
+
+
+def _batch_counts(key, response):
+    counts = {name: response[name] for name in READBACK_FIELDS if name in response}
+    return {"batch_key": key, **counts}
+
+
+def readback(approved_digest):
+    """Relay's aggregate delivery status for the approved batch."""
+    key = key_for_digest(approved_digest)
+    return _batch_counts(key, get_transient_batch(key))
+
+
+def cancel(approved_digest):
+    """Withdraw every message of the approved batch that Relay has not started sending."""
+    key = key_for_digest(approved_digest)
+    return _batch_counts(key, cancel_transient_batch(key))
