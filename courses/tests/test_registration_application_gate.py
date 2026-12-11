@@ -52,11 +52,9 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         response = self.client.get(self.campaign_url())
 
         self.assertEqual(response.status_code, 200)
-        # Approved copy (t4334u/t4336u): exactly two paragraphs, no heading.
+        # Approved copy (t4334u/t4336u), no heading.
         self.assertContains(response, "Applications are currently open for the 2026 cohort.")
         self.assertContains(response, "The course is medium to advanced.")
-        self.assertContains(response, "capstone project due")
-        self.assertContains(response, "Fri 15 Jan 2027.")
         self.assertNotContains(response, "Limited seats")
         self.assertNotContains(response, "acceptance is not")
 
@@ -92,7 +90,25 @@ class RegistrationApplicationGateTests(RegistrationCampaignBase):
         )
         self.assertNotIn("open until", callout)
         self.assertNotIn("Nov 2026", callout)
-        self.assertEqual(callout.count("<p"), 2)
+        self.assertEqual(callout.count("<p"), 1)
+
+    def test_shared_application_callout_carries_no_course_schedule(self):
+        # The callout is shared by every application-review course (intake
+        # 64a4d6de): a hard-coded MediaGen timetable went stale (five weeks,
+        # a past Q&A, a guessed project date) and leaked into other courses.
+        callout = self.callout()
+
+        for stale in (
+            "Four modules",
+            "five weeks",
+            "Q&amp;A",
+            "Tue 10 Nov",
+            "Mon 16 Nov",
+            "capstone",
+            "15 Jan",
+            "8–10 hours",
+        ):
+            self.assertNotIn(stale, callout)
 
     def test_application_callout_names_the_campaigns_own_cohort(self):
         # Never a hard-coded cohort: another edition's campaign says its own.

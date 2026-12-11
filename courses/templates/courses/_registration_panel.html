@@ -30,7 +30,9 @@
   The application callout says applications are open only while they are: it
   sits in the section an active application campaign draws, so it goes with
   the form when the campaign closes (no cutoff date is published here; the
-  cohort is the campaign's own, never a hard-coded one).
+  cohort is the campaign's own, never a hard-coded one).  It is shared by
+  every application-review course, so it carries no schedule: module count,
+  weeks, Q&A and project dates belong to the course's own copy and FAQ.
 {% endcomment %}
 {% if registration_requires_approval and registration_state != "done" %}
   <div class="callout callout-info registration-application" role="note">
@@ -40,11 +42,6 @@
       HTTP APIs and the command line. The course is medium to advanced.
       Approved late joiners can use the recordings and submit work that is
       still open.
-    </p>
-    <p class="registration-note">
-      It's free. Four modules over five weeks, about 8–10 hours a week. Live
-      Q&amp;A on Tue 10 Nov, first module on Mon 16 Nov, capstone project due
-      Fri 15 Jan 2027.
     </p>
   </div>
 {% endif %}
