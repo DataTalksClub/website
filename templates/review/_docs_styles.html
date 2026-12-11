@@ -663,7 +663,7 @@
   margin-bottom: var(--space-head);
 }
 
-/* --- the foot of an article: the edit link, then previous / next ---------- */
+/* --- the foot of an article: the edit link, then the shared prev/next row --- */
 
 .docs-edit-note {
   margin-top: var(--space-6);
@@ -677,40 +677,10 @@
   min-height: 2.75rem;
 }
 
-.docs-pager {
-  border-top: var(--seam);
-  display: grid;
-  gap: var(--space-4) var(--space-5);
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin-top: var(--space-4);
-  padding-top: var(--space-5);
-}
-
-.docs-pager-link {
-  color: var(--ink);
-  display: grid;
-  gap: 0.15rem;
-  min-height: 2.75rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  text-decoration: none;
-}
-
-.docs-pager-link strong {
-  font-size: 1rem;
-}
-
-.docs-pager-link:hover strong {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-/* Next keeps the right-hand column even when there is no previous, so the two
-   directions never swap sides down a guide. */
-.docs-pager-next {
-  grid-column: 2;
-  text-align: right;
-}
+/* Previous/next is the course lesson pages' own reading row
+   (`core/_reading_nav.html`, styled by `courses/_module_rail_styles.html`,
+   included above): two equal columns on desktop so a long title is cut inside
+   its own column, a full-width stack on phones. No docs-local copy. */
 
 @media (max-width: 47.99rem) {
   .docs-chapter {
@@ -757,15 +727,6 @@
 
   .card-grid-3.docs-cards {
     gap: var(--space-4);
-  }
-
-  .docs-pager {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .docs-pager-next {
-    grid-column: 1;
-    text-align: left;
   }
 
   /* The marker keeps its rail on a phone rather than stacking into a full-width

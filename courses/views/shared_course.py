@@ -532,6 +532,13 @@ def shared_lesson_view(
             "next_lesson": next_lesson,
             "previous_lesson_url": (lesson_path(previous_lesson) if previous_lesson else ""),
             "next_lesson_url": (lesson_path(next_lesson) if next_lesson else ""),
+            # The shared reading row (`core/_reading_nav.html`) takes plain
+            # strings: an `{% include %}` argument cannot traverse a missing
+            # neighbor the way `{{ }}` can, so the titles travel beside the
+            # lesson objects, empty when there is no neighbor.
+            "previous_lesson_title": previous_lesson.title if previous_lesson else "",
+            "next_lesson_title": next_lesson.title if next_lesson else "",
+            "terminal_homework_title": (rail_homework.title if rail_homework else ""),
             "module_url": module_path,
             "terminal_homework": rail_homework,
             "homework_url": _homework_url(course, module, delivery),

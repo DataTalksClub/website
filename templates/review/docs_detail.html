@@ -180,28 +180,17 @@
         </p>
       {% endif %}
 
+      {% comment %}
+        Previous and next read the guide in the sidebar's own order -- the
+        guide, its pages, and the pages of the open group -- so the row never
+        names a page the rail hides (owner, 2026-12-11: from Brand Assets,
+        Previous read "Suspicious Job Postings", a nested child of the closed
+        Jobs group, instead of "Jobs"). Both directions are the shared reading
+        row (`core/_reading_nav.html`), the same buttons the course lesson
+        pages draw, with the title the sidebar shows.
+      {% endcomment %}
       {% if docs_guide_previous or docs_guide_next %}
-        {% comment %}
-          Previous and next read the guide in its own order, so they continue
-          across a section boundary instead of dead-ending at the last page of a
-          group.  Three bordered cards -- the heaviest block on a reading page,
-          one of them a second copy of the breadcrumb -- are gone: the trail and
-          the rail are the way up.
-        {% endcomment %}
-        <nav class="docs-pager" aria-label="Pages in {{ docs_rail.root.title }}">
-          {% if docs_guide_previous %}
-            <a class="docs-pager-link" href="{{ docs_guide_previous.public_path }}">
-              <span class="mono-label">Previous</span>
-              <strong>← {{ docs_guide_previous.title }}</strong>
-            </a>
-          {% endif %}
-          {% if docs_guide_next %}
-            <a class="docs-pager-link docs-pager-next" href="{{ docs_guide_next.public_path }}">
-              <span class="mono-label">Next</span>
-              <strong>{{ docs_guide_next.title }} →</strong>
-            </a>
-          {% endif %}
-        </nav>
+        {% include "core/_reading_nav.html" with nav_class="lesson-nav" nav_label="Pages in "|add:docs_rail.root.title prev_href=docs_guide_previous_url prev_label=docs_guide_previous_title prev_prefix="←" prev_aria="Previous page: "|add:docs_guide_previous_title next_href=docs_guide_next_url next_label=docs_guide_next_title next_suffix="→" next_aria="Next page: "|add:docs_guide_next_title %}
       {% endif %}
     </div>
   </div>

@@ -193,6 +193,14 @@ def _docs_detail_context(
         "docs_next": following,
         "docs_guide_previous": guide_previous,
         "docs_guide_next": guide_following,
+        # The shared reading row (`core/_reading_nav.html`) takes plain
+        # strings: an `{% include %}` argument cannot traverse a missing
+        # neighbor the way `{{ }}` can, so the titles and paths travel beside
+        # the neighbor dicts, empty when there is no neighbor.
+        "docs_guide_previous_title": guide_previous["title"] if guide_previous else "",
+        "docs_guide_previous_url": (guide_previous["public_path"] if guide_previous else ""),
+        "docs_guide_next_title": guide_following["title"] if guide_following else "",
+        "docs_guide_next_url": guide_following["public_path"] if guide_following else "",
         "primary_navigation_current": "docs",
     }
 

@@ -676,6 +676,11 @@ def module_homework_view(
             "submission_recorded_message": submission_recorded_message,
             "module_url": reverse("shared_module", args=[course.slug, module.slug]),
             "previous_lesson": previous_lesson,
+            # The shared reading row (`core/_reading_nav.html`) takes plain
+            # strings: an `{% include %}` argument cannot traverse a missing
+            # neighbor the way `{{ }}` can, so the title travels beside the
+            # lesson object, empty when there is no previous lesson.
+            "previous_lesson_title": previous_lesson.title if previous_lesson else "",
             "previous_lesson_url": (
                 reverse("shared_lesson", args=[course.slug, module.slug, previous_lesson.slug])
                 if previous_lesson

@@ -483,8 +483,9 @@ class DocsDetailNavigationTests(TestCase):
     def test_previous_and_next_continue_across_a_group_boundary(self) -> None:
         tree = three_level_tree()
 
-        # Sibling order dead-ended at the last page of a group; guide order
-        # carries on into the next group's own page.
+        # A closed group's pages are not in the sidebar, so they are not in
+        # the row either: the last page of a group hands on to the next
+        # group's own page.
         _previous, following = docs_guide_sequence(tree, "/docs/guide/section-a/leaf-2/")
         assert following is not None
         self.assertEqual(following["public_path"], "/docs/guide/section-b/")
@@ -500,16 +501,98 @@ class DocsDetailNavigationTests(TestCase):
         assert previous is not None
         self.assertEqual(previous["public_path"], "/docs/guide/")
 
-    def test_the_article_foot_offers_the_pager_and_the_edit_link(self) -> None:
-        page = docs_page(LEAF)
-        assert page is not None
-        body = page_body(self.client, LEAF)
+    def test_previous_skips_a_closed_group_nested_pages(self) -> None:
+        # Owner, 2026-12-11: from Brand Assets, Previous read "Suspicious Job
+        # Postings" -- a nested child of the closed Jobs group -- instead of
+        # "Jobs", the sidebar's own previous entry. The row walks the rail, so
+        # a page the rail hides is never a neighbor; the labels are the rail's
+        # own navigation titles.
+        tree = three_level_tree()
 
-        self.assertIn('class="docs-pager"', body)
-        self.assertIn("Previous", body)
-        self.assertIn("Next", body)
+        previous, _following = docs_guide_sequence(tree, "/docs/guide/section-b/")
+        assert previous is not None
+        self.assertEqual(previous["public_path"], "/docs/guide/section-a/")
+        self.assertEqual(previous["title"], "Section A")
+
+    def test_a_nested_page_keeps_its_siblings(self) -> None:
+        # The open group's pages are in the sidebar, so they stay in the row:
+        # the last leaf of a group still hands on to the next group.
+        tree = three_level_tree()
+
+        previous, following = docs_guide_sequence(tree, "/docs/guide/section-a/leaf-2/")
+        assert previous is not None
+        assert following is not None
+        self.assertEqual(previous["public_path"], "/docs/guide/section-a/leaf-1/")
+        self.assertEqual(previous["title"], "Leaf 1")
+        self.assertEqual(following["public_path"], "/docs/guide/section-b/")
+        self.assertEqual(following["title"], "Section B")
+
+    def test_a_page_deeper_than_the_rail_keeps_depth_first_neighbors(self) -> None:
+        # The rail opens one level; a page below that is nowhere in it, so it
+        # falls back to the guide's depth-first order rather than losing the row.
+        def page(path: str, title: str, parent: str | None) -> dict[str, object]:
+            return {
+                "source_path": f"{path.strip('/').replace('/', '-') or 'index'}.md",
+                "public_path": path,
+                "title": title,
+                "parent_path": parent,
+            }
+
+        tree = _tree(
+            (
+                page(DOCS_ROOT_PATH, "Documentation", None),
+                page("/docs/area/", "Area", None),
+                page("/docs/guide/", "Guide", "/docs/area/"),
+                page("/docs/guide/section-a/", "Section A", "/docs/guide/"),
+                page(
+                    "/docs/guide/section-a/leaf-2/",
+                    "Leaf 2",
+                    "/docs/guide/section-a/",
+                ),
+                page(
+                    "/docs/guide/section-a/leaf-2/deep/",
+                    "Deep",
+                    "/docs/guide/section-a/leaf-2/",
+                ),
+                page("/docs/guide/section-b/", "Section B", "/docs/guide/"),
+            )
+        )
+
+        previous, following = docs_guide_sequence(tree, "/docs/guide/section-a/leaf-2/deep/")
+        assert previous is not None
+        assert following is not None
+        self.assertEqual(previous["public_path"], "/docs/guide/section-a/leaf-2/")
+        self.assertEqual(following["public_path"], "/docs/guide/section-b/")
+
+    def test_the_article_foot_shares_the_lesson_pages_prev_next_row(self) -> None:
+        response = self.client.get(LEAF)
+        previous = response.context["docs_guide_previous"]
+        following = response.context["docs_guide_next"]
+        body = response.content.decode("utf-8").split("</head>", 1)[1]
+
+        # One shared row, not a docs-local pager: the lesson pages' own
+        # navigation, with the arrow outside the one-line cut.
+        self.assertIn('class="lesson-nav"', body)
+        self.assertNotIn("docs-pager", body)
+        navigation = body.split('class="lesson-nav"', 1)[1].split("</nav>", 1)[0]
+        # The arrow is the label's affix, never the first or last character of
+        # its text: the stylesheet cuts `.cta-label` to one line with an
+        # ellipsis and keeps the affix outside that cut, like the lesson pages.
+        self.assertIn('<span class="cta-affix">', navigation)
+        self.assertIn('<span class="cta-label">', navigation)
+        for neighbor, direction in (
+            (previous, "Previous page"),
+            (following, "Next page"),
+        ):
+            if neighbor is None:
+                continue
+            self.assertIn(f'href="{neighbor["public_path"]}"', navigation)
+            self.assertIn(f'aria-label="{direction}: {neighbor["title"]}"', navigation)
+            self.assertIn(neighbor["title"], navigation)
         # `edit_url` has been in the page data since the first sync and was drawn
         # nowhere: a documentation page nobody can correct stays wrong.
+        page = docs_page(LEAF)
+        assert page is not None
         self.assertIn(f'href="{page["edit_url"]}"', body)
         self.assertIn("Edit this page on GitHub", body)
 

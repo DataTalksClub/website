@@ -100,22 +100,16 @@
               </p>
             {% endif %}
 
-            <nav class="lesson-nav" aria-label="Module reading navigation">
-                {% if previous_lesson %}
-                  {% include "core/_button.html" with href=previous_lesson_url label=previous_lesson.title label_prefix="←" variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
-                {% else %}
-                  {% include "core/_button.html" with href=module_url label="← Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:module.display_title %}
-                {% endif %}
-                {% if next_lesson %}
-                  <div class="lesson-nav-next">
-                    {% include "core/_button.html" with href=next_lesson_url label=next_lesson.title label_suffix="→" variant="secondary" compact=True aria_label="Next lesson: "|add:next_lesson.title %}
-                  </div>
-                {% elif terminal_homework and homework_url %}
-                  <div class="lesson-nav-next">
-                    {% include "core/_button.html" with href=homework_url label="Continue to homework →" variant="primary" compact=True aria_label="Continue to terminal homework: "|add:terminal_homework.title %}
-                  </div>
-                {% endif %}
-            </nav>
+            {% comment %}
+              Both directions are the shared reading row (`core/_reading_nav.html`),
+              the same navigation the documentation pages draw: the previous
+              lesson, or the module overview when there is none, and the next
+              lesson, or the terminal homework when the lesson is the last one.
+              The arrow is the label's affix rather than its first character: a
+              long title is cut to one line with an ellipsis and the arrow stays
+              outside the cut.
+            {% endcomment %}
+            {% include "core/_reading_nav.html" with nav_class="lesson-nav" nav_label="Module reading navigation" prev_href=previous_lesson_url prev_label=previous_lesson_title prev_prefix="←" prev_aria="Previous lesson: "|add:previous_lesson_title prev_fallback_href=module_url prev_fallback_label="← Module overview" prev_fallback_aria="Back to module overview: "|add:module.display_title next_href=next_lesson_url next_label=next_lesson_title next_suffix="→" next_aria="Next lesson: "|add:next_lesson_title next_fallback_href=homework_url next_fallback_label="Continue to homework →" next_fallback_variant="primary" next_fallback_aria="Continue to terminal homework: "|add:terminal_homework_title %}
           </div>
           {% include "courses/_shared_module_rail.html" with current_lesson=lesson %}
         </div>

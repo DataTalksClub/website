@@ -223,14 +223,12 @@
               </section>
             {% endif %}
 
-            <nav class="lesson-nav" aria-label="Module reading navigation">
-              {% if previous_lesson %}
-                {% include "core/_button.html" with href=previous_lesson_url label=previous_lesson.title label_prefix="←" variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
-              {% endif %}
-              <div class="lesson-nav-next">
-                {% include "core/_button.html" with href=module_url label="Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:module.title %}
-              </div>
-            </nav>
+            {% comment %}
+              The shared reading row (`core/_reading_nav.html`), the same
+              navigation the lesson and documentation pages draw: the previous
+              lesson when there is one, and the module overview on the right.
+            {% endcomment %}
+            {% include "core/_reading_nav.html" with nav_class="lesson-nav" nav_label="Module reading navigation" prev_href=previous_lesson_url prev_label=previous_lesson_title prev_prefix="←" prev_aria="Previous lesson: "|add:previous_lesson_title next_href=module_url next_label="Module overview" next_aria="Back to module overview: "|add:module.title %}
           </div>
           {% include "courses/_shared_module_rail.html" with current_homework=homework %}
         </div>

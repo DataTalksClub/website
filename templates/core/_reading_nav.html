@@ -1,0 +1,31 @@
+{% comment %}
+  One prev/next reading row for documentation pages and course lesson pages
+  (`review/docs_detail.html`, `courses/shared_lesson.html`,
+  `courses/module_homework.html`): the course lesson navigation, so both page
+  families render the same buttons and cut long titles the same way.
+
+  `nav_class` names the row (`lesson-nav`); the next slot is
+  `{{ nav_class }}-next`. `prev_*` and `next_*` draw the two buttons through
+  the canonical `core/_button.html` -- the arrow is the label's affix, which
+  is what keeps it outside the one-line ellipsis cut. `prev_fallback_*` and
+  `next_fallback_*` draw in their place when the main href is empty (the
+  module-overview way back, the terminal-homework way on). The next slot is
+  drawn only when one of its hrefs is set, so a last lesson without homework
+  keeps the single-button row it has today.
+{% endcomment %}
+<nav class="{{ nav_class }}" aria-label="{{ nav_label }}">
+  {% if prev_href %}
+    {% include "core/_button.html" with href=prev_href label=prev_label label_prefix=prev_prefix label_suffix=prev_suffix variant=prev_variant|default:"secondary" compact=True aria_label=prev_aria %}
+  {% elif prev_fallback_href %}
+    {% include "core/_button.html" with href=prev_fallback_href label=prev_fallback_label label_prefix=prev_fallback_prefix label_suffix=prev_fallback_suffix variant=prev_fallback_variant|default:"secondary" compact=True aria_label=prev_fallback_aria %}
+  {% endif %}
+  {% if next_href or next_fallback_href %}
+    <div class="{{ nav_class }}-next">
+      {% if next_href %}
+        {% include "core/_button.html" with href=next_href label=next_label label_prefix=next_prefix label_suffix=next_suffix variant=next_variant|default:"secondary" compact=True aria_label=next_aria %}
+      {% elif next_fallback_href %}
+        {% include "core/_button.html" with href=next_fallback_href label=next_fallback_label label_prefix=next_fallback_prefix label_suffix=next_fallback_suffix variant=next_fallback_variant|default:"secondary" compact=True aria_label=next_fallback_aria %}
+      {% endif %}
+    </div>
+  {% endif %}
+</nav>

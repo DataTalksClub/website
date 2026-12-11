@@ -312,24 +312,11 @@ def _preorder(item: DocsNavigationItem) -> tuple[DocsNavigationItem, ...]:
     return (item, *(entry for child in item.children for entry in _preorder(child)))
 
 
-def docs_guide_sequence(
-    tree: DocsNavigationTree,
-    public_path: str,
+def _guide_neighbors(
+    order: tuple[DocsNavigationItem, ...], public_path: str
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    """Return the previous and next page in reading order *within the guide*.
+    """The pages before and after one page in an explicit reading order."""
 
-    Sibling order alone dead-ended at every group boundary: the last page of
-    Zoomcamp Logistics' Start Here had no next, though Communication is plainly
-    what follows, and a course family's last page had none either.  Reading the
-    guide in its own depth-first order continues across those boundaries and
-    still stops at the guide's edge -- inventing a "next course" would be worse
-    than offering none.
-    """
-
-    root = docs_guide_root(tree, public_path)
-    if root is None:
-        return None, None
-    order = _preorder(root)
     paths = [item.public_path for item in order]
     if public_path not in paths:
         return None, None
@@ -337,6 +324,37 @@ def docs_guide_sequence(
     previous = dict(order[index - 1].page) if index else None
     following = dict(order[index + 1].page) if index + 1 < len(order) else None
     return previous, following
+
+
+def docs_guide_sequence(
+    tree: DocsNavigationTree,
+    public_path: str,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return the previous and next page in the order the sidebar shows.
+
+    The sequence is the guide itself, its pages, and the pages of the open
+    group -- the same entries the rail draws -- so the row continues across a
+    group boundary instead of dead-ending at the last page of a group, and so
+    it never names a page the rail hides (owner, 2026-12-11: from Brand
+    Assets, Previous read "Suspicious Job Postings", a nested child of the
+    closed Jobs group, instead of "Jobs"). A page deeper than the rail's one
+    open level keeps its depth-first neighbors, with the same titles.
+    """
+
+    rail = docs_rail(tree, public_path)
+    if rail is None:
+        return None, None
+    order = [rail.root]
+    for unit in rail.units:
+        order.append(unit.item)
+        if unit.is_open:
+            order.extend(child.item for child in unit.children)
+    if public_path not in {item.public_path for item in order}:
+        root = docs_guide_root(tree, public_path)
+        if root is None:
+            return None, None
+        return _guide_neighbors(_preorder(root), public_path)
+    return _guide_neighbors(tuple(order), public_path)
 
 
 @dataclass(frozen=True, slots=True)
