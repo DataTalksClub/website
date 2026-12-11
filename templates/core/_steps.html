@@ -42,7 +42,7 @@
         {% endif %}
         {% if step.when %}
           <p class="steps-when{% if step.when.past %} is-past{% endif %}">
-            <span class="steps-when-date"><span class="sr-only">Deadline:</span> {% if step.when.past %}<span class="sr-only">passed </span>{% endif %}{{ step.when.text }}</span>
+            <span class="steps-when-date"><span class="sr-only">{% if step.when.is_range %}Dates:{% else %}Deadline:{% endif %}</span> {% if step.when.past %}<span class="sr-only">passed </span>{% endif %}{{ step.when.text }}</span>
             {% if step.when.note %}
               <span class="steps-when-note">· {{ step.when.note }}</span>
             {% endif %}

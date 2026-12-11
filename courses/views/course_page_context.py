@@ -39,6 +39,7 @@ from courses.course_page_content import (
     family_story_rows,
     family_syllabus_rows,
     merge_syllabus_rows_with_projects,
+    module_teaching_spans,
     split_current_edition,
     submission_progress,
 )
@@ -1410,6 +1411,7 @@ def _family_program_inputs(
     unit_due_dates: list,
     syllabus_rows,
     projects_by_cohort: dict,
+    campaign_markdown: str = "",
 ) -> tuple[list[ProgramUnit], list[ProgramUnit], tuple]:
     """The modules, stray homework and projects of the "Program and schedule" list.
 
@@ -1453,6 +1455,15 @@ def _family_program_inputs(
         )
         claimed: set[int] = set()
         modules = []
+        # A module with no homework still says when it runs, from the
+        # campaign's dated "Module N: ..." line, within the cohort's own span.
+        spans = {
+            number: (first, last)
+            for number, (first, last) in module_teaching_spans(campaign_markdown).items()
+            if schedule_cohort.start_date
+            and first >= schedule_cohort.start_date
+            and (schedule_cohort.end_date is None or last <= schedule_cohort.end_date)
+        }
         for position, module in enumerate(shared_modules, start=1):
             placement = placements.get(module.pk)
             homework = (
@@ -1463,13 +1474,16 @@ def _family_program_inputs(
             if homework is not None:
                 claimed.add(homework.pk)
             unit = family_syllabus_rows([module])[0]
+            number = module_number(module.slug, position)
+            span = spans.get(number) if homework is None else None
             modules.append(
                 ProgramUnit(
                     title=unit.title,
                     summary=unit.summary,
                     url=reverse("shared_module", args=[family.slug, module.slug]),
                     due=homework.due_date if homework is not None else None,
-                    number=str(module_number(module.slug, position)),
+                    number=str(number),
+                    span=span,
                 )
             )
         unclaimed = [homework for homework in homeworks if homework.pk not in claimed]
@@ -2051,6 +2065,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         unit_due_dates=unit_due_dates,
         syllabus_rows=syllabus_rows,
         projects_by_cohort=projects_by_cohort,
+        campaign_markdown=campaign.marketing_markdown if campaign is not None else "",
     )
     family_tools = tuple(tool.strip() for tool in (family.catalog_tools or ()) if str(tool).strip())
     default_seo_title = f"{family.title}: cohorts, syllabus and registration — DataTalks.Club"

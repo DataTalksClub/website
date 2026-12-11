@@ -777,6 +777,9 @@ class ProgramUnit:
     # False for an empty closed shell (no questions): its date still orders
     # the row but is no deadline anyone can meet, so none is shown.
     show_due: bool = True
+    # The module's own teaching range (first day, last day) when it has no
+    # homework deadline to show: a homework-less module still says when it runs.
+    span: tuple[date, date] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -788,6 +791,9 @@ class ScheduleDate:
     past: bool = False
     deadline_iso: str = ""
     note: str = ""
+    # A teaching range ("21–27 Dec"), never a deadline: read as "Dates", and
+    # never the "Next deadline".
+    is_range: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -828,6 +834,50 @@ class ProgramScheduleRow:
 
 
 PROGRAM_SCHEDULE_KIND = "program_schedule"
+
+_MONTHS = {
+    m: i
+    for i, m in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
+    )
+}
+_MODULE_SPAN_LINE = re.compile(
+    r"^\s*[-*]\s*module\s+(?P<number>\d+)\s*(?:\([^)]*\))?\s*:\s*"
+    r"(?:[a-z]{3}\s+)?(?P<d1>\d{1,2})(?:\s+(?P<m1>[a-z]{3}))?(?:\s+(?P<y1>\d{4}))?"
+    r"\s*[–-]\s*(?:[a-z]{3}\s+)?(?P<d2>\d{1,2})\s+(?P<m2>[a-z]{3})\s+(?P<y2>\d{4})\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def module_teaching_spans(markdown_text: str) -> dict[int, tuple[date, date]]:
+    """Module number -> (first, last day) from "Module N: Mon 21 – Sun 27 Dec 2026" lines."""
+
+    spans: dict[int, tuple[date, date]] = {}
+    for match in _MODULE_SPAN_LINE.finditer(markdown_text or ""):
+        end_month = _MONTHS.get(match["m2"].lower())
+        start_month = _MONTHS.get((match["m1"] or match["m2"]).lower())
+        if not end_month or not start_month:
+            continue
+        end_year = int(match["y2"])
+        start_year = int(match["y1"] or end_year - (1 if start_month > end_month else 0))
+        try:
+            spans[int(match["number"])] = (
+                date(start_year, start_month, int(match["d1"])),
+                date(end_year, end_month, int(match["d2"])),
+            )
+        except ValueError:
+            continue
+    return spans
+
+
+def schedule_span(first: date, last: date) -> str:
+    """ "21–27 Dec", "28 Dec – 3 Jan", or with years when they differ."""
+
+    if first.year != last.year:
+        return f"{first.strftime('%-d %b %Y')} – {last.strftime('%-d %b %Y')}"
+    if first.month != last.month:
+        return f"{first.strftime('%-d %b')} – {last.strftime('%-d %b')}"
+    return f"{first.day}–{last.strftime('%-d %b')}"
 
 
 def _first_project_due(project: FamilySyllabusRow):
@@ -984,6 +1034,31 @@ def family_program_schedule(
             )
             continue
         due = _as_date(item.due) if dated and item.show_due else None
+        if kind == "module" and dated and not due and item.span:
+            first, last = item.span
+            rows.append(
+                (
+                    ProgramScheduleRow(
+                        kind=kind,
+                        title=item.title,
+                        number=str(number),
+                        url=item.url,
+                        summary=item.summary,
+                        secondary_title="No separate homework",
+                        when_label="Teaching",
+                        when=ScheduleDate(
+                            label="Teaching",
+                            text=schedule_span(first, last),
+                            past=over or last < today,
+                            is_range=True,
+                        ),
+                        # A range is no deadline: it never becomes "Next deadline".
+                        done=over or last < today,
+                    ),
+                    [],
+                )
+            )
+            continue
         rows.append(
             (
                 ProgramScheduleRow(
@@ -1020,7 +1095,7 @@ def family_program_schedule(
         replace(
             row,
             is_next=index == next_index,
-            done=bool(days) and (over or all(day < today for day in days)),
+            done=row.done or (bool(days) and (over or all(day < today for day in days))),
         )
         for index, (row, days) in enumerate(rows)
     )

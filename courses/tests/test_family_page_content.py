@@ -575,6 +575,42 @@ class FamilyProgramScheduleTests(SimpleTestCase):
             (shell.kind, shell.when, shell.when_label, shell.done), ("homework", None, "", False)
         )
 
+    def test_a_homework_less_module_shows_its_teaching_range_not_a_deadline(self):
+        from courses.course_page_content import module_teaching_spans
+
+        spans = module_teaching_spans(
+            "- Module 3: Mon 14 – Sun 20 Dec 2026\n- Module 4: Mon 21 – Sun 27 Dec 2026\n"
+            "- Teaching ends: Sun 27 Dec 2026\n"
+        )
+        self.assertEqual(spans[4], (date(2026, 12, 21), date(2026, 12, 27)))
+        section = family_program_schedule(
+            cohort=_program_cohort(),
+            today=date(2026, 12, 9),
+            modules=(
+                ProgramUnit("One", due=date(2026, 12, 11), number="1"),
+                ProgramUnit("Four", number="4", span=spans[4]),
+            ),
+        )
+        assert section is not None
+
+        four = next(row for row in section.rows if row.title == "Four")
+        self.assertEqual(four.when.text, "21–27 Dec")
+        self.assertTrue(four.when.is_range)
+        self.assertEqual(four.secondary_title, "No separate homework")
+        self.assertFalse(four.is_next)
+
+    def test_a_span_crossing_a_month_or_year_names_both_ends(self):
+        from courses.course_page_content import module_teaching_spans, schedule_span
+
+        self.assertEqual(
+            schedule_span(date(2026, 12, 28), date(2027, 1, 3)), "28 Dec 2026 – 3 Jan 2027"
+        )
+        self.assertEqual(schedule_span(date(2026, 11, 30), date(2026, 12, 6)), "30 Nov – 6 Dec")
+        self.assertEqual(
+            module_teaching_spans("- Module 1 (three weeks): Mon 16 Nov – Sun 6 Dec 2026")[1],
+            (date(2026, 11, 16), date(2026, 12, 6)),
+        )
+
     def test_a_module_badge_is_the_modules_own_number(self):
         # ML Zoomcamp has no 07 module: 08-deep-learning is module 8 on the
         # rail, the module page and its homework, so the badge says 8 too.
