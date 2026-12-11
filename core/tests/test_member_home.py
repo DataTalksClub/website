@@ -487,6 +487,47 @@ class MemberHomeQueryBudgetTests(TestCase):
         self.assertEqual(body.count("Register for the next edition"), 5)
         self.assertEqual(body.count("1 of 5 modules submitted"), 5)
 
+    def test_a_cold_render_with_an_active_and_a_finished_cohort_reads_seven_statements(self):
+        """Intake b0ecee07: a member's first visit in the hour, shared public values warm.
+
+        The session and the account row are two of the seven; the rest is the
+        member's enrolments, registrations, one statement for their
+        submissions and lesson reads, the Slack check and the profile.
+        """
+
+        member = _member()
+        self.client.force_login(member)
+        future = timezone.now() + timedelta(days=5)
+        active = make_cohort(
+            make_family("cold-active", "Cold Active"),
+            2026,
+            start_date=date(2026, 1, 6),
+            homework_count=2,
+            project_count=1,
+        )
+        Homework.objects.filter(course=active).update(
+            state=HomeworkState.OPEN.value, due_date=future
+        )
+        enrollment = Enrollment.objects.create(student=member, course=active)
+        Submission.objects.create(
+            homework=Homework.objects.filter(course=active).earliest("id"),
+            student=member,
+            enrollment=enrollment,
+        )
+        family = make_family("cold-finished", "Cold Finished")
+        finished = make_cohort(family, 2024, start_date=date(2024, 1, 6))
+        finished.finished = True
+        finished.registration_url = "https://courses.datatalks.club/register/cold-finished/"
+        finished.save(update_fields=["finished", "registration_url"])
+        RegistrationCampaign.objects.create(slug="cold-finished", title=family.title)
+        Enrollment.objects.create(student=member, course=finished, total_score=50)
+
+        self._queries(reverse("home"))  # warms the shared public values
+        self.assertLessEqual(self._queries(reverse("home")), 7)
+        body = self.client.get(reverse("home")).content.decode()
+        self.assertIn("Register for the next edition", body)
+        self.assertIn("1 of 3 modules submitted", body)
+
     def test_batched_progress_and_deadlines_match_the_cohort_page_rules(self):
         member = _member()
         self.client.force_login(member)

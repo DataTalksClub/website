@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import BooleanField, CharField, F, Q, Value
 from django.urls import reverse
 from django.utils import timezone
 
@@ -254,8 +254,153 @@ def my_cohorts(user) -> list[Cohort]:
     )
 
 
-def resume_targets_for_cohorts(user, cohorts: list[Cohort]) -> dict[int, tuple[str, str]]:
-    """Batch ``resume_target`` across ``cohorts`` in at most two queries."""
+@dataclass(frozen=True, slots=True)
+class _PublicHomework:
+    id: int
+    course_id: int
+    slug: str
+    title: str
+    state: str
+    due_date: object
+
+
+@dataclass(frozen=True, slots=True)
+class _PublicProject:
+    id: int
+    course_id: int
+    slug: str
+    title: str
+    state: str
+    submission_due_date: object
+    peer_review_due_date: object
+
+
+@dataclass(frozen=True, slots=True)
+class _PublicUnit:
+    id: int
+    module_slug: str
+    slug: str
+
+
+def _public_cohort_work(
+    cohort_id: int,
+) -> tuple[tuple[_PublicHomework, ...], tuple[_PublicProject, ...]]:
+    """A cohort's homework and projects, the same for every viewer (keyed by cohort id)."""
+
+    def build():
+        homeworks = tuple(
+            _PublicHomework(h.id, h.course_id, h.slug, h.title, h.state, h.due_date)
+            for h in Homework.objects.filter(course_id=cohort_id)
+            .only("id", "course_id", "slug", "title", "state", "due_date")
+            .order_by("due_date", "id")
+        )
+        projects = tuple(
+            _PublicProject(
+                p.id,
+                p.course_id,
+                p.slug,
+                p.title,
+                p.state,
+                p.submission_due_date,
+                p.peer_review_due_date,
+            )
+            for p in Project.objects.filter(course_id=cohort_id)
+            .only(
+                "id",
+                "course_id",
+                "slug",
+                "title",
+                "state",
+                "submission_due_date",
+                "peer_review_due_date",
+            )
+            .order_by("id")
+        )
+        return homeworks, projects
+
+    return shared_public_value("member-home-cohort-work", build, parts=(cohort_id,))
+
+
+def _public_cohort_units(cohort_id: int) -> tuple[_PublicUnit, ...]:
+    """A cohort's units in reading order, the same for every viewer (keyed by cohort id)."""
+
+    def build():
+        return tuple(
+            _PublicUnit(unit.id, unit.module.slug, unit.slug)
+            for unit in Unit.objects.filter(module__cohort_id=cohort_id)
+            .select_related("module")
+            .order_by("module__position", "position")
+        )
+
+    return shared_public_value("member-home-cohort-units", build, parts=(cohort_id,))
+
+
+@dataclass(frozen=True)
+class LearnerMarks:
+    """What one member has submitted or read across some cohorts."""
+
+    homework_ids: frozenset[int] = frozenset()
+    project_ids: frozenset[int] = frozenset()
+    handed_in_project_ids: frozenset[int] = frozenset()
+    read_unit_ids: frozenset[int] = frozenset()
+
+
+def learner_marks(user, cohort_ids) -> LearnerMarks:
+    """The member's homework and project submissions and read units, in one statement."""
+
+    ids = sorted(set(cohort_ids))
+    if not ids:
+        return LearnerMarks()
+
+    def tag(kind: str) -> Value:
+        return Value(kind, output_field=CharField())
+
+    def flag(value: bool) -> Value:
+        return Value(value, output_field=BooleanField())
+
+    homework = (
+        Submission.objects.filter(student=user, homework__course_id__in=ids)
+        .order_by()
+        .annotate(kind=tag("h"), ref=F("homework_id"), flag=flag(False))
+        .values_list("kind", "ref", "flag")
+    )
+    projects = (
+        ProjectSubmission.objects.filter(student=user, project__course_id__in=ids)
+        .order_by()
+        .annotate(kind=tag("p"), ref=F("project_id"), flag=F("volunteer_review_only"))
+        .values_list("kind", "ref", "flag")
+    )
+    reads = (
+        UnitReadState.objects.filter(user=user, unit__module__cohort_id__in=ids)
+        .order_by()
+        .annotate(kind=tag("u"), ref=F("unit_id"), flag=flag(False))
+        .values_list("kind", "ref", "flag")
+    )
+    homework_ids: set[int] = set()
+    project_ids: set[int] = set()
+    handed_in: set[int] = set()
+    read_units: set[int] = set()
+    for kind, ref, volunteer_only in homework.union(projects, reads, all=True):
+        if kind == "h":
+            homework_ids.add(ref)
+        elif kind == "p":
+            project_ids.add(ref)
+            if not volunteer_only:
+                handed_in.add(ref)
+        else:
+            read_units.add(ref)
+    return LearnerMarks(
+        frozenset(homework_ids),
+        frozenset(project_ids),
+        frozenset(handed_in),
+        frozenset(read_units),
+    )
+
+
+def resume_targets_for_cohorts(
+    user, cohorts: list[Cohort], marks: LearnerMarks | None = None
+) -> dict[int, tuple[str, str]]:
+    """Batch ``resume_target`` across ``cohorts``: public units, plus the member's reads."""
 
     targets: dict[int, tuple[str, str]] = {}
     module_cohorts = [c for c in cohorts if c.curriculum_format == CurriculumFormat.MODULES]
@@ -264,50 +409,35 @@ def resume_targets_for_cohorts(user, cohorts: list[Cohort]) -> dict[int, tuple[s
             targets[cohort.id] = ("Open course", cohort_url(cohort))
     if not module_cohorts:
         return targets
+    if marks is None:
+        marks = learner_marks(user, [c.id for c in module_cohorts])
 
-    cohort_by_id = {c.id: c for c in module_cohorts}
-    next_unit_by_cohort: dict[int, Unit] = {}
-    unread_units = (
-        Unit.objects.filter(module__cohort_id__in=cohort_by_id)
-        .select_related("module")
-        .annotate(is_read=Exists(UnitReadState.objects.filter(user=user, unit_id=OuterRef("pk"))))
-        .filter(is_read=False)
-        .order_by("module__cohort_id", "module__position", "position")
-    )
-    for unit in unread_units:
-        cid = unit.module.cohort_id
-        if cid not in next_unit_by_cohort:
-            next_unit_by_cohort[cid] = unit
-
-    read_cohort_ids: set[int] = set()
-    if next_unit_by_cohort:
-        read_cohort_ids = set(
-            UnitReadState.objects.filter(user=user, unit__module__cohort_id__in=next_unit_by_cohort)
-            .values_list("unit__module__cohort_id", flat=True)
-            .distinct()
-        )
-
-    for cid, cohort in cohort_by_id.items():
-        next_unit = next_unit_by_cohort.get(cid)
+    for cohort in module_cohorts:
+        units = _public_cohort_units(cohort.id)
+        next_unit = next((u for u in units if u.id not in marks.read_unit_ids), None)
         if next_unit is None:
-            targets[cid] = ("Open course", cohort_url(cohort))
-        else:
-            label = "Continue" if cid in read_cohort_ids else "Start course"
-            unit_url = reverse(
+            targets[cohort.id] = ("Open course", cohort_url(cohort))
+            continue
+        any_read = any(u.id in marks.read_unit_ids for u in units)
+        targets[cohort.id] = (
+            "Continue" if any_read else "Start course",
+            reverse(
                 "cohort_unit",
                 kwargs={
                     "course_slug": cohort.course.slug,
                     "cohort_identifier": cohort.identifier,
-                    "module_slug": next_unit.module.slug,
+                    "module_slug": next_unit.module_slug,
                     "unit_slug": next_unit.slug,
                 },
-            )
-            targets[cid] = (label, unit_url)
+            ),
+        )
     return targets
 
 
 def resume_target(user, cohort: Cohort) -> tuple[str, str]:
     """The Continue/Start course/Open course label and target (§4)."""
+
+    from django.db.models import Exists, OuterRef
 
     course_url = cohort_url(cohort)
     if cohort.curriculum_format != CurriculumFormat.MODULES:
@@ -347,8 +477,10 @@ class CohortCoursework:
     progress: SubmissionProgress | None
 
 
-def coursework_for_cohorts(user, cohorts: list[Cohort], now) -> dict[int, CohortCoursework]:
-    """Every active cohort's actionable deadlines (§4) and submitted-module count, in two queries.
+def coursework_for_cohorts(
+    user, cohorts: list[Cohort], now, marks: LearnerMarks | None = None
+) -> dict[int, CohortCoursework]:
+    """Every active cohort's actionable deadlines (§4) and submitted-module count.
 
     The deadlines are state-filtered like the reminders
     (``courses/deadline_reminder_queries.py``): open homework not yet
@@ -358,9 +490,10 @@ def coursework_for_cohorts(user, cohorts: list[Cohort], now) -> dict[int, Cohort
     (``courses.course_page_content.submission_progress``): every homework and
     project is a module, submitted when the learner has any submission for it.
 
-    One homework query and one project query cover every cohort, with the
-    learner's submissions as ``Exists`` annotations, so the page costs the same
-    however many cohorts, homeworks and projects the member has.
+    A cohort's homework and projects are public and come from the shared cache
+    by cohort id; the learner's submissions are one statement for every cohort
+    (``learner_marks``), so the page costs the same however many cohorts,
+    homeworks and projects the member has.
     """
 
     by_id = {cohort.id: cohort for cohort in cohorts}
@@ -369,85 +502,58 @@ def coursework_for_cohorts(user, cohorts: list[Cohort], now) -> dict[int, Cohort
     deadlines: dict[int, list[DeadlineItem]] = {cohort_id: [] for cohort_id in by_id}
     if not by_id:
         return {}
+    if marks is None:
+        marks = learner_marks(user, by_id)
     url_kwargs = {cohort_id: canonical_cohort_url_kwargs(c) for cohort_id, c in by_id.items()}
 
-    homeworks = (
-        Homework.objects.filter(course_id__in=by_id)
-        .annotate(
-            learner_submitted=Exists(
-                Submission.objects.filter(student=user, homework_id=OuterRef("pk"))
-            )
-        )
-        .only("id", "course_id", "slug", "title", "state", "due_date")
-        .order_by("due_date", "id")
-    )
-    for homework in homeworks:
-        cohort_id = homework.course_id
-        totals[cohort_id] += 1
-        if homework.learner_submitted:
-            submitted[cohort_id] += 1
-        elif homework.state == HomeworkState.OPEN.value and homework.due_date >= now:
-            deadlines[cohort_id].append(
-                DeadlineItem(
-                    due=homework.due_date,
-                    title=homework.title,
-                    url=reverse(
-                        "cohort_homework",
-                        kwargs={**url_kwargs[cohort_id], "homework_slug": homework.slug},
-                    ),
-                    cohort_title=by_id[cohort_id].title,
+    for cohort_id in by_id:
+        homeworks, projects = _public_cohort_work(cohort_id)
+        for homework in homeworks:
+            totals[cohort_id] += 1
+            if homework.id in marks.homework_ids:
+                submitted[cohort_id] += 1
+            elif homework.state == HomeworkState.OPEN.value and homework.due_date >= now:
+                deadlines[cohort_id].append(
+                    DeadlineItem(
+                        due=homework.due_date,
+                        title=homework.title,
+                        url=reverse(
+                            "cohort_homework",
+                            kwargs={**url_kwargs[cohort_id], "homework_slug": homework.slug},
+                        ),
+                        cohort_title=by_id[cohort_id].title,
+                    )
                 )
-            )
-
-    learner_submissions = ProjectSubmission.objects.filter(student=user, project_id=OuterRef("pk"))
-    projects = (
-        Project.objects.filter(course_id__in=by_id)
-        .annotate(
-            learner_submitted=Exists(learner_submissions),
-            learner_handed_in=Exists(learner_submissions.filter(volunteer_review_only=False)),
-        )
-        .only(
-            "id",
-            "course_id",
-            "slug",
-            "title",
-            "state",
-            "submission_due_date",
-            "peer_review_due_date",
-        )
-        .order_by("id")
-    )
-    for project in projects:
-        cohort_id = project.course_id
-        totals[cohort_id] += 1
-        if project.learner_submitted:
-            submitted[cohort_id] += 1
-        kwargs = {**url_kwargs[cohort_id], "project_slug": project.slug}
-        if (
-            project.state == ProjectState.COLLECTING_SUBMISSIONS.value
-            and project.submission_due_date >= now
-            and not project.learner_handed_in
-        ):
-            deadlines[cohort_id].append(
-                DeadlineItem(
-                    due=project.submission_due_date,
-                    title=project.title,
-                    url=reverse("cohort_project", kwargs=kwargs),
-                    cohort_title=by_id[cohort_id].title,
+        for project in projects:
+            totals[cohort_id] += 1
+            if project.id in marks.project_ids:
+                submitted[cohort_id] += 1
+            kwargs = {**url_kwargs[cohort_id], "project_slug": project.slug}
+            if (
+                project.state == ProjectState.COLLECTING_SUBMISSIONS.value
+                and project.submission_due_date >= now
+                and project.id not in marks.handed_in_project_ids
+            ):
+                deadlines[cohort_id].append(
+                    DeadlineItem(
+                        due=project.submission_due_date,
+                        title=project.title,
+                        url=reverse("cohort_project", kwargs=kwargs),
+                        cohort_title=by_id[cohort_id].title,
+                    )
                 )
-            )
-        elif (
-            project.state == ProjectState.PEER_REVIEWING.value
-            and project.peer_review_due_date >= now
-        ):
-            deadlines[cohort_id].append(
-                DeadlineItem(
-                    due=project.peer_review_due_date,
-                    title=project.title,
-                    url=reverse("cohort_projects_eval", kwargs=kwargs),
-                    cohort_title=by_id[cohort_id].title,
+            elif (
+                project.state == ProjectState.PEER_REVIEWING.value
+                and project.peer_review_due_date >= now
+            ):
+                deadlines[cohort_id].append(
+                    DeadlineItem(
+                        due=project.peer_review_due_date,
+                        title=project.title,
+                        url=reverse("cohort_projects_eval", kwargs=kwargs),
+                        cohort_title=by_id[cohort_id].title,
+                    )
                 )
-            )
 
     result: dict[int, CohortCoursework] = {}
     for cohort_id in by_id:
@@ -534,12 +640,16 @@ def _attach_self_paced(user, active_cards, finished_cards, cohorts) -> None:
     ]
     if not candidates:
         return
-    # One read for every candidate family, whatever the member holds.
-    offering = self_paced.families_with_self_paced_cohort(
-        {card.cohort.course_id for card in candidates}
-    )
+    # Public, so keyed by the family id rather than by the member's set.
     for card in candidates:
-        card.offers_self_paced = card.cohort.course_id in offering
+        family_id = card.cohort.course_id
+        card.offers_self_paced = bool(
+            shared_public_value(
+                "member-home-family-self-paced",
+                lambda family_id=family_id: self_paced.families_with_self_paced_cohort({family_id}),
+                parts=(family_id,),
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -752,15 +862,20 @@ def _member_context(request) -> dict:
     states = {cohort.id: classify_cohort(cohort, today) for cohort in cohorts}
     active_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "active"]
     finished_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "finished"]
-    coursework = coursework_for_cohorts(user, active_cohorts, now)
+    marks = learner_marks(user, [cohort.id for cohort in active_cohorts])
+    coursework = coursework_for_cohorts(user, active_cohorts, now, marks)
     # Which campaign promotes a finished edition's successor is public, keyed
     # by the edition ids alone.
-    campaigns = shared_public_value(
-        "member-home-next-edition-campaigns",
-        lambda: next_edition_campaigns_for_cohorts(finished_cohorts),
-        parts=tuple(sorted(cohort.id for cohort in finished_cohorts)),
-    )
-    resume_targets = resume_targets_for_cohorts(user, active_cohorts)
+    campaigns = {}
+    for cohort in finished_cohorts:
+        campaign = shared_public_value(
+            "member-home-next-edition-campaign",
+            lambda cohort=cohort: next_edition_campaigns_for_cohorts([cohort]).get(cohort.id),
+            parts=(cohort.id,),
+        )
+        if campaign is not None:
+            campaigns[cohort.id] = campaign
+    resume_targets = resume_targets_for_cohorts(user, active_cohorts, marks)
 
     active_cards: list[CohortCard] = []
     upcoming_cards: list[CohortCard] = []
