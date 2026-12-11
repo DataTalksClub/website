@@ -93,16 +93,18 @@
   .gallery-active-chip {
     background: var(--indigo-soft);
     border-color: var(--indigo);
-    color: var(--indigo);
+    color: var(--ink);
     gap: var(--space-1);
     text-decoration: none;
   }
 
   .gallery-active-chip:hover,
   .gallery-active-chip:focus-visible {
-    background: var(--indigo);
+    background: var(--indigo-soft);
     border-color: var(--indigo);
-    color: var(--cream);
+    color: var(--ink);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
   }
 
   .gallery-filter-actions .band-link,
@@ -261,8 +263,12 @@
     max-width: var(--measure);
   }
 
-  /* Topics: the design system's plain chips, small, on one line -- a fifth
-     tag never wraps the row into a second line of chips. */
+  /* Topics: the design system's plain chips on a calm soft fill
+     (--lavender-deep with body text) so every tag reads at rest, small,
+     on one line -- a fifth tag never wraps the row into a second line
+     of chips. The active filter adds one step of emphasis -- the
+     stronger --indigo-soft tint with an indigo edge -- instead of a
+     solid saturated fill. Both steps reuse the site's own chip tokens. */
   .repo-topics {
     display: flex;
     flex-wrap: nowrap;
@@ -274,7 +280,9 @@
   }
 
   .repo-topics .chip {
-    color: var(--muted);
+    background: var(--lavender-deep);
+    border-color: var(--lavender-deep);
+    color: var(--body-text);
     flex: none;
     font-size: 0.72rem;
   }
@@ -289,13 +297,14 @@
   .gallery-table .repo-topics a.gallery-facet-chip:focus-visible {
     background: var(--indigo-soft);
     border-color: var(--indigo);
-    color: var(--indigo);
+    color: var(--ink);
   }
 
   .gallery-table .repo-topics a.gallery-facet-chip.is-active {
-    background: var(--indigo);
+    background: var(--indigo-soft);
     border-color: var(--indigo);
-    color: var(--cream);
+    color: var(--ink);
+    font-weight: 700;
   }
 
   .gallery-group-row th {
