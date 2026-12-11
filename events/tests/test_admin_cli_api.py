@@ -821,7 +821,9 @@ class EventMessageRegisteredBeforeTests(TestCase):
             user=self.operator,
             created_by=self.operator,
         )
-        principal.permissions.set(self.operator.groups.first().permissions.all())
+        role_group = self.operator.groups.first()
+        assert role_group is not None
+        principal.permissions.set(role_group.permissions.all())
         generated = generate_token()
         APICredential.objects.create(
             principal=principal,
