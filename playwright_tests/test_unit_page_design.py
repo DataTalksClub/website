@@ -4,8 +4,9 @@ What only a browser can answer here: that the reading column really is capped
 at the system's content width instead of stretching to the breakout, that the
 rail is an unframed sticky nav rather than a card, that the current row's tint
 is drawn without an accent bar, that the mobile breakpoint puts the lesson
-first and the rail after it, and that a signed-in reader gets exactly one
-read-state control on the page.
+first and the rail after it, that a signed-in reader gets exactly one
+read-state control on the page, and that a long lesson title in the prev/next
+navigation is cut to one line instead of wrapping.
 """
 
 from __future__ import annotations
@@ -46,6 +47,43 @@ def _settle_analytics_preferences(page: Page) -> None:
     if preferences.is_visible():
         preferences.get_by_role("button", name="Keep analytics off").click()
         expect(preferences).to_be_hidden()
+
+
+LONG_TITLE = "Serving vs Batch Inference: the Same Generation for Different Use Cases"
+
+
+#: One affixed link of the prev/next navigation, measured in the browser.
+NAV_LINK_METRICS = """
+(link) => {
+  const label = link.querySelector('.cta-label');
+  const affix = link.querySelector('.cta-affix');
+  const style = getComputedStyle(label);
+  const box = (node) => node.getBoundingClientRect();
+  return {
+    arrow: affix.textContent,
+    lines: Math.round(box(label).height / parseFloat(style.lineHeight)),
+    cut: label.scrollWidth > label.clientWidth,
+    overflow: style.textOverflow,
+    nowrap: style.whiteSpace === 'nowrap',
+    // The arrow lies inside the link, so the cut took label text, not the arrow.
+    arrowInside: box(affix).left >= box(link).left && box(affix).right <= box(link).right,
+  };
+}
+"""
+
+
+def _navigation_links(page: Page) -> list[dict[str, object]]:
+    """The lesson-title links of the prev/next navigation, in document order.
+
+    The homework call to action of a module's last lesson is a plain label and
+    is not among them.
+    """
+    titled = page.get_by_role("navigation", name="Unit navigation").locator("a.cta:has(.cta-label)")
+    return [titled.nth(index).evaluate(NAV_LINK_METRICS) for index in range(titled.count())]
+
+
+def _settle_fonts(page: Page) -> None:
+    page.evaluate("() => document.fonts.ready")
 
 
 @pytest.fixture
@@ -142,6 +180,10 @@ def test_the_unit_page_reads_at_a_measure_beside_a_quiet_rail(
                    content: document.documentElement.scrollWidth})"""
     )
     assert overflow["content"] <= overflow["viewport"], overflow
+    # A title that fits is left whole on its single line.
+    _settle_fonts(page)
+    for link in _navigation_links(page):
+        assert link["lines"] == 1 and not link["cut"], link
     _shot(page, f"unit-signed-out-{suffix}.png")
 
     if suffix == "desktop":
@@ -211,3 +253,48 @@ def test_a_signed_in_reader_gets_one_read_control_and_returns_to_the_lesson(
         page.locator(".unit-footer").get_by_role("button", name="Mark this lesson as unread")
     ).to_have_count(1)
     _shot(page, "unit-signed-in-read-desktop.png")
+
+
+@pytest.mark.parametrize("width", [390, 1440, 1920])
+def test_long_titles_are_cut_to_one_line_and_keep_their_arrows(
+    page: Page,
+    live_server,
+    module_with_lessons: tuple[Module, list[Unit]],
+    width: int,
+) -> None:
+    """A lesson title never wraps: it ends in an ellipsis on one row, arrow outside.
+
+    A title that wrapped inside its button stacked three rows and broke the
+    navigation (owner, 2026-12-11). Only a browser can say the label really is
+    cut and that the cut left the arrow visible.
+    """
+    module, units = module_with_lessons
+    for unit, ordinal in zip((units[0], units[2]), ("1.1", "1.3"), strict=True):
+        unit.title = f"{ordinal} {LONG_TITLE}"
+        unit.save(update_fields=["title"])
+    page.set_viewport_size({"width": width, "height": 900})
+
+    # Between two long titles, and after a long one: the last lesson's "next"
+    # is the homework call to action, which carries no lesson title.
+    for unit, expected_arrows in ((units[1], ["←", "→"]), (units[3], ["←"])):
+        response = page.goto(
+            f"{live_server.url}{_unit_path(module, unit)}", wait_until="networkidle"
+        )
+        assert response is not None and response.status == 200
+        _settle_analytics_preferences(page)
+        _settle_fonts(page)
+
+        links = _navigation_links(page)
+        assert [link["arrow"] for link in links] == expected_arrows, links
+        for link in links:
+            assert link["lines"] == 1, link
+            assert link["cut"], link
+            assert (link["overflow"], link["nowrap"]) == ("ellipsis", True), link
+            assert link["arrowInside"], link
+
+        overflow = page.evaluate(
+            """() => ({viewport: document.documentElement.clientWidth,
+                       content: document.documentElement.scrollWidth})"""
+        )
+        assert overflow["content"] <= overflow["viewport"], overflow
+        _shot(page, f"unit-nav-long-title-{width}-{unit.slug}.png")

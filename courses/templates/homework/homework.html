@@ -777,11 +777,11 @@
     <div class="module-layout shell-breakout">
       <div class="module-main">
         {{ block.super }}
-        <nav class="submission-navigation" aria-label="Module reading navigation">
+        <nav class="submission-navigation submission-navigation-lesson" aria-label="Module reading navigation">
           {% with previous_lesson=shared_homework_module_lessons|last %}
             {% if previous_lesson %}
               {% url 'shared_lesson' course_family.slug shared_homework_module.slug previous_lesson.slug as previous_lesson_url %}
-              {% include "core/_button.html" with href=previous_lesson_url label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
+              {% include "core/_button.html" with href=previous_lesson_url label=previous_lesson.title label_prefix="←" variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
             {% endif %}
           {% endwith %}
           {% url 'shared_module' course_family.slug shared_homework_module.slug as shared_module_url %}

@@ -100,3 +100,33 @@ class CanonicalButtonTests(SimpleTestCase):
         assert 'href="/about"' in html
         assert 'id="about-btn"' in html
         assert ">About</a>" in html
+
+    def test_label_affixes_are_their_own_flex_items_around_the_label(self) -> None:
+        """An arrow sits outside a cut, so a caller can ellipsize `.cta-label` alone."""
+        prefix = _render(
+            "{% load design_system %}"
+            '{% button label="Introduction" href="/prev" label_prefix="←" %}'
+        )
+        suffix = _render(
+            '{% include "core/_button.html" with href="/next" label="Evaluation" '
+            'label_suffix="→" only %}'
+        )
+        assert (
+            '><span class="cta-affix">←</span> <span class="cta-label">Introduction</span></a>'
+            in prefix
+        )
+        assert (
+            '><span class="cta-label">Evaluation</span> <span class="cta-affix">→</span></a>'
+            in suffix
+        )
+        # The affixes are a label choice, never an attribute on the control.
+        assert "label-prefix" not in prefix
+        assert "label-suffix" not in suffix
+
+    def test_an_affixed_label_is_still_escaped(self) -> None:
+        """A title from the data is escaped inside `.cta-label`, as a bare label is."""
+        html = _render(
+            '{% load design_system %}{% button label=lesson_title href="/next" label_suffix="→" %}',
+            {"lesson_title": "<b>Bold</b>"},
+        )
+        assert '<span class="cta-label">&lt;b&gt;Bold&lt;/b&gt;</span>' in html

@@ -1,13 +1,30 @@
-"""The homework/project header facts line and the project page at phone width."""
+"""The homework/project header facts line, the project page at phone width, and the
+homework form's back-to-lesson row."""
 
 from datetime import timedelta
+from uuid import uuid4
 
 import pytest
 from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
-from courses.models import Cohort, Course, Project
+from courses.models import (
+    Cohort,
+    CohortSharedModule,
+    Course,
+    Homework,
+    Project,
+    SharedCurriculum,
+    SharedLesson,
+    SharedModule,
+)
+from courses.tests.test_shared_course_routes import provenance
+from playwright_tests.test_unit_page_design import (
+    LONG_TITLE,
+    _settle_analytics_preferences,
+    _settle_fonts,
+)
 
 pytestmark = [pytest.mark.full, pytest.mark.django_db(transaction=True)]
 
@@ -70,3 +87,106 @@ def test_project_page_has_no_horizontal_scroll_and_no_leading_separator(
     left = meta.locator(".time-left").bounding_box()
     assert due is not None and left is not None
     assert left["y"] >= due["y"] + due["height"] - 1
+
+
+#: Each action of a navigation row, measured: how many lines its text takes, and
+#: whether a cut label (`.cta-label`) is actually cut. Line tops cluster with a
+#: small tolerance: the arrow glyph's box sits a pixel or two off the text's
+#: own top, which is one visual row, not two.
+ROW_LINKS = """
+(nav) => [...nav.querySelectorAll('a.cta')].map((link) => {
+  const range = document.createRange();
+  range.selectNodeContents(link);
+  const tops = [...range.getClientRects()]
+    .filter((rect) => rect.width > 0)
+    .map((rect) => rect.top)
+    .sort((a, b) => a - b);
+  const label = link.querySelector('.cta-label');
+  const affix = link.querySelector('.cta-affix');
+  return {
+    name: link.getAttribute('aria-label'),
+    lines: tops.filter((top, index) => index === 0 || top - tops[index - 1] > 4).length,
+    cut: label ? label.scrollWidth > label.clientWidth : null,
+    sameRow: label && affix
+      ? Math.abs(affix.getBoundingClientRect().top - label.getBoundingClientRect().top) <= 4
+      : null,
+  };
+})
+"""
+
+
+@pytest.fixture
+def shared_homework_url(live_server) -> str:
+    """A shared-curriculum homework whose module ends in a long-titled lesson."""
+    family = Course.objects.create(slug="header-nav-course", title="Header Nav Course")
+    curriculum = SharedCurriculum.objects.create(
+        course=family,
+        parser_version="course-repository-v2",
+        **provenance(str(uuid4()), "course.yaml"),
+    )
+    module = SharedModule.objects.create(
+        curriculum=curriculum,
+        position=0,
+        slug="01-header-nav",
+        title="Header Nav module",
+        **provenance(str(uuid4()), "01-header-nav/module.yaml"),
+    )
+    for position, title in enumerate(("Introduction", f"4. {LONG_TITLE}")):
+        SharedLesson.objects.create(
+            module=module,
+            position=position,
+            slug=f"lesson-{position + 1}",
+            title=title,
+            rendered_html="<p>The lesson.</p>",
+            **provenance(str(uuid4()), f"01-header-nav/lesson-{position + 1}.md"),
+        )
+    cohort = Cohort.objects.create(
+        course=family,
+        slug="header-nav-2026",
+        title="Header Nav 2026",
+        identifier="2026",
+        year=2026,
+        curriculum_format="shared",
+        shared_curriculum=curriculum,
+    )
+    homework = Homework.objects.create(
+        course=cohort,
+        slug="header-nav-homework",
+        title="Header Nav Homework",
+        due_date=timezone.now() + timedelta(days=30),
+    )
+    CohortSharedModule.objects.create(
+        cohort=cohort, shared_module=module, position=0, terminal_homework=homework
+    )
+    return live_server.url + reverse(
+        "cohort_homework", args=[family.slug, cohort.identifier, homework.slug]
+    )
+
+
+@pytest.mark.parametrize("width", [390, 768, 1440])
+def test_the_back_to_lesson_row_keeps_each_action_on_one_line(
+    page: Page, shared_homework_url: str, width: int
+) -> None:
+    """A long lesson title is cut to one line and "Module overview" keeps its row.
+
+    The title used to wrap inside its link and drop "Module overview" below it
+    (owner, 2026-12-11). The cut alone was not enough: with both links free to
+    shrink, "Module overview" wrapped onto two lines instead. Only a browser
+    can tell that each action still takes exactly one line.
+    """
+    page.set_viewport_size({"width": width, "height": 900})
+    response = page.goto(shared_homework_url, wait_until="networkidle")
+    assert response is not None and response.status == 200
+    _settle_analytics_preferences(page)
+    _settle_fonts(page)
+
+    links = page.locator("nav.submission-navigation-lesson").evaluate(ROW_LINKS)
+    assert [link["name"].split(":")[0] for link in links] == [
+        "Previous lesson",
+        "Back to module overview",
+    ], links
+    # The lesson title is cut, not wrapped; the plain label is left whole.
+    # The arrow sits on the label's own row, outside the cut.
+    assert (links[0]["lines"], links[0]["cut"], links[0]["sameRow"]) == (1, True, True), links
+    assert (links[1]["lines"], links[1]["cut"]) == (1, None), links
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

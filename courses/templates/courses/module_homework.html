@@ -225,7 +225,7 @@
 
             <nav class="lesson-nav" aria-label="Module reading navigation">
               {% if previous_lesson %}
-                {% include "core/_button.html" with href=previous_lesson_url label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
+                {% include "core/_button.html" with href=previous_lesson_url label=previous_lesson.title label_prefix="←" variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
               {% endif %}
               <div class="lesson-nav-next">
                 {% include "core/_button.html" with href=module_url label="Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:module.title %}

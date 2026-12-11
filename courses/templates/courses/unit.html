@@ -170,13 +170,15 @@
               Both directions carry the secondary variant, the pairing the
               homework page's navigation already uses, and both labels are
               normalised: the rail's disc numbers the lesson, so a button did
-              not need to say "1.2 " inside itself as well.
+              not need to say "1.2 " inside itself as well. The arrow is the
+              label's affix rather than its first character: a long title is cut
+              to one line with an ellipsis and the arrow stays outside the cut.
             {% endcomment %}
             <nav class="unit-navigation" aria-label="Unit navigation">
               {% if previous_unit %}
                 {% url 'cohort_unit' course_family.slug cohort.identifier module.slug previous_unit.slug as previous_unit_url %}
                 {% with previous_title=previous_unit.title|unit_display_title %}
-                  {% include "core/_button.html" with href=previous_unit_url label="← "|add:previous_title variant="secondary" compact=True aria_label="Previous unit: "|add:previous_title %}
+                  {% include "core/_button.html" with href=previous_unit_url label=previous_title label_prefix="←" variant="secondary" compact=True aria_label="Previous unit: "|add:previous_title %}
                 {% endwith %}
               {% endif %}
 
@@ -184,7 +186,7 @@
                 {% if next_unit %}
                   {% url 'cohort_unit' course_family.slug cohort.identifier module.slug next_unit.slug as next_unit_url %}
                   {% with next_title=next_unit.title|unit_display_title %}
-                    {% include "core/_button.html" with href=next_unit_url label=next_title|add:" →" variant="secondary" compact=True aria_label="Next unit: "|add:next_title %}
+                    {% include "core/_button.html" with href=next_unit_url label=next_title label_suffix="→" variant="secondary" compact=True aria_label="Next unit: "|add:next_title %}
                   {% endwith %}
                 {% else %}
                   {% url 'cohort_homework' course_family.slug cohort.identifier module.terminal_homework.slug as homework_url %}

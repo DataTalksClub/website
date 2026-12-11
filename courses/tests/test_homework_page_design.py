@@ -288,6 +288,27 @@ class HomeworkSharedModuleRailTests(HomeworkDetailViewTestBase):
         # `curriculum_format=modules` cohorts.
         self.assertNotContains(response, "← Back to")
 
+    def test_the_previous_lesson_title_is_one_label_beside_its_arrow(self) -> None:
+        """The lesson title is cut to one line, as on the lesson pages.
+
+        A long title used to wrap inside its link and drop "Module overview"
+        below it (owner, 2026-12-11). The arrow is the label's `.cta-affix`,
+        not the first character of its text, so the stylesheet can cut
+        `.cta-label` alone; the navigation opts in as
+        `submission-navigation-lesson`.
+        """
+        self.add_shared_module()
+
+        body = self.get_homework_response().content.decode()
+        start = body.index('class="submission-navigation submission-navigation-lesson"')
+        navigation = body[start : body.index("</nav>", start)]
+
+        self.assertIn('aria-label="Previous lesson: Introduction"', navigation)
+        self.assertIn(
+            '<span class="cta-affix">←</span> <span class="cta-label">Introduction</span>',
+            navigation,
+        )
+
     def test_shared_module_rail_is_absent_for_a_legacy_format_homework(self) -> None:
         response = self.get_homework_response()
 

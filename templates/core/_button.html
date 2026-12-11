@@ -6,6 +6,13 @@
   `cta-ink`). The default element is an anchor when `href` is given; pass
   `tag="button"` (or omit `href` with `{% button %}`) for a form/control button.
   Both elements deliberately produce the same `.cta cta-<variant>` class contract.
+
+  `label_prefix` and `label_suffix` set an arrow on one side of the label (a
+  previous/next link). Each is drawn as its own `.cta-affix` flex item beside a
+  `.cta-label`, so a caller can cut an over-long label with an ellipsis and
+  keep the arrow outside the cut. A space still separates them in the text (the
+  link copies as "← Introduction"); the flex container drops it, so the caller's
+  gap is the only one drawn.
 {% endcomment %}
 {% if tag == "button" %}
   <button
@@ -26,7 +33,7 @@
         {{ attr_name }}="{{ attr_value }}"
       {% endif %}
     {% endfor %}
-  >{{ label }}</button>
+  >{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</button>
 {% else %}
   <a
     class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
@@ -44,5 +51,5 @@
         {{ attr_name }}="{{ attr_value }}"
       {% endif %}
     {% endfor %}
-    href="{{ href }}">{{ label }}</a>
+    href="{{ href }}">{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</a>
 {% endif %}

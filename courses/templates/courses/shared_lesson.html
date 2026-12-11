@@ -102,13 +102,13 @@
 
             <nav class="lesson-nav" aria-label="Module reading navigation">
                 {% if previous_lesson %}
-                  {% include "core/_button.html" with href=previous_lesson_url label="← "|add:previous_lesson.title variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
+                  {% include "core/_button.html" with href=previous_lesson_url label=previous_lesson.title label_prefix="←" variant="secondary" compact=True aria_label="Previous lesson: "|add:previous_lesson.title %}
                 {% else %}
                   {% include "core/_button.html" with href=module_url label="← Module overview" variant="secondary" compact=True aria_label="Back to module overview: "|add:module.display_title %}
                 {% endif %}
                 {% if next_lesson %}
                   <div class="lesson-nav-next">
-                    {% include "core/_button.html" with href=next_lesson_url label=next_lesson.title|add:" →" variant="secondary" compact=True aria_label="Next lesson: "|add:next_lesson.title %}
+                    {% include "core/_button.html" with href=next_lesson_url label=next_lesson.title label_suffix="→" variant="secondary" compact=True aria_label="Next lesson: "|add:next_lesson.title %}
                   </div>
                 {% elif terminal_homework and homework_url %}
                   <div class="lesson-nav-next">

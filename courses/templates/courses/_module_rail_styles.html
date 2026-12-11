@@ -626,10 +626,13 @@
         }
       }
 
-      /* Bottom prev/next lesson navigation shared by `shared_lesson.html` and
-         `unit.html`: two equal columns on desktop so long lesson titles wrap
-         inside their own column instead of staggering into offset rows, and a
-         full-width stack on phones. */
+      /* Bottom prev/next lesson navigation shared by `shared_lesson.html`,
+         `unit.html` and `module_homework.html`: two equal columns on desktop so
+         a long lesson title is cut inside its own column instead of staggering
+         into offset rows, and a full-width stack on phones. The homework form's
+         own `.submission-navigation` (`homework/homework.html`) is a wrapping
+         flex row instead; the one that leads back to a lesson carries
+         `submission-navigation-lesson` so its title is cut the same way. */
       .lesson-nav,
       .unit-navigation {
         align-items: stretch;
@@ -662,6 +665,52 @@
       .lesson-nav-next .cta,
       .unit-navigation-next .cta {
         text-align: right;
+      }
+
+      /* A lesson title stays on one line (owner, 2026-12-11: a title that
+         wrapped to three lines broke the row). The label is cut with an
+         ellipsis at the edge of its column; the arrow is the button's
+         `label_prefix`/`label_suffix`, a flex item of its own, so it stays
+         outside the cut where a plain "Title →" would lose it. The gap is the
+         width of the space that used to sit between the arrow and the title. */
+      .lesson-nav .cta-affix,
+      .unit-navigation .cta-affix,
+      .submission-navigation-lesson .cta-affix {
+        flex: none;
+      }
+
+      .lesson-nav .cta-affix + .cta-label,
+      .lesson-nav .cta-label + .cta-affix,
+      .unit-navigation .cta-affix + .cta-label,
+      .unit-navigation .cta-label + .cta-affix,
+      .submission-navigation-lesson .cta-affix + .cta-label {
+        margin-inline-start: var(--space-1);
+      }
+
+      .lesson-nav .cta-label,
+      .unit-navigation .cta-label,
+      .submission-navigation-lesson .cta-label {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      /* The lesson link yields the room: a wrapping row would give a long
+         title a full line of its own and drop "Module overview" below it.
+         Only it shrinks; the other action keeps its size, so a label of two
+         words never wraps inside it. */
+      .submission-navigation-lesson {
+        flex-wrap: nowrap;
+      }
+
+      .submission-navigation-lesson > .cta {
+        flex: none;
+      }
+
+      .submission-navigation-lesson > .cta:has(.cta-affix) {
+        flex-shrink: 1;
+        min-width: 0;
       }
 
       @media (max-width: 47.99rem) {

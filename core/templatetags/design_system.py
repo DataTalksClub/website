@@ -183,6 +183,8 @@ def button(
     onclick: str = "",
     classes: str = "",
     extra_class: str = "",
+    label_prefix: str = "",
+    label_suffix: str = "",
     attrs: Mapping[str, object] | None = None,
     **extra_kwargs: object,
 ) -> dict[str, object]:
@@ -192,6 +194,9 @@ def button(
     renders ``<a>`` when ``href`` is provided and ``<button>`` otherwise (unless
     ``tag`` is given explicitly), and rejects rogue variant classes or inline
     ``style`` attributes.
+
+    ``label_prefix`` and ``label_suffix`` set an arrow on one side of the label,
+    each drawn as its own ``.cta-affix`` flex item beside a ``.cta-label``.
     """
 
     if variant not in CANONICAL_BUTTON_VARIANTS:
@@ -218,6 +223,8 @@ def button(
 
     return {
         "label": label,
+        "label_prefix": label_prefix,
+        "label_suffix": label_suffix,
         "variant": variant,
         "href": href,
         "tag": resolved_tag,

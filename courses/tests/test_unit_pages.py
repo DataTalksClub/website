@@ -11,6 +11,17 @@ from courses.services.unit_read_state import set_unit_read_state
 from courses.templatetags.curriculum_titles import unit_display_title
 
 
+def previous_link_label(title: str) -> str:
+    """The label `core/_button.html` draws for a previous link: the title alone
+    in `.cta-label`, the arrow its own `.cta-affix` beside it."""
+    return f'<span class="cta-affix">←</span> <span class="cta-label">{title}</span>'
+
+
+def next_link_label(title: str) -> str:
+    """The same for a next link, with the arrow after the label."""
+    return f'<span class="cta-label">{title}</span> <span class="cta-affix">→</span>'
+
+
 class PublicUnitPageTests(TestCase):
     def setUp(self):
         self.course_family = Course.objects.create(
@@ -121,8 +132,8 @@ class PublicUnitPageTests(TestCase):
 
         self.assertContains(response, self.unit_url(self.first_unit))
         self.assertContains(response, self.unit_url(self.final_unit))
-        self.assertContains(response, "← Introduction")
-        self.assertContains(response, "Evaluation →")
+        self.assertContains(response, previous_link_label("Introduction"))
+        self.assertContains(response, next_link_label("Evaluation"))
         self.assertNotContains(response, "Continue to homework")
 
     def test_prev_and_next_share_one_variant_and_carry_normalised_labels(self):
@@ -141,12 +152,34 @@ class PublicUnitPageTests(TestCase):
         start = body.index('class="unit-navigation"')
         navigation = body[start : body.index("</nav>", start)]
 
-        self.assertIn("← Introduction", navigation)
-        self.assertIn("Evaluation →", navigation)
+        self.assertIn(previous_link_label("Introduction"), navigation)
+        self.assertIn(next_link_label("Evaluation"), navigation)
         self.assertNotIn("1.1 ", navigation)
         self.assertNotIn("1.3 ", navigation)
         self.assertNotIn("cta-subtle", navigation)
         self.assertEqual(navigation.count("cta-secondary"), 2)
+
+    def test_each_title_is_one_label_beside_its_arrow(self):
+        """The arrow is the label's affix, never the first or last character of its text.
+
+        A long title used to wrap inside its button and stack three rows, which
+        broke the row (owner, 2026-12-11). The stylesheet keeps `.cta-label` on
+        one line and cuts it with an ellipsis; a separate `.cta-affix` is what
+        keeps the arrow visible outside that cut.
+        """
+
+        title = "Serving vs Batch Inference: the Same Generation for Different Use Cases"
+        self.first_unit.title = f"1.1 {title}"
+        self.first_unit.save(update_fields=["title"])
+        self.final_unit.title = f"1.3 {title}"
+        self.final_unit.save(update_fields=["title"])
+
+        body = self.client.get(self.unit_url(self.middle_unit)).content.decode()
+        start = body.index('class="unit-navigation"')
+        navigation = body[start : body.index("</nav>", start)]
+
+        self.assertIn(previous_link_label(title), navigation)
+        self.assertIn(next_link_label(title), navigation)
 
     def test_the_rail_numbers_each_lesson_once(self):
         self.middle_unit.title = "1.2 Environment"
