@@ -297,12 +297,6 @@
         border: var(--border-soft);
       }
 
-      .sponsor-note {
-        color: var(--body-text);
-        font-size: 0.9rem;
-        margin: var(--space-4) 0 0;
-      }
-
       @media (min-width: 52rem) {
         .sponsor-grid {
           grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1061,7 +1055,6 @@
                 </a>
               {% endfor %}
             </div>
-            <p class="sponsor-note">Sponsors fund the courses. Sponsored modules cover open-source tools only and are always labelled.</p>
             <p class="band-more">
               <a class="band-link" href="{% url 'sponsors' %}">meet our sponsors →</a>
             </p>
