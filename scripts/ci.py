@@ -123,9 +123,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_project_gallery_links.py",
     "api/views/project_gallery_admin.py",
     # Safe allowlisted test-account reset (`dtc accounts reset-test-user`).
-    "accounts/services/test_account_reset.py",
+    "accounts/services/account_reset.py",
     "accounts/tests/test_test_account_reset.py",
-    "api/views/test_account_reset.py",
+    "api/views/account_reset.py",
     # Project enrichment imports (intake 5dc7f3e2): the opt-in gallery cache
     # family, bulk imports and the worker's homework statistics backfill.
     "courses/tests/test_project_gallery_cache_family.py",

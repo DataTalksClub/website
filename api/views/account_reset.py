@@ -6,7 +6,7 @@ from django.http import HttpRequest, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
 from accounts.auth import token_required
-from accounts.services.test_account_reset import TestAccountResetError, reset_test_user
+from accounts.services.account_reset import TestAccountResetError, reset_test_user
 from api.safety import error_response, require_staff_token
 from api.utils import parse_json_body, require_methods
 

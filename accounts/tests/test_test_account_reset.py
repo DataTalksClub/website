@@ -14,7 +14,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import Token, UserSession
-from accounts.services.test_account_reset import is_allowlisted_test_email
+from accounts.services.account_reset import is_allowlisted_test_email
 from api.tests.staff_credentials import issue_staff_bearer
 from management_auth.models import APIPrincipal
 from management_auth.services import create_principal

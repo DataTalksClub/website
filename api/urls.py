@@ -2,6 +2,7 @@ from django.urls import path
 
 from .openapi.spec import openapi_json_view
 from .views import (
+    account_reset,
     course_exports,
     course_package_mail,
     course_repository_webhooks,
@@ -17,7 +18,6 @@ from .views import (
     projects,
     questions,
     registration_campaigns,
-    test_account_reset,
 )
 
 urlpatterns = [
@@ -69,7 +69,7 @@ urlpatterns = [
     ),
     path(
         "accounts/reset-test-user/",
-        test_account_reset.reset_test_user_view,
+        account_reset.reset_test_user_view,
         name="api_accounts_reset_test_user",
     ),
     # Courses
