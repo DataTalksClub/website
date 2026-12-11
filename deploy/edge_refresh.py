@@ -29,6 +29,11 @@ This module narrows the refresh to what can have changed:
 Anything the module cannot classify (no previous source, a failed diff, an
 unknown content file) refreshes every HTML document family: that is still a
 small fixed list of paths, never ``/*``.
+
+A manual run may also name exact objects (root icons after a change the
+release diff no longer touches) with ``--paths``: a space-separated list of
+absolute paths with no wildcards, at most 30 entries.  They are validated
+like every other path and invalidated in addition to the planned families.
 """
 
 from __future__ import annotations
@@ -136,6 +141,32 @@ FORBIDDEN_PREFIXES = ("/static/", "/images/")
 
 class EdgeRefreshError(ValueError):
     """An invalidation path that would drop hashed assets or the whole edge."""
+
+
+#: Maximum number of explicit invalidation paths a manual refresh may name.
+#: CloudFront bills per path, so a space-separated ``paths`` input stays a
+#: short list of exact objects, never a family wildcard.
+MAX_EXPLICIT_PATHS = 30
+
+
+def parse_explicit_paths(value: str) -> list[str]:
+    """Split a space-separated path list into validated exact object paths.
+
+    Manual ``workflow_dispatch`` runs name the objects to drop (root icons
+    after a file change the release diff no longer touches): every entry must
+    be an absolute path with no wildcard, at most ``MAX_EXPLICIT_PATHS`` of
+    them.  ``""`` means no explicit paths.
+    """
+
+    paths = [path for path in value.split() if path]
+    if len(paths) > MAX_EXPLICIT_PATHS:
+        raise EdgeRefreshError(f"at most {MAX_EXPLICIT_PATHS} explicit paths, got {len(paths)}")
+    for path in paths:
+        if not path.startswith("/"):
+            raise EdgeRefreshError(f"explicit path must start with '/': {path!r}")
+        if "*" in path:
+            raise EdgeRefreshError(f"explicit paths must be exact objects: {path!r}")
+    return validate_paths(paths)
 
 
 def validate_paths(paths: Iterable[str]) -> list[str]:
@@ -544,6 +575,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         metavar="JSON",
         help='content sync ranges, e.g. {"dtc-faq": "<synced>..<head>"}',
     )
+    parser.add_argument(
+        "--paths",
+        metavar="PATHS",
+        default="",
+        help="space-separated explicit paths to invalidate in addition to "
+        "the planned families (exact objects only, no wildcards)",
+    )
     args = parser.parse_args(argv)
 
     if args.all_html:
@@ -562,6 +600,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             repository = CONTENT_REPOSITORIES.get(source)
             changes[source] = github_changed_files(repository, base, head) if repository else None
         plan = plan_content(changes)
+    explicit = parse_explicit_paths(args.paths or "")
+    if explicit:
+        plan = RefreshPlan(
+            sorted(set(plan.paths) | set(explicit)),
+            f"{plan.reason}; plus {len(explicit)} explicit paths",
+        )
     sys.stdout.write(plan.as_json() + "\n")
     return 0
 

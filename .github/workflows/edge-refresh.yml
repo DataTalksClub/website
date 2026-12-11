@@ -11,7 +11,10 @@ name: Refresh Website Edge
 # empties the edge.  A promotion refreshes the HTML document families only when
 # the release changes templates, static asset inputs, the lock, settings or the
 # image build; a content sync refreshes only the URL families its changed files
-# render.  An empty plan creates no invalidation.  After an invalidation the
+# render.  An empty plan creates no invalidation.  A manual dispatch may also
+# name exact objects in the `paths` input (space-separated, no wildcards, at
+# most 30): deploy/edge_refresh.py validates and invalidates them in addition
+# to the planned families.  After an invalidation the
 # sitemap warm (sitemap-warm.yml) fetches the sitemap URLs the invalidated
 # paths cover, so the pages it dropped are an edge hit rather than a cold miss
 # (intakes a76a3764, 949f18e6); the full sitemap stays with its twice-daily run.
@@ -62,6 +65,14 @@ on:
         required: true
         default: manual
         type: string
+      paths:
+        description: >-
+          Space-separated explicit paths to invalidate in addition to the
+          planned families (exact objects only, no wildcards, at most 30;
+          e.g. the root icons after an icon change)
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -88,6 +99,7 @@ jobs:
       PREVIOUS_SOURCE_SHA: ${{ inputs.previous_source_sha }}
       CONTENT_RANGES: ${{ inputs.content_ranges }}
       REQUIRE_CONVERGENCE: ${{ inputs.require_convergence && 'true' || 'false' }}
+      EXPLICIT_PATHS: ${{ inputs.paths || '' }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check the edge purge role is configured
@@ -113,11 +125,11 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${CONTENT_RANGES}" ]]; then
-            plan="$(python3 -m deploy.edge_refresh --content "${CONTENT_RANGES}")"
+            plan="$(python3 -m deploy.edge_refresh --content "${CONTENT_RANGES}" --paths "${EXPLICIT_PATHS}")"
           elif [[ -n "${EXPECT_SOURCE_SHA}" && -n "${PREVIOUS_SOURCE_SHA}" ]]; then
-            plan="$(python3 -m deploy.edge_refresh --release "${PREVIOUS_SOURCE_SHA}..${EXPECT_SOURCE_SHA}")"
+            plan="$(python3 -m deploy.edge_refresh --release "${PREVIOUS_SOURCE_SHA}..${EXPECT_SOURCE_SHA}" --paths "${EXPLICIT_PATHS}")"
           else
-            plan="$(python3 -m deploy.edge_refresh --all-html)"
+            plan="$(python3 -m deploy.edge_refresh --all-html --paths "${EXPLICIT_PATHS}")"
           fi
           jq . <<< "$plan"
           echo "paths=$(jq -c .paths <<< "$plan")" >> "$GITHUB_OUTPUT"

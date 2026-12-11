@@ -291,9 +291,14 @@ class ApexCutoverTests(TestCase):
         ):
             for path, content_type_prefix in (
                 ("/favicon.ico", "image/"),
+                ("/favicon.svg", "image/"),
+                ("/favicon-16x16.png", "image/png"),
                 ("/favicon-32x32.png", "image/png"),
                 ("/apple-touch-icon.png", "image/png"),
                 ("/apple-touch-icon-precomposed.png", "image/png"),
+                ("/icon-192.png", "image/png"),
+                ("/icon-512.png", "image/png"),
+                ("/site.webmanifest", "application/"),
             ):
                 with self.subTest(path=path):
                     response = self.get(path)

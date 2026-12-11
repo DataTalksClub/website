@@ -22,8 +22,10 @@ from deploy import edge_refresh
 from deploy.edge_refresh import (
     HTML_DOCUMENT_PATHS,
     HUB_PATHS,
+    MAX_EXPLICIT_PATHS,
     ROOT_ICON_PATHS,
     EdgeRefreshError,
+    parse_explicit_paths,
     plan_content,
     plan_release,
     release_file_changes_html,
@@ -305,6 +307,71 @@ def test_cli_skips_sources_that_did_not_sync(capsys: pytest.CaptureFixture[str])
     assert json.loads(capsys.readouterr().out)["paths"] == sorted(HTML_DOCUMENT_PATHS)
 
 
+def test_parse_explicit_paths_accepts_exact_objects_only() -> None:
+    assert parse_explicit_paths("") == []
+    assert parse_explicit_paths("  ") == []
+    assert parse_explicit_paths("/favicon.ico /site.webmanifest") == [
+        "/favicon.ico",
+        "/site.webmanifest",
+    ]
+    # Sorted and de-duplicated.
+    assert parse_explicit_paths("/site.webmanifest /favicon.ico /favicon.ico") == [
+        "/favicon.ico",
+        "/site.webmanifest",
+    ]
+    assert parse_explicit_paths(" ".join(sorted(ROOT_ICON_PATHS))) == sorted(ROOT_ICON_PATHS)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "favicon.ico",
+        "static/app.css",
+        "https://datatalks.club/favicon.ico",
+        "/faq/*",
+        "/blog*",
+        "/*",
+        "/static/app.0123.css",
+        "/static/*",
+        "/images/_w/96/abc/x.webp",
+    ],
+)
+def test_parse_explicit_paths_rejects_relative_wildcard_and_hashed(value: str) -> None:
+    with pytest.raises(EdgeRefreshError):
+        parse_explicit_paths(value)
+
+
+def test_parse_explicit_paths_rejects_more_than_the_maximum() -> None:
+    with pytest.raises(EdgeRefreshError):
+        parse_explicit_paths(" ".join(f"/object-{i}" for i in range(MAX_EXPLICIT_PATHS + 1)))
+    assert (
+        len(parse_explicit_paths(" ".join(f"/object-{i}" for i in range(MAX_EXPLICIT_PATHS))))
+        == MAX_EXPLICIT_PATHS
+    )
+
+
+def test_cli_explicit_paths_join_the_planned_families(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert edge_refresh.main(["--all-html", "--paths", "/favicon.ico /favicon.svg"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert "/favicon.ico" in out["paths"]
+    assert "/favicon.svg" in out["paths"]
+    assert set(HTML_DOCUMENT_PATHS) <= set(out["paths"])
+    assert "explicit" in out["reason"]
+
+    # Instead of the planned families: an empty base plan plus explicit paths.
+    assert (
+        edge_refresh.main(["--content", json.dumps({"dtc-faq": ""}), "--paths", "/favicon.ico"])
+        == 0
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert out["paths"] == ["/favicon.ico"]
+
+    with pytest.raises(EdgeRefreshError):
+        edge_refresh.main(["--all-html", "--paths", "/faq/*"])
+
+
 def test_edge_refresh_workflow_invalidates_only_the_planned_paths() -> None:
     text = (ROOT / ".github" / "workflows" / "edge-refresh.yml").read_text(encoding="utf-8")
     assert "--paths '/*'" not in text
@@ -317,6 +384,18 @@ def test_edge_refresh_workflow_invalidates_only_the_planned_paths() -> None:
     assert "steps.plan.outputs.count != '0'" in invalidate["if"]
     assert "--invalidation-batch" in invalidate["run"]
     assert invalidate["env"]["PATHS"] == "${{ steps.plan.outputs.paths }}"
+
+
+def test_edge_refresh_workflow_supports_manual_explicit_paths() -> None:
+    on = workflow("edge-refresh.yml")["on"]
+    paths_input = on["workflow_dispatch"]["inputs"]["paths"]
+    assert paths_input["required"] in ("false", False)
+    assert "no wildcards" in paths_input["description"]
+    steps = workflow("edge-refresh.yml")["jobs"]["invalidate"]["steps"]
+    by_name = {step.get("name", step.get("uses", "")): step for step in steps}
+    plan = by_name["Plan the invalidation paths"]["run"]
+    assert "--paths" in plan
+    assert "EXPLICIT_PATHS" in plan
 
 
 def test_callers_pass_the_ranges_that_scope_the_refresh() -> None:
