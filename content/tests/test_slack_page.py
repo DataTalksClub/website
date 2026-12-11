@@ -151,7 +151,7 @@ class SlackPageTests(TestCase):
             "an endorsement process inspired by arXiv",
             "people who don't know a current member",
             "A Slack member vouches for you",
-            "You prove you own a verified LinkedIn profile",
+            "A verified LinkedIn profile",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, self.body)
@@ -200,7 +200,7 @@ class SlackPageTests(TestCase):
     def test_the_linkedin_card_summarises_verification_and_links_to_docs(self) -> None:
         card_html = self._route_card_html("linkedin-verification")
         card = escape(self._route_card("linkedin-verification"))
-        self.assertIn("You prove you own a verified LinkedIn profile", card)
+        self.assertIn("A verified LinkedIn profile", card)
         for text in (
             "identity verification badge",
             "@DataTalksClub",

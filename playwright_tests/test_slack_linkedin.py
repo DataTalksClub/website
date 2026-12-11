@@ -87,9 +87,7 @@ def test_slack_page_explains_both_approval_routes(page, live_server, width):
     expect(section).to_contain_text("high volume of spam and scam messages")
     expect(section).to_contain_text("inspired by arXiv")
     expect(section.get_by_role("heading", name="A Slack member vouches for you")).to_be_visible()
-    expect(
-        section.get_by_role("heading", name="You prove you own a verified LinkedIn profile")
-    ).to_be_visible()
+    expect(section.get_by_role("heading", name="A verified LinkedIn profile")).to_be_visible()
     expect(section.get_by_role("link", name="How vouching works →")).to_have_attribute(
         "href", "/docs/general/slack/vouching/"
     )
