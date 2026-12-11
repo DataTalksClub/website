@@ -147,8 +147,8 @@ first-time visitors.
   (register for the cohort / next edition when not enrolled, or open course
   materials when already enrolled/registered).
 - **What is secondary or moved elsewhere:**
-  - **Workspace sections** (Overview, Course materials, Leaderboard, Dashboard,
-    Project submissions, Edit course profile, Download Certificate) sit in a
+  - **Workspace sections** (Leaderboard, Dashboard, Project submissions, Edit
+    course profile, Download Certificate) sit in a
     secondary navigation strip (`.cohort-tabs`), never as a wrapping cluster of
     5–7 equal-weight buttons alongside registration.
   - **Personal status badges** (`Not submitted`, `Already scored`, status
@@ -159,8 +159,8 @@ first-time visitors.
      learners.
   3. **Cohort schedule & assignments** (modules, homework deadlines, projects,
      timezone/calendar feed).
-  4. **Workspace navigation** via tabs to materials, leaderboard, dashboard,
-     and submissions.
+  4. **Workspace navigation** via tabs to the leaderboard, the dashboard,
+     and the submissions.
 
 #### 2d. Course module (`/courses/<family>/<module>`, `courses/templates/courses/shared_module.html`)
 

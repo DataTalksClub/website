@@ -188,15 +188,18 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         actions_block = body[actions_start:actions_end]
 
         # One CTA button in the header actions; workspace links live in tabs.
+        # The page itself needs no pill, and the materials ride the primary
+        # action: the row keeps the leaderboard, the dashboard and the
+        # submissions (owner, 2026-12-11).
         self.assertEqual(actions_block.count('class="cta'), 1)
         self.assertContains(response, 'class="cohort-tabs"')
-        self.assertContains(response, 'aria-current="page">Overview</a>')
+        self.assertNotContains(response, ">Overview</a>")
         self.assertContains(response, "Course leaderboard")
         self.assertContains(response, "Course dashboard")
         self.assertContains(response, "Project submissions")
         # The row wears the design system's own filter pill, one per destination,
         # rather than a pill of this page's own.
-        self.assertContains(response, 'class="filter-pill interactive-lift"', count=4)
+        self.assertContains(response, 'class="filter-pill interactive-lift"', count=3)
         self.assertNotContains(response, 'cohort-tab"')
 
     def test_a_course_row_carries_its_deadline_under_its_title(self):
@@ -339,8 +342,12 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertIsNotNone(tabs_match)
         assert tabs_match is not None
         tabs_html = tabs_match.group(1)
-        for label in ("Overview", "Course leaderboard", "Course dashboard", "Project submissions"):
+        for label in ("Course leaderboard", "Course dashboard", "Project submissions"):
             self.assertIn(label, tabs_html)
+        # The page itself and the materials stay out of the row (owner,
+        # 2026-12-11): no self-link, and the hero already opens the materials.
+        self.assertNotIn("Overview", tabs_html)
+        self.assertNotIn("Course materials", tabs_html)
 
     def test_a_signed_out_visitor_sees_no_learner_panel(self):
         response = self.client.get(self.course_url())
@@ -559,8 +566,10 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertIn(f'href="{homework_url}"', actions)
         self.assertIn("Open current homework", actions)
         self.assertNotIn("Open the course on GitHub", actions)
-        # The repository stays one step away, as a workspace link.
-        self.assertIn("Course materials on GitHub", body)
+        # The repository is not a workspace link: the row keeps the
+        # leaderboard, the dashboard and the submissions, never a materials
+        # pill beside the action (owner, 2026-12-11).
+        self.assertNotIn("Course materials", body)
 
     def test_the_registration_count_is_not_shown_beside_a_learner_action(self):
         campaign = RegistrationCampaign.objects.create(
@@ -624,23 +633,33 @@ class CoursePageRenderTests(CourseDetailViewTestBase):
         self.assertEqual(body.count(module_url), 1)
         self.assertEqual(body.count("Course materials"), 0)
 
-    def test_the_navigation_offers_the_materials_when_registration_does(self):
+    def test_the_navigation_leaves_the_materials_out_when_registration_leads(self):
+        """Registration is the primary action: the workspace row keeps the
+        leaderboard, the dashboard and the submissions, never a second way
+        into the materials (owner, 2026-12-11)."""
         module = self.import_materials()
         RegistrationCampaign.objects.create(
             slug="test-course", title="Test Course", current_course=self.course
         )
 
-        response = self.client.get(self.course_url())
+        body = self.client.get(self.course_url()).content.decode()
 
-        # Registration is the primary action, so the materials need their own
-        # way in: one secondary link, in the navigation row.
-        self.assertContains(response, "Register for the cohort")
-        self.assertContains(response, "Course materials")
+        # Registration is the primary action; the materials stay out of the row.
+        self.assertIn("Register for the cohort", body)
+        tabs_match = re.search(
+            r'<nav class="cohort-tabs" aria-label="Cohort navigation">(.*?)</nav>',
+            body,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(tabs_match)
+        assert tabs_match is not None
+        tabs_html = tabs_match.group(1)
+        for label in ("Course leaderboard", "Course dashboard", "Project submissions"):
+            self.assertIn(label, tabs_html)
+        self.assertNotIn("Course materials", tabs_html)
         self.assertEqual(
-            response.content.decode().count(
-                f'href="/courses/{self.course.course.slug}/{module.slug}"'
-            ),
-            1,
+            body.count(f'href="/courses/{self.course.course.slug}/{module.slug}"'),
+            0,
         )
 
     def test_an_enrolled_learner_opens_the_course_materials_under_their_own_name(self):

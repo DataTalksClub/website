@@ -122,12 +122,11 @@
 
       /* --- the cohort's workspace navigation ---------------------------- */
 
-      /* One row of the design system's filter pills, worn as they are: the
-         page itself filled ink, every other destination on the soft card
-         edge.  Wide, every destination is in view.  On a phone the row takes
-         the catalogue scroller's shape -- one line that scrolls sideways
-         instead of wrapping into three, with the gutter that primitive pays
-         for the focus ring and the snap. */
+      /* One row of the design system's filter pills, worn as they are: every
+         destination on the soft card edge.  Wide, every destination is in
+         view.  On a phone the row takes the catalogue scroller's shape -- one
+         line that scrolls sideways instead of wrapping into three, with the
+         gutter that primitive pays for the focus ring and the snap. */
       .cohort-tabs {
         display: flex;
         flex-wrap: wrap;
@@ -439,21 +438,16 @@
 {% block page_content %}
       {% include "courses/_unconfirmed_email_banner.html" with show_course_name=False %}
       {% comment %}
-        The cohort's workspace, opened by its own navigation: the page itself,
-        then every other destination a learner works from.  A destination the
-        hero's primary action already carries is left out, so no link on this
-        page says the same thing twice.
+        The cohort's workspace, opened by its own navigation: every destination
+        a learner works from.  The page itself and the course materials are left
+        out (owner, 2026-12-11): a page needs no link to itself, and the
+        materials are opened by the hero's primary action or by the module list,
+        so no link on this page says the same thing twice.  A self-paced edition
+        leaves a signed-out reader with no destination at all: no row then,
+        never an empty one.
       {% endcomment %}
+      {% if not is_self_paced_cohort or is_authenticated and has_enrollment or is_authenticated and has_registration or is_authenticated and certificate_url %}
       <nav class="cohort-tabs" aria-label="Cohort navigation">
-        {% url 'cohort' course.course.slug course.identifier as cohort_overview_url %}
-        <a class="filter-pill interactive-lift" href="{{ cohort_overview_url }}" aria-current="page">Overview</a>
-        {% if materials_url and primary_action.href != materials_url %}
-          {% if materials_on_platform %}
-            <a class="filter-pill interactive-lift" href="{{ materials_url }}">Course materials</a>
-          {% else %}
-            <a class="filter-pill interactive-lift" href="{{ materials_url }}" target="_blank" rel="noopener noreferrer">Course materials on GitHub</a>
-          {% endif %}
-        {% endif %}
         {% comment %}
           A self-paced edition has no cohort of its own: no leaderboard,
           dashboard, project submissions or deadlines feed.
@@ -480,6 +474,7 @@
           <a class="filter-pill interactive-lift" href="{{ certificate_url }}" target="_blank" rel="noopener noreferrer">Download Certificate</a>
         {% endif %}
       </nav>
+      {% endif %}
       {% include "courses/_cohort_setup.html" %}
           {% comment %}
             The assignments, as two tables under one content band: Homework then

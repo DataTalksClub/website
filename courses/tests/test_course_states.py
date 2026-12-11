@@ -483,6 +483,9 @@ class SelfPacedCohortPageTests(TestCase):
             "Calendar feed",
         ):
             self.assertNotIn(tab, body)
+        # A signed-out reader has no destination of their own: no row at all,
+        # never an empty one.
+        self.assertNotIn('class="cohort-tabs"', body)
 
 
 class CatalogStateLabelTests(TestCase):
