@@ -11,9 +11,24 @@
     ],
     "issue_intro": "Synthetic issue intro.",
     "issue_parts": [
-      {"body": "Synthetic events part.", "part": "events", "title": "Synthetic events"},
-      {"body": "Synthetic courses part.", "part": "courses", "title": "Synthetic courses"},
-      {"body": "Synthetic articles part.", "part": "articles", "title": "Synthetic articles"}
+      {
+        "title": "Synthetic events",
+        "body": "Synthetic events part.",
+        "example_title": "Synthetic event example",
+        "example_url": "https://example.invalid/archive/issues/weekly-1/"
+      },
+      {
+        "title": "Synthetic courses",
+        "body": "Synthetic courses part.",
+        "example_title": "Synthetic course example",
+        "example_url": "https://example.invalid/archive/issues/weekly-1/"
+      },
+      {
+        "title": "Synthetic reading",
+        "body": "Synthetic reading part.",
+        "example_title": "Synthetic reading example",
+        "example_url": "https://example.invalid/archive/issues/weekly-2/"
+      }
     ],
     "lead": "Synthetic newsletter lead copy.",
     "proof": "Synthetic newsletter proof line.",

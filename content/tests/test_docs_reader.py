@@ -586,7 +586,7 @@ class DocsReadModelTests(TestCase):
                 self.assertIn(heading_copy, rendered)
                 self.assertNotRegex(rendered, r'href="[^" ]*newsletter\.html')
         ml_resources = stored_html(docs_page("/docs/courses/ml-zoomcamp/resources/"))
-        self.assertIn('href="https://us19.campaign-archive.com/home/', ml_resources)
+        self.assertIn('href="https://datatalksclub.github.io/newsletter/', ml_resources)
 
         for page in docs_pages():
             if not re.search(r"/slack(?:/guidelines)?\.html", str(page["body"])):

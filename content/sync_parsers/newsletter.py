@@ -2,10 +2,10 @@
 
 The page is authored in the structured content repository
 (``newsletter.yaml``), like ``/slack``.  The record carries exactly what the
-page renders -- the hero copy, the issue parts (each naming which of the
-site's live feeds the page lists under it), the FAQ (Markdown answers) and
-the closing line.  The signup form and the live lists are the site's own;
-nothing in the record describes a particular issue.
+page renders -- the hero copy, the issue parts (what a typical Monday issue
+contains, each with one real example linked to the public archive), the FAQ
+(Markdown answers) and the closing line.  The signup form is the site's own;
+nothing in the record describes the site's current content.
 
 One published row: it exists when the repository authors it, and the page
 404s when none does.
@@ -28,8 +28,13 @@ SOURCE_FILE = "newsletter.yaml"
 STABLE_KEY = "newsletter"
 PUBLIC_PATH = "/newsletter"
 
-#: The live feeds an issue part may name; the page lists the matching rows.
-ISSUE_PARTS = frozenset({"events", "courses", "articles"})
+#: Fields of one issue part: what the section covers and one real example.
+_ISSUE_PART_FIELDS = {
+    "title": 100,
+    "body": 400,
+    "example_title": 200,
+    "example_url": 2048,
+}
 
 #: The page's plain-text fields and their length caps, in reading order.
 _TEXT_FIELDS = {
@@ -65,10 +70,11 @@ def _entries(raw: Any, name: str, text_fields: dict[str, int]) -> list[dict[str,
 
 
 def _issue_parts(raw: Any) -> list[dict[str, str]]:
-    parts = _entries(raw, "issue_parts", {"part": 20, "title": 100, "body": 400})
-    names = [entry["part"] for entry in parts]
-    if not set(names) <= ISSUE_PARTS or len(set(names)) != len(names):
-        base.fail("newsletter page issue part rejected", SOURCE_FILE)
+    parts = _entries(raw, "issue_parts", _ISSUE_PART_FIELDS)
+    for part in parts:
+        url = part["example_url"]
+        if not url.startswith(("http://", "https://")):
+            base.fail("newsletter page issue part example URL rejected", SOURCE_FILE)
     return parts
 
 

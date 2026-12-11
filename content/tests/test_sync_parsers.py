@@ -1830,8 +1830,8 @@ def _newsletter_yaml() -> bytes:
         b"proof: A synthetic proof.\n"
         b"issue_intro: A synthetic intro.\n"
         b"issue_parts:\n"
-        b"- {part: events, title: Events, body: Live events.}\n"
-        b"- {part: articles, title: Articles, body: New articles.}\n"
+        b"- {title: Events, body: Live events., example_title: Event example, example_url: https://example.invalid/archive/1/}\n"
+        b"- {title: Reading, body: New posts., example_title: Post example, example_url: https://example.invalid/archive/2/}\n"
         b"community_note: A synthetic note.\n"
         b"faq:\n"
         b"- {question: Is it free, answer: Yes.}\n"
@@ -1855,7 +1855,11 @@ class NewsletterPageParserTests(_CheckoutCase):
             self.assertEqual(record["public_path"], "/newsletter")
             self.assertEqual(record["title"], "Synthetic Newsletter")
             self.assertEqual(
-                [part["part"] for part in record["issue_parts"]], ["events", "articles"]
+                [part["title"] for part in record["issue_parts"]], ["Events", "Reading"]
+            )
+            self.assertEqual(
+                [part["example_url"] for part in record["issue_parts"]],
+                ["https://example.invalid/archive/1/", "https://example.invalid/archive/2/"],
             )
             self.assertEqual(record["faq"], [{"question": "Is it free", "answer": "Yes."}])
             result = parser.upsert(items[0], source, media_store())
@@ -1871,12 +1875,13 @@ class NewsletterPageParserTests(_CheckoutCase):
         with self.checkout({"slack.yaml": _slack_yaml()}) as checkout:
             self.assertEqual(parser.discover(checkout, source), [])
 
-    def test_an_unknown_or_repeated_issue_part_is_rejected(self) -> None:
+    def test_an_issue_part_with_a_bad_shape_is_rejected(self) -> None:
         source = _source("dtc-content")
         parser = get_parser("newsletter_page")
         for bad in (
-            _newsletter_yaml().replace(b"part: articles", b"part: jobs"),
-            _newsletter_yaml().replace(b"part: articles", b"part: events"),
+            _newsletter_yaml().replace(b"example_url: https://", b"example_url: /relative/"),
+            _newsletter_yaml().replace(b"example_title: Event example,", b""),
+            _newsletter_yaml().replace(b"example_title: Post example, ", b""),
         ):
             with self.checkout({"newsletter.yaml": bad}) as checkout:
                 with self.assertRaises(ContentParserError):

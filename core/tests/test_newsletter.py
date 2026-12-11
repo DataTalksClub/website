@@ -154,6 +154,8 @@ class NewsletterSignupTests(TestCase):
         self.assertIn("newsletter-issue-events.webp", body)
         for part in record["issue_parts"]:
             self.assertIn(escape(part["title"]), body)
+            self.assertIn(escape(part["example_title"]), body)
+            self.assertIn(escape(part["example_url"]), body)
         # The hero and the closing panel carry the same shared signup form,
         # and Subscribe is the same button in both.
         self.assertEqual(body.count('class="registration-form newsletter-form"'), 2)

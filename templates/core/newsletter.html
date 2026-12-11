@@ -5,7 +5,7 @@
   The newsletter landing page.  One goal -- subscribe -- and one action, the
   signup form, drawn identically in the hero and the closing panel
   (_docs/design/page-goals.md).  Shows real screenshots of a recent issue and
-  links to the public archive, alongside what is live on the site right now.
+  links to the public archive, alongside what a typical issue contains.
   Both forms post through core/newsletter_signup.js.
 {% endcomment %}
 
@@ -46,7 +46,7 @@
     text-decoration: underline;
   }
 
-  /* --- inside a real issue: two framed screenshots from Weekly #301 plus
+  /* --- inside a real issue: two framed screenshots from a recent issue plus
          links to the full issue and public archive. */
   .newsletter-preview-grid {
     display: grid;
@@ -67,7 +67,8 @@
     margin-top: var(--space-5);
   }
 
-  /* --- what's in an issue: three balanced columns with aligned headers. */
+  /* --- what's in an issue: balanced columns with aligned headers, each
+         with one real example from the archive. */
   .newsletter-parts {
     display: grid;
     gap: var(--space-grid);
@@ -87,29 +88,22 @@
   }
   .newsletter-part h3 { font-size: 1.1rem; margin: 0; }
   .newsletter-part-head p { color: var(--body-text); font-size: 0.93rem; margin: 0; }
-  .newsletter-feed {
+  .newsletter-part-example {
     border-top: var(--border-soft);
-    display: grid;
-    gap: var(--space-4);
-    list-style: none;
+    color: var(--muted);
+    font-size: 0.85rem;
     margin: 0;
     padding: var(--space-4) 0 0;
   }
-  .newsletter-feed a {
+  .newsletter-part-example a {
     color: var(--ink);
     font-weight: 700;
-    line-height: 1.35;
     text-decoration: none;
   }
-  .newsletter-feed a:hover,
-  .newsletter-feed a:focus-visible {
+  .newsletter-part-example a:hover,
+  .newsletter-part-example a:focus-visible {
     color: var(--indigo);
     text-decoration: underline;
-  }
-  .newsletter-feed p {
-    color: var(--muted);
-    font-size: 0.85rem;
-    margin: var(--space-1) 0 0;
   }
   .newsletter-community {
     color: var(--body-text);
@@ -175,7 +169,7 @@
     <div class="band-head">
       <div>
         <h2 id="newsletter-preview-heading">Inside a real issue</h2>
-        <p>One scannable Monday email — upcoming live events, free course launches, and community highlights.</p>
+        <p>One Monday email with upcoming live events, free course launches, and community highlights.</p>
       </div>
     </div>
     <div class="newsletter-preview-grid">
@@ -183,25 +177,25 @@
         <div class="card newsletter-preview-frame">
           <img
             src="{% static 'core/images/newsletter-issue-top.webp' %}"
-            alt="Screenshot of DataTalks.Club Weekly issue #301 header, weekly summary, and featured highlight"
+            alt="Screenshot of the most recent DataTalks.Club Weekly issue header, weekly summary, and featured highlight"
             width="960"
             height="1203"
             loading="lazy"
           >
         </div>
-        <figcaption class="newsletter-preview-caption">Issue #301 · Header, summary &amp; featured highlight</figcaption>
+        <figcaption class="newsletter-preview-caption">Issue #306 · Header, summary &amp; featured highlight</figcaption>
       </figure>
       <figure class="newsletter-preview-figure">
         <div class="card newsletter-preview-frame">
           <img
             src="{% static 'core/images/newsletter-issue-events.webp' %}"
-            alt="Screenshot of DataTalks.Club Weekly issue #301 upcoming live events schedule"
+            alt="Screenshot of the most recent DataTalks.Club Weekly issue upcoming live events schedule"
             width="960"
             height="1203"
             loading="lazy"
           >
         </div>
-        <figcaption class="newsletter-preview-caption">Issue #301 · Upcoming live events schedule</figcaption>
+        <figcaption class="newsletter-preview-caption">Issue #306 · Upcoming live events schedule</figcaption>
       </figure>
     </div>
     <div class="newsletter-preview-actions">
@@ -210,7 +204,7 @@
         href="{{ site_stats.newsletter_sample_issue_url }}"
         target="_blank"
         rel="noopener noreferrer"
-      >Read full issue #301 →</a>
+      >Read full issue #306 →</a>
       <a
         class="newsletter-archive-link"
         href="{{ site_stats.newsletter_archive_url }}"
@@ -224,7 +218,7 @@
     <div class="band-head">
       <div>
         <h2 id="newsletter-issue-heading">What's in an issue</h2>
-        <p>Every Monday issue covers three core sections — here is what is live on the site right now.</p>
+        <p>{{ newsletter.issue_intro }}</p>
       </div>
     </div>
     <ul class="newsletter-parts">
@@ -234,26 +228,7 @@
             <h3>{{ part.title }}</h3>
             <p>{{ part.body }}</p>
           </div>
-          {% if part.items %}
-            <ul class="newsletter-feed" aria-label="{{ part.title }} right now">
-              {% for item in part.items %}
-                <li>
-                  <a href="{{ item.public_path }}">{{ item.title }}</a>
-                  {% if part.part == "events" %}
-                    <p>{{ item.display_weekday }}, {{ item.display_date }} · {{ item.kind_label|capfirst }}</p>
-                  {% elif part.part == "courses" %}
-                    {% if item.start_date %}
-                      <p>{% if item.starts %}Starts{% else %}Started{% endif %} {{ item.start_date|date:"M j, Y" }}</p>
-                    {% else %}
-                      <p>Self-paced · Free</p>
-                    {% endif %}
-                  {% elif part.part == "articles" %}
-                    <p>{{ item.dateline }}</p>
-                  {% endif %}
-                </li>
-              {% endfor %}
-            </ul>
-          {% endif %}
+          <p class="newsletter-part-example">For example: <a href="{{ part.example_url }}">{{ part.example_title }}</a></p>
         </li>
       {% endfor %}
     </ul>

@@ -16,15 +16,11 @@ NEWSLETTER_SUBSCRIBERS = "155,000+"
 SLACK_MEMBERS = "100,000+"
 SLACK_MEMBERS_SHORT = "100k+"
 
-#: Public Mailchimp campaign archive of past DataTalks.Club Weekly issues.
-NEWSLETTER_ARCHIVE_URL = (
-    "https://us19.campaign-archive.com/home/?u=0d7822ab98152f5afc118c176&id=97178021aa"
-)
+#: Public archive of past DataTalks.Club Weekly issues (GitHub Pages).
+NEWSLETTER_ARCHIVE_URL = "https://datatalksclub.github.io/newsletter/"
 
-#: Public web view of DataTalks.Club Weekly #301 (Nov 2, 2026), shown in the /newsletter preview.
-NEWSLETTER_SAMPLE_ISSUE_URL = (
-    "https://us19.campaign-archive.com/?u=0d7822ab98152f5afc118c176&id=8b5dd5ed79"
-)
+#: Public web view of DataTalks.Club Weekly #306 (Dec 7, 2026), shown in the /newsletter preview.
+NEWSLETTER_SAMPLE_ISSUE_URL = "https://datatalksclub.github.io/newsletter/issues/weekly-306/"
 
 
 @dataclass(frozen=True)

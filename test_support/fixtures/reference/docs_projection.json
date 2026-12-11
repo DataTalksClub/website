@@ -270,8 +270,8 @@
       "title": "Curriculum"
     },
     {
-      "body": "# Resources\n\nSubscribe to the [DataTalks.Club Newsletter](/newsletter.html) for weekly updates, or browse our [newsletter archive](https://us19.campaign-archive.com/home/?u=abc123&id=def456).\n",
-      "body_sha256": "6b5bbac68128da767ff051d9d6af5b6b93e52677859dbb6855d837bfa10753b4",
+      "body": "# Resources\n\nSubscribe to the [DataTalks.Club Newsletter](/newsletter.html) for weekly updates, or browse our [newsletter archive](https://datatalksclub.github.io/newsletter/).\n",
+      "body_sha256": "d85e4ccabb3f8f624995e060ec39059a157d4720cbeb0b54deb64d7911a9bdb3",
       "description": "Synthetic Resources page.",
       "edit_url": "https://example.invalid/edit/courses/ml-zoomcamp/resources.md",
       "grand_parent": null,
