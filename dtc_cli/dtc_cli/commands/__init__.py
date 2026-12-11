@@ -1,5 +1,6 @@
 """CLI command groups."""
 
+from dtc_cli.commands.accounts import accounts
 from dtc_cli.commands.auth import login_cmd, logout_cmd, whoami_cmd
 from dtc_cli.commands.certificates import certificates
 from dtc_cli.commands.courses import courses
@@ -20,4 +21,5 @@ commands = [
     resources,
     projects,
     slack,
+    accounts,
 ]

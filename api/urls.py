@@ -17,6 +17,7 @@ from .views import (
     projects,
     questions,
     registration_campaigns,
+    test_account_reset,
 )
 
 urlpatterns = [
@@ -65,6 +66,11 @@ urlpatterns = [
         "webhooks/github",
         course_repository_webhooks.github_course_repository_webhook,
         name="api_github_course_repository_webhook",
+    ),
+    path(
+        "accounts/reset-test-user/",
+        test_account_reset.reset_test_user_view,
+        name="api_accounts_reset_test_user",
     ),
     # Courses
     path(
