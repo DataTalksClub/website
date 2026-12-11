@@ -2298,16 +2298,21 @@ body.dark-mode .sponsor-card::before {
 }
 
 /* A chip that opens a page (a wiki concept, say) reads as a link: indigo
-   rather than ink, underlined on hover.  It keeps the label's own case. */
+   rather than ink.  The pill shape already says it is one control, so
+   its text is never underlined -- hover and keyboard focus answer with
+   the stronger --indigo-soft tint instead.  It keeps the label's own case. */
 a.chip-link {
   border-color: var(--indigo);
   color: var(--indigo);
   text-decoration: none;
 }
 
-a.chip-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
+a.chip-link:hover,
+a.chip-link:focus-visible {
+  background: var(--indigo-soft);
+  border-color: var(--indigo);
+  color: var(--ink);
+  text-decoration: none;
 }
 
 .avatar {

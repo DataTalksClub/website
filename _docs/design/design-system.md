@@ -844,7 +844,8 @@ to this document — do not fork it locally.
   card beside it as a pull-quote over the figures.
 - **`.chip`** — round uppercase mini-pill. Variants: `.chip-plain`, `.chip-green`,
   `.chip-ink`. **`a.chip-link`** is a chip that opens a page (a wiki
-  concept): indigo border and text, underlined on hover.
+  concept): indigo border and text, never underlined -- hover and keyboard
+  focus answer with the stronger --indigo-soft tint instead.
 - **`.avatar`** — round portrait disc, `2.6rem`, soft `--border-soft` ring (striped when empty).
 - **`.person-chip`** — one credited person: a small portrait and their linked name.
   Every surface that names a person draws this.
