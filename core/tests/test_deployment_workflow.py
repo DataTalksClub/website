@@ -253,7 +253,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # which reached main without one.
 # Reviewed diffs since 0cec31d4: strict-mypy opt-ins (ed33e630, ed4a247d,
 # 6b92d172/9e18a066) and community-base v0.5.53 -> v0.5.55 (5fa93d4e).
-STUDIO_COURSES_PYPROJECT_SHA256 = "c29fcbc3a927d881ecc01b0d41b2818292795af3aed4af132dffab0372bbce91"
+STUDIO_COURSES_PYPROJECT_SHA256 = "2b5da1b3c67d47a2b964b64909e4a99cd3cf0dbbf82f606cde33df7f3209d650"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

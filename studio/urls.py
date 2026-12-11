@@ -18,6 +18,7 @@ from . import (
     peer_review_views,
     project_enrichment_views,
     self_paced_views,
+    testimonial_views,
     views,
 )
 
@@ -92,6 +93,7 @@ urlpatterns = [
     path("settings", views.site_settings, name="settings"),
     path("navigation", views.site_navigation, name="navigation"),
     path("sponsors/", views.sponsors, name="sponsor-list"),
+    path("testimonials/set/", testimonial_views.testimonial_set, name="testimonial-set"),
     path("sponsors/export/", views.sponsor_export, name="sponsor-export"),
     path("sponsors/<uuid:sponsor_id>/", views.sponsor_detail, name="sponsor-detail"),
     path(

@@ -5857,6 +5857,111 @@
           "assignments"
         ],
         "type": "object"
+      },
+      "TestimonialSetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "attribution": {
+            "type": "string"
+          },
+          "elapsed": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "placement": {
+            "enum": [
+              "homepage",
+              "tour"
+            ],
+            "type": "string"
+          },
+          "portrait_asset_key": {
+            "type": "string"
+          },
+          "position": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "published": {
+            "type": "boolean"
+          },
+          "quote": {
+            "type": "string"
+          },
+          "role_after": {
+            "type": "string"
+          },
+          "role_before": {
+            "type": "string"
+          },
+          "source_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "TestimonialSetResponse": {
+        "properties": {
+          "changed": {
+            "type": "boolean"
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "testimonial": {
+            "properties": {
+              "attribution": {
+                "type": "string"
+              },
+              "elapsed": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer"
+              },
+              "name": {
+                "type": "string"
+              },
+              "placement": {
+                "type": "string"
+              },
+              "portrait_asset_key": {
+                "type": "string"
+              },
+              "position": {
+                "type": "integer"
+              },
+              "published": {
+                "type": "boolean"
+              },
+              "quote": {
+                "type": "string"
+              },
+              "role_after": {
+                "type": "string"
+              },
+              "role_before": {
+                "type": "string"
+              },
+              "source_url": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "testimonial",
+          "created",
+          "changed"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -22021,6 +22126,158 @@
         "x-concurrency": "revision",
         "x-django-permission": "core.change_sponsors",
         "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 1
+      }
+    },
+    "/testimonials/set": {
+      "post": {
+        "operationId": "admin.testimonials.write",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestimonialSetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestimonialSetResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "site.testimonials.write"
+            ]
+          }
+        ],
+        "summary": "Add or edit one homepage or tour testimonial",
+        "x-audit-action": "site.testimonials.updated",
+        "x-capability-key": "site.testimonials.write",
+        "x-concurrency": "none",
+        "x-django-permission": "courses.change_testimonial",
+        "x-idempotency": "optional",
         "x-rate-class": "write",
         "x-rate-cost": 1
       }

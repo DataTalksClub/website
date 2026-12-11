@@ -28,6 +28,7 @@ EVENT_MANAGE = "event_registrants.manage_events"
 EVENT_REGISTRANTS_EXPORT = "event_registrants.export_event_registrants"
 EVENT_REGISTRANTS_MESSAGE = "event_registrants.message_event_registrants"
 PARTNER_CODES_MANAGE = "partners.manage_partner_codes"
+TESTIMONIALS_WRITE = "courses.change_testimonial"
 
 _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
     {
@@ -66,6 +67,7 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
                 SPONSORS_WRITE,
                 SPONSORS_EXPORT,
                 PARTNER_CODES_MANAGE,
+                TESTIMONIALS_WRITE,
                 "content.view_resourcepagesettings",
                 "content.change_resourcepagesettings",
             }
@@ -81,6 +83,7 @@ _ROLE_PERMISSIONS: Mapping[str, frozenset[str]] = MappingProxyType(
                 SPONSORS_READ,
                 SPONSORS_WRITE,
                 SPONSORS_EXPORT,
+                TESTIMONIALS_WRITE,
             }
         ),
         "course_operator": frozenset(

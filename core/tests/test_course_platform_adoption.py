@@ -39,6 +39,7 @@ EXPECTED_COMMANDS = {
     "bootstrap_development_owner": "accounts",
     "check_project_repos": "courses",
     "close_peer_review": "courses",
+    "deactivate_unverified_accounts": "accounts",
     "flag_invalid_project_repositories": "courses",
     "import_development_course_content": "courses",
     "import_mail_category_optouts": "courses",

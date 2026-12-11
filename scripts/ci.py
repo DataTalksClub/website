@@ -142,6 +142,12 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_course_family_sponsors.py",
     "management_api/course_sponsor_views.py",
     "studio/course_sponsor_views.py",
+    # `site.testimonials.write`: homepage and tour testimonials (2026-12-11).
+    "courses/services/testimonials_admin.py",
+    "courses/testimonial_capabilities.py",
+    "courses/tests/test_testimonials_admin.py",
+    "management_api/testimonial_views.py",
+    "studio/testimonial_views.py",
     # `dtc projects enrichment|facets`: gallery descriptions, tags and facets (2026-12-09).
     "courses/project_enrichment_capabilities.py",
     "courses/services/project_enrichment_admin.py",

@@ -18,6 +18,7 @@ from . import (
     project_repo_views,
     resource_views,
     self_paced_views,
+    testimonial_views,
     views,
 )
 
@@ -599,6 +600,11 @@ urlpatterns = [
         "courses/<slug:slug>/peer-reviews/assignments",
         csrf_exempt(peer_review_views.course_peer_review_assignments),
         name="admin-course-peer-review-assignments",
+    ),
+    path(
+        "testimonials/set",
+        csrf_exempt(testimonial_views.testimonial_set),
+        name="admin-testimonial-set",
     ),
     path(
         "courses/<slug:slug>/sponsors",
