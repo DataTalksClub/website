@@ -586,7 +586,9 @@ class AnonymousPageCacheTests(TestCase):
                 "courses.homeworkstatistics",
                 "courses.invitecode",
                 "courses.projectstatistics",
+                "courses.automatedcertificateissue",
                 "events.eventfeedback",
+                "event_livestream.eventlivestream",
             ):
                 _handle_model_write(sender=apps.get_model(label))
         self.assertEqual(cache_generation(), generation_before)

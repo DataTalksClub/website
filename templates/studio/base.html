@@ -80,6 +80,17 @@
        * in the extra_styles block at the end of this stylesheet.
        * ------------------------------------------------------------------ */
 
+      /* Dakit danger surface (semantic danger.bg) paired with --danger-text
+         from design-system.css: 6.85:1 in light (#cf222e on #fff0ee) and
+         7.63:1 in dark (#ffa198 on #35212a), keeping the neutral 1px border. */
+      :root {
+        --danger-bg: #fff0ee;
+      }
+
+      body.dark-mode {
+        --danger-bg: #35212a;
+      }
+
       /* Admin pages are full of definition lists and of real bullet lists.
          The system drops list markers for its card and row layouts, and the
          design document asks a page using dl markup to reset the dd indent, so
@@ -413,9 +424,9 @@
        * classes are named after Django's own message level tags so the
        * messages loop can build the class from the level, and every notice
        * leads with a .mono-label naming that level: the surface is
-       * reinforcement and the word is the state.  The system has no danger
-       * colour, so warning and error share the attention surface and are told
-       * apart by their label. */
+       * reinforcement and the word is the state.  Status follows dakit: a
+       * tinted fill + status text inside the neutral 1px soft border, never
+       * an accent border or single-side rail. */
       .admin-notice {
         background: var(--card);
         border: var(--border-soft);
@@ -435,15 +446,14 @@
         background: var(--lavender);
       }
 
-      .admin-notice-warning,
-      .admin-notice-error {
+      .admin-notice-warning {
         background: var(--sand);
         color: var(--olive);
       }
 
-      /* An error must read as one: a thick danger edge, not a second sand box. */
       .admin-notice-error {
-        border-left: 0.3rem solid var(--danger-text);
+        background: var(--danger-bg);
+        color: var(--danger-text);
       }
 
       .admin-notices {

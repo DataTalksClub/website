@@ -266,7 +266,15 @@ class MainHomepageRoutingTests(TestCase):
             "Free account: access to courses, homework submissions, and Slack.",
         )
         self.assertContains(response, "Subscribe")
+        self.assertContains(response, "Get the weekly DataTalks.Club digest")
         self.assertContains(
+            response,
+            "<p>Join 155,000+ subscribers to our weekly newsletter. We'll keep you informed "
+            "about our events, articles, courses, and everything else happening in the Club.</p>",
+            html=True,
+        )
+        self.assertContains(response, "Open the newsletter page →")
+        self.assertNotContains(
             response,
             "One weekly email with community news, events, and courses.",
         )
