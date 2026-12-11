@@ -1454,6 +1454,25 @@ class HomepageDesignReviewTests(TestCase):
         self.assertIn("height: 3rem;", button_rule)
         self.assertIn("box-shadow: none;", button_rule)
 
+    def test_hero_copy_and_free_courses_subtitle(self) -> None:
+        response = self.client.get(reverse("home"))
+        body = response.content.decode()
+        hero_start = body.index('aria-labelledby="hero-heading"')
+        hero_end = body.index("</section>", hero_start)
+        hero = body[hero_start:hero_end]
+        courses_start = body.index('id="courses"')
+        courses_end = body.index("</section>", courses_start)
+        courses = body[courses_start:courses_end]
+
+        self.assertIn(
+            "DataTalks.Club is a community for learning data and AI by doing. "
+            "Take free courses, build real projects, learn from practitioners, "
+            "and connect with others in Slack.",
+            hero,
+        )
+        self.assertNotIn("Free Zoomcamps: multi-week courses", hero)
+        self.assertIn("Free Zoomcamps: multi-week courses in data and AI", courses)
+
     def test_course_cards_stack_consistently_and_never_end_a_line_on_a_dot(self) -> None:
         self.assertNotIn("min-height:", self.rule(self.home, ".course-card h3"))
         self.assertNotIn("min-height:", self.rule(self.home, ".course-cohort"))

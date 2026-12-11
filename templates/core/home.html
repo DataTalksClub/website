@@ -12,14 +12,14 @@
     {% canonical_link canonical_url %}
     <meta
       name="description"
-      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack."
+      content="DataTalks.Club is a community for learning data and AI by doing. Take free courses, build real projects, learn from practitioners, and connect with others in Slack."
     >
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="DataTalks.Club">
     <meta property="og:title" content="DataTalks.Club — free courses for data and AI engineers">
     <meta
       property="og:description"
-      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack."
+      content="DataTalks.Club is a community for learning data and AI by doing. Take free courses, build real projects, learn from practitioners, and connect with others in Slack."
     >
     <meta property="og:url" content="{{ canonical_url }}">
     {% social_image og_image_url %}
@@ -27,7 +27,7 @@
     <meta name="twitter:title" content="DataTalks.Club — free courses for data and AI engineers">
     <meta
       name="twitter:description"
-      content="Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack."
+      content="DataTalks.Club is a community for learning data and AI by doing. Take free courses, build real projects, learn from practitioners, and connect with others in Slack."
     >
     <meta name="jam-challenge" content="jam-444e28b0f5">
     {% design_system_css "event-art" %}
@@ -714,15 +714,8 @@
         <div class="shell hero-grid">
           <div>
             <h1 id="hero-heading">Free courses and a community for learning data and AI</h1>
-            {% if tour_content.hero_intro %}
-              {% comment %}
-                The About page's own one-line definition (the same published record the
-                About page renders), stated once, as the opening of the hero's lede.
-              {% endcomment %}
-              <p class="hero-lede about-intro">{{ tour_content.hero_intro }}</p>
-            {% endif %}
             <p class="hero-lede">
-              Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack.
+              DataTalks.Club is a community for learning data and AI by doing. Take free courses, build real projects, learn from practitioners, and connect with others in Slack.
             </p>
             <div class="hero-actions">
               <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Explore free courses</a>
@@ -752,6 +745,7 @@
           <div class="band-head">
             <div>
               <h2 id="courses-heading">Free courses</h2>
+              <p>Free Zoomcamps: multi-week courses in data and AI where you do weekly homework, build a project of your own, and get help from {{ site_stats.slack_members }} people in Slack.</p>
             </div>
           </div>
           {% if featured_catalog_entry %}
