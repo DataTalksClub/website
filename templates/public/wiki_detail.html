@@ -56,22 +56,13 @@
         margin-top: var(--space-5);
       }
 
+      /* The curated related topics, each under its page's own title: the
+         shared .chip-link, so they read exactly like every other link chip
+         on the site (no page-local chip CSS). */
       .relation-list {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
-      }
-
-      /* The curated related topics, each under its page's own title. */
-      a.relation {
-        border-color: var(--indigo);
-        color: var(--indigo);
-        text-decoration: none;
-      }
-
-      a.relation:hover {
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
       }
 
       /* The curated related pages as a grid of soft topic cards: the
@@ -199,7 +190,7 @@
             <section class="relations" aria-label="Related topics">
               <div class="relation-list">
                 {% for topic in topic_chips %}
-                  <a class="chip chip-plain relation" href="{{ topic.url }}">{{ topic.title }}</a>
+                  <a class="chip chip-plain chip-link" href="{{ topic.url }}">{{ topic.title }}</a>
                 {% endfor %}
               </div>
             </section>

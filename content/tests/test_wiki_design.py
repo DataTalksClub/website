@@ -619,7 +619,7 @@ class WikiPageTests(TestCase):
         # Chips are the curated related topics only, each under its page's own
         # title, never an episode or a person.
         chips = self._section('aria-label="Related topics"')
-        self.assertEqual(chips.count('class="chip chip-plain relation"'), min(len(cards), 8))
+        self.assertEqual(chips.count('class="chip chip-plain chip-link"'), min(len(cards), 8))
         for card in cards[:8]:
             with self.subTest(topic=card.title):
                 self.assertIn(f'href="{card.url}">{escape(card.title)}</a>', chips)

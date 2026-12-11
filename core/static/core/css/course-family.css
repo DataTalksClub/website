@@ -561,7 +561,7 @@
 .family-proof-chip:focus-visible {
   background: var(--indigo-soft);
   border-color: var(--indigo);
-  color: var(--indigo);
+  color: var(--ink);
 }
 
 /* A list that ends a chapter does not draw its own last rule: the
