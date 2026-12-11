@@ -649,6 +649,9 @@ module = [
     # On-demand UI de-slop static analyzer.
     "scripts.ui_deslop_check",
     "scripts.tests.test_ui_deslop_check",
+    # A lesson's links to repository files open the file on GitHub (owner, 2026-12-11).
+    "courses.lesson_file_links",
+    "courses.tests.test_lesson_file_links",
 ]
 ignore_errors = false
 

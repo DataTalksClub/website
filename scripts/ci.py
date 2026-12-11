@@ -615,6 +615,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "api/tests/test_course_package_mail.py",
     # MediaGen's next-edition and teach-out mail (intake 86d65727).
     "courses/tests/test_mediagen_mail_wording.py",
+    # A lesson's links to repository files open the file on GitHub (owner, 2026-12-11).
+    "courses/lesson_file_links.py",
+    "courses/tests/test_lesson_file_links.py",
 )
 PRODUCTION_IMPORT_PYTHON: Final = (
     "scripts/prod",

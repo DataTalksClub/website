@@ -480,6 +480,49 @@ class SharedCurriculumImportTests(TestCase):
         self.assertIn("[Fenced](02-practice.md)", lesson.content_markdown)
         self.assertNotIn('href="02-practice.md"', lesson.rendered_html)
 
+    def test_links_to_repository_files_open_the_file_on_github(self) -> None:
+        snapshot = fixture_snapshot()
+        snapshot["examples/data/kids.csv"] = b"name,age,wish\nEmma,7,telescope\n"
+        snapshot["01-agentic-rag/01-lesson.md"] = (
+            b"---\nvideo_url: https://www.youtube.com/watch?v=fixture-intro\n---\n\n"
+            b"# Introduction\n\n"
+            b"See [`code/notebook.ipynb`](code/notebook.ipynb) and "
+            b"[the kids](../examples/data/kids.csv).\n\n"
+            b"It all lives in [code](code/).\n\n"
+            b"Next: [Practice](02-practice.md).\n\n"
+            b"[Missing](code/missing.csv)\n\n"
+            b"```markdown\n[Example](code/notebook.ipynb)\n```\n"
+        )
+
+        import_course_repository_curriculum(make_command(snapshot, commit_sha="4" * 40))
+
+        lesson = SharedLesson.objects.get(slug="01-lesson")
+        github = "https://github.com/DataTalksClub/llm-zoomcamp"
+        notebook = f"{github}/blob/main/01-agentic-rag/code/notebook.ipynb"
+        self.assertIn(f"[`code/notebook.ipynb`]({notebook})", lesson.content_markdown)
+        self.assertIn(
+            f"[the kids]({github}/blob/main/examples/data/kids.csv)", lesson.content_markdown
+        )
+        self.assertIn(f"[code]({github}/tree/main/01-agentic-rag/code)", lesson.content_markdown)
+        # GitHub is another site: the renderer opens each link in a new tab.
+        self.assertEqual(
+            lesson.rendered_html.count(' target="_blank" rel="noopener noreferrer"'),
+            3,
+        )
+        self.assertIn(
+            f'<a href="{notebook}" target="_blank" rel="noopener noreferrer">'
+            "<code>code/notebook.ipynb</code></a>",
+            lesson.rendered_html,
+        )
+        # A lesson of this site opens here, in the same tab.
+        self.assertIn(
+            '<a href="/courses/llm-zoomcamp/01-agentic-rag/02-practice">Practice</a>',
+            lesson.rendered_html,
+        )
+        # Nothing the repository holds, and link syntax shown inside a fence, stay as written.
+        self.assertIn("[Missing](code/missing.csv)", lesson.content_markdown)
+        self.assertIn("[Example](code/notebook.ipynb)", lesson.content_markdown)
+
     def test_migration_rewrites_stored_shared_lesson_links(self) -> None:
         import importlib
 
@@ -751,3 +794,167 @@ class SharedCurriculumLinkRewriteMigrationWindowTests(MigrationWindowTestCase):
         )
         self.assertEqual(reapplied_lesson.content_markdown, migrated_lesson.content_markdown)
         self.assertEqual(reapplied_lesson.rendered_html, migrated_lesson.rendered_html)
+
+
+@pytest.mark.django_db(transaction=True)
+class SharedLessonFileLinksMigrationWindowTests(MigrationWindowTestCase):
+    """Exercise 0082 -> 0083, its idempotent re-run, and the 0083 -> 0082 reversal."""
+
+    BEFORE = ("courses", "0082_registration_digest_intent_ids")
+    AFTER = ("courses", "0083_shared_lesson_file_links")
+    REPOSITORY = "https://github.com/DataTalksClub/de-zoomcamp"
+    NOTEBOOK = f"{REPOSITORY}/blob/main/01-docker-terraform/code/notebook.ipynb"
+    NEW_TAB = ' target="_blank" rel="noopener noreferrer"'
+
+    def test_upgrade_from_0082_sends_stored_file_links_to_github(self) -> None:
+        from courses.registration import render_markdown
+
+        old_apps = self.migrate(self.BEFORE)
+        Course = old_apps.get_model("courses", "Course")
+        SharedCurriculum = old_apps.get_model("courses", "SharedCurriculum")
+        SharedModule = old_apps.get_model("courses", "SharedModule")
+        SharedLesson = old_apps.get_model("courses", "SharedLesson")
+
+        sha1 = "c" * 40
+        sha256 = "a" * 64
+        provenance = {"source_commit_sha": sha1, "source_checksum": sha256}
+        course = Course.objects.create(
+            slug="de-zoomcamp",
+            title="Data Engineering Zoomcamp",
+            # Stored as written, with the slash the migration has to drop.
+            github_repo_url=f"{self.REPOSITORY}/",
+        )
+        curriculum = SharedCurriculum.objects.create(
+            course=course,
+            parser_version="v2",
+            source_content_id="de-zoomcamp",
+            source_path="course.yaml",
+            **provenance,
+        )
+        mod1 = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=0,
+            slug="01-docker-terraform",
+            title="Module 1: Docker and Terraform",
+            published=True,
+            source_content_id="de-zoomcamp/01-docker-terraform",
+            source_path="01-docker-terraform/module.yaml",
+            **provenance,
+        )
+        mod2 = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=1,
+            slug="02-workflow",
+            title="Module 2: Workflow Orchestration",
+            # The module's own code address names the branch it was synced on.
+            code_url=f"{self.REPOSITORY}/tree/2026/02-workflow/code",
+            published=True,
+            source_content_id="de-zoomcamp/02-workflow",
+            source_path="02-workflow/module.yaml",
+            **provenance,
+        )
+        stored = (
+            "See [`code/notebook.ipynb`](code/notebook.ipynb), "
+            "[the kids](../examples/data/kids.csv) and [Notes](notes.md).\n\n"
+            "Next: [Practice](02-practice.md).\n\n"
+            "```markdown\n[Example](code/notebook.ipynb)\n```\n"
+        )
+        lesson = SharedLesson.objects.create(
+            module=mod1,
+            position=0,
+            slug="docker-sql",
+            title="Docker and SQL",
+            content_markdown=stored,
+            rendered_html=render_markdown(stored),
+            published=True,
+            source_content_id="de-zoomcamp/01-docker-terraform/docker-sql",
+            source_path="01-docker-terraform/01_docker_sql.md",
+            **provenance,
+        )
+        workflow = SharedLesson.objects.create(
+            module=mod2,
+            position=0,
+            slug="01-kestra",
+            title="Kestra",
+            content_markdown="Read [pipeline.py](code/pipeline.py).",
+            rendered_html=render_markdown("Read [pipeline.py](code/pipeline.py)."),
+            published=True,
+            source_content_id="de-zoomcamp/02-workflow/01-kestra",
+            source_path="02-workflow/01-kestra.md",
+            **provenance,
+        )
+        clean = SharedLesson.objects.create(
+            module=mod1,
+            position=1,
+            slug="ingestion",
+            title="Ingestion",
+            content_markdown="Already clean prose.",
+            rendered_html="<p>Clean sentinel HTML</p>",
+            published=True,
+            source_content_id="de-zoomcamp/01-docker-terraform/ingestion",
+            source_path="01-docker-terraform/02_ingestion.md",
+            **provenance,
+        )
+        retired = SharedLesson.objects.create(
+            module=mod1,
+            position=2,
+            slug="old-lesson",
+            title="Old Lesson",
+            content_markdown="Old [notebook](code/notebook.ipynb).",
+            rendered_html="<p>Retired lesson sentinel</p>",
+            published=False,
+            retired_at=timezone.now(),
+            source_content_id="de-zoomcamp/01-docker-terraform/old-lesson",
+            source_path="01-docker-terraform/99_old.md",
+            **provenance,
+        )
+
+        new_apps = self.migrate(self.AFTER)
+        NewSharedLesson = new_apps.get_model("courses", "SharedLesson")
+
+        migrated = NewSharedLesson.objects.get(pk=lesson.pk)
+        self.assertEqual(
+            migrated.content_markdown,
+            "See [`code/notebook.ipynb`](" + self.NOTEBOOK + "), "
+            f"[the kids]({self.REPOSITORY}/blob/main/examples/data/kids.csv) "
+            "and [Notes](notes.md).\n\n"
+            "Next: [Practice](02-practice.md).\n\n"
+            "```markdown\n[Example](code/notebook.ipynb)\n```\n",
+        )
+        # What the import would have stored: each address opens in a new tab.
+        self.assertEqual(migrated.rendered_html, render_markdown(migrated.content_markdown))
+        self.assertIn(f'<a href="{self.NOTEBOOK}"{self.NEW_TAB}>', migrated.rendered_html)
+
+        migrated_workflow = NewSharedLesson.objects.get(pk=workflow.pk)
+        self.assertEqual(
+            migrated_workflow.content_markdown,
+            f"Read [pipeline.py]({self.REPOSITORY}/blob/2026/02-workflow/code/pipeline.py).",
+        )
+        self.assertEqual(
+            migrated_workflow.rendered_html,
+            render_markdown(migrated_workflow.content_markdown),
+        )
+
+        # A lesson without such a link, and a retired one, keep what they held.
+        self.assertEqual(
+            NewSharedLesson.objects.get(pk=clean.pk).content_markdown, "Already clean prose."
+        )
+        self.assertEqual(
+            NewSharedLesson.objects.get(pk=clean.pk).rendered_html,
+            "<p>Clean sentinel HTML</p>",
+        )
+        self.assertEqual(
+            NewSharedLesson.objects.get(pk=retired.pk).content_markdown,
+            "Old [notebook](code/notebook.ipynb).",
+        )
+        self.assertEqual(
+            NewSharedLesson.objects.get(pk=retired.pk).rendered_html,
+            "<p>Retired lesson sentinel</p>",
+        )
+
+        # Reversing 0083 -> 0082 (RunPython.noop) and applying 0082 -> 0083 again changes nothing.
+        self.migrate(self.BEFORE)
+        reapplied_apps = self.migrate(self.AFTER)
+        reapplied = reapplied_apps.get_model("courses", "SharedLesson").objects.get(pk=lesson.pk)
+        self.assertEqual(reapplied.content_markdown, migrated.content_markdown)
+        self.assertEqual(reapplied.rendered_html, migrated.rendered_html)

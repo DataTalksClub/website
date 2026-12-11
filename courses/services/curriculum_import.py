@@ -25,6 +25,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F, Max
 from django.utils import timezone
 
+from courses.lesson_file_links import Locate, rewrite_lesson_file_links
 from courses.models import (
     AnswerTypes,
     Cohort,
@@ -1185,6 +1186,24 @@ class _CurriculumImporter:
             )
         return resolved
 
+    def _snapshot_locate(self) -> Locate:
+        """How the synced commit holds a repository path, for a lesson's file links.
+
+        The snapshot is the commit's whole exported tree, so it says whether
+        a link names a file, a directory, or nothing the repository holds.
+        """
+
+        snapshot = self.command.snapshot or {}
+
+        def locate(path: str, directory_link: bool) -> str | None:
+            if path in snapshot:
+                return "blob"
+            if directory_link or any(name.startswith(f"{path}/") for name in snapshot):
+                return "tree"
+            return None
+
+        return locate
+
     def _import_shared_assets(
         self,
         lesson: SharedLesson,
@@ -1310,6 +1329,16 @@ class _CurriculumImporter:
                 unit_lookup=unit_lookup,
                 source_path=unit_source.source_path,
             )
+        # What is still relative names a file with no page here. It goes
+        # where the module README's such links go: the file on GitHub, which
+        # the renderer opens in a new tab.
+        markdown, _ = rewrite_lesson_file_links(
+            markdown,
+            repository_url=self.command.source.course.repository_url,
+            branch=self.command.repository_branch,
+            source_path=unit_source.source_path,
+            locate=self._snapshot_locate(),
+        )
         for field, value in defaults.items():
             setattr(shared_lesson, field, value)
         shared_lesson.content_markdown = markdown
