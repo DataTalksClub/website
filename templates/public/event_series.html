@@ -100,19 +100,7 @@
                 Course: {{ series_course.title }}
               </a>
             {% endif %}
-            <p class="series-summary-meta">
-              {% if upcoming_count and past_count %}
-                {{ upcoming_count }} upcoming · {{ past_count }} past
-              {% elif upcoming_count %}
-                {{ upcoming_count }} upcoming {{ upcoming_count|pluralize:"session,sessions" }} · Free &amp; live online
-              {% elif past_count %}
-                {{ past_count }} past {{ past_count|pluralize:"session,sessions" }}
-              {% endif %}
-            </p>
           </div>
-          {% if signup.can_register and not signup.registered %}
-            <p class="series-description">Sign up once for eligible upcoming sessions and any new sessions added to the series.</p>
-          {% endif %}
         </div>
       </section>
 

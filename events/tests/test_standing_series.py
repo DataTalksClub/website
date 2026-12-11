@@ -81,6 +81,15 @@ class StandingSeriesTests(TestCase):
         )
         self.assertContains(self.client.get(self.page), "You're registered for this series.")
 
+    def test_hero_omits_the_session_count_meta_and_the_signup_blurb(self):
+        self.event("counted-session")
+
+        response = self.client.get(self.page)
+
+        self.assertContains(response, "Register for all sessions")
+        self.assertNotContains(response, "series-summary-meta")
+        self.assertNotContains(response, "Sign up once for eligible")
+
     def test_signin_uses_canonical_return_and_unverified_member_goes_to_onboarding(self):
         response = self.client.post(self.register)
         self.assertEqual(parse_qs(urlsplit(response["Location"]).query)["next"], [self.page])

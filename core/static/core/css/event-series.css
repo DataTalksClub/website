@@ -21,8 +21,7 @@
   margin: 0 0 var(--space-3);
 }
 
-.series-schedule,
-.series-summary-meta {
+.series-schedule {
   color: var(--muted);
   font-size: 0.92rem;
 }
@@ -50,10 +49,6 @@
   flex-wrap: wrap;
   gap: var(--space-3) var(--space-4);
   margin-top: var(--space-5);
-}
-
-.series-summary-meta {
-  margin: 0;
 }
 
 .series-registration {
