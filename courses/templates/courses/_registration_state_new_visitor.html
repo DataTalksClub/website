@@ -10,9 +10,6 @@
   (`courses.views.registration_panel`).
 {% endcomment %}
 {% if registration_has_providers %}
-  <p class="registration-note">
-    Register with Google, GitHub or Slack to prefill your registration.
-  </p>
   <div
     data-registration-providers="{% url 'registration_providers_fragment' campaign.slug %}"
     data-registration-csrf-url="{% url 'registration_csrf_token' %}"

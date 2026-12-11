@@ -602,6 +602,9 @@ class OAuthFirstRegistrationTests(RegistrationFlowBase):
         self.assertNotIn("data-registration-email-fold\n    open", page)
         self.assertIn("Or register with email", page)
         self.assertNotIn('<input type="hidden" name="csrfmiddlewaretoken"', page)
+        # No sentence above the buttons repeats them (owner, 2026-12-11):
+        # the buttons already name the providers.
+        self.assertNotIn("prefill your registration", page)
         # Social providers appear before the collapsed email form.
         self.assertLess(
             page.index("data-registration-providers="),
