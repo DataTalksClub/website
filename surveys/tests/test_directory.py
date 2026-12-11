@@ -88,6 +88,9 @@ class DirectoryTests(TestCase):
                 rf'\shref="{results}"[^>]*>\s*Results pending\s*</a>',
             )
         self.assertContains(page, "Results pending", count=2)
+        # The open row leads with the page's one primary: first in Tab order.
+        html = page.content.decode()
+        self.assertLess(html.index("Take the survey"), html.index("Results pending"))
 
     def test_shows_no_counts(self):
         answer(self.archive, 7)

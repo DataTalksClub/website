@@ -17,14 +17,15 @@
     <article class="list-row">
       <h2>{{ edition.survey.title }}</h2>
       <div class="featured-actions">
+        {% comment %}The page's one primary comes first: first Tab stop, leftmost.{% endcomment %}
+        {% if edition.is_open %}
+          {% url 'surveys:take' edition.survey.slug as take_url %}
+          {% button "Take the survey" href=take_url variant="primary" compact=True %}
+        {% endif %}
         {% if edition.results_published %}
           {% button "View results" href=results_url variant="secondary" compact=True %}
         {% else %}
           {% button "Results pending" href=results_url variant="secondary" compact=True %}
-        {% endif %}
-        {% if edition.is_open %}
-          {% url 'surveys:take' edition.survey.slug as take_url %}
-          {% button "Take the survey" href=take_url variant="primary" compact=True %}
         {% endif %}
       </div>
     </article>

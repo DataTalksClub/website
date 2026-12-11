@@ -373,7 +373,8 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   take the open community-survey edition. One row per published edition of the
   `community-survey` series, newest first, read from the survey database (drafts
   and other forms never listed): the title, then its actions only. An open
-  edition's `Take the survey` is the page's one `.cta-primary`; a published
+  edition's `Take the survey` is the page's one `.cta-primary` and leads its
+  row (first Tab stop); a published
   archive has a compact secondary `View results`; an edition whose results are
   not published has a compact secondary `Results pending` button (a full touch
   target) to its results address.
