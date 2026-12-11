@@ -4,8 +4,10 @@ Zero-Django-boot pure-Python scanner over HTML templates and CSS stylesheets
 that surfaces recurring UI slop patterns:
 
 1. ``buttons`` — raw ``.cta`` anchor/button markup bypassing ``core/_button.html``
-   / ``{% button %}``, rogue button variants (``cta-ink``, ``btn-dark``, etc.),
-   and inline styles on buttons.
+   / ``{% button %}``, rogue button variants (``cta-ink``, ``btn-dark``, bare
+   ``btn`` in a class attribute, etc.), inline styles on buttons, and submit
+   controls (``<button type="submit">``, ``<input type="submit|button|image">``)
+   that bypass the canonical include.
 2. ``monospace_labels`` — ``monospace`` / ``font-mono`` / ``tabular-nums`` and
    uppercase + wide ``letter-spacing`` (>= 0.05em) UI labels outside code or
    certificate art.
@@ -116,6 +118,46 @@ _RAW_CTA_TAG_RE = re.compile(
 _ROGUE_BUTTON_CLASS_RE = re.compile(
     r"\b(cta-ink|btn-dark|btn-primary|btn-secondary|btn-outline-[a-z0-9-]+)\b",
     re.IGNORECASE,
+)
+#: A bare ``btn`` Bootstrap base class, scoped to ``class="..."`` attributes so
+#: hyphenated ids (``resend-verification-btn``) and JS locals (``var btn``)
+#: never match.  Like the rogue classes above, it must become a canonical
+#: ``variant=`` instead.
+_BARE_BTN_CLASS_ATTR_RE = re.compile(
+    r"""\bclass\s*=\s*['"][^'"]*(?<![\w-])btn(?![\w-])[^'"]*['"]""",
+    re.IGNORECASE,
+)
+#: A submit control that bypasses the canonical button include entirely: no
+#: ``.cta`` class (those are already reported as ``raw-cta-element``) and no
+#: ``btn-`` rogue class (reported as ``rogue-button-variant``), just a bare
+#: ``<button type="submit">`` or ``<input type="submit|button|image">``.
+_SUBMIT_BUTTON_TAG_RE = re.compile(
+    r"<button\b(?P<attrs>[^>]*?)>",
+    re.DOTALL | re.IGNORECASE,
+)
+_SUBMIT_TYPE_ATTR_RE = re.compile(
+    r"""\btype\s*=\s*(?P<quote>['"]?)\s*submit\s*(?P=quote)(?![\w-])""",
+    re.IGNORECASE,
+)
+_INPUT_SUBMIT_TAG_RE = re.compile(
+    r"<input\b(?P<attrs>[^>]*?)>",
+    re.DOTALL | re.IGNORECASE,
+)
+_INPUT_SUBMIT_TYPE_ATTR_RE = re.compile(
+    r"""\btype\s*=\s*(?P<quote>['"]?)\s*(?:submit|button|image)\s*(?P=quote)(?![\w-])""",
+    re.IGNORECASE,
+)
+_COVERED_BUTTON_CLASS_RE = re.compile(
+    r"""\bclass\s*=\s*['"][^'"]*(?:\bcta\b|\bbtn\b|btn-|cta-ink)[^'"]*['"]""",
+    re.IGNORECASE,
+)
+#: Templates where a submit control can never go through ``core/_button.html``:
+#: the vendored adopted shell (byte-pinned to upstream, renders nothing) and
+#: Django-admin-skinned templates (no design-system CSS, ``class="button"`` is
+#: the admin's own token).
+_SUBMIT_SKIP_FRAGMENTS: Final[tuple[str, ...]] = (
+    "course_platform_templates/base.html",
+    "/admin/",
 )
 _INLINE_STYLE_ATTR_RE = re.compile(
     r"<(?P<tag>[a-zA-Z][a-zA-Z0-9:-]*)\b(?P<before>[^>]*?)\bstyle\s*=\s*(?P<quote>['\"])(?P<val>.*?)(?P=quote)",
@@ -525,6 +567,65 @@ def _scan_template(
                     snippet=_snippet_at(raw_lines, line_no),
                 )
             )
+
+        for bare_btn in _BARE_BTN_CLASS_ATTR_RE.finditer(html_only):
+            line_no = _line_number(html_only, bare_btn.start())
+            findings.append(
+                Finding(
+                    category="buttons",
+                    rule="rogue-button-variant",
+                    path=rel_posix,
+                    line=line_no,
+                    message=(
+                        "Non-canonical button class 'btn'; "
+                        "use variant='primary' | 'secondary' | 'subtle'."
+                    ),
+                    snippet=_snippet_at(raw_lines, line_no),
+                )
+            )
+
+        # A submit control that bypasses the canonical include entirely.  Tags
+        # already carrying a .cta/btn class are reported above; only the bare
+        # ones reach this rule.
+        if not any(frag in rel_posix for frag in _SUBMIT_SKIP_FRAGMENTS):
+            for submit in _SUBMIT_BUTTON_TAG_RE.finditer(html_only):
+                attrs = submit.group("attrs")
+                if not _SUBMIT_TYPE_ATTR_RE.search(attrs):
+                    continue
+                if _COVERED_BUTTON_CLASS_RE.search(attrs):
+                    continue
+                line_no = _line_number(html_only, submit.start())
+                findings.append(
+                    Finding(
+                        category="buttons",
+                        rule="non-include-submit-button",
+                        path=rel_posix,
+                        line=line_no,
+                        message=(
+                            "Submit <button> without the canonical include; use "
+                            "{% button ... %} or {% include 'core/_button.html' ... %}."
+                        ),
+                        snippet=_snippet_at(raw_lines, line_no),
+                    )
+                )
+            for submit_input in _INPUT_SUBMIT_TAG_RE.finditer(html_only):
+                attrs = submit_input.group("attrs")
+                if not _INPUT_SUBMIT_TYPE_ATTR_RE.search(attrs):
+                    continue
+                line_no = _line_number(html_only, submit_input.start())
+                findings.append(
+                    Finding(
+                        category="buttons",
+                        rule="non-include-submit-button",
+                        path=rel_posix,
+                        line=line_no,
+                        message=(
+                            "Submit <input> without the canonical include; use "
+                            "{% button ... %} or {% include 'core/_button.html' ... %}."
+                        ),
+                        snippet=_snippet_at(raw_lines, line_no),
+                    )
+                )
 
     # 2. Monospace classes in templates
     if "monospace_labels" in categories:

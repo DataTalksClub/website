@@ -124,7 +124,9 @@ uv run python scripts/ui_deslop_check.py --json
 ```
 
 It checks seven categories: `buttons` (raw `.cta` markup bypassing `core/_button.html` /
-`{% button %}`, rogue variants like `.cta-ink` / `.btn-dark`, inline button styles),
+`{% button %}`, rogue variants like `.cta-ink` / `.btn-dark` / bare `.btn`, inline
+button styles, and submit controls — `<button type="submit">`, `<input
+type="submit|button|image">` — that bypass the include),
 `monospace_labels` (monospace/`tabular-nums` and uppercase + wide tracking outside code
 or certificate art), `dashed_dividers` (dashed borders on form/action wrappers and stray
 `<hr>` inside `<form>`), `hardcoded_stats` (hardcoded community counts instead of
@@ -886,10 +888,11 @@ to this document — do not fork it locally.
   variants are allowed: `primary` (green, white text), `secondary` (card surface, ink
   text), and `subtle` (transparent), plus optional `compact=True` (`.cta-compact`,
   row-sized: `min-height: 2.75rem`). Do **not** write raw `<a class="cta...">` or
-  `<button class="cta...">` tags, inline button styles, or rogue variants such as
+  `<button class="cta...">` tags, bare `<button type="submit">` / `<input
+  type="submit">` controls, inline button styles, or rogue variants such as
   `.cta-ink` or `.btn-dark` — `{% button %}` rejects non-canonical variants and classes
   at render time, and `scripts/ui_deslop_check.py --category buttons` flags raw/rogue
-  button markup.
+  button markup as well as submit controls that bypass the include.
   A CTA inside a Markdown body uses the `{.button}` marker (`{.button-primary}` for the primary
   variant); see `_docs/content-authoring.md`.
 - **The pill** — one shape (`--border-strong`, `--radius-pill`, `min-height:

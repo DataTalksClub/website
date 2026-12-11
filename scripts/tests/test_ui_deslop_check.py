@@ -39,6 +39,58 @@ def test_buttons_detector_catches_raw_cta_rogue_variants_and_inline_style(tmp_pa
     assert ("core/static/core/css/custom.css", "rogue-button-variant-css") in rules
 
 
+def test_buttons_detector_catches_bare_submits_and_bare_btn_class(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "templates/core/submits.html",
+        """
+        <form method="post">
+          <button type="submit">Save</button>
+          <button type="submit" class="impersonation-return-button">Back</button>
+          <input type="submit" value="Go">
+        </form>
+        <a class="btn" href="/go">Legacy link</a>
+        """,
+    )
+    _write(
+        tmp_path,
+        "templates/core/covered.html",
+        """
+        {% load design_system %}
+        {% button "Save" variant="primary" type="submit" %}
+        {% include "core/_button.html" with tag="button" type="submit" %}
+        <a class="cta cta-primary interactive-lift" href="/go">Raw link</a>
+        <button type="button" class="theme-toggle">Toggle</button>
+        """,
+    )
+
+    findings, _ = checker.scan_repository(tmp_path, categories={"buttons"})
+    by_path_rule = {(f.path, f.rule) for f in findings}
+    assert ("templates/core/submits.html", "non-include-submit-button") in by_path_rule
+    assert ("templates/core/submits.html", "rogue-button-variant") in by_path_rule
+    covered_rules = {f.rule for f in findings if f.path == "templates/core/covered.html"}
+    # The raw .cta link is still exactly one raw-cta-element finding: the
+    # canonical usages and the icon toggle must not add non-include findings.
+    assert covered_rules == {"raw-cta-element"}
+
+
+def test_buttons_detector_skips_vendored_shell_and_admin_skin(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "course_platform_templates/base.html",
+        '<button type="submit" class="impersonation-return-button">Back</button>\n',
+    )
+    _write(
+        tmp_path,
+        "courses/templates/admin/courses/item.html",
+        '{% extends "admin/base_site.html" %}\n'
+        '<button type="submit" class="admin-save">Save</button>\n',
+    )
+
+    findings, _ = checker.scan_repository(tmp_path, categories={"buttons"})
+    assert findings == []
+
+
 def test_buttons_detector_ignores_canonical_include_tag_and_button_partial(tmp_path: Path) -> None:
     _write(
         tmp_path,
