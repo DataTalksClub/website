@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 #: Bump on any change to the drawing (template, layout, fonts, palette): every
 #: digest changes with it, so every page names a new URL and previews refetch.
 TEMPLATE_VERSION = "4"
+COURSE_TEMPLATE_VERSION = "5"
 
 WIDTH = 1200
 HEIGHT = 630
@@ -134,7 +135,7 @@ class SocialCard:
         """A stable hash of what is drawn and how; the picture's identity."""
 
         payload = {
-            "v": TEMPLATE_VERSION,
+            "v": COURSE_TEMPLATE_VERSION if self.photos_only else TEMPLATE_VERSION,
             "kind": self.kind,
             "chip": self.chip,
             "title": self.title,

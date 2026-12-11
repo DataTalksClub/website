@@ -468,12 +468,15 @@ class CourseCardTests(SimpleTestCase):
 
     @staticmethod
     def _course(
-        people: tuple[CardPerson, ...], date_line: str = "Next cohort starts 18 Jan 2027"
+        people: tuple[CardPerson, ...],
+        date_line: str = "Next cohort starts 18 Jan 2027",
+        *,
+        title: str = "Data Engineering Zoomcamp",
     ) -> SocialCard:
         return SocialCard(
             kind="course",
             chip="Free course",
-            title="Data Engineering Zoomcamp",
+            title=title,
             people=people,
             photos_only=True,
             date_line=date_line,
@@ -556,21 +559,44 @@ class CourseCardTests(SimpleTestCase):
         self.assertIsNotNone(ctx["illustration"])
         self.assertIn("Next cohort starts 18 Jan 2027", render.render_svg(card))
 
-    def test_the_photographs_take_the_line_the_names_held(self) -> None:
+    def test_short_title_and_photos_form_a_centered_stack(self) -> None:
         photos = tuple(CardPerson(f"Person {index}", str(index), _portrait) for index in range(3))
-        dated = render.layout(self._course(photos))
-        undated = render.layout(self._course(photos, date_line=""))
-        # Above the date, clear of its letters and of the title.
-        strip = dated["inline_faces"][0]
-        self.assertLess(strip.y + strip.d, dated["date"]["line"]["y"] - render.DATE_FONT)
-        self.assertLess(dated["title"]["lines"][-1]["y"], strip.y)
-        # On the bottom margin without a date, clear of the title and the canvas edge.
-        bottom = undated["inline_faces"][0]
+        ctx = render.layout(self._course(photos, date_line="", title="LLM Zoomcamp"))
+        title, portrait = ctx["title"], ctx["inline_faces"][0]
+        self.assertEqual(len(title["lines"]), 1)
+        self.assertEqual(title["x"], portrait.x)
+        headline_top = title["lines"][0]["y"] - title["size"] * 0.78
         self.assertAlmostEqual(
-            bottom.cy, render.BOTTOM_BASELINE - render.NAMES_FONT * 0.45, delta=1
+            portrait.y - headline_top - title["size"], render.COURSE_PHOTO_GAP, delta=1
         )
-        self.assertLess(undated["title"]["lines"][-1]["y"], bottom.y)
-        self.assertLess(bottom.y + bottom.d + bottom.shadow, render.HEIGHT)
+        self.assertGreaterEqual(portrait.d, 80)
+        self.assertAlmostEqual(
+            (headline_top + portrait.y + portrait.d + portrait.shadow) / 2,
+            render.ILLUSTRATION_Y + render.ILLUSTRATION_SIZE / 2,
+            delta=1,
+        )
+        self.assertIsNone(ctx["date"]["line"])
+
+    def test_date_sits_just_below_the_photographs(self) -> None:
+        ctx = render.layout(self._course((CardPerson("Ada Lovelace", "a", _portrait),)))
+        portrait = ctx["inline_faces"][0]
+        date_top = ctx["date"]["line"]["y"] - render.DATE_FONT * 0.78
+        self.assertAlmostEqual(
+            date_top - (portrait.y + portrait.d + portrait.shadow),
+            render.COURSE_DATE_GAP,
+            delta=1,
+        )
+
+    def test_long_title_keeps_every_word_and_four_photographs(self) -> None:
+        title = "Production AI Agents for Generative Media"
+        photos = tuple(CardPerson(f"Person {index}", str(index), _portrait) for index in range(4))
+        ctx = render.layout(self._course(photos, date_line="", title=title))
+        self.assertEqual(" ".join(line["text"] for line in ctx["title"]["lines"]), title)
+        self.assertEqual(len(ctx["inline_faces"]), 4)
+        self.assertLess(ctx["title"]["lines"][-1]["y"], ctx["inline_faces"][0].y)
+        self.assertLess(
+            ctx["inline_faces"][-1].x + ctx["inline_faces"][-1].d, render.WIDTH - render.MARGIN
+        )
 
     def test_only_a_photos_only_card_drops_the_names_line(self) -> None:
         people = tuple(CardPerson(name) for name in ("A One", "B Two", "C Three", "D Four"))

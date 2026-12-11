@@ -21,7 +21,7 @@ import functools
 import io
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -68,8 +68,12 @@ NAMES_FONT, NAMES_LEADING, NAMES_MAX_LINES = 34, 42, 2
 DATE_FONT = 30
 BOTTOM_BASELINE = HEIGHT - MARGIN
 META_GAP = 28
-INLINE_FACE_D, INLINE_FACE_BORDER, INLINE_FACE_SHADOW = 54, 3, 3
-INLINE_FACE_STEP = 40
+INLINE_FACE_D, INLINE_FACE_BORDER, INLINE_FACE_SHADOW = 84, 3, 3
+INLINE_FACE_STEP = 78
+COURSE_TITLE_SIZES = (80, 76, 72, 68, 64, 60, 56, 52, 48, 44, 40, 36)
+COURSE_READING_SIZE = 64
+COURSE_PHOTO_GAP = 28
+COURSE_DATE_GAP = 20
 
 
 @functools.cache
@@ -375,9 +379,8 @@ def inline_face_step(count: int) -> int:
     """The x step between ``count`` overlapping strip portraits.
 
     Every instructor is drawn (owner, 2026-12-11: "all the instructors should
-    be there"), so the strip never drops a face: it keeps the event art's
-    overlap while the row fits the text column and tightens the overlap,
-    never the face size, when it would not.
+    be there"), so the strip never drops a face. It uses a small overlap
+    while the row fits and tightens the overlap for longer rosters.
     """
 
     if count < 2:
@@ -387,7 +390,7 @@ def inline_face_step(count: int) -> int:
 
 
 def _inline_photo_faces(card: SocialCard) -> list[_Face]:
-    """Small ringed portraits of every instructor with a real photo (a course card)."""
+    """Ringed portraits of every instructor with a real photo."""
 
     circles: list[bytes] = []
     for person in card.people:
@@ -455,6 +458,100 @@ def _faces(card: SocialCard) -> list[_Face]:
     return faces
 
 
+def _title_height(size: int, lines: list[str]) -> float:
+    return size + (len(lines) - 1) * size * TITLE_LEADING
+
+
+def _title_lines(size: int, lines: list[str], top: float) -> list[dict[str, Any]]:
+    first_baseline = top + size * 0.78
+    return [
+        {"y": round(first_baseline + index * size * TITLE_LEADING, 1), "text": line}
+        for index, line in enumerate(lines)
+    ]
+
+
+def _course_title(title: str, available_height: float) -> tuple[int, list[str]]:
+    # Prefer the number of lines the title needs at a comfortable reading size.
+    # This keeps short titles together and avoids splitting medium titles just
+    # to gain a few pixels of type size.
+    preferred_lines, _ = wrap(title, COURSE_READING_SIZE, COLUMN_W, TITLE_MAX_LINES)
+    for size in COURSE_TITLE_SIZES:
+        lines, fits = wrap(title, size, COLUMN_W, len(preferred_lines))
+        if (
+            fits
+            and _title_height(size, lines) <= available_height
+            and all(text_width(line, size) <= COLUMN_W for line in lines)
+        ):
+            return size, lines
+    size = COURSE_TITLE_SIZES[-1]
+    room = max(1, int((available_height - size) // (size * TITLE_LEADING)) + 1)
+    lines, _ = wrap(title, size, COLUMN_W, min(TITLE_MAX_LINES, room))
+    return size, [ellipsize(line, size, COLUMN_W) for line in lines]
+
+
+def _course_text(card: SocialCard, title: str, portraits: list[_Face]) -> dict[str, Any]:
+    """Center the title and its actual supporting rows opposite the artwork."""
+
+    portrait_height = INLINE_FACE_D + INLINE_FACE_SHADOW if portraits else 0
+    portrait_row = COURSE_PHOTO_GAP + portrait_height if portraits else 0
+    date_row = COURSE_DATE_GAP + DATE_FONT if card.date_line else 0
+    content_height = BOTTOM_BASELINE - TITLE_TOP
+    size, lines = _course_title(title, content_height - portrait_row - date_row)
+    headline_height = _title_height(size, lines)
+    stack_height = headline_height + portrait_row + date_row
+    artwork_center = ILLUSTRATION_Y + ILLUSTRATION_SIZE / 2
+    top = max(TITLE_TOP, min(artwork_center - stack_height / 2, BOTTOM_BASELINE - stack_height))
+    portrait_top = round(top + headline_height + COURSE_PHOTO_GAP)
+    date_top = top + headline_height + portrait_row + COURSE_DATE_GAP
+    return {
+        "inline_faces": [replace(face, y=portrait_top) for face in portraits],
+        "title": {"x": COLUMN_X, "size": size, "lines": _title_lines(size, lines, top)},
+        "names": {"x": COLUMN_X, "size": NAMES_FONT, "lines": []},
+        "date": {
+            "x": COLUMN_X,
+            "size": DATE_FONT,
+            "line": {
+                "y": round(date_top + DATE_FONT * 0.78, 1),
+                "text": ellipsize(card.date_line, DATE_FONT, COLUMN_W),
+            }
+            if card.date_line
+            else None,
+        },
+    }
+
+
+def _standard_text(card: SocialCard, title: str) -> dict[str, Any]:
+    # Other social cards keep their title above an anchored names/date block.
+    baseline = BOTTOM_BASELINE
+    date_line: dict[str, Any] | None = None
+    if card.date_line:
+        date_line = {"y": baseline, "text": ellipsize(card.date_line, DATE_FONT, COLUMN_W)}
+        baseline -= DATE_FONT + 16
+    names, _ = wrap(card.names_line, NAMES_FONT, COLUMN_W, NAMES_MAX_LINES)
+    name_lines = [
+        {"y": baseline - (len(names) - index - 1) * NAMES_LEADING, "text": line}
+        for index, line in enumerate(names)
+    ]
+    block_top = baseline - (len(names) - 1) * NAMES_LEADING - NAMES_FONT if names else baseline
+    if not names and date_line:
+        block_top = date_line["y"] - DATE_FONT
+    title_bottom = block_top - META_GAP
+    for size in TITLE_SIZES:
+        lines, fits = wrap(title, size, COLUMN_W, TITLE_MAX_LINES)
+        if fits and TITLE_TOP + _title_height(size, lines) <= title_bottom:
+            break
+    else:
+        size = TITLE_SIZES[-1]
+        room = max(1, int((title_bottom - TITLE_TOP - size) // (size * TITLE_LEADING)) + 1)
+        lines, _ = wrap(title, size, COLUMN_W, min(TITLE_MAX_LINES, room))
+    return {
+        "inline_faces": [],
+        "title": {"x": COLUMN_X, "size": size, "lines": _title_lines(size, lines, TITLE_TOP)},
+        "names": {"x": COLUMN_X, "size": NAMES_FONT, "lines": name_lines},
+        "date": {"x": COLUMN_X, "size": DATE_FONT, "line": date_line},
+    }
+
+
 def layout(card: SocialCard) -> dict:
     """The template context of ``card``: every position and line, precomputed."""
 
@@ -469,7 +566,6 @@ def layout(card: SocialCard) -> dict:
     illustration_ctx: dict[str, Any] | None = None
     motif_svg = SafeString("")
     faces: list[_Face] = []
-    inline_faces: list[_Face] = []
 
     if card.illustration:
         loaded = _illustration_payload(card.illustration, ILLUSTRATION_SIZE)
@@ -482,8 +578,6 @@ def layout(card: SocialCard) -> dict:
                 "w": w,
                 "h": h,
             }
-            if card.photos_only:
-                inline_faces = _inline_photo_faces(card)
     if illustration_ctx is None:
         if card.motif:
             motif_svg = _motif_svg(card.motif)
@@ -516,71 +610,12 @@ def layout(card: SocialCard) -> dict:
             # A photographs-only card has no stand-in faces to fall back on.
             faces = _faces(card)
 
-    # The bottom block (names, then date) sits on the bottom margin; the title
-    # takes what is left above it.
-    baseline = BOTTOM_BASELINE
-    date_line: dict[str, Any] | None = None
-    if card.date_line:
-        date_line = {
-            "y": baseline,
-            "text": ellipsize(card.date_line, DATE_FONT, COLUMN_W),
-        }
-        baseline -= DATE_FONT + 16
-    names_x = inline_faces[-1].x + INLINE_FACE_D + 18 if inline_faces else COLUMN_X
-    names_w = WIDTH - MARGIN - names_x
-    names, _ = wrap(card.names_line, NAMES_FONT, names_w, NAMES_MAX_LINES)
-    name_lines: list[dict[str, Any]] = []
-    for index, line in enumerate(reversed(names)):
-        name_lines.insert(0, {"y": baseline - index * NAMES_LEADING, "text": line})
-    if inline_faces:
-        # Vertically centre the small avatar strip against the names block; a
-        # photographs-only strip takes the line the names would have held.
-        if not name_lines:
-            centre = baseline - NAMES_FONT * 0.45
-        elif len(name_lines) == 1:
-            centre = name_lines[0]["y"] - NAMES_FONT * 0.45
-        else:
-            centre = (name_lines[0]["y"] + name_lines[-1]["y"]) / 2 - NAMES_FONT * 0.35
-        strip_y = round(centre - INLINE_FACE_D / 2)
-        inline_faces = [
-            _Face(
-                f.x,
-                strip_y,
-                f.d,
-                f.shadow,
-                f.border,
-                f.initials,
-                f.font_size,
-                f.photo_uri,
-            )
-            for f in inline_faces
-        ]
-    block_top = baseline - (len(names) - 1) * NAMES_LEADING - NAMES_FONT if names else baseline
-    if not names and date_line:
-        block_top = date_line["y"] - DATE_FONT
-    if inline_faces:
-        block_top = min(block_top, inline_faces[0].y)
-    title_bottom = block_top - META_GAP
-
     title = card.title.strip() or "DataTalks.Club"
-    chosen: tuple[int, list[str]] | None = None
-    for size in TITLE_SIZES:
-        lines, fits = wrap(title, size, COLUMN_W, TITLE_MAX_LINES)
-        height = size + (len(lines) - 1) * size * TITLE_LEADING
-        if fits and TITLE_TOP + height <= title_bottom:
-            chosen = (size, lines)
-            break
-    if chosen is None:
-        size = TITLE_SIZES[-1]
-        room = max(1, int((title_bottom - TITLE_TOP - size) // (size * TITLE_LEADING)) + 1)
-        lines, _ = wrap(title, size, COLUMN_W, min(TITLE_MAX_LINES, room))
-        chosen = (size, lines)
-    size, lines = chosen
-    first_baseline = TITLE_TOP + size * 0.78
-    title_lines = [
-        {"y": round(first_baseline + index * size * TITLE_LEADING, 1), "text": line}
-        for index, line in enumerate(lines)
-    ]
+    text = (
+        _course_text(card, title, _inline_photo_faces(card))
+        if card.photos_only
+        else _standard_text(card, title)
+    )
 
     return {
         "width": WIDTH,
@@ -592,7 +627,7 @@ def layout(card: SocialCard) -> dict:
         "illustration": illustration_ctx,
         "motif_svg": motif_svg,
         "faces": faces,
-        "inline_faces": inline_faces,
+        **text,
         "pill": {
             "x": COLUMN_X,
             "y": PILL_Y,
@@ -615,9 +650,6 @@ def layout(card: SocialCard) -> dict:
             w=logo_w,
             h=LOGO_H,
         ),
-        "title": {"x": COLUMN_X, "size": size, "lines": title_lines},
-        "names": {"x": names_x, "size": NAMES_FONT, "lines": name_lines},
-        "date": {"x": COLUMN_X, "size": DATE_FONT, "line": date_line},
         "label": title,
     }
 
