@@ -8,10 +8,11 @@
 # (core/access_log_context.py); older lines have neither.
 #
 # Usage, from any box with SSH to contabo-a:
-#   ssh contabo-a 'bash -s' < scripts/ops/response_times.sh [hourly|auth|paths] [window]
+#   ssh contabo-a 'bash -s' < scripts/ops/response_times.sh [hourly|auth|paths|routes] [window]
 #   hourly  p50/p95/p99 + request count per hour         (default, window 24h)
 #   auth    the same, split by auth (logged-in vs anon) per hour
 #   paths   the 25 paths with the most total server time  (window 1h)
+#   routes  p50/p95/p99 for /, /courses/<slug>, /events/<id>/<slug> by auth (window 2h)
 # Output: one JSON object per row (VictoriaLogs jsonl).
 set -euo pipefail
 MODE=${1:-hourly}
@@ -37,6 +38,17 @@ case "$MODE" in
     Q="_time:${WINDOW:-1h} $BASE
 | stats by (method, path) count() requests, sum(ms) total_ms, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms
 | sort by (total_ms desc) | limit 25" ;;
-  *) echo "usage: response_times.sh [hourly|auth|paths] [window]" >&2; exit 64 ;;
+  routes)
+    # p50/p95/p99 for GET 200 on /, /courses/<slug>, and /events/<id>/<slug>,
+    # split by authenticated=true|false. Window may be a duration (2h) or range
+    # ([2026-12-07T16:00:00Z, 2026-12-07T18:35:00Z]).
+    Q="_time:${WINDOW:-2h} $BASE
+| filter method:=\"GET\" status:=\"200\"
+| extract 'authenticated=<authenticated>'
+| extract 'route=\"<route>\"'
+| filter authenticated:~\"^(true|false)$\" (path:=\"/\" OR (path:~\"^/courses/[a-z0-9-]+/?$\" path:!~\"^/courses/projects/?$\") OR (path:~\"^/events/[0-9]+/[^/]+/?$\" path:!~\"^/events/[0-9]+/(banner|registration-count|sign-in-dialog)/?$\"))
+| stats by (route, authenticated) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
+| sort by (route, authenticated)" ;;
+  *) echo "usage: response_times.sh [hourly|auth|paths|routes] [window]" >&2; exit 64 ;;
 esac
 curl -fsS "$VL" --data-urlencode "query=$Q"
