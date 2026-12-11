@@ -216,6 +216,7 @@ def _filter_choices(
     family=None,
     cohort=None,
     project=None,
+    picked_cohorts=(),
 ):
     """Compute the Course/Cohort/Project option lists, each narrowed by
     what was already picked -- selecting a course should not still offer
@@ -225,7 +226,8 @@ def _filter_choices(
     values (or the scope of a project's own submission list),
     the same request round trip this filter bar already uses for every
     other filter -- there is no separate client-side cascade to keep in
-    sync.
+    sync. ``picked_cohorts`` are the picked course's visible cohorts: one
+    with no public submission yet is still a choice, and lists nothing.
     """
 
     courses = {
@@ -243,6 +245,9 @@ def _filter_choices(
         (row["project__course__identifier"], row["project__course__identifier"])
         for row in cohort_rows
     }
+    # A cohort of the picked course is a choice before its first public
+    # submission too (owner, 2026-12-11): filtering to it lists nothing.
+    cohorts.update((identifier, identifier) for identifier in picked_cohorts)
     project_rows = (
         [row for row in cohort_rows if row["project__course__identifier"] == selected_cohort]
         if selected_cohort
@@ -264,7 +269,9 @@ def _filter_choices(
     )
 
 
-def _gallery_filters(request, rows, family=None, cohort=None, project=None, picked_family=None):
+def _gallery_filters(
+    request, rows, family=None, cohort=None, project=None, picked_family=None, picked_cohorts=()
+):
     """The filter form: ``course``, ``cohort``, ``project`` and ``sort``.
 
     ``family``/``cohort``/``project`` are the fixed scope of a project's own
@@ -295,6 +302,8 @@ def _gallery_filters(request, rows, family=None, cohort=None, project=None, pick
         family=family or picked_family,
         cohort=cohort,
         project=project,
+        # So is one of its cohorts: the visible ones its index already knows.
+        picked_cohorts=picked_cohorts,
     )
     cast(forms.ChoiceField, filters.fields["course"]).choices = [("", "All courses"), *courses]
     cast(forms.ChoiceField, filters.fields["cohort"]).choices = [("", "All cohorts"), *cohorts]
@@ -904,7 +913,13 @@ def _render_gallery(
         )
     picked_family = index.family if index is not None else None
     filters, courses = _gallery_filters(
-        request, facet_rows, family, cohort, project, picked_family=picked_family
+        request,
+        facet_rows,
+        family,
+        cohort,
+        project,
+        picked_family=picked_family,
+        picked_cohorts=index.cohorts if index is not None else (),
     )
     _keep_unbounded_filters_private(request, filters)
     cohort_picked = bool(filters.is_valid() and filters.cleaned_data.get("cohort"))

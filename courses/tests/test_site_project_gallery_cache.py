@@ -14,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 
 from core.page_cache import reset_page_cache_state
+from courses.models import Cohort, Course
 from courses.models.project_repo_enrichment import ProjectRepoEnrichment
 from courses.tests.test_site_project_gallery_query_budget import GalleryDatasetTestBase
 from courses.views.project_gallery_groups import site_project_submissions
@@ -122,6 +123,30 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         ):
             with self.subTest(url=url):
                 self._assert_shared(url)
+
+    def test_a_cohort_without_submissions_is_a_bounded_filter(self):
+        # Owner, 2026-12-11: a visible cohort before its first public
+        # submission is still one of the course's cohorts, so its empty page
+        # is shared like any other cohort's.
+        family = reverse("all_projects") + "?course=de-zoomcamp"
+        Cohort.objects.create(
+            course=Course.objects.get(slug="de-zoomcamp"),
+            slug="de-zoomcamp-2027",
+            identifier="2027",
+            year=2027,
+            title="De Zoomcamp 2027",
+            description="",
+        )
+        url = f"{family}&cohort=2027"
+
+        self._assert_shared(url)
+
+        # The shared page is the empty selection, not a form error.
+        served = self.client.get(url)
+        self.assertEqual(served.headers.get("X-Page-Cache"), "HIT")
+        self.assertContains(served, '<option value="2027" selected>')
+        self.assertContains(served, "No submissions match these filters")
+        self.assertNotContains(served, "Select a valid choice")
 
     def test_an_unknown_filter_value_never_becomes_a_stored_page(self):
         family = reverse("all_projects") + "?course=de-zoomcamp"

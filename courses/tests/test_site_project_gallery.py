@@ -634,6 +634,49 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
                 response = self.client.get(self.gallery_url(), query)
                 self.assertEqual(response.status_code, 404)
 
+    def test_a_cohort_with_no_submissions_yet_is_a_filter_not_a_form_error(self):
+        # Owner, 2026-12-11: ?course=de-zoomcamp&cohort=2027 rendered "Cohort:
+        # Select a valid choice. 2027 is not one of the available choices."
+        # A visible cohort is one of its course's choices before its first
+        # public submission: the page lists nothing, with no error.
+        upcoming = self._cohort(self.de_family, 2027)
+
+        response = self.client.get(
+            self.gallery_url(), {"course": self.de_family.slug, "cohort": upcoming.identifier}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["gallery_filters"].errors)
+        self.assertEqual(response.context["gallery_total"], 0)
+        self.assertEqual(list(response.context["submissions"]), [])
+        self.assertContains(response, '<option value="2027" selected>')
+        self.assertContains(response, "No submissions match these filters")
+        self.assertNotContains(response, "Check the highlighted fields")
+        self.assertNotContains(response, "Select a valid choice")
+
+        # A cohort page's Projects link still arrives through the old course path.
+        response = self.client.get(
+            reverse("family_projects", args=[self.de_family.slug]),
+            {"cohort": upcoming.identifier},
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["gallery_filters"].errors)
+
+    def test_a_picked_course_offers_its_cohorts_without_submissions(self):
+        upcoming = self._cohort(self.de_family, 2027)
+        self._cohort(self.de_family, 2028, visible=False)
+
+        response = self.client.get(self.gallery_url(), {"course": self.de_family.slug})
+
+        choices = [
+            value for value, _label in response.context["gallery_filters"].fields["cohort"].choices
+        ]
+        self.assertEqual(
+            choices, ["", upcoming.identifier, self.de_2024.identifier, self.de_2023.identifier]
+        )
+
     def test_invalid_filters_do_not_widen_results_or_reveal_hidden_facet_names(self):
         for query in ({"course": "de-zoomcamp", "cohort": "2024", "project": "999999"},):
             with self.subTest(query=query):
