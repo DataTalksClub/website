@@ -1,3 +1,10 @@
+{% comment %}
+  One shell for every DTC transactional mail. The Relay dtc-website layout
+  (DataTalksClub/relay, mailing/services/email_layouts.py,
+  DTC_WEBSITE_LAYOUT_HTML) ports this file; a design change goes in both.
+  The owner removed the copyright footer line (2026-12-11), so the footer
+  renders only when a mail has something to put in it.
+{% endcomment %}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -78,8 +85,8 @@
     <div class="email-body">
       {{ body_html|safe }}
     </div>
+    {% if footer_note or verify_email_url or unsubscribe_url %}
     <div class="email-footer">
-      <p>&copy; {{ site_name }}</p>
       {% if footer_note %}
       <p>{{ footer_note }}</p>
       {% endif %}
@@ -95,6 +102,7 @@
       </p>
       {% endif %}
     </div>
+    {% endif %}
   </div>
 </body>
 </html>

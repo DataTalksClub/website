@@ -6,9 +6,9 @@ footer_note: "You receive homework and project submission emails because you sub
 
 Hi {{ user_name }},
 
-Your score for **{{ homework_title }}** in {{ course_title }} is ready.
+Your score for {{ homework_title }} in {{ course_title }} is ready.
 
-Your score: **{{ total_score }}**
+Your score: {{ total_score }}
 
 - Questions: {{ questions_score }}
 - Learning in public: {{ learning_in_public_score }}
@@ -20,4 +20,5 @@ Next steps:
 - [Check the course leaderboard]({{ leaderboard_url }})
 - [Open the course page]({{ course_url }})
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

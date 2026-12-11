@@ -6,16 +6,17 @@ optional_context: [start_date]
 
 Hi {{ user_name }},
 
-{% if notify_only %}Thanks, your email is confirmed. You asked to hear about the next cohort of **{{ course_title }}**.
-{% elif requires_approval %}Thanks, your application for **{{ course_title }}** is in. We review every
+{% if notify_only %}Thanks, your email is confirmed. You asked to hear about the next cohort of {{ course_title }}.
+{% elif requires_approval %}Thanks, your application for {{ course_title }} is in. We review every
 application and will email you once it is reviewed; submitting does not reserve a seat.
-{% else %}You're registered for **{{ course_title }}**.{% if start_date %} It starts on {{ start_date }}.{% endif %}
+{% else %}You're registered for {{ course_title }}.{% if start_date %} It starts on {{ start_date }}.{% endif %}
 {% endif %}
 [Open the course]({{ course_url }})
 
-**Talk to the community on Slack.** Ask questions, find study partners and
+Talk to the community on Slack. Ask questions, find study partners and
 meet people who work in data and AI. Use the button to request Slack access separately.
 
 [Join DataTalks.Club Slack]({{ slack_url }}){: .button}
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

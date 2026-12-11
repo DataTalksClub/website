@@ -18,4 +18,7 @@ Hi {{ user_name }},
 
 {{ submitted_answers_text }}
 
-{% endif %}— {{ site_name }}
+{% endif %}
+
+Best,<br>
+The {{ site_name }} team

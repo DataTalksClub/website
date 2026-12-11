@@ -14,4 +14,5 @@ Nothing is sent until you click. The link works for 7 days. If you already get
 the Weekly, confirming changes nothing else. If you didn't ask for this, ignore
 this email and nothing happens.
 
+Best,<br>
 Alexey

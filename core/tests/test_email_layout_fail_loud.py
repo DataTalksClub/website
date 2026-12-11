@@ -5,8 +5,11 @@ override (``templates/community_base/mail/email.html``). These tests pin both
 halves of that contract from the website side:
 
 1. The committed site shell is the pre-Relay DTC design (black header, DTC
-   olive links, brand header/footer with verify/unsubscribe blocks) -- not a
-   generic 600px sans-serif fallback shell.
+   olive links, a footer that carries the verify/unsubscribe blocks) -- not a
+   generic 600px sans-serif fallback shell. The footer has no copyright line
+   (owner, 2026-12-11) and renders only when a mail has something to put in
+   it. The Relay dtc-website layout is the port of this shell and needs the
+   same edit to drop the line in production.
 2. When Relay answers preview/send with a missing-layout error, the website
    surfaces it (``RelayMailError`` / dead delivery) instead of rendering any
    local fallback shell.
@@ -58,6 +61,36 @@ class DtcMailShellTests(SimpleTestCase):
         self.assertIn(".email-footer", source)
         self.assertIn("email-wrapper", source)
         self.assertNotIn("font-family: sans-serif;", source)
+
+    def test_site_shell_has_no_copyright_footer_line(self):
+        # Owner, 2026-12-11: the header already names the site, so no mail
+        # ends with "© DataTalks.Club".
+        self.assertNotIn("&copy;", site_mail_shell_source())
+
+    def test_footer_renders_only_when_a_mail_has_something_to_put_in_it(self):
+        templates = {item.key: item for item in load_templates()}
+        plain = render_delivery(
+            EmailDelivery(
+                template_key="course-registration-recovered",
+                recipient_email="learner@example.com",
+            ),
+            {"user_name": "Ada", "course_title": "ML Zoomcamp", "course_url": "https://x.invalid/"},
+        )
+        self.assertNotIn('<div class="email-footer">', plain.html)
+        self.assertNotIn("©", plain.html)
+        deadline = templates["deadline-reminder"]
+        with_note = render_delivery(
+            EmailDelivery(template_key="deadline-reminder", recipient_email="learner@example.com"),
+            {
+                "user_name": "Ada",
+                "course_title": "ML Zoomcamp",
+                "course_url": "https://x.invalid/",
+                "deadline": "Monday",
+            },
+        )
+        self.assertIn('<div class="email-footer">', with_note.html)
+        self.assertIn(deadline.footer_note, with_note.html)
+        self.assertNotIn("©", with_note.html)
 
     def test_every_purpose_renders_inside_the_dtc_shell(self):
         template = {item.key: item for item in load_templates()}["course-registration-recovered"]

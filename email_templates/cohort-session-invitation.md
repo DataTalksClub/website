@@ -6,11 +6,11 @@ optional_context: [qna_url]
 
 Hi {{ user_name }},
 
-You're invited to a new session for **{{ cohort_name }}**.
+You're invited to a new session for {{ cohort_name }}.
 
-**{{ event_title }}**
+{{ event_title }}
 
-**When:** {{ event_when }}
+When: {{ event_when }}
 
 Open the session page to see the details and register.
 
@@ -20,4 +20,5 @@ Open the session page to see the details and register.
 [On-site Q&A]({{ qna_url }})
 {% endif %}
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

@@ -229,6 +229,7 @@ class EmailTests(CrossSellBase):
         source = CourseRegistration.objects.get(campaign=self.campaign)
         text = cross_sell.email_suggestions_markdown(source)
         self.assertIn("You might also like", text)
+        self.assertNotIn("**", text)  # mail bodies carry no bold (owner, 2026-12-11)
         self.assertIn("[ML Zoomcamp](", text)
         self.assertIn("/courses/register/ml-zoomcamp/?src=xsell-email&from=llm-zoomcamp", text)
         self.assertIn("(starts ", text)

@@ -4,13 +4,13 @@ subject: "You're registered: {{ event_title }}"
 optional_context: [join_url, stream_url, qna_url]
 ---
 
-Hi{% if user_name %} {{ user_name }}{% endif %},
+Hi {{ user_name }},
 
-You're registered for **{{ event_title }}**.
+You're registered for {{ event_title }}.
 
-**When:** {{ event_when }}
+When: {{ event_when }}
 {% if join_url %}
-**Join on Zoom:** [{{ join_url }}]({{ join_url }})
+Join on Zoom: [{{ join_url }}]({{ join_url }})
 
 This link is for you: please don't share it. We will also send it in the
 reminder before the event.
@@ -23,11 +23,10 @@ reminder before the event.
 {% endif %}
 [Add to calendar]({{ calendar_url }}) · [Event page]({{ event_url }})
 
-**Talk to the community on Slack.** Ask questions, find study partners and
+Talk to the community on Slack. Ask questions, find study partners and
 meet people who work in data and AI. Use the button to request Slack access separately.
 
 [Join DataTalks.Club Slack]({{ slack_url }}){: .button}
 
-See you there,
-
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

@@ -10,13 +10,14 @@ Hi {{ user_name }},
 
 {% if submitted_at %}You submitted your project on {{ submitted_at }}.
 
-{% endif %}**Deadline:** {{ deadline_summary }}
+{% endif %}Deadline: {{ deadline_summary }}
 
-## Your {{ number_of_peers_to_evaluate }} projects to review
+You have {{ number_of_peers_to_evaluate }} projects to review:
 
-{% for review in assigned_reviews %}1. [Review assignment #{{ review.review_id }}]({{ review.eval_url }}){% if review.submission_github_link %} — [repository]({{ review.submission_github_link }}){% endif %}
+{% for review in assigned_reviews %}1. [Review assignment #{{ review.review_id }}]({{ review.eval_url }}){% if review.submission_github_link %}, [repository]({{ review.submission_github_link }}){% endif %}
 
 {% endfor %}
 [Open all your peer reviews]({{ evaluations_url }})
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

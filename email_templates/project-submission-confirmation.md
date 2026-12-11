@@ -14,4 +14,7 @@ Hi {{ user_name }},
 
 {{ submitted_fields_text }}
 
-{% endif %}— {{ site_name }}
+{% endif %}
+
+Best,<br>
+The {{ site_name }} team

@@ -288,7 +288,7 @@ def email_suggestions_markdown(registration) -> str:
     )
     if not items:
         return ""
-    lines = ["**You might also like:**", ""]
+    lines = ["You might also like:", ""]
     for item in items:
         url = public_url(suggestion_url(item.campaign, registration.campaign, src="xsell-email"))
         when = ""

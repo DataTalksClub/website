@@ -6,7 +6,7 @@ footer_note: "You receive deadline reminders for courses you are enrolled in."
 
 Hi {{ user_name }},
 
-A friendly reminder that **{{ course_title }}** has something due on {{ deadline }}.
+A friendly reminder that {{ course_title }} has something due on {{ deadline }}.
 
 Open the course page to see what is due and submit your work:
 
@@ -14,4 +14,5 @@ Open the course page to see what is due and submit your work:
 
 If you have already submitted, you can ignore this note.
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

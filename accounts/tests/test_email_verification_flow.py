@@ -194,6 +194,9 @@ class VerificationSentPageTests(TestCase):
 
 class VerificationEmailDeliverabilityCopyTests(TestCase):
     def test_verification_templates_include_all_four_deliverability_steps(self) -> None:
+        # Owner, 2026-12-11: the steps stay, as one plain paragraph with no
+        # bold and no numbered list, and the suggested reply is "Looking
+        # forward to learning".
         templates_by_key = {t.key: t for t in mail_templates.load_templates()}
         for key in (
             "account-verify-email",
@@ -206,7 +209,8 @@ class VerificationEmailDeliverabilityCopyTests(TestCase):
                 self.assertIn("Not spam", body)
                 self.assertIn("Promotions", body)
                 self.assertIn("Primary", body)
-                self.assertIn("Reply to this email", body)
+                self.assertIn('"Looking forward to learning"', body)
+                self.assertNotIn("**", body)
 
 
 class DeactivateUnverifiedAccountsCommandTests(TestCase):

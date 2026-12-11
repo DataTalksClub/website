@@ -5,7 +5,7 @@ subject: "Confirm your registration: {{ event_title }}"
 
 Hi {{ user_name }},
 
-One last step: confirm your registration for **{{ event_title }}**.
+Please confirm your registration for {{ event_title }}.
 
 [Confirm my registration]({{ verify_url }})
 
@@ -14,4 +14,5 @@ that, register again on the [event page]({{ event_url }}).
 
 If you did not register, ignore this email and nothing happens.
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

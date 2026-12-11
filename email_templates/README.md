@@ -30,6 +30,17 @@ both in the Relay catalog draft and in the package renderer. Use it for the
 one required action of a mail (confirmations, verification); every other link
 stays a plain link.
 
+**One design (owner, 2026-12-11).** Every mail is plain text: no bold, no
+headings, no em or en dashes. A double opt-in mail carries the one inbox
+paragraph (Spam, Promotions, a short reply like "Looking forward to learning",
+then "Only the button confirms your email"). A mail to a learner ends with the
+same two-line sign-off, `Best,<br>` and `The {{ site_name }} team`; Alexey
+signs the Academy and course-download mails himself, and the operator-only
+mails sign nothing. `core.tests.test_mail_templates.OneMailDesignTests` keeps
+all of it. The shell (`templates/community_base/mail/email.html`) has no
+copyright line; the Relay `dtc-website` layout is a port of that file, so the
+inbox shows the same only once Relay's copy gets the same edit.
+
 | Key | Purpose | Extra context |
 |---|---|---|
 | `academy-signup-confirm` | Double opt-in for an Academy form (`academy.signups`): the program waitlist, the syllabus by email, or a session's recording. The only mail an unconfirmed Academy address gets | `request_title` (`the AI Engineering waitlist`, `the Agentic Engineering syllabus`, `the recording of <session>`), `confirm_url` |

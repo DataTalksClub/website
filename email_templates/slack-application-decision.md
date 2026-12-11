@@ -5,7 +5,7 @@ subject: "Your DataTalks.Club Slack request"
 
 Hi {{ user_name }},
 
-**{{ outcome }}**
+{{ outcome }}
 
 {{ details }}
 
@@ -13,4 +13,5 @@ Hi {{ user_name }},
 
 [Open your Slack request]({{ request_url }}){: .button}
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

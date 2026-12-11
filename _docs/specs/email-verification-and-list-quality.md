@@ -23,8 +23,8 @@ There are no exceptions. Mailchimp never had double opt-in configured, so no
 Mailchimp contact counts as confirmed. Everyone else confirms again. It
 follows that:
 
-- **Replies never confirm.** A "Got it" reply is a deliverability signal
-  only. Replies are not processed.
+- **Replies never confirm.** A "Looking forward to learning" reply is a
+  deliverability signal only. Replies are not processed.
 - **Sign-in never confirms.** Being signed in, on any account, does not
   confirm the newsletter address. The §21 rule that a logged-in interaction
   upgrades a legacy contact is withdrawn.
@@ -102,7 +102,7 @@ working until they expire.
 5. The verification email and the course registration confirmation lead
    with the confirm button, the only required step. Below it, an optional
    block asks people to move the email to Primary in Gmail and, if they like,
-   to reply "Got it".
+   to reply "Looking forward to learning".
 
 ## States
 
@@ -389,11 +389,11 @@ Reported weekly as counts only, never addresses:
 ## Deliverability copy
 
 The confirm button comes first and is the only required step (owner,
-2026-12-06). Below it, an optional "Help your email land in Primary" block
-asks for two things that are positive signals for Gmail: moving the email to
-Primary and replying. We don't process replies and they confirm nothing, so
-the copy says so. The reply phrase is "Got it": short, natural and easy to
-type on a phone.
+2026-12-06). Below it, one plain paragraph covers the inbox signals: moving
+the email out of Spam or Promotions, and replying. No bold, no numbered
+list, no em dashes anywhere in the body (owner, 2026-12-11). We don't process
+replies and they confirm nothing, so the copy says so. The suggested reply
+phrase is "Looking forward to learning".
 
 The sender address must still accept replies without bouncing, or the reply
 signal backfires. Nobody needs to read them.
@@ -402,27 +402,23 @@ signal backfires. Nobody needs to read them.
 
 Subject: Please confirm your email for DataTalks.Club
 
-> Hi{ name},
+> Hi {name},
 >
-> Please confirm your email address so our emails keep reaching you.
+> Please confirm your email address to activate your DataTalks.Club account.
 >
-> [Confirm your email]
+> [Confirm my email]
 >
-> The button opens a page with one more click. If you didn't ask for this,
-> ignore this email and nothing changes.
+> Until you confirm, you cannot sign in with your password. Unverified
+> accounts are deactivated after 24 hours. If you didn't create an account,
+> ignore this email.
 >
-> **Help your email land in Primary (optional)**
+> If this email landed in Spam, mark it as Not spam. If it landed in
+> Promotions, move it to Primary. A short reply, like "Looking forward to
+> learning", also tells your email provider that you want to hear from us.
+> Only the button confirms your email.
 >
-> 1. **Move this email to Primary** if it's in Promotions or Updates.
->    - Gmail on a computer: drag the email onto the Primary tab. When Gmail
->      asks whether to do this for future emails from us, click Yes.
->    - Gmail app: open the email, tap the three dots at the top right, tap
->      "Move to" and choose Primary.
-> 2. **Reply "Got it"** if you like. It helps Gmail learn that you want our
->    emails. We don't read or process replies, and a reply doesn't confirm
->    your email: only the button does.
->
-> — DataTalks.Club
+> Best,
+> The DataTalks.Club team
 
 For a new password sign-up, keep the existing sentence "Until you confirm,
 you cannot sign in with your password" right below the button.
@@ -433,26 +429,17 @@ Subject: Confirm your registration for {course_title}
 
 > Hi {name},
 >
-> Thanks for registering for **{course_title}**. Please confirm to complete
-> your registration:
+> Thanks for registering for {course_title}. Please confirm your email
+> address to complete your registration:
 >
-> [Confirm your email]
+> [Confirm registration]
 >
-> You need to click this button to complete your registration. The link
-> expires after 7 days. If you didn't register, ignore this email.
+> The link works for 7 days. If you didn't register, ignore this email.
 >
-> **Help your email land in Primary (optional)**
->
-> We want every course update to reach you on time, not in spam or the
-> Promotions tab. Two things help:
->
-> 1. **Move this email to Primary** if it's in Promotions or Updates. In
->    Gmail on a computer, drag it onto the Primary tab and click Yes when
->    Gmail asks about future emails. In the Gmail app, tap the three dots,
->    then "Move to", then Primary.
-> 2. **Reply "Got it"** if you like. It helps Gmail learn that you want our
->    emails. We don't read or process replies, and a reply doesn't confirm
->    anything: only the button does.
+> If this email landed in Spam, mark it as Not spam. If it landed in
+> Promotions, move it to Primary. A short reply, like "Looking forward to
+> learning", also tells your email provider that you want to hear from us.
+> Only the button confirms your email.
 >
 > {approval paragraph, start date, course link, suggested courses: unchanged}
 

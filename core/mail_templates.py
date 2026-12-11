@@ -97,7 +97,7 @@ UNCONFIRMED_BANNER_EXEMPT_PURPOSES = frozenset(
 #: still has a pending email/newsletter confirmation.  Empty string when unset.
 UNCONFIRMED_EMAIL_BANNER = (
     "{% if unconfirmed_email_confirm_url %}"
-    "> **Your email is not confirmed yet.** If you want to keep receiving our newsletter "
+    "> Your email is not confirmed yet. If you want to keep receiving our newsletter "
     "and other updates, please verify it by clicking here: "
     "[Confirm your email]({{ unconfirmed_email_confirm_url }}).\n\n"
     "{% endif %}"

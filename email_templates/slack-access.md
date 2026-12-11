@@ -14,6 +14,5 @@ DataTalks.Club account, and expires on {{ expires_at }}. The same invitation
 is on your [Slack request page]({{ request_url }}). If it expires before you
 use it, get a new one there.
 
-See you in Slack,
-
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

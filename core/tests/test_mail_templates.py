@@ -79,6 +79,36 @@ EXPECTED_KEYS = frozenset(
     }
 )
 
+#: One design for every mail (owner, 2026-12-11): plain text only, no em
+#: dashes, and one two-line sign-off. The Academy mails and the download's
+#: Weekly opt-in are written in Alexey's voice.
+SITE_SIGN_OFF = "Best,<br>\nThe {{ site_name }} team"
+ALEXEY_SIGN_OFF = "Best,<br>\nAlexey"
+ALEXEY_SIGNED = frozenset(
+    {"academy-recording", "academy-signup-confirm", "academy-syllabus", "course-interest-confirm"}
+)
+#: No "Best," sign-off: the owner's literal pending-reminder copy (it ends
+#: "See you in Slack," plus the team) and the two operator-only mails.
+NO_SIGN_OFF = frozenset({"slack-pending-reminder", "ops-alert", "registration-digest-operator"})
+#: The one inbox paragraph of every double opt-in mail: the same plain text,
+#: never a heading, a bold lead-in or a numbered list.
+INBOX_TIPS = (
+    "If this email landed in Spam, mark it as Not spam. If it landed in "
+    "Promotions, move it to Primary. A short reply, like "
+    '"Looking forward to learning", also tells your email provider that you '
+    "want to hear from us. Only the button confirms your email."
+)
+INBOX_TIPS_PURPOSES = frozenset(
+    {
+        "account-verify-email",
+        "course-registration-confirmation",
+        "course-registration-pending",
+        "newsletter-confirm",
+        "onboarding-verify",
+        "survey-tree",
+    }
+)
+
 
 class TemplateCatalogTests(SimpleTestCase):
     def test_the_five_purposes_are_committed_under_valid_keys(self):
@@ -103,6 +133,51 @@ class TemplateCatalogTests(SimpleTestCase):
                     template.required_context,
                     tuple(sorted(template.required_context)),
                 )
+
+
+class OneMailDesignTests(SimpleTestCase):
+    """Every purpose reads as one design: plain, unbolded, no dashes."""
+
+    def test_no_bold_heading_or_dash_in_any_subject_or_body(self):
+        for template in mail_templates.load_templates():
+            with self.subTest(template=template.key):
+                source = f"{template.subject}\n{template.body}"
+                self.assertNotIn("**", source)
+                for dash in ("—", "–", " - "):
+                    self.assertNotIn(dash, source)
+                self.assertFalse(
+                    [line for line in template.body.splitlines() if line.startswith("#")]
+                )
+
+    def test_nothing_renders_bold_as_a_heading_or_with_a_dash(self):
+        for template in mail_templates.load_templates():
+            with self.subTest(template=template.key):
+                delivery = EmailDelivery(
+                    template_key=template.key, recipient_email="learner@example.com"
+                )
+                rendered = render_delivery(
+                    delivery, {**RenderTests()._sentinel_context(template), **CONTEXT_OVERRIDES}
+                )
+                for markup in ("<strong>", "<b>", "<h1", "<h2", "<h3", "—"):
+                    self.assertNotIn(markup, rendered.body_html)
+
+    def test_every_purpose_ends_with_the_shared_sign_off_or_none(self):
+        for template in mail_templates.load_templates():
+            with self.subTest(template=template.key):
+                body = template.body.rstrip()
+                if template.key in NO_SIGN_OFF:
+                    self.assertNotIn("Best,<br>", body)
+                    continue
+                expected = ALEXEY_SIGN_OFF if template.key in ALEXEY_SIGNED else SITE_SIGN_OFF
+                self.assertTrue(body.endswith(expected), body[-80:])
+                self.assertEqual(body.count("Best,<br>"), 1)
+
+    def test_every_double_opt_in_mail_carries_the_one_inbox_paragraph(self):
+        for template in mail_templates.load_templates():
+            with self.subTest(template=template.key):
+                carries = template.key in INBOX_TIPS_PURPOSES
+                self.assertEqual(INBOX_TIPS in template.body, carries)
+                self.assertEqual("Not spam" in template.body, carries)
 
 
 class RenderTests(SimpleTestCase):
@@ -408,10 +483,15 @@ class RelayVariablePathTests(TestCase):
                     self.assertNotIn("Hi ,", body)
                     self.assertNotRegex(body, r"(?m)^Hi,")
                     lines = [line.strip() for line in body.splitlines()]
-                    self.assertNotIn("—", lines, "a sign-off line lost its site name")
+                    self.assertNotIn("—", lines, "no dash-separated sign-off")
                     self.assertNotIn("{{", f"{subject}\n{body}")
                     if user is named and "user_name" in template.body:
                         self.assertIn("Ada", body)
+                    if template.key not in NO_SIGN_OFF:
+                        signers = ("DataTalks.Club team", "Alexey")
+                        self.assertTrue(
+                            body.rstrip().endswith(signers), "the sign-off lost its name"
+                        )
 
 
 class ButtonTests(SimpleTestCase):

@@ -7,4 +7,5 @@ Hi {{ user_name }},
 
 {{ body }}
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

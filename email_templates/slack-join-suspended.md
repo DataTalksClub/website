@@ -3,7 +3,7 @@ name: Slack account suspended (joined before approval)
 subject: "Your DataTalks.Club Slack account is suspended"
 ---
 
-Hi{% if user_name %} {{ user_name }}{% endif %},
+Hi {{ user_name }},
 
 You joined the DataTalks.Club Slack before your request to join was approved,
 so we have suspended your Slack account.
@@ -18,4 +18,5 @@ prove that you own a verified LinkedIn profile.
 The community team reviews appeals once a day. If they approve yours, we
 reactivate the same Slack account and email you.
 
-— {{ site_name }}
+Best,<br>
+The {{ site_name }} team

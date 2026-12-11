@@ -157,13 +157,14 @@ class RegistrationConfirmationRelayContextTests(TestCase):
 
     def test_confirmation_link_block_says_where_the_email_may_hide(self):
         # CMP e70a705 + deliverability steps: Spam -> Not spam, Promotions ->
-        # Primary (or Updates), verify, and reply, only next to the link.
+        # Primary, and a short reply, as one plain paragraph next to the link.
         body = self._template().body
         link_block = body.split("{% if confirmation_url %}", 1)[1].split("{% endif %}", 1)[0]
         self.assertIn("Not spam", link_block)
         self.assertIn("Promotions", link_block)
         self.assertIn("Primary", link_block)
-        self.assertIn("Reply to this email", link_block)
+        self.assertIn('"Looking forward to learning"', link_block)
+        self.assertNotIn("**", link_block)
 
     @override_settings(**FLOW_SETTINGS)
     def test_send_pins_the_recorded_catalog_version(self):
