@@ -64,7 +64,8 @@ class EventHandler(HandlerBase):
         return PageCopy(
             title=f"Register for {_event(context).title}",
             lede=(
-                "Tell us a little about yourself. Then confirm your email and your seat is saved."
+                "Add a short bio and any links you would like to share, then confirm your "
+                "email and your seat is saved. You can edit them later in Account settings."
             ),
             submit="Register",
         )

@@ -131,19 +131,16 @@ class CourseHandler(HandlerBase):
         return PageCopy(
             title=f"{'Apply for' if application else 'Register for'} {_course_title(campaign)}",
             lede=(
-                "Tell us a little about yourself. Then confirm your email and your "
-                f"{'application is sent' if application else 'registration is saved'}."
+                "Add a short bio and any links you would like to share, then confirm "
+                f"your email and your {self._sent(application)}. "
+                "You can edit them later in Account settings."
             ),
             submit="Apply" if application else "Register",
         )
 
-    def entrance_initial(self, answers: Mapping[str, Any]) -> dict[str, str]:
-        """The course form's Company answer prefills "Where do you work or study?"."""
-
-        company = answers.get("company_name")
-        if isinstance(company, str) and company.strip():
-            return {"work": company.strip()[:500]}
-        return {}
+    @staticmethod
+    def _sent(application: bool) -> str:
+        return "application is sent" if application else "registration is saved"
 
     def prepare(self, intent: PendingIntent) -> None:
         """The campaign and its course page, read before the engine's transaction."""

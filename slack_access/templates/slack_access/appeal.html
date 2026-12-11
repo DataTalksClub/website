@@ -4,8 +4,8 @@
 {% if status == "open" %}
   <p>You joined the DataTalks.Club Slack before your request was approved, so your Slack account is suspended. To appeal, give us the same evidence we ask for on every new request. When the community team approves your appeal, we reactivate the same Slack account and email you.</p>
   {% if not application %}
-    <h2>Tell us about yourself</h2>
-    <p>Answer these questions to start your appeal. Your answers stay private.</p>
+    <h2>Complete your profile</h2>
+    <p>Add a short bio and any links you would like to share. We use these details to review your appeal and give other members a way to get to know you if your profile is public. You can edit them later in Account settings.</p>
     <form method="post" class="cmp-form" novalidate>
       {% csrf_token %}
       <input type="hidden" name="action" value="appeal_start">

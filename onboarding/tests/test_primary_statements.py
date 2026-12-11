@@ -45,15 +45,16 @@ from core.db_router import READ_YOUR_OWN_WRITES_COOKIE, _reads_replica_until_wri
 from courses.email_validation import clear_mx_cache
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.email_verification import EmailVerification
+from courses.models.learner_profile import LearnerProfile
 from courses.services.registration_flow import REGISTRATION_CREATED_HANDLER
 from event_registrants.models import CohortSignupEvents
 from event_registrants.signup_events import HANDLER as SIGNUP_EVENTS_HANDLER
 from onboarding import jobs, services
-from onboarding.models import EntranceAnswers, PendingIntent
+from onboarding.models import PendingIntent
 from onboarding.views import OUTCOME_ENVIRON_KEY
 from slack_access.models import Application, MonitorState
 
-ANSWERS = {"who": "A synthetic learner", "what": "Synthetic data", "work": "Synthetic Uni"}
+ANSWERS = {"about_me": "Synthetic data"}
 #: The Join Slack form on /slack (AC revisions 4-5) asks only the profile.
 SLACK_PROFILE = {"about_me": "Synthetic data"}
 SLACK_JOIN = "/slack?join=1"
@@ -261,7 +262,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertTrue(
             EmailAddress.objects.filter(user=account, email=email, verified=True).exists()
         )
-        self.assertEqual(EntranceAnswers.objects.get(user=account).who, ANSWERS["who"])
+        self.assertEqual(LearnerProfile.objects.get(user=account).about_me, ANSWERS["about_me"])
         self.assertTrue(account.newsletter_subscribed)
         self.assertIsNotNone(account.newsletter_consented_at)
         self.assertIsNotNone(EmailVerification.objects.get(email_normalized=email).confirmed_at)
@@ -389,7 +390,9 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertIsNotNone(intent.completed_at)
         self.assertEqual(Application.objects.filter(user__email=email).count(), 1)
         self.assertTrue(EmailAddress.objects.filter(user=intent.user, verified=True).exists())
-        self.assertFalse(EntranceAnswers.objects.filter(user=intent.user).exists())
+        self.assertEqual(
+            LearnerProfile.objects.get(user=intent.user).about_me, SLACK_PROFILE["about_me"]
+        )
         self.assert_lock_not_held_across_mail(primary)
 
     def test_a_token_the_standby_has_not_replayed_is_found_on_the_primary(self) -> None:

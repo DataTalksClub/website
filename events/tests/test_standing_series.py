@@ -19,9 +19,9 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import User
+from courses.models.learner_profile import LearnerProfile
 from event_registrants.models import EventRegistrationMeta
 from events.identity import encode_event_tags
-from onboarding.models import EntranceAnswers
 
 
 class StandingSeriesTests(TestCase):
@@ -35,13 +35,7 @@ class StandingSeriesTests(TestCase):
         cls.speaker = Host.objects.create(name="Synthetic speaker", slug="synthetic-speaker")
         cls.member = User.objects.create_user(username="series-member", email="member@example.test")
         EmailAddress.objects.create(user=cls.member, email=cls.member.email, verified=True)
-        EntranceAnswers.objects.create(
-            user=cls.member,
-            who="Synthetic member",
-            what="Practise data engineering",
-            not_working=True,
-            answered_at=timezone.now(),
-        )
+        LearnerProfile.objects.create(user=cls.member, about_me="Practise data engineering")
 
     def setUp(self):
         self.page = reverse("event-series-detail", kwargs={"slug": self.series.slug})

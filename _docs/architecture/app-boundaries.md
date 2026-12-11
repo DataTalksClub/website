@@ -62,7 +62,9 @@ mail/jobs may receive identifiers from domains, but domains do not import worker
   `course_management.mail_preferences` answers the package's `MAIL_PREFERENCE_RESOLVER` from the
   category fields on the site user. The retired `email_app` and `data` apps are gone.
 - `onboarding` (issue #670): the shared signup engine. It owns the person's one
-  current entrance-questionnaire answer set (`EntranceAnswers`), the pending
+  questionnaire, a profile-completion step saved on the account's
+  `LearnerProfile` through `slack_access.request_details` (`EntranceAnswers`
+  only keeps answers given before that step and is never written), the pending
   intent (`PendingIntent`: action kind, handler-validated opaque context,
   action answers, explicit newsletter consent, token digest, expiry,
   completion), the verification and follow-up mail, and the action-handler
@@ -75,7 +77,7 @@ mail/jobs may receive identifiers from domains, but domains do not import worker
   worksheet `accounts.services.downloads_catalog` (its signed file link), and
   the newsletter the form's one queued Relay signup
   (`core.newsletter.queue_newsletter_subscription`). A domain form hands a
-  visitor (or a member without saved answers) to the questionnaire through
+  visitor (or a member whose profile step is not done) to the questionnaire through
   `onboarding.entry`; domains never import onboarding views. The engine's
   confirm click confirms the address in `courses.services.email_verification`
   before the handler runs, so the domain registers a proven address at once

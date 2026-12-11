@@ -151,9 +151,7 @@ def _appeal_schemas():
                     "additionalProperties": False,
                     "properties": {
                         "id": {"type": "string", "format": "uuid"},
-                        "who": text,
-                        "work": text,
-                        "what": text,
+                        "bio": text,
                         "sponsor_id": {"type": ["string", "null"], "format": "uuid"},
                         "linkedin": linkedin,
                     },

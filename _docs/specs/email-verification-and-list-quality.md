@@ -77,12 +77,13 @@ download form all ask it the same question (`claim`):
   newsletter decision is never changed by the click.
 
 Since issue #670 a visitor's event, course, worksheet or newsletter signup
-goes through the shared onboarding engine: the entrance questionnaire, then
-one onboarding link (`onboarding-verify`), whose click confirms the address
-(method `onboarding_link`) before the signup is made. Typing an address
-proves nothing, so even an address confirmed earlier gets the link. A member
-with saved questionnaire answers and a verified account address keeps the
-one-click paths above. Links the older per-flow emails already sent (event
+goes through the shared onboarding engine: the profile step (a short bio and
+optional links, intake 2955fb98), then one onboarding link
+(`onboarding-verify`), whose click confirms the address (method
+`onboarding_link`) before the signup is made. Typing an address proves
+nothing, so even an address confirmed earlier gets the link. A member whose
+profile step is done (a saved bio) and whose account address is verified keeps
+the one-click paths above. Links the older per-flow emails already sent (event
 `verify`, the new-visitor course link, the download newsletter link) keep
 working until they expire.
 

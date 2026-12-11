@@ -194,9 +194,7 @@ class RosterBaselineTests(Fixtures, TestCase):
     def test_existing_website_bans_are_preserved_never_cleared(self):
         banned_user = self.person("banned")
         banned = self.member("UBANNED1", banned_user, banned_at=timezone.now())
-        application = Application.objects.create(
-            user=banned_user, who="S", work="S", what="S", state=Application.State.BANNED
-        )
+        application = Application.objects.create(user=banned_user, state=Application.State.BANNED)
         snapshot, _ = roster.import_roster(export(account("UBANNED1", banned_user.email)))
         banned.refresh_from_db()
         application.refresh_from_db()
@@ -336,11 +334,10 @@ class InvitationEdgeTests(Fixtures, TestCase):
         )
         self.voucher_user = self.person("voucher")
         self.voucher = self.member("UVOUCH01", self.voucher_user)
-        self.answers = {"who": "Synthetic", "work": "Synthetic", "what": "Synthetic"}
 
     def test_confirmed_vouched_membership_creates_one_vouch_edge(self):
         applicant = self.person("applicant")
-        application = services.apply(applicant, **self.answers)
+        application = services.apply(applicant)
         services.vouch(self.voucher_user, application.vouch_key)
         self.assertFalse(InvitationEdge.objects.exists())
         services.observe_join("UINVITE1", applicant.email, joined_at=timezone.now())
@@ -358,7 +355,6 @@ class InvitationEdgeTests(Fixtures, TestCase):
             state=Application.State.APPROVED,
             approval_source="linkedin",
             approved_at=timezone.now() - timedelta(minutes=1),
-            **self.answers,
         )
         services.observe_join("ULINKED1", applicant.email, joined_at=timezone.now())
         self.assertTrue(
@@ -378,7 +374,7 @@ class InvitationEdgeTests(Fixtures, TestCase):
 
     def test_suspended_or_deactivated_members_cannot_vouch(self):
         applicant = self.person("applicant")
-        application = services.apply(applicant, **self.answers)
+        application = services.apply(applicant)
         RosterMember.objects.create(
             workspace_id=WORKSPACE,
             slack_user_id="UVOUCH01",
@@ -390,16 +386,16 @@ class InvitationEdgeTests(Fixtures, TestCase):
         with self.assertRaises(PermissionDenied):
             services.vouch(self.voucher_user, application.vouch_key)
         with self.assertRaises(PermissionDenied):
-            services.apply(self.person("other"), sponsor=self.voucher, **self.answers)
+            services.apply(self.person("other"), sponsor=self.voucher)
         RosterMember.objects.update(slack_state=ACTIVE)
-        legacy = services.apply(self.person("legacy"), sponsor=self.voucher, **self.answers)
+        legacy = services.apply(self.person("legacy"), sponsor=self.voucher)
         RosterMember.objects.update(slack_state=DEACTIVATED)
         with self.assertRaisesMessage(PermissionDenied, "Sponsor access has been revoked"):
             services.review(self.staff, legacy.pk, approve=True)
         RosterMember.objects.update(slack_state=ACTIVE)
         self.voucher.banned_at = timezone.now()
         self.voucher.save(update_fields=["banned_at"])
-        second = services.apply(self.person("second"), **self.answers)
+        second = services.apply(self.person("second"))
         with self.assertRaisesMessage(PermissionDenied, "revoked"):
             services.vouch(self.voucher_user, second.vouch_key)
 
@@ -461,13 +457,9 @@ class BranchScopeTests(Fixtures, TestCase):
             )
         )
         pending_user = self.person("pending")
-        pending = Application.objects.create(
-            user=pending_user, sponsor=self.f, who="S", work="S", what="S"
-        )
+        pending = Application.objects.create(user=pending_user, sponsor=self.f)
         unrelated_user = self.person("unrelated")
-        unrelated = Application.objects.create(
-            user=unrelated_user, sponsor=self.g, who="S", work="S", what="S"
-        )
+        unrelated = Application.objects.create(user=unrelated_user, sponsor=self.g)
         self.assertEqual(services.ban(staff, self.c.pk), 5)
         banned = set(Membership.objects.exclude(banned_at=None).values_list("pk", flat=True))
         self.assertEqual(banned, {self.b.pk, self.c.pk, self.d.pk, self.e.pk, self.f.pk})
@@ -606,7 +598,7 @@ class BranchAPITests(Fixtures, TestCase):
         fields.setdefault("state", Application.State.JOINED)
         fields.setdefault("joined_at", timezone.now())
         fields.setdefault("approved_at", timezone.now())
-        return Application.objects.create(user=member.user, who="S", work="S", what="S", **fields)
+        return Application.objects.create(user=member.user, **fields)
 
     def lineage(self, slack_id="USPAM001"):
         response = self.get(slack_id)

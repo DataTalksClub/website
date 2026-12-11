@@ -200,7 +200,8 @@ class MemberAcrossCoursesTests(EmailIdentityBase):
 class NewVisitorAcrossCoursesTests(EmailIdentityBase):
     """A visitor's course form goes through the onboarding engine (issue #670)."""
 
-    ANSWERS = {"who": "A visitor", "what": "Synthetic work", "work": "Synthetic Corp"}
+    #: The questionnaire is the profile step (intake 2955fb98).
+    PROFILE = {"about_me": "Synthetic work"}
 
     def signup(self, client, action, page, email, **extra):
         """The course form, then the questionnaire; the onboarding link's path."""
@@ -209,7 +210,7 @@ class NewVisitorAcrossCoursesTests(EmailIdentityBase):
             action, {**self.new_visitor_payload(email=email), "page": page, **extra}
         )
         self.assertEqual(response["Location"], "/onboarding/course/")
-        client.post("/onboarding/course/", {"email": email, **self.ANSWERS})
+        client.post("/onboarding/course/", {"email": email, **self.PROFILE})
         delivery = EmailDelivery.objects.filter(
             template_key="onboarding-verify", recipient_email=email
         ).latest("pk")

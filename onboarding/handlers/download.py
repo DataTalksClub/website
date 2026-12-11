@@ -97,8 +97,8 @@ class DownloadHandler(HandlerBase):
         return PageCopy(
             title=f"Get {_worksheet(context).title}",
             lede=(
-                "Tell us a little about yourself. Then confirm your email and the "
-                "download is ready."
+                "Add a short bio and any links you would like to share, then confirm your "
+                "email and the download is ready. You can edit them later in Account settings."
             ),
             submit="Get the worksheet",
         )

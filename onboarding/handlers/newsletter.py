@@ -45,7 +45,8 @@ class NewsletterHandler(HandlerBase):
             title="Subscribe to the DataTalks.Club newsletter",
             lede=(
                 "One weekly email with community news, events and courses. "
-                "Tell us a little about yourself first."
+                "Add a short bio and any links you would like to share; "
+                "you can edit them later in Account settings."
             ),
             submit="Subscribe",
         )

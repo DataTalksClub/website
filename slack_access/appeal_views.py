@@ -44,10 +44,24 @@ def appeals(request):
         result = _invoke(request, "slack.appeals.list", query)
     except SlackManagementError as error:
         return _error(error, request)
+    from .request_details import profile_links, review_profiles
+
     suspension = dict(MemberJoinEvent.Suspension.choices)
+    with_applications = [row for row in result["appeals"] if row["application"]]
+    infos = review_profiles(row["user_id"] for row in with_applications)
+    links = profile_links(row["user_id"] for row in with_applications)
     rows = [
         {
             **_dated(row),
+            # The profile step's bio, name, company and links (intake 2955fb98).
+            "application": {
+                **row["application"],
+                "name": infos.get(row["user_id"], {}).get("name", ""),
+                "company": infos.get(row["user_id"], {}).get("company", ""),
+                "profile_links": links.get(row["user_id"], []),
+            }
+            if row["application"]
+            else None,
             "suspension_label": suspension.get(row["suspension"], ""),
             "reason_label": joins.reason_label(row["reason"]),
         }

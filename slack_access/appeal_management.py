@@ -54,9 +54,7 @@ def _row(appeal: JoinFlowAppeal) -> dict[str, Any]:
         if application is None
         else {
             "id": str(application.public_id),
-            "who": application.who,
-            "work": application.work,
-            "what": application.what,
+            "bio": "",
             "sponsor_id": str(application.sponsor.public_id) if application.sponsor else None,
             "linkedin": _linkedin(application),
         },
@@ -76,8 +74,20 @@ def list_appeals(payload, *, context: ServiceContext):
         .order_by("pk")[: limit + 1]
     )
     _audit("slack.appeals.list", context, actor, metadata={"row_count": min(len(rows), limit)})
+    appeals = [_row(row) for row in rows[:limit]]
+    # Staff review reads the bio from the profile, never the removed columns.
+    from .request_details import review_profiles
+
+    profiles = review_profiles(
+        join.matched_user_id
+        for join in (row.join for row in rows[:limit])
+        if join.matched_user_id is not None
+    )
+    for row in appeals:
+        if row["application"] is not None:
+            row["application"]["bio"] = profiles.get(row["user_id"], {}).get("bio", "")
     return {
-        "appeals": [_row(row) for row in rows[:limit]],
+        "appeals": appeals,
         "next_after": rows[limit - 1].pk if len(rows) > limit else None,
     }
 

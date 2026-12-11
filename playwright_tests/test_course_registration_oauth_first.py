@@ -183,9 +183,7 @@ def test_secondary_email_only_path_end_to_end(page: Page, live_server) -> None:
         # The onboarding questionnaire, then its one emailed link (issue #670).
         page.wait_for_url("**/onboarding/course/")
         expect(page.locator("#id_email")).to_have_value("secondary.email@example.com")
-        page.get_by_label("Who are you?").fill("A secondary person")
-        page.get_by_label("What do you do?").fill("Synthetic data science")
-        page.get_by_label("Where do you work or study?").fill("Synthetic University")
+        page.get_by_label("Short bio").fill("Synthetic data science")
         page.get_by_role("button", name="Register", exact=True).click()
         expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
 

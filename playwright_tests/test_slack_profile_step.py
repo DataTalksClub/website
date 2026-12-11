@@ -131,8 +131,9 @@ def test_profile_step_prefills_saves_and_reads_back(page: Page, live_server, wid
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
     _shot(page, "request-pending", width)
     application = Application.objects.get(user=user)
-    assert application.what == "I build synthetic pipelines"
-    assert application.work == "Synthetic Corp"
+    assert application.state == Application.State.PENDING
+    profile = LearnerProfile.objects.get(user=user)
+    assert profile.about_me == "I build synthetic pipelines"
 
     page.goto(live_server.url + "/slack?join=1#join")
     expect(page.locator('[data-slack-join="application"]')).to_be_visible()

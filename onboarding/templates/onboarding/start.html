@@ -1,10 +1,11 @@
 {% extends "public/text_page.html" %}
 {% comment %}
-  The entrance questionnaire (issue #670).  Primary goal: the one submit
-  button for the action the visitor came for (Request access, Subscribe,
-  Register, Apply, Get the worksheet: the handler's ``page_copy``).
-  A visitor gives an email and the three questions; a signed-in member with
-  answers and a verified email sees them back and confirms in one click.
+  The entrance questionnaire (issue #670): the profile-completion step (intake
+  2955fb98).  Primary goal: the one submit button for the action the visitor
+  came for (Subscribe, Register, Apply, Get the worksheet: the handler's
+  ``page_copy``).  A visitor gives an email; everyone confirms a short bio and
+  optional links, prefilled from the profile. They are saved on the profile
+  once the emailed link is confirmed.
 {% endcomment %}
 {% block document_title %}<title>{{ copy.title }} · DataTalks.Club</title>{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
@@ -25,21 +26,10 @@
     {% if partner_code %}
       <p class="fineprint" data-onboarding-partner>Partner code: <strong>{{ partner_code.code }}</strong></p>
     {% endif %}
-    {% if reuse %}
-      <p>We'll use the answers you gave us before. Is this still correct?</p>
-      <ul>
-        <li><strong>Who are you?</strong> {{ answers.who }}</li>
-        <li><strong>What do you do?</strong> {{ answers.what }}</li>
-        <li><strong>Where do you work or study?</strong> {% if answers.not_working %}Not currently working or studying{% if answers.work %} ({{ answers.work }}){% endif %}{% else %}{{ answers.work }}{% endif %}</li>
-      </ul>
-      <p><a href="?edit=1">Edit your answers</a></p>
-    {% else %}
-      {% if request.GET.edit == "1" or request.POST.edit == "1" %}<input type="hidden" name="edit" value="1">{% endif %}
-      {% if needs_verification %}
-        <p>We'll send a link to <strong>{{ user.email }}</strong> first to confirm your email.</p>
-      {% endif %}
-      <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
+    {% if needs_verification %}
+      <p>We'll send a link to <strong>{{ user.email }}</strong> first to confirm your email.</p>
     {% endif %}
+    <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
     {% if form.fields %}
       <div class="cmp-form-fields">
         {% for field in form %}{% include "onboarding/_field.html" with field=field %}{% endfor %}

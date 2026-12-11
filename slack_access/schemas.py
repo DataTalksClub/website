@@ -101,9 +101,7 @@ def slack_schemas():
         "SlackApplication": _object(
             {
                 **summary,
-                "who": {"type": "string", "maxLength": 500},
-                "work": {"type": "string", "maxLength": 500},
-                "what": {"type": "string", "maxLength": 2000},
+                "bio": {"type": "string", "maxLength": 2000},
                 "linkedin": {
                     "oneOf": [{"type": "null"}, _reference("SlackLinkedInEvidence")],
                 },

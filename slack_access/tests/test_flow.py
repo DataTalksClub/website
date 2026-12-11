@@ -58,18 +58,16 @@ class FlowTests(TestCase):
                 codename__in=["review_applications", "ban_members"],
             )
         )
-        self.answers = {
-            "who": "Synthetic applicant",
-            "work": "Synthetic workplace",
-            "what": "Study data",
-        }
         # The request page's form is the profile-completion step (intake 2955fb98).
         self.profile = {"about_me": "Study data"}
 
     def apply(self, user=None, sponsor=True):
-        return services.apply(
-            user or self.applicant, sponsor=self.member if sponsor else None, **self.answers
-        )
+        from slack_access import request_details
+
+        applicant = user or self.applicant
+        application = services.apply(applicant, sponsor=self.member if sponsor else None)
+        request_details.save_profile(applicant, dict(self.profile))
+        return application
 
     def approved(self):
         application = self.apply()
@@ -314,8 +312,8 @@ class FlowTests(TestCase):
         ):
             self.assertContains(page, f"<p>{paragraph}</p>", html=False)
         self.assertContains(page, f"<p>{vouch_url}</p>")
-        for answer in self.answers.values():
-            self.assertNotContains(page, answer)
+        # The applicant's profile bio stays private on the vouch page.
+        self.assertNotContains(page, self.profile["about_me"])
         # Never a single-use invitation or another applicant's link.
         self.assertNotContains(page, "?invite=")
         self.assertNotContains(page, 'value="redeem"')
@@ -348,7 +346,8 @@ class FlowTests(TestCase):
         self.client.force_login(self.staff)
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, self.answers["work"])
+        # The staff review shows the profile bio from the applicant's profile.
+        self.assertContains(response, self.profile["about_me"])
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(self.client.post(url).status_code, 405)
         invalid = self.client.post(
@@ -381,7 +380,7 @@ class FlowTests(TestCase):
         existing_member = Membership.objects.create(user=existing, slack_user_id="U000007")
         self.apply(existing)
         pending_user = self.person("existing-child")
-        pending = services.apply(pending_user, sponsor=existing_member, **self.answers)
+        pending = services.apply(pending_user, sponsor=existing_member)
         unconfirmed = self.apply(self.person("unconfirmed"))
         self.assertEqual(services.ban(self.staff, self.member.pk), 1)
         existing_member.refresh_from_db()

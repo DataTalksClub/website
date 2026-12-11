@@ -214,9 +214,7 @@ class RedeemTests(TestCase):
 
     def test_redemption_never_changes_slack_access(self):
         pending_user = person("pending")
-        application = Application.objects.create(
-            user=pending_user, who="Synthetic", work="Synthetic", what="Synthetic"
-        )
+        application = Application.objects.create(user=pending_user)
         before = Application.objects.values().get(pk=application.pk)
         code = make_code()
         self.assertIsNotNone(services.redeem(code, pending_user, "intent"))

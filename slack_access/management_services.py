@@ -79,8 +79,28 @@ def _uuid(value):
     return value
 
 
-def _summary(application, *, questionnaire=False):
-    value = {
+def _bio(application) -> str:
+    """The applicant's profile bio for staff review; empty when the profile has none."""
+
+    from courses.models.learner_profile import LearnerProfile
+
+    user = getattr(application, "user", None)
+    profile = None
+    if user is not None:
+        try:
+            profile = user.learner_profile
+        except LearnerProfile.DoesNotExist:
+            profile = None
+    if profile is None and getattr(application, "user_id", None) is not None:
+        # A row read without the user joined (a review command's reread).
+        profile = LearnerProfile.objects.filter(user_id=application.user_id).first()
+    return str(getattr(profile, "about_me", "") or "").strip()
+
+
+def _summary(application):
+    """The lean review-result shape: identifiers and state, never review data."""
+
+    return {
         "id": str(application.public_id),
         "user_id": application.user_id,
         "state": application.state,
@@ -89,10 +109,12 @@ def _summary(application, *, questionnaire=False):
         else None,
         "approval_source": application.approval_source,
     }
-    if questionnaire:
-        value.update(who=application.who, work=application.work, what=application.what)
-        value["linkedin"] = _linkedin(application)
-    return value
+
+
+def _detailed(application):
+    """The list shape: the summary plus the applicant's profile bio and evidence."""
+
+    return {**_summary(application), "bio": _bio(application), "linkedin": _linkedin(application)}
 
 
 def _linkedin(application):
@@ -164,12 +186,12 @@ def list_applications(payload, *, context: ServiceContext):
         raise SlackManagementError(400, "invalid_state", "Choose a documented application state.")
     rows = list(
         Application.objects.filter(pk__gt=after, state=state)
-        .select_related("sponsor", "linkedin_evidence")
+        .select_related("sponsor", "linkedin_evidence", "user__learner_profile")
         .order_by("pk")[: limit + 1]
     )
     _audit("slack.applications.list", context, actor, metadata={"row_count": min(len(rows), limit)})
     return {
-        "applications": [_summary(row, questionnaire=True) for row in rows[:limit]],
+        "applications": [_detailed(row) for row in rows[:limit]],
         "next_after": rows[limit - 1].pk if len(rows) > limit else None,
     }
 

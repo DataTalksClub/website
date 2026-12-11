@@ -3647,6 +3647,10 @@
           "application": {
             "additionalProperties": false,
             "properties": {
+              "bio": {
+                "maxLength": 2000,
+                "type": "string"
+              },
               "id": {
                 "format": "uuid",
                 "type": "string"
@@ -3704,18 +3708,6 @@
                   "string",
                   "null"
                 ]
-              },
-              "what": {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              "who": {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              "work": {
-                "maxLength": 2000,
-                "type": "string"
               }
             },
             "type": [
@@ -3945,6 +3937,10 @@
             ],
             "type": "string"
           },
+          "bio": {
+            "maxLength": 2000,
+            "type": "string"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
@@ -3979,18 +3975,6 @@
           "user_id": {
             "minimum": 1,
             "type": "integer"
-          },
-          "what": {
-            "maxLength": 2000,
-            "type": "string"
-          },
-          "who": {
-            "maxLength": 500,
-            "type": "string"
-          },
-          "work": {
-            "maxLength": 500,
-            "type": "string"
           }
         },
         "required": [
@@ -3999,9 +3983,7 @@
           "sponsor_id",
           "state",
           "approval_source",
-          "who",
-          "work",
-          "what",
+          "bio",
           "linkedin"
         ],
         "type": "object"

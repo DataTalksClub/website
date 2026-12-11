@@ -134,9 +134,6 @@ class MemberJoinCallbackTests(TestCase):
     def application(self, user, *, approved_at, state=Application.State.APPROVED, sponsor=None):
         return Application.objects.create(
             user=user,
-            who="Synthetic who",
-            work="Synthetic work",
-            what="Synthetic what",
             state=state,
             sponsor=sponsor,
             approval_source="staff" if approved_at else "",

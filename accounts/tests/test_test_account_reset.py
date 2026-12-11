@@ -136,15 +136,9 @@ class TestAccountResetAPITests(TestCase):
         )
 
         # Onboarding records + Slack application + EventRegistrantIdentity
-        EntranceAnswers = apps.get_model("onboarding", "EntranceAnswers")
         PendingIntent = apps.get_model("onboarding", "PendingIntent")
         SlackApplication = apps.get_model("slack_access", "Application")
         EventRegistrantIdentity = apps.get_model("event_registrants", "EventRegistrantIdentity")
-        EntranceAnswers.objects.create(
-            user=test_user,
-            who="Engineer",
-            answered_at=timezone.now(),
-        )
         PendingIntent.objects.create(
             action="slack",
             email="orin.vale.ops@gmail.com",
@@ -153,7 +147,7 @@ class TestAccountResetAPITests(TestCase):
             token_hash="h" * 64,
             expires_at=timezone.now() + timedelta(hours=1),
         )
-        SlackApplication.objects.create(user=test_user, who="Engineer")
+        SlackApplication.objects.create(user=test_user)
         registrant_identity = EventRegistrantIdentity.objects.create(
             account=test_user,
             normalized_email=None,

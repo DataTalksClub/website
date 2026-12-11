@@ -238,7 +238,7 @@ def reset_test_user(*, email: object) -> dict[str, Any]:
 
         # 4. Delete matched Users (cascades EmailAddress, EmailConfirmation,
         # SocialAccount, SocialToken, UserSession, Token, ResourceDownload,
-        # IdentityState, LearnerProfile, Enrollment, EntranceAnswers,
+        # IdentityState, LearnerProfile, Enrollment,
         # slack_access.Application, SeriesRegistration, etc.).
         for user in users:
             _delete_queryset(User.objects.filter(pk=user.pk), counts)

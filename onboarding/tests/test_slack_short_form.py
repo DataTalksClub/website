@@ -13,11 +13,10 @@ from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
-from django.utils import timezone
 
 from courses.models.learner_profile import LearnerProfile
 from onboarding import services
-from onboarding.models import EntranceAnswers, PendingIntent
+from onboarding.models import PendingIntent
 from slack_access.models import Application, LinkedInEvidence
 
 User = get_user_model()
@@ -89,22 +88,15 @@ class SlackProfileStepPageTests(_LandingTestCase):
         self.assertContains(response, 'value="https://x.com/synthetic_pf"')
         self.assertContains(response, 'value="https://synthetic.example/"')
 
-    def test_saved_entrance_intro_fills_an_empty_bio(self):
-        user = _person("intro")
-        EntranceAnswers.objects.create(
-            user=user,
-            who="W",
-            what="Saved entrance intro",
-            work="Synth",
-            answered_at=timezone.now(),
-        )
-        self.client.force_login(user)
-        self.assertContains(self.client.get(JOIN), "Saved entrance intro")
-
-    def test_generic_onboarding_still_asks_its_questions(self):
+    def test_generic_onboarding_asks_the_same_profile_step(self):
+        # The questionnaire is the profile step for every signup (intake 2955fb98).
         response = self.client.get("/onboarding/newsletter/")
-        self.assertContains(response, "Who are you?")
-        self.assertNotContains(response, "Short bio")
+        self.assertContains(response, "Short bio")
+        for name in ("about_me", "linkedin_url", "x_url", "personal_website_url"):
+            self.assertContains(response, f'name="{name}"')
+        self.assertNotContains(response, "Who are you?")
+        for name in ("who", "work", "what", "not_working"):
+            self.assertNotContains(response, f'name="{name}"')
 
 
 class SlackProfileSubmitTests(_LandingTestCase):
@@ -128,16 +120,12 @@ class SlackProfileSubmitTests(_LandingTestCase):
         self.assertIn("no-store", response["Cache-Control"])
         application = Application.objects.get(user=user)
         self.assertEqual(application.state, Application.State.PENDING)
-        self.assertEqual(application.what, "I want to discuss data pipelines")
-        self.assertEqual(application.who, "Synthetic Submit")
-        self.assertEqual(application.work, "Synthetic Corp")
         profile = LearnerProfile.objects.get(user=user)
         self.assertEqual(profile.about_me, "I want to discuss data pipelines")
         self.assertEqual(profile.linkedin_url, "https://www.linkedin.com/in/synthetic-submit/")
         self.assertEqual(profile.x_url, "https://x.com/synthetic_sub")
         self.assertEqual(profile.personal_website_url, "https://synthetic.example")
         self.assertEqual(profile.github_url, "https://github.com/synthetic-keep")
-        self.assertFalse(EntranceAnswers.objects.filter(user=user).exists())
         # Settings read the same values back.
         settings_page = self.client.get(reverse("account_settings"))
         self.assertContains(settings_page, 'value="https://x.com/synthetic_sub"')
@@ -148,22 +136,6 @@ class SlackProfileSubmitTests(_LandingTestCase):
             self.assertNotIn(evidence.code, value or "")
         # The join section now shows the request, not a second form.
         self.assertContains(self.client.get(JOIN), 'data-slack-join="application"')
-
-    def test_saved_entrance_answers_supply_who_and_work(self):
-        user = _person("entrance")
-        EntranceAnswers.objects.create(
-            user=user,
-            who="A synthetic analyst",
-            what="old",
-            work="",
-            not_working=True,
-            answered_at=timezone.now(),
-        )
-        self.client.force_login(user)
-        self.client.post(JOIN, {"about_me": "New bio"})
-        application = Application.objects.get(user=user)
-        self.assertEqual(application.who, "A synthetic analyst")
-        self.assertEqual(application.work, "Not currently working")
 
     def test_bio_is_required_and_links_are_validated_on_slack(self):
         user = _person("invalid")
@@ -263,7 +235,7 @@ class SlackProfileSubmitTests(_LandingTestCase):
         self.assertEqual(profile.linkedin_url, "https://www.linkedin.com/in/someone-else/")
         self.assertEqual(profile.x_url, "https://x.com/someone_else")
 
-    def test_existing_applicant_keeps_their_request_and_answers(self):
+    def test_existing_applicant_keeps_their_request(self):
         user = _person("existing")
         self.client.force_login(user)
         self.client.post(JOIN, {"about_me": "First bio"})
@@ -271,7 +243,7 @@ class SlackProfileSubmitTests(_LandingTestCase):
         response = self.client.post(JOIN, {"about_me": "Second bio"})
         self.assertEqual(response["Location"], "/slack?join=1#join")
         application.refresh_from_db()
-        self.assertEqual(application.what, "First bio")
+        self.assertEqual(application.state, Application.State.PENDING)
         self.assertEqual(LearnerProfile.objects.get(user=user).about_me, "First bio")
         self.assertEqual(Application.objects.filter(user=user).count(), 1)
 

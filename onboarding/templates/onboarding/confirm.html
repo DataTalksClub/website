@@ -11,20 +11,13 @@
 <div data-onboarding-confirm="{{ outcome }}">
 {% if outcome == "ready" %}
   <p>One click to finish: confirm <strong>{{ intent.email }}</strong> to {{ action_title }}.</p>
-  {% if intent.entrance %}
-    <p>These answers were sent with this request:</p>
+  {% if profile_answers %}
+    {# The profile step's details (intake 2955fb98). An intent started before it has none to echo. #}
+    <p>{% if handler.kind == "slack" %}Your profile details for this Slack request:{% else %}The profile details you added:{% endif %}</p>
     <ul data-onboarding-answers>
-      <li><strong>Who are you?</strong> {{ intent.entrance.who }}</li>
-      <li><strong>What do you do?</strong> {{ intent.entrance.what }}</li>
-      <li><strong>Where do you work or study?</strong> {% if intent.entrance.not_working %}Not currently working or studying{% if intent.entrance.work %} ({{ intent.entrance.work }}){% endif %}{% else %}{{ intent.entrance.work }}{% endif %}</li>
+      {% for label, value in profile_answers %}<li><strong>{{ label }}</strong> {{ value }}</li>{% endfor %}
     </ul>
-    {% if existing_account %}<p data-onboarding-existing-account>If your account already has saved answers, we keep those.</p>{% endif %}
-  {% endif %}
-  {% if slack_profile_answers %}
-    <p>Your profile details for this Slack request:</p>
-    <ul data-onboarding-answers>
-      {% for label, value in slack_profile_answers %}<li><strong>{{ label }}</strong> {{ value }}</li>{% endfor %}
-    </ul>
+    {% if existing_account %}<p data-onboarding-existing-account>If your account already has profile details saved, we keep those.</p>{% endif %}
     <p>Confirming saves them on your DataTalks.Club profile. You can edit them later in Account settings.</p>
   {% endif %}
   <form method="post" class="cmp-form">
@@ -39,7 +32,7 @@
     <p>Not you, or not what you asked for? <button type="submit" class="cta cta-subtle">This wasn't me, discard it</button></p>
   </form>
 {% elif outcome == "expired" %}
-  <p>Confirmation links work for 7 days. We can send a new one to <strong>{{ intent.email }}</strong>; your answers are kept.</p>
+  <p>Confirmation links work for 7 days. We can send a new one to <strong>{{ intent.email }}</strong>; your profile details are kept.</p>
   <form method="post" class="cmp-form">
     {% csrf_token %}
     <input type="hidden" name="action" value="resend">

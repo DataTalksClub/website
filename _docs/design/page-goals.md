@@ -353,9 +353,9 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   every signup goes through (Slack and newsletter now; events, courses and
   downloads next). Four steps, each one primary action:
   - questionnaire (`onboarding/start.html`): the action's own submit
-    (`Request access`, `Subscribe`); a visitor gives an email and the three
-    questions, a member with answers and a verified email sees them back
-    ("Is this still correct?") and confirms in one click. The newsletter
+    (`Subscribe`, `Register`); a visitor gives an email, and everyone confirms
+    a short bio with optional links, prefilled from the profile (the Slack
+    request asks the same step on `/slack`). The newsletter
     consent box is rendered unticked and required to finish registration (and
     confirmed via double opt-in; members can unsubscribe anytime afterwards).
     "Sign in" is a plain link;

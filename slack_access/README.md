@@ -15,7 +15,7 @@ short bio plus optional LinkedIn, X and personal-website links, saved on the
 account's `LearnerProfile` (the same fields Account settings edits; visibility
 unchanged) and posted back to `/slack` through the onboarding engine's
 `start_intent` (CSRF, rate limit, account-email verification link, newsletter
-consent, invite and partner code). Name and work come from saved answers.
+consent, invite and partner code). Name and company come from the account and its profile.
 `/onboarding/slack/` no longer exists (404). `/community/slack/` stays the
 request page and its actions; without a request it redirects to the join
 section. Review: `/studio/slack/applications/`; report:
@@ -218,7 +218,8 @@ codes, the token only in the request header).
 3. The signed-in person appeals at `/community/slack/appeal/` with the same two
    routes as a request: a member vouch (suspended or deactivated members cannot
    vouch) or LinkedIn ownership evidence with the request's code. Without a
-   request they answer the questionnaire first; that request stays suspended and
+   request they complete the profile step first (the same one as a new request:
+   a short bio and optional links); that request stays suspended and
    never enters the pending queue. Staff review at `/studio/slack/appeals/` or
    `GET /api/v1/admin/slack/appeals` and decide with
    `POST /api/v1/admin/slack/appeals/<id>/decision` (`slack.appeals.decide`,

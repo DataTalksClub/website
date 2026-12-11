@@ -3,7 +3,6 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 
 from . import services
-from .models import Application
 
 VOUCH_WARNING = (
     "If you know this person, vouch only if you trust them to join. "
@@ -27,23 +26,6 @@ def linkedin_post_lines(code):
         "Join the community at https://datatalks.club/slack",
         f"Verification code {code}",
     )
-
-
-class ApplicationForm(forms.ModelForm):
-    class Meta:
-        model = Application
-        fields = ["who", "work", "what"]
-        labels = {
-            "who": "Who are you?",
-            "work": "Where do you work?",
-            "what": "What do you do?",
-        }
-        help_texts = {"work": "If you are studying or not currently working, say so here."}
-        widgets = {
-            "who": forms.TextInput(attrs={"class": "field-input"}),
-            "work": forms.TextInput(attrs={"class": "field-input"}),
-            "what": forms.Textarea(attrs={"class": "field-input", "rows": 4}),
-        }
 
 
 class VouchForm(forms.Form):

@@ -15,12 +15,19 @@ semantics; a Slack approval is separate from newsletter subscription.
 
 ## People, approval, and accountability
 
-An authenticated applicant with verified email completes a private questionnaire:
-who they are, where they work (including an explicit not-currently-working
-answer), and what they do. The account owns one application and sees its pending,
-approved, joined, rejected, or banned state. Personal answers are visible only to
-the applicant and authorized reviewers; sharing a vouch request does not publish
-the questionnaire or email address.
+An authenticated applicant with verified email completes a private profile step
+(owner clarification, intake 2955fb98): a short bio and optional LinkedIn, X and
+personal website links. These are the account's own `LearnerProfile` fields,
+prefilled from the profile and saved on it after a valid verified submission.
+Name, work and study are never asked again; reviewers read them from the account.
+Every other signup (course, event, worksheet, newsletter) asks the same step, and
+the email-confirmation page echoes only these details. The account owns one
+application and sees its pending, approved, joined, rejected, or banned state.
+The request's private review data is visible only to the applicant and
+authorized reviewers; the bio and links have the visibility of the profile, and
+sharing a vouch request publishes nothing by itself. A request made before the
+profile step keeps the answers it was given: staff still see them, and nobody is
+asked again.
 
 An existing, verified, active Slack member can sponsor an applicant through an
 invitation or a shareable vouch-request link. A site account alone does not prove
@@ -42,7 +49,7 @@ vouch page of a join-flow appeal keep the wording for a member who knows the
 person: both still need one.
 
 The pending request page provides a copyable public post using the per-request
-vouch link, never a single-use invitation. It keeps questionnaire answers
+vouch link, never a single-use invitation. It keeps the profile details
 private. The applicant supplies the public introduction and can share their
 profile so that a voucher can check it.
 

@@ -15,7 +15,7 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.urls import reverse
 
-from ..models import EntranceAnswers, PendingIntent
+from ..models import PendingIntent
 from ..registry import CompletionResult, HandlerBase, PageCopy
 
 #: The member invitation token the request page accepts as ``?invite=``;
@@ -50,15 +50,16 @@ def _sponsor(token: object, user: Any) -> Any:
     return None if member.user_id == user.pk else member
 
 
-def _saved_answers(user: Any) -> EntranceAnswers | None:
-    """The answers the engine just saved (cached on the user), else one read."""
+def _legacy_bio(intent: PendingIntent) -> str:
+    """The bio an intent started before the profile step carries, never stored.
 
-    reverse = EntranceAnswers.user.field.remote_field
-    if reverse.is_cached(user):
-        cached = reverse.get_cached_value(user)
-        if isinstance(cached, EntranceAnswers):
-            return cached
-    return EntranceAnswers.objects.filter(user=user).first()
+    The questionnaire no longer asks or writes the old questions: only an
+    unconfirmed intent's own ``what`` still opens the request this link was
+    sent for, in memory. Pending applications keep working through it.
+    """
+
+    entrance = intent.entrance or {}
+    return str(entrance.get("what") or "").strip()[:2000]
 
 
 class SlackHandler(HandlerBase):
@@ -92,6 +93,12 @@ class SlackHandler(HandlerBase):
             for name, value in (intent.answers or {}).items()
             if name in request_details.PROFILE_FIELDS
         }
+        if not profile.get("about_me"):
+            # An intent started before the profile step carries the old
+            # questionnaire's bio: it still opens this request, in memory.
+            legacy = _legacy_bio(intent)
+            if legacy:
+                profile = {"about_me": legacy}
         try:
             if profile.get("about_me"):
                 # The profile-completion step (intake 2955fb98). A signed-out
@@ -101,19 +108,9 @@ class SlackHandler(HandlerBase):
                     user, profile, sponsor=sponsor, fill_only=intent.user_id is None
                 )
             else:
-                # An intent started before the profile step keeps its answers.
-                answers = _saved_answers(user)
-                if answers is None:
-                    if current_member(user) is not None:
-                        return CompletionResult(url=url, message=MESSAGES["joined"], followup=False)
-                    return CompletionResult(url=url, message=MESSAGES["closed"])
-                application = slack_services.apply_in_transaction(
-                    user,
-                    who=answers.who,
-                    work=answers.work_answer,
-                    what=answers.what,
-                    sponsor=sponsor,
-                )
+                if current_member(user) is not None:
+                    return CompletionResult(url=url, message=MESSAGES["joined"], followup=False)
+                return CompletionResult(url=url, message=MESSAGES["closed"])
         except slack_services.AlreadyInSlack:
             # Workspace access, not a request: nothing is written or sent.
             return CompletionResult(url=url, message=MESSAGES["joined"], followup=False)

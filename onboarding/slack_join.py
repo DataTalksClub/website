@@ -92,8 +92,7 @@ def _form(request: HttpRequest, user: Any, data: Any = None) -> SlackEntranceFor
 
     return SlackEntranceForm(
         data,
-        # A submit needs only the stored links (unchanged legacy values pass).
-        initial=profile_initial(user, with_intro=data is None),
+        initial=profile_initial(user),
         ask_email=False,
         ask_newsletter=_asks_newsletter(user),
     )

@@ -147,7 +147,7 @@ class SlackLandingJoinTests(TestCase):
 
     def test_existing_request_shows_its_status_not_a_new_form(self):
         user = _person("applicant")
-        services.apply(user, what="Earlier request")
+        services.apply(user)
         self.client.force_login(user)
         response = self.client.get(JOIN)
         self.assertContains(response, 'data-slack-join="application"')

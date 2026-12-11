@@ -1,15 +1,16 @@
 """The shared onboarding engine's records (issue #670, workstream W2a).
 
-``EntranceAnswers`` is the person's one current answer set for the entrance
-questionnaire (who they are, what they do, where they work or study).  Every
-signup asks it once; a later Slack request, event, course or download reuses
-it instead of asking again.
+Every signup completes the person's DataTalks.Club profile (intake 2955fb98:
+a short bio and optional links), saved on ``LearnerProfile`` once the emailed
+link is confirmed. The removed entrance-questionnaire answers (who they were,
+what they did, where they worked or studied) were copied into an empty bio by
+a data migration and then dropped; nothing reads or writes them anymore.
 
 ``PendingIntent`` is one requested action (join Slack, subscribe to the
 newsletter, and later register for an event or a course, get a download)
 waiting for its email to be confirmed.  The emailed link carries only an
 opaque random token; the row stores its SHA-256, so neither the address nor
-the answers appear in a URL or an access log.  The action's own handler
+the profile details appear in a URL or an access log.  The action's own handler
 (``onboarding.registry``) validates the opaque ``context`` when the intent is
 created and completes it after the confirmation click, exactly once.
 """
@@ -20,45 +21,6 @@ import uuid
 
 from django.conf import settings
 from django.db import models
-
-
-class EntranceAnswers(models.Model):
-    """One current entrance-questionnaire answer set per account."""
-
-    user = models.OneToOneField(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="entrance_answers",
-    )
-    who = models.CharField(max_length=500)
-    what = models.TextField(max_length=2000)
-    work = models.CharField(
-        max_length=500,
-        blank=True,
-        help_text="Where the person works or studies; blank only when not working.",
-    )
-    not_working = models.BooleanField(
-        default=False,
-        help_text="The explicit 'not currently working or studying' answer.",
-    )
-    answered_at = models.DateTimeField()
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        verbose_name = "entrance questionnaire answers"
-        verbose_name_plural = "entrance questionnaire answers"
-
-    def __str__(self) -> str:
-        return f"entrance-answers:{self.pk}"
-
-    @property
-    def work_answer(self) -> str:
-        """The 'where do you work' answer as one line (the Slack request's field)."""
-
-        if self.not_working:
-            detail = self.work.strip()
-            return f"Not currently working ({detail})" if detail else "Not currently working"
-        return self.work.strip()
 
 
 class PendingIntent(models.Model):
@@ -82,7 +44,7 @@ class PendingIntent(models.Model):
     entrance = models.JSONField(
         default=dict,
         blank=True,
-        help_text="Questionnaire answers waiting for confirmation; moved to the account.",
+        help_text=("Questionnaire profile details waiting for confirmation; moved to the account."),
     )
     newsletter_consent = models.BooleanField(
         default=False,

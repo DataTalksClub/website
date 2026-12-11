@@ -53,12 +53,9 @@ class Base(TestCase):
         self.sponsor = Membership.objects.create(user=self.sponsor_user, slack_user_id="UINV0001")
         self.staff = self.person("invite-reviewer", staff=True)
         self.grant(self.staff, "review_applications", "ban_members")
-        self.answers = {"who": "Synthetic", "work": "Synthetic workplace", "what": "Data"}
 
     def apply(self, user=None, sponsor=True):
-        return services.apply(
-            user or self.applicant, sponsor=self.sponsor if sponsor else None, **self.answers
-        )
+        return services.apply(user or self.applicant, sponsor=self.sponsor if sponsor else None)
 
     def approve(self):
         return services.review(self.staff, self.apply().pk, approve=True)

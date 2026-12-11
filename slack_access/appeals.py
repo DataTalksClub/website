@@ -89,27 +89,23 @@ def _open_appeal(user) -> JoinFlowAppeal:
 
 
 @transaction.atomic
-def start(user, *, who, work, what):
-    """Give an appeal without a Slack request its request, from the questionnaire.
+def start(user):
+    """Give an appeal without a Slack request its request.
 
-    The request starts suspended with the join-flow label, so only the appeal's
-    evidence routes apply to it; it never enters the ordinary pending queue.
+    The request carries no questionnaire: the applicant's bio and links live
+    on their own profile (``request_details``) and staff review reads them
+    from there. The request starts suspended with the join-flow label, so only
+    the appeal's evidence routes apply to it; it never enters the ordinary
+    pending queue.
     """
 
     services._lock()
     services._verified(user)
     appeal = _open_appeal(user)
-    if any(not isinstance(v, str) or not v.strip() for v in (who, work, what)):
-        raise ValueError("All questionnaire answers are required.")
-    if len(who) > 500 or len(work) > 500 or len(what) > 2000:
-        raise ValueError("Questionnaire answer too long.")
     application = Application.objects.filter(user=user).first()
     if application is None:
         application = Application.objects.create(
             user=user,
-            who=who.strip(),
-            work=work.strip(),
-            what=what.strip(),
             state=Application.State.BANNED,
             suspension=Suspension.JOIN_FLOW,
         )

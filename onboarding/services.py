@@ -3,15 +3,16 @@
 One entrance for every signup:
 
 1. ``start_intent`` stores the requested action, its handler-validated
-   context, the questionnaire answers and the explicit newsletter consent.
+   context, the questionnaire's profile details (a short bio and optional
+   links, intake 2955fb98) and the explicit newsletter consent.
    A signed-in member whose account address is verified completes at once;
    anyone else gets one verification email (``onboarding-verify``).
 2. The emailed link opens a page with one button (a GET changes nothing, so
    mail scanners confirm nobody).  Its POST calls ``complete_intent``: the
    address is proven, the account is resolved or created the way the course
    and survey sign-ups do it (``accounts.services.confirmed_accounts``), the
-   answers move to the account, a ticked newsletter box becomes confirmed
-   consent, and the action's handler runs.
+   profile details move to the account's profile, a ticked newsletter box
+   becomes confirmed consent, and the action's handler runs.
 3. Exactly one follow-up email confirms the action and carries the **Join
    DataTalks.Club Slack** button, which opens the DTC request page and never
    approves anything: ``onboarding-completed`` for the Slack request and a
@@ -24,7 +25,7 @@ One entrance for every signup:
 A confirmation that creates a new account signs the clicking browser in, the
 same as ``PendingCourseRegistration`` (accepted in the #670 tester review); an
 existing account is never signed in by the link, and a signed-out start never
-overwrites the answers an existing account already saved.
+overwrites the profile details an existing account already saved.
 
 Completion is idempotent: the intent row is locked, a completed intent
 returns what the first completion made, and both emails carry idempotency
@@ -38,7 +39,7 @@ import logging
 import secrets
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -54,9 +55,12 @@ from accounts.services.email_verification import is_account_email_verified
 from course_management.package_mail import mail_idempotency_key
 
 from .jobs import queue_mail
-from .models import EntranceAnswers, PendingIntent
+from .models import PendingIntent
 from .partners import PARTNER_CODE_KEY, run_partner_hooks
 from .registry import ActionHandler, CompletionResult, get_handler
+
+if TYPE_CHECKING:
+    from courses.models.learner_profile import LearnerProfile
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +76,6 @@ DAILY_ADDRESS_INTENTS = 5
 VERIFY_PURPOSE = "onboarding-verify"
 FOLLOWUP_PURPOSE = "onboarding-completed"
 NEWSLETTER_SOURCE = "onboarding"
-ENTRANCE_KEYS = ("who", "what", "work", "not_working")
 
 SENT = "sent"
 COOLDOWN = "cooldown"
@@ -135,36 +138,36 @@ def slack_join_url() -> str:
 # ---- the questionnaire ----------------------------------------------------
 
 
-def answers_for(user: Any) -> EntranceAnswers | None:
-    if user is None or not getattr(user, "pk", None):
-        return None
-    return EntranceAnswers.objects.filter(user=user).first()
-
-
 @dataclass(frozen=True)
 class MemberState:
     """What the questionnaire and a submit ask about a signed-in member, in one read."""
 
-    answers: EntranceAnswers | None
     email_verified: bool
     address_confirmed: bool
+    profile: LearnerProfile | None = None
+
+    @property
+    def has_bio(self) -> bool:
+        return self.profile is not None and bool((self.profile.about_me or "").strip())
 
     @property
     def can_reuse(self) -> bool:
-        return self.answers is not None and self.email_verified
+        """The profile step is done, so a signup skips it: a saved bio and a verified address."""
+
+        return self.email_verified and self.has_bio
 
 
 _MEMBER_STATE_ATTR = "_onboarding_member_state"
-_NO_MEMBER = MemberState(answers=None, email_verified=False, address_confirmed=False)
+_NO_MEMBER = MemberState(email_verified=False, address_confirmed=False)
 
 
 def member_state(user: Any) -> MemberState:
-    """The member's saved answers, verified account address and confirmed address.
+    """The member's profile, verified account address and confirmed address.
 
-    One read for the questionnaire's ``member_can_reuse``, ``answers_for``,
+    One read for the questionnaire's ``member_can_reuse`` and
     ``member_email_verified`` and the first-touch ``is_confirmed`` (they were
     four round trips on every submit, intake 3ce11420).  Kept on the user
-    object for the rest of the request; ``save_answers`` drops it.
+    object for the rest of the request; ``_save_profile_step`` drops it.
     """
 
     if user is None or not getattr(user, "pk", None) or not (user.email or "").strip():
@@ -175,12 +178,13 @@ def member_state(user: Any) -> MemberState:
     from django.contrib.auth import get_user_model
 
     from courses.models.email_verification import EmailVerification
+    from courses.models.learner_profile import LearnerProfile
 
     email = user.email.strip()
     row = (
         get_user_model()
         .objects.filter(pk=user.pk)
-        .select_related("entrance_answers")
+        .select_related("learner_profile")
         .annotate(
             _ob_verified=Exists(
                 EmailAddress.objects.filter(
@@ -198,13 +202,13 @@ def member_state(user: Any) -> MemberState:
     if row is None:
         return _NO_MEMBER
     try:
-        answers = row.entrance_answers
-    except EntranceAnswers.DoesNotExist:
-        answers = None
+        profile = row.learner_profile
+    except LearnerProfile.DoesNotExist:
+        profile = None
     state = MemberState(
-        answers=answers,
         email_verified=bool(row._ob_verified),
         address_confirmed=bool(row._ob_confirmed),
+        profile=profile,
     )
     setattr(user, _MEMBER_STATE_ATTR, state)
     return state
@@ -224,7 +228,7 @@ def member_email_verified(user: Any) -> bool:
 
 
 def member_can_reuse(user: Any) -> bool:
-    """A signed-in member with answers and a verified address skips both steps.
+    """A signed-in member whose profile step is done and whose address is verified skips it.
 
     One read (``member_state``): every event, course, worksheet and newsletter
     POST asks it, so it stays a single indexed lookup on the hot path.
@@ -275,71 +279,16 @@ def _completes_at_once(handler: ActionHandler, user: Any) -> bool:
     return state.address_confirmed or not handler.requires_confirmed_address
 
 
-def entrance_payload(cleaned_data: dict[str, Any]) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "who": str(cleaned_data.get("who") or "").strip(),
-        "what": str(cleaned_data.get("what") or "").strip(),
-        "work": str(cleaned_data.get("work") or "").strip(),
-        "not_working": cleaned_data.get("not_working") is True,
-    }
-    if not payload["who"] or not payload["what"]:
-        raise ValidationError("The questionnaire answers are required.")
-    if not payload["work"] and not payload["not_working"]:
-        raise ValidationError("Say where you work or study, or that you are not working.")
-    return payload
+def profile_payload(cleaned_data: dict[str, Any]) -> dict[str, Any]:
+    """The questionnaire's profile details, as the intent keeps them until the click.
 
-
-def save_answers(user: Any, entrance: dict[str, Any], now: datetime | None = None):
-    """Store the person's one current answer set (the latest submitted wins).
-
-    One ``INSERT ... ON CONFLICT (user_id) DO UPDATE`` instead of
-    ``update_or_create``'s savepoint, read, savepoint, write and two releases
-    (intake 3ce11420).  The saved row is cached on the user, so a handler
-    that reads the answers next (the Slack request) does not read them again.
+    The same fields as the Slack request (``request_details.PROFILE_FIELDS``),
+    validated by ``SlackProfileForm``: a short bio and optional links.
     """
 
-    from django.db import connection
+    from slack_access.request_details import PROFILE_FIELDS
 
-    now = now or timezone.now()
-    values = {key: entrance.get(key) for key in ENTRANCE_KEYS}
-    answers = EntranceAnswers(
-        user=user,
-        who=str(values["who"] or "")[:500],
-        what=str(values["what"] or "")[:2000],
-        work=str(values["work"] or "")[:500],
-        not_working=values["not_working"] is True,
-        answered_at=now,
-        updated_at=now,
-    )
-    ops = connection.ops
-    table = ops.quote_name(EntranceAnswers._meta.db_table)
-    stamp = ops.adapt_datetimefield_value(now)
-    upsert = (
-        f"INSERT INTO {table} "
-        "(user_id, who, what, work, not_working, answered_at, updated_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s, %s) "
-        "ON CONFLICT (user_id) DO UPDATE SET who = excluded.who, what = excluded.what, "
-        "work = excluded.work, not_working = excluded.not_working, "
-        "answered_at = excluded.answered_at, updated_at = excluded.updated_at "
-        "RETURNING id"
-    )
-    params = [
-        user.pk,
-        answers.who,
-        answers.what,
-        answers.work,
-        answers.not_working,
-        stamp,
-        stamp,
-    ]
-    with connection.cursor() as cursor:
-        cursor.execute(upsert, params)
-        (answers.pk,) = cursor.fetchone()
-    answers._state.adding = False
-    answers._state.db = DEFAULT_DB_ALIAS
-    EntranceAnswers.user.field.remote_field.set_cached_value(user, answers)
-    forget_member_state(user)
-    return answers
+    return {name: str(cleaned_data.get(name) or "").strip() for name in PROFILE_FIELDS}
 
 
 # ---- starting an intent ---------------------------------------------------
@@ -825,15 +774,11 @@ def _complete(
         intent.verified_at = now
     else:
         intent.verified_at = None
-    if intent.entrance and (created or intent.user_id is not None or answers_for(user) is None):
-        # A signed-out start for an existing account never replaces the
-        # answers that account saved: anyone can type someone else's
-        # address, so the click only fills answers the account lacks.
-        save_answers(user, intent.entrance, now)
     if created:
         _note_new_account(user)
     _apply_newsletter(user, intent, handler, proven=proven, now=now)
     result = handler.complete(user, intent)
+    _save_profile_step(user, intent)
     run_partner_hooks(user, intent)
     intent.user = user
     intent.completed_at = now
@@ -864,6 +809,26 @@ def _complete(
     return Completion(intent, user, created, False)
 
 
+def _save_profile_step(user: Any, intent: PendingIntent) -> None:
+    """Save the questionnaire's profile details on the account's own profile.
+
+    A signed-out start for an existing account only fills fields the profile
+    leaves empty: anyone can type someone else's address. It runs after the
+    handler, which may create the profile row itself (a course registration)
+    in one ``INSERT``.  The Slack request's handler completes the profile
+    itself; an intent started before the profile step carries nothing here.
+    """
+
+    from slack_access.request_details import PROFILE_FIELDS, save_profile
+
+    entrance = intent.entrance or {}
+    values = {name: entrance[name] for name in PROFILE_FIELDS if name in entrance}
+    if not str(values.get("about_me") or "").strip():
+        return
+    save_profile(user, values, fill_only=intent.user_id is None)
+    forget_member_state(user)
+
+
 def _note_new_account(user: Any) -> None:
     """An account made in this transaction has no learner profile row yet.
 
@@ -874,7 +839,3 @@ def _note_new_account(user: Any) -> None:
     from courses.models.learner_profile import LearnerProfile
 
     LearnerProfile.user.field.remote_field.set_cached_value(user, None)
-    # Nor entrance answers, unless the engine just saved them (and cached them).
-    answers = EntranceAnswers.user.field.remote_field
-    if not answers.is_cached(user):
-        answers.set_cached_value(user, None)

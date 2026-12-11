@@ -1,11 +1,13 @@
-"""The Slack request as a profile-completion step (intake 2955fb98, ac_revision 2).
+"""The Slack request as a profile-completion step (intake 2955fb98).
 
 The request asks only for the person's profile details -- a short bio, and
 optional LinkedIn, X and personal website links -- prefilled from the same
 DataTalks.Club profile that Account settings edits (``LearnerProfile``). The
-reviewers' remaining context comes from what the account already gave us: the
-verified account email (the account itself), the saved entrance answers, the
-name and the company. Name, work and study are never asked again here.
+reviewers' remaining context comes from what the account already gives us: the
+verified account email (the account itself), the name and the company. Name,
+work and study are never asked again: not here, not by any other signup
+(``onboarding`` asks the same profile step) and not by a join-flow appeal
+(``submit_appeal``).
 
 The profile values are saved on the profile only after a valid submission by
 a verified account, through the same profile row Account settings writes.
@@ -13,6 +15,10 @@ Visibility stays whatever the person chose (``display_public_profile`` on a
 course enrollment); nothing here turns it on, posts to Slack, or copies the
 request's private review data (the LinkedIn evidence post, its verification
 code, staff notes, decisions) onto the profile.
+
+Staff review never reads the removed questionnaire columns (deleted; the data
+migration copied the bio where the profile had none): ``review_profiles``
+reads the bio, name, company and links from the account and its profile.
 """
 
 from __future__ import annotations
@@ -26,56 +32,13 @@ from django.db import transaction
 PROFILE_FIELDS = ("about_me", "linkedin_url", "x_url", "personal_website_url")
 
 
-def _entrance_answers(user: Any) -> Any:
-    """The saved entrance answers, through the onboarding member state when it is cached.
-
-    ``onboarding.services.member_state`` reads them with the account in one
-    query and keeps them on the user for the request, so a Slack submit does
-    not read them again (statement budget, intake 3ce11420).
-    """
-
-    from onboarding.models import EntranceAnswers
-    from onboarding.services import member_state
-
-    if user is None or not getattr(user, "pk", None):
-        return None
-    cache = EntranceAnswers.user.field.remote_field
-    if cache.is_cached(user):
-        # Saved (or known absent) earlier in this request.
-        return cache.get_cached_value(user)
-    return member_state(user).answers
-
-
-def profile_initial(user: Any, *, with_intro: bool = True) -> dict[str, str]:
-    """The form's prefills: the profile's stored values; a saved intro fills an empty bio.
-
-    ``with_intro=False`` (a submit) skips the entrance-answers read: a POST
-    only needs the stored links, to accept an unchanged legacy value.
-    """
+def profile_initial(user: Any) -> dict[str, str]:
+    """The form's prefills: the profile's stored values."""
 
     from courses.models.learner_profile import learner_profile_for
 
     profile = learner_profile_for(user) if user is not None else None
-    initial = {name: str(getattr(profile, name, "") or "") for name in PROFILE_FIELDS}
-    if with_intro and not initial["about_me"].strip():
-        answers = _entrance_answers(user)
-        if answers is not None:
-            initial["about_me"] = answers.what.strip()
-    return initial
-
-
-def reviewer_context(user: Any) -> tuple[str, str]:
-    """``(who, work)`` for the request from what the account already saved."""
-
-    from courses.models.learner_profile import learner_profile_for
-
-    answers = _entrance_answers(user)
-    profile = learner_profile_for(user)
-    full_name = (user.get_full_name() or "").strip() if hasattr(user, "get_full_name") else ""
-    company = (getattr(profile, "company_name", "") or "").strip()
-    who = (answers.who.strip() if answers else "") or full_name
-    work = (answers.work_answer if answers else "") or company
-    return who[:500], work[:500]
+    return {name: str(getattr(profile, name, "") or "") for name in PROFILE_FIELDS}
 
 
 def save_profile(user: Any, values: Mapping[str, Any], *, fill_only: bool = False) -> list[str]:
@@ -142,13 +105,82 @@ def submit(
     # Inside the caller's transaction (the onboarding engine's): no savepoint
     # pair. ``apply_in_transaction`` raises its refusals before any write, so
     # a refusal leaves that transaction usable.
-    who, work = reviewer_context(user)
-    application = services.apply_in_transaction(
-        user,
-        who=who,
-        work=work,
-        what=str(values.get("about_me") or ""),
-        sponsor=sponsor,
-    )
+    if not isinstance(values.get("about_me"), str) or not values["about_me"].strip():
+        raise ValueError("A short bio is required.")
+    application = services.apply_in_transaction(user, sponsor=sponsor)
     save_profile(user, values, fill_only=fill_only)
     return application
+
+
+def submit_appeal(user: Any, values: Mapping[str, Any]) -> Any:
+    """Start a join-flow appeal that has no request yet, from the same profile step.
+
+    The appeal page shows the request's own form (``SlackProfileForm``) when a
+    suspended person never applied. The request it opens carries no
+    questionnaire; the profile details are saved the way ``submit`` saves them.
+    """
+
+    from . import appeals
+
+    if not transaction.get_connection().in_atomic_block:
+        with transaction.atomic():
+            return submit_appeal(user, values)
+    if not isinstance(values.get("about_me"), str) or not values["about_me"].strip():
+        raise ValueError("A short bio is required.")
+    appeal = appeals.start(user)
+    save_profile(user, values)
+    return appeal
+
+
+#: The profile links a reviewer sees, with their labels.
+LINK_LABELS = (
+    ("linkedin_url", "LinkedIn"),
+    ("x_url", "X"),
+    ("personal_website_url", "Website"),
+)
+
+
+def profile_links(user_ids: Any) -> dict[int, list[tuple[str, str]]]:
+    """``{user id: [(label, URL), ...]}``: the stored profile links staff review shows.
+
+    Only ``http(s)`` values become links. A value stored before the links were
+    validated (``SlackProfileForm`` accepts an unchanged one as it is) is left
+    out rather than rendered as a link.
+    """
+
+    return {user_id: info["links"] for user_id, info in review_profiles(user_ids).items()}
+
+
+def review_profiles(user_ids: Any) -> dict[int, dict[str, Any]]:
+    """``{user id: {"bio", "name", "company", "links"}}`` for staff review.
+
+    The bio is the profile's own ``about_me``; the name and company come from
+    the account and its profile. Two queries for the whole batch, whatever its
+    size; unknown users read as empty strings and no links.
+    """
+
+    from django.contrib.auth import get_user_model
+
+    from courses.models.learner_profile import LearnerProfile
+
+    ids = [user_id for user_id in dict.fromkeys(user_ids) if user_id is not None]
+    users = get_user_model().objects.filter(pk__in=ids).in_bulk()
+    profiles = LearnerProfile.objects.filter(user_id__in=ids).in_bulk(field_name="user_id")
+    info: dict[int, dict[str, Any]] = {}
+    for user_id in ids:
+        user = users.get(user_id)
+        profile = profiles.get(user_id)
+        full_name = ""
+        if user is not None and hasattr(user, "get_full_name"):
+            full_name = (user.get_full_name() or "").strip()
+        bio = str(getattr(profile, "about_me", "") or "").strip()
+        company = str(getattr(profile, "company_name", "") or "").strip()
+        links = [
+            (label, url)
+            for name, label in LINK_LABELS
+            if (url := str(getattr(profile, name, "") or "").strip()).startswith(
+                ("http://", "https://")
+            )
+        ]
+        info[user_id] = {"bio": bio, "name": full_name, "company": company, "links": links}
+    return info

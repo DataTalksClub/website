@@ -29,8 +29,8 @@ from courses.models.pending_registration import PendingCourseRegistration
 from onboarding.tests.helpers import answered_member
 from slack_access.models import Application
 
-SLACK_ANSWERS = {"who": "Test learner", "work": "Test workplace", "what": "Study data"}
-#: The Slack request is the profile step on /slack (intake 2955fb98).
+#: The Slack request is the profile step on /slack (intake 2955fb98), and so
+#: is the questionnaire the course form continues to.
 SLACK_JOIN = "/slack?join=1"
 SLACK_PROFILE = {"about_me": "Study data"}
 
@@ -119,7 +119,7 @@ class RegistrationFlowBase(TestCase):
         payload = payload or self.new_visitor_payload()
         response = client.post(self.action, payload)
         self.assertEqual(response["Location"], "/onboarding/course/")
-        client.post("/onboarding/course/", {"email": payload["email"], **SLACK_ANSWERS})
+        client.post("/onboarding/course/", {"email": payload["email"], **SLACK_PROFILE})
         delivery = EmailDelivery.objects.filter(
             template_key="onboarding-verify", recipient_email=payload["email"]
         ).latest("pk")
@@ -697,7 +697,7 @@ class OAuthFirstRegistrationTests(RegistrationFlowBase):
         # link to the account's own address completes the registration.
         self.assertEqual(post_resp["Location"], "/onboarding/course/")
         self.assertFalse(CourseRegistration.objects.exists())
-        self.client.post("/onboarding/course/", SLACK_ANSWERS)
+        self.client.post("/onboarding/course/", SLACK_PROFILE)
         self.assertFalse(CourseRegistration.objects.exists())
         delivery = EmailDelivery.objects.get(
             template_key="onboarding-verify", recipient_email="jane.oauth@gmail.com"

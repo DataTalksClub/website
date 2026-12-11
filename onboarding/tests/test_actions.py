@@ -30,21 +30,21 @@ from accounts.tests.test_downloads_catalog import DE, DownloadsBase
 from core.models import PendingNewsletterSignup
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.email_verification import EmailVerification
+from courses.models.learner_profile import LearnerProfile
 from courses.models.pending_registration import PendingCourseRegistration
 from courses.services import email_verification, registration_flow
 from event_registrants.models import EventOperatorConfig, RegistrationRule
 from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
 from onboarding import services
-from onboarding.models import EntranceAnswers, PendingIntent
+from onboarding.models import PendingIntent
 from partners.models import PartnerCode, PartnerRedemption
 
-ANSWERS = {
-    "who": "A synthetic learner",
-    "what": "I study synthetic data",
-    "work": "Synthetic University",
+#: Every questionnaire is the profile step (intake 2955fb98): a short bio and
+#: optional links, for the Slack request and every other signup alike.
+PROFILE = {
+    "about_me": "I study synthetic data",
+    "linkedin_url": "https://www.linkedin.com/in/synthetic-learner/",
 }
-#: The Slack step asks a profile bio, not the entrance questions (intake 2955fb98).
-SLACK_PROFILE = {"about_me": "I study synthetic data"}
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 EVENT_CONFIRMED = "event-registration-confirmed"
 COURSE_REGISTERED = "course-registered"
@@ -69,19 +69,17 @@ def _confirm_path(email: str) -> str:
     return reverse("onboarding:confirm", args=[match.group(1)])
 
 
-def _ready_member(email: str, *, answers: bool = True, confirmed: bool = True) -> User:
-    """A signed-in-able member: verified account address, optionally saved answers."""
+def _ready_member(email: str, *, bio: bool = True, confirmed: bool = True) -> User:
+    """A signed-in-able member: verified account address, optionally a saved bio.
+
+    ``bio`` completes the profile step (intake 2955fb98), which keeps the
+    member on the one-click path.
+    """
 
     user = User.objects.create_user(username=email, email=email, password="x-unused-123")
     EmailAddress.objects.create(user=user, email=email, verified=True, primary=True)
-    if answers:
-        EntranceAnswers.objects.create(
-            user=user,
-            who="Returning",
-            what="Returning work",
-            work="Corp",
-            answered_at=timezone.now(),
-        )
+    if bio:
+        LearnerProfile.objects.create(user=user, about_me="Returning work")
     if confirmed:
         EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
     return user
@@ -99,7 +97,7 @@ def _slack_join(client: Client, email: str, **extra: str) -> Any:
         user = User.objects.create_user(username=email, email=email)
         EmailAddress.objects.create(user=user, email=email, verified=False, primary=True)
     client.force_login(user)
-    return client.post("/slack?join=1", {**SLACK_PROFILE, **extra})
+    return client.post("/slack?join=1", {**PROFILE, **extra})
 
 
 def _ready_member_for(user: User) -> User:
@@ -137,10 +135,16 @@ class EventOnEngineTests(RegistrantMailTestCase):
         page = self.client.get(response["Location"])
         self.assertContains(page, "Register for A Zoom session")
         self.assertContains(page, f'value="{email}"')
+        # The questionnaire is the profile step (intake 2955fb98): a short bio
+        # and optional links, never who / what / work.
+        self.assertContains(page, 'name="about_me"')
+        self.assertContains(page, 'name="linkedin_url"')
+        self.assertNotContains(page, 'name="who"')
+        self.assertNotContains(page, 'name="work"')
         # The event form already asked the newsletter question: not twice.
         self.assertNotContains(page, 'name="newsletter"')
 
-        sent = self.client.post("/onboarding/event/", {"email": email, **ANSWERS})
+        sent = self.client.post("/onboarding/event/", {"email": email, **PROFILE})
         self.assertEqual(sent.status_code, 302)
         self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
         delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE)
@@ -149,7 +153,15 @@ class EventOnEngineTests(RegistrantMailTestCase):
 
         path = _confirm_path(email)
         other_device = Client()
-        self.assertEqual(other_device.get(path).status_code, 200)
+        confirm_page = other_device.get(path)
+        self.assertEqual(confirm_page.status_code, 200)
+        # The page lists the profile details it will save, not the old questions.
+        self.assertContains(confirm_page, "The profile details you added:")
+        self.assertContains(confirm_page, "<strong>Short bio</strong>")
+        self.assertContains(confirm_page, "<strong>LinkedIn</strong>")
+        self.assertContains(confirm_page, PROFILE["linkedin_url"])
+        self.assertNotContains(confirm_page, "Who are you?")
+        self.assertNotContains(confirm_page, "These answers were sent with this request")
         self.assertFalse(EventRegistration.objects.exists())
         with self.captureOnCommitCallbacks(execute=True):
             done = other_device.post(path)
@@ -170,7 +182,10 @@ class EventOnEngineTests(RegistrantMailTestCase):
         confirmed = EmailDelivery.objects.get(purpose=EVENT_CONFIRMED)
         self.assertIn("join_url", confirmed.context_data)
         self.assertTrue(confirmed.context_data["slack_url"].endswith("/slack?join=1#join"))
-        self.assertEqual(EntranceAnswers.objects.get(user=account).who, ANSWERS["who"])
+        # The click saved the questionnaire on the profile.
+        profile = LearnerProfile.objects.get(user=account)
+        self.assertEqual(profile.about_me, PROFILE["about_me"])
+        self.assertEqual(profile.linkedin_url, PROFILE["linkedin_url"])
         self.assertEqual(
             EmailVerification.objects.get(email_normalized=email).confirmed_by,
             EmailVerification.Method.ONBOARDING_LINK,
@@ -185,15 +200,55 @@ class EventOnEngineTests(RegistrantMailTestCase):
         self.assertFalse(PendingIntent.objects.exists())
         self.assertEqual(_purposes(email), [EVENT_CONFIRMED])
 
-    def test_member_without_answers_answers_once_and_needs_no_link(self):
+    def test_member_without_a_bio_answers_once_and_needs_no_link(self):
         email = _address("event-unanswered")
-        self.client.force_login(_ready_member(email, answers=False))
+        member = _ready_member(email, bio=False)
+        self.client.force_login(member)
         response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
         self.assertEqual(response["Location"], "/onboarding/event/")
-        done = self.client.post("/onboarding/event/", ANSWERS)
+        # The questionnaire is the profile step, prefilled from the profile
+        # (empty here); no email field and no read-only block for a member.
+        page = self.client.get(response["Location"]).content.decode()
+        self.assertNotIn('name="email"', page)
+        self.assertNotIn("Is this still correct?", page)
+        done = self.client.post("/onboarding/event/", PROFILE)
         self.assertEqual(done["Location"], f"{self.path}?registered=ok")
         self.assertEqual(EventRegistration.objects.get().status, EventRegistration.Status.CONFIRMED)
         self.assertEqual(_purposes(email), [EVENT_CONFIRMED])
+        profile = LearnerProfile.objects.get(user=member)
+        self.assertEqual(profile.about_me, PROFILE["about_me"])
+        self.assertEqual(profile.linkedin_url, PROFILE["linkedin_url"])
+
+    def test_a_member_whose_profile_has_a_bio_sees_it_prefilled(self):
+        email = _address("event-prefilled")
+        member = _ready_member(email, bio=False)
+        # The address is not verified yet, so the signup goes through the
+        # questionnaire even with a saved bio.
+        EmailAddress.objects.filter(user=member).update(verified=False)
+        LearnerProfile.objects.create(
+            user=member,
+            about_me="A saved bio",
+            linkedin_url="https://www.linkedin.com/in/saved/",
+        )
+        self.client.force_login(member)
+        response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+        self.assertEqual(response["Location"], "/onboarding/event/")
+        page = self.client.get(response["Location"]).content.decode()
+        self.assertIn("first to confirm your email", page)
+        self.assertIn("A saved bio", page)
+        self.assertIn('value="https://www.linkedin.com/in/saved/"', page)
+        for gone in ('name="who"', 'name="what"', 'name="work"', 'name="not_working"'):
+            self.assertNotIn(gone, page)
+
+    def test_a_member_with_a_saved_bio_keeps_the_one_click_seat(self):
+        email = _address("event-bio")
+        member = _ready_member(email, bio=False)
+        LearnerProfile.objects.create(user=member, about_me="A saved bio")
+        self.client.force_login(member)
+        response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+        self.assertEqual(response["Location"], f"{self.path}?registered=ok")
+        self.assertEqual(EventRegistration.objects.get().status, EventRegistration.Status.CONFIRMED)
+        self.assertFalse(PendingIntent.objects.exists())
 
     def test_referral_gated_event_stays_closed_to_the_email_form(self):
         family = Course.objects.create(slug="gate-zoomcamp", title="Gate Zoomcamp")
@@ -241,7 +296,7 @@ class EventOnEngineTests(RegistrantMailTestCase):
     def test_closed_event_refuses_the_form_and_a_late_completion(self):
         email = _address("event-late")
         self._register(self.client, email)
-        self.client.post("/onboarding/event/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/event/", {"email": email, **PROFILE})
         Event.objects.filter(pk=self.event.pk).update(
             start_datetime=timezone.now() - timedelta(days=2),
             end_datetime=timezone.now() - timedelta(days=2) + timedelta(hours=1),
@@ -282,7 +337,7 @@ class EventOnEngineTests(RegistrantMailTestCase):
         self.assertContains(page, 'name="partner" value="W2B-PARTNER"')
         self.client.post(
             "/onboarding/event/?partner=W2B-PARTNER",
-            {"email": email, "partner": "W2B-PARTNER", **ANSWERS},
+            {"email": email, "partner": "W2B-PARTNER", **PROFILE},
         )
         intent = PendingIntent.objects.get()
         self.assertEqual(
@@ -340,7 +395,7 @@ class CourseOnEngineTests(TestCase):
     def _through_onboarding(self, client: Client, email: str) -> Any:
         response = client.post(self.action, self._payload(email))
         self.assertEqual(response["Location"], "/onboarding/course/")
-        client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        client.post("/onboarding/course/", {"email": email, **PROFILE})
         with self.captureOnCommitCallbacks(execute=True):
             return client.post(_confirm_path(email))
 
@@ -349,7 +404,7 @@ class CourseOnEngineTests(TestCase):
         response = self.client.post(self.action, self._payload(email))
         page = self.client.get(response["Location"])
         self.assertContains(page, "Register for W2B Zoomcamp")
-        self.client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/course/", {"email": email, **PROFILE})
         self.assertFalse(CourseRegistration.objects.exists())
         self.assertFalse(PendingCourseRegistration.objects.exists())
         self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
@@ -373,23 +428,36 @@ class CourseOnEngineTests(TestCase):
         section = self.client.get(self.page).content.decode()
         self.assertIn("Thanks for confirming your email, you&#x27;re registered for", section)
 
-    def test_the_course_company_prefills_where_they_work_and_stays_editable(self):
+    def test_the_questionnaire_asks_the_profile_step_and_never_the_company(self):
+        # The course form already asked the company. The questionnaire asks for
+        # a bio and optional links only (intake 2955fb98), and the old questions
+        # posted to it anyway are not kept.
+        from slack_access.request_details import PROFILE_FIELDS
+
         email = _address("course-company")
         response = self.client.post(
             self.action, self._payload(email, company_name="Synthetic Labs")
         )
-        page = self.client.get(response["Location"])
-        self.assertContains(page, 'name="work" value="Synthetic Labs"')
+        page = self.client.get(response["Location"]).content.decode()
+        self.assertRegex(page, r'<textarea[^>]*name="about_me"')
+        for gone in ('name="who"', 'name="what"', 'name="work"', 'name="not_working"'):
+            self.assertNotIn(gone, page)
+        self.assertNotIn("Synthetic Labs", page)
         self.client.post(
             "/onboarding/course/",
-            {**ANSWERS, "email": email, "work": "Synthetic University"},
+            {
+                **PROFILE,
+                "email": email,
+                "who": "Posted anyway",
+                "what": "Posted anyway",
+                "work": "Synthetic University",
+                "not_working": "on",
+            },
         )
-        self.assertEqual(PendingIntent.objects.get().entrance["work"], "Synthetic University")
-
-    def test_no_company_leaves_where_they_work_empty(self):
-        response = self.client.post(self.action, self._payload(_address("course-nocompany")))
-        page = self.client.get(response["Location"]).content.decode()
-        self.assertRegex(page, r'<input type="text" name="work"(?![^>]*value=)[^>]*>')
+        self.assertEqual(
+            PendingIntent.objects.get().entrance,
+            {name: PROFILE.get(name, "") for name in PROFILE_FIELDS},
+        )
 
     def test_an_application_campaign_stays_pending_review(self):
         self.campaign.requires_approval = True
@@ -407,7 +475,7 @@ class CourseOnEngineTests(TestCase):
         )
         page = self.client.get("/onboarding/course/")
         self.assertContains(page, "Apply for W2B Zoomcamp")
-        self.client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/course/", {"email": email, **PROFILE})
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(_confirm_path(email))
         registration = CourseRegistration.objects.get()
@@ -436,8 +504,6 @@ class CourseOnEngineTests(TestCase):
     def test_returning_member_registers_in_one_click(self):
         email = _address("course-member")
         member = _ready_member(email)
-        from courses.models.learner_profile import LearnerProfile
-
         LearnerProfile.objects.update_or_create(
             user=member,
             defaults={
@@ -495,10 +561,10 @@ class NewsletterOnEngineTests(TestCase):
         self.assertContains(page, f'value="{email}"')
         self.assertContains(page, 'name="newsletter"')
         # Consent is explicit: no tick, no intent.
-        refused = self.client.post("/onboarding/newsletter/", {"email": email, **ANSWERS})
+        refused = self.client.post("/onboarding/newsletter/", {"email": email, **PROFILE})
         self.assertEqual(refused.status_code, 200)
         self.assertFalse(PendingIntent.objects.exists())
-        self.client.post("/onboarding/newsletter/", {"email": email, "newsletter": "on", **ANSWERS})
+        self.client.post("/onboarding/newsletter/", {"email": email, "newsletter": "on", **PROFILE})
         self.assertFalse(PendingNewsletterSignup.objects.exists())
         path = _confirm_path(email)
         Client().post(path)
@@ -543,16 +609,34 @@ class FollowUpCopyTests(TestCase):
         self.assertEqual(followup.context_data["result_url"], "")
         self.assertTrue(followup.context_data["slack_request"])
 
-    def test_saved_answers_line_only_for_an_existing_account(self):
-        # The line belongs to an intent carrying entrance answers; the Slack
-        # profile step carries none (intake 2955fb98), so start one directly.
-        new = _address("confirm-new")
-        services.start_intent(action="slack", email=new, entrance=ANSWERS)
-        self.assertNotContains(self.client.get(_confirm_path(new)), "we keep those")
+    def test_saved_profile_line_only_for_a_visitor_typing_an_existing_account(self):
+        # Anyone can type someone else's address, so only that click keeps
+        # what the account saved (intake 2955fb98). Start the intents directly:
+        # the Slack request keeps its profile details in ``answers``.
+        visitor = _address("confirm-new")
+        services.start_intent(action="newsletter", email=visitor, entrance=PROFILE, newsletter=True)
+        page = self.client.get(_confirm_path(visitor))
+        self.assertContains(page, "The profile details you added:")
+        self.assertNotContains(page, "we keep those")
         existing = _address("confirm-existing")
-        _ready_member(existing, answers=False)
-        services.start_intent(action="slack", email=existing, entrance=ANSWERS)
+        _ready_member(existing, bio=False)
+        services.start_intent(
+            action="newsletter", email=existing, entrance=PROFILE, newsletter=True
+        )
         self.assertContains(self.client.get(_confirm_path(existing)), "we keep those")
+        # A signed-in member's own submit is theirs to change: no such line.
+        # (No verified address row, so the start needs the link.)
+        member = User.objects.create_user(
+            username=_address("confirm-member"), email=_address("confirm-member")
+        )
+        services.start_intent(
+            action="newsletter",
+            email=member.email,
+            user=member,
+            entrance=PROFILE,
+            newsletter=True,
+        )
+        self.assertNotContains(self.client.get(_confirm_path(member.email)), "we keep those")
 
 
 class AddressConfirmationTests(TestCase):
@@ -586,7 +670,7 @@ class DownloadOnEngineTests(DownloadsBase):
         page = self.client.get("/onboarding/download/")
         self.assertContains(page, "Get Data Engineering Roadmap Tracker")
         self.assertNotContains(page, 'name="newsletter"')
-        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/download/", {"email": email, **PROFILE})
         self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
         self.assertFalse(CourseRegistration.objects.exists())
 
@@ -643,7 +727,7 @@ class DownloadConsentAndTagTests(DownloadsBase):
             }
         }
         session.save()
-        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/download/", {"email": email, **PROFILE})
         with self.captureOnCommitCallbacks(execute=True):
             self.client.post(_confirm_path(email))
         signup = CourseInterestSignup.objects.get(normalized_email=email)
@@ -714,7 +798,7 @@ class CourseInterestFormOnEngineTests(DownloadsBase):
         page = self.client.get("/onboarding/download/")
         self.assertContains(page, "Get Data Engineering Roadmap Tracker")
         self.assertNotContains(page, 'name="newsletter"')
-        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/download/", {"email": email, **PROFILE})
         self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
         with self.captureOnCommitCallbacks(execute=True):
             done = self.client.post(_confirm_path(email))
@@ -822,7 +906,7 @@ class RelayOptOutWinsTests(RegistrantMailTestCase):
 
     def _event(self, email: str) -> None:
         self.client.post(f"{self.path}/register", {"email": email, "newsletter_consent": "on"})
-        self.client.post("/onboarding/event/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/event/", {"email": email, **PROFILE})
         self._confirm(email)
 
     def _course(self, email: str) -> None:
@@ -837,12 +921,12 @@ class RelayOptOutWinsTests(RegistrantMailTestCase):
                 "accepted_newsletter": "on",
             },
         )
-        self.client.post("/onboarding/course/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/course/", {"email": email, **PROFILE})
         self._confirm(email)
 
     def _newsletter(self, email: str) -> None:
         self.client.post(reverse("newsletter"), {"email": email})
-        self.client.post("/onboarding/newsletter/", {"email": email, "newsletter": "on", **ANSWERS})
+        self.client.post("/onboarding/newsletter/", {"email": email, "newsletter": "on", **PROFILE})
         self._confirm(email)
 
     def test_no_questionnaire_path_pushes_an_opted_out_address(self):
@@ -888,12 +972,12 @@ class RelayOptOutWinsTests(RegistrantMailTestCase):
         self.assertTrue(CourseRegistration.objects.filter(email_normalized=email).exists())
         self.assertEqual(_run_contact_jobs(opted_out=True), [])
 
-    def test_a_member_without_answers_and_a_ticked_box_is_checked_too(self):
+    def test_a_member_without_a_bio_and_a_ticked_box_is_checked_too(self):
         email = _address("optout-unanswered")
-        self.client.force_login(_ready_member(email, answers=False))
+        self.client.force_login(_ready_member(email, bio=False))
         self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
         with self.captureOnCommitCallbacks(execute=True):
-            self.client.post("/onboarding/event/", ANSWERS)
+            self.client.post("/onboarding/event/", PROFILE)
         self.assertTrue(User.objects.get(email=email).newsletter_subscribed)
         self.assertEqual(_run_contact_jobs(opted_out=True), [])
 
@@ -911,7 +995,7 @@ class DownloadSinglePushTests(DownloadsBase):
             }
         }
         session.save()
-        self.client.post("/onboarding/download/", {"email": email, **ANSWERS})
+        self.client.post("/onboarding/download/", {"email": email, **PROFILE})
         with self.captureOnCommitCallbacks(execute=True):
             Client().post(_confirm_path(email))
 

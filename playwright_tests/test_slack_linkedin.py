@@ -120,7 +120,7 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
     expect(page).to_have_url(re.compile(r"/slack\?join=1#join$"))
     _shot(page, f"{width}-application-no-request")
-    services.apply(applicant, who="Synthetic", work="Synthetic workplace", what="Study data")
+    services.apply(applicant)
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
     expect(page.get_by_text("Status: Awaiting approval", exact=True)).to_be_visible()
     expect(
@@ -194,7 +194,7 @@ def test_vouch_page_warns_before_the_confirmation(page, live_server, width):
     applicant = _person(f"slack-li-vouchee-{width}")
     voucher = _person(f"slack-li-voucher-{width}")
     Membership.objects.create(user=voucher, slack_user_id=f"ULIVCH{width}")
-    application = services.apply(applicant, who="Synthetic", work="Synthetic", what="Data")
+    application = services.apply(applicant)
     page.set_viewport_size({"width": width, "height": 900})
     vouch_url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
     _goto(page, live_server, vouch_url)
@@ -239,9 +239,7 @@ def test_member_invitation_retains_explicit_acknowledgement(page, live_server, w
 @pytest.mark.parametrize("width", [360, 390, 1440, 1920])
 def test_share_the_pending_application_vouch_link(page, live_server, width):
     applicant = _person(f"slack-share-{width}")
-    application = services.apply(
-        applicant, who="Private name", work="Private workplace", what="Private answers"
-    )
+    application = services.apply(applicant)
     page.set_viewport_size({"width": width, "height": 900})
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     _sign_in(page, live_server, applicant)

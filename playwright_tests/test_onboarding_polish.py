@@ -2,8 +2,8 @@
 
 * The Studio Slack review queue separates each application, and the LinkedIn
   author check names the applicant (never "the author is the author").
-* A course's Company answer prefills "Where do you work or study?" in the
-  onboarding questionnaire, and the visitor can still change it.
+* A course's Company answer is never asked again: the onboarding
+  questionnaire is the profile step (a short bio and optional links).
 * An event that closed before the emailed link was opened sends the visitor
   back to the event page saying the address is confirmed.
 
@@ -97,7 +97,7 @@ def test_review_queue_separates_applications(page: Page, live_server, width):
     )
     for name in ("w7-first", "w7-second"):
         applicant = _person(f"{name}-{width}")
-        services.apply(applicant, who="Synthetic", work="Synthetic workplace", what="Data")
+        services.apply(applicant)
     # The first one posted without a profile URL: the check is the post's author.
     services.submit_linkedin(
         get_user_model().objects.get(username=f"w7-first-{width}"), post_url=POST
@@ -124,7 +124,7 @@ def test_review_queue_separates_applications(page: Page, live_server, width):
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_course_company_prefills_the_questionnaire(page: Page, live_server, width):
+def test_course_questionnaire_is_the_profile_step(page: Page, live_server, width):
     from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 
     family = Course.objects.create(slug=f"w7-zoomcamp-{width}", title="W7 Zoomcamp")
@@ -160,15 +160,25 @@ def test_course_company_prefills_the_questionnaire(page: Page, live_server, widt
         form.locator("[data-registration-submit]").click()
 
         page.wait_for_url("**/onboarding/course/")
-        work = page.get_by_label("Where do you work or study?")
-        expect(work).to_have_value("Synthetic Labs")
-        page.get_by_label("Who are you?").fill("A synthetic learner")
-        page.get_by_label("What do you do?").fill("Synthetic data science")
-        _shot(page, "course-questionnaire-prefilled", width)
-        work.fill("Synthetic University")
+        # The course form already asked the company. The questionnaire is the
+        # profile step (intake 2955fb98): a short bio and optional links.
+        for absent in ("Who are you?", "What do you do?", "Where do you work or study?"):
+            expect(page.get_by_label(absent)).to_have_count(0)
+        bio = page.get_by_label("Short bio")
+        expect(bio).to_have_value("")
+        bio.fill("Synthetic data science")
+        page.get_by_label("LinkedIn profile URL").fill(
+            "https://www.linkedin.com/in/synthetic-learner/"
+        )
+        _shot(page, "course-questionnaire-profile-step", width)
         page.get_by_role("button", name="Register", exact=True).click()
         expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
-    assert PendingIntent.objects.get(email=email).entrance["work"] == "Synthetic University"
+    assert PendingIntent.objects.get(email=email).entrance == {
+        "about_me": "Synthetic data science",
+        "linkedin_url": "https://www.linkedin.com/in/synthetic-learner/",
+        "x_url": "",
+        "personal_website_url": "",
+    }
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -199,9 +209,7 @@ def test_closed_event_landing_confirms_the_email(page: Page, live_server, width)
     form.locator("input[name=newsletter_consent]").check()
     form.get_by_role("button", name="Register").click()
     page.wait_for_url("**/onboarding/event/")
-    page.get_by_label("Who are you?").fill("A synthetic attendee")
-    page.get_by_label("What do you do?").fill("Synthetic work")
-    page.get_by_label("Where do you work or study?").fill("Synthetic University")
+    page.get_by_label("Short bio").fill("Synthetic work")
     page.get_by_role("button", name="Register", exact=True).click()
     expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
 

@@ -55,9 +55,6 @@ class Application(models.Model):
         BANNED = "banned", "Access revoked"
 
     user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
-    who = models.CharField(max_length=500)
-    work = models.CharField(max_length=500)
-    what = models.TextField(max_length=2000)
     state = models.CharField(max_length=16, choices=State.choices, default=State.PENDING)
     sponsor = models.ForeignKey(Membership, null=True, blank=True, on_delete=models.PROTECT)
     vouch_key = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)

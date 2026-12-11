@@ -5,27 +5,22 @@ from __future__ import annotations
 from typing import Any
 
 from allauth.account.models import EmailAddress
-from django.utils import timezone
 
-from onboarding.models import EntranceAnswers
+from courses.models.learner_profile import ensure_learner_profile
 
 
 def answered_member(user: Any, *, verify: bool = True) -> Any:
-    """Give a test member saved entrance answers and, with ``verify``, a verified address.
+    """Give a test member a saved bio and, with ``verify``, a verified address.
 
     That is what keeps a member on a domain's own one-click path (event seat,
-    course registration, worksheet, newsletter) instead of the questionnaire.
+    course registration, worksheet, newsletter) instead of the questionnaire:
+    the profile step is done, so no questions are asked again.
     """
 
-    EntranceAnswers.objects.update_or_create(
-        user=user,
-        defaults={
-            "who": "A synthetic member",
-            "what": "Synthetic work",
-            "work": "Synthetic Corp",
-            "answered_at": timezone.now(),
-        },
-    )
+    profile = ensure_learner_profile(user)
+    if not (profile.about_me or "").strip():
+        profile.about_me = "A synthetic member"
+        profile.save(update_fields=["about_me"])
     if verify and user.email:
         address = EmailAddress.objects.filter(user=user, email__iexact=user.email).first()
         if address is None:

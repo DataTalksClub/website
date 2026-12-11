@@ -170,6 +170,9 @@ class ModeratorMailTests(Base):
 
     def test_email_includes_only_the_reason_the_moderator_entered_for_the_applicant(self):
         application = self.apply(sponsor=False)
+        from slack_access import request_details
+
+        request_details.save_profile(self.applicant, {"about_me": "Private bio"})
         studio = authenticated_studio_client(self.staff)
         reason = "The submitted post did not include your request code."
         response = studio.post(
@@ -185,7 +188,7 @@ class ModeratorMailTests(Base):
         self.assertEqual(response.status_code, 302)
         delivery = self._assert_outcome(application, Application.State.REJECTED, "reject", reason)
         self.assertEqual(delivery.context_data["details"], reason)
-        self.assertNotIn(application.work, str(delivery.context_data))
+        self.assertNotIn("Private bio", str(delivery.context_data))
 
     def test_address_changes_require_verification_before_correction(self):
         application = self.apply(sponsor=False)

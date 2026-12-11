@@ -42,13 +42,16 @@ class ManagementParityTests(TestCase):
         return user
 
     def application(self, suffix):
-        return Application.objects.create(
+        from slack_access import request_details
+
+        application = Application.objects.create(
             user=self.person(suffix),
-            who="Synthetic questionnaire canary",
-            work="Synthetic workplace",
-            what="Synthetic role",
             sponsor=self.sponsor,
         )
+        request_details.save_profile(
+            application.user, {"about_me": "Synthetic questionnaire canary"}
+        )
+        return application
 
     def setUp(self):
         self.staff = self.person("staff", staff=True)
@@ -227,7 +230,7 @@ class ManagementParityTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["applications"][0]["id"], str(application.public_id))
         self.assertEqual(
-            response.json()["applications"][0]["who"], "Synthetic questionnaire canary"
+            response.json()["applications"][0]["bio"], "Synthetic questionnaire canary"
         )
         html = self.studio.get(reverse("studio:slack-review"))
         self.assertContains(html, "Synthetic questionnaire canary")

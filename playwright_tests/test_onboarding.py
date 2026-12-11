@@ -137,7 +137,6 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     _shot(page, "slack-request", width)
     application = Application.objects.get(user__email=email)
     assert application.state == Application.State.PENDING
-    assert application.what == "I build synthetic dashboards"
     profile = LearnerProfile.objects.get(user=application.user)
     assert profile.about_me == "I build synthetic dashboards"
     assert profile.linkedin_url == "https://www.linkedin.com/in/synthetic-analyst/"
@@ -162,9 +161,7 @@ def test_newsletter_signup_goes_through_onboarding(page: Page, live_server, sett
     expect(page.locator("#id_email")).to_have_value(email)
     consent = page.get_by_label(re.compile("Send me the weekly DataTalks.Club newsletter"))
     expect(consent).not_to_be_checked()
-    page.get_by_label("Who are you?").fill("A synthetic reader")
-    page.get_by_label("What do you do?").fill("Synthetic reading")
-    page.get_by_label("Where do you work or study?").fill("Synthetic University")
+    _questionnaire(page)
     page.get_by_role("button", name="Subscribe", exact=True).click()
     expect(page.get_by_text("Tick the box to subscribe to the newsletter.").first).to_be_visible()
     page.get_by_label(re.compile("Send me the weekly DataTalks.Club newsletter")).check()
@@ -193,10 +190,13 @@ def test_newsletter_signup_goes_through_onboarding(page: Page, live_server, sett
     assert not Application.objects.exists()
 
 
-def _questionnaire(page: Page, *, who: str) -> None:
-    page.get_by_label("Who are you?").fill(who)
-    page.get_by_label("What do you do?").fill("Synthetic work")
-    page.get_by_label("Where do you work or study?").fill("Synthetic University")
+def _questionnaire(page: Page) -> None:
+    """The questionnaire is the profile step (intake 2955fb98): a bio and links."""
+
+    for absent in ("Who are you?", "What do you do?", "Where do you work or study?"):
+        expect(page.get_by_label(absent)).to_have_count(0)
+    page.get_by_label("Short bio").fill("I study synthetic data")
+    page.get_by_label("LinkedIn profile URL").fill("https://www.linkedin.com/in/synthetic-learner/")
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -235,7 +235,7 @@ def test_event_visitor_registers_through_onboarding(page: Page, live_server, wid
     heading = page.get_by_role("heading", name=f"Register for {event.title}", level=1)
     expect(heading).to_be_visible()
     expect(page.locator("#id_email")).to_have_value(email)
-    _questionnaire(page, who="A synthetic attendee")
+    _questionnaire(page)
     assert_accessible_page(page, f"onboarding.start.event.{width}")
     _shot(page, "questionnaire-event", width)
     page.get_by_role("button", name="Register", exact=True).click()

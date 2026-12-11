@@ -16,8 +16,8 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
+from courses.models.learner_profile import LearnerProfile
 from events.queries import _cached_published_records
-from onboarding.models import EntranceAnswers
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
@@ -134,13 +134,7 @@ def test_signed_in_series_registration_design_and_cancel(page: Page, live_server
         username="synthetic-series-member", email="synthetic-series-member@example.test"
     )
     EmailAddress.objects.create(user=member, email=member.email, verified=True)
-    EntranceAnswers.objects.create(
-        user=member,
-        who="Synthetic member",
-        what="Study data engineering",
-        not_working=True,
-        answered_at=timezone.now(),
-    )
+    LearnerProfile.objects.create(user=member, about_me="Study data engineering")
     client = Client()
     client.force_login(member)
     cookie = settings.SESSION_COOKIE_NAME

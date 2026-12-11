@@ -24,6 +24,7 @@ from django.utils import timezone
 from accounts.studio_test_support import authenticated_studio_client
 from core.audit import AuditWriteContext
 from core.models import OperationalSetting
+from courses.models.learner_profile import LearnerProfile
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
 from slack_access import appeals, enforcement, join_settings, moderator, services
@@ -228,7 +229,7 @@ class EnforcementBase(TestCase):
 
         user = self.person(name)
         if with_request:
-            services.apply(user, who="Synthetic who", work="Synthetic work", what="Data")
+            services.apply(user)
         self.enforce()
         _, join = self.join(email=user.email)
         join.refresh_from_db()
@@ -400,7 +401,7 @@ class EnqueueTests(EnforcementBase):
 class ConfirmationTests(EnforcementBase):
     def test_no_email_before_confirmation_and_exactly_one_after(self):
         user = self.person("w4b-confirm")
-        services.apply(user, who="Synthetic who", work="Synthetic work", what="Data")
+        services.apply(user)
         self.enforce()
         _, join = self.join(email=user.email)
         for _ in range(2):
@@ -596,14 +597,19 @@ class AppealTests(EnforcementBase):
         self.assertIsNone(appeal.application_id)
         self.client.force_login(user)
         url = reverse("slack-access:appeal")
-        self.assertContains(self.client.get(url), "Start my appeal")
-        self.client.post(
-            url, {"action": "appeal_start", "who": "W", "work": "Work", "what": "Data"}
-        )
+        page = self.client.get(url)
+        self.assertContains(page, "Start my appeal")
+        # Without a request the appeal asks for the same profile step as a new
+        # one (intake 2955fb98), never the old questions.
+        self.assertContains(page, "Complete your profile")
+        self.assertContains(page, 'name="about_me"')
+        self.assertNotContains(page, "Who are you?")
+        self.client.post(url, {"action": "appeal_start", "about_me": "Data"})
         appeal.refresh_from_db()
         application = appeal.application
         assert application is not None
         self.assertEqual((application.state, application.suspension), ("banned", "join_flow"))
+        self.assertEqual(LearnerProfile.objects.get(user=user).about_me, "Data")
         evidence = LinkedInEvidence.objects.get(application=application)
         page = self.client.get(url)
         self.assertContains(page, f"Verification code {evidence.code}")
@@ -697,7 +703,7 @@ class AppealTests(EnforcementBase):
         self.client.force_login(user)
         self.assertNotContains(self.client.get(reverse("slack-access:application")), invite)
         abused = self.person("w4b-abuse-invite")
-        services.apply(abused, who="W", work="Work", what="Data")
+        services.apply(abused)
         Application.objects.filter(user=abused).update(state="banned", suspension="abuse")
         Membership.objects.create(
             user=abused, slack_user_id="UABUSE0002", banned_at=timezone.now(), suspension="abuse"
@@ -705,7 +711,7 @@ class AppealTests(EnforcementBase):
         self.client.force_login(abused)
         self.assertNotContains(self.client.get(reverse("slack-access:application")), invite)
         member = self.voucher("w4b-active-member")
-        services.apply(member, who="W", work="Work", what="Data")
+        services.apply(member)
         self.client.force_login(member)
         self.assertContains(self.client.get(reverse("slack-access:application")), invite)
 

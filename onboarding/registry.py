@@ -90,8 +90,6 @@ class ActionHandler(Protocol):
 
     def page_copy(self, context: Mapping[str, Any]) -> PageCopy: ...
 
-    def entrance_initial(self, answers: Mapping[str, Any]) -> dict[str, str]: ...
-
     def on_finish(self, request: HttpRequest, intent: PendingIntent) -> None: ...
 
     def prepare(self, intent: PendingIntent) -> None: ...
@@ -117,14 +115,9 @@ class HandlerBase:
     def page_copy(self, context: Mapping[str, Any]) -> PageCopy:
         return PageCopy(
             title=self.describe(context)[:1].upper() + self.describe(context)[1:],
-            lede="Tell us a little about yourself first.",
+            lede=GENERAL_LEDE,
             submit="Continue",
         )
-
-    def entrance_initial(self, answers: Mapping[str, Any]) -> dict[str, str]:
-        """Questionnaire prefills from the domain form's carried answers; editable."""
-
-        return {}
 
     def on_finish(self, request: HttpRequest, intent: PendingIntent) -> None:
         """Leave what the result page needs in this browser's session."""
@@ -137,6 +130,14 @@ class HandlerBase:
         inside the transaction does not repeat them on the primary.
         """
 
+
+#: The questionnaire's intro under a heading that says nothing about the
+#: profile step (intake 2955fb98); ``slack_access.forms`` has the Slack
+#: request's own wording.
+GENERAL_LEDE = (
+    "Add a short bio and any links you would like to share. "
+    "You can edit them later in Account settings."
+)
 
 _HANDLERS: dict[str, ActionHandler] = {}
 

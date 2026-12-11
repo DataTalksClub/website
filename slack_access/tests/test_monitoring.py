@@ -231,9 +231,6 @@ class MonitoringTests(TestCase):
         self.baseline(SlackMember("UBASE01"))
         application = Application.objects.create(
             user=user,
-            who="Synthetic",
-            work="Synthetic",
-            what="Synthetic testing",
             state=Application.State.APPROVED,
             approved_at=timezone.now(),
             redirect_digest="a" * 64,
@@ -250,9 +247,6 @@ class MonitoringTests(TestCase):
         approved_at = timezone.now() - timedelta(minutes=2)
         Application.objects.create(
             user=user,
-            who="Synthetic",
-            work="Synthetic",
-            what="Synthetic testing",
             state=Application.State.APPROVED,
             approved_at=approved_at,
         )

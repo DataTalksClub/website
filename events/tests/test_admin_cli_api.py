@@ -284,7 +284,7 @@ class EventAdminAPITests(TestCase):
         self.assertEqual(reg_resp["Location"], "/onboarding/event/")
         self.client.post(
             "/onboarding/event/",
-            {"email": "dev+test@dtcdev.click", "who": "A tester", "what": "Tests", "work": "Co"},
+            {"email": "dev+test@dtcdev.click", "about_me": "Tests"},
         )
         import re
 

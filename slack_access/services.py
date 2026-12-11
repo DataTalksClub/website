@@ -209,25 +209,23 @@ class AlreadyInSlack(PermissionDenied):
 
 
 @transaction.atomic
-def apply(user, *, what, who="", work="", sponsor=None):
+def apply(user, *, sponsor=None):
     """Create or resume the account's one application; it always starts pending.
 
     Nothing here approves: course enrollment, registrations, events, downloads,
     newsletter signup and partner codes all leave the request on the staff path.
+    The applicant's bio and links live on their own profile (``request_details``),
+    never on the request; staff review reads them from there.
     """
-    return apply_in_transaction(user, who=who, work=work, what=what, sponsor=sponsor)
+    return apply_in_transaction(user, sponsor=sponsor)
 
 
-def apply_in_transaction(user, *, what, who="", work="", sponsor=None):
+def apply_in_transaction(user, *, sponsor=None):
     """Apply inside the caller's transaction, including the graph lock.
 
-    ``what`` is the applicant's short bio and the only required answer; ``who``
-    and ``work`` come from what the account already saved (entrance answers,
-    name, company) and may be blank: the Slack step never asks them again
-    (intake 2955fb98). A current Slack member is refused with ``AlreadyInSlack``.
-
-    Policy errors occur before the application, decision and evidence writes.
-    Database errors must abort the caller's transaction.
+    A current Slack member is refused with ``AlreadyInSlack``. Policy errors
+    occur before the application, decision and evidence writes. Database
+    errors must abort the caller's transaction.
     """
     from .existing_member import current_member
 
@@ -235,12 +233,6 @@ def apply_in_transaction(user, *, what, who="", work="", sponsor=None):
         raise transaction.TransactionManagementError("Slack application requires a transaction.")
     _lock()
     _verified_unbanned(user)
-    if not isinstance(what, str) or not what.strip():
-        raise ValueError("A short bio is required.")
-    if not isinstance(who, str) or not isinstance(work, str):
-        raise ValueError("Questionnaire answers must be text.")
-    if len(who) > 500 or len(work) > 500 or len(what) > 2000:
-        raise ValueError("Questionnaire answer too long.")
     if sponsor is not None:
         sponsor = Membership.objects.select_for_update().get(pk=sponsor.pk)
         if (
@@ -260,9 +252,6 @@ def apply_in_transaction(user, *, what, who="", work="", sponsor=None):
             raise AlreadyInSlack("You are already in DataTalks.Club Slack.")
         application = Application.objects.create(
             user=user,
-            who=who.strip(),
-            work=work.strip(),
-            what=what.strip(),
             sponsor=sponsor,
         )
         Decision.objects.create(application=application, actor=user, action="apply")

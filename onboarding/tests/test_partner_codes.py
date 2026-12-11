@@ -15,7 +15,7 @@ from partners import services as partner_services
 from partners.models import PartnerCode, PartnerRedemption
 from slack_access.models import Application
 
-from .test_engine import SLACK_PROFILE, _address, _last_token, _member
+from .test_engine import PROFILE, _address, _last_token, _member
 
 
 def _code(**overrides) -> PartnerCode:
@@ -34,7 +34,7 @@ class PartnerCodeOnboardingTests(TestCase):
         # The Join Slack form on /slack (AC revisions 4-5), signed in on an
         # account whose address the emailed link still has to confirm.
         self.client.force_login(_member(name, verified=False))
-        self.client.post(f"/slack?join=1{query}", {**SLACK_PROFILE, "partner": "SYNTH-ONB", **data})
+        self.client.post(f"/slack?join=1{query}", {**PROFILE, "partner": "SYNTH-ONB", **data})
 
     def test_partner_link_carries_the_code_into_the_questionnaire(self):
         _code()
@@ -116,14 +116,10 @@ class PartnerCodeOnboardingTests(TestCase):
         self.assertFalse(PartnerRedemption.objects.exists())
 
     def test_a_verified_member_redeems_at_once(self):
-        member = _member("member", answers=True)
+        member = _member("member", bio=True)
         _code()
         self.client.force_login(member)
-        self.client.post(
-            "/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **SLACK_PROFILE}
-        )
-        self.client.post(
-            "/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **SLACK_PROFILE}
-        )
+        self.client.post("/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **PROFILE})
+        self.client.post("/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **PROFILE})
         self.assertEqual(PartnerRedemption.objects.filter(user=member).count(), 1)
         self.assertEqual(PartnerCode.objects.get().redemption_count, 1)

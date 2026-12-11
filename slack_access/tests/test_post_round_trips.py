@@ -24,6 +24,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from courses.models.learner_profile import LearnerProfile
 from slack_access import services
 from slack_access.invitation_delivery import mint_invite
 from slack_access.models import ActionBucket, Application, Decision, Membership, MonitorState
@@ -94,7 +95,7 @@ class SlackPostRoundTripTests(TestCase):
         self.assertFalse(any(q["sql"].startswith("DELETE") for q in ctx.captured_queries))
         application = Application.objects.get(user=self.applicant)
         self.assertEqual(application.state, Application.State.PENDING)
-        self.assertEqual(application.what, "c")
+        self.assertEqual(LearnerProfile.objects.get(user=self.applicant).about_me, "c")
         self.assertEqual(
             list(Decision.objects.filter(application=application).values_list("action", flat=True)),
             ["apply"],
@@ -102,7 +103,7 @@ class SlackPostRoundTripTests(TestCase):
         self.assertEqual(ActionBucket.objects.get().hits, 1)
 
     def test_vouch_post_stays_within_budget(self):
-        application = services.apply(self.applicant, who="a", work="b", what="c")
+        application = services.apply(self.applicant)
         self.client.force_login(self.sponsor)
         url = reverse("slack-access:vouch", args=[application.vouch_key])
         with CaptureQueriesContext(connection) as ctx:
@@ -120,7 +121,7 @@ class SlackPostRoundTripTests(TestCase):
         self.assertLessEqual(len(_flow(replay)), 13)
 
     def test_non_member_vouch_is_refused_cheaply(self):
-        application = services.apply(self.applicant, who="a", work="b", what="c")
+        application = services.apply(self.applicant)
         outsider = self.person("outsider")
         self.client.force_login(outsider)
         url = reverse("slack-access:vouch", args=[application.vouch_key])
@@ -134,12 +135,12 @@ class SlackPostRoundTripTests(TestCase):
     def test_standing_check_keeps_its_errors_and_order(self):
         unverified = self.person("unverified", verified=False)
         with self.assertRaisesMessage(Exception, "A verified active account is required."):
-            services.apply(unverified, who="a", work="b", what="c")
+            services.apply(unverified)
         Membership.objects.filter(pk=self.member.pk).update(banned_at=timezone.now())
         with self.assertRaisesMessage(Exception, "Slack access has been revoked."):
             services.active_member(self.sponsor)
         banned = self.person("banned")
-        Application.objects.create(user=banned, who="a", work="b", what="c", state="banned")
+        Application.objects.create(user=banned, state="banned")
         with self.assertRaisesMessage(Exception, "Slack access has been revoked."):
             services.reissue(banned)
         # Email matching stays case-insensitive.
@@ -147,7 +148,7 @@ class SlackPostRoundTripTests(TestCase):
             email=self.applicant.email.upper()
         )
         self.applicant.refresh_from_db()
-        services.apply(self.applicant, who="a", work="b", what="c")
+        services.apply(self.applicant)
 
     def test_rate_counter_is_one_statement_and_keeps_window_semantics(self):
         now = timezone.now()
@@ -208,7 +209,7 @@ class SlackPostRoundTripTests(TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def _approved(self):
-        application = services.apply(self.applicant, who="a", work="b", what="c")
+        application = services.apply(self.applicant)
         Application.objects.filter(pk=application.pk).update(state=Application.State.APPROVED)
         return application
 
@@ -228,7 +229,7 @@ class SlackPostRoundTripTests(TestCase):
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         with (
-            patch("slack_access.views.ApplicationForm") as form,
+            patch("slack_access.views.SlackProfileForm") as form,
             CaptureQueriesContext(connection) as ctx,
         ):
             response = self.client.post(url, {"action": "redeem"})
@@ -243,7 +244,7 @@ class SlackPostRoundTripTests(TestCase):
         self._approved()
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
-        with patch("slack_access.views.ApplicationForm") as form:
+        with patch("slack_access.views.SlackProfileForm") as form:
             response = self.client.post(url, {"action": "redeem"})
         self.assertEqual(response.status_code, 403)
         self.assertContains(response, "Your invitation could not be used", status_code=403)
@@ -255,7 +256,7 @@ class SlackPostRoundTripTests(TestCase):
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         with (
-            patch("slack_access.views.ApplicationForm") as form,
+            patch("slack_access.views.SlackProfileForm") as form,
             CaptureQueriesContext(connection) as ctx,
         ):
             response = self.client.post(url, {"action": "reissue"})
@@ -291,7 +292,7 @@ class SlackPostRoundTripTests(TestCase):
         self.assertNotContains(pending, "Request access")
 
     def test_questionnaire_post_with_an_application_keeps_it(self):
-        application = services.apply(self.applicant, who="a", work="b", what="c")
+        application = services.apply(self.applicant)
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         response = self.client.post(url, {"about_me": "z"})
@@ -303,12 +304,10 @@ class SlackPostRoundTripTests(TestCase):
         self.assertEqual(again["Location"], "/slack?join=1#join")
         self.assertEqual(Application.objects.filter(user=self.applicant).count(), 1)
         application.refresh_from_db()
-        self.assertEqual((application.who, application.work, application.what), ("a", "b", "c"))
+        self.assertEqual(application.state, Application.State.PENDING)
 
     def test_refused_applicant_posting_the_questionnaire_sees_the_status_page(self):
-        Application.objects.create(
-            user=self.applicant, who="a", work="b", what="c", state=Application.State.BANNED
-        )
+        Application.objects.create(user=self.applicant, state=Application.State.BANNED)
         self.client.force_login(self.applicant)
         url = reverse("slack-access:application")
         response = self.client.post(url, {"about_me": "z"})

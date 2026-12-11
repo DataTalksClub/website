@@ -112,7 +112,7 @@ def _suspend(fake, user, slack_user_id):
 @pytest.mark.parametrize("width", [1440, 390])
 def test_suspended_member_appeals_with_linkedin_and_staff_reinstate(page, live_server, fake, width):
     applicant = _person(f"w4b-appellant-{width}")
-    services.apply(applicant, who="Synthetic who", work="Synthetic work", what="Data")
+    services.apply(applicant)
     join = _suspend(fake, applicant, f"UAPPEAL{width:05d}")
     page.set_viewport_size({"width": width, "height": 900})
 

@@ -48,7 +48,10 @@ class SeriesHandler(HandlerBase):
         series = _active_series(context)
         return PageCopy(
             title=f"Register for {series.name}" if series else "Register for an event series",
-            lede="Tell us a little about yourself, then confirm your email to register.",
+            lede=(
+                "Add a short bio and any links you would like to share, then confirm your "
+                "email to register. You can edit them later in Account settings."
+            ),
             submit="Register for all sessions",
         )
 

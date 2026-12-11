@@ -24,21 +24,24 @@ from accounts.services.newsletter_relay import CONSENT_HANDLER
 from courses.models.learner_profile import LearnerProfile
 from onboarding import entry, partners, services
 from onboarding.jobs import run_purge_expired
-from onboarding.models import EntranceAnswers, PendingIntent
+from onboarding.models import PendingIntent
 from onboarding.registry import CompletionResult, get_handler, register, registered_kinds
 from partners.models import PartnerCode
 from slack_access.models import Application, Membership
 
-ANSWERS = {
+#: The questionnaire is a profile-completion step for every signup (intake
+#: 2955fb98): a short bio and optional links, never the entrance questions.
+PROFILE = {
+    "about_me": "I build synthetic pipelines",
+    "linkedin_url": "https://www.linkedin.com/in/synthetic-engineer/",
+}
+#: What the questionnaire kept before the profile step: an intent started
+#: then still carries it until its link expires. Only ``what`` still opens
+#: the request; the other keys are carried over but never read.
+LEGACY_ANSWERS = {
     "who": "A synthetic data engineer",
     "what": "I build synthetic pipelines",
     "work": "Synthetic Corp",
-}
-#: The Slack questionnaire is a profile-completion step (intake 2955fb98):
-#: a short bio and optional links, never the entrance questions.
-SLACK_PROFILE = {
-    "about_me": "I build synthetic pipelines",
-    "linkedin_url": "https://www.linkedin.com/in/synthetic-engineer/",
 }
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
@@ -47,18 +50,12 @@ def _address(name: str) -> str:
     return f"dev+onboarding-{name}@dtcdev.click"
 
 
-def _member(name: str, *, verified: bool = True, answers: bool = False) -> User:
+def _member(name: str, *, verified: bool = True, bio: bool = False) -> User:
     email = _address(name)
     user = User.objects.create_user(username=f"onboarding-{name}", email=email)
     EmailAddress.objects.create(user=user, email=email, verified=verified, primary=True)
-    if answers:
-        EntranceAnswers.objects.create(
-            user=user,
-            who="A returning member",
-            what="Returning work",
-            work="Returning Corp",
-            answered_at=timezone.now(),
-        )
+    if bio:
+        LearnerProfile.objects.create(user=user, about_me="Returning work")
     return user
 
 
@@ -91,16 +88,6 @@ def _job_context() -> JobContext:
 
 
 class ModelAndRegistryTests(TestCase):
-    def test_work_answer_records_the_explicit_not_working_answer(self):
-        user = _member("model")
-        answers = EntranceAnswers(user=user, who="x", what="y", work="Uni", not_working=False)
-        self.assertEqual(answers.work_answer, "Uni")
-        answers.not_working = True
-        answers.work = ""
-        self.assertEqual(answers.work_answer, "Not currently working")
-        answers.work = "career break"
-        self.assertEqual(answers.work_answer, "Not currently working (career break)")
-
     def test_builtin_handlers_are_registered_and_unknown_kinds_refused(self):
         self.assertEqual(
             registered_kinds(), ("slack", "newsletter", "event", "series", "course", "download")
@@ -112,7 +99,7 @@ class ModelAndRegistryTests(TestCase):
         with self.assertRaises(ValueError):
             register(Bogus())  # type: ignore[arg-type]
         with self.assertRaises(LookupError):
-            services.start_intent(action="partner", email=_address("x"), entrance=ANSWERS)
+            services.start_intent(action="partner", email=_address("x"), entrance=PROFILE)
         self.assertEqual(self.client.get("/onboarding/partner/").status_code, 404)
 
     def test_handler_interface_signature(self):
@@ -182,7 +169,7 @@ class SlackEntryTests(TestCase):
         self.assertEqual(request.session, {})
 
     def test_unauthenticated_post_goes_to_sign_in_and_writes_nothing(self):
-        response = _join(self.client, SLACK_PROFILE)
+        response = _join(self.client, PROFILE)
         self.assertEqual(response.status_code, 302)
         self.assertTrue(response["Location"].startswith("/accounts/login/?next="))
         self.assertFalse(PendingIntent.objects.exists())
@@ -196,7 +183,7 @@ class UnverifiedSlackJourneyTests(TestCase):
         self.client.force_login(self.member)
 
     def _start(self, **extra):
-        return _join(self.client, {**SLACK_PROFILE, **extra})
+        return _join(self.client, {**PROFILE, **extra})
 
     def test_questionnaire_requires_a_bio_and_valid_links(self):
         response = self._start(about_me="")
@@ -258,14 +245,12 @@ class UnverifiedSlackJourneyTests(TestCase):
             response = self.client.post(url)
         self.assertRedirects(response, "/community/slack/", fetch_redirect_response=False)
         self.assertTrue(EmailAddress.objects.get(user=self.member).verified)
-        # The Slack step completes the profile, not the entrance answers.
-        self.assertFalse(EntranceAnswers.objects.filter(user=self.member).exists())
+        # The Slack step completes the profile.
         profile = LearnerProfile.objects.get(user=self.member)
-        self.assertEqual(profile.about_me, SLACK_PROFILE["about_me"])
-        self.assertEqual(profile.linkedin_url, SLACK_PROFILE["linkedin_url"])
+        self.assertEqual(profile.about_me, PROFILE["about_me"])
+        self.assertEqual(profile.linkedin_url, PROFILE["linkedin_url"])
         application = Application.objects.get(user=self.member)
         self.assertEqual(application.state, Application.State.PENDING)
-        self.assertEqual(application.what, SLACK_PROFILE["about_me"])
         intent = PendingIntent.objects.get()
         self.assertIsNotNone(intent.completed_at)
         self.assertIsNotNone(intent.verified_at)
@@ -336,7 +321,7 @@ class UnverifiedSlackJourneyTests(TestCase):
     def test_an_expired_link_survives_other_signups_for_its_resend(self):
         self._start()
         PendingIntent.objects.update(expires_at=timezone.now() - timedelta(days=2))
-        services.start_intent(action="slack", email=_address("other"), entrance=ANSWERS)
+        services.start_intent(action="slack", email=_address("other"), answers=PROFILE)
         self.assertEqual(PendingIntent.objects.count(), 2)
         services.purge_expired()
         self.assertEqual(PendingIntent.objects.count(), 2)
@@ -344,7 +329,7 @@ class UnverifiedSlackJourneyTests(TestCase):
             expires_at=timezone.now() - services.PURGE_AFTER - timedelta(days=1)
         )
         # A submit no longer purges (intake 3ce11420): the worker's daily job does.
-        services.start_intent(action="slack", email=_address("third"), entrance=ANSWERS)
+        services.start_intent(action="slack", email=_address("third"), answers=PROFILE)
         self.assertTrue(PendingIntent.objects.filter(email_normalized=_address("visitor")).exists())
         run_purge_expired(_job_context(), {})
         self.assertFalse(
@@ -363,7 +348,7 @@ class UnverifiedSlackJourneyTests(TestCase):
             services.start_intent(
                 action="slack",
                 email=_address("target"),
-                entrance=ANSWERS,
+                answers=PROFILE,
                 context={"partner_code": f"CODE{position}"},
             )
         self.assertEqual(PendingIntent.objects.count(), services.DAILY_ADDRESS_INTENTS + 2)
@@ -421,10 +406,10 @@ class UnverifiedSlackJourneyTests(TestCase):
 
 class MemberJourneyTests(TestCase):
     def test_returning_member_sees_prefilled_profile_and_completes_at_once(self):
-        member = _member("returning", answers=True)
-        LearnerProfile.objects.create(
-            user=member, linkedin_url="https://www.linkedin.com/in/returning/"
-        )
+        member = _member("returning", bio=True)
+        profile = LearnerProfile.objects.get(user=member)
+        profile.linkedin_url = "https://www.linkedin.com/in/returning/"
+        profile.save(update_fields=["linkedin_url"])
         self.client.force_login(member)
         response = self.client.get("/community/slack/")
         self.assertEqual(response["Location"], "/slack?join=1#join")
@@ -448,10 +433,7 @@ class MemberJourneyTests(TestCase):
         self.assertRedirects(response, "/community/slack/", fetch_redirect_response=False)
         self.assertFalse(_deliveries(services.VERIFY_PURPOSE).exists())
         application = Application.objects.get(user=member)
-        # Name and work come from the saved answers, not the form.
-        self.assertEqual(application.who, "A returning member")
-        self.assertEqual(application.work, "Returning Corp")
-        self.assertEqual(application.what, "Returning work")
+        self.assertEqual(application.state, Application.State.PENDING)
         profile = LearnerProfile.objects.get(user=member)
         self.assertEqual(profile.x_url, "https://x.com/returning")
         self.assertEqual(profile.about_me, "Returning work")
@@ -464,16 +446,14 @@ class MemberJourneyTests(TestCase):
         self.assertContains(self.client.get(JOIN), 'data-slack-join="application"')
 
     def test_a_second_post_with_a_request_writes_nothing(self):
-        member = _member("resume", answers=True)
+        member = _member("resume", bio=True)
         self.client.force_login(member)
-        _join(self.client, SLACK_PROFILE)
+        _join(self.client, PROFILE)
         again = _join(self.client, {"about_me": "Something else"})
         self.assertEqual(again["Location"], "/slack?join=1#join")
         self.assertEqual(Application.objects.filter(user=member).count(), 1)
         self.assertEqual(PendingIntent.objects.count(), 1)
-        self.assertEqual(
-            LearnerProfile.objects.get(user=member).about_me, SLACK_PROFILE["about_me"]
-        )
+        self.assertEqual(LearnerProfile.objects.get(user=member).about_me, PROFILE["about_me"])
 
     def test_verified_member_without_answers_completes_without_email(self):
         member = _member("fresh")
@@ -482,32 +462,31 @@ class MemberJourneyTests(TestCase):
         self.assertContains(page, 'name="about_me"')
         self.assertNotContains(page, 'name="who"')
         self.assertNotContains(page, 'name="email"')
-        _join(self.client, SLACK_PROFILE)
-        self.assertFalse(EntranceAnswers.objects.filter(user=member).exists())
+        _join(self.client, PROFILE)
         self.assertTrue(Application.objects.filter(user=member).exists())
         self.assertFalse(_deliveries(services.VERIFY_PURPOSE).exists())
 
     def test_the_form_prefills_and_saves_the_profile_bio(self):
-        member = _member("edit", answers=True)
-        LearnerProfile.objects.create(user=member, about_me="Old bio")
+        member = _member("edit", bio=True)
+        profile = LearnerProfile.objects.get(user=member)
+        profile.about_me = "Old bio"
+        profile.save(update_fields=["about_me"])
         self.client.force_login(member)
         page = self.client.get(JOIN)
         self.assertContains(page, "Old bio")
         _join(self.client, {"about_me": "New bio"})
         self.assertEqual(LearnerProfile.objects.get(user=member).about_me, "New bio")
-        self.assertEqual(Application.objects.get(user=member).what, "New bio")
-        # The entrance answers are not the Slack step's to change.
-        self.assertEqual(EntranceAnswers.objects.get(user=member).what, "Returning work")
+        self.assertTrue(Application.objects.filter(user=member).exists())
 
     def test_changed_email_must_be_verified_again(self):
-        member = _member("changing", answers=True)
+        member = _member("changing", bio=True)
         member.email = _address("changed")
         member.save(update_fields=["email"])
         self.assertFalse(services.member_can_reuse(member))
         self.client.force_login(member)
         page = self.client.get(JOIN)
         self.assertContains(page, "first to confirm your email")
-        _join(self.client, SLACK_PROFILE)
+        _join(self.client, PROFILE)
         self.assertFalse(Application.objects.exists())
         delivery = _deliveries(services.VERIFY_PURPOSE).get()
         self.assertEqual(delivery.recipient_email, _address("changed"))
@@ -518,7 +497,7 @@ class MemberJourneyTests(TestCase):
     def test_email_changed_after_the_link_was_sent_fails_closed(self):
         member = _member("moving", verified=False)
         self.client.force_login(member)
-        _join(self.client, SLACK_PROFILE)
+        _join(self.client, PROFILE)
         token = _last_token()
         member.email = _address("moved")
         member.save(update_fields=["email"])
@@ -535,12 +514,12 @@ class NewsletterTests(TestCase):
         self.assertContains(page, 'name="newsletter"')
         self.assertNotContains(page, 'name="newsletter" checked')
         response = self.client.post(
-            "/onboarding/newsletter/", {"email": _address("reader"), **ANSWERS}
+            "/onboarding/newsletter/", {"email": _address("reader"), **PROFILE}
         )
         self.assertContains(response, "Tick the box to subscribe")
         self.assertFalse(PendingIntent.objects.exists())
         with self.assertRaises(ValidationError):
-            services.start_intent(action="newsletter", email=_address("reader"), entrance=ANSWERS)
+            services.start_intent(action="newsletter", email=_address("reader"), entrance=PROFILE)
 
     def test_confirmed_newsletter_signup_goes_through_the_queued_relay_pipeline(self):
         from accounts.tests.relay_fixtures import RELAY_SETTINGS
@@ -548,7 +527,7 @@ class NewsletterTests(TestCase):
 
         self.client.post(
             "/onboarding/newsletter/",
-            {"email": _address("reader"), **ANSWERS, "newsletter": "on"},
+            {"email": _address("reader"), **PROFILE, "newsletter": "on"},
         )
         intent = PendingIntent.objects.get()
         self.assertTrue(intent.newsletter_consent)
@@ -583,7 +562,7 @@ class NewsletterTests(TestCase):
             with self.subTest(ticked=ticked):
                 member = _member(name, verified=False)
                 self.client.force_login(member)
-                data = dict(SLACK_PROFILE)
+                data = dict(PROFILE)
                 if ticked:
                     data["newsletter"] = "on"
                 _join(self.client, data)
@@ -596,6 +575,80 @@ class NewsletterTests(TestCase):
 
         for message in MESSAGES.values():
             self.assertNotIn("Slack", message)
+
+
+class ProfileStepTests(TestCase):
+    """Every questionnaire completes the profile (intake 2955fb98)."""
+
+    def _start(self, email: str, *, user=None, entrance=None):
+        return services.start_intent(
+            action="newsletter", email=email, user=user, entrance=entrance, newsletter=True
+        ).intent
+
+    def test_a_signed_in_start_saves_the_profile_details(self):
+        member = _member("own", verified=False)
+        LearnerProfile.objects.create(user=member, about_me="Old bio")
+        intent = self._start(member.email, user=member, entrance={**PROFILE, "about_me": "New bio"})
+        with self.captureOnCommitCallbacks(execute=True):
+            services.complete_intent(intent, proven=True)
+        profile = LearnerProfile.objects.get(user=member)
+        self.assertEqual(profile.about_me, "New bio")
+        self.assertEqual(profile.linkedin_url, PROFILE["linkedin_url"])
+        # The profile step is done: the next signup skips the questionnaire.
+        # (A fresh read: the object above still holds the state from its start.)
+        self.assertFalse(entry.needs_questionnaire(User.objects.get(pk=member.pk)))
+
+    def test_a_visitor_only_fills_the_profile_of_an_existing_account(self):
+        # Anyone can type someone else's address: the click fills empty fields.
+        existing = _member("kept")
+        LearnerProfile.objects.create(
+            user=existing, about_me="Kept bio", linkedin_url="https://www.linkedin.com/in/kept/"
+        )
+        intent = self._start(
+            existing.email,
+            entrance={
+                "about_me": "Typed by a visitor",
+                "linkedin_url": "https://www.linkedin.com/in/typed/",
+                "x_url": "https://x.com/typed",
+            },
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            services.complete_intent(intent, proven=True)
+        profile = LearnerProfile.objects.get(user=existing)
+        self.assertEqual(profile.about_me, "Kept bio")
+        self.assertEqual(profile.linkedin_url, "https://www.linkedin.com/in/kept/")
+        self.assertEqual(profile.x_url, "https://x.com/typed")
+
+    def test_an_intent_from_before_the_profile_step_shows_and_saves_no_old_answers(self):
+        from accounts.tests.relay_fixtures import RELAY_SETTINGS
+
+        email = _address("old-link")
+        self._start(email, entrance=LEGACY_ANSWERS)
+        url = reverse("onboarding:confirm", args=[_last_token()])
+        page = self.client.get(url)
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, "These answers were sent with this request")
+        self.assertNotContains(page, "Who are you?")
+        self.assertNotContains(page, LEGACY_ANSWERS["who"])
+        with self.settings(COMMUNITY_BASE=RELAY_SETTINGS):
+            self.client.post(url)
+        account = User.objects.get(email=email)
+        self.assertTrue(account.newsletter_subscribed)
+        self.assertFalse(LearnerProfile.objects.filter(user=account).exists())
+        # Nothing was saved, so the next signup asks for the profile step once.
+        self.assertTrue(entry.needs_questionnaire(account))
+
+    def test_a_slack_request_from_before_the_profile_step_opens_with_its_own_answers(self):
+        email = _address("old-slack")
+        intent = services.start_intent(action="slack", email=email, entrance=LEGACY_ANSWERS).intent
+        with self.captureOnCommitCallbacks(execute=True):
+            services.complete_intent(intent, proven=True)
+        account = User.objects.get(email=email)
+        application = Application.objects.get(user=account)
+        self.assertEqual(application.state, Application.State.PENDING)
+        # The old questionnaire's bio still opens the request, in memory;
+        # nothing stores the removed answers.
+        self.assertEqual(LearnerProfile.objects.get(user=account).about_me, LEGACY_ANSWERS["what"])
 
 
 class PartnerHookTests(TestCase):
@@ -622,7 +675,7 @@ class PartnerHookTests(TestCase):
         self.assertEqual(redirect["Location"], "/slack?join=1&code=ACME-2027#join")
         partner = _member("partner", verified=False)
         self.client.force_login(partner)
-        _join(self.client, {**SLACK_PROFILE, "code": "ACME-2027"}, "&code=ACME-2027")
+        _join(self.client, {**PROFILE, "code": "ACME-2027"}, "&code=ACME-2027")
         self.assertEqual(PendingIntent.objects.get().context, {"partner_code": "ACME-2027"})
         with self.assertLogs("onboarding.partners", "ERROR") as logs:
             self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
@@ -634,13 +687,13 @@ class PartnerHookTests(TestCase):
         self.assertEqual(partners.clean_partner_code("bad code!"), "")
         self.assertEqual(partners.clean_partner_code(None), "")
         self.client.force_login(_member("odd", verified=False))
-        _join(self.client, {**SLACK_PROFILE, "code": "bad code!"})
+        _join(self.client, {**PROFILE, "code": "bad code!"})
         self.assertEqual(PendingIntent.objects.get().context, {})
 
 
 class HandlerContractTests(TestCase):
     def test_complete_returns_url_and_message_for_the_request_page(self):
-        member = _member("contract", answers=True)
+        member = _member("contract", bio=True)
         handler = get_handler("slack")
         assert handler is not None
         intent = PendingIntent(action="slack", context={})
@@ -649,10 +702,10 @@ class HandlerContractTests(TestCase):
         self.assertEqual(result.url, "/community/slack/")
 
     def test_banned_account_gets_the_request_page_explanation_not_a_loop(self):
-        member = _member("banned", answers=True)
+        member = _member("banned", bio=True)
         Membership.objects.create(user=member, slack_user_id="USYNTHBAN", banned_at=timezone.now())
         self.client.force_login(member)
-        _join(self.client, SLACK_PROFILE)
+        _join(self.client, PROFILE)
         self.assertFalse(Application.objects.exists())
         self.assertIn("could not open", PendingIntent.objects.get().result_message)
         response = self.client.get("/community/slack/")

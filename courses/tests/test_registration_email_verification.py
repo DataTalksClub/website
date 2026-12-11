@@ -43,7 +43,7 @@ class RegistrationConfirmationVerifyEmailMailTests(RegistrationCampaignBase):
 
         response = self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
         self.assertEqual(response["Location"], "/onboarding/course/")
-        self.client.post("/onboarding/course/", {"who": "A", "what": "B", "work": "C"})
+        self.client.post("/onboarding/course/", {"about_me": "B"})
         self.assertFalse(CourseRegistration.objects.exists())
         delivery = EmailDelivery.objects.get(template_key="onboarding-verify")
         self.assertEqual(delivery.recipient_email, user.email)
@@ -153,7 +153,7 @@ class RegistrationConfirmationVerifyEmailScreenTests(RegistrationCampaignBase):
         self.client.force_login(answered_member(user, verify=False))
 
         self.client.post(self.campaign_url(), self.blank_optional_logged_in_payload())
-        self.client.post("/onboarding/course/", {"who": "A", "what": "B", "work": "C"})
+        self.client.post("/onboarding/course/", {"about_me": "B"})
         delivery = EmailDelivery.objects.get(template_key="onboarding-verify")
         link = re.search(r"/onboarding/confirm/[^/]+/", delivery.context_data["confirm_url"])
         assert link is not None

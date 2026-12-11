@@ -39,7 +39,7 @@ def _capture(page, settings, width, state):
 def test_studio_confirms_slack_membership_without_invite(page, live_server, settings, width):
     moderator = _moderator(f"slack-decision-reviewer-{width}")
     applicant = _person(f"slack-decision-existing-member-{width}")
-    application = services.apply(applicant, who="Synthetic", work="Learning", what="Study data")
+    application = services.apply(applicant)
     Membership.objects.create(user=applicant, slack_user_id=f"UDECISION{width}")
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, moderator)
@@ -67,7 +67,7 @@ def test_renewal_applicant_can_resubmit_after_linkedin_correction(
     applicant = _person(f"slack-decision-renewal-{width}")
     voucher = _person(f"slack-decision-voucher-{width}")
     Membership.objects.create(user=voucher, slack_user_id=f"UDECISIONV{width}")
-    application = services.apply(applicant, who="Synthetic", work="Learning", what="Study data")
+    application = services.apply(applicant)
     services.submit_linkedin(applicant, post_url=POST)
     services.vouch(voucher, application.vouch_key)
     Application.objects.filter(pk=application.pk).update(

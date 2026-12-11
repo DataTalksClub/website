@@ -14,14 +14,14 @@ from django.views.decorators.http import require_http_methods
 
 from onboarding.models import PendingIntent
 
-from . import appeals, services
+from . import appeals, request_details, services
 from .existing_member import WORKSPACE_URL, current_member
 from .forms import (
     KNOWN_MEMBER_VOUCH_WARNING,
     VOUCH_WARNING,
-    ApplicationForm,
     KnownMemberVouchForm,
     LinkedInEvidenceForm,
+    SlackProfileForm,
     VouchForm,
     linkedin_post_lines,
 )
@@ -113,6 +113,15 @@ def _own_application(user):
     return Application.objects.filter(user=user).first()
 
 
+def _profile_step_form(request, data=None):
+    """The appeal's profile step, prefilled from the profile like the request's."""
+
+    return SlackProfileForm(
+        data,
+        initial=request_details.profile_initial(request.user),
+    )
+
+
 def _application_page(request, current, *, linkedin_form=None, error="", status=200):
     # A current Slack member with no request (or one still pending) sees
     # workspace access instead of a questionnaire or the approval routes. A
@@ -175,15 +184,16 @@ def appeal(request):
 
     The same two evidence routes as a new request: a member vouch through the
     request's vouch link, or LinkedIn ownership evidence. An account without a
-    Slack request answers the questionnaire first. Abuse bans are not appealable.
+    Slack request completes the profile step first, the same one as the request
+    (intake 2955fb98). Abuse bans are not appealable.
     """
 
     action = request.POST.get("action") if request.method == "POST" else None
     form = linkedin_form = None
     if action == "appeal_start":
-        form = ApplicationForm(request.POST)
+        form = _profile_step_form(request, request.POST)
         if form.is_valid():
-            appeals.start(request.user, **form.cleaned_data)
+            request_details.submit_appeal(request.user, form.cleaned_data)
             return redirect("slack-access:appeal")
     elif action == "linkedin_code":
         services.linkedin_code(request.user)
@@ -221,7 +231,11 @@ def appeal(request):
             "contact_email": settings.SITE_CONTACT_EMAIL,
             "form": form
             if form is not None
-            else (ApplicationForm() if current.state == "open" and application is None else None),
+            else (
+                _profile_step_form(request)
+                if current.state == "open" and application is None
+                else None
+            ),
             "evidence": evidence,
             "linkedin_form": linkedin_form,
             "linkedin_post_lines": linkedin_post_lines(evidence.code) if evidence else (),

@@ -28,7 +28,7 @@ from .forms import EntranceForm
 from .models import PendingIntent
 from .partner_codes import remembered_code_value, usable_code
 from .partners import PARTNER_CODE_KEY, clean_partner_code
-from .registry import ActionHandler, PageCopy, get_handler
+from .registry import GENERAL_LEDE, ActionHandler, PageCopy, get_handler
 
 SESSION_INTENTS = "onboarding_intents"
 MAX_REMEMBERED = 10
@@ -140,13 +140,6 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         raise Http404("Start from the page you want to sign up on.")
     carried_context = dict((carry or {}).get("context") or {})
     carried_newsletter = (carry or {}).get("newsletter")
-    editing = request.method != "POST" and request.GET.get("edit") == "1"
-    editing = editing or request.POST.get("edit") == "1"
-    # One read for the saved answers, the verified account address and the
-    # confirmed address (intake 3ce11420); a submit asks all three.
-    state = services.member_state(user)
-    reuse = user is not None and not editing and state.can_reuse
-    answers = state.answers
     already_subscribed = (
         handler.newsletter_is_action
         and user is not None
@@ -159,23 +152,18 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
     initial: dict[str, Any] = {}
     if user is None:
         initial["email"] = str((carry or {}).get("email") or "")
-    elif answers is not None:
-        initial.update(
-            who=answers.who, what=answers.what, work=answers.work, not_working=answers.not_working
-        )
-    # A domain form's own answer (a course's Company) fills what the saved
-    # answers leave empty; the visitor can still edit it.
-    if not initial.get("not_working"):
-        for name, value in handler.entrance_initial((carry or {}).get("answers") or {}).items():
-            if not initial.get(name):
-                initial[name] = value
+    else:
+        # The profile's stored values; an intro saved before the profile
+        # step fills an empty bio. The member confirms or edits them.
+        from slack_access.request_details import profile_initial
+
+        initial.update(profile_initial(user))
     form = EntranceForm(
         request.POST if request.method == "POST" else None,
         initial=initial,
         ask_email=user is None,
         ask_newsletter=ask_newsletter and not already_subscribed,
         newsletter_required=handler.newsletter_is_action,
-        reuse=reuse,
     )
     start_context = _start_context(
         request, request.POST if request.method == "POST" else request.GET
@@ -188,7 +176,7 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             else cleaned.get("newsletter") is True
         )
         try:
-            entrance = None if reuse else services.entrance_payload(cleaned)
+            entrance = services.profile_payload(cleaned)
             action_answers = dict((carry or {}).get("answers") or {})
             result = services.start_intent(
                 action=handler.kind,
@@ -220,8 +208,6 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             "handler": handler,
             "copy": _page_copy(handler, carried_context),
             "form": form,
-            "reuse": reuse,
-            "answers": answers if reuse else None,
             "already_subscribed": already_subscribed,
             "start_context": start_context,
             "partner_code": usable_code(start_context.get(PARTNER_CODE_KEY)),
@@ -237,9 +223,7 @@ def _page_copy(handler: ActionHandler, context: dict[str, Any]) -> PageCopy:
     try:
         return handler.page_copy(context)
     except (LookupError, ValueError, TypeError, ValidationError):
-        return PageCopy(
-            title="Sign up", lede="Tell us a little about yourself first.", submit="Continue"
-        )
+        return PageCopy(title="Sign up", lede=GENERAL_LEDE, submit="Continue")
 
 
 _INTENT_ERRORS = {
@@ -252,8 +236,8 @@ _INTENT_ERRORS = {
 }
 
 
-#: The Slack profile step's answers as the confirm page lists them.
-_SLACK_PROFILE_LABELS = (
+#: The profile step's details as the confirm page lists them.
+_PROFILE_LABELS = (
     ("about_me", "Short bio"),
     ("linkedin_url", "LinkedIn"),
     ("x_url", "X"),
@@ -261,15 +245,20 @@ _SLACK_PROFILE_LABELS = (
 )
 
 
-def _slack_profile_answers(intent: PendingIntent | None) -> list[tuple[str, str]]:
-    """The Slack request's profile answers awaiting confirmation, labelled."""
+def _profile_answers(intent: PendingIntent | None) -> list[tuple[str, str]]:
+    """The profile details awaiting confirmation, labelled.
 
-    if intent is None or intent.action != "slack":
+    The Slack request keeps them in ``answers`` and every other signup's
+    questionnaire in ``entrance``.  An intent started before the profile step
+    (intake 2955fb98) has none: its old answers are never echoed.
+    """
+
+    if intent is None:
         return []
-    answers = intent.answers or {}
+    answers = (intent.answers if intent.action == "slack" else intent.entrance) or {}
     if not answers.get("about_me"):
         return []
-    return [(label, str(answers[key])) for key, label in _SLACK_PROFILE_LABELS if answers.get(key)]
+    return [(label, str(answers[key])) for key, label in _PROFILE_LABELS if answers.get(key)]
 
 
 def _login_url(next_path: str) -> str:
@@ -358,14 +347,16 @@ def _confirm_page(
             "intent": intent,
             "handler": handler,
             "action_title": services.action_title(intent) if intent is not None else "",
-            # The "we keep your saved answers" line only means something when
-            # the address already has an account (this page is reachable only
-            # through the emailed link, so it reveals nothing to a stranger).
+            # The "we keep your saved details" line only means something for a
+            # signed-out start whose address already has an account (this page
+            # is reachable only through the emailed link, so it reveals
+            # nothing to a stranger): the click then only fills empty fields.
             "existing_account": outcome == "ready"
             and intent is not None
+            and intent.user_id is None
             and services.address_has_account(intent),
             "outcome": outcome,
-            "slack_profile_answers": _slack_profile_answers(intent),
+            "profile_answers": _profile_answers(intent),
             "resend_status": resend_status,
             "error_message": _INTENT_ERRORS.get(outcome, ""),
         },

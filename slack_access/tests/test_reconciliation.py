@@ -80,9 +80,6 @@ class ReconciliationTests(TestCase):
         user = self.person(suffix)
         application = Application.objects.create(
             user=user,
-            who="canary",
-            work="canary",
-            what="canary",
             state=state,
             joined_at=joined_at,
             sponsor=sponsor,
@@ -158,10 +155,8 @@ class ReconciliationTests(TestCase):
             enforcement="observed",
             identity_ambiguous=True,
         )
-        Application.objects.create(
-            user=self.person("stamp"), who="c", work="c", what="c", joined_at=timezone.now()
-        )
-        Application.objects.create(user=self.person("none"), who="c", work="c", what="c")
+        Application.objects.create(user=self.person("stamp"), joined_at=timezone.now())
+        Application.objects.create(user=self.person("none"))
         before = list(Application.objects.order_by("pk").values_list("pk", "state"))
         decisions = Decision.objects.count()
 

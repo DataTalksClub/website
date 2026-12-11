@@ -18,13 +18,14 @@
       <dt>Status</dt><dd>{{ appeal.suspension_label }}</dd>
       {% if appeal.deactivation_confirmed_at %}<dt>Slack deactivation confirmed</dt><dd>{{ appeal.deactivation_confirmed_at|date:"j M Y, H:i e" }}</dd>{% endif %}
       {% if appeal.application %}
-        <dt>Who</dt><dd>{{ appeal.application.who }}</dd>
-        <dt>Where they work</dt><dd>{{ appeal.application.work }}</dd>
-        <dt>What they do</dt><dd>{{ appeal.application.what }}</dd>
+        <dt>Short bio</dt><dd>{{ appeal.application.bio }}</dd>
+        <dt>Name</dt><dd>{{ appeal.application.name }}</dd>
+        <dt>Company</dt><dd>{{ appeal.application.company }}</dd>
+        {% include "slack_access/_profile_links.html" with links=appeal.application.profile_links %}
         <dt>Accountable member</dt><dd>{{ appeal.application.sponsor_id|default:'No vouch yet' }}</dd>
         <dt>LinkedIn evidence</dt><dd>{% if not appeal.application.linkedin or appeal.application.linkedin.status == 'awaiting' %}None submitted{% elif appeal.application.linkedin.status == 'submitted' %}Submitted, awaiting your check{% elif appeal.application.linkedin.status == 'verified' %}Verified{% else %}Marked mismatched ({{ appeal.application.linkedin.issue }}); waiting for a resubmission{% endif %}</dd>
       {% else %}
-        <dt>Request</dt><dd>Not started: the person has not answered the questionnaire on the appeal page yet</dd>
+        <dt>Request</dt><dd>Not started: the person has not completed the profile step on the appeal page yet</dd>
       {% endif %}
       {% if appeal.state != 'open' %}
         <dt>Decision</dt><dd>{{ appeal.state|capfirst }}{% if appeal.route %} ({{ appeal.route }}){% endif %} on {{ appeal.decided_at|date:"j M Y, H:i e" }}</dd>

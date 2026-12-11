@@ -3,12 +3,13 @@
 The event page, the course page, a worksheet page and the newsletter form
 keep their forms and their own checks (open for registration, the referral
 rule, the required newsletter box, the course's questions).  When the person
-still has to answer the entrance questionnaire -- a visitor, or a member
-without saved answers or a verified address -- the form's valid answers are
-carried in this browser's session to ``/onboarding/<action>/`` (``begin``),
-the questionnaire adds the three questions and the address, and the intent
-stores everything until the emailed link completes it.  A member with saved
-answers and a verified address keeps the domain's existing one-click path.
+still has to complete the profile step -- a visitor, a signed-in member with
+no saved bio, or whose address is not verified yet -- the form's valid answers
+are carried in this browser's session to
+``/onboarding/<action>/`` (``begin``), the questionnaire adds the profile's
+bio and links and the address, and the intent stores everything until the
+emailed link completes it.  A member whose profile step is done and whose
+address is verified keeps the domain's existing one-click path.
 
 Only server-side values travel here: the action's context comes from the
 domain view (an event id, a campaign, a worksheet slug, a remembered invite),
@@ -29,7 +30,7 @@ SESSION_CARRY = "onboarding_carry"
 
 
 def needs_questionnaire(user: Any) -> bool:
-    """Whether this viewer goes through the questionnaire before the action."""
+    """Whether this viewer goes through the profile step (the questionnaire) before the action."""
 
     if user is None or not getattr(user, "is_authenticated", False):
         return True

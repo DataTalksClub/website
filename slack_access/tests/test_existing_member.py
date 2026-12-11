@@ -196,7 +196,7 @@ class AlreadyMemberEntryPointTests(TestCase):
     def test_service_refuses_a_request_for_a_current_member(self):
         before = _snapshot()
         with self.assertRaises(services.AlreadyInSlack):
-            services.apply(self.user, what="Synthetic bio")
+            services.apply(self.user)
         self.assertEqual(_snapshot(), before)
 
     def test_confirmed_intent_for_a_member_opens_no_request(self):
@@ -219,7 +219,7 @@ class AlreadyMemberEntryPointTests(TestCase):
 
     def test_pending_request_of_a_member_is_kept_and_access_shown(self):
         Membership.objects.filter(pk=self.membership.pk).update(user=None)
-        application = services.apply(self.user, what="Earlier request", who="w", work="k")
+        application = services.apply(self.user)
         Membership.objects.filter(pk=self.membership.pk).update(user=self.user)
         before = _snapshot()
         response = self.client.get("/community/slack/")
@@ -227,11 +227,10 @@ class AlreadyMemberEntryPointTests(TestCase):
         self.assertEqual(_snapshot(), before)
         application.refresh_from_db()
         self.assertEqual(application.state, Application.State.PENDING)
-        self.assertEqual(application.what, "Earlier request")
 
     def test_declined_request_keeps_its_own_page(self):
         Membership.objects.filter(pk=self.membership.pk).update(user=None)
-        application = services.apply(self.user, what="Earlier request")
+        application = services.apply(self.user)
         Application.objects.filter(pk=application.pk).update(state=Application.State.REJECTED)
         Membership.objects.filter(pk=self.membership.pk).update(user=self.user)
         response = self.client.get("/community/slack/")
@@ -245,4 +244,4 @@ class AlreadyMemberEntryPointTests(TestCase):
         response = self.client.get("/community/slack/")
         self.assertNotContains(response, "Open Slack", status_code=response.status_code)
         with self.assertRaises(PermissionDenied):
-            services.apply(self.user, what="Synthetic bio")
+            services.apply(self.user)

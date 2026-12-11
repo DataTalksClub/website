@@ -99,16 +99,14 @@ def test_course_registration_with_email_confirm_journey(page: Page, live_server,
         panel.locator('input[name="accepted_newsletter"]').check()
 
         panel.locator("[data-registration-submit]").click()
-        # The shared onboarding entrance (issue #670): the three questions,
-        # then the emailed link.
+        # The shared onboarding entrance (issue #670): the profile step (a
+        # short bio and optional links, intake 2955fb98), then the emailed link.
         expect(page).to_have_url(f"{live_server.url}/onboarding/course/")
         expect(
             page.get_by_role("heading", name="Register for Core Registration Zoomcamp", level=1)
         ).to_be_visible()
         expect(page.locator("#id_email")).to_have_value(learner_email)
-        page.get_by_label("Who are you?").fill("A core journey learner")
-        page.get_by_label("What do you do?").fill("Synthetic pipelines")
-        page.get_by_label("Where do you work or study?").fill("Synthetic University")
+        page.get_by_label("Short bio").fill("Synthetic pipelines")
         page.get_by_role("button", name="Register", exact=True).click()
         expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
         expect(page.get_by_text(learner_email).first).to_be_visible()

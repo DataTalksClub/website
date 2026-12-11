@@ -58,10 +58,9 @@ class Base(TestCase):
         self.applicant = self.person("li-applicant")
         self.staff = self.person("li-reviewer", staff=True)
         self.grant(self.staff, "review_applications")
-        self.answers = {"who": "Synthetic", "work": "Synthetic workplace", "what": "Data"}
 
     def apply(self, user=None):
-        return services.apply(user or self.applicant, **self.answers)
+        return services.apply(user or self.applicant)
 
     def submitted(self, user=None):
         application = self.apply(user)
@@ -114,9 +113,7 @@ class CodeTests(Base):
     def test_a_stored_code_is_kept_exactly_as_shown(self):
         # A request that already showed a code (any earlier scheme) keeps it,
         # case and all, on every later read and resubmission.
-        application = Application.objects.create(
-            user=self.applicant, who="Synthetic", work="Synthetic", what="Synthetic"
-        )
+        application = Application.objects.create(user=self.applicant)
         LinkedInEvidence.objects.create(application=application, code="DTC-Ab3kQ9")
         self.assertEqual(services.linkedin_code(self.applicant).code, "DTC-Ab3kQ9")
         services.submit_linkedin(self.applicant, post_url=POST)
@@ -138,9 +135,7 @@ class CodeTests(Base):
         )
 
     def test_an_older_request_gets_a_code_only_by_post(self):
-        application = Application.objects.create(
-            user=self.applicant, who="Synthetic", work="Synthetic", what="Synthetic"
-        )
+        application = Application.objects.create(user=self.applicant)
         page = self.page()
         self.assertContains(page, "Get my verification code")
         self.assertFalse(LinkedInEvidence.objects.exists())  # GET never mints.
