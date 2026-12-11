@@ -42,6 +42,12 @@
     });
     if (dialog.hasAttribute("data-register-auto-open")) {
       openDialog(dialog, null);
+      /* A ?registered= error outcome opens its dialog on page load: the
+         summary it carries takes focus, the way the shared focus-on-load
+         hook focuses an outcome notice (which only fires when focus is
+         still idle, and the modal has just moved it). */
+      var summary = dialog.querySelector("[data-focus-error-summary]");
+      if (summary) summary.focus();
     }
   }
 

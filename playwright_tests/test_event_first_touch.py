@@ -58,10 +58,15 @@ def test_unconfirmed_member_waits_on_the_email_link(
     )
     page.set_viewport_size({"width": width, "height": height})
     page.goto(f"{live_server.url}{path}")
-    consent = page.locator('form.event-register-one-click input[name="newsletter_consent"]')
+    # A signed-in member registers in one click, inside the registration modal.
+    page.get_by_test_id("event-register-open").click()
+    dialog = page.locator("dialog#event-register-dialog")
+    expect(dialog).to_be_visible()
+    one_click = dialog.locator("form.event-register-one-click")
+    consent = one_click.locator('input[name="newsletter_consent"]')
     if consent.count():
         consent.first.check()
-    page.locator("form.event-register-one-click button[type=submit]").first.click()
+    one_click.locator('button[type=submit]').click()
     page.wait_for_load_state()
 
     pending = page.locator(".event-register-pending")

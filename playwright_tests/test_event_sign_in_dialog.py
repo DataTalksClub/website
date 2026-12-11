@@ -76,18 +76,20 @@ def test_log_in_to_register_opens_a_dialog_and_signs_in_on_the_event(
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
 
     page.goto(f"{live_server.url}{event_path}")
+    # The no-JS path: the Sign in link in the registration modal goes to the
+    # login page, coming back to this event.
+    assert_accessible_page(page, f"event registration card {suffix}")
     # The registration form lives in a modal: open it, then the Sign in link
     # inside it opens the sign-in dialog.
     page.get_by_role("button", name="Register for this event").click()
     register_dialog = page.locator("dialog#event-register-dialog")
     expect(register_dialog).to_be_visible()
     trigger = register_dialog.get_by_role("link", name="Sign in")
-    # The no-JS path: the login page, coming back to this event.
+    # The link's own href (the login page, back to this event) is the no-JS path.
     expect(trigger).to_have_attribute("href", f"/accounts/login/?next={quote(event_path, safe='')}")
     dialog = page.locator("dialog#event-sign-in")
     expect(dialog).not_to_be_visible()
 
-    assert_accessible_page(page, f"event registration card {suffix}")
     trigger.click()
     expect(dialog).to_be_visible()
     expect(dialog).to_have_attribute("aria-labelledby", "event-sign-in-title")

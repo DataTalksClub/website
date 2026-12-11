@@ -104,6 +104,10 @@ def test_event_series_core_journey_desktop_and_mobile(page: Page, live_server) -
     )
     expect(series_dialog.locator("form.series-register-email")).to_be_visible()
     page.screenshot(path=str(screenshots_dir / "series-dialog.png"), full_page=False)
+    # Esc closes the modal and gives focus back to the Register trigger.
+    page.keyboard.press("Escape")
+    expect(series_dialog).not_to_be_visible()
+    expect(register).to_be_focused()
     expect(page.get_by_test_id("series-upcoming-section")).to_contain_text(upcoming.title)
     expect(page.get_by_test_id("series-past-section")).to_contain_text(past.title)
     page.screenshot(path=str(screenshots_dir / "series-desktop.png"), full_page=True)

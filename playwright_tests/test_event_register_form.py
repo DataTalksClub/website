@@ -17,7 +17,11 @@ from django.utils import timezone
 from playwright.sync_api import Page, ViewportSize, expect
 
 from events.identity import canonical_detail_path, create_event_identity
-from playwright_tests.accessibility_support import assert_accessible_page
+from playwright_tests.accessibility_support import (
+    assert_accessible_page,
+    axe_issues,
+    control_state_issues,
+)
 from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
@@ -27,6 +31,12 @@ SCREENSHOTS = Path(".tmp/screenshots/event-register-form")
 # blur the field, re-running that gate), so the server's own checks are reached
 # by submitting the form directly, past the browser's validation.
 SUBMIT_PAST_BROWSER_CHECKS = "f => { f.noValidate = true; f.requestSubmit(); }"
+
+
+def _assert_accessible_dialog(page: Page, state: str) -> None:
+    # The page behind an open modal dialog is inert (so its skip link cannot
+    # take focus); the dialog itself answers to axe and the control-state checks.
+    assert axe_issues(page, state) + control_state_issues(page, state) == []
 
 
 def _event_path(*, title: str, days: int) -> str:
@@ -46,9 +56,19 @@ def _event_path(*, title: str, days: int) -> str:
 
 
 def _settle(page: Page, dark: bool, name: str) -> None:
+    # An open registration modal makes the page behind it (including the
+    # theme toggle) inert: close it for the toggle, then open it again for
+    # the screenshot.
+    dialog = page.locator("dialog#event-register-dialog")
+    was_open = dialog.is_visible()
+    if was_open:
+        page.keyboard.press("Escape")
     dark_on = page.evaluate("document.body.classList.contains('dark')")
     if dark_on != dark:
         page.locator("#dark-mode-toggle").first.click()
+    if was_open:
+        page.get_by_test_id("event-register-open").click()
+        expect(dialog).to_be_visible()
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     page.locator("#event-register-heading").scroll_into_view_if_needed()
     page.screenshot(path=SCREENSHOTS / f"{name}.png")
@@ -95,10 +115,11 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     expect(page.locator("dialog#event-register-dialog")).not_to_be_visible()
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=SCREENSHOTS / f"closed-{suffix}-{theme}.png")
+    assert_accessible_page(page, f"event register closed {suffix} {theme}")
     closed_trigger.click()
     dialog = page.locator("dialog#event-register-dialog")
     expect(dialog).to_be_visible()
-    expect(dialog).to_have_attribute("aria-labelledby", "event-register-heading")
+    expect(dialog).to_have_attribute("aria-labelledby", "event-register-dialog-title")
     assert dialog.evaluate("d => d.matches(':modal')")
     assert dialog.evaluate("d => d.contains(document.activeElement)")
     form = dialog.locator("form.event-register-form")
@@ -118,7 +139,7 @@ def test_event_register_form_states_use_the_shared_form_primitives(
         "e => e.getBoundingClientRect().width"
     ) == pytest.approx(24, abs=1)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    assert_accessible_page(page, f"event register empty {suffix} {theme}")
+    _assert_accessible_dialog(page, f"event register empty {suffix} {theme}")
 
     # Register stays disabled until the form can succeed: a valid-looking email
     # and the newsletter agreement.
@@ -143,7 +164,7 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     expect(email).to_have_attribute("aria-invalid", "true")
     expect(page.locator("#id_reg_email-error")).to_contain_text("Please enter a valid email")
     _settle(page, dark, f"invalid-email-{suffix}-{theme}")
-    assert_accessible_page(page, f"event register invalid {suffix} {theme}")
+    _assert_accessible_dialog(page, f"event register invalid {suffix} {theme}")
 
     # Registering means agreeing to the newsletter; the server enforces it too.
     email.fill("event-form@example.com")
@@ -155,7 +176,7 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     expect(summary.get_by_role("link")).to_have_attribute("href", "#id_reg_newsletter_consent")
     expect(page.locator("#id_reg_newsletter_consent")).to_have_attribute("aria-invalid", "true")
     _settle(page, dark, f"newsletter-required-{suffix}-{theme}")
-    assert_accessible_page(page, f"event register newsletter {suffix} {theme}")
+    _assert_accessible_dialog(page, f"event register newsletter {suffix} {theme}")
 
     # A valid email with the agreement goes on to the onboarding questionnaire
     # (issue #670); the seat is taken only when its emailed link is confirmed.
@@ -193,14 +214,12 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     profile.dark_mode = dark
     profile.save(update_fields=["dark_mode"])
     page.reload()
-    # A signed-in member registers in one click, inside the modal too.
-    member_trigger = page.get_by_test_id("event-register-open")
-    expect(member_trigger).to_be_visible()
-    expect(member_trigger).to_have_text("Register")
-    member_trigger.click()
-    expect(dialog).to_be_visible()
-    expect(page.locator(".event-register-one-click")).to_be_visible()
-    expect(page.locator(".event-register-who-email")).to_have_text("event-form@example.com")
+    # The confirmed seat is remembered: the notice stays, still in place of
+    # any form, now for the signed-in member.
+    notice = page.get_by_role("alert").filter(has_text="You're registered")
+    expect(notice).to_be_visible()
+    expect(page.locator("#event-register-email-form")).to_have_count(0)
+    expect(page.locator("dialog#event-register-dialog")).to_have_count(0)
     _settle(page, dark, f"registered-{suffix}-{theme}")
     assert_accessible_page(page, f"event register ok {suffix} {theme}")
 

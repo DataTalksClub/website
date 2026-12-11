@@ -201,9 +201,8 @@ def test_closed_event_landing_confirms_the_email(page: Page, live_server, width)
     page.set_viewport_size({"width": width, "height": 900})
     _no_banner(page, live_server)
     page.goto(live_server.url + path)
-    reveal = page.locator("[aria-controls=event-register-email-form]")
-    if reveal.count() and reveal.first.is_visible():
-        reveal.first.click()
+    # The registration form lives in the modal: open it first.
+    page.get_by_test_id("event-register-open").click()
     form = page.locator("#event-register-email-form")
     form.locator("input[name=email]").fill(email)
     form.locator("input[name=newsletter_consent]").check()

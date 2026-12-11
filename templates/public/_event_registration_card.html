@@ -191,7 +191,7 @@
         {% endcomment %}
         {% event_signup_form event as event_form %}
         {% with viewer_name=request.user.get_full_name|default:request.user.email %}
-          {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-heading" register_trigger_label="Register" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="oneclick" register_viewer_first_name=request.user.first_name register_viewer_name=viewer_name register_viewer_email=request.user.email register_form=event_form register_action=event.public_path|add:"/register" register_csrf=True register_skip="email,display_name" register_submit_label="Register" register_form_id="event-register-one-click-form" register_form_class="event-register-form event-register-one-click" register_outcome=registered %}
+          {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-dialog-title" register_trigger_label="Register" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="oneclick" register_viewer_first_name=request.user.first_name register_viewer_name=viewer_name register_viewer_email=request.user.email register_form=event_form register_action=event.public_path|add:"/register" register_csrf=True register_skip="email,display_name" register_submit_label="Register" register_form_id="event-register-one-click-form" register_form_class="event-register-form event-register-one-click" register_outcome=registered %}
         {% endwith %}
       {% else %}
         {% comment %}
@@ -201,7 +201,7 @@
           error outcome opens this dialog carrying its errors.
         {% endcomment %}
         {% event_signup_form event as event_form %}
-        {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-heading" register_trigger_label="Register for this event" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="email" register_form=event_form register_action=event.public_path|add:"/register" register_submit_label="Register" register_form_id="event-register-email-form" register_form_class="event-register-form event-register-email" register_login_providers=event_login_providers register_login_url=account_login_url register_sign_in_dialog=True register_sign_in_title="Log in to register" register_outcome=registered %}
+        {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-dialog-title" register_trigger_label="Register for this event" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="email" register_form=event_form register_action=event.public_path|add:"/register" register_submit_label="Register" register_form_id="event-register-email-form" register_form_class="event-register-form event-register-email" register_login_providers=event_login_providers register_login_url=account_login_url register_sign_in_dialog=True register_sign_in_title="Log in to register" register_outcome=registered %}
       {% endif %}
     {% endif %}
     {% if event_state == "upcoming" and not request.user.is_authenticated %}
