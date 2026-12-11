@@ -287,6 +287,26 @@ def retry_event_qna_provision(
         )
 
 
+def open_draft_room_on_publish(event: Event, *, using: str = DEFAULT_DB_ALIAS) -> bool:
+    """Open the event's own draft room when the event is published.
+
+    A room created before 2026-12-05 was left in ``draft``; publishing its event
+    must not leave the public page without a Q&A.  Only the room the event
+    resolves to is opened (a shared series room is left to its series), and an
+    event with no room is left alone.  Returns whether a room was opened.
+    """
+
+    session = EventQnaSession.objects.using(using).filter(event_id=event.pk).first()
+    if session is None or session.state != EventQnaSession.State.DRAFT:
+        return False
+    room = resolve_qna_room(event, using=using)
+    if room is None or room.session.pk != session.pk:
+        return False
+    with transaction.atomic(using=using):
+        _transition_locked(session, EventQnaSession.State.OPEN)
+    return True
+
+
 def open_draft_sessions_of_upcoming_events(
     *,
     apply: bool,

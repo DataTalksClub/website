@@ -391,7 +391,11 @@ def _publish(event: Event) -> Event:
         require_publishable(event)
     except EventNotPublishable as exc:
         raise EventAdminError(exc.messages[0], code="event_not_publishable") from exc
-    return publish_event(event)
+    published = publish_event(event)
+    from event_qna.services import open_draft_room_on_publish
+
+    open_draft_room_on_publish(published)
+    return published
 
 
 def _sync_event_speakers(event: Event, speaker_shorts: list[str]) -> None:
