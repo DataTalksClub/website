@@ -1497,25 +1497,15 @@ class HomepageDesignReviewTests(TestCase):
         self.assertNotIn("Free Zoomcamps: intensive multi-week courses", hero)
         self.assertIn("Free Zoomcamps: intensive multi-week courses in data and AI", courses)
 
-    def test_course_cards_stack_consistently_and_never_end_a_line_on_a_dot(self) -> None:
+    def test_course_cards_stack_consistently_and_never_start_a_line_on_a_dot(self) -> None:
         self.assertNotIn("min-height:", self.rule(self.home, ".course-card h3"))
         self.assertNotIn("min-height:", self.rule(self.home, ".course-cohort"))
         self.assertIn("margin-top: auto;", self.rule(self.home, ".course-link"))
         self.assertIn(
-            'content: "· " / "";', self.rule(self.home, ".course-facts span + span::before")
+            'content: " ·" / "";',
+            self.rule(self.home, ".course-facts span:not(:last-child)::after"),
         )
-        self.assertNotIn(":not(:last-child)::after", self.home)
-
-    def test_course_card_state_fact_opens_its_row_with_words_not_a_dot(self) -> None:
-        """The family's state is the last fact: its row carries no separator (owner, 2026-12-11)."""
-
-        state = self.rule(self.home, ".course-facts span:last-child")
-        self.assertIn("display: block;", state)
-        # "Next cohort starts Mon 18 January 2027" is wider than the card's row.
-        self.assertIn("white-space: normal;", state)
-        self.assertIn(
-            "content: none;", self.rule(self.home, ".course-facts span:last-child::before")
-        )
+        self.assertNotIn("span + span::before", self.home)
 
     def test_every_band_heading_shares_one_size(self) -> None:
         band = self.rule(self.design_system, ".band-head h2")
