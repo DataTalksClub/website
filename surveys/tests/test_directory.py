@@ -165,6 +165,16 @@ class ResultsGateTests(TestCase):
         self.assertContains(page, "6 responses")
         self.assertContains(page, "Synthetic DS: 6")
 
+    def test_pending_switches_to_results_without_a_stale_cache(self):
+        # Publishing results flips the same address from pending to aggregate, so
+        # neither the directory nor the results address may be cached at the edge.
+        survey = make_survey("community-survey-2098", status="closed")
+        for page in (self.client.get(reverse("surveys:directory")), self.results(survey.slug)):
+            self.assertIn("no-store", page["Cache-Control"])
+            self.assertNotIn("public", page["Cache-Control"])
+        Survey.objects.filter(pk=survey.pk).update(results_public=True)
+        self.assertTemplateUsed(self.results(survey.slug), "surveys/results.html")
+
     def test_drafts_and_other_surveys_have_no_results_page(self):
         make_survey("community-survey-draft", status="draft")
         make_survey("community-survey-empty", status="open", version=False)
