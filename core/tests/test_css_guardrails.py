@@ -10,6 +10,8 @@ What to do when a check fails is in _docs/design/design-system.md#css-guardrails
 
 from __future__ import annotations
 
+import re
+
 from django.test import SimpleTestCase
 
 from test_support import css_audit
@@ -419,4 +421,38 @@ class CssGuardrailTests(SimpleTestCase):
             "fake-mono uppercase/tracked UI labels (text-transform: uppercase, "
             "especially with wide letter-spacing >= 0.06em) are banned in UI chrome "
             "outside genuine certificate art; use normal readable --font-sans labels",
+        )
+
+    def test_chapter_seam_stays_between_sections(self) -> None:
+        """The chapter divider never overlaps content: the shared
+        `.page-chapter + .page-chapter` seam keeps its top border and the
+        spacing above it, and no chapter or panel rule pulls content upward
+        over a border with a negative top margin."""
+
+        seams = [
+            rule
+            for rule in css_audit.rules(
+                css_audit.stylesheet_text("core/static/core/css/design-system.css")
+            )
+            if rule.selector == ".page-chapter + .page-chapter" and not rule.context
+        ]
+        self.assertEqual(len(seams), 1, "the shared chapter seam must stay one rule")
+        decls = dict(css_audit.declarations(seams[0].body))
+        self.assertIn("var(--seam)", decls.get("border-top", ""))
+        self.assertTrue(decls.get("margin-top"), "the seam needs space above it")
+        self.assertTrue(decls.get("padding-top"), "the seam needs space below it")
+        lifted = [
+            f"{path}: {rule.selector} {{ {name}: {value} }}"
+            for path in css_audit.css_sources()
+            for rule in css_audit.rules(css_audit.stylesheet_text(path))
+            if "page-chapter" in rule.selector or "panel" in rule.selector
+            for name, value in css_audit.declarations(rule.body)
+            if name in ("margin-top", "margin-block", "margin-block-start")
+            and re.match(r"-\s*[^0\s]", value)
+        ]
+        self.assertEqual(
+            lifted,
+            [],
+            "no chapter or panel may carry a negative top margin: content must "
+            "never slide up over a section divider",
         )

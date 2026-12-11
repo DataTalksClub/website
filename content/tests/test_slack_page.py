@@ -121,6 +121,39 @@ class SlackPageTests(TestCase):
         self.assertIn("Create a free account", closing)
         self.assertNotIn("/accounts/login/", closing)
 
+    def test_the_closing_panel_keeps_the_chapter_seam_between_sections(self) -> None:
+        """The divider never overlaps the panel: it is the chapter section's
+        own top border, and the panel lives inside that section."""
+
+        main = self.body[self.body.index("<main") : self.body.index("</main>")]
+        # The closing panel follows the rules chapter: the seam reads between
+        # sections, never across content.
+        self.assertLess(main.index("slack-rules-heading"), main.index("slack-close-heading"))
+        match = re.search(
+            r'<section class="slack-chapter page-chapter" '
+            r'aria-labelledby="slack-close-heading">(.*?)</section>',
+            main,
+            re.S,
+        )
+        self.assertIsNotNone(match, "no closing chapter section holding the panel")
+        assert match is not None
+        closing = match.group(1)
+        self.assertIn("slack-close-panel", closing)
+        self.assertIn('id="slack-close-heading"', closing)
+        # The seam itself is the shared `.page-chapter` rule in the design
+        # system (pinned by the CSS guardrails); the page must not override it
+        # away for the closing section or lift the panel over it.  The one
+        # intentional exception is the full-bleed cream band
+        # (`.slack-who + .slack-chapter`), which names no closing selector.
+        style = re.search(r"<style>(.*?)</style>", self.body, re.S)
+        self.assertIsNotNone(style, "no inline page stylesheet")
+        assert style is not None
+        rules = style.group(1)
+        self.assertNotRegex(rules, r"slack-close[^{]*\{[^}]*border-top:\s*0")
+        self.assertNotRegex(rules, r"slack-close[^{]*\{[^}]*padding-top:\s*0")
+        self.assertNotRegex(rules, r"slack-close-panel[^{]*\{[^}]*margin-top:\s*-")
+        self.assertNotRegex(rules, r"slack-chapter[^{]*\{[^}]*margin-top:\s*-")
+
     def test_every_benefit_channel_is_a_chip_holding_a_mono_literal(self) -> None:
         """A channel name is a literal, so it keeps the system's `.mono-code` voice."""
 
