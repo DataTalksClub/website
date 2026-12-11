@@ -74,6 +74,86 @@ class ProjectDescriptionMarkdownTests(ProjectViewTestBase):
         self.assertGreater(content.index("Course Project</h2>"), header_end)
 
 
+class ProjectBriefSectionLinkTests(ProjectViewTestBase):
+    """A brief copied from the course repository links its own sections the GitHub way."""
+
+    def brief(self, description):
+        self.project.description = description
+        self.project.save()
+        return self.client.get(self.project_url())
+
+    def test_links_to_the_briefs_own_sections_land_on_them(self):
+        response = self.brief(
+            "## Two tracks\n\n"
+            "Meet the [Standard requirements](#standard-requirements).\n\n"
+            "## Standard requirements\n\n"
+            "Use **at least 2 GPU media models**.\n\n"
+            "## Review\n\n"
+            "For Standard capstones, use the [11-area peer-review rubric](#peer-review-rubric).\n\n"
+            "## Peer-review rubric\n\n"
+            "**Problem description**\n\n"
+            "* 0: no description.\n"
+        )
+
+        self.assertContains(
+            response, '<h2 id="standard-requirements">Standard requirements</h2>', html=True
+        )
+        self.assertContains(
+            response, '<h2 id="peer-review-rubric">Peer-review rubric</h2>', html=True
+        )
+        # The link is the one that was authored, and it has exactly one target.
+        self.assertContains(
+            response, '<a href="#peer-review-rubric">11-area peer-review rubric</a>', html=True
+        )
+        content = response.content.decode()
+        self.assertEqual(content.count('id="peer-review-rubric"'), 1)
+        self.assertEqual(content.count('id="standard-requirements"'), 1)
+        # A heading nothing links to stays as the renderer emitted it.
+        self.assertContains(response, "<h2>Review</h2>", html=True)
+
+    def test_headings_stay_plain_when_the_brief_links_to_no_section(self):
+        response = self.brief(
+            "## Course Project\n\nSee [the criteria](https://datatalks.club/).\n\n## Review\n"
+        )
+
+        self.assertContains(response, "<h2>Course Project</h2>", html=True)
+        self.assertContains(response, "<h2>Review</h2>", html=True)
+
+    def test_a_link_to_a_section_the_brief_lacks_gets_no_invented_target(self):
+        response = self.brief("## Review\n\nUse the [rubric](#peer-review-rubric).\n\n## Records\n")
+
+        self.assertContains(response, '<a href="#peer-review-rubric">rubric</a>', html=True)
+        self.assertNotContains(response, 'id="peer-review-rubric"')
+        self.assertContains(response, "<h2>Records</h2>", html=True)
+
+    def test_repeated_headings_take_githubs_numbering(self):
+        response = self.brief(
+            "See [the rubric](#rubric) and [the second](#rubric-1).\n\n"
+            "## Rubric\n\n## Rubric\n\n## Rubric\n"
+        )
+
+        self.assertContains(response, '<h2 id="rubric">Rubric</h2>', html=True)
+        self.assertContains(response, '<h2 id="rubric-1">Rubric</h2>', html=True)
+        # The third heading is only reachable as #rubric-2, which nothing links to.
+        self.assertEqual(response.content.decode().count("<h2>Rubric</h2>"), 1)
+
+    def test_a_numbered_name_is_never_given_to_two_headings(self):
+        response = self.brief(
+            "See [the second](#rubric-1).\n\n## Rubric\n\n## Rubric\n\n## Rubric 1\n"
+        )
+
+        content = response.content.decode()
+        self.assertIn('<h2 id="rubric-1">Rubric</h2>', content)
+        self.assertEqual(content.count('id="rubric-1"'), 1)
+
+    def test_a_heading_outside_the_ascii_fragment_alphabet_gets_no_id(self):
+        response = self.brief("See [the rubric](#rubrik-übersicht).\n\n## Rubrik – Übersicht\n")
+
+        # The sanitizer percent-encodes the fragment, so no heading can be named by it.
+        self.assertContains(response, 'href="#rubrik-%C3%BCbersicht"')
+        self.assertContains(response, "<h2>Rubrik – Übersicht</h2>", html=True)
+
+
 class ProjectCriteriaLinkTests(ProjectViewTestBase):
     def criteria_url(self):
         return reverse(

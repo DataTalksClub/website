@@ -8,10 +8,16 @@ its instructions document (``instructions_url``, the same file on GitHub), a
 relative link is resolved against it, so ``../../projects/README.md`` lands on
 the repository file the author meant.  Without that base there is nowhere
 truthful to point, so the link is dropped and its label kept as plain text.
+
+A link to the document's own section (``[rubric](#peer-review-rubric)``) is a
+different matter: its target is rendered further down this same page.  The
+course Markdown renderer emits plain headings, so the brief's headings gain an
+``id`` -- but only the ones the brief links to.
 """
 
 from __future__ import annotations
 
+import html
 import re
 from urllib.parse import urljoin, urlparse
 
@@ -65,6 +71,57 @@ def resolve_relative_links(markdown_text: str, instructions_url: str | None) -> 
     return _MARKDOWN_LINK_RE.sub(replace, markdown_text)
 
 
+_FRAGMENT_HREF_RE = re.compile(r'<a\b[^>]*\bhref="#(?P<fragment>[^"]+)"')
+_HEADING_RE = re.compile(r"<(?P<level>h[1-6])>(?P<body>.*?)</(?P=level)>", re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
+# What GitHub keeps of a heading when it names its fragment: letters, digits,
+# hyphen and underscore, with spaces turned into hyphens.
+_UNSLUGGED_RE = re.compile(r"[^\w\- ]")
+_FRAGMENT_RE = re.compile(r"[a-z0-9_-]+")
+
+
+def _heading_fragment(body: str) -> str | None:
+    """The fragment GitHub gives a heading whose rendered text is ``body``.
+
+    ``Peer-review rubric`` is ``peer-review-rubric`` there, the fragment the
+    brief's own link carries.  ``None`` for anything that is not a plain
+    ASCII fragment: such a heading never gets an ``id``.
+    """
+    text = html.unescape(_TAG_RE.sub("", body))
+    slug = _UNSLUGGED_RE.sub("", text.lower()).replace(" ", "-")
+    return slug if _FRAGMENT_RE.fullmatch(slug) else None
+
+
+def _target_linked_headings(rendered: str) -> str:
+    """Give a heading its ``id`` when this brief links to its fragment.
+
+    The link and the heading are both left as authored; the only change is
+    the ``id`` that makes the jump land.  Repeated headings take GitHub's
+    numbering (``rubric``, ``rubric-1``, ``rubric-2``), which is what the
+    brief's links were written against, and no two headings share a name.
+    """
+    fragments = {match["fragment"] for match in _FRAGMENT_HREF_RE.finditer(rendered)}
+    if not fragments:
+        return rendered
+    named: set[str] = set()
+
+    def replace(match: re.Match[str]) -> str:
+        base = _heading_fragment(match.group("body"))
+        if base is None:
+            return match.group(0)
+        fragment, repeat = base, 0
+        while fragment in named:
+            repeat += 1
+            fragment = f"{base}-{repeat}"
+        named.add(fragment)
+        if fragment not in fragments:
+            return match.group(0)
+        level = match.group("level")
+        return f'<{level} id="{fragment}">{match.group("body")}</{level}>'
+
+    return _HEADING_RE.sub(replace, rendered)
+
+
 def project_description_html(project) -> SafeString:
     """The project's description as sanitized HTML, or "" when it has none."""
 
@@ -72,4 +129,5 @@ def project_description_html(project) -> SafeString:
     if not description:
         return mark_safe("")
     resolved = resolve_relative_links(description, project.instructions_url)
-    return mark_safe(render_markdown(resolved))  # noqa: S308 -- sanitised by render_markdown
+    rendered = render_markdown(resolved)
+    return mark_safe(_target_linked_headings(rendered))  # noqa: S308 -- sanitised by render_markdown
