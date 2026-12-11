@@ -235,6 +235,22 @@ style (banner-generator's deployed renderer, `BANNER_GENERATOR_URL` +
   dtc events message <event> --subject "Update" --body-file ./msg.txt --audience confirmed
   ```
   `--audience` supports `confirmed` (default), `attended`, or `all_active`.
+- **Message only the people registered before a schedule change** (a reschedule notice):
+  add `--registered-before` with the instant the event's time changed, taken from that
+  change's audit record (`events.admin.updated`), as an ISO 8601 datetime with an explicit
+  UTC offset:
+  ```bash
+  dtc events message <event> --subject "New time" --body-file ./msg.txt --audience confirmed --registered-before 2026-12-10T14:32:05Z --dry-run
+  dtc events message <event> --subject "New time" --body-file ./msg.txt --audience confirmed --registered-before 2026-12-10T14:32:05Z
+  ```
+  It keeps the selected `--audience`'s registrants whose registration was created before
+  that instant (exclusive) and drops everyone who registered at or after it, whatever their
+  status is now. `2026-12-10T15:32:05` (no offset), a bare date and `-00:00` (unknown
+  offset) are refused rather than guessed; write `Z` or an offset such as `+01:00`. The
+  preview and the receipt echo the cutoff in UTC as `registered_before` next to
+  `recipient_count`, and carry a count, never an address. Without the flag nothing changes.
+  A send with the flag first reads the same preview and stops without sending when the
+  server does not confirm the cutoff.
 
 ---
 

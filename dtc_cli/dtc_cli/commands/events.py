@@ -914,6 +914,33 @@ def events_import_attendance(
     )
 
 
+def _scoped_message_result(
+    result: dict[str, Any], registered_before: str, *, sending: bool
+) -> None:
+    """Check that the server applied ``registered_before`` to this message.
+
+    A server that predates the cutoff ignores the field and messages the whole
+    audience, so a reply that does not echo the cutoff, or echoes another
+    instant, is an error rather than a preview or a receipt to trust.
+    """
+    echoed = result.get("registered_before")
+    try:
+        same_instant = isinstance(echoed, str) and datetime.fromisoformat(
+            echoed
+        ) == datetime.fromisoformat(registered_before)
+    except ValueError:
+        same_instant = False
+    if same_instant:
+        return
+    state = "Nothing was sent." if not sending else "Check the server before retrying."
+    raise click.ClickException(
+        "The server did not confirm --registered-before "
+        f"{registered_before!r} (it replied {echoed!r}): it may predate the option and "
+        f"message the whole audience. {state} Update the site, or drop the flag to "
+        "message everyone deliberately."
+    )
+
+
 @events.command("message")
 @click.argument("event")
 @click.option("--subject", required=True)
@@ -928,6 +955,18 @@ def events_import_attendance(
     type=click.Choice(["confirmed", "attended", "all_active"]),
     default="confirmed",
 )
+@click.option(
+    "--registered-before",
+    metavar="DATETIME",
+    default=None,
+    help=(
+        "Only registrants whose registration was created before this instant "
+        "(exclusive), such as everyone already registered when the event was "
+        "rescheduled. An ISO 8601 datetime with an explicit UTC offset, e.g. "
+        "2026-12-10T14:32:05Z or 2026-12-10T15:32:05+01:00; a time without an "
+        "offset is refused. Omit it to message the whole audience."
+    ),
+)
 @click.option("--dry-run", is_flag=True, help="Preview recipient count without sending.")
 def events_message(
     event: str,
@@ -935,6 +974,7 @@ def events_message(
     body: str | None,
     body_file: Path | None,
     audience: str,
+    registered_before: str | None,
     dry_run: bool,
 ) -> None:
     """Send an email message to event registrants."""
@@ -947,17 +987,30 @@ def events_message(
     else:
         raise click.UsageError("Provide --body or --body-file.")
     event_ref = _event_ref(event)
-    emit(
-        get_client().post(
-            f"{API}/events/{event_ref}/message",
-            json_body={
-                "subject": subject,
-                "body": body_text,
-                "audience": audience,
-                "dry_run": dry_run,
-            },
+    request: dict[str, Any] = {
+        "subject": subject,
+        "body": body_text,
+        "audience": audience,
+    }
+    if registered_before is not None:
+        request["registered_before"] = registered_before
+    client = get_client()
+    path = f"{API}/events/{event_ref}/message"
+    if registered_before is not None and not dry_run:
+        # The same selection as the preview, read once before the send, so a
+        # server that would ignore the cutoff is caught by a request that
+        # cannot send anything.
+        preview = client.post(path, json_body={**request, "dry_run": True})
+        _scoped_message_result(preview, registered_before, sending=False)
+        click.echo(
+            f"Scoped preview: {preview.get('recipient_count')} recipient(s) registered "
+            f"before {preview['registered_before']}. Sending.",
+            err=True,
         )
-    )
+    result = client.post(path, json_body={**request, "dry_run": dry_run})
+    if registered_before is not None:
+        _scoped_message_result(result, registered_before, sending=not dry_run)
+    emit(result)
 
 
 @events.command("reminders")

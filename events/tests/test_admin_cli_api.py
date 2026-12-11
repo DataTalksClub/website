@@ -5,20 +5,25 @@ from __future__ import annotations
 import base64
 import json
 import uuid
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from community_base.events.models import Event, EventRegistration
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
 from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
 from core.configuration import set_operational_setting
+from core.models import AuditEvent
+from events.admin_services import create_event, create_speaker
 from management_auth.constants import DEFAULT_CREDENTIAL_LIFETIME, DIGEST_ALGORITHM, DIGEST_VERSION
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.services import create_principal
 from management_auth.tokens import encode_secret, generate_token
 from test_support.event_pictures import TEST_PICTURE_PAYLOAD
+
+from .test_publication import _payload
 
 User = get_user_model()
 
@@ -792,3 +797,218 @@ class EventAdminAPITests(TestCase):
         self.assertEqual(public_resp.status_code, 200)
         self.assertContains(public_resp, "Full event description.")
         self.assertContains(public_resp, payload["banner_url"])
+
+
+class EventMessageRegisteredBeforeTests(TestCase):
+    """``registered_before`` narrows a message to registrations created before a cutoff."""
+
+    # 14:32:05 UTC on 10 December 2026, the moment an event's schedule changed.
+    cutoff = datetime(2026, 12, 10, 14, 32, 5, tzinfo=UTC)
+
+    def setUp(self) -> None:
+        synchronize_studio_roles()
+        self.operator = User.objects.create_user(
+            username="message-op",
+            email="message-op@dtcdev.click",
+            password="pw",
+            is_staff=True,
+        )
+        set_single_studio_role(self.operator, "event_operator")
+        principal = create_principal(
+            kind=APIPrincipal.Kind.HUMAN,
+            name="Message Operator",
+            identity_snapshot="message-op",
+            user=self.operator,
+            created_by=self.operator,
+        )
+        role_group = self.operator.groups.first()
+        assert role_group is not None
+        principal.permissions.set(role_group.permissions.all())
+        generated = generate_token()
+        APICredential.objects.create(
+            principal=principal,
+            name="test-token",
+            prefix=generated.prefix,
+            digest_algorithm=DIGEST_ALGORITHM,
+            digest_version=DIGEST_VERSION,
+            secret_digest=encode_secret(generated.secret),
+            scopes=["events.manage.message"],
+            expires_at=timezone.now() + DEFAULT_CREDENTIAL_LIFETIME,
+            created_by=self.operator,
+        )
+        self.auth_headers = {"Authorization": f"Bearer {generated.raw}"}
+        self.client = Client()
+
+        create_speaker({"short": "alexeygrigorev", "name": "Alexey Grigorev"})
+        created = create_event(_payload(title="Rescheduled Webinar", publish=False))["event"]
+        self.event_id = created["id"]
+        self.event = Event.objects.get(content_id=self.event_id)
+        self._seat("before", EventRegistration.Status.CONFIRMED, self.cutoff - timedelta(seconds=1))
+        self._seat("at", EventRegistration.Status.CONFIRMED, self.cutoff)
+        self._seat("after", EventRegistration.Status.CONFIRMED, self.cutoff + timedelta(seconds=1))
+        self._seat("cancelled", EventRegistration.Status.CANCELLED, self.cutoff - timedelta(days=1))
+        self._seat("attended", EventRegistration.Status.ATTENDED, self.cutoff - timedelta(days=2))
+        self._seat(
+            "pending",
+            EventRegistration.Status.PENDING_VERIFICATION,
+            self.cutoff - timedelta(days=2),
+        )
+        # Registered before the change, email verified after it: still registered before.
+        self._seat(
+            "late-confirm", EventRegistration.Status.CONFIRMED, self.cutoff - timedelta(hours=1)
+        )
+        EventRegistration.objects.filter(normalized_email="late-confirm@example.invalid").update(
+            verified_at=self.cutoff + timedelta(hours=1)
+        )
+        # An earlier registration on another event is not this event's audience.
+        other = Event.objects.get(
+            content_id=create_event(_payload(title="Unchanged Webinar", publish=False))["event"][
+                "id"
+            ]
+        )
+        self._seat(
+            "elsewhere",
+            EventRegistration.Status.CONFIRMED,
+            self.cutoff - timedelta(days=3),
+            event=other,
+        )
+
+    def _seat(
+        self, name: str, status: str, created_at: datetime, *, event: Event | None = None
+    ) -> None:
+        email = f"{name}@example.invalid"
+        seat = EventRegistration.objects.create(
+            event=event or self.event,
+            original_email=email,
+            normalized_email=email,
+            status=status,
+        )
+        EventRegistration.objects.filter(pk=seat.pk).update(created_at=created_at)
+
+    def _message(self, **payload: object):
+        return self.client.post(
+            f"/api/v1/admin/events/{self.event_id}/message",
+            data=json.dumps({"subject": "New time", "body": "We moved the event.", **payload}),
+            content_type="application/json",
+            headers=self.auth_headers,
+        )
+
+    def test_preview_reaches_confirmed_registrants_created_before_the_cutoff(self) -> None:
+        # The same instant written with another offset is the same cutoff.
+        response = self._message(
+            dry_run=True, audience="confirmed", registered_before="2026-12-10T15:32:05+01:00"
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        self.assertEqual(result["dry_run"], True)
+        self.assertEqual(result["audience"], "confirmed")
+        self.assertEqual(result["registered_before"], "2026-12-10T14:32:05+00:00")
+        # before, attended and late-confirm: not the ones at or after the cutoff,
+        # not the cancelled or unverified ones, not another event's.
+        self.assertEqual(result["recipient_count"], 3)
+        self.assertEqual(result["sent"], 0)
+        self.assertNotIn("@", response.content.decode())
+
+    def test_send_uses_the_preview_selection_and_keeps_one_mail_per_recipient(self) -> None:
+        cutoff = "2026-12-10T14:32:05Z"
+        preview = self._message(dry_run=True, registered_before=cutoff).json()
+
+        with patch("events.admin_services.send_mail") as mock_send:
+            sent = self._message(dry_run=False, registered_before=cutoff)
+
+        self.assertEqual(sent.status_code, 200, sent.content)
+        self.assertEqual(mock_send.call_count, 3)
+        self.assertEqual(
+            sorted(call.args[3][0] for call in mock_send.call_args_list),
+            [
+                "attended@example.invalid",
+                "before@example.invalid",
+                "late-confirm@example.invalid",
+            ],
+        )
+        self.assertEqual({call.args[0] for call in mock_send.call_args_list}, {"New time"})
+        self.assertEqual(sent.json()["sent"], 3)
+        self.assertEqual(sent.json()["recipient_count"], preview["recipient_count"])
+        self.assertEqual(sent.json()["registered_before"], preview["registered_before"])
+
+    def test_missing_cutoff_keeps_the_whole_audience(self) -> None:
+        response = self._message(dry_run=True, audience="confirmed")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        # before, at, after, attended and late-confirm: everyone who is confirmed
+        # or attended today, as before the cutoff existed.
+        self.assertEqual(response.json()["recipient_count"], 5)
+        self.assertIsNone(response.json()["registered_before"])
+
+    def test_cutoff_combines_with_the_selected_audience(self) -> None:
+        active = self._message(
+            dry_run=True, audience="all_active", registered_before="2026-12-10T14:32:05Z"
+        )
+        attended = self._message(
+            dry_run=True, audience="attended", registered_before="2026-12-10T14:32:05Z"
+        )
+
+        self.assertEqual(active.json()["recipient_count"], 4)
+        self.assertEqual(attended.json()["recipient_count"], 1)
+
+    def test_studio_route_applies_the_same_cutoff(self) -> None:
+        from django.urls import reverse
+
+        from accounts.studio_test_support import authenticated_studio_client, make_studio_user
+
+        studio = authenticated_studio_client(
+            make_studio_user(username="studio-message-op", roles=("event_operator",))
+        )
+
+        response = studio.post(
+            reverse("studio:event-message", args=[self.event.content_id]),
+            {
+                "subject": "New time",
+                "body": "We moved the event.",
+                "dry_run": "true",
+                "registered_before": "2026-12-10T14:32:05Z",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["recipient_count"], 3)
+        self.assertEqual(response.json()["registered_before"], "2026-12-10T14:32:05+00:00")
+        self.assertEqual(response.json()["sent"], 0)
+
+    def test_malformed_or_ambiguous_cutoff_is_refused_before_any_send(self) -> None:
+        refused = [
+            "2026-12-10T14:32:05",  # no offset: which zone?
+            "2026-12-10",  # a date, not an instant
+            "2026-12-10T14:32:05-00:00",  # RFC 3339: the offset is unknown
+            "2026-12-10 14:32:05Z",  # not the ISO 8601 form
+            "2026-12-10T14:32:05Z+00:00",  # two offsets
+            "2026-12-10T14:32:05+25:00",  # not an offset
+            "2026-02-30T14:32:05Z",  # not a date
+            "2026-12-10T14:32:05.1234567Z",  # finer than a microsecond
+            "Europe/Berlin",  # a zone name, not an instant
+            "1734352225",  # a Unix timestamp
+            "",  # present but empty is not the default
+            " ",
+            None,
+            ["2026-12-10T14:32:05Z"],
+            20261210,
+        ]
+        with patch("events.admin_services.send_mail") as mock_send:
+            for value in refused:
+                with self.subTest(value=value):
+                    response = self._message(dry_run=False, registered_before=value)
+
+                    self.assertEqual(response.status_code, 400, response.content)
+                    error = response.json()["error"]
+                    self.assertEqual(error["code"], "validation_error")
+                    self.assertIn("registered_before", error["message"])
+                    self.assertIn("explicit UTC offset", error["message"])
+            mock_send.assert_not_called()
+        # The refused apply is still an audited management command.
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                action="events.admin.messaged", outcome=AuditEvent.Outcome.DENIED
+            ).count(),
+            len(refused),
+        )
