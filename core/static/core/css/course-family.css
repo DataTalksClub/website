@@ -310,6 +310,14 @@
   gap: var(--space-5);
 }
 
+/* The two ways to take it (``_family_join_cards.html``) are one row of
+   equal-height cards: the shorter one grows to its neighbour and keeps its
+   action at the foot.  An application course keeps its curated cards at
+   their own height (owner, 2026-12-11: "make the boxes unified"). */
+.family-way-card {
+  align-self: stretch;
+}
+
 .family-register-card .chip,
 .family-materials-card .chip {
   align-self: flex-start;
