@@ -4386,9 +4386,10 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
    badge (1 -> 2 -> 3) at top-left, optically balanced illustration on a
    shared baseline above a subtle rule, then the heading and description
    stacked flush-left.  Rendered through `core/_stage_cards.html` (which
-   loops over `core/_stage_card.html`) so the homepage's "Three stages of
-   a course" and every course family landing's "Three stages of the
-   course" share one component and one stylesheet. */
+   loops over `core/_stage_card.html`) so the homepage's "From following
+   tutorials to building your own projects." and every course family
+   landing's "Three stages of the course" share one component and one
+   stylesheet. */
 
 .stage-card {
   gap: var(--space-3);

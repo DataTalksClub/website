@@ -23,7 +23,7 @@ FEATURED_SPEAKER_PATH = "/people/synthetic-rich-profile.html"
 FEATURED_SPEAKER_NAME = "Synthetic O'Speaker"
 FEATURED_SPEAKER_TITLE = "Synthetic Rich Profile"
 HOME_HEADING = "Free courses and a community for learning data and AI"
-CLIMB_HEADING = "Three stages of a course"
+CLIMB_HEADING = "From following tutorials to building your own projects."
 PODCAST_HEADING = "Podcast"
 # "Events" is the navigation label and the page title; the index leads with this headline.
 EVENTS_HEADING = "Events"

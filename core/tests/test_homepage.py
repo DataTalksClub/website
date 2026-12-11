@@ -280,7 +280,12 @@ class MainHomepageRoutingTests(TestCase):
         )
         self.assertNotContains(response, "and join our Slack")
         self.assertNotContains(response, "data-academy-cta")
-        self.assertContains(response, "Three stages of a course")
+        self.assertContains(response, "From following tutorials to building your own projects.")
+        self.assertContains(
+            response,
+            "Upskill yourself for free in AI and data. "
+            "Learn by doing with the supportive community.",
+        )
         self.assertContains(response, "Pick an area to learn")
         self.assertContains(response, "Practice each lesson")
         self.assertNotContains(response, "Practice each lesson with help from the community")

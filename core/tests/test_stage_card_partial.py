@@ -1,9 +1,9 @@
 """The shared stage-cards sequence renders one unified component across landings.
 
-Homepage ("Three stages of a course") and course family landings ("Three stages
-of the course") include `core/_stage_cards.html` (which loops over
-`core/_stage_card.html`) and share one set of rules in `design-system.css`;
-pages never restyle the card on their own.
+Homepage ("From following tutorials to building your own projects.") and course
+family landings ("Three stages of the course") include `core/_stage_cards.html`
+(which loops over `core/_stage_card.html`) and share one set of rules in
+`design-system.css`; pages never restyle the card on their own.
 """
 
 import re
