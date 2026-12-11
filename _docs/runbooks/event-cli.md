@@ -241,6 +241,7 @@ the event picture), and no finished episode picture can carry a recording day.
   dtc podcast pictures download s26e02-from-ad-hoc-sql-to-ai-agents --format spotify
   dtc podcast pictures download s26e02-from-ad-hoc-sql-to-ai-agents --format youtube --output .tmp/s26e02-youtube.png
   ```
+  Episode artwork never carries a recording day or time (unlike dated live events).
   The default filename is `podcast-<source-slug>-<format>.png`. The CLI checks that
   the PNG carries exactly the format's dimensions and writes it as received: never
   resized or stretched, and never over an existing file. The square is drawn at
