@@ -117,12 +117,12 @@ def test_books_archive_walks_its_pages_and_fails_closed_without_javascript(
 
         # -- The adjacent controls are real navigations, both directions. -----
         page.get_by_role("link", name="Previous page — page 1").click()
-        expect(page).to_have_url(f"{origin}/books")
+        expect(page).to_have_url(f"{origin}/books#archive")
         expect(navigation.locator("[aria-current='page']")).to_have_text("1")
         page.get_by_role("link", name="Go to page 2").click()
-        expect(page).to_have_url(f"{origin}/books?page=2")
+        expect(page).to_have_url(f"{origin}/books?page=2#archive")
         page.get_by_role("link", name="Next page — page 3").click()
-        expect(page).to_have_url(f"{origin}/books?page=3")
+        expect(page).to_have_url(f"{origin}/books?page=3#archive")
         expect(navigation.locator("[aria-current='page']")).to_have_text("3")
 
         # -- A record link from page two is the canonical detail, with a way back.

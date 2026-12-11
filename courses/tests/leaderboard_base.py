@@ -151,7 +151,7 @@ class LeaderboardTestBase(TestCase):
         self.assertContains(response, "Student 001")
         self.assertNotContains(response, "Student 101")
         self.assertNotContains(response, "Showing 1-100 of 105")
-        self.assertContains(response, 'href="?page=2"')
+        self.assertContains(response, 'href="?page=2#archive"')
         self.assertContains(response, 'aria-label="Next page"')
         self.assertNotContains(response, "First")
         self.assertNotContains(response, "Last")

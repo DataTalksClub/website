@@ -14,9 +14,12 @@
   with an explicitly disabled link role so its accessible name is valid. It
   has no destination or tab stop. The elided range keeps its quiet marker.
 
-  Nothing about the paginator's behaviour moves: the same `?page=` links, the
-  same `pagination_querystring` carried through, the same `aria-label`s on the
-  two directions and the same accessible name on the nav itself.
+  Nothing about the paginator's behaviour moves: the same `?page=` links with
+  the same `#archive` landing on the paginated list, the same
+  `pagination_querystring` carried through, the same `aria-label`s on the
+  two directions and the same accessible name on the nav itself.  Every page
+  that includes this row gives its paginated list `id="archive"`, so a reader
+  who turns the page arrives at the records, not at the top of the page.
 
   Issue #178 gave the design system one `.pagination` component so that these
   eight authenticated pages and the public catalogues are one control to look
@@ -41,7 +44,7 @@
     {% if pagination_page.has_previous %}
       <a
         class="filter-pill pagination-step"
-        href="?page={{ pagination_page.previous_page_number }}{{ pagination_querystring|default:'' }}"
+        href="?page={{ pagination_page.previous_page_number }}{{ pagination_querystring|default:'' }}#archive"
         rel="prev"
         aria-label="Previous page"
       ><span aria-hidden="true">&larr;</span></a>
@@ -57,14 +60,14 @@
       {% else %}
         <a
           class="filter-pill pagination-number"
-          href="?page={{ page_number }}{{ pagination_querystring|default:'' }}"
+          href="?page={{ page_number }}{{ pagination_querystring|default:'' }}#archive"
         >{{ page_number }}</a>
       {% endif %}
     {% endfor %}
     {% if pagination_page.has_next %}
       <a
         class="filter-pill pagination-step"
-        href="?page={{ pagination_page.next_page_number }}{{ pagination_querystring|default:'' }}"
+        href="?page={{ pagination_page.next_page_number }}{{ pagination_querystring|default:'' }}#archive"
         rel="next"
         aria-label="Next page"
       ><span aria-hidden="true">&rarr;</span></a>

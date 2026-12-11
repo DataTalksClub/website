@@ -3933,6 +3933,15 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   margin-top: var(--space-6);
 }
 
+/* A paginated list is the landing target of its own page links: every page
+   link in the two shared paginator rows appends `#archive`, and the paginated
+   list section on every page that includes one carries that id.  The offset
+   keeps the section heading clear of the viewport top when the browser jumps
+   to it. */
+#archive {
+  scroll-margin-top: var(--space-6);
+}
+
 .pagination-pills {
   align-items: center;
   gap: var(--space-3);

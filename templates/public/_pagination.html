@@ -15,7 +15,14 @@
   the one that matters — each carries its direction and its destination page as
   its accessible name, and the arrow itself is hidden.
 
-  Everything here was decided in `content/pagination.py`: the window, the labels
+  Every page link lands on the paginated list itself: the list section on every
+  catalogue page carries `id="archive"`, and each href below appends that
+  fragment to the page URL, so a reader who turns the page arrives at the
+  records, not at the top of the page.  The fragment is presentation only —
+  the head's `rel=prev`/`rel=next` and the canonical keep the bare page URL,
+  which `content.pagination` builds without ever seeing this suffix.
+
+  Everything else here was decided in `content/pagination.py`: the window, the labels
   and every URL, including the fact that the first page is the clean path and is
   never spelled with a page query.  This template builds no URL and reads no
   query.  A direction that leads nowhere is absent rather than present and
@@ -31,7 +38,7 @@
         <li>
           <a
             class="filter-pill pagination-step interactive-lift"
-            href="{{ pagination.previous_url }}"
+            href="{{ pagination.previous_url }}#archive"
             rel="prev"
             aria-label="Previous page — page {{ pagination.previous_page_number }}"
           ><span aria-hidden="true">&larr;</span></a>
@@ -50,7 +57,7 @@
           {% else %}
             <a
               class="filter-pill pagination-number interactive-lift"
-              href="{{ control.url }}"
+              href="{{ control.url }}#archive"
               aria-label="{{ control.accessible_label }}"
             >{{ control.page_number }}</a>
           {% endif %}
@@ -60,7 +67,7 @@
         <li>
           <a
             class="filter-pill pagination-step interactive-lift"
-            href="{{ pagination.next_url }}"
+            href="{{ pagination.next_url }}#archive"
             rel="next"
             aria-label="Next page — page {{ pagination.next_page_number }}"
           ><span aria-hidden="true">&rarr;</span></a>

@@ -140,7 +140,7 @@ def _assert_archive_page_contract(page: Page, page_number: int) -> None:
         expect(
             navigation.get_by_role("link", name=f"Previous page — page {page_number - 1}")
         ).to_have_attribute(  # noqa: E501
-            "href", previous
+            "href", f"{previous}#archive"
         )
     else:
         expect(page.locator('link[rel="prev"]')).to_have_count(0)
@@ -152,7 +152,7 @@ def _assert_archive_page_contract(page: Page, page_number: int) -> None:
         expect(
             navigation.get_by_role("link", name=f"Next page — page {page_number + 1}")
         ).to_have_attribute(  # noqa: E501
-            "href", f"/events/past?page={page_number + 1}"
+            "href", f"/events/past?page={page_number + 1}#archive"
         )
     else:
         expect(page.locator('link[rel="next"]')).to_have_count(0)
@@ -256,7 +256,7 @@ def test_the_required_evidence_pages_work_without_javascript(
         assert response is not None and response.status == 200
 
         page.get_by_role("link", name="Next page — page 2", exact=True).click()
-        expect(page).to_have_url(f"{live_server.url}/events/past?page=2")
+        expect(page).to_have_url(f"{live_server.url}/events/past?page=2#archive")
         _assert_archive_page_contract(page, 2)
         _assert_no_horizontal_overflow(page)
         # Full-page so the capture holds the tabs, the rail, the rows and the
@@ -264,7 +264,7 @@ def test_the_required_evidence_pages_work_without_javascript(
         _screenshot(page, Path(suffix) / "events-past-page-2.png", full_page=True)
 
         page.get_by_role("link", name="Go to page 1", exact=True).click()
-        expect(page).to_have_url(f"{live_server.url}/events/past")
+        expect(page).to_have_url(f"{live_server.url}/events/past#archive")
         _assert_archive_page_contract(page, 1)
     finally:
         context.close()

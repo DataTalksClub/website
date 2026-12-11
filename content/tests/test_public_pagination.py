@@ -422,6 +422,13 @@ class PublicPaginationRouteContractTests(TestCase):
         # Page 6 of 12 offers 1, 4-8 and 12: seven numbers plus the two directions.
         self.assertEqual(markup.count('class="filter-pill pagination-number interactive-lift"'), 7)
         self.assertEqual(markup.count('class="filter-pill pagination-step interactive-lift"'), 2)
+        # Every page link lands on the paginated list; the head relations stay bare.
+        self.assertIn('href="/books?page=5#archive"', markup)
+        self.assertIn('href="/books?page=7#archive"', markup)
+        self.assertIn('href="/books#archive"', markup)
+        self.assertNotIn("#archive", response.context["canonical_url"])
+        self.assertNotIn("#archive", response.context["previous_url"])
+        self.assertNotIn("#archive", response.context["next_url"])
 
     def test_the_boundaries_omit_the_direction_that_leads_nowhere(self) -> None:
         first = pagination_markup(self.client.get("/books").content.decode())
@@ -436,8 +443,9 @@ class PublicPaginationRouteContractTests(TestCase):
         self.assertNotIn("Next page", last)
         # No control reaches past the real last page.
         self.assertNotIn("?page=13", last)
-        # The walk back to the first page is the clean path, never a page-one query.
-        self.assertIn('href="/books"', second)
+        # The walk back to the first page is the clean path, never a page-one query,
+        # and every page link lands on the paginated list itself.
+        self.assertIn('href="/books#archive"', second)
         self.assertNotIn("?page=1&", second)
         self.assertNotIn('?page=1"', second)
 
@@ -563,8 +571,8 @@ class PublicPaginationRouteContractTests(TestCase):
 
         self.assertIn('aria-label="Book archive pages"', books)
         self.assertIn('aria-label="Article pages"', blog)
-        self.assertIn('href="/books?page=3"', books)
-        self.assertIn('href="/blog?page=3"', blog)
+        self.assertIn('href="/books?page=3#archive"', books)
+        self.assertIn('href="/blog?page=3#archive"', blog)
         self.assertNotIn("/blog", books)
         self.assertNotIn("/books", blog)
         # The blog fixture is three pages, so its window elides nothing.

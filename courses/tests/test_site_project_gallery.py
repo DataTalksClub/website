@@ -991,4 +991,4 @@ class GalleryPaginationSemanticsTests(SimpleTestCase):
         self.assertInHTML(
             '<span class="filter-pill pagination-number" aria-current="page">2</span>', markup
         )
-        self.assertIn('href="?page=3&amp;course=example"', markup)
+        self.assertIn('href="?page=3&amp;course=example#archive"', markup)

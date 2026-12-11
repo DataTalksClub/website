@@ -31,7 +31,7 @@ class ProjectStudioCoursesViewTests(ProjectStudioCoursesViewTestBase):
         submissions = response.context["submissions"]
         submission_count = len(submissions)
         self.assertEqual(submission_count, 50)
-        self.assertContains(response, 'href="?page=2"')
+        self.assertContains(response, 'href="?page=2#archive"')
         self.assertContains(response, 'aria-label="Next page"')
         self.assertNotContains(response, "First")
         self.assertNotContains(response, "Last")
@@ -41,7 +41,7 @@ class ProjectStudioCoursesViewTests(ProjectStudioCoursesViewTestBase):
         submissions = response.context["submissions"]
         submission_count = len(submissions)
         self.assertEqual(submission_count, 5)
-        self.assertContains(response, 'href="?page=1"')
+        self.assertContains(response, 'href="?page=1#archive"')
         self.assertContains(response, 'aria-label="Previous page"')
 
     def test_project_submissions_redirect_from_courses(self):

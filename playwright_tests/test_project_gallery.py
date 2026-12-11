@@ -273,6 +273,9 @@ def test_gallery_compact_pagination_in_both_themes(
         )
     gallery_url = f"{live_server.url}{reverse('all_projects')}"
     query = f"course={family.slug}&cohort={rows[0].project.course.identifier}&sort=recent"
+    # Page links carry the picked filters but not the sort; every page link
+    # lands on the paginated list itself.
+    page_query = f"course={family.slug}&cohort={rows[0].project.course.identifier}"
     for theme in ("light", "dark"):
         page.goto(gallery_url + "?" + query)
         _set_theme(page, theme)
@@ -303,7 +306,9 @@ def test_gallery_compact_pagination_in_both_themes(
             )
             if number < 3:
                 following.click()
-                expect(page).to_have_url(gallery_url + f"?page={number + 1}&" + query)
+                expect(page).to_have_url(
+                    gallery_url + f"?page={number + 1}&" + page_query + "#archive"
+                )
 
 
 def test_gallery_without_any_submissions_has_a_useful_empty_state(page: Page, live_server):

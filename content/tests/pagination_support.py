@@ -13,7 +13,7 @@ import re
 
 from django.test import Client
 
-_PAGE_LINK = re.compile(r'href="[^"]*\?page=([1-9][0-9]{0,2})"')
+_PAGE_LINK = re.compile(r'href="[^"]*\?page=([1-9][0-9]{0,2})(?:#[^"]*)?"')
 
 
 def catalogue_page_bodies(client: Client, clean_path: str) -> tuple[str, ...]:

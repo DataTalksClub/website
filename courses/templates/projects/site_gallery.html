@@ -593,7 +593,7 @@
   {% if project.state == 'CL' %}
     <p class="notice warning">The project is closed. Come back later to see the submissions.</p>
   {% else %}
-    <section class="gallery-results" aria-labelledby="site-gallery-heading">
+    <section class="gallery-results" id="archive" aria-labelledby="site-gallery-heading">
       <div class="gallery-result-head">
         <h2 id="site-gallery-heading">Projects</h2>
         {% if submissions %}
