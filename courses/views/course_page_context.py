@@ -11,12 +11,12 @@ from django.db import connection
 from django.db.models import Count, Q
 from django.http import Http404
 from django.template.loader import render_to_string
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 from django.utils.html import strip_tags
 from django.utils.text import Truncator
 
-from content.docs_reader import docs_page
+from content.docs_reader import docs_children, docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
 from core.page_cache import COUNT_FRESHNESS_SECONDS
 from core.runtime_config import get_str_setting
@@ -102,7 +102,7 @@ from courses.views.family_primary_action import (
     upcoming_cohort,
 )
 from courses.views.registration_marketing import registration_marketing
-from courses.views.site_project_gallery import decorate_gallery_rows
+from courses.views.site_project_gallery import decorate_gallery_rows, gallery_path
 
 logger = logging.getLogger(__name__)
 
@@ -823,7 +823,11 @@ def _instructor_role(record: dict[str, Any]) -> str:
         first = re.split(r"(?<=[.!?])\s+", str(block.get("text", "")).strip(), maxsplit=1)[0]
         if not first:
             continue
-        pattern = rf"^{re.escape(name)}\s+is\s+(?:an?\s+)?" if name else r"^[A-Z][^.]*?\s+is\s+(?:an?\s+)?"
+        pattern = (
+            rf"^{re.escape(name)}\s+is\s+(?:an?\s+)?"
+            if name
+            else r"^[A-Z][^.]*?\s+is\s+(?:an?\s+)?"
+        )
         distilled, count = re.subn(pattern, "", first, count=1, flags=re.IGNORECASE)
         if not count:
             return ""
@@ -986,6 +990,105 @@ def family_docs_path(family: Course) -> str:
     if not path.startswith("/docs/") or docs_page(path) is None:
         return ""
     return path
+
+
+#: The general Zoomcamp logistics pages the family landing links for every
+#: family, in reading order: the logistics guide home plus its most-asked
+#: leaves (homework, project, peer review, certificates, learning in
+#: public, Slack, asking questions), closed by the guide's quick lookup.
+#: Each pair renders only while the docs tree still publishes that path, so
+#: a renamed page drops its link instead of 404ing.  Labels are site-wide
+#: vocabulary, never per-course copy.
+FAMILY_GENERAL_DOCS_LINKS = (
+    ("How Zoomcamps work", "/docs/courses/zoomcamp-logistics/"),
+    ("Homework", "/docs/courses/zoomcamp-logistics/homework/"),
+    ("Final project", "/docs/courses/zoomcamp-logistics/project/"),
+    ("Peer review", "/docs/courses/zoomcamp-logistics/peer-review/"),
+    ("Certificates", "/docs/courses/zoomcamp-logistics/certification/"),
+    ("Learning in public", "/docs/courses/zoomcamp-logistics/learning-in-public/"),
+    ("Slack", "/docs/courses/zoomcamp-logistics/slack/"),
+    ("Asking questions", "/docs/courses/zoomcamp-logistics/asking-questions/"),
+    ("Quick lookup", "/docs/courses/zoomcamp-logistics/quick-lookup/"),
+)
+
+
+def family_general_docs_links() -> tuple[dict[str, Any], ...]:
+    """The general links for the family landing's docs hub.
+
+    The logistics pages that still resolve, closed by the FAQ hub (a route,
+    not a docs page, so it is not filtered through the docs tree).
+    """
+
+    links = [
+        {"title": title, "url": path, "external": False}
+        for title, path in FAMILY_GENERAL_DOCS_LINKS
+        if docs_page(path) is not None
+    ]
+    links.append({"title": "FAQ hub", "url": reverse("faq-home"), "external": False})
+    return tuple(links)
+
+
+def family_course_docs_links(
+    family: Course,
+    *,
+    faq_url: str,
+    front_cohort: Cohort | None,
+    has_learner_projects: bool,
+    materials_url: str,
+) -> tuple[dict[str, Any], ...]:
+    """This course's own pages for the family landing's docs hub.
+
+    Every entry is data the course already carries, and each renders only
+    when it exists for this course: its FAQ (the per-course home at
+    ``/courses/<slug>/faq`` while that route exists, else the family's own
+    FAQ URL), its docs guide's pages in the tree's own order and titles, its
+    front cohort's leaderboard, its project submissions, its repository and
+    its Slack channel.
+    """
+
+    links: list[dict[str, Any]] = []
+    faq_doc = faq_course_for_family_slug(family.slug)
+    if faq_doc is not None:
+        try:
+            url = reverse("course_faq", args=[family.slug])
+        except NoReverseMatch:
+            # The per-course FAQ route is still landing: fall back to the
+            # preview's own link, which names the same home.
+            url = faq_url
+        links.append({"title": "Course FAQ", "url": url, "external": False})
+    elif faq_url:
+        links.append({"title": "Course FAQ", "url": faq_url, "external": True})
+    guide_path = family_docs_path(family)
+    if guide_path:
+        for child in docs_children(guide_path):
+            title = str(child.get("title") or "").strip()
+            path = str(child.get("public_path") or "").strip()
+            if title and path:
+                links.append({"title": title, "url": path, "external": False})
+    if front_cohort is not None:
+        links.append(
+            {
+                "title": "Leaderboard",
+                "url": reverse(
+                    "cohort_leaderboard",
+                    args=[family.slug, front_cohort.identifier],
+                ),
+                "external": False,
+            }
+        )
+    if has_learner_projects:
+        links.append(
+            {"title": "Project submissions", "url": gallery_path(family), "external": False}
+        )
+    repo_url = family.github_repo_url.strip()
+    if not repo_url and materials_url and urlsplit(materials_url).netloc:
+        repo_url = materials_url
+    if repo_url:
+        links.append({"title": "Course repo on GitHub", "url": repo_url, "external": True})
+    channel = str((faq_doc or {}).get("slack_channel") or "").strip()
+    if channel:
+        links.append({"title": f"#{channel}", "url": reverse("slack"), "external": False})
+    return tuple(links)
 
 
 #: How many real FAQ questions the family landing page previews inline
@@ -2197,6 +2300,17 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         "enroll_cohort": enroll_cohort,
         "family_lede": family_lede(family),
         "family_docs_path": family_docs_path(family),
+        "family_general_docs_heading": (
+            "Zoomcamp logistics" if "zoomcamp" in family.slug else "Course logistics"
+        ),
+        "family_general_docs_links": family_general_docs_links(),
+        "family_course_docs_links": family_course_docs_links(
+            family,
+            faq_url=family_faq_url,
+            front_cohort=front_cohort,
+            has_learner_projects=has_learner_projects,
+            materials_url=materials_url,
+        ),
         "family_starting_point": family.starting_point.strip(),
         "family_prerequisites": family.prerequisites.strip(),
         "family_transformation": transformation,

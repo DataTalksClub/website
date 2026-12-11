@@ -1,0 +1,48 @@
+{% comment %}
+  The family landing's documentation links, one shared include for every
+  course family: the general logistics pages first, then this course's own
+  pages.  Both lists hold only links that exist for the course
+  (courses.views.course_page_context builds them), so a group with nothing
+  to show is omitted and the section stays hidden when both are empty.
+  No lone button: the section is a scannable pair of link cards.
+
+  family_general_docs_heading   heading for the general group
+  family_general_docs_links     {"title", "url", "external"} rows
+  family_course_docs_links      {"title", "url", "external"} rows
+{% endcomment %}
+{% if family_general_docs_links or family_course_docs_links %}
+  <section class="family-chapter family-docs" aria-labelledby="docs-heading">
+    <div class="band-head">
+      <div>
+        <h2 id="docs-heading">Course documentation</h2>
+        <p>How Zoomcamps run, plus this course's own guides.</p>
+      </div>
+    </div>
+    <div class="card-grid card-grid-2 family-docs-groups">
+      {% if family_general_docs_links %}
+        <article class="card family-docs-group">
+          <h3>{{ family_general_docs_heading }}</h3>
+          <ul class="family-docs-links">
+            {% for link in family_general_docs_links %}
+              <li>
+                <a href="{{ link.url }}"{% if link.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ link.title }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        </article>
+      {% endif %}
+      {% if family_course_docs_links %}
+        <article class="card family-docs-group">
+          <h3>This course</h3>
+          <ul class="family-docs-links">
+            {% for link in family_course_docs_links %}
+              <li>
+                <a href="{{ link.url }}"{% if link.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ link.title }}</a>
+              </li>
+            {% endfor %}
+          </ul>
+        </article>
+      {% endif %}
+    </div>
+  </section>
+{% endif %}

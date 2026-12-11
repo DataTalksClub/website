@@ -570,6 +570,23 @@
   border-bottom: 0;
 }
 
+/* --- documentation links -------------------------------------------- */
+
+/* The docs hub is two link cards (general logistics, this course's own
+   pages) sharing the band's card grid, each a plain list of page links. */
+.family-docs-group h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.family-docs-links {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+}
+
 /* --- wide ------------------------------------------------------------ */
 
 @media (min-width: 48rem) {

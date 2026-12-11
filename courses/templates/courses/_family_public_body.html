@@ -280,19 +280,7 @@
         </section>
       {% endif %}
 
-      {% if family_docs_path %}
-        <section class="family-chapter family-docs" aria-labelledby="docs-heading">
-          <div class="band-head">
-            <div>
-              <h2 id="docs-heading">Course documentation</h2>
-              <p>Setup guides, homework submission, project rules, certificates, and troubleshooting.</p>
-            </div>
-          </div>
-          <p class="band-more">
-            {% include "core/_button.html" with href=family_docs_path label="Open course docs" variant="secondary" %}
-          </p>
-        </section>
-      {% endif %}
+      {% include "courses/_family_docs_links.html" with family_general_docs_heading=family_general_docs_heading family_general_docs_links=family_general_docs_links family_course_docs_links=family_course_docs_links only %}
 
       {% if family_faq_questions or family_has_a_real_cohort %}
         {% faq heading="Questions before you start?" section_class="family-chapter family-faq" items=family_faq_questions closing_url=family_faq_url closing_label="See the full course FAQ →" %}
