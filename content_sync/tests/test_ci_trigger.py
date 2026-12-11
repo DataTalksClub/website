@@ -127,7 +127,10 @@ class CITriggerTests(TestCase):
                 self.assertEqual(self.get(bearer).status_code, 401)
 
     def test_refuses_undeclared_source(self):
-        response = self.get(token(), source="dtc-podwiki")
+        # A declared content source the CI allowlist leaves out (intake
+        # fbbab7f6: dtc-podwiki was published by hand for that reason).
+        self.assertNotIn("dtc-main-site", CONFIG["sources"])
+        response = self.get(token(), source="dtc-main-site")
 
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"error": "source_not_allowed"})
@@ -148,6 +151,23 @@ class CITriggerTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["source"], "dtc-docs")
         self.assertEqual(response.json()["last_synced_commit"], "b" * 40)
+
+    def test_get_reports_dtc_podwiki_sync_state(self):
+        ContentSource.objects.update_or_create(
+            slug="dtc-podwiki",
+            defaults={
+                "repo_name": "DataTalksClub/podwiki",
+                "webhook_secret": "synthetic",
+                "is_enabled": True,
+                "last_synced_commit": "c" * 40,
+                "last_sync_status": SyncStatus.SUCCESS,
+            },
+        )
+        response = self.get(token(), source="dtc-podwiki")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["source"], "dtc-podwiki")
+        self.assertEqual(response.json()["last_synced_commit"], "c" * 40)
 
     def test_post_starts_the_sync_and_answers_at_once(self):
         with patch.object(ci_trigger, "start_sync") as start:
@@ -584,6 +604,17 @@ class WorkflowContractTests(TestCase):
         # The workflow resolves HEAD with its own token and posts it, so the
         # sync spends nothing from production's anonymous GitHub budget.
         self.assertIn("commit: $commit", text)
+
+    def test_workflow_syncs_the_allowed_sources_in_order_with_the_wiki_last(self):
+        # The wiki's graph and search corpus resolve podcast, book and people
+        # paths from the rows the other sources wrote, so it syncs after them.
+        workflow = yaml.safe_load((ROOT / CONFIG["workflow_path"]).read_text(encoding="utf-8"))
+        sync = workflow["jobs"]["sync"]
+        matrix = [entry["source"] for entry in sync["strategy"]["matrix"]["include"]]
+
+        self.assertEqual(matrix, list(CONFIG["sources"]))
+        self.assertEqual(matrix[-1], "dtc-podwiki")
+        self.assertEqual(sync["strategy"]["max-parallel"], 1)
 
 
 class FakeResponse:

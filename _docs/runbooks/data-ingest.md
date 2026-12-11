@@ -2261,7 +2261,10 @@ There is no shared secret. The workflow presents a GitHub Actions OIDC token for
 audience in `settings.CONTENT_SYNC_CI`; production verifies it against GitHub's signing
 keys and accepts only this repository (name and immutable id), this workflow file on
 `refs/heads/main`, and the three triggers above. Only the sources listed in
-`CONTENT_SYNC_CI["sources"]` (today `dtc-content`, `dtc-main-site`, `dtc-faq`, and `dtc-docs`; the workflow runs them one after the other as a matrix) can be synced this way. The content
+`CONTENT_SYNC_CI["sources"]` (today `dtc-content`, `dtc-faq`, `dtc-docs` and `dtc-podwiki` for
+the `/wiki/` pages; the workflow runs them one after the other as a matrix, the wiki last
+because its graph and search corpus resolve podcast, book and people paths from the other
+sources' rows) can be synced this way. The content
 repositories have no webhook to production; the timer publishes a push within ten minutes.
 To publish at once, dispatch the workflow yourself
 (`gh workflow run content-sync.yml -R DataTalksClub/website`; add
@@ -2270,7 +2273,7 @@ process restarts mid-sync, the engine's source lock expires after ten minutes an
 timer run converges.
 
 The manual commands below remain for the other sources and for break-glass use; they are
-not how `dtc-content` is published.
+not how the CI sources are published.
 
 To bring the served editorial rows up to the source repository by hand, run the sync itself.
 **On production, sync straight from GitHub — no checkout, no `--from-disk`:**
@@ -2516,9 +2519,9 @@ What genuinely differs, and needs care rather than a separate pipeline:
       imports all 229 resolvable events, not only the 26 new ones.
    6. `import_podcast_episode_pictures.py --reviewed-file
       ~/prod/dtc-data/episode-pictures-2026-11-25` (§25), after the content sync.
-   7. Content: `gh workflow run content-sync.yml -R DataTalksClub/website` (syncs
-      `dtc-content` and `dtc-main-site`, e.g. the 800x800 founder portrait); `dtc-podwiki`
-      by hand (`sync_content --source dtc-podwiki`, §10.3). Verify each source's
+   7. Content: `gh workflow run content-sync.yml -R DataTalksClub/website` (syncs the CI
+      sources of §10.3, `dtc-podwiki` included); `dtc-main-site` by hand
+      (`sync_content --source dtc-main-site`, §10.3). Verify each source's
       `last_synced_commit` is its `origin/main`.
 
 ### The rebuild step table

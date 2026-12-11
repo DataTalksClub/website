@@ -250,6 +250,26 @@ def test_content_sync_refreshes_only_the_families_its_files_render() -> None:
     assert plan_content({"dtc-docs": ["README.md"]}).paths == []
 
 
+def test_wiki_sync_refreshes_the_wiki_and_the_pages_its_graph_feeds() -> None:
+    # Wiki topic cards are on the home page too.
+    plan = plan_content({"dtc-podwiki": ["_wiki/data-engineer-roadmap.md", "README.md"]})
+    assert plan.paths == ["/", "/wiki*"]
+
+    # The graph files episodes under wiki topics, which podcast and people pages show.
+    plan = plan_content({"dtc-podwiki": ["graph/graph.json", "search/search-corpus.json"]})
+    assert plan.paths == ["/people*", "/podcast*", "/wiki*"]
+
+    # Old /podwiki/ addresses are edge-cached redirects to the archived notes.
+    plan = plan_content({"dtc-podwiki": ["_course_wiki/x.md", ".github/workflows/a.yml"]})
+    assert plan.paths == ["/podwiki*"]
+
+
+def test_content_sync_sources_compare_their_own_repository() -> None:
+    matrix = workflow("content-sync.yml")["jobs"]["sync"]["strategy"]["matrix"]["include"]
+    for entry in matrix:
+        assert edge_refresh.CONTENT_REPOSITORIES[entry["source"]] == entry["repository"]
+
+
 def test_unknown_content_changes_fall_back_to_html_families_not_the_whole_edge() -> None:
     for changes in (
         {"dtc-content": ["brand-new-dir/page.md"]},
@@ -421,7 +441,7 @@ def test_callers_pass_the_ranges_that_scope_the_refresh() -> None:
     assert "steps.settled.outputs.settled != 'false'" in invalidate["if"]
 
     sync = workflow("content-sync.yml")["jobs"]
-    for source in ("dtc_content", "dtc_faq", "dtc_docs"):
+    for source in ("dtc_content", "dtc_faq", "dtc_docs", "dtc_podwiki"):
         assert f"range_{source}" in sync["sync"]["outputs"]
         assert (
             f"needs.sync.outputs.range_{source}" in sync["edge-refresh"]["with"]["content_ranges"]
