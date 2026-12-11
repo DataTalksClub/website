@@ -217,16 +217,16 @@ def homework_view(
         # ``<family>/<segment>/homework/<tail>`` matches both a cohort's
         # homework (``<cohort>/homework/<hw_slug>``) and a shared module's
         # stepped homework subpart (``<module>/homework/<step>``).  A module
-        # slug can never collide with a cohort identifier in the same family.
+        # slug can never collide with a cohort identifier in the same family,
+        # so the module answers only when it owns the segment.
         if cohort_identifier is not None and homework_step is None:
-            from courses.views.module_homework import module_homework_view
+            from courses.views.module_homework import dispatch_module_homework_step
 
-            return module_homework_view(
-                request,
-                course_slug=course_slug,
-                module_slug=str(cohort_identifier),
-                homework_step=homework_slug,
+            response = dispatch_module_homework_step(
+                request, course_slug, str(cohort_identifier), homework_slug
             )
+            if response is not None:
+                return response
         raise
     course = detail_objects.course
     homework = detail_objects.homework

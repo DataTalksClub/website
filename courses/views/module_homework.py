@@ -424,6 +424,30 @@ def _module_or_404(course_slug: str, module_slug: str) -> tuple[Course, SharedMo
     return course, module
 
 
+def dispatch_module_homework_step(
+    request: HttpRequest, course_slug: str, segment: str, homework_step: str
+) -> HttpResponse | None:
+    """Answer ``<family>/<segment>/homework/<step>`` when ``segment`` is a shared module.
+
+    The ``cohort_homework`` route registers first and shadows
+    ``shared_module_homework_step`` for every slug-shaped step key, so the
+    cohort homework view calls in here once it finds no homework of that
+    cohort.  A ``SharedModule`` slug never collides with a ``Cohort``
+    identifier of the same family, so this is the module's page or nothing.
+    Returns ``None`` when no published module owns ``segment``.
+    """
+
+    from courses.views.shared_course import _course_or_404, _published_module
+
+    if _published_module(_course_or_404(course_slug), segment) is None:
+        return None
+    # The registry classifies the page rendered, not the dispatcher.
+    request.cache_view_override = "courses.views.module_homework.module_homework_view"  # type: ignore[attr-defined]
+    return module_homework_view(
+        request, course_slug=course_slug, module_slug=segment, homework_step=homework_step
+    )
+
+
 def _answered_on_cohort_page(course: Course, found: EmbeddedHomework) -> bool:
     """A running cohort's open homework on a course that answers on the cohort page.
 

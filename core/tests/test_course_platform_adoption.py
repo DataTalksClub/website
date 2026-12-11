@@ -66,11 +66,17 @@ EXPECTED_APP_MODULES = {
     "courses": "courses",
 }
 EXPECTED_UNIFIED_ROUTE_CALLBACK_OVERRIDES: dict[tuple[str, str], str] = {}
-# The generic two-segment ``cohort`` route intentionally shadows the shared
-# module route and dispatches to it (see ``courses.urls`` and
-# ``courses.views.shared_course.dispatch_two_segment_path``), so the walk
-# observes the dispatcher rather than the shared view itself.
-DISPATCHED_SHARED_ROUTE_NAMES = {"shared_module"}
+# A cohort route intentionally shadows a shared-curriculum route of the same
+# shape and dispatches to it by data ownership, so the walk observes the
+# dispatcher rather than the shared view itself: the generic two-segment
+# ``cohort`` route answers a shared module (``courses.urls`` and
+# ``courses.views.shared_course.dispatch_two_segment_path``), and
+# ``cohort_homework`` answers a shared module's homework step
+# (``courses.views.module_homework.dispatch_module_homework_step``).
+DISPATCHED_SHARED_ROUTES = {
+    "shared_module": ("cohort", "courses.views.course.course_view"),
+    "shared_module_homework_step": ("cohort_homework", "courses.views.homework.homework_view"),
+}
 PROTECTED_COURSE_TEMPLATE_PREFIX = "courses/templates/"
 
 
@@ -165,9 +171,9 @@ class CoursePlatformAdoptionContractTests(SimpleTestCase):
                     # only for this resolver smoke test.
                     example_path = "/courses" + example_path
                 match = resolve(example_path)
-                if route.name in DISPATCHED_SHARED_ROUTE_NAMES:
-                    self.assertEqual(match.url_name, "cohort")
-                    expected_callback = "courses.views.course.course_view"
+                if route.name in DISPATCHED_SHARED_ROUTES:
+                    dispatcher_name, expected_callback = DISPATCHED_SHARED_ROUTES[route.name]
+                    self.assertEqual(match.url_name, dispatcher_name)
                     self.assertEqual(callback_name_of(match), expected_callback)
                     continue
                 self.assertEqual(match.url_name, route.name or None)

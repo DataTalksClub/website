@@ -7,7 +7,7 @@ from datetime import timedelta
 from community_base.homework_steps.models import HomeworkDraft
 from django.contrib.auth import get_user_model
 from django.test import override_settings
-from django.urls import reverse
+from django.urls import resolve, reverse
 from django.utils import timezone
 
 from core.page_cache import reset_page_cache_state
@@ -450,6 +450,47 @@ class FlagOffTests(EmbeddedHomeworkTestCase):
         self.assertIsNone(practice.context["rail_homework_state"])
         self.assertNotContains(practice, FREE_FORM_KEY)
         self.assertFalse(Submission.objects.filter(student=self.learner).exists())
+
+
+class HomeworkStepDispatchTests(EmbeddedHomeworkTestCase):
+    """``<family>/<segment>/homework/<tail>`` is a cohort's homework or a module's step.
+
+    The ``cohort_homework`` route shadows ``shared_module_homework_step`` for
+    every slug-shaped step key; the segment's owner decides the page.
+    """
+
+    def test_module_step_resolves_to_the_dispatcher_and_renders_the_module_step(self) -> None:
+        step_url = self.homework_step_page(self.key(self.free_form))
+        self.assertEqual(resolve(step_url).url_name, "cohort_homework")
+
+        response = self.client.get(step_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "courses/module_homework.html")
+        self.assertContains(response, "Type the magic value.")
+        self.assertNotContains(response, FREE_FORM_KEY)
+        self.assertEqual(
+            getattr(response.wsgi_request, "cache_view_override", None),
+            "courses.views.module_homework.module_homework_view",
+        )
+
+    def test_owned_cohort_homework_path_keeps_the_cohort_page(self) -> None:
+        Cohort.objects.filter(pk=self.cohort_2026.pk).update(finished=True)
+
+        response = self.client.get(self.cohort_homework_page())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "homework/homework.html")
+        self.assertTemplateNotUsed(response, "courses/module_homework.html")
+        self.assertIsNone(getattr(response.wsgi_request, "cache_view_override", None))
+
+    def test_a_segment_owned_by_neither_is_not_found(self) -> None:
+        for url in (
+            f"/courses/{self.course.slug}/no-such-segment/homework/review",
+            f"/courses/{self.course.slug}/{self.cohort_2026.identifier}/homework/no-such-homework",
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.client.get(url).status_code, 404)
 
 
 class SectionSplitTests(EmbeddedHomeworkTestCase):
