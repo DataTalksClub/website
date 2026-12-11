@@ -73,6 +73,10 @@ PEOPLE_PATHS = ("/people*",)
 ACADEMY_PATHS = ("/academy/*",)
 DOCS_PATHS = ("/docs/*",)
 FAQ_PATHS = ("/faq/*",)
+WIKI_PATHS = ("/wiki*",)
+#: Old ``datatalks.club/podwiki/...`` addresses redirect to wiki pages or to
+#: the archive copy (content/public_views.py ``podwiki_redirect``).
+PODWIKI_ARCHIVE_PATHS = ("/podwiki*",)
 RESOURCE_PATHS = ("/resources*", "/sitemaps/main.xml")
 HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     HOME_PATH,
@@ -87,7 +91,7 @@ HTML_DOCUMENT_PATHS: tuple[str, ...] = (
     *PEOPLE_PATHS,
     *PODCAST_PATHS,
     *RESOURCE_PATHS,
-    "/wiki*",
+    *WIKI_PATHS,
 )
 #: Exact hub pages a template or static release refreshes (intake 78b03d11):
 #: the home page, the editorial pages and each section's index.  Purging
@@ -447,6 +451,19 @@ _DTC_FAQ_MAP: dict[str, tuple[str, ...]] = {
     "images": FAQ_PATHS,
     "assets": FAQ_PATHS,
 }
+#: dtc-podwiki (DataTalksClub/podwiki): the parser reads only the wiki pages,
+#: the knowledge graph, the search corpus, the declared assets and the archived
+#: course-wiki and skill notes behind the old ``/podwiki/`` addresses.  The home
+#: page shows wiki topic cards, and the graph also files episodes under wiki
+#: topics, which podcast and people pages show.
+_DTC_PODWIKI_MAP: dict[str, tuple[str, ...]] = {
+    "_wiki": (*WIKI_PATHS, HOME_PATH),
+    "graph": (*WIKI_PATHS, *PODCAST_PATHS, *PEOPLE_PATHS),
+    "search": WIKI_PATHS,
+    "assets": WIKI_PATHS,
+    "_course_wiki": PODWIKI_ARCHIVE_PATHS,
+    "skills": PODWIKI_ARCHIVE_PATHS,
+}
 #: dtc-main-site (the old datatalksclub.github.io): people profiles show up on
 #: people, podcast, article, book, course and event pages alike, so any
 #: rendered change there refreshes every HTML family.
@@ -455,6 +472,7 @@ _CONTENT_MAPS: dict[str, dict[str, tuple[str, ...]]] = {
     "dtc-docs": _DTC_DOCS_MAP,
     "dtc-faq": _DTC_FAQ_MAP,
     "dtc-main-site": {},
+    "dtc-podwiki": _DTC_PODWIKI_MAP,
 }
 
 
@@ -557,6 +575,7 @@ CONTENT_REPOSITORIES = {
     "dtc-docs": "DataTalksClub/docs",
     "dtc-faq": "DataTalksClub/faq",
     "dtc-main-site": "DataTalksClub/datatalksclub.github.io",
+    "dtc-podwiki": "DataTalksClub/podwiki",
 }
 
 
