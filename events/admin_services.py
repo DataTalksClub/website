@@ -5,10 +5,11 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import re
 import unicodedata
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import mistune
@@ -1724,6 +1725,40 @@ def import_event_attendance(
     }
 
 
+# A cutoff names one instant only as a calendar date and a time with a numeric
+# UTC offset or ``Z`` (RFC 3339).  A wall-clock time without an offset, a bare
+# date or a zone name could each mean more than one instant, and ``-00:00``
+# says the offset is unknown, so none of them is accepted.
+_AWARE_INSTANT = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})"
+)
+REGISTERED_BEFORE_REQUIRED = (
+    "registered_before must be an ISO 8601 datetime with an explicit UTC offset, such as "
+    "2026-12-10T14:32:05Z or 2026-12-10T15:32:05+01:00; a time without an offset is ambiguous. "
+    "Omit it to message the whole audience."
+)
+
+
+def _registered_before(data: Mapping[str, Any]) -> datetime | None:
+    """``registered_before`` as an aware instant in UTC; absent leaves the audience whole.
+
+    The cutoff is exclusive: a registration created exactly at it is not
+    ``before`` it.  A key that is present but empty is a mistake, not the
+    default, so it is refused instead of widening the audience.
+    """
+    if "registered_before" not in data:
+        return None
+    raw = data["registered_before"]
+    text = raw.strip() if isinstance(raw, str) else ""
+    if _AWARE_INSTANT.fullmatch(text) is None or text.endswith("-00:00"):
+        raise EventAdminError(REGISTERED_BEFORE_REQUIRED)
+    try:
+        cutoff = datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise EventAdminError(REGISTERED_BEFORE_REQUIRED) from exc
+    return cutoff.astimezone(UTC)
+
+
 def message_event_registrants(
     payload: Mapping[str, Any],
     *,
@@ -1756,10 +1791,14 @@ def message_event_registrants(
         raise EventAdminError("audience must be confirmed, attended, or all_active.")
 
     dry_run = bool(data.get("dry_run", False))
+    registered_before = _registered_before(data)
+    # The preview and the send read the same selection: the audience's current
+    # statuses, narrowed to registrations created before the cutoff.
+    registrations = EventRegistration.objects.filter(event=event, status__in=statuses)
+    if registered_before is not None:
+        registrations = registrations.filter(created_at__lt=registered_before)
     recipients = list(
-        EventRegistration.objects.filter(event=event, status__in=statuses)
-        .values_list("normalized_email", flat=True)
-        .order_by("normalized_email")
+        registrations.values_list("normalized_email", flat=True).order_by("normalized_email")
     )
     sent = 0
     if not dry_run:
@@ -1773,6 +1812,7 @@ def message_event_registrants(
         "event_id": str(event.content_id) if event.content_id else "",
         "dry_run": dry_run,
         "audience": audience,
+        "registered_before": registered_before.isoformat() if registered_before else None,
         "recipient_count": len(recipients),
         "sent": sent,
     }
