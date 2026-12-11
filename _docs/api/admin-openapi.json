@@ -555,6 +555,188 @@
         ],
         "type": "object"
       },
+      "CourseRegistrationTotalsCohort": {
+        "properties": {
+          "baseline_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cohort_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "cohort_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cohort_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email_confirmed": {
+            "properties": {
+              "false": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "true": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "excluded_pre_cutover_rows": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "family_slug": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "family_title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "finished": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "rows": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "site_total": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "status": {
+            "properties": {
+              "approved": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "pending": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rejected": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "visible": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cohort_id",
+          "cohort_slug",
+          "family_slug",
+          "rows",
+          "email_confirmed",
+          "status",
+          "baseline_count",
+          "excluded_pre_cutover_rows",
+          "site_total"
+        ],
+        "type": "object"
+      },
+      "CourseRegistrationTotalsResponse": {
+        "properties": {
+          "cohorts": {
+            "items": {
+              "$ref": "#/components/schemas/CourseRegistrationTotalsCohort"
+            },
+            "type": "array"
+          },
+          "family": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "null_cohort": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CourseRegistrationTotalsCohort"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "totals": {
+            "properties": {
+              "baseline_count": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "email_confirmed": {
+                "type": "object"
+              },
+              "excluded_pre_cutover_rows": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rows": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "rows_excluding_null_cohort": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "site_total": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "site_total_excluding_null_cohort": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "status": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "rows",
+              "email_confirmed",
+              "status",
+              "baseline_count",
+              "excluded_pre_cutover_rows",
+              "site_total",
+              "rows_excluding_null_cohort",
+              "site_total_excluding_null_cohort"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "family",
+          "cohorts",
+          "null_cohort",
+          "totals"
+        ],
+        "type": "object"
+      },
       "CourseSelfPacedRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1041,6 +1223,149 @@
           "page",
           "page_size",
           "total_count"
+        ],
+        "type": "object"
+      },
+      "EventRegistrationTotalsEvent": {
+        "properties": {
+          "all_status_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "event_id": {
+            "type": "integer"
+          },
+          "identity_id": {
+            "type": "string"
+          },
+          "is_published": {
+            "type": "boolean"
+          },
+          "native": {
+            "properties": {
+              "by_status": {
+                "type": "object"
+              },
+              "counted": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "no_dedup_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "provider": {
+            "properties": {
+              "by_status": {
+                "type": "object"
+              },
+              "eligible": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "total": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "public_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "site_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "start_datetime": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "event_id",
+          "public_id",
+          "slug",
+          "title",
+          "status",
+          "is_published",
+          "start_datetime",
+          "site_count",
+          "no_dedup_count",
+          "all_status_count",
+          "provider",
+          "native"
+        ],
+        "type": "object"
+      },
+      "EventRegistrationTotalsResponse": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/EventRegistrationTotalsEvent"
+            },
+            "type": "array"
+          },
+          "published_only": {
+            "type": "boolean"
+          },
+          "top": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "totals": {
+            "properties": {
+              "all_status_total": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "events": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "no_dedup_total": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "site_total": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "events",
+              "site_total",
+              "no_dedup_total",
+              "all_status_total"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "events",
+          "totals",
+          "top",
+          "published_only"
         ],
         "type": "object"
       },
@@ -7332,6 +7657,159 @@
         "x-rate-cost": 1
       }
     },
+    "/courses/registrations/totals": {
+      "get": {
+        "operationId": "admin.courses.registrations.totals",
+        "parameters": [
+          {
+            "description": "Only cohorts of this course family slug.",
+            "in": "query",
+            "name": "family",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CourseRegistrationTotalsResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "courses.registrations.totals"
+            ]
+          }
+        ],
+        "summary": "Course registration totals grouped by cohort (admin read)",
+        "x-audit-action": "courses.registrations.totals",
+        "x-capability-key": "courses.registrations.totals",
+        "x-concurrency": "none",
+        "x-django-permission": "courses.view_course",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
     "/courses/{slug}/catalog": {
       "get": {
         "operationId": "admin.courses.catalog.read",
@@ -11509,6 +11987,176 @@
         "x-capability-key": "events.identity.detail",
         "x-concurrency": "none",
         "x-django-permission": "core.access_studio",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
+    "/events/registrations/totals": {
+      "get": {
+        "operationId": "admin.events.registrations.totals",
+        "parameters": [
+          {
+            "description": "Return only the top N events by site count.",
+            "in": "query",
+            "name": "top",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only published events.",
+            "in": "query",
+            "name": "published_only",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false",
+                "1",
+                "0"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventRegistrationTotalsResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "events.registrations.totals"
+            ]
+          }
+        ],
+        "summary": "Event registration totals with site counts and raw per-status counts",
+        "x-audit-action": "events.registrations.totals",
+        "x-capability-key": "events.registrations.totals",
+        "x-concurrency": "none",
+        "x-django-permission": "event_registrants.view_event_admin",
         "x-idempotency": "none",
         "x-rate-class": "read",
         "x-rate-cost": 1

@@ -144,6 +144,70 @@ def events_get(event: str) -> None:
     emit(get_client().get(f"{API}/events/{event_ref}"))
 
 
+@events.command("registrations-total")
+@click.option(
+    "--top",
+    type=click.IntRange(min=1),
+    default=None,
+    help="Show only the top N events by site count (grand totals still cover all).",
+)
+@click.option(
+    "--published-only",
+    is_flag=True,
+    help="Only published events.",
+)
+@click.option("--format", "fmt", type=click.Choice(["json", "table"]), default="json")
+def events_registrations_total(top: int | None, published_only: bool, fmt: str) -> None:
+    """Event registration totals (site counts plus raw per-status counts)."""
+    params: dict[str, str] = {}
+    if top is not None:
+        params["top"] = str(top)
+    if published_only:
+        params["published_only"] = "true"
+    data = get_client().get(f"{API}/events/registrations/totals", params=params or None)
+    if fmt == "table":
+        rows = [
+            {
+                "public_id": row.get("public_id") or "",
+                "title": (row.get("title") or "")[:60],
+                "status": row.get("status"),
+                "published": row.get("is_published"),
+                "site_count": row.get("site_count"),
+                "no_dedup": row.get("no_dedup_count"),
+                "all_status": row.get("all_status_count"),
+                "provider_eligible": (row.get("provider") or {}).get("eligible"),
+                "native_counted": (row.get("native") or {}).get("counted"),
+                "starts_at": (row.get("start_datetime") or "")[:16].replace("T", " "),
+            }
+            for row in data.get("events", [])
+        ]
+        emit(
+            rows,
+            "table",
+            columns=[
+                "public_id",
+                "title",
+                "status",
+                "published",
+                "site_count",
+                "no_dedup",
+                "all_status",
+                "provider_eligible",
+                "native_counted",
+                "starts_at",
+            ],
+        )
+        totals = data.get("totals", {})
+        click.echo(
+            f"events={totals.get('events')} "
+            f"site_total={totals.get('site_total')} "
+            f"no_dedup_total={totals.get('no_dedup_total')} "
+            f"all_status_total={totals.get('all_status_total')}"
+        )
+    else:
+        emit(data, "json")
+
+
 @events.group("pictures")
 def events_pictures() -> None:
     """Download the site's artwork for a published event."""

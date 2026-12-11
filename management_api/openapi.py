@@ -530,6 +530,35 @@ def generate_document() -> dict[str, Any]:
         parameters = slack_parameters(capability.key, parameters)
         if capability.key == "events.manage.list":
             parameters.extend(_event_list_parameters())
+        if capability.key == "courses.registrations.totals":
+            parameters.append(
+                {
+                    "name": "family",
+                    "in": "query",
+                    "required": False,
+                    "description": "Only cohorts of this course family slug.",
+                    "schema": {"type": "string"},
+                }
+            )
+        if capability.key == "events.registrations.totals":
+            parameters.extend(
+                [
+                    {
+                        "name": "top",
+                        "in": "query",
+                        "required": False,
+                        "description": "Return only the top N events by site count.",
+                        "schema": {"type": "integer", "minimum": 1, "maximum": 1000},
+                    },
+                    {
+                        "name": "published_only",
+                        "in": "query",
+                        "required": False,
+                        "description": "Only published events.",
+                        "schema": {"type": "string", "enum": ["true", "false", "1", "0"]},
+                    },
+                ]
+            )
         parameters.extend(_PROJECT_ENRICHMENT_PARAMETERS.get(capability.key, []))
         if capability.key == "events.manage.speakers.update":
             parameters.append(
@@ -1811,6 +1840,166 @@ def generate_document() -> dict[str, Any]:
                         "scopes": {"type": "object"},
                         "keys": {"type": "array", "items": {"type": "object"}},
                         "aliases": {"type": "object"},
+                    },
+                },
+                "CourseRegistrationTotalsCohort": {
+                    "type": "object",
+                    "required": [
+                        "cohort_id",
+                        "cohort_slug",
+                        "family_slug",
+                        "rows",
+                        "email_confirmed",
+                        "status",
+                        "baseline_count",
+                        "excluded_pre_cutover_rows",
+                        "site_total",
+                    ],
+                    "properties": {
+                        "cohort_id": {"type": ["integer", "null"]},
+                        "cohort_slug": {"type": ["string", "null"]},
+                        "cohort_title": {"type": ["string", "null"]},
+                        "family_slug": {"type": ["string", "null"]},
+                        "family_title": {"type": ["string", "null"]},
+                        "visible": {"type": ["boolean", "null"]},
+                        "finished": {"type": ["boolean", "null"]},
+                        "rows": {"type": "integer", "minimum": 0},
+                        "email_confirmed": {
+                            "type": "object",
+                            "properties": {
+                                "true": {"type": "integer", "minimum": 0},
+                                "false": {"type": "integer", "minimum": 0},
+                            },
+                        },
+                        "status": {
+                            "type": "object",
+                            "properties": {
+                                "pending": {"type": "integer", "minimum": 0},
+                                "approved": {"type": "integer", "minimum": 0},
+                                "rejected": {"type": "integer", "minimum": 0},
+                            },
+                        },
+                        "baseline_count": {"type": "integer", "minimum": 0},
+                        "excluded_pre_cutover_rows": {"type": "integer", "minimum": 0},
+                        "site_total": {"type": "integer", "minimum": 0},
+                    },
+                },
+                "CourseRegistrationTotalsResponse": {
+                    "type": "object",
+                    "required": ["family", "cohorts", "null_cohort", "totals"],
+                    "properties": {
+                        "family": {"type": ["string", "null"]},
+                        "cohorts": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/components/schemas/CourseRegistrationTotalsCohort"
+                            },
+                        },
+                        "null_cohort": {
+                            "oneOf": [
+                                {"$ref": "#/components/schemas/CourseRegistrationTotalsCohort"},
+                                {"type": "null"},
+                            ]
+                        },
+                        "totals": {
+                            "type": "object",
+                            "required": [
+                                "rows",
+                                "email_confirmed",
+                                "status",
+                                "baseline_count",
+                                "excluded_pre_cutover_rows",
+                                "site_total",
+                                "rows_excluding_null_cohort",
+                                "site_total_excluding_null_cohort",
+                            ],
+                            "properties": {
+                                "rows": {"type": "integer", "minimum": 0},
+                                "email_confirmed": {"type": "object"},
+                                "status": {"type": "object"},
+                                "baseline_count": {"type": "integer", "minimum": 0},
+                                "excluded_pre_cutover_rows": {"type": "integer", "minimum": 0},
+                                "site_total": {"type": "integer", "minimum": 0},
+                                "rows_excluding_null_cohort": {"type": "integer", "minimum": 0},
+                                "site_total_excluding_null_cohort": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                },
+                            },
+                        },
+                    },
+                },
+                "EventRegistrationTotalsEvent": {
+                    "type": "object",
+                    "required": [
+                        "event_id",
+                        "public_id",
+                        "slug",
+                        "title",
+                        "status",
+                        "is_published",
+                        "start_datetime",
+                        "site_count",
+                        "no_dedup_count",
+                        "all_status_count",
+                        "provider",
+                        "native",
+                    ],
+                    "properties": {
+                        "event_id": {"type": "integer"},
+                        "identity_id": {"type": "string"},
+                        "public_id": {"type": ["integer", "null"]},
+                        "slug": {"type": "string"},
+                        "title": {"type": "string"},
+                        "status": {"type": "string"},
+                        "is_published": {"type": "boolean"},
+                        "start_datetime": {"type": "string"},
+                        "site_count": {"type": "integer", "minimum": 0},
+                        "no_dedup_count": {"type": "integer", "minimum": 0},
+                        "all_status_count": {"type": "integer", "minimum": 0},
+                        "provider": {
+                            "type": "object",
+                            "properties": {
+                                "by_status": {"type": "object"},
+                                "eligible": {"type": "integer", "minimum": 0},
+                                "total": {"type": "integer", "minimum": 0},
+                            },
+                        },
+                        "native": {
+                            "type": "object",
+                            "properties": {
+                                "by_status": {"type": "object"},
+                                "counted": {"type": "integer", "minimum": 0},
+                                "total": {"type": "integer", "minimum": 0},
+                            },
+                        },
+                    },
+                },
+                "EventRegistrationTotalsResponse": {
+                    "type": "object",
+                    "required": ["events", "totals", "top", "published_only"],
+                    "properties": {
+                        "events": {
+                            "type": "array",
+                            "items": {"$ref": "#/components/schemas/EventRegistrationTotalsEvent"},
+                        },
+                        "totals": {
+                            "type": "object",
+                            "required": [
+                                "events",
+                                "site_total",
+                                "no_dedup_total",
+                                "all_status_total",
+                            ],
+                            "properties": {
+                                "events": {"type": "integer", "minimum": 0},
+                                "site_total": {"type": "integer", "minimum": 0},
+                                "no_dedup_total": {"type": "integer", "minimum": 0},
+                                "all_status_total": {"type": "integer", "minimum": 0},
+                            },
+                        },
+                        "top": {"type": ["integer", "null"]},
+                        "published_only": {"type": "boolean"},
                     },
                 },
                 "APIError": _error_schema(),

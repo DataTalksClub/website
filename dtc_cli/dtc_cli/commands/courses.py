@@ -20,6 +20,63 @@ def courses() -> None:
     """Manage DataTalks.Club courses and peer reviews."""
 
 
+@courses.command("registrations-total")
+@click.option(
+    "--family",
+    "family_slug",
+    default=None,
+    help="Only cohorts of this course family slug.",
+)
+@click.option("--format", "fmt", type=click.Choice(["json", "table"]), default="json")
+def registrations_total_cmd(family_slug: str | None, fmt: str) -> None:
+    """Course registration totals grouped by cohort (null course = next cohort)."""
+    params = {"family": family_slug} if family_slug else None
+    data = get_client().get(f"{API}/courses/registrations/totals", params=params)
+    if fmt == "table":
+        rows = [
+            {
+                "cohort": row.get("cohort_slug") or "(next cohort)",
+                "family": row.get("family_slug") or "",
+                "visible": row.get("visible") if row.get("visible") is not None else "",
+                "rows": row.get("rows"),
+                "confirmed": (row.get("email_confirmed") or {}).get("true"),
+                "pending": (row.get("status") or {}).get("pending"),
+                "approved": (row.get("status") or {}).get("approved"),
+                "rejected": (row.get("status") or {}).get("rejected"),
+                "baseline": row.get("baseline_count"),
+                "excluded": row.get("excluded_pre_cutover_rows"),
+                "site_total": row.get("site_total"),
+            }
+            for row in data.get("cohorts", [])
+        ]
+        emit(
+            rows,
+            "table",
+            columns=[
+                "cohort",
+                "family",
+                "visible",
+                "rows",
+                "confirmed",
+                "pending",
+                "approved",
+                "rejected",
+                "baseline",
+                "excluded",
+                "site_total",
+            ],
+        )
+        totals = data.get("totals", {})
+        click.echo(
+            f"rows={totals.get('rows')} "
+            f"site_total={totals.get('site_total')} "
+            f"rows_excl_null={totals.get('rows_excluding_null_cohort')} "
+            f"site_excl_null={totals.get('site_total_excluding_null_cohort')}"
+        )
+    else:
+        emit(data, "json")
+
+
 @courses.command("peer-reviews")
 @click.argument("course_slug")
 @click.option("--cohort", default="", help="Optional cohort identifier or slug.")

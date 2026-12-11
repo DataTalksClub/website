@@ -490,6 +490,11 @@ urlpatterns = [
         views.event_identity_detail,
         name="event-identity-detail",
     ),
+    path(
+        "events/registrations/totals",
+        event_views.event_registration_totals,
+        name="admin-event-registrations-totals",
+    ),
     path("events/<str:event_id>", event_item, name="admin-event-detail"),
     path(
         "events/<str:event_id>/livestream",
@@ -590,6 +595,11 @@ urlpatterns = [
         "events/<int:event_id>/qna/cohosts/<str:invite_id>",
         views.event_qna_cohost_revoke,
         name="admin-event-qna-cohost-revoke",
+    ),
+    path(
+        "courses/registrations/totals",
+        catalog_views.course_registration_totals,
+        name="admin-course-registrations-totals",
     ),
     path(
         "courses/<slug:slug>/peer-reviews",

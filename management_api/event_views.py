@@ -13,6 +13,7 @@ from django.views.decorators.csrf import csrf_exempt
 from events.admin_services import DataOpsCardKey, EventAdminError
 from events.picture_services import download_event_picture
 from events.pictures import EventPictureRequired
+from events.registration_totals_admin import EventRegistrationTotalsError
 from management_api.authentication import authenticate, authorize, mark_used
 from management_api.dispatch import _classify_unhandled_error, admin_capability
 from management_api.errors import APIError, error_response, permission_denied, strip_cors
@@ -63,6 +64,21 @@ def _invoke(
 @admin_capability("events.manage.list")
 def event_list(request: Any) -> JsonResponse:
     return _invoke(request, "events.manage.list", request.GET.dict())
+
+
+@admin_capability("events.registrations.totals")
+def event_registration_totals(request: Any) -> JsonResponse:
+    """Every event's site registration count, with raw counts and grand totals."""
+    capability = CAPABILITY_REGISTRY.require("events.registrations.totals")
+    context = ServiceContext.from_current(
+        actor_ref=f"api_principal:{request.api_identity.principal.pk}",
+        idempotency_key=request.headers.get("Idempotency-Key") or None,
+    )
+    try:
+        result = capability.service(request.GET.dict(), context=context)
+    except EventRegistrationTotalsError as exc:
+        raise APIError(exc.status, exc.code, str(exc)) from exc
+    return JsonResponse(result, status=200)
 
 
 @admin_capability("events.manage.create")

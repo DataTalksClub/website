@@ -8,6 +8,7 @@ from community_base.kernel.services import ServiceContext
 from django.http import JsonResponse
 
 from courses.services.course_catalog_admin import CourseCatalogError
+from courses.services.registration_totals_admin import CourseRegistrationTotalsError
 from management_api.dispatch import admin_capability
 from management_api.errors import APIError
 from management_api.json_input import parse_json_object
@@ -25,6 +26,17 @@ def _context(request: Any) -> ServiceContext:
 def course_catalog_list(request: Any) -> JsonResponse:
     capability = CAPABILITY_REGISTRY.require("courses.catalog.list")
     return JsonResponse(capability.service({}, context=_context(request)), status=200)
+
+
+@admin_capability("courses.registrations.totals")
+def course_registration_totals(request: Any) -> JsonResponse:
+    """Registration rows grouped by cohort, with baselines and grand totals."""
+    capability = CAPABILITY_REGISTRY.require("courses.registrations.totals")
+    try:
+        result = capability.service(request.GET.dict(), context=_context(request))
+    except CourseRegistrationTotalsError as exc:
+        raise APIError(exc.status, exc.code, str(exc)) from exc
+    return JsonResponse(result, status=200)
 
 
 @admin_capability("courses.catalog.read")
