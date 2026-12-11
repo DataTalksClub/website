@@ -173,6 +173,17 @@ class NumberedStepsContractTests(SimpleTestCase):
                 + variant,
             )
 
+    def test_an_unnumbered_schedule_badge_is_the_same_disc_with_a_dot(self):
+        """A milestone, a project or a loose homework is a point on the timeline, not a blank."""
+        css = (ROOT / DESIGN_SYSTEM).read_text(encoding="utf-8")
+        dot = re.search(r"\n\.steps-schedule \.steps-badge:empty::before \{([^}]*)\}", css)
+        assert dot is not None
+        self.assertIn('content: "";', dot.group(1))
+        self.assertIn("background: currentColor;", dot.group(1))
+        # No kind takes its badge off the list's lavender.
+        for kind in ("project", "milestone", "homework"):
+            self.assertNotRegex(css, rf"\.steps-{kind} > \.steps-badge[^{{]*\{{[^}}]*background")
+
     def test_the_tag_renders_a_real_ordered_list(self):
         html = Template(
             "{% load steps %}{% steps heading_level=4 %}"

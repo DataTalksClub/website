@@ -4620,8 +4620,9 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
    "Program and schedule" list and the cohort page's "Course modules" and
    "Projects" timelines (courses/_syllabus_timeline.html).  The same badge,
    title and body, one row per module, project and milestone, never abreast.
-   A module's badge is its number in the list's lavender; projects, milestones
-   and unnumbered homeworks draw a clean empty circle on the card colour.
+   A module's badge is its number in the list's lavender; a project, a
+   milestone and an unnumbered homework wear the same lavender with one ink
+   dot in place of the digit.
    Each row's date sits under the title on a phone and right-aligned in a date
    column once the frame is 36rem.  The one "Next deadline" row takes the mint
    ground and an outline marker: the solid live-green fill is the same fill
@@ -4655,10 +4656,16 @@ html.has-consent-banner body:not(:has(> .site-footer)) {
   color: var(--green-text);
 }
 
-.steps-project > .steps-badge,
-.steps-milestone > .steps-badge,
-.steps-homework > .steps-badge {
-  background: var(--card);
+/* An unnumbered badge is the module's own disc -- the same lavender and ink
+   outline -- with a dot the height of the digit it stands in for: a point on
+   the timeline, not a step.  Left blank on the card colour it read as a
+   number that had failed to load (owner, 2026-12-11). */
+.steps-schedule .steps-badge:empty::before {
+  background: currentColor;
+  border-radius: 50%;
+  content: "";
+  height: 0.6rem;
+  width: 0.6rem;
 }
 
 .steps-schedule .steps-title a {

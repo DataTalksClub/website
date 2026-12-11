@@ -315,6 +315,12 @@ def test_program_and_schedule_is_one_list_without_horizontal_scroll(
         expect(program.locator(".steps-attempt")).to_have_count(0)
         expect(program.locator(".status-pill-live")).to_have_count(0)
         expect(program.locator(".steps-project")).to_have_count(1)
+    # An unnumbered badge (a milestone, a project) is the module's own lavender
+    # disc with a dot, not a blank on the card colour (owner, 2026-12-11).
+    fills = program.locator(".steps-badge").evaluate_all(
+        "badges => badges.map((badge) => getComputedStyle(badge).backgroundColor)"
+    )
+    assert len(set(fills)) == 1
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     for row in range(program.locator(".steps-item").count()):
         box = program.locator(".steps-item").nth(row).bounding_box()

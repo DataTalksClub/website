@@ -1321,7 +1321,9 @@ Slack "How joining works", the Academy admission steps
 draws a dated program (the course family's *Program and schedule*, see "Course
 landings"): each item carries a `kind` (module, homework, project, milestone), its own
 badge text, an optional link, date and per-attempt chips, and the *Next deadline* and
-past states. It never goes abreast.
+past states. An item with no badge text (a project, a milestone, an unnumbered homework)
+wears the same lavender badge with one ink dot in place of the digit. It never goes
+abreast.
 
 **Not this component.** The illustrated stage card (homepage climb; course family
 journey as `.stage-list` rows; its drawn `.step-number` disc) is a journey told in
@@ -1860,9 +1862,11 @@ number (the only number: no "Homework N"), its title linked to the public module
 its one line and its homework deadline. The deadline is joined by record (the schedule
 cohort's placement of the module and its terminal homework), never by title; a homework
 no module carries is its own unnumbered row. A project is a row at its chronological
-slot with the same badge in `--green` and a diamond, its title linking to the project
-page and each attempt's *Submit* and *Peer review* chips (an attempt's title only when
-there are several). *Course starts* and *Course ends* are milestone rows. Dates read
+slot, its title linking to the project page and each attempt's *Submit* and *Peer
+review* chips (an attempt's title only when there are several). *Course starts* and
+*Course ends* are milestone rows. An unnumbered row -- a project, a milestone, a homework
+no module carries -- wears the same lavender badge with one ink dot in place of the
+digit: a point on the timeline, not a step (owner, 2026-12-11). Dates read
 "Mon 14 Dec", with the year only when it is not the cohort's start year; the hero's
 state line says its date the same way. From a `36rem` frame the date stands in a
 `--timeline-day-col` column with its label (HOMEWORK DUE, PROJECT) above it; narrower,
