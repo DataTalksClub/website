@@ -245,6 +245,16 @@
   max-width: 22rem;
 }
 
+/* An answer the reader cannot type into yet keeps the surface every other
+   part of a question wears (the option tiles, the review items) and shows its
+   state with the receding edge and the muted text alone.  The shared
+   disabled-field fill (--sand) is the one warm tone on the lavender lesson
+   page, so a text answer and a choice answer read as two different controls
+   (owner feedback 2026-12-11; courses.tests.test_embedded_homework_design). */
+.eh-answer .field-input[disabled] {
+  background: var(--card);
+}
+
 .eh-answer-head,
 .eh-meta,
 .eh-result {
