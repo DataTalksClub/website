@@ -122,12 +122,14 @@ class SignedOutTests(FlowTestCase):
         self.assertNotIn('name="newsletter" value="yes" checked', body)
 
     def test_no_email_stays_anonymous_and_still_gets_a_tree(self):
-        response = self.submit(respondent_name="Ada")
+        response = self.submit(certificate_name="Ada")
         self.assertEqual(response.status_code, 200)
         saved = SurveyResponse.objects.get()
         self.assertIsNone(saved.user)
         self.assertIsNotNone(saved.share_id)
-        self.assertEqual(saved.respondent_name, "Ada")
+        # No certificate asked for: the name is not kept, and the public card is nameless.
+        self.assertEqual((saved.respondent_name, saved.certificate_name), ("", ""))
+        self.assertFalse(saved.certificate_requested)
         self.assertFalse(EmailDelivery.objects.exists())
         self.assertContains(response, "I planted one tree together with")
         self.assertContains(response, f"/surveys/syn-tree/tree/{saved.share_id}/pdf/")
@@ -148,13 +150,17 @@ class SignedOutTests(FlowTestCase):
         self.assertIn("newsletter", context["confirm_note"])
         self.assertIn("your country", context["confirm_note"])
         self.assertTrue(context["tree_image_url"].endswith(f"/tree/{saved.share_id}/png/"))
-        # The respondent's own text cannot become markup in the email.
-        self.assertIn(
-            r"Great \*community\* \[link\](https://x.invalid)", context["answers_summary"]
-        )
+        # No copy of the answers is promised or sent; no certificate was asked for.
+        self.assertNotIn("answers_summary", context)
+        self.assertEqual(context["certificate_url"], "")
 
     def test_confirm_page_get_changes_nothing_post_creates_the_account(self):
-        self.submit(contact_email="new@example.com", newsletter="yes", respondent_name="Ada")
+        self.submit(
+            contact_email="new@example.com",
+            newsletter="yes",
+            certificate="yes",
+            certificate_name="Ada Lovelace",
+        )
         path = _confirm_path(_delivery().context_data["confirm_url"])
         page = self.client.get(path)
         self.assertContains(page, "Confirm my email")
@@ -294,13 +300,13 @@ class SignedInTests(FlowTestCase):
         profile.refresh_from_db()
         self.assertEqual(profile.country, "Atlantis")
 
-    def test_blank_profile_is_filled_and_the_tree_email_goes_to_the_account(self):
+    def test_blank_profile_is_filled_and_no_email_without_the_certificate_box(self):
         self.submit(respondent_name="Sam")
         self.member.refresh_from_db()
         self.assertEqual(self.member.learner_profile.country, "Germany")
-        delivery = _delivery()
-        self.assertEqual(delivery.recipient_email, "s@example.com")
-        self.assertEqual(delivery.context_data["confirm_url"], "")
+        self.assertFalse(EmailDelivery.objects.exists())
+        saved = SurveyResponse.objects.get()
+        self.assertEqual((saved.respondent_name, saved.certificate_name), ("", ""))
 
     def test_undecided_member_sees_the_box_and_a_tick_stays_pending(self):
         self.assertContains(self.client.get(self.url), 'name="newsletter"')
@@ -321,7 +327,10 @@ class SignedInTests(FlowTestCase):
 class TreeTests(FlowTestCase):
     def setUp(self):
         super().setUp()
-        self.submit(respondent_name="Ada")
+        self.submit()
+        # A response from before the certificate box: the first name its
+        # respondent typed "to be shown on the tree picture" stays on its card.
+        SurveyResponse.objects.update(respondent_name="Ada")
         self.saved = SurveyResponse.objects.get()
 
     def test_tree_page_shows_the_card_and_one_survey_cta(self):

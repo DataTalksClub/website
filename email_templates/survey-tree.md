@@ -1,7 +1,7 @@
 ---
 name: Survey thank-you with the respondent's tree
 subject: "Your tree 🌳 Thank you for the {{ survey_title }}"
-optional_context: [confirm_url, confirm_note, greeting_name]
+optional_context: [confirm_url, confirm_note, greeting_name, certificate_url, certificate_name]
 ---
 
 Hi{% if greeting_name %} {{ greeting_name }}{% elif user_name %} {{ user_name }}{% endif %},
@@ -21,11 +21,10 @@ Share it with your network, so more people plant one too:
 [square picture]({{ tree_square_url }}) ·
 [PDF to keep]({{ tree_pdf_url }})
 
-Your answers:
+{% if certificate_url %}
+Here is the tree certificate you asked for{% if certificate_name %}, made out to {{ certificate_name }}{% endif %}: [download your certificate (PDF)]({{ certificate_url }}). The link is only in this email; the public tree page never shows your name.
 
-{{ answers_summary }}
-
-To change an answer, use the private edit link from the thank-you page. We
+{% endif %}To change an answer, use the private edit link from the thank-you page. We
 don't send that link by email.
 {% if confirm_url %}
 If this email landed in Spam, mark it as Not spam. If it landed in Promotions, move it to Primary. A short reply, like "Looking forward to learning", also tells your email provider that you want to hear from us. Only the button confirms your email.

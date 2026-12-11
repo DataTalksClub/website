@@ -200,20 +200,34 @@ class SectionAndContactTests(TestCase):
             body,
         )
 
-    def test_signed_in_person_finds_their_email_and_can_clear_it(self):
+    def test_signed_in_person_is_not_asked_for_an_address_and_cannot_post_one(self):
         from accounts.models import User
 
         anonymous = _parse(self.client.get(self.url))
         email = [i for i in anonymous.inputs if i.get("name") == "contact_email"][0]
         self.assertEqual(email.get("value", ""), "")
         self.assertContains(
-            self.client.get(self.url), "asking you about it before anything is published"
+            self.client.get(self.url), "ask you about it here before anything is published"
         )
         member = User.objects.create_user(username="s@example.invalid", email="s@example.invalid")
         self.client.force_login(member)
-        signed_in = _parse(self.client.get(self.url))
-        email = [i for i in signed_in.inputs if i.get("name") == "contact_email"][0]
-        self.assertEqual(email["value"], "s@example.invalid")
-        self.client.post(self.url, {"q_areas": "none", "submission_token": str(uuid.uuid4())})
+        page = self.client.get(self.url)
+        signed_in = _parse(page)
+        names = {i.get("name") for i in signed_in.inputs}
+        self.assertNotIn("contact_email", names)
+        self.assertNotIn("certificate_name", names)
+        self.assertNotContains(page, "Used only for this purpose")
+        # A hand-crafted address never replaces the account's own.
+        self.client.post(
+            self.url,
+            {
+                "q_areas": "none",
+                "contact_email": "someone-else@example.invalid",
+                "submission_token": str(uuid.uuid4()),
+            },
+        )
         response = SurveyResponse.objects.get()
-        self.assertEqual((response.contact_email, response.contact_purpose), ("", ""))
+        self.assertEqual(
+            (response.contact_email, response.contact_purpose),
+            ("s@example.invalid", "results_testimonial"),
+        )

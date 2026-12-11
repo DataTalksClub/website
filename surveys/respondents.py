@@ -6,15 +6,19 @@ otherwise:
 * **Signed in.**  The response is linked to the account at once.  Questions
   whose answer the profile already holds are not asked (the profile's value is
   recorded as the answer); the rest of the profile questions fill the
-  profile's empty fields.  The newsletter box shows only to an account with no
-  recorded newsletter decision.  The "your tree" email goes to the account
-  address; it carries the newsletter confirm link only when a ticked box is
-  still pending (``accounts.services.newsletter_consent``).
+  profile's empty fields.  The page asks for neither a name nor an address:
+  the certificate carries the profile's full name (``profile_full_name``) and
+  every email goes to the account address, never to one the form names.  The
+  newsletter box shows only to an account with no recorded newsletter
+  decision.  The "your tree" email is sent only when the certificate box was
+  ticked or a ticked newsletter box is still pending (it then carries the
+  newsletter confirm link, ``accounts.services.newsletter_consent``).
 * **Signed out, with an email address.**  Nothing is created yet.  The tree
-  email carries one confirmation link; its page has one button, and that POST
-  is the double opt-in (email-verification-and-list-quality.md): it resolves
-  or creates the account for the address (``accounts.services.confirmed_accounts``),
-  links the response, fills the profile (only empty fields of an existing
+  email carries one confirmation link (and the certificate, if asked for);
+  its page has one button, and that POST is the double opt-in
+  (email-verification-and-list-quality.md): it resolves or creates the
+  account for the address (``accounts.services.confirmed_accounts``), links
+  the response, fills the profile (only empty fields of an existing
   account) and, if the box was ticked, activates the newsletter.  An address
   already subscribed is never subscribed twice.
 * **Signed out, no address.**  Anonymous, as before; the thank-you page still
@@ -43,8 +47,10 @@ from .models import SurveyResponse
 SURVEY_CONSENT_SOURCE = "community survey"
 PURPOSE_TREE = "survey-tree"
 CONFIRM_SALT = "surveys.response-confirm"
+CERTIFICATE_SALT = "surveys.response-certificate"
 CONFIRM_MAX_AGE_SECONDS = 7 * 24 * 3600
 MAX_NAME = 60
+MAX_CERTIFICATE_NAME = 150
 PROFILE_FIELD_NAMES = {
     "country": "your country",
     "company_name": "your company",
@@ -121,6 +127,42 @@ def apply_profile_answers(user, definition, answers: dict, *, only_blank: bool) 
     return written
 
 
+def profile_full_name(user) -> str:
+    """The name a signed-in respondent's certificate carries, or "".
+
+    The profile's "Full name" (``LearnerProfile.certificate_name``, the name the
+    site prints on every certificate), else the account's first and last name
+    (``get_full_name``).  Never the username or the address.
+    """
+
+    if user is None:
+        return ""
+    profile = learner_profile_for(user)
+    name = (
+        str(getattr(profile, "certificate_name", "") or "").strip()
+        or (user.get_full_name() or "").strip()
+    )
+    return " ".join(name.split())[:MAX_CERTIFICATE_NAME]
+
+
+def account_address(user) -> str:
+    """The signed-in respondent's own address, if mail can go there, else "".
+
+    An account without a valid address cannot be sent a certificate, so the page
+    does not offer one (and the server ignores the box).
+    """
+
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+
+    email = str(getattr(user, "email", "") or "").strip() if user is not None else ""
+    try:
+        validate_email(email)
+    except ValidationError:
+        return ""
+    return email
+
+
 def asks_newsletter(user) -> bool:
     """The box shows to a signed-out visitor and to an account with no recorded decision."""
 
@@ -153,6 +195,32 @@ def response_for_token(slug: str, token: str) -> SurveyResponse | None:
     return response
 
 
+def certificate_token(response: SurveyResponse) -> str:
+    """The private certificate link's token: signed, carried only by the respondent's email."""
+
+    return signing.dumps({"r": str(response.pk)}, salt=CERTIFICATE_SALT)
+
+
+def certificate_url(response: SurveyResponse) -> str:
+    slug = response.version.survey.slug
+    path = reverse("surveys:certificate", args=[slug, certificate_token(response)])
+    return f"{tree.site_url()}{path}"
+
+
+def response_for_certificate(slug: str, token: str) -> SurveyResponse | None:
+    """The response a certificate link names, or None (forged, other survey, not asked for)."""
+
+    try:
+        payload = signing.loads(token or "", salt=CERTIFICATE_SALT)
+    except signing.BadSignature:
+        return None
+    return (
+        SurveyResponse.objects.select_related("version__survey")
+        .filter(pk=payload.get("r"), version__survey__slug=slug, certificate_requested=True)
+        .first()
+    )
+
+
 @transaction.atomic
 def confirm(response: SurveyResponse) -> tuple[Any, bool]:
     """The confirmation click: account, link, profile, newsletter.  ``(user, created)``.
@@ -164,8 +232,9 @@ def confirm(response: SurveyResponse) -> tuple[Any, bool]:
     response = SurveyResponse.objects.select_for_update().get(pk=response.pk)
     if response.confirmed_at is not None:
         return response.user, False
+    typed = response.respondent_name or response.certificate_name
     user, created = account_for_confirmed_email(
-        response.contact_email, first_name=response.respondent_name
+        response.contact_email, first_name=(typed.split() or [""])[0]
     )
     response.confirmed_at = timezone.now()
     if user is not None and response.user_id is None:
@@ -184,8 +253,14 @@ def confirm(response: SurveyResponse) -> tuple[Any, bool]:
 
 
 @transaction.atomic
-def after_submit(response: SurveyResponse, user, *, newsletter: bool) -> None:
-    """Link, fill the profile, record the box and send the tree email for a new response."""
+def after_submit(response: SurveyResponse, user, *, newsletter: bool) -> bool:
+    """Link, fill the profile, record the box and send the tree email for a new response.
+
+    Returns whether the tree email was sent.  A signed-in respondent gets it
+    only for a requested certificate or a pending newsletter confirmation; a
+    signed-out one whenever they left an address (it carries the confirmation
+    link).  The mail key is the response, so it goes at most once.
+    """
 
     definition = response.version.definition
     if user is not None:
@@ -199,15 +274,17 @@ def after_submit(response: SurveyResponse, user, *, newsletter: bool) -> None:
             )
             if state == newsletter_consent.STATE_PENDING:
                 confirm_url = newsletter_consent.confirm_url(user)
-        if user.email:
+        address = account_address(user)
+        if address and (response.certificate_requested or confirm_url):
             send_tree_email(
                 response,
-                to=user.email,
+                to=address,
                 user=user,
                 confirm_url=confirm_url,
                 confirm_note=NEWSLETTER_NOTE if confirm_url else "",
             )
-        return
+            return True
+        return False
     if response.contact_email:
         slug = response.version.survey.slug
         confirm_url = (
@@ -221,6 +298,8 @@ def after_submit(response: SurveyResponse, user, *, newsletter: bool) -> None:
             confirm_url=confirm_url,
             confirm_note=account_note(definition, response),
         )
+        return True
+    return False
 
 
 NEWSLETTER_NOTE = (
@@ -252,32 +331,13 @@ def account_note(definition, response: SurveyResponse) -> str:
 
 # ---- the tree email -------------------------------------------------------
 
-_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]#!|~])")
+_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]#!|~<>])")
 
 
 def _plain(text: Any) -> str:
-    """One line of the respondent's own text, inert as markdown."""
+    """One line of a person's own text, inert as markdown and HTML."""
 
     return _MARKDOWN_SPECIAL.sub(r"\\\1", " ".join(str(text).split()))
-
-
-def answers_summary(definition, answers: dict) -> str:
-    """The answers as a markdown list, in the order they were asked."""
-
-    lines = []
-    for question in definition["questions"]:
-        qid = question["id"]
-        if qid not in answers:
-            continue
-        labels = {o["value"]: o["label"] for o in question.get("options") or []}
-        value = answers[qid]
-        values = value if isinstance(value, list) else [value]
-        shown = ", ".join(_plain(labels.get(v, v)) for v in values)
-        note = answers.get(f"{qid}.specify")
-        if note:
-            shown += f" ({_plain(note)})"
-        lines.append(f"- **{_plain(question['prompt'])}**  \n  {shown}")
-    return "\n".join(lines)
 
 
 def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_note: str) -> dict:
@@ -289,7 +349,9 @@ def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_no
         # site_name and user_name come from core.mail_context (the
         # MAIL_CONTEXT_RESOLVER every send uses); the greeting prefers the
         # account's name, else the name typed into the form.
-        "greeting_name": account_name.strip() or response.respondent_name,
+        "greeting_name": account_name.strip()
+        or response.respondent_name
+        or response.certificate_name,
         "survey_title": survey.title,
         "confirm_url": confirm_url,
         "confirm_note": confirm_note,
@@ -297,7 +359,10 @@ def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_no
         "tree_image_url": urls["png"],
         "tree_square_url": urls["square"],
         "tree_pdf_url": urls["pdf"],
-        "answers_summary": answers_summary(response.version.definition, response.answers),
+        "certificate_url": certificate_url(response) if response.certificate_requested else "",
+        "certificate_name": _plain(response.certificate_name)
+        if response.certificate_requested
+        else "",
     }
 
 

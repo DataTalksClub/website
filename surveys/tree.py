@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import functools
+import hashlib
 from dataclasses import dataclass
 from typing import Any
 
@@ -145,10 +146,31 @@ def document_html(tree: dict[str, str]) -> str:
     )
 
 
+CERTIFICATE_FILENAME = "datatalks-club-tree-certificate.pdf"
+
+
+def certificate_context(response: SurveyResponse) -> dict[str, str]:
+    """The card as the respondent's private certificate: their certificate name on it."""
+
+    return {**tree_context(response), "first_name": response.certificate_name}
+
+
+def render_certificate(response: SurveyResponse) -> bytes:
+    """The A4 PDF of the card made out to ``certificate_name`` (the private email link)."""
+
+    tree = certificate_context(response)
+    digest = hashlib.sha256(tree["first_name"].encode()).hexdigest()[:16]
+    return _render(tree, "pdf", f"surveys:certificate:{response.pk}:{digest}:{tree['date_label']}")
+
+
 def render(response: SurveyResponse, kind: str) -> bytes:
-    canvas = CANVASES[kind]
     tree = tree_context(response)
     key = f"surveys:tree:{response.share_id}:{kind}:{tree['first_name']}:{tree['date_label']}"
+    return _render(tree, kind, key)
+
+
+def _render(tree: dict[str, str], kind: str, key: str) -> bytes:
+    canvas = CANVASES[kind]
     cached = cache.get(key)
     if cached:
         return cached

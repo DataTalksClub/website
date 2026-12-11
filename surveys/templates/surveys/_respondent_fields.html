@@ -1,51 +1,66 @@
 {% comment %}
-  The end of a survey (issue #596): who gets the tree and the answers, and the
-  newsletter box.
+  The end of a survey: the tree, the optional certificate and the newsletter box.
 
-  Signed out: an optional first name (on the tree picture), an optional email
-  address (the answers and the tree are sent there; confirming creates or links
-  the account and saves the profile answers; the definition's contact purpose,
-  if any, rides on the same address), and the newsletter box.
-  Signed in: the first name and, only for an account with no recorded
-  newsletter decision, the box; the email goes to the account address.
-  The box is never pre-ticked and counts only after the confirmation click.
+  For every response we plant a tree; the certificate (that tree, made out to
+  the respondent's name, as a PDF) is emailed only when the box is ticked.  The
+  box is never pre-ticked.
+
+  Signed in: just the sentence and the box.  The certificate carries the
+  profile's full name and goes to the account address, both taken
+  server-side, never from the form, and neither is printed here.  Only when
+  one is missing does a short hint link to the account settings (without a
+  name the certificate goes out unnamed; without an address the box is not
+  offered).
+  Signed out: an optional name (on the certificate only, never on the public
+  tree page) and an optional email address, which a certificate needs.  The
+  address also gets the one-click confirmation that creates or links the
+  account and saves the profile answers.  The newsletter box is separate and
+  counts only after a confirmation click; neither box needs the other.
 {% endcomment %}
 <h2 class="survey-section-title">Your tree</h2>
-<p>
-  For every response we plant one tree.
-  {% if respondent_user %}
-    We'll email you a picture of yours to share, with a copy of your answers.
-  {% else %}
-    Leave your email and we'll send you a picture of yours to share, with a copy of your answers.
-  {% endif %}
-</p>
+<p>For every response we'll plant a tree. We'll email you a certificate with your name if you want.</p>
+{% if respondent_user and not account_email %}
+  <p class="field-hint" id="certificate-hint">
+    To get a certificate by email,
+    <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">add an email address in your account settings</a> and reload this page.
+  </p>
+{% else %}
 <div class="field">
-  <label class="field-label" for="respondent_name">First name (optional)</label>
-  <p class="field-hint" id="respondent-name-hint">Shown on your tree picture.</p>
-  <input
-    class="field-input{% if name_error %} is-invalid{% endif %}"
-    id="respondent_name"
-    name="respondent_name"
-    type="text"
-    maxlength="60"
-    autocomplete="given-name"
-    value="{{ name_value }}"
-    aria-describedby="respondent-name-hint{% if name_error %} respondent_name-error{% endif %}"
-    {% if name_error %}aria-invalid="true" aria-errormessage="respondent_name-error"{% endif %}
-  >
-  {% if name_error %}
-    {% include "forms/_field_error.html" with error_id="respondent_name-error" message=name_error %}
+  {% with type="checkbox" name="certificate" value="yes" label="Email me my tree certificate" id_prefix="" label_prefix="label-" group="certificate" index=1 row_class="" %}
+    {% include "forms/_choice_row.html" with checked=certificate_checked %}
+  {% endwith %}
+  {% if respondent_user and not profile_name %}
+    <p class="field-hint" id="certificate-hint">
+      <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">Add your full name in your account settings</a> to have it on the certificate.
+    </p>
   {% endif %}
 </div>
+{% endif %}
 {% if not respondent_user and not preview %}
+  <div class="field">
+    <label class="field-label" for="certificate_name">Name on the certificate (optional)</label>
+    <input
+      class="field-input{% if name_error %} is-invalid{% endif %}"
+      id="certificate_name"
+      name="certificate_name"
+      type="text"
+      maxlength="150"
+      autocomplete="name"
+      value="{{ name_value }}"
+      {% if name_error %}aria-invalid="true" aria-errormessage="certificate_name-error" aria-describedby="certificate_name-error"{% endif %}
+    >
+    {% if name_error %}
+      {% include "forms/_field_error.html" with error_id="certificate_name-error" message=name_error %}
+    {% endif %}
+  </div>
   <div class="field">
     <label class="field-label" for="contact_email">Email (optional)</label>
     <p class="field-hint" id="contact-hint">
-      We'll send your answers and your tree here and ask you to confirm the address with one
-      click. Confirming creates your free DataTalks.Club account (or links your answers to the
-      one you have), so the answers marked "Goes to your profile" are saved there.
+      Needed for the certificate. We'll ask you to confirm it with one click; confirming creates
+      your free DataTalks.Club account (or links your answers to the one you have), so the answers
+      marked "Goes to your profile" are saved there.
       {% if contact.purpose == "results_testimonial" %}
-        We'll also use it for sending you the survey results and, if you said yes to a testimonial, asking you about it before anything is published.
+        If you said yes to a testimonial, we'll also ask you about it here before anything is published.
       {% elif contact.purpose == "results_update" %}
         We'll also send you the survey results once.
       {% elif contact.purpose == "raffle" %}
@@ -73,6 +88,6 @@
     {% with type="checkbox" name="newsletter" value="yes" label="Also send me the weekly DataTalks.Club newsletter" id_prefix="" label_prefix="label-" group="newsletter" index=1 row_class="" %}
       {% include "forms/_choice_row.html" with checked=newsletter_checked %}
     {% endwith %}
-    <p class="field-hint">Optional. It starts only after you confirm your email, and you can unsubscribe anytime.</p>
+    <p class="field-hint">Optional. {% if respondent_user %}We'll ask you to confirm first{% else %}It starts only after you confirm your email{% endif %}, and you can unsubscribe anytime.</p>
   </div>
 {% endif %}

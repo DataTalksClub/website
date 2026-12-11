@@ -96,6 +96,13 @@ class SurveyResponse(models.Model):
     newsletter_requested = models.BooleanField(default=False)
     # When the emailed confirmation link was clicked (signed-out respondents).
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    # The respondent ticked "Email me my tree certificate" (never pre-ticked).
+    certificate_requested = models.BooleanField(default=False)
+    # The name printed on that certificate, fixed at submit: a signed-in
+    # respondent's profile full name, or what a signed-out one typed.  Private:
+    # only the certificate link in their own email carries it, never the
+    # public tree page or its share pictures.
+    certificate_name = models.CharField(max_length=150, blank=True, default="")
 
     class Meta:
         ordering = ["-submitted_at"]

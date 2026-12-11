@@ -9,9 +9,15 @@
 {% block content %}
 <p>{{ message|default:"Your answers were recorded." }}</p>
 {% if confirm_pending %}
-  {% include "core/_callout.html" with tone="info" role="status" title="Check your inbox" message="We sent your answers and your tree to your email. Click Confirm in that email to save the answers to your profile." %}
+  {% if certificate_sent %}
+    {% include "core/_callout.html" with tone="info" role="status" title="Check your inbox" message="We emailed you your tree certificate. Click Confirm in that email to save your answers to your profile." %}
+  {% else %}
+    {% include "core/_callout.html" with tone="info" role="status" title="Check your inbox" message="Click Confirm in the email we sent you to save your answers to your profile." %}
+  {% endif %}
+{% elif certificate_sent %}
+  <p>We emailed you your tree certificate.</p>
 {% elif emailed %}
-  <p>We sent your answers and your tree to your email.</p>
+  <p>Check your inbox: we emailed you a link to confirm your newsletter subscription.</p>
 {% endif %}
 {% if tree %}
   <section>

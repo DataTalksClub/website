@@ -9,6 +9,7 @@ urlpatterns = [
     path("<slug:slug>/edit/<str:token>/", views.edit, name="edit"),
     path("<slug:slug>/thanks/", views.thanks, name="thanks"),
     path("<slug:slug>/confirm/<str:token>/", views.confirm, name="confirm"),
+    path("<slug:slug>/certificate/<str:token>/", views.certificate, name="certificate"),
     path("<slug:slug>/tree/<uuid:share_id>/", views.tree_page, name="tree"),
     path("<slug:slug>/tree/<uuid:share_id>/<str:kind>/", views.tree_file, name="tree-file"),
 ]

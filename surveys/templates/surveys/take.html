@@ -58,7 +58,7 @@
       <h2 id="survey-account-heading">Save your answers to your profile</h2>
       <p>
         Sign in and we won't ask what your profile already says. No account? The same
-        buttons create one, or just leave your email at the end. You can also stay anonymous.
+        buttons create one. You can also stay anonymous.
       </p>
       {% include "account/_social_provider_choices.html" with provider_list=account_entry.providers provider_url_mode="provided" %}
     </section>
@@ -95,7 +95,7 @@
     {% else %}
     <fieldset class="survey-q" id="{{ q.field }}-group"{% if q.exclusive %} data-exclusive="{{ q.exclusive|join:'|' }}"{% endif %}{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
       <legend>{{ q.prompt }}{% if q.required %} {% include "forms/_required_mark.html" %}{% endif %}</legend>
-      {% if q.max_choices %}<p class="field-hint">Choose up to {{ q.max_choices }}.</p>{% endif %}
+      {% if q.limit_hint %}<p class="field-hint">Choose up to {{ q.max_choices }}.</p>{% endif %}
       {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}
       {% if q.to_profile and not preview %}{% include "surveys/_to_profile_hint.html" %}{% endif %}
       {% if q.type == "single" or q.type == "multiple" %}
@@ -135,7 +135,7 @@
   {% if not editing %}
     {% include "surveys/_respondent_fields.html" %}
   {% endif %}
-  {% if contact and respondent_user or contact and editing or contact and preview %}
+  {% if contact and editing and not contact_locked or contact and preview %}
     <div class="field">
       <label class="field-label" for="contact_email">{{ contact.label|default:"Email (optional)" }}</label>
       <p class="field-hint" id="contact-hint">Optional. Used only for this purpose: {% if contact.purpose == "raffle" %}the prize draw{% elif contact.purpose == "results_testimonial" %}sending you the results once and, if you said yes to a testimonial, asking you about it before anything is published{% else %}sending you the results once{% endif %}. Never shown publicly and never added to a mailing list.</p>

@@ -1,0 +1,309 @@
+"""The opt-in tree certificate, the signed-in end of the survey, and old links.
+
+Synthetic definitions and example.invalid addresses only; no real mail is sent
+(the durable delivery row is inspected, the renderer is mocked).
+"""
+
+import re
+import uuid
+from unittest import mock
+
+from community_base.mail.models import EmailDelivery
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from accounts.models import User
+from courses.models.learner_profile import ensure_learner_profile
+from surveys import respondents, services
+from surveys.models import SurveyResponse
+
+PDF = b"%PDF-1.7 synthetic"
+WANT_MORE_OPTIONS = [
+    {"value": "courses", "label": "Courses"},
+    {"value": "podcasts", "label": "Podcasts"},
+    {"value": "other", "label": "Other", "specify": True},
+]
+WANT_MORE = {
+    "id": "want_more",
+    "type": "multiple",
+    "prompt": "What would you like more of? (Choose up to two)",
+    "max_choices": 2,
+    "options": WANT_MORE_OPTIONS,
+}
+TOOLS = {
+    "id": "tools",
+    "type": "multiple",
+    "prompt": "Which tools?",
+    "max_choices": 2,
+    "options": [{"value": "a", "label": "A"}, {"value": "b", "label": "B"}],
+}
+DEFINITION = {
+    "contact": {"purpose": "results_testimonial"},
+    "questions": [WANT_MORE, TOOLS],
+}
+
+
+def _path(url):
+    return "/" + url.split("://", 1)[1].split("/", 1)[1]
+
+
+def _edit_path(thanks):
+    found = re.search(r"https?://[^<\s]+/edit/[^<\s]+/", thanks.content.decode())
+    assert found is not None
+    return _path(found[0])
+
+
+def _tree_section(page):
+    """The end of the form: from "Your tree" to the submit button (not the site masthead)."""
+    body = page.content.decode()
+    return body[body.index("Your tree</h2>") : body.index('type="submit"')]
+
+
+def _deliveries():
+    return EmailDelivery.objects.filter(purpose=respondents.PURPOSE_TREE)
+
+
+@override_settings(BANNER_GENERATOR_URL="https://renderer.example.invalid/")
+class CertificateTestCase(TestCase):
+    def setUp(self):
+        self.survey = services.create_survey(slug="syn-cert", title="Synthetic Survey")
+        services.save_draft(self.survey, DEFINITION)
+        services.publish(self.survey)
+        self.url = reverse("surveys:take", args=["syn-cert"])
+
+    def submit(self, token=None, **extra):
+        data = {
+            "q_want_more": ["courses", "other"],
+            "q_want_more_specify": "Meetups",
+            "submission_token": token or str(uuid.uuid4()),
+            **extra,
+        }
+        return self.client.post(self.url, data)
+
+    def member(self, **fields):
+        user = User.objects.create_user(username="member", email="member@example.invalid", **fields)
+        self.client.force_login(user)
+        return user
+
+    def certificate_pdf(self):
+        url = _deliveries().get().context_data["certificate_url"]
+        with mock.patch("core.banner_generator._post", return_value=PDF) as post:
+            file = self.client.get(_path(url))
+        return file, post
+
+
+class QuestionTests(CertificateTestCase):
+    def test_other_write_in_counts_once_against_the_two_choice_limit(self):
+        self.submit()
+        saved = SurveyResponse.objects.get()
+        self.assertEqual(saved.answers["want_more"], ["courses", "other"])
+        self.assertEqual(saved.answers["want_more.specify"], "Meetups")
+        too_many = self.client.post(
+            self.url,
+            {
+                "q_want_more": ["courses", "podcasts", "other"],
+                "submission_token": str(uuid.uuid4()),
+            },
+        )
+        self.assertContains(too_many, "Choose at most 2.", status_code=400)
+
+    def test_the_limit_is_said_once(self):
+        page = self.client.get(self.url).content.decode()
+        # The prompt already says it, so no second "Choose up to 2." under it ...
+        want_more = page[page.index("What would you like more of") : page.index("Which tools?")]
+        self.assertNotIn("Choose up to 2.", want_more)
+        # ... while a prompt that does not say it keeps the hint.
+        self.assertIn("Choose up to 2.", page[page.index("Which tools?") :])
+
+
+class SignedInTests(CertificateTestCase):
+    def test_page_asks_no_name_or_address_and_the_box_is_unticked(self):
+        user = self.member(first_name="Ada", last_name="Lovelace")
+        page = self.client.get(self.url)
+        body = page.content.decode()
+        self.assertNotIn('name="contact_email"', body)
+        self.assertNotIn('name="certificate_name"', body)
+        self.assertNotIn('name="respondent_name"', body)
+        self.assertNotIn("Used only for this purpose", body)
+        self.assertNotIn("with a copy of your answers", body)
+        self.assertIn(
+            "For every response we'll plant a tree. We'll email you a certificate "
+            "with your name if you want.",
+            body,
+        )
+        box = re.search(r'<input[^>]*name="certificate"[^>]*>', body)
+        assert box is not None
+        self.assertIn('value="yes"', box[0])
+        self.assertNotIn("checked", box[0])
+        # Nothing the account already holds is printed back.
+        section = _tree_section(page)
+        self.assertNotIn("Lovelace", section)
+        self.assertNotIn(user.email, section)
+        self.assertNotIn('id="certificate-hint"', section)
+        self.assertEqual(body.count('type="submit"'), 1)
+
+    def test_profile_full_name_wins_over_the_account_name(self):
+        user = self.member(first_name="Ada", last_name="Lovelace")
+        profile = ensure_learner_profile(user)
+        profile.certificate_name = "Augusta Ada King"
+        profile.save()
+        self.assertEqual(respondents.profile_full_name(user), "Augusta Ada King")
+
+    def test_no_box_no_email_and_no_name_kept(self):
+        self.member(first_name="Ada", last_name="Lovelace")
+        self.submit()
+        saved = SurveyResponse.objects.get()
+        self.assertFalse(saved.certificate_requested)
+        self.assertEqual((saved.certificate_name, saved.respondent_name), ("", ""))
+        self.assertFalse(_deliveries().exists())
+
+    def test_ticked_box_sends_one_email_with_a_named_pdf_to_the_account(self):
+        user = self.member(first_name="Ada", last_name="Lovelace")
+        token = str(uuid.uuid4())
+        thanks = self.submit(token=token, certificate="yes", certificate_name="Mallory")
+        self.assertContains(thanks, "We emailed you your tree certificate.")
+        # A double submit stores nothing new and sends nothing new.
+        self.submit(token=token, certificate="yes")
+        saved = SurveyResponse.objects.get()
+        self.assertTrue(saved.certificate_requested)
+        # The form cannot name the certificate for a signed-in respondent.
+        self.assertEqual(saved.certificate_name, "Ada Lovelace")
+        self.assertEqual(saved.respondent_name, "")
+        delivery = _deliveries().get()
+        self.assertEqual(delivery.recipient_email, user.email)
+        self.assertEqual(delivery.context_data["certificate_name"], "Ada Lovelace")
+
+        file, post = self.certificate_pdf()
+        self.assertEqual(file.status_code, 200)
+        self.assertEqual(file["Content-Type"], "application/pdf")
+        self.assertIn("attachment;", file["Content-Disposition"])
+        self.assertIn("noindex", file["X-Robots-Tag"])
+        self.assertEqual(file.content, PDF)
+        payload = post.call_args.args[0]
+        self.assertEqual(payload["format"] if "format" in payload else "pdf", "pdf")
+        self.assertIn("Ada Lovelace", payload["html"])
+
+        # The public tree page and its share pictures stay nameless.
+        public = self.client.get(reverse("surveys:tree", args=["syn-cert", saved.share_id]))
+        self.assertNotContains(public, "Lovelace")
+        self.assertContains(public, "A tree was planted")
+        with mock.patch("core.banner_generator._post", return_value=PDF) as share:
+            self.client.get(reverse("surveys:tree-file", args=["syn-cert", saved.share_id, "pdf"]))
+        self.assertNotIn("Lovelace", share.call_args.args[0]["html"])
+
+    def test_no_name_on_the_profile_links_to_settings_and_sends_unnamed(self):
+        self.member()
+        page = self.client.get(self.url)
+        self.assertContains(page, "Add your full name in your account settings")
+        self.assertContains(page, reverse("account_settings"))
+        self.assertNotIn("member@example.invalid", _tree_section(page))
+        self.submit(certificate="yes")
+        saved = SurveyResponse.objects.get()
+        self.assertEqual(saved.certificate_name, "")
+        self.assertEqual(_deliveries().get().context_data["certificate_name"], "")
+
+    def test_an_account_without_an_address_is_not_offered_the_certificate(self):
+        user = User.objects.create_user(username="noaddress", email="", first_name="Ada")
+        self.client.force_login(user)
+        page = self.client.get(self.url)
+        self.assertNotContains(page, 'name="certificate"')
+        self.assertNotRegex(page.content.decode(), r'name="certificate"\s')
+        self.assertContains(page, "add an email address in your account settings")
+        thanks = self.submit(certificate="yes")
+        self.assertNotContains(thanks, "We emailed you")
+        saved = SurveyResponse.objects.get()
+        self.assertFalse(saved.certificate_requested)
+        self.assertEqual(saved.certificate_name, "")
+        self.assertFalse(_deliveries().exists())
+
+
+class SignedOutTests(CertificateTestCase):
+    def test_guest_can_still_submit_anonymously(self):
+        response = self.submit()
+        self.assertEqual(response.status_code, 200)
+        saved = SurveyResponse.objects.get()
+        self.assertIsNone(saved.user)
+        self.assertEqual(saved.contact_email, "")
+        self.assertFalse(_deliveries().exists())
+
+    def test_a_certificate_needs_an_address(self):
+        response = self.submit(certificate="yes", certificate_name="Ada")
+        self.assertContains(
+            response, "Enter your email so we can send your certificate", status_code=400
+        )
+        self.assertFalse(SurveyResponse.objects.exists())
+
+    def test_guest_certificate_carries_the_typed_name_inertly(self):
+        self.submit(
+            certificate="yes",
+            certificate_name="Ada *Lovelace* [x](https://x.invalid)",
+            contact_email="guest@example.invalid",
+        )
+        saved = SurveyResponse.objects.get()
+        self.assertEqual(saved.respondent_name, "")
+        context = _deliveries().get().context_data
+        self.assertIn("/surveys/syn-cert/confirm/", context["confirm_url"])
+        self.assertEqual(context["certificate_name"], r"Ada \*Lovelace\* \[x\](https://x.invalid)")
+        file, post = self.certificate_pdf()
+        self.assertEqual(file.status_code, 200)
+        self.assertIn("Lovelace", post.call_args.args[0]["html"])
+        # Newsletter consent is neither implied nor required.
+        self.assertFalse(saved.newsletter_requested)
+
+    def test_a_page_loaded_before_the_rename_still_posts_its_name(self):
+        self.submit(certificate="yes", respondent_name="Ada", contact_email="guest@example.invalid")
+        self.assertEqual(SurveyResponse.objects.get().certificate_name, "Ada")
+
+    def test_certificate_links_cannot_be_forged_or_reused_elsewhere(self):
+        self.submit(certificate="yes", contact_email="guest@example.invalid")
+        path = _path(_deliveries().get().context_data["certificate_url"])
+        token = path.rstrip("/").rsplit("/", 1)[1]
+        self.assertEqual(self.client.get(path[:-4] + "xyz/").status_code, 404)
+        other = services.create_survey(slug="syn-other", title="Other")
+        services.save_draft(other, DEFINITION)
+        services.publish(other)
+        self.assertEqual(
+            self.client.get(reverse("surveys:certificate", args=["syn-other", token])).status_code,
+            404,
+        )
+        # A response that did not ask for one has no certificate, even with a valid signature.
+        SurveyResponse.objects.update(certificate_requested=False)
+        self.assertEqual(self.client.get(path).status_code, 404)
+
+
+class OldLinkTests(CertificateTestCase):
+    def test_an_earlier_version_edit_link_keeps_its_definition(self):
+        thanks = self.submit()
+        edit_path = _edit_path(thanks)
+        # A new version drops an option the earlier response used.
+        services.save_draft(
+            self.survey,
+            {
+                **DEFINITION,
+                "questions": [{**WANT_MORE, "options": WANT_MORE_OPTIONS[1:]}, TOOLS],
+            },
+        )
+        services.publish(self.survey)
+        page = self.client.get(edit_path)
+        self.assertContains(page, 'value="courses"')
+        saved = self.client.post(edit_path, {"q_want_more": ["courses"], "q_tools": ["a"]})
+        self.assertContains(saved, "Your changes were saved.")
+        response = SurveyResponse.objects.get()
+        self.assertEqual(response.version.number, 1)
+        self.assertEqual(response.answers["want_more"], ["courses"])
+        stats = services.aggregate(self.survey)
+        self.assertEqual(stats["total"], 1)
+        self.assertEqual(stats["per_version"], [(1, 1)])
+
+    def test_a_signed_in_response_edit_neither_shows_nor_takes_an_address(self):
+        user = self.member(first_name="Ada")
+        thanks = self.submit()
+        edit_path = _edit_path(thanks)
+        page = self.client.get(edit_path)
+        self.assertNotContains(page, 'name="contact_email"')
+        self.client.post(
+            edit_path, {"q_want_more": ["podcasts"], "contact_email": "x@example.invalid"}
+        )
+        response = SurveyResponse.objects.get()
+        self.assertEqual(response.contact_email, user.email)
+        self.assertEqual(response.answers["want_more"], ["podcasts"])

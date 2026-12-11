@@ -79,6 +79,8 @@ def submit_response(
     *,
     respondent_name: str = "",
     newsletter_requested: bool = False,
+    certificate_requested: bool = False,
+    certificate_name: str = "",
 ) -> tuple[SurveyResponse, str | None]:
     """``submit`` that also returns the response; every new response gets a tree share id."""
     edit_token = secrets.token_urlsafe(32)
@@ -95,6 +97,8 @@ def submit_response(
             "share_id": uuid.uuid4(),
             "respondent_name": respondent_name,
             "newsletter_requested": newsletter_requested,
+            "certificate_requested": certificate_requested,
+            "certificate_name": certificate_name if certificate_requested else "",
         },
     )
     return response, (edit_token if created else None)

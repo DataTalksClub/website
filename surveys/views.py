@@ -108,6 +108,9 @@ def _form_questions(definition, posted, errors, known=None):
         rows.append(
             {
                 **question,
+                # "Choose up to N." unless the prompt or hint already says so.
+                "limit_hint": bool(question.get("max_choices"))
+                and "up to" not in f"{question['prompt']} {question.get('help', '')}".lower(),
                 "field": key,
                 "value": value,
                 "selected": selected,
@@ -172,11 +175,9 @@ def render_form(request, survey, definition, *, posted, errors, contact_error, k
         "errors": errors,
         "error_items": _error_items(questions, contact_error),
         "contact": definition.get("contact"),
-        # A signed-in person finds their account address already in the optional
-        # field; they can clear it. A posted form keeps exactly what was sent.
-        "contact_value": posted.get("contact_email", "")
-        if posted is not None
-        else (request.user.email if request.user.is_authenticated else ""),
+        # A signed-in respondent is never shown an address field: their account
+        # address is used server-side. A posted form keeps exactly what was sent.
+        "contact_value": posted.get("contact_email", "") if posted is not None else "",
         "contact_error": contact_error,
         # The version's frozen country list: what the dropdown offers is exactly
         # what the server accepts (equal to ordered_countries() when published).
@@ -234,16 +235,28 @@ def take(request, slug):
         },
         posted,
     )
+    certificate = posted.get("certificate") == "yes"
+    name_error = ""
     if user is None:
         email, contact_error = _clean_email(posted)
+        # The name the signed-out respondent typed goes on their private
+        # certificate only; the public tree page stays nameless.  A page
+        # loaded before this field was renamed still posts respondent_name.
+        name = " ".join(
+            (posted.get("certificate_name") or posted.get("respondent_name") or "").split()
+        )
+        if len(name) > respondents.MAX_CERTIFICATE_NAME:
+            name_error = f"Use at most {respondents.MAX_CERTIFICATE_NAME} characters."
+        if certificate and not email and not contact_error:
+            contact_error = "Enter your email so we can send your certificate, or untick the box."
     else:
-        email, contact_error = clean_contact(definition, posted)
-    name = " ".join((posted.get("respondent_name") or "").split())
-    name_error = (
-        f"Use at most {respondents.MAX_NAME} characters."
-        if len(name) > respondents.MAX_NAME
-        else ""
-    )
+        # Never an address or a name from the form: the account's own.  An
+        # account with no address it can be mailed at is not offered the box.
+        address = respondents.account_address(user)
+        certificate = certificate and bool(address)
+        email = address if definition.get("contact") else ""
+        contact_error = ""
+        name = respondents.profile_full_name(user)
     if errors or contact_error or name_error:
         return render_form(
             request,
@@ -262,11 +275,11 @@ def take(request, slug):
         token,
         answers,
         email,
-        respondent_name=name,
         newsletter_requested=newsletter,
+        certificate_requested=certificate,
+        certificate_name=name,
     )
-    if edit_token:
-        respondents.after_submit(response, user, newsletter=newsletter)
+    emailed = bool(edit_token) and respondents.after_submit(response, user, newsletter=newsletter)
     # Rendered directly (not redirected) so the one-time link never goes through a URL.
     edit_url = (
         request.build_absolute_uri(reverse("surveys:edit", args=[slug, edit_token]))
@@ -282,8 +295,9 @@ def take(request, slug):
                 "message": definition.get("thanks", ""),
                 "edit_url": edit_url,
                 "repeat": edit_token is None,
-                "emailed": bool(edit_token and (user is not None and user.email or email)),
-                "confirm_pending": bool(edit_token and user is None and email),
+                "emailed": emailed,
+                "certificate_sent": emailed and response.certificate_requested,
+                "confirm_pending": emailed and user is None,
                 **_tree_page_context(response),
             },
         )
@@ -295,9 +309,16 @@ def _respondent_context(user, posted, name_error: str) -> dict:
     return {
         "respondent_user": user,
         "asks_newsletter": respondents.asks_newsletter(user),
-        "name_value": (posted.get("respondent_name", "") if posted is not None else "")
-        or (user.first_name if user is not None and posted is None else ""),
+        # Signed in: the certificate's name and address, shown, not asked.
+        "profile_name": respondents.profile_full_name(user),
+        "account_email": respondents.account_address(user),
+        "name_value": (
+            posted.get("certificate_name") or posted.get("respondent_name") or ""
+            if posted is not None and user is None
+            else ""
+        ),
         "name_error": name_error,
+        "certificate_checked": posted is not None and posted.get("certificate") == "yes",
         "newsletter_checked": posted is not None and posted.get("newsletter") == "yes",
         "show_account_choice": user is None,
     }
@@ -346,6 +367,9 @@ def edit(request, slug, token):
         status = 403 if request.method == "POST" else 200
         return _private(render(request, "surveys/closed.html", {"survey": survey}, status=status))
     definition = response.version.definition
+    # A response linked to an account keeps the account's address: the edit
+    # page neither shows nor accepts one.
+    contact_locked = response.user_id is not None
     if request.method != "POST":
         return render_form(
             request,
@@ -355,9 +379,13 @@ def edit(request, slug, token):
             errors={},
             contact_error="",
             editing=True,
+            contact_locked=contact_locked,
         )
     answers, errors = clean_submission(definition, request.POST)
-    email, contact_error = clean_contact(definition, request.POST)
+    if contact_locked:
+        email, contact_error = response.contact_email, ""
+    else:
+        email, contact_error = clean_contact(definition, request.POST)
     if errors or contact_error:
         return render_form(
             request,
@@ -367,6 +395,7 @@ def edit(request, slug, token):
             errors=errors,
             contact_error=contact_error,
             editing=True,
+            contact_locked=contact_locked,
         )
     services.update_response(response, answers, email)
     return _private(
@@ -460,6 +489,23 @@ def tree_page(request, slug, share_id):
     )
     page["X-Robots-Tag"] = "noindex"
     return page
+
+
+@never_cache
+def certificate(request, slug, token):
+    """The respondent's named certificate PDF: reachable only by the link in their email."""
+    response = respondents.response_for_certificate(slug, token)
+    if response is None:
+        raise Http404
+    try:
+        body = tree.render_certificate(response)
+    except tree.TreeUnavailable:
+        unavailable = HttpResponse("The certificate is not available right now.", status=503)
+        unavailable["Retry-After"] = "60"
+        return _private(unavailable)
+    file = HttpResponse(body, content_type="application/pdf")
+    file["Content-Disposition"] = f'attachment; filename="{tree.CERTIFICATE_FILENAME}"'
+    return _private(file)
 
 
 def tree_file(request, slug, share_id, kind):
