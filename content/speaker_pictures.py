@@ -4,20 +4,21 @@ On the site an event or an episode is drawn in HTML (``public/_event_art.html``)
 from its own record, so nothing here is needed to display it.  A PNG is needed
 only where HTML cannot go: the ``og:image`` a link preview shows, and the
 artwork DataOps posts to Meetup, YouTube and the podcast platforms.  This
-module renders that PNG with banner-generator's ``dtc-event-speaker`` template
-through the deployed renderer (:mod:`core.banner_generator`), from the same
-decorated records the HTML tile reads, so the two cannot drift apart.
+module renders that PNG through the deployed renderer (:mod:`core.banner_generator`),
+from the same decorated records the HTML tile reads, so the two cannot drift apart.
 
-Variants (``VARIANTS``):
+An event is dated, and banner-generator's ``dtc-event-speaker`` template draws it
+(:class:`PictureSpec`, canvases ``VARIANTS``):
 
 * ``card`` -- 1000 x 1000, the square picture (Meetup and Luma-style feeds);
 * ``poster`` -- 1280 x 720, a video poster / YouTube thumbnail;
 * ``social`` -- 1200 x 630, the ``og:image`` link preview.
 
-An event carries its date and time; an episode carries none on the square card
-and the ``DataTalks.Club · S<n> E<n>`` series line on the landscape sizes
-(the pill already says PODCAST; the longer line overflowed the 1200-wide
-canvas).
+A published episode is not a dated event: it is listened to on any day.  Its
+own template, ``dtc-podcast-episode``, has no date or time slot at all, and is
+laid out on a stage scaled to the canvas, so its cover is drawn at whatever
+size is asked for (:class:`EpisodeSpec`, canvases ``EPISODE_VARIANTS``).  The
+extra ``spotify`` canvas is the 1400 x 1400 square the podcast platforms take.
 
 A portrait is sent inline as a ``data:`` URI read through the site's media
 store, so a render never depends on the renderer reaching this site (a draft,
@@ -31,7 +32,7 @@ import json
 from collections.abc import Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
 
 from core.banner_generator import render_png
 
@@ -39,7 +40,8 @@ from .media_store import MediaStoreError, media_store, read_media_object
 from .person_chip import person_chip
 from .templatetags.event_art import art_headline
 
-TEMPLATE = "dtc-event-speaker"
+EVENT_TEMPLATE = "dtc-event-speaker"
+EPISODE_TEMPLATE = "dtc-podcast-episode"
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +60,12 @@ VARIANTS: dict[str, Canvas] = {
     "poster": Canvas(1280, 720),
     "social": Canvas(1200, 630, "og"),
 }
+#: An episode's canvases: the three above, and the square cover the podcast
+#: platforms take.  Spotify asks for 1400 x 1400 to 3000 x 3000; 1400 keeps the
+#: site's portraits (about 400 px) from being enlarged more than they need to be.
+#: The episode template is drawn at the canvas's own size, never stretched from
+#: the 1000 card; the event template is not laid out for it.
+EPISODE_VARIANTS: dict[str, Canvas] = {**VARIANTS, "spotify": Canvas(1400, 1400)}
 
 _PORTRAIT_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
 
@@ -89,9 +97,15 @@ def poster_headline(title: object) -> str:
     return tail
 
 
+def _headline(title: str, canvas: Canvas) -> str:
+    """The short title a canvas falls back to: the poster keeps more of a series title."""
+
+    return poster_headline(title) if canvas == VARIANTS["poster"] else art_headline(title)
+
+
 @dataclass(frozen=True, slots=True)
 class PictureSpec:
-    """The template fields, per canvas shape, of one event or episode."""
+    """The template fields, per canvas shape, of one dated event."""
 
     kind: str
     title: str
@@ -100,21 +114,42 @@ class PictureSpec:
     square_time: str = ""
     landscape_date: str = ""
     landscape_time: str = ""
+    template: ClassVar[str] = EVENT_TEMPLATE
+    variants: ClassVar[dict[str, Canvas]] = VARIANTS
 
     def data(self, canvas: Canvas) -> dict[str, str]:
         landscape = canvas.landscape
-        headline = (
-            poster_headline(self.title)
-            if canvas == VARIANTS["poster"]
-            else art_headline(self.title)
-        )
         return {
             "kind": self.kind,
             "title": self.title,
-            "headline": headline,
+            "headline": _headline(self.title, canvas),
             "date_label": self.landscape_date if landscape else self.square_date,
             "time_label": self.landscape_time if landscape else self.square_time,
             "speakers": json.dumps(list(self.speakers)),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class EpisodeSpec:
+    """The template fields of one published podcast episode.
+
+    An episode is not a dated event: there is no date and no time here, and the
+    episode template has no slot for either, so no finished episode picture can
+    carry a recording day.  ``series`` is its season and episode line.
+    """
+
+    title: str
+    speakers: tuple[dict[str, str], ...]
+    series: str = ""
+    template: ClassVar[str] = EPISODE_TEMPLATE
+    variants: ClassVar[dict[str, Canvas]] = EPISODE_VARIANTS
+
+    def data(self, canvas: Canvas) -> dict[str, str]:
+        return {
+            "title": self.title,
+            "headline": _headline(self.title, canvas),
+            "speakers": json.dumps(list(self.speakers)),
+            "series": self.series,
         }
 
 
@@ -162,33 +197,43 @@ def event_spec(event: Mapping[str, Any]) -> PictureSpec:
     )
 
 
-def episode_spec(record: Mapping[str, Any]) -> PictureSpec:
-    """The spec of a published podcast episode record (``catalogue.podcast``)."""
+def episode_spec(record: Mapping[str, Any]) -> EpisodeSpec:
+    """The spec of a published podcast episode record (``catalogue.podcast``).
+
+    Reads the episode's own facts -- its exact title, its guests and its season
+    and episode -- never the dated live event that recorded it.
+    """
 
     from .podcast_hub import hub_episode
 
     item = hub_episode(dict(record))
     episode = item.episode
-    return PictureSpec(
-        kind="podcast",
+    return EpisodeSpec(
         title=str(episode.title),
         speakers=_speakers(item.people),
-        landscape_date=f"DataTalks.Club · S{episode.season} E{episode.episode}",
+        series=f"DataTalks.Club · S{episode.season} E{episode.episode}",
     )
 
 
-def render(spec: PictureSpec, variants: Iterable[str] = tuple(VARIANTS)) -> dict[str, bytes]:
-    """Render the named variants (in parallel); raises ``BannerGeneratorError``."""
+def render(
+    spec: PictureSpec | EpisodeSpec, variants: Iterable[str] | None = None
+) -> dict[str, bytes]:
+    """Render the named variants (in parallel); raises ``BannerGeneratorError``.
 
-    names = list(dict.fromkeys(variants))
-    unknown = [name for name in names if name not in VARIANTS]
+    The names are the spec's own canvases (all of them by default): an event has
+    no ``spotify`` cover, so asking an event for one is refused.
+    """
+
+    canvases = spec.variants
+    names = list(dict.fromkeys(variants if variants is not None else canvases))
+    unknown = [name for name in names if name not in canvases]
     if unknown:
         raise ValueError(f"unknown picture variant: {', '.join(unknown)}")
 
     def one(name: str) -> bytes:
-        canvas = VARIANTS[name]
+        canvas = canvases[name]
         return render_png(
-            TEMPLATE,
+            spec.template,
             spec.data(canvas),
             width=canvas.width,
             height=canvas.height,

@@ -83,6 +83,8 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   - **Get:** `dtc events get <event>` (returns `public_url`, `public_id`, `id` UUID, `speakers`, `banner_url`, `reminder_intervals`, `registration_counts`, etc.)
   - **Download artwork:** `dtc events pictures download <event> --format meetup|youtube [--output FILE]`.
     See [automatic event picture](#3-automatic-event-picture) for permissions and formats.
+  - **Download podcast episode artwork** (CLI 0.4.0 or later): `dtc podcast pictures download <source-slug> --format spotify|youtube [--output FILE]`.
+    The episode's own date-free picture; see [podcast episode artwork](#podcast-episode-artwork-date-free).
   - **Create** (published by default; pass `--no-publish` for `draft`). Supply the description
     and verified speakers. The CLI automatically renders and uploads the standard picture in
     the same command. Omit `--banner` for routine events. The CLI finds the renderer via
@@ -211,8 +213,43 @@ style (banner-generator's deployed renderer, `BANNER_GENERATOR_URL` +
   old picture.
 - Operator shell: `manage.py render_speaker_pictures event <public_id>...
   [--upcoming] [--variants card,poster,social] [--output-dir DIR] [--store]`;
-  `episode <slug>...` does the same for a podcast episode (`--store` replaces
-  its `/podcast/<slug>/picture|poster|social` rows).
+  `episode <slug>...` does the same for a podcast episode with its own template
+  (`--store` replaces its `/podcast/<slug>/picture|poster|social` rows;
+  `--variants spotify` writes the 1400 × 1400 cover to `--output-dir`, which the
+  site does not store).
+
+**Podcast episode artwork (date-free)** has its own template and its own command.
+A published episode is not a dated live podcast event: it is listened to on any
+day. So banner-generator's `dtc-podcast-episode` template has no date and no time
+slot at all (the same pale-gold paper, dark ink, guest portrait and PODCAST pill as
+the event picture), and no finished episode picture can carry a recording day.
+
+- CLI: `dtc podcast pictures download <source-slug> --format spotify|youtube [--output FILE]`
+  (refresh the CLI with the install command in section 1 to get it). It calls the
+  read-only route `GET /api/v1/admin/podcast/episodes/<source-slug>/pictures/download?format=spotify|youtube`
+  under the same narrow event-read profile as the event download
+  (`events.manage.detail` and `view_event_admin`). The picture is rendered from the
+  published episode's own record (its exact title, its guests, its season and
+  episode) and returned; nothing is stored and the episode does not change.
+
+  | `--format` | Picture | Exact size |
+  | --- | --- | --- |
+  | `spotify` | Square cover art for the podcast platforms | 1400 × 1400 PNG |
+  | `youtube` | Landscape video poster / YouTube thumbnail | 1280 × 720 PNG |
+
+  ```bash
+  dtc podcast pictures download s26e02-from-ad-hoc-sql-to-ai-agents --format spotify
+  dtc podcast pictures download s26e02-from-ad-hoc-sql-to-ai-agents --format youtube --output .tmp/s26e02-youtube.png
+  ```
+  The default filename is `podcast-<source-slug>-<format>.png`. The CLI checks that
+  the PNG carries exactly the format's dimensions and writes it as received: never
+  resized or stretched, and never over an existing file. The square is drawn at
+  1400 itself (inside Spotify's 1400 × 1400 to 3000 × 3000 range), not enlarged from
+  the 1000 × 1000 card. The source slug is the episode's content key
+  (`podcasts/<slug>.yaml`, for example `s26e02-from-ad-hoc-sql-to-ai-agents`), not
+  an event's public id, slug or UUID: an event reference, or a slug that is not a
+  published episode, answers `episode_not_found`. Nothing is uploaded: posting the
+  picture to Spotify or YouTube stays a separate, deliberate step.
 
 ---
 

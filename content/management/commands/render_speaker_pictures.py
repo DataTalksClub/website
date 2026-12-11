@@ -2,17 +2,24 @@
 
 The site draws events and episodes in HTML; this renders the PNG that only
 off-site surfaces need (``og:image``, Meetup, YouTube, the podcast platforms)
-with banner-generator's ``dtc-event-speaker`` template (``content.speaker_pictures``):
+through banner-generator (``content.speaker_pictures``): a dated event with its
+``dtc-event-speaker`` template, an episode with its own date-free
+``dtc-podcast-episode`` template:
 
     manage.py render_speaker_pictures event 470 471 --output-dir .tmp/pictures
     manage.py render_speaker_pictures episode s26e01-the-real-cost-of-a-useful-ai-feature --store
     manage.py render_speaker_pictures event --upcoming --variants card --store
+    manage.py render_speaker_pictures episode s26e01-the-real-cost-of-a-useful-ai-feature \\
+        --variants spotify --output-dir .tmp/pictures
 
 ``--store`` keeps what the site serves off-site: an event's ``card`` becomes the
 picture its page names as ``og:image`` (through the ``upload_event_banner``
-application service), an episode's variants replace its stored
-``PodcastEpisodePicture`` rows (``/podcast/<slug>/picture|poster|social``).
-Without ``--store`` and ``--output-dir`` it renders and reports sizes only.
+application service), an episode's ``card``, ``poster`` and ``social`` replace
+its stored ``PodcastEpisodePicture`` rows (``/podcast/<slug>/picture|poster|social``).
+An episode also has the ``spotify`` canvas (the 1400 x 1400 podcast-platform
+cover), which ``--variants spotify`` renders to ``--output-dir``; the site stores
+none of it.  Without ``--store`` and ``--output-dir`` it renders and reports
+sizes only.
 """
 
 from __future__ import annotations
@@ -28,12 +35,19 @@ from django.db import transaction
 from content import catalogue
 from content.event_content import event_groups
 from content.models import PodcastEpisodePicture
-from content.speaker_pictures import VARIANTS, episode_spec, event_spec, render
+from content.speaker_pictures import (
+    EPISODE_VARIANTS,
+    VARIANTS,
+    Canvas,
+    episode_spec,
+    event_spec,
+    render,
+)
 from core.banner_generator import BannerGeneratorError
 
 
 class Command(BaseCommand):
-    help = "Render the off-site dtc-event-speaker picture of events or podcast episodes."
+    help = "Render the off-site picture of events or podcast episodes."
 
     def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument("target", choices=("event", "episode"))
@@ -43,23 +57,23 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             "--variants",
-            default=",".join(VARIANTS),
-            help=f"Comma-separated, from {', '.join(VARIANTS)} (default: all).",
+            default=None,
+            help=f"Comma-separated, from {', '.join(EPISODE_VARIANTS)} (default: "
+            f"{','.join(VARIANTS)}; only an episode has spotify).",
         )
         parser.add_argument("--output-dir", type=Path, default=None)
         parser.add_argument("--store", action="store_true")
 
     def handle(self, *args: Any, **options: Any) -> None:
-        variants = [name.strip() for name in options["variants"].split(",") if name.strip()]
-        unknown = [name for name in variants if name not in VARIANTS]
-        if unknown:
-            raise CommandError(f"Unknown variant: {', '.join(unknown)}")
-        if options["target"] == "event":
-            items = self._events(options["keys"], upcoming=options["upcoming"])
-        else:
-            if options["upcoming"]:
-                raise CommandError("--upcoming applies to events only.")
+        episode = options["target"] == "episode"
+        if episode and options["upcoming"]:
+            raise CommandError("--upcoming applies to events only.")
+        allowed = EPISODE_VARIANTS if episode else VARIANTS
+        variants = _variants(options["variants"], allowed, VARIANTS)
+        if episode:
             items = self._episodes(options["keys"])
+        else:
+            items = self._events(options["keys"], upcoming=options["upcoming"])
         if not items:
             raise CommandError("Nothing to render: name event ids / episode slugs, or --upcoming.")
         output_dir = options["output_dir"]
@@ -111,6 +125,14 @@ class Command(BaseCommand):
         return items
 
 
+def _variants(raw: str | None, allowed: dict[str, Canvas], default: dict[str, Canvas]) -> list[str]:
+    names = [name.strip() for name in raw.split(",") if name.strip()] if raw else list(default)
+    unknown = [name for name in names if name not in allowed]
+    if unknown:
+        raise CommandError(f"Unknown variant: {', '.join(unknown)}")
+    return names
+
+
 def _event_store(event: dict[str, Any]) -> Any:
     def store(pictures: dict[str, bytes]) -> list[str]:
         if "card" not in pictures:
@@ -132,12 +154,15 @@ def _event_store(event: dict[str, Any]) -> Any:
 def _episode_store(slug: str) -> Any:
     @transaction.atomic
     def store(pictures: dict[str, bytes]) -> list[str]:
-        for name, data in pictures.items():
+        # Only the variants the site stores are kept: a requested ``spotify``
+        # cover goes to --output-dir, never to the public routes.
+        stored = [name for name in pictures if name in PodcastEpisodePicture.Variant.values]
+        for name in stored:
             PodcastEpisodePicture.objects.update_or_create(
                 episode_slug=slug,
                 variant=name,
-                defaults={"image": data, "content_type": "image/png"},
+                defaults={"image": pictures[name], "content_type": "image/png"},
             )
-        return sorted(pictures)
+        return sorted(stored)
 
     return store

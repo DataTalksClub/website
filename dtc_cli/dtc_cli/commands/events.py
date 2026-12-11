@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import base64
 import csv
-import hashlib
 import json
 import os
 import shutil
-import struct
 import subprocess
 import tempfile
 import uuid
@@ -24,6 +22,7 @@ import httpx
 
 from dtc_cli.client import APIError, EdgeBlockedError, get_client
 from dtc_cli.output import emit, format_csv
+from dtc_cli.pictures import validated_png, write_new_file
 
 API = "/api/v1/admin"
 # Picture uploads go in as few requests as the edge allows (intake cc786590).
@@ -47,8 +46,6 @@ DOWNLOAD_FORMATS = {
     "meetup": ("card", (1000, 1000)),
     "youtube": ("poster", (1280, 720)),
 }
-PNG_HEADER = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"
-PNG_END = b"\x00\x00\x00\x00IEND\xaeB\x60\x82"
 
 
 def _split_csv(value: str | None) -> list[str] | None:
@@ -214,23 +211,11 @@ def events_pictures() -> None:
 
 
 def _validated_download(picture: Any, dimensions: tuple[int, int]) -> bytes:
-    error = "The event pictures API returned an invalid PNG, size, or SHA-256."
-    try:
-        image = base64.b64decode(picture["image_base64"], validate=True)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise click.ClickException(error) from exc
-    if (
-        picture.get("content_type") != "image/png"
-        or (picture.get("width"), picture.get("height")) != dimensions
-        or picture.get("size_bytes") != len(image)
-        or not image.startswith(PNG_HEADER)
-        or not image.endswith(PNG_END)
-        or len(image) < 45
-        or struct.unpack_from(">II", image, len(PNG_HEADER)) != dimensions
-        or picture.get("sha256") != hashlib.sha256(image).hexdigest()
-    ):
-        raise click.ClickException(error)
-    return image
+    return validated_png(
+        picture,
+        dimensions,
+        error="The event pictures API returned an invalid PNG, size, or SHA-256.",
+    )
 
 
 @events_pictures.command("download")
@@ -269,13 +254,7 @@ def events_pictures_download(event: str, platform: str, output: Path | None) -> 
         raise click.ClickException("The event pictures API returned an invalid download response.")
     image = _validated_download(pictures.get(variant), dimensions)
     target = output if output is not None else Path(f"event-{public_id}-{platform}.png")
-    try:
-        with target.open("xb") as file:
-            file.write(image)
-    except FileExistsError as exc:
-        raise click.ClickException(f"File already exists: {target}") from exc
-    except OSError as exc:
-        raise click.ClickException(f"Could not write {target}: {exc.strerror}") from exc
+    write_new_file(target, image)
     click.echo(f"Saved {target}")
 
 

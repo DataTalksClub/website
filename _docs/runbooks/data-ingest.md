@@ -1760,11 +1760,15 @@ guests (`templates/public/_event_art.html`), so a new episode needs no picture t
 appear. The stored rows feed the episode page's `og:image` (`social`) and the
 platforms. A new or renamed episode gets its pictures on demand, rendered by the
 deployed banner generator instead of this import:
-`manage.py render_speaker_pictures episode <slug> --store`.
+`manage.py render_speaker_pictures episode <slug> --store`. DataOps takes the
+same pictures without storing anything through the CLI,
+`dtc podcast pictures download <slug> --format spotify|youtube`
+(`event-cli.md`, "Podcast episode artwork"); its `spotify` cover is 1400 x 1400,
+drawn at that size, and is not a stored variant.
 
 | | |
 | --- | --- |
-| **Upstream** | Pictures rendered with banner-generator's `dtc-event-speaker` template (kind `podcast`, the episode's guests, no date line; landscape sizes carry the `DataTalks.Club Podcast · S<n> E<n>` series line) |
+| **Upstream** | Pictures rendered with banner-generator's `dtc-podcast-episode` template (the episode's exact title and guests and its `DataTalks.Club · S<n> E<n>` season line; the template has no date or time slot). The legacy import read pictures drawn with the `dtc-event-speaker` template |
 | **Staging** | `~/prod/dtc-data/episode-pictures-<date>/`: `<slug>.png` (1000 x 1000 card, every episode), `<slug>-yt.png` (1280 x 720 video poster, also the YouTube thumbnail), `<slug>-og.png` (1200 x 630 social preview) |
 | **Script** | `scripts/prod/import_podcast_episode_pictures.py` |
 | **Writes** | `content.models.PodcastEpisodePicture` rows keyed on `(episode_slug, variant)`, served at `/podcast/<slug>/picture`, `/poster` and `/social` (`content.podcast_pictures`). Every podcast surface draws the dateless card first, the dated event banner only as a fallback (event pages keep the banner); the episode page's video poster and `og:image` read the poster and social rows |

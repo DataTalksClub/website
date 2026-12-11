@@ -15,6 +15,7 @@ from . import (
     instructor_views,
     launch_views,
     peer_review_views,
+    podcast_views,
     project_enrichment_views,
     project_repo_views,
     resource_views,
@@ -541,6 +542,14 @@ urlpatterns = [
         "events/<str:event_id>/reminders",
         event_views.event_reminders,
         name="admin-event-reminders",
+    ),
+    # A published podcast episode's artwork, by source slug.  A separate route
+    # from an event's: an episode is not a dated event, and only an episode slug
+    # resolves here.
+    path(
+        "podcast/episodes/<str:slug>/pictures/download",
+        podcast_views.episode_picture_download,
+        name="admin-podcast-episode-picture-download",
     ),
     path("course-launch", launch_views.launch_read, name="course-launch-read"),
     path("course-launch/commands", launch_views.launch_write, name="course-launch-write"),
