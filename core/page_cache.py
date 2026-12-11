@@ -118,7 +118,7 @@ _GENERATION_TTL_SECONDS = 2 * RELEASE_STABLE_PAGE_TTL_SECONDS
 #: Python-only change alters public markup (keys are scoped by the render
 #: fingerprint, not the release; see ``_key_scope``), so older entries stop
 #: matching.
-PAGE_CACHE_KEY_VERSION = 4
+PAGE_CACHE_KEY_VERSION = 5
 
 #: Largest body kept.  The biggest public page is a few hundred kilobytes;
 #: anything larger re-renders rather than risking cache-memory pressure.
