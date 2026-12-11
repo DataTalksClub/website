@@ -1470,8 +1470,8 @@ class HomepageDesignReviewTests(TestCase):
             "and connect with others in Slack.",
             hero,
         )
-        self.assertNotIn("Free Zoomcamps: multi-week courses", hero)
-        self.assertIn("Free Zoomcamps: multi-week courses in data and AI", courses)
+        self.assertNotIn("Free Zoomcamps: intensive multi-week courses", hero)
+        self.assertIn("Free Zoomcamps: intensive multi-week courses in data and AI", courses)
 
     def test_course_cards_stack_consistently_and_never_start_a_line_on_a_dot(self) -> None:
         self.assertNotIn("min-height:", self.rule(self.home, ".course-card h3"))
