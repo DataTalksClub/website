@@ -462,6 +462,26 @@
         padding-bottom: 0;
       }
 
+      /* Both "Latest" cards align their guest/author bylines on the exact same
+         bottom baseline regardless of whether a title wraps to one or two lines. */
+      .latest-grid .event-item {
+        align-items: stretch;
+      }
+
+      .latest-grid .event-item-thumb {
+        align-self: start;
+      }
+
+      .latest-grid .event-item-body {
+        align-items: flex-start;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .latest-grid .event-item-body > .event-item-speakers {
+        margin-top: auto;
+      }
+
       /* "Latest podcast episode" and "Latest article" are two sub-heads of one
          band: one named size, the card-title step the event tiles use. */
       .latest-grid .band-head h3 {
@@ -616,6 +636,24 @@
         }
       }
 
+      .featured:has(> .featured-art) {
+        gap: var(--space-4) var(--space-6);
+        padding: var(--space-5) var(--space-6);
+      }
+
+      .featured:has(> .featured-art) .featured-desc {
+        max-width: none;
+      }
+
+      .featured:has(> .featured-art) .featured-meta {
+        border-top: 0;
+        padding-top: 0;
+      }
+
+      .featured:has(> .featured-art) > .featured-actions {
+        margin-top: 0;
+      }
+
       @media (min-width: 62rem) {
         .hero-grid {
           gap: var(--space-7);
@@ -637,7 +675,19 @@
 
         .featured:has(> .featured-art) {
           align-items: center;
-          grid-template-columns: minmax(0, 1fr) 16rem;
+          grid-template-columns: 13.5rem minmax(0, 1fr) auto;
+        }
+
+        .featured:has(> .featured-art) > .featured-art {
+          justify-self: center;
+          max-width: 13.5rem;
+          order: -1;
+        }
+
+        .featured:has(> .featured-art) > .featured-actions {
+          align-items: stretch;
+          flex-direction: column;
+          min-width: 13.5rem;
         }
 
       }
@@ -713,15 +763,17 @@
           {% if featured_catalog_entry %}
           <div class="featured" data-featured-course>
             <div class="featured-main">
-              <span class="chip chip-ink">New cohort</span>
+              <div class="featured-kicker">
+                <span class="chip chip-ink">New cohort</span>
+                <p class="featured-subline">
+                  Starts {{ featured_catalog_entry.start_display }}
+                  {% if featured_cohort_format %}
+                  · {{ featured_cohort_format }}
+                  {% endif %}
+                  · homework + peer review
+                </p>
+              </div>
               <h3>{{ featured_catalog_entry.title }}</h3>
-              <p class="featured-subline">
-                Starts {{ featured_catalog_entry.start_display }}
-                {% if featured_cohort_format %}
-                · {{ featured_cohort_format }}
-                {% endif %}
-                · homework + peer review
-              </p>
               {% if featured_cohort_summary %}
                 <p class="featured-desc">{{ featured_cohort_summary }}</p>
               {% endif %}
@@ -748,21 +800,23 @@
                 {% endif %}
                 certificate of completion
               </p>
-              <div class="featured-actions">
-                {% if featured_catalog_entry.family_path %}
-                  <a class="cta cta-ink interactive-lift" href="{{ featured_catalog_entry.family_path }}">
-                    Register free
+              {% if featured_build_items %}
+                <div class="featured-actions">
+                  {% if featured_catalog_entry.family_path %}
+                    <a class="cta cta-primary interactive-lift" href="{{ featured_catalog_entry.family_path }}">
+                      Register free
+                    </a>
+                  {% endif %}
+                  <a class="cta cta-secondary interactive-lift" href="{{ featured_cohort_path }}">
+                    View the syllabus
                   </a>
-                {% endif %}
-                <a class="cta cta-secondary interactive-lift" href="{{ featured_cohort_path }}">
-                  View the syllabus
-                </a>
-              </div>
+                </div>
+              {% endif %}
             </div>
             {% comment %}
-              The second track is never left empty: with no build items the
-              course's own drawing sits there (`.featured-art`), so the short
-              story does not stretch across a half-empty slab.
+              When a cohort has build items, they sit in the right mint column.
+              Otherwise the card renders as a compact 3-column horizontal banner
+              (illustration, story, stacked CTAs) so there is no empty void.
             {% endcomment %}
             {% if featured_build_items %}
               <aside class="featured-build">
@@ -776,8 +830,18 @@
                 </ul>
               </aside>
             {% else %}
+              <div class="featured-actions">
+                {% if featured_catalog_entry.family_path %}
+                  <a class="cta cta-primary interactive-lift" href="{{ featured_catalog_entry.family_path }}">
+                    Register free
+                  </a>
+                {% endif %}
+                <a class="cta cta-secondary interactive-lift" href="{{ featured_cohort_path }}">
+                  View the syllabus
+                </a>
+              </div>
               <div class="featured-art" aria-hidden="true">
-                {% include "core/_course_illustration.html" with family_slug=featured_catalog_entry.family sizes="(max-width: 55.99rem) 15rem, 240px" loading="lazy" only %}
+                {% include "core/_course_illustration.html" with family_slug=featured_catalog_entry.family sizes="(max-width: 61.99rem) 1px, 216px" loading="lazy" only %}
               </div>
             {% endif %}
           </div>

@@ -29,13 +29,6 @@
   /* --- hero: the shared .landing-hero (design-system.css), with the form
          where its actions are. */
   .newsletter-hero-form { margin-top: var(--space-head); max-width: 32rem; }
-  .newsletter-hero-meta {
-    align-items: baseline;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-5);
-    margin-top: var(--space-4);
-  }
   .newsletter-proof {
     color: var(--ink);
     font-size: 0.92rem;
@@ -161,7 +154,7 @@
       <div class="newsletter-hero-form">
         {% include "core/_newsletter_signup_form.html" with input_id="newsletter-page-email" hide_hint=True %}
       </div>
-      <div class="newsletter-hero-meta">
+      <div class="band-more newsletter-hero-meta">
         <p class="newsletter-proof">Read by {{ site_stats.newsletter_subscribers }} data and AI practitioners.</p>
         <a
           class="newsletter-archive-link"

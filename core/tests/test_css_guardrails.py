@@ -107,7 +107,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "surveys/templates/surveys/take.html": 2,
     "templates/core/home.html": 5,
     "templates/core/member_home.html": 4,
-    "templates/core/newsletter.html": 3,
+    "templates/core/newsletter.html": 2,
     "templates/core/sponsors.html": 2,
     "templates/core/tour.html": 3,
     "templates/public/article_detail.html": 6,

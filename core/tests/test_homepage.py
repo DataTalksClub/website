@@ -1415,11 +1415,16 @@ class HomepageDesignReviewTests(TestCase):
             "justify-self: start;", self.rule(self.design_system, ".featured-main > .chip")
         )
 
-    def test_explore_free_courses_is_the_page_s_only_primary_link(self) -> None:
+    def test_homepage_ctas_use_canonical_primary_and_secondary_styles(self) -> None:
         body = self.home.split("</style>", 1)[1]
         self.assertEqual(
-            re.findall(r'<a class="cta cta-primary[^"]*"[^>]*>([^<]*)<', body),
-            ["Explore free courses"],
+            sorted(
+                {
+                    label.strip()
+                    for label in re.findall(r'<a class="cta cta-primary[^"]*"[^>]*>([^<]*)<', body)
+                }
+            ),
+            ["Explore free courses", "Register free"],
         )
         self.assertRegex(
             body, r'<a class="cta cta-secondary[^"]*" href="\{\{ featured_cohort_path \}\}">'
@@ -1431,6 +1436,23 @@ class HomepageDesignReviewTests(TestCase):
             "Create free account</a>",
             html=True,
         )
+
+    def test_latest_cards_align_bylines_at_the_bottom(self) -> None:
+        self.assertIn("align-items: stretch;", self.rule(self.home, ".latest-grid .event-item"))
+        body_rule = self.rule(self.home, ".latest-grid .event-item-body")
+        self.assertIn("display: flex;", body_rule)
+        self.assertIn("flex-direction: column;", body_rule)
+        self.assertIn(
+            "margin-top: auto;",
+            self.rule(self.home, ".latest-grid .event-item-body > .event-item-speakers"),
+        )
+
+    def test_newsletter_inline_form_matches_input_and_button_height(self) -> None:
+        input_rule = self.rule(self.design_system, ".newsletter-form .form-control")
+        button_rule = self.rule(self.design_system, ".newsletter-form .registration-submit-button")
+        self.assertIn("height: 3rem;", input_rule)
+        self.assertIn("height: 3rem;", button_rule)
+        self.assertIn("box-shadow: none;", button_rule)
 
     def test_course_cards_stack_consistently_and_never_end_a_line_on_a_dot(self) -> None:
         self.assertNotIn("min-height:", self.rule(self.home, ".course-card h3"))
