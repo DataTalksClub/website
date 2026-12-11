@@ -2617,10 +2617,7 @@ explicit script commands resolve:
   `sync_public_media_*` scripts take the shared target selection (#463) and stay typed
   operator commands outside the rebuild, for the reasons `SCRIPT_COMMAND_EXCLUSIONS`
   records; `sync_content` runs inside the rebuild's editorial stage.
-- `_docs/design/specs/script-inventory.md` is a point-in-time analysis pinned to an old
-  commit — it still describes `scripts/load_rds_export.py`, which is deleted. **Any
-  survey based on it will be wrong.** `_docs/runbooks/ingest-script-inventory.md` is the
-  maintained map.
+- `_docs/runbooks/ingest-script-inventory.md` is the maintained map of ingest scripts.
 
 ---
 
@@ -2848,7 +2845,6 @@ number can appear twice in this table for two unrelated defects.
   pointed at now.)
 - Do not add a second entry point for course-repository ingest. There is one, and
   both transports share it deliberately.
-- Do not trust `_docs/design/specs/script-inventory.md`. It is stale (§11).
 
 
 ## Private homework solutions

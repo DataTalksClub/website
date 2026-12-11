@@ -355,8 +355,9 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   - questionnaire (`onboarding/start.html`): the action's own submit
     (`Request access`, `Subscribe`); a visitor gives an email and the three
     questions, a member with answers and a verified email sees them back
-    ("Is this still correct?") and confirms in one click. The newsletter box
-    is separate, unticked and optional except on the newsletter signup itself.
+    ("Is this still correct?") and confirms in one click. The newsletter
+    consent box is rendered unticked and required to finish registration (and
+    confirmed via double opt-in; members can unsubscribe anytime afterwards).
     "Sign in" is a plain link;
   - check your email (`onboarding/sent.html`): no primary button, the inbox
     is the next step; "Send the link again" is secondary;
@@ -374,29 +375,3 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   panel. Roles: what an issue holds, with the site's current events, course
   launches and articles listed under each part (real rows, never an invented
   issue), then the FAQ. No other primary button on the page.
-
----
-
-## Audit of Valeriia's 19 Nov 2026 site feedback (page-goal lens)
-
-Source: `_docs/audits/2026-11-19-site-feedback.md` (PR #531, merged as
-`cefa8ef`, parent triage `77ae0a61`, close-out tracker `5de5486a`).
-
-Every item is mapped below to its owning Hub intake, PR/status, and page-goal
-consistency check. Work owned by in-flight intakes is not duplicated here;
-page-goal gaps are tracked via Hub intake notes.
-
-| Feedback item | Summary | Hub intake | PR / status | Page-goal consistency check |
-|---|---|---|---|---|
-| **1.1–1.3** | Home: fewer background colours, softer band transitions, green reserved for actions, simpler illustrations, landing-style typography & direct step titles | `ecbf122a` | PR #552 (open, blocked on external CI fix) | Consistent with homepage landing goal; reserving accent green strictly for primary actions reinforces single-CTA hierarchy. Note appended on `ecbf122a` to keep one primary CTA destination across the homepage. |
-| **1.4, 1.5, 1.8** | Home: section order (benefits up, testimonials down), community activity overview, "Free courses" framing, Wiki blurb, "130,000 people" higher, hero audience clarity | `12bb4d60` | Merged (`c5bdb49e`, PR #570) | Consistent with homepage landing goal: single `.cta-primary` destination (`Explore free courses`) in hero and closing band; featured cohort, Academy comparison, and closing account signup use `.cta-secondary`. |
-| **1.6 / Top-5 #1** | One canonical name per action across the site; separate newsletter from Slack; single closing CTA | `d9f4b1aa` | PRs #549, #553 (merged) | Consistent with page-goal rule (one clear label per action, no mixed newsletter+Slack promise, single closing CTA). Live check tracked by `5de5486a`. |
-| **1.7** | Academy on home: "Free courses vs Academy" comparison section | `cef19730` | PR #546 (merged); CTA aligned in `c5bdb49e` | Resolved: `#academy-comparison-heading` Academy card now uses `.cta-secondary` (`Explore the Academy`), matching `Explore free courses`. |
-| **2.1–2.2 / Top-5 #5** | Grouped top navigation, icon theme toggle, selective Academy/Tour stripes, wider footer | `90c2df89` (+ `cef19730`) | PRs #550, #546 (merged) | Consistent: grouping nav and removing stacked Academy+Tour stripes prevents competing CTAs at the foot of landing pages. |
-| **2.3, 2.5** | Softer borders/shadows on archive list cards; consistent illustration style | `d06e75aa` | PRs #548, #543 (merged) | Consistent: lowers visual weight of archive lists so primary actions stand out. |
-| **2.4 / Top-5 #4** | Hide empty states (podcast show notes, Wiki KG empty blocks, Academy Bildungsgutschein "coming soon") | `fbc09ce1` | PR #547 (merged); podcast empty-state strings removed | Consistent: no dead placeholder blocks distracting from page goals. |
-| **Top-5 #2** | Make `/tour` the "About" page and reuse its blocks on home | `2eea31bb` | PR #554 (open) | Consistent: clarifies homepage orientation role and gives About a single newcomer-onboarding goal. |
-| **Top-5 #3** | One canonical name ("Wiki") across the site | `a373202f` | PR #557 (merged) | Consistent: removes naming confusion across homepage, nav, and episode pages. |
-| **3.1** | `/courses` catalogue: benefits, single hero illustration, "How our zoomcamps work" higher, filters + uniform cards, reviews, 1-col FAQ | `bedef4ea` | PR #551 (merged) | Consistent with `/courses` goal (pick a course). Hero has 1 primary CTA (`Explore the courses`) + 1 secondary (`Which course fits me?`); closing has 1 primary fallback (`Subscribe to the digest`) + 1 secondary (`Join Slack`). |
-| **3.2–3.3** | Course landing (`/courses/<family>`) vs cohort LMS (`/courses/<family>/<cohort>`) split; single primary header button + tabs on cohort page; hide guest personal statuses; materials access policy undecided | `a05132cb` | PR #563 (open; materials stay public — Alexey undecided) | **Directly addressed with AC2:** registration is the single primary CTA on course pages; materials/community/LMS links are secondary or moved to tabs/cohort layer; materials remain public (not decided here). |
-| **Close-out** | Live conformance close-out across all 19 Nov items | `5de5486a` | Open | Updated via Hub note with this mapping and the `home.html` multi-`cta-primary` follow-up. |
