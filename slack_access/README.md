@@ -240,6 +240,16 @@ Issue the Dapier token with
 `uv run --frozen python manage.py slack_join_callback_credential [--revoke-previous]`:
 the token is printed once on stdout, metadata on stderr; it expires after 89 days.
 
+The Moderator reads one member's invitation lineage (`lineage` in the
+`slack.branches.preview` response: the exact inbound edge voucher and the approver's own
+linked Membership; roles are facts, never an exemption) with its own read-only credential:
+`uv run --frozen python manage.py slack_moderation_lineage_credential --token-file PATH
+[--revoke-previous]`. It uses the separate service principal
+`service:slack-moderation-lineage` (never `service:development-automation`) and one scope,
+`slack.branches.preview`. The token is written once to the new 0600 `PATH`, never to stdout,
+a log or the audit trail. Holding that read scope needs the Slack moderation permission on the
+principal; the credential cannot suspend a branch or record a Slack status.
+
 ## Already-member reconciliation (intake 10858875)
 
 A pending request whose applicant is already a present, unbanned, active,

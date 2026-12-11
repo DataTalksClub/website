@@ -901,3 +901,76 @@ class BranchAPITests(Fixtures, TestCase):
             .status_code,
             403,
         )
+
+
+class LineageCredentialCommandTests(Fixtures, TestCase):
+    def issue(self, directory, *extra):
+        path = f"{directory}/token"
+        out, err = io.StringIO(), io.StringIO()
+        call_command(
+            "slack_moderation_lineage_credential",
+            "--token-file",
+            path,
+            *extra,
+            stdout=out,
+            stderr=err,
+        )
+        return path, out.getvalue(), err.getvalue()
+
+    def test_issues_a_read_only_preview_credential_into_a_private_file_and_rotates(self):
+        import os
+        import stat
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as directory:
+            path, out, err = self.issue(directory)
+            token = open(path).read()
+            self.assertTrue(token.startswith("dtca_v1_"))
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+            self.assertEqual(out, "")
+            self.assertNotIn(token, err)
+            principal = APIPrincipal.objects.get(
+                identity_snapshot="service:slack-moderation-lineage"
+            )
+            self.assertEqual(principal.kind, APIPrincipal.Kind.SERVICE)
+            credential = principal.credentials.get()
+            self.assertEqual(credential.scopes, ["slack.branches.preview"])
+            self.assertLess(credential.expires_at, timezone.now() + timedelta(days=90))
+            for event in AuditEvent.objects.all():
+                self.assertNotIn(token, json.dumps([event.metadata, event.changes]))
+            voucher = self.member("UVOUCH01", self.person("voucher"))
+            spammer = self.member("USPAM001", self.person("spammer"))
+            self.edge(voucher, spammer)
+            headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+            read = self.client.get("/api/v1/admin/slack/branches/USPAM001/", **headers)
+            self.assertEqual(read.status_code, 200, read.content)
+            self.assertEqual(
+                read.json()["lineage"]["inviter"],
+                {"slack_user_id": "UVOUCH01", "edge_source": "vouch"},
+            )
+            # No write scope: neither the branch suspension nor a Slack status can be recorded.
+            for path_, body in (
+                ("/api/v1/admin/slack/branches/USPAM001/suspend", {}),
+                (
+                    "/api/v1/admin/slack/members/USPAM001/slack-status",
+                    {"slack_state": "deactivated"},
+                ),
+            ):
+                denied = self.client.post(
+                    path_,
+                    data=json.dumps(body),
+                    content_type="application/json",
+                    HTTP_IDEMPOTENCY_KEY="synthetic",
+                    **headers,
+                )
+                self.assertIn(denied.status_code, (401, 403), denied.content)
+            self.assertFalse(Membership.objects.filter(banned_at__isnull=False).exists())
+            # An existing file is never overwritten; rotation revokes the old credential only.
+            with self.assertRaises(CommandError):
+                self.issue(directory)
+            os.unlink(path)
+            self.issue(directory, "--revoke-previous")
+            credential.refresh_from_db()
+            self.assertIsNotNone(credential.revoked_at)
+            self.assertEqual(principal.credentials.filter(revoked_at=None).count(), 1)
+            self.assertEqual(APIPrincipal.objects.filter(kind="service").count(), 1)
