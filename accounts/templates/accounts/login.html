@@ -11,15 +11,6 @@
       <p>{{ no_access_notice }}</p>
     </div>
   {% endif %}
-  {% if providers %}
-    <p class="auth-lede">
-      {% if password_login_available %}
-        Continue with a social account, or with your email and password.
-      {% else %}
-        Continue with a social account.
-      {% endif %}
-    </p>
-  {% endif %}
 {% endblock %}
 
 {% block auth_content %}

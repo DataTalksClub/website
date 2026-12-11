@@ -141,12 +141,23 @@ class SignInCardTests(TestCase):
         card = body[body.index('class="card auth-panel"') :]
         self.assertEqual(card.count("cta-primary"), 1)
 
-    def test_no_provider_hides_the_social_block_and_its_lede(self) -> None:
+    def test_the_heading_is_not_followed_by_a_lede(self) -> None:
+        # The provider buttons and the form fields already name the ways in;
+        # no sentence under the heading repeats them (owner, 2026-12-11).
+        seed_local_social_providers()
+
+        body = self.client.get("/accounts/login/").content.decode()
+
+        self.assertIn('id="auth-heading"', body)
+        self.assertIn('class="auth-choices"', body)
+        self.assertNotIn('class="auth-lede"', body)
+        self.assertNotIn("Continue with a social account", body)
+
+    def test_no_provider_hides_the_social_block(self) -> None:
         body = self.client.get("/accounts/login/").content.decode()
 
         self.assertNotIn('class="auth-choices"', body)
         self.assertNotIn('class="auth-or"', body)
-        self.assertNotIn("Continue with a social account", body)
         self.assertNotIn("We never see your social media passwords.", body)
         self.assertIn('class="auth-form"', body)
 

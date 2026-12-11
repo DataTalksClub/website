@@ -1680,8 +1680,7 @@ exception:
   pinned to the left edge — a single monochrome path filled with `currentColor`,
   `aria-hidden` because the button already names the provider.
 - **No providers, no social block.** With no provider configured the buttons, the
-  divider, the "Continue with a social account" lede and the privacy note are not
-  drawn.
+  divider and the privacy note are not drawn.
 - **Actions stack.** Inside the card every `.entrance-actions` row is full width,
   one per row; a Cancel is `.cta-subtle`.
 - **Shared rules are a partial.** `accounts/templates/account/_entrance_styles.html`
