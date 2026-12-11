@@ -32,16 +32,19 @@ from courses.registration_confirmation import issue_confirmation_token
 from courses.services import email_verification, self_paced
 from courses.services import registration_flow as flow
 from courses.services.registration_campaigns import stop_registration
+from onboarding.registry import get_handler
 
 PENDING = "course-registration-pending"
 CONFIRMATION = "course-registration-confirmation"
 REGISTERED = "course-registered"
 SELF_PACED = "course-registered-self-paced"
+ONBOARDING_VERIFY = "onboarding-verify"
 
 #: Wording that promises what a next-edition sign-up is not: a review, a
 #: seat in a cohort, a date, a place in it.
 PROMISES = (
     "application",
+    "apply for",
     "Confirm and apply",
     "reserve a seat",
     "reviewed",
@@ -161,6 +164,12 @@ class MediaGenMailBase(TestCase):
         """HTML and plain text, soft line breaks joined (the source wraps lines)."""
         return (" ".join(rendered.html.split()), " ".join(rendered.plain_text.split()))
 
+    def action_title(self):
+        """The onboarding engine's name for the action: its verification mail."""
+        handler = get_handler("course")
+        assert handler is not None
+        return handler.describe({"campaign": self.slug})
+
     def assert_both_parts(self, rendered, *present, absent=()):
         for part in self.both_parts(rendered):
             for text in present:
@@ -241,6 +250,24 @@ class NotifyOnlyTests(MediaGenMailBase):
         registration = CourseRegistration(campaign=self.campaign, course=self.live)
         self.assertFalse(flow.notify_only_sign_up(self.campaign, registration))
 
+    def test_the_visitors_verification_mail_names_the_next_cohort(self):
+        # The onboarding engine's one verification mail is the new visitor's
+        # main path; its action title is the course handler's description.
+        title = self.action_title()
+        self.assertEqual(title, f"hear about the next cohort of {self.title}")
+        rendered = render_delivery(
+            EmailDelivery(template_key=ONBOARDING_VERIFY, recipient_email="new.person@example.com"),
+            {
+                "action_title": title,
+                "confirm_url": "https://datatalks.club/onboarding/confirm/SYNTHETIC/",
+            },
+        )
+        self.assert_both_parts(
+            rendered,
+            "confirm your email address to hear about the next cohort of",
+            self.title,
+        )
+
 
 class TeachOutTests(MediaGenMailBase):
     def setUp(self):
@@ -294,6 +321,9 @@ class TeachOutTests(MediaGenMailBase):
 class DormantWhileApplicationsAreOpenTests(MediaGenMailBase):
     """Today's MediaGen: applications are open and their mail is unchanged."""
 
+    def test_an_applicants_verification_mail_still_names_the_application(self):
+        self.assertEqual(self.action_title(), f"apply for {self.title}")
+
     def test_pending_application_is_still_an_application(self):
         self.pending_sign_up("applicant@example.com")
 
@@ -338,6 +368,7 @@ class AnotherCourseTests(MediaGenMailBase):
 
     def test_closed_registration_mail_keeps_the_application_wording(self):
         self.assertFalse(flow.notify_only_sign_up(self.campaign))
+        self.assertEqual(self.action_title(), f"apply for {self.title}")
         self.pending_sign_up("new.person@example.com")
         account = self.member("member@example.com")
         self.start_self_paced(account, intent=self_paced.INTENT_NOTIFY)

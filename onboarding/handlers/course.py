@@ -110,9 +110,16 @@ class CourseHandler(HandlerBase):
         return cleaned
 
     def describe(self, context: Mapping[str, Any]) -> str:
-        from courses.services.registration_flow import campaign_requires_approval
+        from courses.services.registration_flow import (
+            campaign_requires_approval,
+            notify_only_sign_up,
+        )
 
         campaign = _campaign(context)
+        if notify_only_sign_up(campaign):
+            # MediaGen's next-edition sign-up (intake 86d65727): the one
+            # verification mail names the interest, not an application.
+            return f"hear about the next cohort of {_course_title(campaign)}"
         verb = "apply for" if campaign_requires_approval(campaign) else "register for"
         return f"{verb} {_course_title(campaign)}"
 
