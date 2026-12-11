@@ -32,11 +32,11 @@ def test_reset_test_user_posts_email_and_emits_summary(invoke):
     def handler(request):
         assert request.method == "POST"
         assert request.url.path == RESET_API
-        assert json.loads(request.content) == {"email": "orin@datatalks.club"}
+        assert json.loads(request.content) == {"email": "orin.vale.ops@gmail.com"}
         return httpx.Response(
             200,
             json={
-                "email": "orin@datatalks.club",
+                "email": "orin.vale.ops@gmail.com",
                 "deleted": True,
                 "reason": "deleted",
                 "deleted_user_ids": [42],
@@ -45,7 +45,7 @@ def test_reset_test_user_posts_email_and_emits_summary(invoke):
             },
         )
 
-    result = invoke(handler, "reset-test-user", "orin@datatalks.club")
+    result = invoke(handler, "reset-test-user", "orin.vale.ops@gmail.com")
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
     assert data["deleted"] is True

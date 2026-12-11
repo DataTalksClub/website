@@ -23,11 +23,15 @@ from management_auth.models import APIPrincipal
 logger = logging.getLogger(__name__)
 
 #: Default exact emails that may be wiped via the test-account reset endpoint.
-DEFAULT_TEST_ACCOUNT_RESET_ALLOWLIST: frozenset[str] = frozenset({"orin@datatalks.club"})
+#: Bare ``orin@datatalks.club`` and ``alexey@datatalks.club`` are deliberately excluded.
+DEFAULT_TEST_ACCOUNT_RESET_ALLOWLIST: frozenset[str] = frozenset({"orin.vale.ops@gmail.com"})
 
 #: Pattern for ``+test`` subaddressed aliases on internal test mailboxes.
-#: Never matches bare ``alexey@datatalks.club``.
-_TEST_ALIAS_PATTERN = re.compile(r"^(orin|alexey)\+test[a-z0-9._-]*@datatalks\.club$")
+#: Never matches bare ``orin@datatalks.club`` or ``alexey@datatalks.club``.
+_TEST_ALIAS_PATTERN = re.compile(
+    r"^((orin|alexey)\+test[a-z0-9._-]*@datatalks\.club"
+    r"|orin\.vale\.ops\+test[a-z0-9._-]*@gmail\.com)$"
+)
 
 
 class TestAccountResetError(Exception):

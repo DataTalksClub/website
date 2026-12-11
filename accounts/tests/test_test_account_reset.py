@@ -25,15 +25,19 @@ RESET_URL = "/api/accounts/reset-test-user/"
 
 class TestAccountAllowlistTests(TestCase):
     def test_default_allowlist_and_plus_test_aliases(self) -> None:
-        self.assertTrue(is_allowlisted_test_email("orin@datatalks.club"))
-        self.assertTrue(is_allowlisted_test_email("  ORIN@DataTalks.Club "))
+        self.assertTrue(is_allowlisted_test_email("orin.vale.ops@gmail.com"))
+        self.assertTrue(is_allowlisted_test_email("  ORIN.VALE.OPS@Gmail.Com "))
+        self.assertTrue(is_allowlisted_test_email("orin.vale.ops+test@gmail.com"))
+        self.assertTrue(is_allowlisted_test_email("orin.vale.ops+test-login-1@gmail.com"))
         self.assertTrue(is_allowlisted_test_email("orin+test@datatalks.club"))
         self.assertTrue(is_allowlisted_test_email("orin+test-login-1@datatalks.club"))
         self.assertTrue(is_allowlisted_test_email("alexey+test@datatalks.club"))
         self.assertTrue(is_allowlisted_test_email("alexey+test_oauth@datatalks.club"))
 
-        # Real accounts and non-+test aliases are strictly rejected.
+        # Main accounts and non-+test aliases are strictly rejected.
+        self.assertFalse(is_allowlisted_test_email("orin@datatalks.club"))
         self.assertFalse(is_allowlisted_test_email("alexey@datatalks.club"))
+        self.assertFalse(is_allowlisted_test_email("orin.vale.ops+other@gmail.com"))
         self.assertFalse(is_allowlisted_test_email("alexey+other@datatalks.club"))
         self.assertFalse(is_allowlisted_test_email("learner@example.com"))
         self.assertFalse(is_allowlisted_test_email(""))
@@ -72,12 +76,12 @@ class TestAccountResetAPITests(TestCase):
     def test_wipes_allowlisted_test_user_and_related_records_idempotently(self) -> None:
         test_user = User.objects.create_user(
             username="orin_test",
-            email="orin@datatalks.club",
+            email="orin.vale.ops@gmail.com",
             password="test-password-123",
         )
         EmailAddress.objects.create(
             user=test_user,
-            email="orin@datatalks.club",
+            email="orin.vale.ops@gmail.com",
             verified=True,
             primary=True,
         )
@@ -120,8 +124,8 @@ class TestAccountResetAPITests(TestCase):
         reg = EventRegistration.objects.create(
             event=event,
             user=test_user,
-            original_email="orin@datatalks.club",
-            normalized_email="orin@datatalks.club",
+            original_email="orin.vale.ops@gmail.com",
+            normalized_email="orin.vale.ops@gmail.com",
             display_name="Orin",
         )
         EventReminder.objects.create(
@@ -143,8 +147,8 @@ class TestAccountResetAPITests(TestCase):
         )
         PendingIntent.objects.create(
             action="slack",
-            email="orin@datatalks.club",
-            email_normalized="orin@datatalks.club",
+            email="orin.vale.ops@gmail.com",
+            email_normalized="orin.vale.ops@gmail.com",
             user=test_user,
             token_hash="h" * 64,
             expires_at=timezone.now() + timedelta(hours=1),
@@ -155,12 +159,12 @@ class TestAccountResetAPITests(TestCase):
             normalized_email=None,
         )
 
-        response = self._post({"email": "orin@datatalks.club"}, auth=self.staff_auth)
+        response = self._post({"email": "orin.vale.ops@gmail.com"}, auth=self.staff_auth)
         self.assertEqual(response.status_code, 200, response.content)
         body = response.json()
         self.assertTrue(body["deleted"])
         self.assertEqual(body["reason"], "deleted")
-        self.assertEqual(body["email"], "orin@datatalks.club")
+        self.assertEqual(body["email"], "orin.vale.ops@gmail.com")
         self.assertEqual(body["deleted_user_ids"], [test_user.pk])
         self.assertGreaterEqual(body["deleted_counts"].get("accounts.User", 0), 1)
         self.assertEqual(body["deleted_counts"].get("account.EmailAddress"), 1)
@@ -173,27 +177,29 @@ class TestAccountResetAPITests(TestCase):
 
         # Verify zero stray records remain for the test user.
         self.assertFalse(User.objects.filter(pk=test_user.pk).exists())
-        self.assertFalse(EmailAddress.objects.filter(email__iexact="orin@datatalks.club").exists())
+        self.assertFalse(
+            EmailAddress.objects.filter(email__iexact="orin.vale.ops@gmail.com").exists()
+        )
         self.assertFalse(SocialAccount.objects.filter(uid="google-orin-123").exists())
         self.assertFalse(SocialToken.objects.filter(token="oauth-access-token").exists())
         self.assertFalse(Session.objects.filter(session_key=session.session_key).exists())
         self.assertFalse(UserSession.objects.filter(user_id=test_user.pk).exists())
         self.assertFalse(
-            EventRegistration.objects.filter(normalized_email="orin@datatalks.club").exists()
+            EventRegistration.objects.filter(normalized_email="orin.vale.ops@gmail.com").exists()
         )
         self.assertFalse(
-            PendingIntent.objects.filter(email_normalized="orin@datatalks.club").exists()
+            PendingIntent.objects.filter(email_normalized="orin.vale.ops@gmail.com").exists()
         )
         self.assertFalse(SlackApplication.objects.filter(user_id=test_user.pk).exists())
         self.assertFalse(EventRegistrantIdentity.objects.filter(pk=registrant_identity.pk).exists())
 
         # Repeat call is idempotent and returns not_found cleanly.
-        repeat = self._post({"email": "orin@datatalks.club"}, auth=self.staff_auth)
+        repeat = self._post({"email": "orin.vale.ops@gmail.com"}, auth=self.staff_auth)
         self.assertEqual(repeat.status_code, 200, repeat.content)
         self.assertEqual(
             repeat.json(),
             {
-                "email": "orin@datatalks.club",
+                "email": "orin.vale.ops@gmail.com",
                 "deleted": False,
                 "reason": "not_found",
                 "deleted_user_ids": [],
@@ -213,14 +219,24 @@ class TestAccountResetAPITests(TestCase):
         self.assertEqual(response.json()["code"], "email_not_allowlisted")
         self.assertTrue(User.objects.filter(pk=learner.pk).exists())
 
+        main_orin = User.objects.create_user(
+            username="orin_main",
+            email="orin@datatalks.club",
+            password="test-password-123",
+        )
+        orin_resp = self._post({"email": "orin@datatalks.club"}, auth=self.staff_auth)
+        self.assertEqual(orin_resp.status_code, 403)
+        self.assertEqual(orin_resp.json()["code"], "email_not_allowlisted")
+        self.assertTrue(User.objects.filter(pk=main_orin.pk).exists())
+
     def test_rejects_staff_and_superuser_even_if_allowlisted(self) -> None:
         staff_orin = User.objects.create_user(
             username="staff_orin",
-            email="orin@datatalks.club",
+            email="orin.vale.ops@gmail.com",
             password="test-password-123",
             is_staff=True,
         )
-        response = self._post({"email": "orin@datatalks.club"}, auth=self.staff_auth)
+        response = self._post({"email": "orin.vale.ops@gmail.com"}, auth=self.staff_auth)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "protected_account")
         self.assertTrue(User.objects.filter(pk=staff_orin.pk).exists())
@@ -228,7 +244,7 @@ class TestAccountResetAPITests(TestCase):
         staff_orin.is_staff = False
         staff_orin.is_superuser = True
         staff_orin.save(update_fields=["is_staff", "is_superuser"])
-        response2 = self._post({"email": "orin@datatalks.club"}, auth=self.staff_auth)
+        response2 = self._post({"email": "orin.vale.ops@gmail.com"}, auth=self.staff_auth)
         self.assertEqual(response2.status_code, 403)
         self.assertEqual(response2.json()["code"], "protected_account")
         self.assertTrue(User.objects.filter(pk=staff_orin.pk).exists())
@@ -236,7 +252,7 @@ class TestAccountResetAPITests(TestCase):
     def test_rejects_user_linked_to_api_principal(self) -> None:
         orin = User.objects.create_user(
             username="orin_principal",
-            email="orin@datatalks.club",
+            email="orin.vale.ops@gmail.com",
             password="test-password-123",
         )
         create_principal(
@@ -245,14 +261,14 @@ class TestAccountResetAPITests(TestCase):
             identity_snapshot="orin-principal",
             user=orin,
         )
-        response = self._post({"email": "orin@datatalks.club"}, auth=self.staff_auth)
+        response = self._post({"email": "orin.vale.ops@gmail.com"}, auth=self.staff_auth)
         self.assertEqual(response.status_code, 403)
         self.assertEqual(response.json()["code"], "protected_account")
         self.assertTrue(User.objects.filter(pk=orin.pk).exists())
 
     def test_rejects_unauthenticated_and_non_staff_callers(self) -> None:
         # Unauthenticated
-        unauth = self._post({"email": "orin@datatalks.club"})
+        unauth = self._post({"email": "orin.vale.ops@gmail.com"})
         self.assertEqual(unauth.status_code, 401)
 
         # Legacy learner token (non-staff)
@@ -263,7 +279,7 @@ class TestAccountResetAPITests(TestCase):
         )
         learner_token = Token.objects.create(user=learner)
         non_staff = self._post(
-            {"email": "orin@datatalks.club"},
+            {"email": "orin.vale.ops@gmail.com"},
             auth=f"Token {learner_token.key}",
         )
         self.assertEqual(non_staff.status_code, 403)

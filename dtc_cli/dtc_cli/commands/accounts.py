@@ -18,5 +18,5 @@ def accounts() -> None:
 @accounts.command("reset-test-user")
 @click.argument("email")
 def reset_test_user_cmd(email: str) -> None:
-    """Wipe an allowlisted test account (e.g. orin@datatalks.club) for fresh login testing."""
+    """Wipe an allowlisted test account (e.g. orin.vale.ops@gmail.com) for fresh login testing."""
     emit(get_client().post(RESET_TEST_USER_API, json_body={"email": email}), "json")
