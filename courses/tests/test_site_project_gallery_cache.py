@@ -153,6 +153,7 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
         for query in (
             "&project=nope",  # a project without a cohort is dropped
             "&cohort=2025&project=nope",
+            "&cohort=1999",  # an unknown cohort is dropped, never refused
             "&sort=votes",
             "&sort=bogus",
             "&sort=votes&sort=recent",
@@ -163,9 +164,11 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
                     self.assertEqual(response.status_code, 200)
                     self.assertNotIn("X-Page-Cache", response.headers)
                     self.assertTrue(PRIVATE <= _directives(response))
-        # An unknown or repeated cohort is a 404, which is never stored.
-        for query in ("&cohort=1999", "&cohort=2025&cohort=2024"):
-            self.assertEqual(self.client.get(family + query).status_code, 404, query)
+        dropped = self.client.get(family + "&cohort=1999")
+        self.assertFalse(dropped.context["gallery_filters"].errors)
+        self.assertNotContains(dropped, "Select a valid choice")
+        # A repeated cohort is a 404, which is never stored.
+        self.assertEqual(self.client.get(family + "&cohort=2025&cohort=2024").status_code, 404)
         self.assertEqual(
             [key for key in _cache_keys() if "project=nope" in key and "zzz" not in key],
             [],

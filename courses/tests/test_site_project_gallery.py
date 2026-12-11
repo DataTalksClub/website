@@ -359,15 +359,27 @@ class ProjectGalleryCanonicalRouteTests(SiteProjectGalleryTestBase):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 404)
 
-    def test_unknown_or_duplicated_scope_is_rejected(self):
+    def test_an_unknown_cohort_falls_back_to_the_course_silently(self):
+        # Owner, 2026-12-11: an unknown cohort is never a 404 or a form
+        # error; the filter is dropped and the course lists as usual.
         for query in (
             {"course": "de-zoomcamp", "cohort": self.de_2023.identifier + "-missing"},
             {"course": "de-zoomcamp", "cohort": self.ml_2025.identifier},
-            [("course", "de-zoomcamp"), ("cohort", "2024"), ("cohort", "2023")],
         ):
             with self.subTest(query=query):
                 response = self.client.get(self.gallery_url(), query)
-                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.context["gallery_filters"].errors)
+                self.assertEqual(response.context["gallery_total"], 2)
+                self.assertNotContains(response, "Check the highlighted fields")
+                self.assertNotContains(response, "Select a valid choice")
+
+    def test_a_duplicated_scope_is_rejected(self):
+        response = self.client.get(
+            self.gallery_url(),
+            [("course", "de-zoomcamp"), ("cohort", "2024"), ("cohort", "2023")],
+        )
+        self.assertEqual(response.status_code, 404)
 
     def test_sort_query_param_is_ignored_and_not_rendered(self):
         for query in (
@@ -625,14 +637,19 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         self.assertEqual(response.context["gallery_total"], 2)
         self.assertEqual(response.context["pagination_querystring"], "&course=de-zoomcamp")
 
-    def test_a_hidden_or_foreign_year_on_the_site_page_is_a_404(self):
+    def test_a_hidden_or_foreign_year_on_the_site_page_falls_back_silently(self):
+        # Owner, 2026-12-11: never a 404 or a form error; the cohort filter
+        # is dropped and the course lists as usual.
         for query in (
             {"course": "ml-zoomcamp", "cohort": self.hidden_cohort.identifier},
             {"course": "ml-zoomcamp", "cohort": self.de_2024.identifier},
         ):
             with self.subTest(query=query):
                 response = self.client.get(self.gallery_url(), query)
-                self.assertEqual(response.status_code, 404)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(response.context["gallery_filters"].errors)
+                self.assertEqual(response.context["gallery_total"], 1)
+                self.assertNotContains(response, "Select a valid choice")
 
     def test_a_cohort_with_no_submissions_yet_is_a_filter_not_a_form_error(self):
         # Owner, 2026-12-11: ?course=de-zoomcamp&cohort=2027 rendered "Cohort:

@@ -257,7 +257,8 @@ The learner-project gallery is one page, `/courses/projects` (owner decision 202
 project is a query filter on it: `?course=<family>&cohort=<identifier>&project=<project slug>`,
 plus `sort=` and a positive `page=`; database primary keys never appear in generated gallery URLs.
 The filters apply on change (a `<noscript>` button submits the same form without JavaScript). An
-unknown or hidden course or cohort is a `404`. The trail is "Courses / Projects"; the canonical
+unknown or hidden course is a `404`; an unknown cohort of a known course is dropped silently --
+never a `404` or a form error (owner, 2026-12-11). The trail is "Courses / Projects"; the canonical
 link and the courses sitemap entry are the bare `/courses/projects`, which is indexable; any
 filtered, sorted or paginated state and a project's own submission list stay `noindex`. Internal
 links (course pages, cohort pages, dashboards, project pages) emit the query URL through

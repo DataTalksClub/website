@@ -305,6 +305,21 @@ def _gallery_filters(
         # So is one of its cohorts: the visible ones its index already knows.
         picked_cohorts=picked_cohorts,
     )
+    if data.get("cohort") and data["cohort"] not in {value for value, _ in cohorts}:
+        # An unknown cohort names nothing: drop it (and the project scoped
+        # to it) silently instead of refusing it (owner, 2026-12-11).
+        data.pop("cohort", None)
+        data.pop("project", None)
+        filters = ProjectGalleryFilters(data)
+        courses, cohorts, projects = _filter_choices(
+            rows,
+            selected_course=data.get("course", ""),
+            selected_cohort="",
+            family=family or picked_family,
+            cohort=cohort,
+            project=project,
+            picked_cohorts=picked_cohorts,
+        )
     cast(forms.ChoiceField, filters.fields["course"]).choices = [("", "All courses"), *courses]
     cast(forms.ChoiceField, filters.fields["cohort"]).choices = [("", "All cohorts"), *cohorts]
     cast(forms.ChoiceField, filters.fields["project"]).choices = [("", "All projects"), *projects]
@@ -604,31 +619,19 @@ def _forwarded_query(request, **fixed: str) -> dict[str, str]:
 
 
 def _check_scope_query(request) -> None:
-    """Validate the ``?course=``/``?cohort=`` filters of the gallery.
+    """Validate the ``?course=`` filter of the gallery.
 
-    A course or cohort that does not exist or is hidden is a 404 rather than
-    a guess; a cohort with no course names nothing and is ignored.
+    A course that does not exist or is hidden is a 404 rather than a guess.
+    A cohort is never refused here: with no course it names nothing and is
+    ignored, and an unknown one of a known course is dropped silently by the
+    filter bar instead of failing validation (owner, 2026-12-11).
     """
 
     supplied_course = _one_query_value(request, "course")
-    supplied_cohort = _one_query_value(request, "cohort")
-    if supplied_course:
-        family, cohort_known = _picked_scope(supplied_course, supplied_cohort)
-        if family is None or (supplied_cohort and not cohort_known):
-            raise Http404
-
-
-def _picked_scope(course_slug: str, cohort_identifier: str) -> tuple[Course | None, bool]:
-    """The visible course ``?course=`` names and whether ``?cohort=`` is one of its cohorts.
-
-    Read from the course's shared row index (``_course_index``), so a gallery
-    miss anywhere under one course runs no scope lookup (intake d981bebb).
-    """
-
-    index = _course_index(course_slug)
-    if index is None:
-        return None, False
-    return index.family, bool(cohort_identifier) and cohort_identifier in index.cohorts
+    # A duplicated key is still malformed, even for a cohort.
+    _one_query_value(request, "cohort")
+    if supplied_course and _course_index(supplied_course) is None:
+        raise Http404
 
 
 class _CourseIndex:
@@ -879,8 +882,8 @@ def _render_gallery(
     all_public_submissions = site_project_submissions()
     eligible_submissions = all_public_submissions.filter(passed=True)
     # The course whose cohorts and assignments the selects offer: the page's
-    # own, or the one picked on the site page (``_check_scope_query`` has
-    # already refused an unknown or hidden one).
+    # own, or the one picked on the site page (an unknown or hidden course
+    # already 404s; an unknown cohort is dropped silently by the filter bar).
     selected_course = family.slug if family is not None else _one_query_value(request, "course")
 
     # The facets are the same for every viewer: shared across workers and
