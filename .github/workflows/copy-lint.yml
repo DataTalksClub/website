@@ -1,24 +1,25 @@
 name: Copy Lint
 
 # Fails when public template body copy uses a word, phrase or opener that
-# stylint (github.com/alexeygrigorev/stylint) bans. Headings are skipped, so
-# only body copy is checked: paragraphs, list items, card text, callout
-# messages and stage descriptions passed as include arguments. Studio, admin,
-# test and style templates are out of scope. DB-backed copy (course pages,
-# events) is not in the repository and is checked separately.
+# stylint (github.com/alexeygrigorev/stylint) bans. The lint, its exact-paragraph
+# ALLOWED list and the legal-page allowance live in scripts/copy_lint.py; this
+# workflow only gives a pull request that touches a template a check of its own.
 #
-# ALLOWED lists exact paragraphs that stylint flags but that stay as they are,
-# one per line, with the reason in a comment above it.
+# It gates nothing by itself. Every push to main gets the same lint from the
+# `test` job of deploy-coolify.yml, which certify-release needs, and the
+# pre-push gate runs it before the push.
 
 on:
   push:
     branches: [main]
     paths:
       - "**/*.html"
+      - "scripts/copy_lint.py"
       - ".github/workflows/copy-lint.yml"
   pull_request:
     paths:
       - "**/*.html"
+      - "scripts/copy_lint.py"
       - ".github/workflows/copy-lint.yml"
   workflow_dispatch:
 
@@ -29,99 +30,8 @@ jobs:
   banned-words:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      STYLINT_REF: a73e4868d8a3b5382ac7e8e467fe90305afee358
-      ALLOWED: |
-        # "reach for" false positive: a heading-like label, not the metaphor.
-        Limit reached for this project
-        # "How our zoomcamp works" step body, rewritten separately by the step-copy owner.
-        Auto-graded answers, a public leaderboard, and deadlines that keep you honest.
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
-      - name: Extract public template copy
-        shell: python3 {0}
-        run: |
-          # Extract public body copy from Django templates into one Markdown file per template.
-          import html, os, pathlib, re
-          from html.parser import HTMLParser
-          
-          ROOTS = ("templates/public", "templates/core", "templates/events", "templates/community_base/public",
-                   "courses/templates", "academy/templates", "accounts/templates", "course_platform_templates",
-                   "surveys/templates", "partners/templates", "core/templates")
-          SKIP_PATH = ("/tests/", "/admin/", "studio", "_styles")
-          SKIP_TAGS = {"script", "style", "svg", "code", "pre", "title", "option", "select", "textarea",
-                       "h1", "h2", "h3", "h4", "h5", "h6"}
-          BLOCK_TAGS = {"p", "li", "dd", "dt", "figcaption", "blockquote", "summary", "td", "th", "div",
-                        "section", "article", "label", "button", "header", "footer", "ul", "ol", "br"}
-          ARG_KEYS = {"message", "description", "text", "body", "lede", "intro", "note"}
-          
-          
-          class Copy(HTMLParser):
-              def __init__(self) -> None:
-                  super().__init__(convert_charrefs=True)
-                  self.skip = 0
-                  self.parts: list[str] = []
-          
-              def handle_starttag(self, tag, attrs):
-                  if tag in SKIP_TAGS:
-                      self.skip += 1
-                  elif tag in BLOCK_TAGS:
-                      self.parts.append("\n\n")
-          
-              def handle_endtag(self, tag):
-                  if tag in SKIP_TAGS:
-                      self.skip = max(0, self.skip - 1)
-                  elif tag in BLOCK_TAGS:
-                      self.parts.append("\n\n")
-          
-              def handle_data(self, data):
-                  if not self.skip:
-                      self.parts.append(data)
-          
-          
-          def extract(source: str) -> list[str]:
-              s = re.sub(r"{%\s*comment\s*%}.*?{%\s*endcomment\s*%}", "", source, flags=re.S)
-              s = re.sub(r"{#.*?#}", "", s, flags=re.S)
-              args = [v for tag in re.findall(r"{%.*?%}", s, flags=re.S)
-                      for k, v in re.findall(r'(\w+)="([^"{}]+)"', tag) if k in ARG_KEYS]
-              s = re.sub(r"{{.*?}}", "X", s, flags=re.S)
-              s = re.sub(r"{%.*?%}", "\n\n", s, flags=re.S)
-              parser = Copy()
-              parser.feed(s)
-              text = "".join(parser.parts)
-              paras = [" ".join(c.split()) for c in re.split(r"\n\s*\n", text)] + [html.unescape(a) for a in args]
-              keep = []
-              for p in paras:
-                  if len(p.split()) < 3 or not re.search(r"[a-z]{3,} [a-z]{2,}", p):
-                      continue
-                  if re.search(r"[;{}]|/\*|\*/|:\s*(var|rgba?|calc)\(|\b\d+(px|rem|em)\b", p):
-                      continue
-                  if p in ALLOWED:
-                      continue
-                  if p not in keep:
-                      keep.append(p)
-              return keep
-          
-          
-          def main(out: str) -> None:
-              target = pathlib.Path(out)
-              target.mkdir(parents=True, exist_ok=True)
-              for root in ROOTS:
-                  for path in sorted(pathlib.Path(root).rglob("*.html")):
-                      if any(part in str(path) for part in SKIP_PATH):
-                          continue
-                      paras = extract(path.read_text(encoding="utf-8"))
-                      if paras:
-                          name = str(path).replace("/", "__").removesuffix(".html") + ".md"
-                          (target / name).write_text("\n\n".join(paras) + "\n", encoding="utf-8")
-          
-          
-          ALLOWED = {l.strip() for l in os.environ["ALLOWED"].splitlines() if l.strip() and not l.strip().startswith("#")}
-          main(".tmp/copy-lint")
       - name: Check banned words, phrases and openers
-        run: |
-          ignore=$(uvx --from "git+https://github.com/alexeygrigorev/stylint@${STYLINT_REF}" stylint --list-tags \
-            | grep -v -x -E 'banned-word|banned-phrase|banned-opener' | paste -sd, -)
-          uvx --from "git+https://github.com/alexeygrigorev/stylint@${STYLINT_REF}" stylint .tmp/copy-lint \
-            --no-next --ignore "$ignore"
+        run: uv run --no-project python -m scripts.copy_lint

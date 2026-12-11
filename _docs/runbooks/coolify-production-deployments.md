@@ -10,7 +10,7 @@ authority: `_docs/ci-cd-release-design.md`. The legacy AWS ECS workflows
    keep the tracked tree clean, run the relevant core tests locally, and push
    straight to `main` (`git push origin HEAD:main`). The versioned `pre-push`
    hook (`scripts/prepush_gate.py`) enforces fast static checks (`ruff`, `mypy`,
-   `makemigrations --check`, `manage.py check`, database portability).
+   `makemigrations --check`, `manage.py check`, database portability, copy lint).
 2. **Build once & sub-minute `dev` rollout (`<= 60s`):**
    `.github/workflows/deploy-coolify.yml` (`deploy` job on `[self-hosted, contabo]`)
    builds `ghcr.io/datatalksclub/website:YYYYMMDD-HHMMSS-<7sha>` once using hot
@@ -21,7 +21,7 @@ authority: `_docs/ci-cd-release-design.md`. The legacy AWS ECS workflows
    `https://dev.datatalks.club/health/ready` in `<= 1 minute`.
 3. **Parallel core gates & digest certification (`~1.5–2.5m`):**
    In parallel on the same `GITHUB_SHA`, `deploy-coolify.yml` runs:
-   - `test` (`ruff`, `makemigrations --check`, `manage.py check`, CI/deploy pytest contracts)
+   - `test` (`ruff`, `makemigrations --check`, `manage.py check`, copy lint, CI/deploy pytest contracts)
    - `core-django` (2 shards of curated `ci/core_test_gate.py` backend/integration modules with cached SQLite template DB)
    - `core-postgres` (PostgreSQL 16 locking & event completeness checks)
    - `core-playwright` (`pytest -m core_gate`, 4 essential journeys: course registration + email confirm, sign-in, course page view, homework submit)

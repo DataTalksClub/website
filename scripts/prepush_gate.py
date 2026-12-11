@@ -7,6 +7,11 @@ job cancel the whole run (``ci-gate`` fails) and the deploy workflow's
 This gate runs the same commands locally so such a commit never leaves the
 machine.  It is the ``scripts/githooks/pre-push`` hook's only logic.
 
+The copy lint (``scripts/ci.py copy-lint``) is in the gate as well, since
+``deploy-coolify.yml`` runs it on every push: a template whose copy fails it
+cannot leave the machine either.  It needs the network only for its first run
+on a machine, which caches stylint.
+
 The checks run against the working tree, so the pushed commit must be ``HEAD``
 with no uncommitted tracked changes; anything else would verify code that is not
 being pushed.  There is deliberately no skip switch and no retry: a red check is
@@ -33,11 +38,14 @@ if str(PROJECT_ROOT) not in sys.path:
 PROTECTED_REF = "refs/heads/main"
 ZERO_SHA = "0" * 40
 
-#: ``scripts/ci.py`` quality tasks that are fast and offline.  A subset of
-#: ``scripts.ci.QUALITY_TASKS`` (pinned by a test): lint = ``ruff check``,
-#: typecheck = mypy, migrations-check = ``makemigrations --check --dry-run``,
-#: django-check = ``manage.py check`` (+ OpenAPI / management-parity checks).
+#: ``scripts/ci.py`` quality tasks that are fast and offline (copy-lint once
+#: stylint is cached).  A subset of ``scripts.ci.QUALITY_TASKS`` (pinned by a
+#: test): lint = ``ruff check``, typecheck = mypy, migrations-check =
+#: ``makemigrations --check --dry-run``, django-check = ``manage.py check``
+#: (+ OpenAPI / management-parity checks), copy-lint = stylint over public
+#: template body copy.
 CI_TASKS = (
+    "copy-lint",
     "lint",
     "format-check",
     "typecheck",

@@ -212,6 +212,12 @@ jobs:
           uv run ruff check .
           uv run python manage.py makemigrations --check --dry-run
           uv run python manage.py check
+      # The same copy lint the pre-push gate runs (scripts/ci.py copy-lint).
+      # copy-lint.yml reports the same findings but gates nothing: certify-release
+      # needs this job, so a template with a banned word, phrase or opener is not
+      # certified however it reached main.
+      - name: Copy lint
+        run: uv run python scripts/ci.py copy-lint
       - name: Core CI & deploy contract tests
         run: |
           mapfile -t contracts < <(uv run python -m ci.core_test_gate --pytest-contracts)

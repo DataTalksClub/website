@@ -522,6 +522,8 @@ module = [
     "scripts.prepush_gate",
     "scripts.reseal_contracts",
     "scripts.install_git_hooks",
+    # Copy lint, gated on every push to main (Hub intake 5e31c40e).
+    "scripts.copy_lint",
     # The transparent article image report (owner feedback 2026-12-05).
     "scripts.transparent_article_images",
     "scripts.tests.test_transparent_article_images",

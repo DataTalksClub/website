@@ -253,7 +253,11 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # which reached main without one.
 # Reviewed diffs since 0cec31d4: strict-mypy opt-ins (ed33e630, ed4a247d,
 # 6b92d172/9e18a066) and community-base v0.5.53 -> v0.5.55 (5fa93d4e).
-STUDIO_COURSES_PYPROJECT_SHA256 = "2b5da1b3c67d47a2b964b64909e4a99cd3cf0dbbf82f606cde33df7f3209d650"
+# Intake 5e31c40e enrolls scripts.copy_lint in strict mypy (configuration only,
+# no dependency change). The seal also covers what reached main after
+# 02b7e517f without one: the zerosearch runtime dependency and the strict-mypy
+# opt-ins of 5c1e97768, 0a0691e51, 50a39843a and 0f4c56d7c.
+STUDIO_COURSES_PYPROJECT_SHA256 = "0d0a5644fe8521ae1360aed31b9b31ed96b7b1959e4b29b3503c469050be48d7"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation
@@ -290,8 +294,11 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "2b5da1b3c67d47a2b964b64909e4a99cd3cf0dbbf82f6
 # seal and is sealed with intake 763286ac's pyproject opt-ins.
 # Commit 5fa93d4e: v0.5.53 -> v0.5.55 (relative markdown link rewrite, a08f1dd8)
 # moves only the community-base entry; nothing else in uv.lock moves.
+# Commit 50a39843a adds zerosearch 0.5.0 (FAQ search) to the lock; nothing else
+# in it moves. It reached main without a seal and is sealed with intake
+# 5e31c40e's pyproject opt-in.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "875c5d588d7e3a68b21edc05c99b82ddb15db9c2d6668a48ec509c18e6535d5f"
+    "84b740b1f928ce241c9951bdb3a9d14ae9e33d20113cf8c9f8f162230ab04a17"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

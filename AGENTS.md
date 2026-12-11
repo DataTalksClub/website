@@ -9,8 +9,9 @@ here.
 - Use `uv`, or the `uv`-backed Make targets, for every Python command.
 - Pre-push gate: `scripts/githooks/pre-push` runs the fast CI checks (ruff
   `check` and `format --check`, mypy, `makemigrations --check`,
-  `manage.py check`, the quality contract, and the deploy "Lint and Django
-  checks" step) before any push to `main`, and blocks the push if one fails.
+  `manage.py check`, the quality contract, the copy lint, and the deploy
+  "Lint and Django checks" step) before any push to `main`, and blocks the
+  push if one fails.
   Install it once per clone with `uv run python scripts/ci.py install-git-hooks`
   (`scripts/ci.py setup` does it too); it lives in the shared git config, so it covers every worktree. Never
   push with `--no-verify`, never loosen a rule or skip a check to get past it:

@@ -215,6 +215,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/prepush_gate.py",
     "scripts/reseal_contracts.py",
     "scripts/install_git_hooks.py",
+    "scripts/copy_lint.py",
     "scripts/render_course_platform_inventory.py",
     "scripts/verify_course_platform_adoption.py",
     "scripts/sync_course_platform.py",
@@ -740,9 +741,13 @@ def _dedupe_typecheck_paths(paths: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(kept)
 
 
+# ``copy-lint`` is a quality task here and in the pre-push gate, and not a
+# target of the versioned contract in ``ci/quality_contract.py``: promotion and
+# rollback apply that contract to older release checkouts, which do not have it.
 QUALITY_TASKS: Final = (
     "database-portability-check",
     "security-check",
+    "copy-lint",
     "lint",
     "format-check",
     "typecheck",
@@ -758,6 +763,7 @@ TASKS: Final = {
     "core-source-check",
     "core-link",
     "core-unlink",
+    "copy-lint",
     "lint",
     "format",
     "format-check",
@@ -961,6 +967,8 @@ def _run_quality_task(task: str) -> None:
         command.extend(("--output", ".tmp/security/security-artifact-scan.json"))
         (PROJECT_ROOT / ".tmp/security").mkdir(parents=True, exist_ok=True)
         _run(tuple(command))
+    elif task == "copy-lint":
+        _run(_module("scripts.copy_lint"))
     elif task == "lint":
         _run(_run_ruff("check"))
     elif task == "format":
