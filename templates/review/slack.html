@@ -2,8 +2,8 @@
 {% load steps %}
 {% comment %}
   The Slack landing page.  One goal -- join the Slack -- and one action, drawn
-  identically at the hero, after "How to join" and in the closing panel
-  (_docs/design/landing-pages.md, _docs/design/page-goals.md).
+  identically at the hero and in the closing panel (_docs/design/landing-pages.md,
+  _docs/design/page-goals.md).
 
   Every word is the synced ``slack_page`` row (DataTalksClub/content
   ``slack.yaml``); the survey figures are the About page's record, drawn by the
@@ -129,21 +129,15 @@
     max-width: calc(var(--content-width) - 2 * var(--shell-gutter));
   }
   .slack-who + .slack-chapter { border-top: 0; margin-top: 0; padding-top: 0; }
-  .slack-who-actions,
-  .slack-steps-actions {
+  .slack-who-actions {
     align-items: center;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-3) var(--space-5);
     margin-top: var(--space-head);
   }
-  .slack-invite-help {
-    color: var(--body-text);
-    margin: 0;
-  }
   .slack-who-actions .band-link,
   .slack-start .band-link,
-  .slack-steps-actions .band-link,
   .slack-rules-links .band-link,
   .slack-hero-actions .band-link,
   .slack-close-actions .band-link,
@@ -152,7 +146,6 @@
     display: inline-flex;
     min-height: 2.75rem;
   }
-  .slack-invite-help .band-link { margin-left: var(--space-2); }
 
   /* --- closing: the course landing's mint panel with the same action. */
   .slack-close-panel {
@@ -208,11 +201,9 @@
   /* --- narrow: reshape, not reflow */
   @media (max-width: 47.99rem) {
     .slack-hero-art { display: none; }
-    .slack-invite-help .band-link { margin-left: 0; }
   }
   @media (max-width: 35.99rem) {
     .slack-hero-actions .cta,
-    .slack-steps-actions .cta,
     .slack-close-panel .cta,
     .slack-join-body .cta { justify-content: center; width: 100%; }
   }
@@ -305,18 +296,6 @@
         {% endstep %}
       {% endfor %}
     {% endsteps %}
-    {% comment %}
-      The page has no FAQ.  The one answer a reader could find nowhere else --
-      what to do with an invitation that expired or does not work -- is this
-      line under the step it belongs to; the rest is in the Slack guide.
-    {% endcomment %}
-    <div class="slack-steps-actions">
-      {% include "slack_access/_join_cta.html" %}
-      <p class="slack-invite-help">
-        Invite expired?
-        <a class="band-link" href="{% url 'slack-access:application' %}">Check your request →</a>
-      </p>
-    </div>
   </section>
 
   {% comment %}
@@ -328,7 +307,7 @@
     <div class="band-head">
       <div>
         <h2 id="slack-approval-heading">Two ways to join</h2>
-        <p>We have seen a high volume of spam and scam messages in DataTalks.Club Slack. The community now uses an endorsement process inspired by arXiv, plus an alternative for people who don't know a current member.</p>
+        <p>We have seen a high volume of spam and scam messages in DataTalks.Club Slack. The community now uses an endorsement process inspired by arXiv, plus an alternative for people who don't know anyone inside DataTalks.Club yet.</p>
       </div>
     </div>
     {% comment %}
@@ -355,9 +334,7 @@
         </div>
         <h3>A Slack member vouches for you</h3>
         <p>
-          Share your personal vouch link from your
-          <a href="{% url 'slack-access:application' %}">Slack request</a>
-          with a current member or in a social post. Your application answers stay private, and once they vouch, we email you a 24-hour invite.
+          If you know somebody who's a part of the community, they can invite you. You will get a personal vouch link that you can share with others. Once another community member vouches for you, you will get an invite. If you don't know anyone, you can also ask for help on social media.
         </p>
         <a class="band-link slack-route-link" href="{% url 'docs-page' 'general/slack/vouching/' %}">How vouching works →</a>
       </li>
@@ -376,7 +353,7 @@
         </div>
         <h3>A verified LinkedIn profile</h3>
         <p>
-          Publish a short public post from a LinkedIn profile with the identity verification badge, mentioning @DataTalksClub and your code. We review posts daily, and you can delete it once approved.
+          If you have a verified LinkedIn profile, you can use that to get inside the community. You will get your personal code, and we will ask you to make a public post that mentions this code. We review these posts once per day, and after you're invited, you can delete the post.
         </p>
         <a class="band-link slack-route-link" href="{% url 'docs-page' 'general/slack/linkedin-verification/' %}">How LinkedIn verification works →</a>
       </li>
@@ -422,7 +399,7 @@
         <p>{{ slack.close_text }}</p>
       </div>
       <div class="slack-close-actions">
-        {% include "slack_access/_join_cta.html" %}
+        {% include "slack_access/_join_cta.html" with hide_signin=True %}
       </div>
     </div>
   </section>

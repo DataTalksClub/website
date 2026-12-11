@@ -98,25 +98,28 @@ class SlackPageTests(TestCase):
         self.assertIn(escape(str(self.page["proof"])), self.body)
         self.assertEqual(self.body.count("<h1"), 1)
 
-    def test_one_join_action_repeats_at_hero_steps_and_close(self) -> None:
-        """One goal: the same primary button, same label and destination, three times."""
+    def test_one_join_action_repeats_at_hero_and_close(self) -> None:
+        """One goal: the same primary button, same label and destination, twice."""
 
-        # Signed out (the shared page): create an account to join, with sign in
-        # as the secondary link, both returning to the join section
-        # (intake 2955fb98, ac_revision 4).
+        # Signed out (the shared page): create an account to join, returning to
+        # the join section (intake 2955fb98, ac_revision 4).  The hero pairs it
+        # with sign in for existing users; the closing panel draws it alone, and
+        # nothing repeats the action under "How to join" (owner, 2026-12-11).
         joins = re.findall(
             r'<a class="cta cta-primary interactive-lift" '
             r'href="/accounts/signup/\?next=%2Fslack%3Fjoin%3D1%23join">Create a free account</a>',
             self.body,
         )
-        self.assertEqual(
-            self.body.count('href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>'),
-            len(joins),
-        )
-        # Hero, under "How to join", and closing panel.
-        self.assertEqual(len(joins), 3)
+        sign_in = 'href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>'
+        # Hero and closing panel; sign in only beside the hero's button.
+        self.assertEqual(len(joins), 2)
+        self.assertEqual(self.body.count(sign_in), 1)
         main = self.body[self.body.index("<main") : self.body.index("</main>")]
         self.assertEqual(main.count("cta-primary"), len(joins))
+        self.assertNotIn("slack-steps-actions", main)
+        closing = main[main.index("slack-close-actions") :]
+        self.assertIn("Create a free account", closing)
+        self.assertNotIn("/accounts/login/", closing)
 
     def test_every_benefit_channel_is_a_chip_holding_a_mono_literal(self) -> None:
         """A channel name is a literal, so it keeps the system's `.mono-code` voice."""
@@ -149,7 +152,7 @@ class SlackPageTests(TestCase):
             "Two ways to join",
             "high volume of spam and scam messages in DataTalks.Club Slack",
             "an endorsement process inspired by arXiv",
-            "people who don't know a current member",
+            "people who don't know anyone inside DataTalks.Club yet",
             "A Slack member vouches for you",
             "A verified LinkedIn profile",
         ):
@@ -186,9 +189,10 @@ class SlackPageTests(TestCase):
         card = self._route_card("member-vouch")
         self.assertIn("A Slack member vouches for you", card)
         for text in (
-            "personal vouch link",
-            "Your application answers stay private",
-            "24-hour invite",
+            "somebody who's a part of the community, they can invite you",
+            "personal vouch link that you can share with others",
+            "Once another community member vouches for you, you will get an invite",
+            "you can also ask for help on social media",
             "How vouching works →",
         ):
             with self.subTest(text=text):
@@ -202,9 +206,11 @@ class SlackPageTests(TestCase):
         card = escape(self._route_card("linkedin-verification"))
         self.assertIn("A verified LinkedIn profile", card)
         for text in (
-            "identity verification badge",
-            "@DataTalksClub",
-            "We review posts daily",
+            "If you have a verified LinkedIn profile, you can use that to get inside the community",
+            "You will get your personal code",
+            "make a public post that mentions this code",
+            "We review these posts once per day",
+            "after you're invited, you can delete the post",
             "How LinkedIn verification works →",
         ):
             with self.subTest(text=text):
@@ -220,15 +226,16 @@ class SlackPageTests(TestCase):
         self.assertEqual(self.body.count('<li class="steps-item">'), 3)
 
     def test_the_page_has_no_faq_and_no_faq_structured_data(self) -> None:
-        """The FAQ section is gone; its one unique answer is a line under the steps."""
+        """The FAQ section is gone, and so is the action row that followed the steps."""
 
         self.assertNotIn("faq-list", self.body)
         self.assertNotIn("FAQPage", self.body)
         self.assertNotIn("Questions before you join", self.body)
-        self.assertIn(
-            '<a class="band-link" href="/community/slack/">Check your request →</a>',
-            self.body,
-        )
+        # An invitation that expired is handled where the one action lands, the
+        # join section; no second copy of the action, or side door, sits under
+        # the steps (owner, 2026-12-11).
+        self.assertNotIn("Check your request", self.body)
+        self.assertNotIn("Invite expired", self.body)
 
     def test_the_page_has_a_dedicated_slack_rules_section_linking_to_guidelines(self) -> None:
         self.assertIn('<h2 id="slack-rules-heading">Slack rules</h2>', self.body)
