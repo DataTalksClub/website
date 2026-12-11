@@ -286,3 +286,167 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         pub.version = 4
         pub.save(update_fields=["version"])
         self.assertEqual(published_version("event-registration-verify"), 4)
+
+
+class EventRegistrationCardAndSidebarGatingTests(TestCase):
+    """Social login choices on the event card and registered-only sidebar links."""
+
+    def setUp(self) -> None:
+        from datetime import timedelta
+
+        from allauth.socialaccount.models import SocialApp
+        from django.contrib.sites.models import Site
+        from django.core.cache import cache
+        from django.utils import timezone
+
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_PICTURE
+
+        cache.delete("available_providers")
+        self.addCleanup(cache.delete, "available_providers")
+        site = Site.objects.get_current()
+        for provider, name in (("google", "Google"), ("github", "GitHub"), ("slack", "Slack")):
+            app = SocialApp.objects.create(
+                provider=provider,
+                name=name,
+                client_id=f"{provider}-client",
+                secret=f"{provider}-secret",
+            )
+            app.sites.add(site)
+
+        self.event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            title="Unified Registration Event",
+            event_type="podcast",
+            speakers=[("janedoe", "Jane Doe")],
+            description="Event description.",
+            starts_at=timezone.now() + timedelta(days=5),
+        )
+        self.path = f"/events/{self.event.public_id}/{self.event.slug}"
+
+    def test_signed_out_card_renders_social_logins_above_email_form_without_csrf(self) -> None:
+        from urllib.parse import quote
+
+        from django.test import override_settings
+
+        with override_settings(EVENT_DEFAULT_STREAM_URL="https://www.youtube.com/datatalksclub"):
+            response = self.client.get(self.path)
+            body = response.content.decode()
+
+        self.assertIn("Continue with Google", body)
+        self.assertIn("Continue with GitHub", body)
+        self.assertIn("Continue with Slack", body)
+        self.assertIn(f"next={quote(self.path, safe='')}", body)
+        self.assertIn('class="auth-or"', body)
+        self.assertIn('id="event-register-email-form"', body)
+        self.assertIn("Already have an account?", body)
+        # Unified card: no grey header strip, no required-fields boilerplate, no CSRF cookie leak.
+        self.assertNotIn('class="event-register-head"', body)
+        self.assertNotIn("Fields marked", body)
+        self.assertNotIn('<input type="hidden" name="csrfmiddlewaretoken"', body)
+        self.assertNotIn("csrftoken", response.cookies)
+        # Social buttons appear before the email form.
+        self.assertLess(
+            body.index("Continue with Google"), body.index('id="event-register-email-form"')
+        )
+
+    def test_upcoming_sidebar_hides_youtube_and_qna_until_registered(self) -> None:
+        from community_base.events.models import EventRegistration
+        from django.contrib.auth import get_user_model
+        from django.test import override_settings
+
+        with override_settings(EVENT_DEFAULT_STREAM_URL="https://www.youtube.com/datatalksclub"):
+            # Unregistered anonymous visitor sees neither Live on YouTube nor Q&A.
+            anon_body = self.client.get(self.path).content.decode()
+            self.assertNotIn('data-testid="event-location"', anon_body)
+            self.assertNotIn("Live on YouTube", anon_body)
+            self.assertNotIn('data-testid="event-qna-link"', anon_body)
+            self.assertNotIn("Ask a question", anon_body)
+
+            # Signed-in unregistered user also sees neither.
+            member = get_user_model().objects.create_user(
+                username="unreg_member", email="unreg@example.invalid", password="pw"
+            )
+            self.client.force_login(member)
+            unreg_body = self.client.get(self.path).content.decode()
+            self.assertNotIn('data-testid="event-location"', unreg_body)
+            self.assertNotIn("Live on YouTube", unreg_body)
+            self.assertNotIn('data-testid="event-qna-link"', unreg_body)
+            self.assertNotIn("Ask a question", unreg_body)
+
+            # Confirmed registered attendee sees BOTH Live on YouTube and Q&A.
+            EventRegistration.objects.create(
+                event=self.event,
+                user=member,
+                original_email=member.email,
+                normalized_email=member.email,
+                status=EventRegistration.Status.CONFIRMED,
+            )
+            reg_body = self.client.get(self.path).content.decode()
+            self.assertIn('data-testid="event-location"', reg_body)
+            self.assertIn("Live on YouTube", reg_body)
+            self.assertIn("youtube.com/datatalksclub", reg_body)
+            self.assertIn('data-testid="event-qna-link"', reg_body)
+            self.assertIn("Ask a question", reg_body)
+
+    def test_past_event_gates_youtube_recording_hides_qna_and_places_chips_below_about(
+        self,
+    ) -> None:
+        from datetime import timedelta
+
+        from community_base.events.models import Event, EventSeries
+        from django.contrib.auth import get_user_model
+        from django.utils import timezone
+
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_PICTURE
+
+        series = EventSeries.objects.create(slug="past-gating-series", name="Past Gating Series")
+        recording_url = "https://www.youtube.com/watch?v=pastrec123"
+        past_event = create_event_identity(
+            picture=TEST_EVENT_PICTURE,
+            title="Past Gated Recording Event",
+            event_type="webinar",
+            speakers=[("janedoe", "Jane Doe")],
+            description="About this past webinar.",
+            starts_at=timezone.now() - timedelta(days=5),
+            status="completed",
+        )
+        Event.objects.filter(pk=past_event.pk).update(
+            description_html="<p>About this past webinar.</p>",
+            materials=[{"label": "Watch on YouTube", "url": recording_url}],
+            event_series=series,
+        )
+        past_path = f"/events/{past_event.public_id}/{past_event.slug}"
+
+        # Signed-out visitor: YouTube recording URL is hidden, sign-in prompt is shown, Q&A hidden.
+        anon_body = self.client.get(past_path).content.decode()
+        self.assertNotIn(recording_url, anon_body)
+        self.assertNotIn("Watch on YouTube", anon_body)
+        self.assertIn('data-testid="event-recording-gated"', anon_body)
+        self.assertIn('data-testid="event-recording-card"', anon_body)
+        self.assertIn("Sign in to watch", anon_body)
+        self.assertNotIn('data-testid="event-qna-link"', anon_body)
+        self.assertNotIn("Ask a question", anon_body)
+        # Series chip sits below "About the event" and above "Speakers" / "About the speakers".
+        self.assertLess(
+            anon_body.index('id="event-about-heading"'),
+            anon_body.index('class="event-cohort"'),
+        )
+        self.assertLess(
+            anon_body.index('class="event-cohort"'),
+            anon_body.index('id="event-speakers-heading"'),
+        )
+
+        # Signed-in user: sees the YouTube recording link, still no Q&A after the event.
+        member = get_user_model().objects.create_user(
+            username="past_viewer", email="past@example.invalid", password="pw"
+        )
+        self.client.force_login(member)
+        member_body = self.client.get(past_path).content.decode()
+        self.assertIn(recording_url, member_body)
+        self.assertIn("Watch on YouTube", member_body)
+        self.assertNotIn('data-testid="event-recording-gated"', member_body)
+        self.assertNotIn('data-testid="event-recording-card"', member_body)
+        self.assertNotIn('data-testid="event-qna-link"', member_body)
+        self.assertNotIn("Ask a question", member_body)

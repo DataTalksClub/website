@@ -883,6 +883,38 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         join_url = reverse("public-event-join", args=[event_id])
         if not event.get("online_on_zoom"):
             join_destination = effective_location(identity.location, platform=identity.platform)
+    viewer_confirmed = bool(
+        card["viewer_registered"]
+        or (card["email_registration"] and not card["email_registration"]["pending"])
+    )
+    shown_event_location = parts["event_location"]
+    if (
+        shown_event_location
+        and shown_event_location.get("url")
+        and event_state == "upcoming"
+        and not viewer_confirmed
+    ):
+        shown_event_location = None
+    # Past events no longer need Q&A; upcoming events gate Q&A to registered attendees.
+    if ended:
+        shown_qna_url = ""
+    elif event_state == "upcoming":
+        shown_qna_url = qna_url if viewer_confirmed else ""
+    else:
+        shown_qna_url = qna_url
+    # Past-event YouTube recordings require an account: hide the URL from signed-out
+    # visitors (keeping the anonymous cached page free of recording links) and show a
+    # sign-in prompt instead.
+    has_gated_recording = False
+    if ended and not request.user.is_authenticated and event.get("links"):
+        visible_links = []
+        for link in event["links"]:
+            if "youtu" in str(link.get("url") or "").lower():
+                has_gated_recording = True
+            else:
+                visible_links.append(link)
+        if has_gated_recording:
+            event["links"] = visible_links
     response = _render(
         request,
         "public/event_detail.html",
@@ -895,13 +927,14 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             # speaker has one; otherwise the side column's list is the credit.
             "speaker_bios": parts["speaker_bios"],
             "event_state": event_state,
-            "event_location": parts["event_location"],
+            "event_location": shown_event_location,
             "event_join_url": join_url,
             "event_join_destination": join_destination,
             "episode": parts["episode"],
+            "has_gated_recording": has_gated_recording,
             **card,
             "event_registration_count_url": event_registration_count_url,
-            "qna_url": qna_url,
+            "qna_url": shown_qna_url,
             "qna_shared": bool(qna_link and qna_link.shared),
             "qna_cohort": bool(qna_link and qna_link.cohort_title),
             "event_studio_url": studio_url,
@@ -1069,23 +1102,31 @@ def _registration_card_context(
         from events.registration_rules import ReferralRule, rule_prompt
 
         registration_rule = rule_prompt(ReferralRule(**event["referral_rule"]), viewer)
-    # A signed-out visitor logs in inside the card: the dialog body (and its
-    # CSRF token) is fetched lazily when the visitor opens the dialog so the
-    # event page itself stays free of session/CSRF cookies at the edge.
+    # A signed-out visitor can continue directly with Google/GitHub/Slack (CSRF
+    # minted lazily on click so the event page stays free of session/CSRF
+    # cookies at the edge) or open the sign-in dialog for password sign-in.
     event_sign_in_dialog_url = ""
     registration_card_url = ""
+    event_login_providers: list[dict[str, str]] = []
     if event_state == "upcoming" and not viewer.is_authenticated:
         from django.urls import reverse
+
+        from accounts.views.login import get_available_providers
 
         public_id = str(identity.public_id)
         event_sign_in_dialog_url = reverse("public-event-sign-in-dialog", args=[public_id])
         if not personal:
             registration_card_url = reverse("public-event-registration-card", args=[public_id])
+        try:
+            event_login_providers = list(get_available_providers(event["public_path"]))
+        except Exception:
+            event_login_providers = []
     return {
         "viewer_registered": viewer_registered,
         "zoom_join_url": zoom_join_url,
         "event_sign_in_dialog_url": event_sign_in_dialog_url,
         "registration_card_url": registration_card_url,
+        "event_login_providers": event_login_providers,
         "email_registration": email_registration,
         "registration_rule": registration_rule,
         "account_ready": viewer.is_authenticated

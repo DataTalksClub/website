@@ -75,7 +75,7 @@ def test_log_in_to_register_opens_a_dialog_and_signs_in_on_the_event(
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
 
     page.goto(f"{live_server.url}{event_path}")
-    trigger = page.get_by_role("link", name="Log in to register")
+    trigger = page.locator(".event-register").get_by_role("link", name="Sign in")
     # The no-JS path: the login page, coming back to this event.
     expect(trigger).to_have_attribute("href", f"/accounts/login/?next={quote(event_path, safe='')}")
     dialog = page.locator("dialog#event-sign-in")

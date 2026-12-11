@@ -115,13 +115,13 @@
         line-height: 1.12;
       }
 
-      /* The course cohort the event is part of: one link chip under the
-         title, the same `a.chip-link` a podcast episode's topics wear. */
+      /* The series and course cohort chips, placed below "About the event"
+         and above "About the speakers". */
       .event-cohort {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-2);
-        margin: var(--space-2) 0 0;
+        margin: 0;
       }
 
       /* The facts under the picture, one row each: a small square tile on the
@@ -133,6 +133,11 @@
         list-style: none;
         margin: 0;
         padding: 0;
+      }
+
+      .event-facts[hidden],
+      .event-fact[hidden] {
+        display: none;
       }
 
       .event-fact {
@@ -238,9 +243,35 @@
       }
 
       .event-register-body {
+        padding: var(--space-5);
+      }
+
+      .event-episode .event-register-body {
         display: grid;
         gap: var(--space-3);
         padding: var(--space-4);
+      }
+
+      .event-register-title-head {
+        text-align: center;
+      }
+
+      .event-register-title {
+        color: var(--ink);
+        font-size: clamp(1.35rem, 2.2vw, 1.65rem);
+        letter-spacing: -0.025em;
+        line-height: 1.2;
+        margin: 0;
+      }
+
+      .event-register .registration-actions {
+        border-top: 0;
+        padding-top: 0;
+      }
+
+      .event-register .registration-actions .cta {
+        justify-content: center;
+        width: 100%;
       }
 
       .event-register-greeting {
@@ -313,22 +344,6 @@
         cursor: not-allowed;
         opacity: 0.45;
         transform: none;
-      }
-
-      .event-register-choices {
-        display: grid;
-        gap: var(--space-2);
-      }
-
-      /* Choosing "Register with email" swaps the greeting and the two
-         choices for the form, in place; "Log in to register" opens the
-         sign-in dialog.  Without JS the email form shows outright and the
-         login button stays a link to the login page. */
-      .js .event-register:not(.is-email) .event-register-email,
-      .no-js .event-register-email-toggle,
-      .event-register.is-email .event-register-greeting,
-      .event-register.is-email .event-register-choices {
-        display: none;
       }
 
       .event-register-pending {
@@ -478,14 +493,6 @@
         max-width: none;
       }
 
-      /* The two ways to register share a row from the tablet tier up; only a
-         phone stacks them full width. */
-      @media (min-width: 36rem) {
-        .event-register-choices {
-          grid-template-columns: 1fr 1fr;
-        }
-      }
-
       .event-section {
         display: grid;
         gap: var(--space-4);
@@ -524,6 +531,10 @@
         .event-title-head {
           margin-top: calc(var(--space-2) * -1);
         }
+
+        .event-register-body {
+          padding: var(--space-4);
+        }
       }
     </style>
   </head>
@@ -554,16 +565,6 @@
               {% url 'events' as events_url %}
               {% breadcrumbs "Events" events_url %}
               <h1 id="event-heading">{{ event.title }}</h1>
-              {% if event.series or event.cohort %}
-                <p class="event-cohort">
-                  {% if event.series %}
-                    {% include "public/_event_series_chip.html" with series=event.series only %}
-                  {% endif %}
-                  {% if event.cohort %}
-                    {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
-                  {% endif %}
-                </p>
-              {% endif %}
             </header>
 
             {% comment %}
@@ -587,10 +588,10 @@
                   {% include "public/_event_art.html" with event=event clock=event.display_clock_range pill=event.kind_label %}
                 </div>
               {% endif %}
-              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event_location or event.links or event.registration_count or qna_url or event_registration_count_url %}
+              {% if not event.art_kind or event.online_on_zoom and event_state == "upcoming" or event_location or event.links or has_gated_recording or event.registration_count or qna_url or event_registration_count_url %}
                 <ul
                   class="event-facts"
-                {% if event.art_kind and not event.links and not event.registration_count and not qna_url and not event.online_on_zoom and not event_location %}
+                {% if event.art_kind and not event.links and not has_gated_recording and not event.registration_count and not qna_url and not event.online_on_zoom and not event_location %}
                   hidden
                 {% endif %}
                 >
@@ -675,6 +676,20 @@
                         {% else %}
                           <strong>{{ event_location.label }}</strong>
                         {% endif %}
+                      </span>
+                    </li>
+                  {% endif %}
+                  {% if has_gated_recording %}
+                    <li class="event-fact event-link event-recording-gated" data-testid="event-recording-gated">
+                      <span class="event-tile" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" focusable="false">
+                          <path d="M21.55 7.2a2.8 2.8 0 0 0-1.95-1.98C17.88 4.75 12 4.75 12 4.75s-5.88 0-7.6.47A2.8 2.8 0 0 0 2.45 7.2 29.1 29.1 0 0 0 2 12a29.1 29.1 0 0 0 .45 4.8 2.8 2.8 0 0 0 1.95 1.98c1.72.47 7.6.47 7.6.47s5.88 0 7.6-.47a2.8 2.8 0 0 0 1.95-1.98A29.1 29.1 0 0 0 22 12a29.1 29.1 0 0 0-.45-4.8Z" fill="currentColor"></path>
+                          <path d="m10 15.15 5.2-3.15L10 8.85v6.3Z" fill="var(--card)"></path>
+                        </svg>
+                      </span>
+                      <span class="event-fact-text">
+                        <strong>YouTube recording</strong>
+                        <a class="band-link" href="{{ account_login_url }}">Sign in to watch</a>
                       </span>
                     </li>
                   {% endif %}
@@ -902,13 +917,41 @@
                     });
 
                     function bind() {
-                      var emailToggle = card.querySelector(".event-register-email-toggle");
-
-                      if (emailToggle) emailToggle.addEventListener("click", function () {
-                        emailToggle.setAttribute("aria-expanded", "true");
-                        card.classList.add("is-email");
-                        document.getElementById("id_reg_email").focus();
-                      });
+                      /* Social provider buttons on the registration card mint
+                         a CSRF token lazily on click so the event page stays
+                         free of CSRF cookies in the anonymous page cache. */
+                      var providersSlot = card.querySelector("[data-event-providers]");
+                      if (providersSlot) {
+                        var csrfUrl = providersSlot.getAttribute("data-registration-csrf-url");
+                        var loginUrl = providersSlot.getAttribute("data-registration-login-url");
+                        providersSlot.addEventListener("submit", function (event) {
+                          var form = event.target && event.target.closest
+                            ? event.target.closest("form.provider-choice-form")
+                            : null;
+                          if (!form || !csrfUrl) return;
+                          if (form.querySelector('input[name="csrfmiddlewaretoken"]')) return;
+                          event.preventDefault();
+                          var submitButton = form.querySelector('button[type="submit"]');
+                          if (submitButton) submitButton.disabled = true;
+                          fetch(csrfUrl, { credentials: "same-origin" })
+                            .then(function (response) { return response.ok ? response.json() : null; })
+                            .then(function (payload) {
+                              if (payload && payload.csrfToken) {
+                                var input = document.createElement("input");
+                                input.type = "hidden";
+                                input.name = "csrfmiddlewaretoken";
+                                input.value = payload.csrfToken;
+                                form.appendChild(input);
+                                form.submit();
+                                return;
+                              }
+                              if (loginUrl) window.location.href = loginUrl;
+                            })
+                            .catch(function () {
+                              if (loginUrl) window.location.href = loginUrl;
+                            });
+                        });
+                      }
 
                       /* "Log in to register" opens the sign-in dialog: a native
                          modal <dialog>, so focus stays inside it, Esc closes it
@@ -1201,6 +1244,18 @@
               {% endif %}
               {% endwith %}
 
+              {% if has_gated_recording and not episode and request.GET.registered != "closed" %}
+                <section class="event-register event-recording-gate" aria-labelledby="event-recording-heading" data-testid="event-recording-card">
+                  <div class="event-register-body auth-panel">
+                    <div class="event-register-title-head">
+                      <h2 id="event-recording-heading" class="event-register-title">Watch the recording</h2>
+                    </div>
+                    <p class="event-register-greeting">Sign in or create a free DataTalks.Club account to watch this event's recording.</p>
+                    <a class="cta cta-primary interactive-lift event-register-submit" href="{{ account_login_url }}">Sign in to watch</a>
+                  </div>
+                </section>
+              {% endif %}
+
               {% if event.description_html %}
                 <section class="event-section event-read" aria-labelledby="event-about-heading">
                   <h2 id="event-about-heading" class="event-section-head">About the event</h2>
@@ -1208,6 +1263,17 @@
                     {{ event.description_html|safe }}
                   </div>
                 </section>
+              {% endif %}
+
+              {% if event.series or event.cohort %}
+                <p class="event-cohort">
+                  {% if event.series %}
+                    {% include "public/_event_series_chip.html" with series=event.series only %}
+                  {% endif %}
+                  {% if event.cohort %}
+                    {% include "public/_event_cohort_chip.html" with cohort=event.cohort only %}
+                  {% endif %}
+                </p>
               {% endif %}
 
               {% comment %}

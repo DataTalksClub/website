@@ -94,8 +94,34 @@ class EventPageLocationTests(TestCase):
     def _page(self) -> str:
         return self.client.get(self.path).content.decode()
 
-    def test_an_empty_location_shows_the_channel(self) -> None:
+    def _register_and_login(self) -> None:
+        from community_base.events.models import EventRegistration
+        from django.contrib.auth import get_user_model
+
+        member = get_user_model().objects.create_user(
+            username="attendee", email="attendee@example.invalid", password="pw"
+        )
+        EventRegistration.objects.create(
+            event=self.event,
+            user=member,
+            original_email=member.email,
+            normalized_email=member.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        self.client.force_login(member)
+
+    def test_unregistered_visitor_does_not_see_stream_link_on_upcoming_event(self) -> None:
         self.assertEqual(self.event.location, "")
+
+        body = self._page()
+
+        self.assertNotIn('data-testid="event-location"', body)
+        self.assertNotIn("Live on YouTube", body)
+        self.assertNotIn(f'href="/events/{self.event.public_id}/join/online"', body)
+
+    def test_an_empty_location_shows_the_channel_to_registered_attendees(self) -> None:
+        self.assertEqual(self.event.location, "")
+        self._register_and_login()
 
         body = self._page()
 
@@ -121,6 +147,7 @@ class EventPageLocationTests(TestCase):
     def test_an_explicit_video_url_wins(self) -> None:
         video = "https://www.youtube.com/watch?v=abc123"
         Event.objects.filter(pk=self.event.pk).update(location=video)
+        self._register_and_login()
 
         body = self._page()
 

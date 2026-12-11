@@ -71,15 +71,29 @@ def test_event_register_form_states_use_the_shared_form_primitives(
 ) -> None:
     page.set_viewport_size(viewport)
     theme = "dark" if dark else "light"
+    from allauth.socialaccount.models import SocialApp
+    from django.contrib.sites.models import Site
+    from django.core.cache import cache
+
+    cache.delete("available_providers")
+    site = Site.objects.get_current()
+    for provider, name in (("google", "Google"), ("github", "GitHub"), ("slack", "Slack")):
+        app, _ = SocialApp.objects.get_or_create(
+            provider=provider,
+            defaults={"name": name, "client_id": f"{provider}-id", "secret": f"{provider}-sec"},
+        )
+        app.sites.add(site)
+
     upcoming = _event_path(title="Synthetic register form webinar", days=10)
     past = _event_path(title="Synthetic finished webinar", days=-10)
 
     page.goto(f"{live_server.url}{upcoming}")
     form = page.locator("form.event-register-form")
     email = form.locator("#id_reg_email")
-    # An anonymous visitor chooses how to register: the email form opens from
-    # "Register with email" (the other choice is logging in).
-    page.get_by_role("button", name="Register with email").click()
+    # Social logins sit directly above the email form so visitors never lose them.
+    expect(page.get_by_role("button", name="Continue with Google")).to_be_visible()
+    expect(page.get_by_role("button", name="Continue with GitHub")).to_be_visible()
+    expect(page.get_by_role("button", name="Continue with Slack")).to_be_visible()
     expect(form).to_be_visible()
     _settle(page, dark, f"empty-{suffix}-{theme}")
     # The shared signup form's `.form-control` treatment, not the browser default control.

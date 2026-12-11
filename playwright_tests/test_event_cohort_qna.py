@@ -44,8 +44,38 @@ def test_cohort_event_links_the_cohort_and_its_shared_room(
         chip = page.get_by_test_id("event-cohort-chip")
         expect(chip).to_have_attribute("href", "/courses/de-zoomcamp/2027")
         expect(chip).to_contain_text("Data Engineering Zoomcamp 2027")
-        # Registration keeps the one primary button; the Q&A is a quiet fact.
+        # Registration keeps the one primary button; Q&A stays gated until registered.
         expect(page.locator(".event-register .cta-primary").first).to_be_visible()
+        expect(page.get_by_test_id("event-qna-link")).to_have_count(0)
+
+        from community_base.events.models import EventRegistration
+        from django.contrib.auth import get_user_model
+        from django.test import Client
+
+        member = get_user_model().objects.create_user(
+            username=f"cohort-qna-{label}",
+            email=f"cohort-qna-{label}@example.invalid",
+            password="pw",
+        )
+        EventRegistration.objects.create(
+            event=second,
+            user=member,
+            original_email=member.email,
+            normalized_email=member.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        client = Client()
+        client.force_login(member)
+        context.add_cookies(
+            [
+                {
+                    "name": "sessionid",
+                    "value": client.cookies["sessionid"].value,
+                    "url": live_server.url,
+                }
+            ]
+        )
+        page.goto(f"{live_server.url}/events/{second.public_id}/{second.slug}")
         link = page.get_by_test_id("event-qna-link")
         expect(link).to_have_attribute("href", room)
         expect(page.locator(".event-qna strong")).to_have_text("Course Q&A")

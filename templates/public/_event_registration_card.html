@@ -7,11 +7,7 @@
   ``registered`` (the ``?registered=`` outcome) from the including template.
 {% endcomment %}
 <section
-  class="event-register
-    {% if not request.user.is_authenticated and registered == 'invalid_email' or not request.user.is_authenticated and registered == 'newsletter_required' %}
-      is-email
-    {% endif %}
-"
+  class="event-register"
   data-signed-in="{{ request.user.is_authenticated|yesno:'true,false' }}"
   {% if registration_card_url %}
     data-registration-card-url="{{ registration_card_url }}"
@@ -21,10 +17,16 @@
   {% endif %}
   aria-labelledby="event-register-heading"
 >
-  <div class="event-register-head">
-    <h2 id="event-register-heading">Registration</h2>
-  </div>
-  <div class="event-register-body">
+  <div class="event-register-body auth-panel">
+    <div class="event-register-title-head">
+      <h2 id="event-register-heading" class="event-register-title">
+        {% if event_state == "upcoming" and registered != "ok" and not viewer_registered and not email_registration %}
+          Register for this event
+        {% else %}
+          Registration
+        {% endif %}
+      </h2>
+    </div>
     {% if registered == "ok" or viewer_registered or email_registration and not email_registration.pending %}
       <div
         class="callout callout-info event-register-notice"
@@ -190,28 +192,33 @@
           {% endwith %}
         {% endwith %}
       {% else %}
-        <p class="event-register-greeting">Register to join the event</p>
-        <div class="event-register-choices">
-          <a
-            class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
-            href="{{ account_login_url }}"
-            aria-haspopup="dialog"
-            data-dialog-title="Log in to register"
-          >Log in to register</a>
-          <button
-            type="button"
-            class="cta cta-secondary cta-compact event-register-submit event-register-email-toggle interactive-lift"
-            aria-controls="event-register-email-form"
-            {% if registered == 'invalid_email' %}
-              aria-expanded="true"
-            {% else %}
-              aria-expanded="false"
-            {% endif %}
-          >Register with email</button>
-        </div>
+        {% if event_login_providers %}
+          <div
+            class="event-register-providers"
+            data-event-providers
+            data-registration-csrf-url="{% url 'registration_csrf_token' %}"
+            data-registration-login-url="{{ account_login_url }}"
+          >
+            {% include "account/_social_provider_choices.html" with provider_list=event_login_providers provider_url_mode="provided" provider_container_class="auth-choices" provider_omit_csrf=True %}
+          </div>
+          <p class="auth-or">
+            <span>or</span>
+          </p>
+        {% endif %}
         {% event_signup_form event as event_form %}{% with register_action=event.public_path|add:"/register" %}
-          {% include "forms/_signup_form.html" with form=event_form action=register_action submit_label="Register" form_id="event-register-email-form" form_class="event-register-form event-register-email" form_attr="data-register-gate" %}
+          {% include "forms/_signup_form.html" with form=event_form action=register_action required_note="no" submit_label="Register" form_id="event-register-email-form" form_class="event-register-form event-register-email" form_attr="data-register-gate" %}
         {% endwith %}
+        <div class="auth-foot">
+          <p class="auth-account-links">
+            Already have an account?
+            <a
+              href="{{ account_login_url }}"
+              class="event-register-login-toggle"
+              aria-haspopup="dialog"
+              data-dialog-title="Log in to register"
+            >Sign in</a>
+          </p>
+        </div>
       {% endif %}
     {% endif %}
     {% if event_state == "upcoming" and not request.user.is_authenticated %}
