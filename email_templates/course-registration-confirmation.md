@@ -12,11 +12,16 @@ your registration.{% endif %}
 Your application will then wait for review: acceptance is not automatic, and we will
 email you once it is approved.
 {% endif %}
-{% if confirmation_url %}[Confirm registration]({{ confirmation_url }})
+{% if confirmation_url %}[Confirm registration]({{ confirmation_url }}){: .button}
 
 You MUST click this confirmation link to complete registration. The link expires after 7 days. If you did not register, ignore this email.
 
-Tip: if this email landed in Spam, click Not spam; if it is in the Promotions tab, drag it to Primary so you get all course updates.
+**Make sure our future course emails reach your inbox:**
+
+1. **If this email landed in Spam**, mark it as **Not spam**.
+2. **If it landed in Promotions**, drag it to **Primary** (or **Updates**).
+3. **Click the button above** to verify your email and complete registration.
+4. **Reply to this email** with a quick word like "Ready" or "Hi" — this tells your email provider you want to hear from us so future course updates reach your primary inbox.
 
 {% endif %}{% if start_date %}The course starts on {{ start_date }}. {% endif %}Everything you need lives on the
 course page:

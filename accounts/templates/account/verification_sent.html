@@ -1,26 +1,138 @@
 {% extends "account/auth_page.html" %}
+{% load design_system %}
 
 {% block title %}
-  <title>Check your email · DataTalks.Club</title>
+  <title>Verify your email · DataTalks.Club</title>
+{% endblock %}
+
+{% block auth_styles %}
+  .verify-body {
+    display: grid;
+    gap: var(--space-4);
+  }
+  .verify-body p {
+    margin: 0;
+  }
+  .verify-status {
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-sm);
+    background: var(--surface-muted, var(--lavender-soft, rgba(99, 102, 241, 0.08)));
+    font-size: 0.95rem;
+  }
+  .verify-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .verify-help {
+    font-size: 0.95rem;
+    color: var(--ink-muted, var(--muted));
+  }
 {% endblock %}
 
 {% block auth_header %}
-  <h1 id="auth-heading">Check your email</h1>
+  <h1 id="auth-heading">One last step</h1>
   <p class="entrance-lede">
-    We have sent you a link to confirm your email address. Open it to finish
-    and sign in.
+    {% if email %}
+      We sent a verification email to <strong>{{ email }}</strong>.
+    {% else %}
+      We sent you a verification email.
+    {% endif %}
   </p>
 {% endblock %}
 
 {% block auth_content %}
-  <p>
-    The email comes from DataTalks.Club. If it is not in your inbox within a
-    few minutes, check the spam folder.
-  </p>
-  <div class="auth-foot">
-    <p class="auth-account-links">
-      Already confirmed?
-      <a href="{% url 'login' %}">Sign in</a>
+  <div class="verify-body">
+    <p>
+      Please confirm your email address to keep your account active &mdash;
+      unverified accounts are deactivated after 24 hours.
+      If you run into trouble,
+      <a href="mailto:{{ support_email }}">contact support</a>.
+    </p>
+
+    {% if resend_status == "sent" %}
+      <p class="verify-status" role="status" data-resend-status="sent">
+        We sent a new verification email. Check your inbox in a moment.
+      </p>
+    {% elif resend_status == "cooldown" %}
+      <p class="verify-status" role="status" data-resend-status="cooldown">
+        We just sent an email. Please wait {{ wait_seconds }}s before requesting another one.
+      </p>
+    {% elif resend_status == "limit" %}
+      <p class="verify-status" role="status" data-resend-status="limit">
+        We have sent several verification emails already. Please
+        <a href="mailto:{{ support_email }}">contact support</a> if it still hasn't arrived.
+      </p>
+    {% elif resend_status == "missing" %}
+      <p class="verify-status" role="status" data-resend-status="missing">
+        We couldn't tell which address to resend to. Sign up again or
+        <a href="mailto:{{ support_email }}">contact support</a>.
+      </p>
+    {% endif %}
+
+    {% if can_resend and resend_status != "limit" %}
+      <form method="post" action="{% url 'account_email_verification_sent' %}" class="verify-actions" data-resend-form>
+        {% csrf_token %}
+        {% if next_url %}
+          <input type="hidden" name="next" value="{{ next_url }}">
+        {% endif %}
+        {% if wait_seconds > 0 %}
+          {% button "Resend verification email" variant="secondary" type="submit" disabled=True id="resend-verification-btn" data_resend_button="true" data_wait_seconds=wait_seconds %}
+        {% else %}
+          {% button "Resend verification email" variant="secondary" type="submit" id="resend-verification-btn" data_resend_button="true" data_wait_seconds="0" %}
+        {% endif %}
+      </form>
+    {% endif %}
+
+    <p class="verify-help">
+      <a href="{{ docs_url }}" data-verification-help-link>Haven't received the email?</a>
+      Check your Spam and Promotions folders for a message from DataTalks.Club.
     </p>
   </div>
+
+  <div class="auth-foot">
+    <p class="auth-account-links">
+      {% if kind == "newsletter" %}
+        <a href="{{ next_url|default:'/' }}">Continue to DataTalks.Club</a>
+      {% else %}
+        Already confirmed?
+        <a href="{% url 'login' %}">Sign in</a>
+      {% endif %}
+    </p>
+  </div>
+{% endblock %}
+
+{% block auth_scripts %}
+  <script>
+    (function () {
+      var btn = document.getElementById("resend-verification-btn");
+      if (!btn) return;
+      var remaining = parseInt(btn.getAttribute("data-wait-seconds") || "0", 10);
+      var readyLabel = "Resend verification email";
+      if (!remaining || remaining <= 0) {
+        btn.disabled = false;
+        btn.textContent = readyLabel;
+        return;
+      }
+      function render() {
+        if (remaining <= 0) {
+          btn.disabled = false;
+          btn.textContent = readyLabel;
+          return;
+        }
+        btn.disabled = true;
+        btn.textContent = "Resend in " + remaining + "s";
+      }
+      render();
+      var timer = window.setInterval(function () {
+        remaining -= 1;
+        render();
+        if (remaining <= 0) {
+          window.clearInterval(timer);
+        }
+      }, 1000);
+    })();
+  </script>
 {% endblock %}

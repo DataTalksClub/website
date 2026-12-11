@@ -190,6 +190,8 @@ def send_registration_confirmation_mail(registration):
     if token:
         generation = hashlib.sha256(token.encode()).hexdigest()[:24]
         key_parts.append(generation)
+    from django.conf import settings as django_settings
+
     from courses.views.registration_form import campaign_requires_approval
 
     return send_package_mail(
@@ -211,6 +213,11 @@ def send_registration_confirmation_mail(registration):
         idempotency_key=mail_idempotency_key(*key_parts),
         category="email_course_updates",
         user=registration.user,
+        extra=(
+            {"reply_to": django_settings.SITE_CONTACT_EMAIL}
+            if getattr(django_settings, "SITE_CONTACT_EMAIL", "")
+            else None
+        ),
     )
 
 

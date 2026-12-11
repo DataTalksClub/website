@@ -19,16 +19,21 @@ this still up to date?" step registration shows when that stamp is older than
 
 from __future__ import annotations
 
+from urllib.parse import urlencode
+
 from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
+from django.urls import reverse
 
 from accounts.forms import AboutYouForm, about_you_country_options
 from accounts.services.newsletter_consent import (
     STATE_ACTIVE,
+    STATE_PENDING,
     newsletter_state,
     record_signup_email_choice,
 )
+from accounts.views.verification_sent import remember_verification_sent
 from courses.models.learner_profile import (
     YEARS_EXPERIENCE_CHOICES,
     LearnerProfile,
@@ -93,9 +98,20 @@ def welcome(request):
         if form.is_valid():
             form.save()
             if ask_newsletter:
-                record_signup_email_choice(
+                state = record_signup_email_choice(
                     request.user, subscribe=form.cleaned_data["newsletter"]
                 )
+                if state == STATE_PENDING:
+                    remember_verification_sent(
+                        request,
+                        email=request.user.email or "",
+                        kind="newsletter",
+                        next_url=next_url,
+                    )
+                    confirm_url = reverse("account_email_verification_sent")
+                    if next_url:
+                        confirm_url = f"{confirm_url}?{urlencode({'next': next_url})}"
+                    return redirect(confirm_url)
             return redirect(next_url or "home")
     else:
         form = AboutYouForm(

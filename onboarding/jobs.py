@@ -45,6 +45,7 @@ def queue_mail(
     idempotency_key: str,
     category: str,
     user: Any = None,
+    extra: dict[str, Any] | None = None,
 ) -> Any:
     """Record one onboarding email in the caller's transaction; return its delivery.
 
@@ -66,6 +67,7 @@ def queue_mail(
         idempotency_key=idempotency_key,
         category=category,
         user=user,
+        extra=extra,
         enqueue=False,
     )
     if delivery.state == EmailDelivery.State.PENDING and delivery.job_id is None:

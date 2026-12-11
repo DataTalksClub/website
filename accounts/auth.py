@@ -862,12 +862,29 @@ class AccountAdapter(DefaultAccountAdapter):
             idempotency_key=mail_idempotency_key("account", purpose, uuid.uuid4().hex),
             category="account",
             user=user,
+            extra=(
+                {"reply_to": settings.SITE_CONTACT_EMAIL}
+                if purpose == "account-verify-email" and settings.SITE_CONTACT_EMAIL
+                else None
+            ),
         )
         record_event(
             "auth.account_mail_queued",
             user=user,
             properties={"purpose": purpose},
         )
+
+    def respond_email_verification_sent(self, request, user):
+        from accounts.views.verification_sent import remember_verification_sent
+
+        email = ""
+        if user is not None and getattr(user, "email", None):
+            email = str(user.email).strip()
+        elif request is not None:
+            email = str(request.POST.get("email") or request.POST.get("login") or "").strip()
+        if request is not None and email:
+            remember_verification_sent(request, email=email, kind="account")
+        return super().respond_email_verification_sent(request, user)
 
     def _mail_context(self, template_prefix: str, context: dict) -> dict:
         from django.urls import reverse

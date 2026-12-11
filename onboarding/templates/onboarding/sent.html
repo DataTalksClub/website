@@ -9,7 +9,7 @@
 {% block lede %}One click left to {{ action_title }}.{% endblock %}
 {% block content %}
 <p data-onboarding-sent>We sent a link to <strong>{{ intent.email }}</strong>. Click the button in the email to confirm it is yours. Nothing happens until you do. The link works for 7 days, on any device.</p>
-<p>Can't find it? Look in your spam or Promotions folder.</p>
+<p><a href="/docs/general/email-verification/">Haven't received the email?</a> Look in your spam or Promotions folder.</p>
 {% if resend_status == "sent" %}
   <p role="status">We sent a new link. The earlier one no longer works.</p>
 {% elif resend_status == "cooldown" %}

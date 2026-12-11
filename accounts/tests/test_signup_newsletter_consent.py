@@ -89,7 +89,11 @@ class SignupNewsletterConsentTests(TestCase):
 
         response = self.post_onboarding(user, newsletter="on")
 
-        self.assertRedirects(response, "/courses/", fetch_redirect_response=False)
+        self.assertRedirects(
+            response,
+            f"{reverse('account_email_verification_sent')}?next=%2Fcourses%2F",
+            fetch_redirect_response=False,
+        )
         user.refresh_from_db()
         self.assertEqual(newsletter_state(user), STATE_PENDING)
         self.assertFalse(user.newsletter_subscribed)

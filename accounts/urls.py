@@ -18,12 +18,14 @@ from accounts.views.social_connections import (
     social_connections_moved,
 )
 from accounts.views.timezone import update_timezone_preference
+from accounts.views.verification_sent import verification_sent
 from accounts.views.welcome import profile_review, welcome
 
 urlpatterns = [
     path('settings/', account_settings, name='account_settings'),
     path('welcome/', welcome, name='account_welcome'),
     path('profile/review/', profile_review, name='account_profile_review'),
+    path('confirm-email/', verification_sent, name='account_email_verification_sent'),
     path('newsletter/confirm/', newsletter_confirm, name='newsletter_confirm'),
     path('home/dismiss/', dismiss_home_item, name='dismiss_home_item'),
     path('login/', social_login_view, name='login'),

@@ -396,6 +396,7 @@ def _send_verify_mail(intent: PendingIntent, token: str) -> bool:
         ),
         category="account",
         user=intent.user,
+        extra=({"reply_to": settings.SITE_CONTACT_EMAIL} if settings.SITE_CONTACT_EMAIL else None),
     )
     return delivery.state == EmailDelivery.State.PENDING
 

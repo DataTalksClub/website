@@ -380,6 +380,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "accounts.views.social_connections.disconnect_social_account": PRIVATE_DYNAMIC,
     "accounts.views.social_connections.social_connections_moved": PRIVATE_DYNAMIC,
     "accounts.views.timezone.update_timezone_preference": PRIVATE_DYNAMIC,
+    "accounts.views.verification_sent.verification_sent": PRIVATE_DYNAMIC,
     "accounts.views.welcome.welcome": PRIVATE_DYNAMIC,
     "accounts.views.welcome.profile_review": PRIVATE_DYNAMIC,
     "accounts.views.newsletter.newsletter_confirm": PRIVATE_DYNAMIC,

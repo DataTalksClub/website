@@ -97,20 +97,38 @@ def confirmation_token(user) -> str:
     return signing.dumps({"u": user.pk, "e": (user.email or "").lower()}, salt=CONFIRM_SALT)
 
 
-def _send_confirmation(user) -> None:
+def _send_confirmation(user, *, nonce: str = "") -> None:
     from course_management.package_mail import mail_idempotency_key, send_package_mail
 
     site = str(settings.COMMUNITY_BASE["SITE_URL"]).rstrip("/")
     token = confirmation_token(user)
     confirm_url = f"{site}{reverse('newsletter_confirm')}?{urlencode({'token': token})}"
+    key_parts = [CONFIRM_PURPOSE, str(user.pk), token[-24:]]
+    if nonce:
+        key_parts.append(nonce)
     send_package_mail(
         purpose=CONFIRM_PURPOSE,
         to=user.email,
         context={"confirm_url": confirm_url},
-        idempotency_key=mail_idempotency_key(CONFIRM_PURPOSE, str(user.pk), token[-24:]),
+        idempotency_key=mail_idempotency_key(*key_parts),
         category="account",
         user=user,
+        extra=({"reply_to": settings.SITE_CONTACT_EMAIL} if settings.SITE_CONTACT_EMAIL else None),
     )
+
+
+def resend_signup_confirmation(user, *, now=None) -> bool:
+    """Resend the pending ``newsletter-confirm`` email for ``user``."""
+
+    import uuid
+
+    if newsletter_state(user) != STATE_PENDING or not user.email:
+        return False
+    now = now or timezone.now()
+    user.newsletter_confirmation_sent_at = now
+    user.save(update_fields=["newsletter_confirmation_sent_at"])
+    _send_confirmation(user, nonce=uuid.uuid4().hex[:12])
+    return True
 
 
 def record_signup_email_choice(
