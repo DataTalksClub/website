@@ -1,0 +1,25 @@
+{% extends "public/text_page.html" %}
+{% load design_system %}
+{% comment %}
+  The results address of a community edition before its results are published.
+  Primary goal: say plainly that there are no results yet.  It shows no count and
+  no answer.  While the edition is open, the one action is to take it.
+{% endcomment %}
+{% block document_title %}<title>{{ survey.title }} · results · DataTalks.Club</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block title %}{{ survey.title }}: results{% endblock %}
+{% block content %}
+{% if is_open %}
+<p>The survey is still open. Results will be published here after it closes and the responses are processed.</p>
+{% else %}
+<p>The survey is closed. Results will be published here once the responses are processed.</p>
+{% endif %}
+{% endblock %}
+{% block actions %}
+{% if is_open %}
+  {% url 'surveys:take' survey.slug as take_url %}
+  {% button "Take the survey" href=take_url variant="primary" %}
+{% endif %}
+{% url 'surveys:directory' as directory_url %}
+{% button "All surveys" href=directory_url variant="secondary" %}
+{% endblock %}

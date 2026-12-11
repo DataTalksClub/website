@@ -369,6 +369,20 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
     opens the request page.
   `/community/slack/` sends a visitor or a member with no request yet to the
   Slack questionnaire; with a request it is the request page.
+- **Community surveys (`/surveys/`, `surveys/directory.html`):** Primary goal =
+  take the open community-survey edition. One row per published edition of the
+  `community-survey` series, newest first, read from the survey database (drafts
+  and other forms never listed): the title, then its actions only. An open
+  edition's `Take the survey` is the page's one `.cta-primary`; a published
+  archive has a compact secondary `View results`; an edition whose results are
+  not published has a quiet `Results pending` text link to its results address.
+  No counts on the directory.
+- **Survey results pending (`/surveys/<slug>/results/` before publication,
+  `surveys/results_pending.html`):** Primary goal = say when results will
+  appear, in one paragraph, with no counts or answers. While the edition is open
+  its one primary action is `Take the survey`; `All surveys` is secondary. Once
+  the edition is closed with `results_public`, the same address serves the
+  aggregate-only results page.
 - **Newsletter (`/newsletter`):** Primary goal = subscribe. The one action is
   the signup form (email field and `Subscribe` on one row), drawn identically
   in the hero (with the subscriber-count proof line) and in the closing mint

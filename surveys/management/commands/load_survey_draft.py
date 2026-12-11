@@ -25,9 +25,8 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from surveys.definition import validate_definition
+from surveys.models import COMMUNITY_SERIES as SERIES
 from surveys.models import Survey
-
-SERIES = "community-survey"
 
 
 class Command(BaseCommand):

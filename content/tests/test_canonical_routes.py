@@ -280,7 +280,7 @@ class CanonicalRouteTests(TestCase):
                 "/blog/ai-engineering-with-alexey.html",
                 "/academy/guides/ai-engineering-vs-agentic-engineering/",
             ),
-            ("/surveys/", "/courses"),
+            ("/surveys", "/surveys/"),
             ("/surveys/2025-2026/ml-mlops", "/courses"),
             (
                 "/podcast/s21e09-from-theme-parks-to-tesla-building-data-products-that-work.html",

@@ -15,13 +15,14 @@ import uuid
 from django.contrib.auth import login
 from django.core.exceptions import ValidationError
 from django.core.validators import validate_email
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.http.request import QueryDict
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_safe
 
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.countries import country_combobox_widget
 
 from . import respondents, services, tree
@@ -35,7 +36,7 @@ from .definition import (
     profile_questions,
     tally,
 )
-from .models import Survey, SurveyResponse
+from .models import COMMUNITY_SERIES, Survey, SurveyResponse
 
 PUBLIC_MIN_COUNT = 5
 
@@ -413,12 +414,64 @@ def edit(request, slug, token):
 
 
 @never_cache
+def directory(request):
+    """The public list of community-survey editions, newest first.
+
+    Read from the survey database on every request, so a newly published edition
+    appears here without a code change.  Drafts and surveys outside the community
+    series are never listed.  Only titles and states are shown: no counts.
+    """
+    editions = [
+        {
+            "survey": survey,
+            "is_open": survey.status == Survey.Status.OPEN,
+            "results_published": survey.status == Survey.Status.CLOSED and survey.results_public,
+        }
+        for survey in services.public_editions()
+    ]
+    return render(
+        request,
+        "surveys/directory.html",
+        {
+            "editions": editions,
+            "seo_title": "Community surveys · DataTalks.Club",
+            "seo_description": (
+                "The DataTalks.Club community survey: take this year's edition "
+                "or read the aggregate results of past editions."
+            ),
+            "canonical_url": f"https://datatalks.club{reverse('surveys:directory')}",
+        },
+    )
+
+
+@require_safe
+def results_slash_redirect(request, slug):
+    """``/surveys/<slug>/results`` is the address people type; the page has a slash."""
+    response = HttpResponsePermanentRedirect(reverse("surveys:results", args=[slug]))
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+    return response
+
+
+@never_cache
 def results(request, slug):
-    """Archived aggregate results: counts only, rare options folded, no free text."""
-    survey = get_object_or_404(Survey, slug=slug, results_public=True)
+    """Archived aggregate results: counts only, rare options folded, no free text.
+
+    Until a community edition's results are published (closed and
+    ``results_public``) its results address answers with a pending page that holds
+    no counts at all; any other unpublished survey has no results page.
+    """
+    survey = get_object_or_404(Survey, slug=slug)
     version = survey.live_version
-    if version is None or survey.status != Survey.Status.CLOSED:
+    if version is None or survey.status == Survey.Status.DRAFT:
         raise Http404
+    if not (survey.results_public and survey.status == Survey.Status.CLOSED):
+        if survey.series != COMMUNITY_SERIES:
+            raise Http404
+        return render(
+            request,
+            "surveys/results_pending.html",
+            {"survey": survey, "is_open": survey.status == Survey.Status.OPEN},
+        )
     rows = list(version.responses.values_list("answers", flat=True))
     return render(
         request,

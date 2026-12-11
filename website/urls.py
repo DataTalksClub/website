@@ -103,10 +103,10 @@ urlpatterns = [
         for idx, (source_path, target_path) in enumerate(PHASE1_301_REDIRECTS, start=1)
     ),
     path(
-        "surveys/",
+        "surveys",
         public_views.permanent_public_redirect,
-        {"target": "/courses"},
-        name="surveys-root-redirect",
+        {"target": "/surveys/"},
+        name="surveys-slash-redirect",
     ),
     path(
         "surveys/2025-2026/ml-mlops",

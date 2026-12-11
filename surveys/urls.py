@@ -4,8 +4,10 @@ from . import views
 
 app_name = "surveys"
 urlpatterns = [
+    path("", views.directory, name="directory"),
     path("<slug:slug>/", views.take, name="take"),
     path("<slug:slug>/results/", views.results, name="results"),
+    path("<slug:slug>/results", views.results_slash_redirect, name="results-slash-redirect"),
     path("<slug:slug>/edit/<str:token>/", views.edit, name="edit"),
     path("<slug:slug>/thanks/", views.thanks, name="thanks"),
     path("<slug:slug>/confirm/<str:token>/", views.confirm, name="confirm"),

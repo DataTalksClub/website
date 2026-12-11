@@ -175,11 +175,17 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "onboarding.views.sent": PRIVATE_DYNAMIC,
     "onboarding.views.confirm": PRIVATE_DYNAMIC,
     "onboarding.views.done": PRIVATE_DYNAMIC,
+    # The directory and the pending-results page are read on every request so
+    # that a survey opening, closing or publishing its results shows at once.
+    "surveys.views.directory": PRIVATE_DYNAMIC,
+    "surveys.views.results_slash_redirect": PERMANENT_REDIRECT,
     "surveys.views.take": PRIVATE_DYNAMIC,
     "surveys.views.thanks": PRIVATE_DYNAMIC,
     "surveys.views.edit": PRIVATE_DYNAMIC,
     "surveys.views.results": PRIVATE_DYNAMIC,
     "surveys.views.confirm": PRIVATE_DYNAMIC,
+    # The certificate link in the respondent's own email carries a private token.
+    "surveys.views.certificate": PRIVATE_DYNAMIC,
     "surveys.views.tree_page": PRIVATE_DYNAMIC,
     # A respondent's tree picture or PDF: the same bytes for everyone, no query.
     "surveys.views.tree_file": EDITORIAL_DETAIL,

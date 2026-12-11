@@ -16,6 +16,10 @@ from django.conf import settings
 from django.db import models
 from django.utils import timezone
 
+#: The annual community survey: every edition of this series is listed on the
+#: public ``/surveys/`` directory once it is published.
+COMMUNITY_SERIES = "community-survey"
+
 
 class Survey(models.Model):
     class Status(models.TextChoices):

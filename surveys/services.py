@@ -9,13 +9,27 @@ from django.db.models import Count, Max
 from django.utils import timezone
 
 from .definition import resolve_definition, tally, validate_definition
-from .models import Survey, SurveyResponse, SurveyVersion
+from .models import COMMUNITY_SERIES, Survey, SurveyResponse, SurveyVersion
 
 validate = validate_definition
 
 
 class SurveyError(ValueError):
     pass
+
+
+def public_editions():
+    """The community-survey editions a visitor may see: published, never a draft.
+
+    Any other survey (a one-off or private form) stays off the public directory and
+    has no pending-results page.  Newest edition first.
+    """
+    return (
+        Survey.objects.filter(series=COMMUNITY_SERIES, versions__isnull=False)
+        .exclude(status=Survey.Status.DRAFT)
+        .distinct()
+        .order_by("-edition", "-created_at")
+    )
 
 
 def create_survey(*, slug: str, title: str) -> Survey:

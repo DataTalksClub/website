@@ -1,0 +1,36 @@
+{% extends "public/text_page.html" %}
+{% load design_system %}
+{% comment %}
+  The public list of community-survey editions (/surveys/).  Primary goal: take the
+  survey while an edition is open; the role after that is the archive, a way to
+  each edition's published aggregate results.  Rows come from the survey database
+  (surveys.services.public_editions): drafts and other forms are never listed, and
+  no counts are shown here.
+{% endcomment %}
+{% block title %}Community surveys{% endblock %}
+{% block lede %}Once a year we ask the community what it works on and what it wants to learn. Take the current survey or read past results.{% endblock %}
+{% block content %}
+{% if editions %}
+<div class="row-list">
+  {% for edition in editions %}
+    {% url 'surveys:results' edition.survey.slug as results_url %}
+    <article class="list-row">
+      <h2>{{ edition.survey.title }}</h2>
+      <div class="featured-actions">
+        {% if edition.results_published %}
+          {% button "View results" href=results_url variant="secondary" compact=True %}
+        {% else %}
+          <a href="{{ results_url }}">Results pending</a>
+        {% endif %}
+        {% if edition.is_open %}
+          {% url 'surveys:take' edition.survey.slug as take_url %}
+          {% button "Take the survey" href=take_url variant="primary" compact=True %}
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+</div>
+{% else %}
+<p>No survey is published yet.</p>
+{% endif %}
+{% endblock %}
