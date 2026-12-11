@@ -42,6 +42,8 @@ from courses.tests.test_application_notifications import (
     application_payload,
     enable_approval,
 )
+from onboarding.models import PendingIntent
+from onboarding.services import complete_intent, start_intent
 
 DIGEST_PURPOSE = "registration-digest-operator"
 #: 09:30 Berlin (CET, UTC+1) on a winter day.
@@ -102,6 +104,22 @@ class RegistrationDigestTests(RegistrationCampaignBase):
         )
         PendingCourseRegistration.objects.filter(pk=pending.pk).update(created_at=created_at)
         return pending
+
+    def intent_signup(self, campaign, created_at, *, email="", action="course", context=None):
+        """An onboarding PendingIntent waiting for its confirmation click."""
+
+        self.counter += 1
+        address = email or f"intent{self.counter}@example.com"
+        intent = PendingIntent.objects.create(
+            action=action,
+            context=context if context is not None else {"campaign": campaign.slug},
+            email=address,
+            email_normalized=address.strip().lower(),
+            token_hash=f"intent-{self.counter:057d}",
+            expires_at=created_at + timedelta(days=7),
+        )
+        PendingIntent.objects.filter(pk=intent.pk).update(created_at=created_at)
+        return intent
 
     def test_new_registration_sends_operators_no_email(self):
         enable_approval(self.campaign)
@@ -236,6 +254,135 @@ class RegistrationDigestTests(RegistrationCampaignBase):
             (digest.total_count, digest.confirmed_count, digest.unconfirmed_count), (1, 1, 0)
         )
         self.assertEqual(digest.pending_ids, [])
+
+    def test_onboarding_course_intents_count_as_unconfirmed_per_campaign(self):
+        hour_ago = MORNING - timedelta(hours=1)
+        self.registration(self.campaign, hour_ago)
+        llm_intent = self.intent_signup(self.campaign, hour_ago)
+        media_intent = self.intent_signup(self.media_campaign, hour_ago)
+        # Non-course intents and unknown campaigns are ignored.
+        self.intent_signup(self.campaign, hour_ago, action="slack", context={})
+        self.intent_signup(self.campaign, hour_ago, context={"campaign": "nonexistent-course"})
+        # Older intent belongs to an earlier digest.
+        self.intent_signup(self.campaign, MORNING - timedelta(days=2))
+
+        digest = send_registration_digest(now=MORNING)
+
+        self.assertEqual(digest.status, RegistrationDigest.Status.SENT)
+        self.assertEqual(
+            (digest.total_count, digest.confirmed_count, digest.unconfirmed_count),
+            (3, 1, 2),
+        )
+        self.assertEqual(sorted(digest.intent_ids), sorted([llm_intent.pk, media_intent.pk]))
+        context = digest_deliveries().first().context_data
+        by_title = {item["title"]: item for item in context["digest_courses"]}
+        self.assertEqual(
+            (
+                by_title["LLM Zoomcamp 2026"]["total_count"],
+                by_title["LLM Zoomcamp 2026"]["confirmed_count"],
+                by_title["LLM Zoomcamp 2026"]["unconfirmed_count"],
+            ),
+            (2, 1, 1),
+        )
+        self.assertEqual(
+            (
+                by_title["Media Agents 2027"]["total_count"],
+                by_title["Media Agents 2027"]["confirmed_count"],
+                by_title["Media Agents 2027"]["unconfirmed_count"],
+            ),
+            (1, 0, 1),
+        )
+
+    def test_repeat_onboarding_intents_count_once_and_never_beside_a_registration(self):
+        hour_ago = MORNING - timedelta(hours=1)
+        self.intent_signup(self.campaign, hour_ago, email="same@example.com")
+        self.intent_signup(
+            self.campaign,
+            hour_ago,
+            email="Same@example.com",
+            context={"campaign": self.campaign.slug, "source": "cross_sell"},
+        )
+        # Already registered: the unconfirmed intent is not a new person.
+        self.registration(self.campaign, MORNING - timedelta(days=5), email="member@example.com")
+        self.intent_signup(self.campaign, hour_ago, email="member@example.com")
+        # Legacy pending + onboarding intent for the same address count once.
+        self.signup(self.campaign, hour_ago, email="both@example.com")
+        self.intent_signup(self.campaign, hour_ago, email="both@example.com")
+        # The same address on another course counts separately.
+        self.intent_signup(self.media_campaign, hour_ago, email="same@example.com")
+
+        digest = send_registration_digest(now=MORNING)
+
+        self.assertEqual((digest.total_count, digest.unconfirmed_count), (3, 3))
+
+    def test_onboarding_intent_confirmed_within_the_window_counts_once_as_confirmed(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            started = start_intent(
+                action="course",
+                email="visitor@example.com",
+                answers={"name": "Visitor", "country": "Germany", "role": "ml_engineer"},
+                context={"campaign": self.campaign.slug},
+                now=MORNING - timedelta(hours=2),
+            )
+            complete_intent(started.intent, now=MORNING - timedelta(hours=1))
+        PendingIntent.objects.filter(pk=started.intent.pk).update(
+            created_at=MORNING - timedelta(hours=2)
+        )
+        CourseRegistration.objects.filter(
+            campaign=self.campaign, email_normalized="visitor@example.com"
+        ).update(created_at=MORNING - timedelta(hours=1))
+
+        digest = send_registration_digest(now=MORNING)
+
+        self.assertEqual(
+            (digest.total_count, digest.confirmed_count, digest.unconfirmed_count), (1, 1, 0)
+        )
+        self.assertEqual(digest.intent_ids, [])
+
+    def test_onboarding_intent_counted_as_unconfirmed_is_not_counted_again_when_confirmed(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            started = start_intent(
+                action="course",
+                email="visitor@example.com",
+                answers={"name": "Visitor", "country": "Germany", "role": "ml_engineer"},
+                context={"campaign": self.campaign.slug},
+                now=MORNING - timedelta(hours=1),
+            )
+        PendingIntent.objects.filter(pk=started.intent.pk).update(
+            created_at=MORNING - timedelta(hours=1)
+        )
+        first = send_registration_digest(now=MORNING)
+        self.assertEqual((first.total_count, first.unconfirmed_count), (1, 1))
+        self.assertEqual(first.intent_ids, [started.intent.pk])
+
+        # The confirm click the next day creates the (confirmed) registration.
+        with self.captureOnCommitCallbacks(execute=True):
+            complete_intent(started.intent, now=MORNING + timedelta(hours=3))
+        CourseRegistration.objects.filter(
+            campaign=self.campaign, email_normalized="visitor@example.com"
+        ).update(created_at=MORNING + timedelta(hours=3))
+        fresh = self.registration(self.campaign, MORNING + timedelta(hours=4))
+
+        second = send_registration_digest(now=MORNING + timedelta(days=1))
+
+        self.assertEqual(second.registration_ids, [fresh.pk])
+        self.assertEqual(second.intent_ids, [])
+        self.assertEqual(
+            (second.total_count, second.confirmed_count, second.unconfirmed_count), (1, 1, 0)
+        )
+
+    def test_next_digest_handles_overlap_window_for_onboarding_intents(self):
+        first_intent = self.intent_signup(self.campaign, MORNING - timedelta(hours=1))
+        send_registration_digest(now=MORNING)
+        # Committed inside the 30-minute overlap window, not seen by the first digest.
+        late_intent = self.intent_signup(self.campaign, MORNING - timedelta(minutes=10))
+        RegistrationDigest.objects.filter(date=MORNING.date()).update(intent_ids=[first_intent.pk])
+        later_intent = self.intent_signup(self.media_campaign, MORNING + timedelta(hours=5))
+
+        second = send_registration_digest(now=MORNING + timedelta(days=1))
+
+        self.assertEqual(sorted(second.intent_ids), sorted([late_intent.pk, later_intent.pk]))
+        self.assertEqual((second.total_count, second.unconfirmed_count), (2, 2))
 
     def test_rendered_digest_matches_the_cmp_subject_and_greets_by_name(self):
         User.objects.create_user(
