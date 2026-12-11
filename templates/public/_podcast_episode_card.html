@@ -15,8 +15,9 @@
     rail the episode's description follows, clamped to two lines like the
     article card beside it on the homepage.
 
-  * `compact` — omits the platform links and topic tags footer (used on the
-    homepage so "Latest podcast episode" balances "Latest article" beside it).
+  * `compact` — omits the platform links and topic tags footer, and the guests'
+    role lines (used on the homepage so "Latest podcast episode" balances
+    "Latest article" beside it: both bylines are name-only).
 
   The picture is the speaker tile drawn in HTML from the episode's title and
   guests (`public/_event_art.html`), so it is always current; no stored image
@@ -48,7 +49,11 @@
       {% if item.guests %}
         <p class="person-chips event-item-speakers">
           {% for guest in item.guests %}
-            {% include "public/_person_chip.html" with person=guest.guest|person_chip chip_role=guest.role %}
+            {% if compact %}
+              {% include "public/_person_chip.html" with person=guest.guest|person_chip %}
+            {% else %}
+              {% include "public/_person_chip.html" with person=guest.guest|person_chip chip_role=guest.role %}
+            {% endif %}
           {% endfor %}
         </p>
       {% endif %}

@@ -1431,15 +1431,18 @@ class HomepageDesignReviewTests(TestCase):
 
     HOME = REPO_ROOT / "templates/core/home.html"
     DESIGN_SYSTEM = REPO_ROOT / "core/static/core/css/design-system.css"
+    PODCAST_CARD = REPO_ROOT / "templates/public/_podcast_episode_card.html"
 
     home: str
     design_system: str
+    podcast_card: str
 
     @classmethod
     def setUpClass(cls) -> None:
         super().setUpClass()
         cls.home = cls.HOME.read_text(encoding="utf-8")
         cls.design_system = cls.DESIGN_SYSTEM.read_text(encoding="utf-8")
+        cls.podcast_card = cls.PODCAST_CARD.read_text(encoding="utf-8")
 
     def rule(self, source: str, selector: str) -> str:
         match = re.search(re.escape(selector) + r" \{([^}]*)\}", source)
@@ -1554,6 +1557,48 @@ class HomepageDesignReviewTests(TestCase):
         clamp = self.rule(self.home, ".latest-grid .archive-row .archive-title")
         self.assertIn("-webkit-line-clamp: 3;", clamp)
         self.assertIn("line-clamp: 3;", clamp)
+
+    def test_latest_columns_share_one_centred_divider_track(self) -> None:
+        """Both cards take exactly equal fractions with the divider centred.
+
+        The divider is its own grid track instead of padding inside the right
+        column (owner feedback 2026-12-11: that padding made the article card
+        narrower than the episode card).
+        """
+        grids = re.findall(re.escape(".latest-grid") + r" \{([^}]*)\}", self.home)
+        self.assertTrue(
+            any("column-gap: var(--space-7);" in grid for grid in grids),
+            grids,
+        )
+        self.assertTrue(
+            any(
+                "grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);" in grid
+                for grid in grids
+            ),
+            grids,
+        )
+        seams = re.findall(re.escape(".latest-grid > .latest-seam") + r" \{([^}]*)\}", self.home)
+        self.assertEqual(len(seams), 2)
+        self.assertIn("display: none;", seams[0])
+        self.assertIn("border-left: var(--seam);", seams[1])
+        self.assertIn("display: block;", seams[1])
+        body = self.home.split("</style>", 1)[1]
+        self.assertIn('<span class="latest-seam" aria-hidden="true"></span>', body)
+
+    def test_latest_cards_share_one_square_image_block(self) -> None:
+        """The article's wide social preview is cropped square beside the podcast tile."""
+        thumb = self.rule(self.home, ".latest-grid .event-item-thumb.archive-thumb")
+        self.assertIn("aspect-ratio: 1;", thumb)
+        self.assertIn("object-fit: cover;", thumb)
+
+    def test_latest_bylines_are_name_only_on_both_cards(self) -> None:
+        """Neither byline carries a role line, so both inner layouts match."""
+        body = self.home.split("</style>", 1)[1]
+        self.assertNotIn("row_credit_roles", body)
+        self.assertIn(
+            '{% include "public/_person_chip.html" with person=guest.guest|person_chip %}',
+            self.podcast_card,
+        )
 
     def test_events_carousel_controls_sit_below_cards_and_keep_all_cards_reachable(self) -> None:
         self.assertIn("#events-scroller", self.home)

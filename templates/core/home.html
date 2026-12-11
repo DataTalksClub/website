@@ -477,6 +477,12 @@
         gap: var(--space-6);
       }
 
+      /* The dashed divider between the two columns is its own grid track, so it
+         draws only beside them: stacked on a phone, it takes no space. */
+      .latest-grid > .latest-seam {
+        display: none;
+      }
+
       /* The two halves mirror each other: each card stretches to the taller
          one, and both "more" links sit on one line under them (owner
          feedback 2026-11-24: the pair looked lopsided).  The cards themselves
@@ -527,6 +533,14 @@
       .latest-grid .archive-row .archive-title {
         -webkit-line-clamp: 3;
         line-clamp: 3;
+      }
+
+      /* The article's picture is a wide social card elsewhere; beside the square
+         podcast tile it is cropped square, so both cards carry the same image
+         block at the same size in the same place. */
+      .latest-grid .event-item-thumb.archive-thumb {
+        aspect-ratio: 1;
+        object-fit: cover;
       }
 
       /* --- wiki --------------------------------------------------------- */
@@ -640,15 +654,20 @@
       /* --- responsive --------------------------------------------------- */
 
       @media (min-width: 40rem) {
-        /* The design separates the two columns with the same dashed rule the bands use. */
+        /* The design separates the two columns with the same dashed rule the bands use.
+           The divider is its own grid track, so both cards take exactly equal
+           fractions and it sits exactly centred between them (owner feedback
+           2026-12-11: padding on the right column alone made the article card
+           narrower than the episode card). */
         .latest-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: var(--space-7);
+          column-gap: var(--space-7);
+          grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+          row-gap: var(--space-6);
         }
 
-        .latest-grid > * + * {
+        .latest-grid > .latest-seam {
           border-left: var(--seam);
-          padding-left: var(--space-7);
+          display: block;
         }
       }
 
@@ -993,12 +1012,13 @@
                 <a class="band-link" href="{% url 'podcast' %}">all episodes →</a>
               </p>
             </div>
+            <span class="latest-seam" aria-hidden="true"></span>
             <div>
               <div class="band-head">
                 <h3>Latest article</h3>
               </div>
               {% if article %}
-                {% include "public/_archive_row.html" with row_title=article.title row_url=article.public_path row_date=article.published row_dateline=article_dateline row_summary=article.description row_credits=article.author_profiles row_credit_roles=True row_image=article.thumbnail_path row_image_fit=article.thumbnail_fit row_class="record-row" only %}
+                {% include "public/_archive_row.html" with row_title=article.title row_url=article.public_path row_date=article.published row_dateline=article_dateline row_summary=article.description row_credits=article.author_profiles row_image=article.thumbnail_path row_image_fit=article.thumbnail_fit row_class="record-row" only %}
               {% endif %}
               <p class="band-more">
                 <a class="band-link" href="{% url 'articles' %}">read the blog →</a>
