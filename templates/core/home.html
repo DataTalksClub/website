@@ -121,24 +121,44 @@
         width: 0.54rem;
       }
 
-      /* Titles clamp at two lines and stack cleanly from the top with the
-         card's gap; never reserve a multi-line min-height box, which creates
-         uneven gaps on one-line titles like "LLM Zoomcamp". */
+      /* Every card is a four-row subgrid of the strip's grid -- title, state,
+         facts, link -- so each line sits at the same height in every card
+         whatever a title's or a state's length (owner feedback 2026-12-11: a
+         one-line "LLM Zoomcamp" lifted its state and facts above the two-line
+         titles beside it).  A row is as tall as its tallest card and no more:
+         nothing is held empty where the cards already agree, which is what a
+         reserved multi-line min-height box got wrong.  The strip's row gutter
+         is the card's own gap, because the rows are the card's lines: when the
+         two differ, Chromium sizes an empty row to the difference. */
+      .catalog-scroller {
+        grid-template-rows: repeat(4, auto);
+        row-gap: var(--space-tight);
+      }
+
+      .course-card {
+        display: grid;
+        grid-row: span 4;
+        grid-template-rows: subgrid;
+      }
+
+      /* Titles clamp at two lines and take row 1. */
       .course-card h3 {
         -webkit-box-orient: vertical;
         -webkit-line-clamp: 2;
         display: -webkit-box;
         font-size: 1.05rem;
+        grid-row: 1;
         line-height: 1.25;
         overflow: hidden;
       }
 
-      /* The state line stacks directly under the title using the card's gap;
-         only .course-link pins to the bottom via margin-top: auto. */
+      /* The state line takes row 2 even when a card leaves it out, so that
+         card's facts still sit level with its neighbours'. */
       .course-cohort {
         color: var(--green-text);
         font-size: 0.82rem;
         font-weight: 700;
+        grid-row: 2;
       }
 
       /* A finished family is stated, not advertised: the muted text token
@@ -160,6 +180,7 @@
         color: var(--muted);
         font-size: 0.82rem;
         font-weight: 600;
+        grid-row: 3;
         text-wrap: balance;
       }
 
@@ -172,7 +193,7 @@
       }
 
       .course-link {
-        margin-top: auto;
+        grid-row: 4;
       }
 
       /* Keep the supporting catalogue visually separate from the featured

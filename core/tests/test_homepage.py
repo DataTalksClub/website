@@ -1498,9 +1498,28 @@ class HomepageDesignReviewTests(TestCase):
         self.assertIn("Free Zoomcamps: intensive multi-week courses in data and AI", courses)
 
     def test_course_cards_stack_consistently_and_never_start_a_line_on_a_dot(self) -> None:
+        # Every card is a four-row subgrid of the strip's grid, so a one-line
+        # title ("LLM Zoomcamp") cannot lift its state and facts above the
+        # two-line titles beside it (owner feedback 2026-12-11).  The rows take
+        # the height of the tallest card and are never reserved, so the
+        # min-height ban stays.
+        strip = self.rule(self.home, ".catalog-scroller")
+        self.assertIn("grid-template-rows: repeat(4, auto);", strip)
+        # The rows are the card's own lines, so the strip's row gutter is the
+        # card's gap.  A different one sizes every empty row to the difference.
+        card_gap = re.search(r"gap: ([^;]+);", self.rule(self.design_system, ".card"))
+        assert card_gap is not None
+        self.assertIn(f"row-gap: {card_gap.group(1)};", strip)
+        card = self.rule(self.home, ".course-card")
+        self.assertIn("display: grid;", card)
+        self.assertIn("grid-row: span 4;", card)
+        self.assertIn("grid-template-rows: subgrid;", card)
+        self.assertIn("grid-row: 1;", self.rule(self.home, ".course-card h3"))
+        self.assertIn("grid-row: 2;", self.rule(self.home, ".course-cohort"))
+        self.assertIn("grid-row: 3;", self.rule(self.home, ".course-facts"))
         self.assertNotIn("min-height:", self.rule(self.home, ".course-card h3"))
         self.assertNotIn("min-height:", self.rule(self.home, ".course-cohort"))
-        self.assertIn("margin-top: auto;", self.rule(self.home, ".course-link"))
+        self.assertIn("grid-row: 4;", self.rule(self.home, ".course-link"))
         self.assertIn(
             'content: " ·" / "";',
             self.rule(self.home, ".course-facts span:not(:last-child)::after"),
