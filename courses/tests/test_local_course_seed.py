@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from core.bootstrap import RuntimeEnvironment
 from core.home_content import course_catalog
+from courses.course_page_content import project_base_title
 from courses.models import Cohort, Course, Homework, Project
 from courses.services.local_course_seed import (
     CATALOG_SOURCE_SHA256,
@@ -174,9 +175,18 @@ class LocalCourseSeedTests(TestCase):
                     Homework.objects.filter(course=course).count(),
                     entry.homework_count,
                 )
+                # A card counts a project once, however many rows hold its
+                # attempts' dates ("Project Attempt 1", "Last Project Attempt").
                 self.assertEqual(
-                    Project.objects.filter(course=course).count(),
                     entry.project_count,
+                    len(
+                        {
+                            project_base_title(title).casefold()
+                            for title in Project.objects.filter(course=course).values_list(
+                                "title", flat=True
+                            )
+                        }
+                    ),
                 )
                 response = self.client.get(entry.public_path)
                 self.assertEqual(response.status_code, 200)
