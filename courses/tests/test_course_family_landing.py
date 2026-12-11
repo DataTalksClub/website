@@ -388,7 +388,7 @@ class CourseFamilyLandingTests(TestCase):
         self.assertContains(response, 'id="certificate-heading"')
         self.assertContains(response, "To earn it, pass a project in the 2026 cohort.")
         self.assertContains(response, "Projects are graded by peer review.")
-        self.assertContains(response, "does not earn a certificate")
+        self.assertNotContains(response, "does not earn a certificate")
         self.assertNotContains(response, "Certificate eligibility depends on")
 
     def test_certificate_names_the_cohort_project_requirement(self):

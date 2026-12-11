@@ -272,7 +272,7 @@
             <div>
               <h2 id="certificate-heading">A certificate for completing the cohort</h2>
               {% with required=certificate_cohort.min_projects_to_pass|default:1 %}
-                <p>To earn it, pass {% if required == 1 %}a project{% else %}{{ required }} projects{% endif %} in the {{ certificate_cohort.identifier }} cohort. Projects are graded by peer review. Reading the materials on your own does not earn a certificate.</p>
+                <p>To earn it, pass {% if required == 1 %}a project{% else %}{{ required }} projects{% endif %} in the {{ certificate_cohort.identifier }} cohort. Projects are graded by peer review.</p>
               {% endwith %}
             </div>
           </div>
