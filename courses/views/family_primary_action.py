@@ -48,8 +48,10 @@ MATERIALS = "materials"
 REPOSITORY = "repository"
 
 # The kinds that ask a reader to sign up for a cohort; the landing pairs them
-# with a secondary start-now route.
-SIGN_UP_KINDS = frozenset({APPROVAL, REGISTER, ENROLL})
+# with a secondary start-now route.  An approval gate is not among them: the
+# materials open after registration, so a reader who has not applied sees only
+# "Apply for this course" (owner, 2026-12-11).
+SIGN_UP_KINDS = frozenset({REGISTER, ENROLL})
 
 _NEW_TAB = {"target": "_blank", "rel": "noopener noreferrer"}
 

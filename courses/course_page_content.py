@@ -593,7 +593,7 @@ def course_state_line(
         # the program list say a date the same way.
         parts.append(f"Starts {schedule_date(next_cohort.start_date)}")
     elif running_cohort is not None and running_cohort.end_date:
-        parts.append(f"Running now · ends {schedule_date(running_cohort.end_date)}")
+        parts.append(f"ends {schedule_date(running_cohort.end_date)}")
     if duration_weeks:
         parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     hours = (hours_per_week or "").strip()

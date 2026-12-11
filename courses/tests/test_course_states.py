@@ -377,9 +377,13 @@ class FamilyPageStateTests(TestCase):
         hero = _hero(body)
 
         self.assertEqual(_h1(body), "Production AI Agents 2026")
-        self.assertIn("Running now · ends", hero)
+        self.assertIn("ends", hero)
+        self.assertNotIn("Running now", hero)
         self.assertNotIn("You can still join", hero)
         self.assertIn("Apply for this course", hero)
+        # An approval gate stands alone until the reader registers: no
+        # start-now route beside the application (owner, 2026-12-11).
+        self.assertNotIn("Start module 1", hero)
 
 
 class CohortPageStateTests(TestCase):

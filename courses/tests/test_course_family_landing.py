@@ -524,6 +524,77 @@ class CourseFamilyLandingTests(TestCase):
         self.assertIn("prerequisites", family_admin.fields)
 
 
+class ApplicationCourseHeroTests(TestCase):
+    """The approval-gated family hero, without the slop (owner, 2026-12-11)."""
+
+    def setUp(self):
+        self.family = Course.objects.create(
+            slug="application-course",
+            title="Application Course",
+            github_repo_url="https://github.com/example/application-course",
+        )
+        today = timezone.localdate()
+        self.cohort = make_cohort(self.family, 2026, start_date=today - timedelta(days=30))
+        self.cohort.end_date = today + timedelta(days=30)
+        self.cohort.curriculum_format = "shared"
+        self.cohort.requires_registration_approval = True
+        self.cohort.save(
+            update_fields=["end_date", "curriculum_format", "requires_registration_approval"]
+        )
+        curriculum = SharedCurriculum.objects.create(course=self.family)
+        SharedModule.objects.create(
+            curriculum=curriculum, position=0, slug="intro", title="Intro", summary="Start."
+        )
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="application-course",
+            title=self.family.title,
+            edition_label="2026 cohort",
+            current_course=self.cohort,
+            requires_approval=True,
+            registration_baseline_cohort=self.cohort,
+            registration_baseline_count=1840,
+        )
+        self.url = reverse("course_family", args=[self.family.slug])
+
+    def hero(self, response) -> str:
+        body = response.content.decode()
+        start = body.index('class="registration-hero-body')
+        return body[start : body.index('class="course-hero-art"', start)]
+
+    def test_approval_hero_has_no_pills_and_a_quiet_count(self):
+        hero = self.hero(self.client.get(self.url))
+
+        self.assertIn("Apply for this course", hero)
+        self.assertNotIn('<span class="chip">', hero)
+        self.assertIn("1,840 registered", hero)
+        self.assertNotIn("already registered", hero)
+        self.assertNotIn("Running now", hero)
+
+    def test_anonymous_reader_gets_no_start_now_route(self):
+        hero = self.hero(self.client.get(self.url))
+
+        self.assertNotIn("Start module 1", hero)
+        self.assertNotIn("Open on GitHub", hero)
+
+    def test_applied_reader_keeps_the_materials_route(self):
+        user = User.objects.create_user(username="applicant", email="applicant@example.com")
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email=user.email,
+            user=user,
+            name="Applicant",
+            country="DE",
+            region="Europe",
+        )
+        self.client.force_login(user)
+
+        hero = self.hero(self.client.get(self.url))
+
+        self.assertIn("Course materials", hero)
+        self.assertNotIn("Apply for this course", hero)
+
+
 class CourseFamilyOutcomeStatsTests(TestCase):
     """The honest, live-computed outcome-numbers strip (courses.course_page_content
     .family_outcome_stats): real counts across every visible cohort of the family,

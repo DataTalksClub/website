@@ -94,7 +94,7 @@
 .registration-count {
   color: var(--ink);
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
+  font-weight: 400;
   margin-top: var(--space-3);
 }
 
@@ -147,7 +147,7 @@
 
 .course-hero-state {
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 400;
 }
 
 .course-hero-with-art {
@@ -199,7 +199,7 @@
   color: var(--ink);
   font-size: 1.1rem;
   font-style: italic;
-  font-weight: 600;
+  font-weight: 400;
   line-height: 1.55;
   margin: var(--space-5) 0;
   padding: var(--space-4) var(--space-5);

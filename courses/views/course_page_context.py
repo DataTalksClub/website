@@ -2035,23 +2035,14 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             duration_weeks=family.duration_weeks,
             hours_per_week=family.catalog_hours_per_week,
         )
-    pills: list[str] = []
-    # A state-driven hero has no edition pill and no count line: the action
-    # names the cohort and the one meta line carries the count (owner,
-    # 2026-12-09: "2027 cohort" said once, one meta line, one status).
-    if not state_driven and campaign is not None:
-        pills.append(
-            f"{offered_cohort.identifier} cohort"
-            if offered_cohort is not None
-            else (campaign.edition_label or "Next cohort")
-        )
-        if approval:
-            pills.append("application")
+    # The family hero draws no pills: the action names the cohort (owner,
+    # 2026-12-11: the edition and application pills were slop).  A
+    # state-driven hero carries its count in the one meta line instead.
+    pills: tuple[str, ...] = ()
     count_line = ""
     if campaign is not None and registered and not state_driven:
-        count_line = f"{registered:,} already registered" + (
-            f" for the {offered_cohort.identifier} cohort" if offered_cohort is not None else ""
-        )
+        # Said once, the way the state's own meta line says it ("N registered").
+        count_line = f"{registered:,} registered"
     # The program-and-schedule section reads the cohort the reader would join,
     # else the one running now.
     schedule_cohort = hero_next_cohort or running_front_cohort
