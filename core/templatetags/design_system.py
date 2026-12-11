@@ -30,6 +30,9 @@ so a visitor downloads each once and every later page reads it from the cache.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
+
 from django import template
 from django.templatetags.static import static
 from django.utils.html import format_html, format_html_join
@@ -38,6 +41,16 @@ from django.utils.safestring import SafeString, mark_safe
 register = template.Library()
 
 CORE_STYLESHEET = "core/css/design-system.css"
+
+#: The only button variants the design system allows through `core/_button.html`
+#: and `{% button %}`.  Rogue variants like ``cta-ink`` or ``btn-dark`` are
+#: rejected so button styling stays consistent across the site.
+CANONICAL_BUTTON_VARIANTS: frozenset[str] = frozenset({"primary", "secondary", "subtle"})
+_ALLOWED_BUTTON_TAGS: frozenset[str] = frozenset({"a", "button"})
+_FORBIDDEN_BUTTON_ATTRS: frozenset[str] = frozenset({"class", "style"})
+_VALID_ATTR_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9:_-]*$")
+_DISALLOWED_EXTRA_CLASS_PREFIXES = ("cta-", "btn-")
+_ALLOWED_EXTRA_CTA_CLASSES: frozenset[str] = frozenset({"cta-compact"})
 
 #: Feature sheets, in cascade order.  Each loads only on the pages that ask for it:
 #: graph -- the wiki hub and /wiki/graph; graph-explorer -- the wiki hub (its node
@@ -104,3 +117,123 @@ def design_system_css(context: template.Context, *features: str) -> SafeString:
     if user is not None and getattr(user, "is_authenticated", False):
         return links
     return format_html("{}\n{}", DARK_BOOT_SCRIPT, links)
+
+
+def _normalize_button_attrs(
+    attrs: Mapping[str, object] | None,
+    extra_kwargs: Mapping[str, object],
+) -> list[tuple[str, object]]:
+    """Validate and flatten extra HTML attributes passed to ``{% button %}``."""
+
+    merged: list[tuple[str, object]] = []
+    sources: list[tuple[str, object]] = []
+    if attrs is not None:
+        sources.extend(attrs.items())
+    for key, val in extra_kwargs.items():
+        sources.append((key.replace("_", "-"), val))
+
+    for raw_name, raw_value in sources:
+        if raw_value is None or raw_value is False:
+            continue
+        attr_name = str(raw_name).strip()
+        if not _VALID_ATTR_NAME_RE.match(attr_name):
+            raise template.TemplateSyntaxError(f"Invalid HTML attribute name: {attr_name!r}")
+        if attr_name.lower() in _FORBIDDEN_BUTTON_ATTRS:
+            raise template.TemplateSyntaxError(
+                f"Attribute {attr_name!r} is not allowed on canonical buttons; "
+                "use variant/compact/extra_class instead."
+            )
+        merged.append((attr_name, raw_value))
+    return merged
+
+
+def _validate_extra_classes(combined_classes: str) -> str:
+    """Reject rogue button variant classes like ``cta-ink`` or ``btn-dark``."""
+
+    tokens = combined_classes.split()
+    for token in tokens:
+        if token in _ALLOWED_EXTRA_CTA_CLASSES:
+            continue
+        if token == "cta" or token.startswith(_DISALLOWED_EXTRA_CLASS_PREFIXES):
+            raise template.TemplateSyntaxError(
+                f"Non-canonical button class {token!r} is not allowed in extra_class/classes; "
+                f"use variant=({', '.join(sorted(CANONICAL_BUTTON_VARIANTS))}) or compact=True."
+            )
+    return " ".join(tokens)
+
+
+@register.inclusion_tag("core/_button.html")
+def button(
+    label: str,
+    *,
+    variant: str = "secondary",
+    href: str = "",
+    tag: str = "",
+    type: str = "",
+    compact: bool = False,
+    id: str = "",
+    name: str = "",
+    value: str = "",
+    disabled: bool = False,
+    target: str = "",
+    rel: str = "",
+    aria_label: str = "",
+    aria_describedby: str = "",
+    title: str = "",
+    onclick: str = "",
+    classes: str = "",
+    extra_class: str = "",
+    attrs: Mapping[str, object] | None = None,
+    **extra_kwargs: object,
+) -> dict[str, object]:
+    """Render the canonical button control through ``templates/core/_button.html``.
+
+    Enforces the three canonical variants (``primary``, ``secondary``, ``subtle``),
+    renders ``<a>`` when ``href`` is provided and ``<button>`` otherwise (unless
+    ``tag`` is given explicitly), and rejects rogue variant classes or inline
+    ``style`` attributes.
+    """
+
+    if variant not in CANONICAL_BUTTON_VARIANTS:
+        raise template.TemplateSyntaxError(
+            f"Unsupported button variant {variant!r}; expected one of: "
+            f"{', '.join(sorted(CANONICAL_BUTTON_VARIANTS))}."
+        )
+
+    if tag:
+        if tag not in _ALLOWED_BUTTON_TAGS:
+            raise template.TemplateSyntaxError(
+                f"Unsupported button tag {tag!r}; expected 'a' or 'button'."
+            )
+        resolved_tag = tag
+    else:
+        resolved_tag = "a" if href else "button"
+
+    if resolved_tag == "a" and not href:
+        raise template.TemplateSyntaxError("An anchor button requires a non-empty 'href'.")
+
+    resolved_type = type or ("button" if resolved_tag == "button" else "")
+    combined_classes = _validate_extra_classes(f"{classes} {extra_class}".strip())
+    extra_attrs = _normalize_button_attrs(attrs, extra_kwargs)
+
+    return {
+        "label": label,
+        "variant": variant,
+        "href": href,
+        "tag": resolved_tag,
+        "type": resolved_type,
+        "compact": compact,
+        "id": id,
+        "name": name,
+        "value": value,
+        "disabled": disabled,
+        "target": target,
+        "rel": rel,
+        "aria_label": aria_label,
+        "aria_describedby": aria_describedby,
+        "title": title,
+        "onclick": onclick,
+        "classes": combined_classes,
+        "extra_class": "",
+        "extra_attrs": extra_attrs,
+    }

@@ -1,13 +1,15 @@
 {% comment %}
-  Shared action control.
+  Canonical action control (`core/_button.html`, also rendered by `{% button %}`
+  from `{% load design_system %}`).
 
-  Pass `variant` as `primary`, `secondary`, or `subtle`. The default element
-  is an anchor; pass `tag="button"` for a form/control button. Both elements
-  deliberately produce the same `.cta cta-<variant>` class contract.
+  Pass `variant` as `primary`, `secondary`, or `subtle` (no rogue variants like
+  `cta-ink`). The default element is an anchor when `href` is given; pass
+  `tag="button"` (or omit `href` with `{% button %}`) for a form/control button.
+  Both elements deliberately produce the same `.cta cta-<variant>` class contract.
 {% endcomment %}
 {% if tag == "button" %}
   <button
-    class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}"
+    class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
     {% if type %}type="{{ type }}"{% endif %}
     {% if id %}id="{{ id }}"{% endif %}
     {% if name %}name="{{ name }}"{% endif %}
@@ -17,15 +19,19 @@
     {% if title %}title="{{ title }}"{% endif %}
     {% if onclick %}onclick="{{ onclick }}"{% endif %}
     {% if disabled %}disabled{% endif %}
+    {% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %} {{ attr_name }}{% else %} {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %}
   >{{ label }}</button>
 {% else %}
   <a
-    class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}"
+    class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
     href="{{ href }}"
+    {% if id %}id="{{ id }}"{% endif %}
     {% if target %}target="{{ target }}"{% endif %}
     {% if rel %}rel="{{ rel }}"{% endif %}
     {% if aria_label %}aria-label="{{ aria_label }}"{% endif %}
     {% if aria_describedby %}aria-describedby="{{ aria_describedby }}"{% endif %}
     {% if title %}title="{{ title }}"{% endif %}
+    {% if onclick %}onclick="{{ onclick }}"{% endif %}
+    {% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %} {{ attr_name }}{% else %} {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %}
   >{{ label }}</a>
 {% endif %}

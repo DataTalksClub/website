@@ -1,4 +1,5 @@
 {% extends "core/content_page.html" %}
+{% load design_system %}
 
 {% block document_title %}About DataTalks.Club{% endblock %}
 
@@ -192,8 +193,9 @@
         {% if counts.wiki %}Browse the member-written wiki's {{ counts.wiki }} topic{{ counts.wiki|pluralize }}.{% endif %}
       </p>
       <div class="tour-hero-actions landing-hero-actions">
-        <a class="cta cta-primary interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
-        <a class="cta cta-secondary interactive-lift" href="{% url 'slack' %}">Join Slack</a>
+        {% url 'slack' as slack_url %}
+        {% button label="Create free account" href=account_entry.landing_create_url variant="primary" %}
+        {% button label="Join Slack" href=slack_url variant="secondary" %}
       </div>
       <p class="cta-hint">Free account: access to courses, homework, and Slack. Or request Slack access directly.</p>
     </div>
@@ -543,7 +545,7 @@
           <p>{{ tour_content.close_intro }}</p>
         {% endif %}
       </div>
-      <a class="cta cta-primary interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
+      {% button label="Create free account" href=account_entry.landing_create_url variant="primary" %}
     </div>
   </section>
 {% endblock %}

@@ -258,7 +258,7 @@ class MemberHomeStateTests(TestCase):
         # The done item is quiet: no description and no action of its own.
         self.assertNotIn("Where course questions get asked and answered.", card)
         self.assertNotIn("Join Slack", card)
-        self.assertEqual(card.count("cta cta-compact cta-primary"), 2)
+        self.assertEqual(card.count("cta cta-primary cta-compact"), 2)
         self.assertNotIn('role="progressbar"', card)
         self.assertNotIn("mono-", card)
 

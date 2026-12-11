@@ -255,6 +255,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "scripts/tests/test_content.py",
     "scripts/tests/test_production_data.py",
     "scripts/tests/test_seed_local_data.py",
+    "scripts/ui_deslop_check.py",
+    "scripts/tests/test_ui_deslop_check.py",
     "api/safety.py",
     "api/tests/staff_credentials.py",
     "api/tests/test_staff_authority_boundary.py",

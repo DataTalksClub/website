@@ -634,6 +634,9 @@ module = [
     "courses.tests.test_course_structured_data",
     # MediaGen's next-edition and teach-out mail (intake 86d65727).
     "courses.tests.test_mediagen_mail_wording",
+    # On-demand UI de-slop static analyzer.
+    "scripts.ui_deslop_check",
+    "scripts.tests.test_ui_deslop_check",
 ]
 ignore_errors = false
 

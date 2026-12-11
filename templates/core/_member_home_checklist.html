@@ -40,7 +40,7 @@
               </div>
               {% if not item.complete %}
                 <div class="checklist-row-actions">
-                  <a class="cta cta-compact cta-primary interactive-lift" href="{{ item.action_url }}">{{ item.action_label }}</a>
+                  {% include "core/_button.html" with href=item.action_url label=item.action_label variant="primary" compact=True only %}
                   {% if item.skip_key %}
                     <form method="post" action="{% url 'dismiss_home_item' %}">
                       {% csrf_token %}

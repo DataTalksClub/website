@@ -315,7 +315,7 @@ class TourStripeTests(TestCase):
             with self.subTest(route=route):
                 body = self.client.get(reverse(route)).content.decode()
                 self.assertIn("tour-cta-heading", body)
-                self.assertIn('href="/about">About DataTalks.Club</a>', body)
+                self.assertRegex(body, r'href="/about"\s*>About DataTalks\.Club</a>')
                 self.assertNotIn('href="/tour"', body)
 
     def test_slack_landing_page_ends_with_its_own_closing_panel(self):

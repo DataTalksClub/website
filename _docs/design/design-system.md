@@ -109,6 +109,31 @@ entry is lowered, so the gain is kept. A new file never gets an entry.
   put it in the page's existing `<style>`, or in a feature sheet registered in
   `FEATURE_STYLESHEETS` if more than one page draws it.
 
+### On-demand UI de-slop check
+
+`scripts/ui_deslop_check.py` is a fast, standalone (zero-Django-boot) static analyzer
+for auditing templates and stylesheets on demand — it is intentionally **not** wired
+into regular CI. Run it before/during UI cleanup passes:
+
+```bash
+make ui-deslop
+# or invoke directly with filters:
+uv run python scripts/ui_deslop_check.py --summary
+uv run python scripts/ui_deslop_check.py --category buttons --path "templates/core/*"
+uv run python scripts/ui_deslop_check.py --json
+```
+
+It checks seven categories: `buttons` (raw `.cta` markup bypassing `core/_button.html` /
+`{% button %}`, rogue variants like `.cta-ink` / `.btn-dark`, inline button styles),
+`monospace_labels` (monospace/`tabular-nums` and uppercase + wide tracking outside code
+or certificate art), `dashed_dividers` (dashed borders on form/action wrappers and stray
+`<hr>` inside `<form>`), `hardcoded_stats` (hardcoded community counts instead of
+`site_stats.*`), `inline_styles` (HTML `style="..."` overrides), `slop_copy` (`"Coming
+Soon"`, timestamp boilerplate, legacy `"View on GitHub"` in course templates, em-dash
+clutter in short UI captions), and `card_spacing_tokens` (hardcoded `px` spacing in card
+grids plus raw `border-radius`/`box-shadow`). Pass `--fail-on-findings` to exit `1` when
+any match is found.
+
 ## The ordinary content-page shell
 
 Ordinary public course/platform pages **extend `templates/core/content_page.html`**.
@@ -853,10 +878,18 @@ to this document — do not fork it locally.
 
 ### Actions
 
-- **`.cta`** — the block action: `--border-strong`, `--radius-control`, `--shadow-cta`,
-  `min-height: 3.25rem`. Variants: `.cta-primary` (green, white text),
-  `.cta-secondary` (card surface, ink text), `.cta-subtle` (transparent),
-  `.cta-ink` (ink fill, cream text, bubble shadow), `.cta-compact` (row-sized: `min-height: 2.75rem`).
+- **`.cta` (canonical button rule)** — **all new and updated buttons must use the
+  canonical button control**: either `{% button ... %}` (from `{% load design_system %}`)
+  or `{% include "core/_button.html" with ... only %}`. Both render the exact same
+  `templates/core/_button.html` markup (`.cta cta-<variant> interactive-lift`, `--border-strong`,
+  `--radius-control`, `--shadow-cta`, `min-height: 3.25rem`). Only three canonical
+  variants are allowed: `primary` (green, white text), `secondary` (card surface, ink
+  text), and `subtle` (transparent), plus optional `compact=True` (`.cta-compact`,
+  row-sized: `min-height: 2.75rem`). Do **not** write raw `<a class="cta...">` or
+  `<button class="cta...">` tags, inline button styles, or rogue variants such as
+  `.cta-ink` or `.btn-dark` — `{% button %}` rejects non-canonical variants and classes
+  at render time, and `scripts/ui_deslop_check.py --category buttons` flags raw/rogue
+  button markup.
   A CTA inside a Markdown body uses the `{.button}` marker (`{.button-primary}` for the primary
   variant); see `_docs/content-authoring.md`.
 - **The pill** — one shape (`--border-strong`, `--radius-pill`, `min-height:
