@@ -7,7 +7,7 @@ preferences that can 503 and mixes five concerns.
 The same form serves three entrances, each carrying ``next=`` back to where
 the learner was:
 
-* right after a new account signs up (``onboarding=1``, skippable);
+* right after a new account signs up (``onboarding=1``);
 * in front of course registration, when the profile is missing a required
   field (``courses.services.learner_profile_gate``);
 * "Update" on the review step below.
@@ -26,7 +26,6 @@ from django.shortcuts import redirect, render
 from accounts.forms import AboutYouForm, about_you_country_options
 from accounts.services.newsletter_consent import (
     STATE_ACTIVE,
-    email_signup_already_confirmed,
     newsletter_state,
     record_signup_email_choice,
 )
@@ -81,8 +80,8 @@ def _social_prefill_initial(user) -> dict:
 def welcome(request):
     next_url = safe_next_url(request, request.POST.get("next") or request.GET.get("next"), "")
     onboarding = (request.POST.get("onboarding") or request.GET.get("onboarding")) == "1"
-    # The signup step also asks for course and community emails (pre-ticked,
-    # confirmed by an emailed link); an account already receiving them is
+    # The signup step requires opting in to course and community emails
+    # (confirmed by an emailed link); an account already receiving them is
     # not asked again.
     ask_newsletter = onboarding and newsletter_state(request.user) != STATE_ACTIVE
     if request.method == "POST":
@@ -111,15 +110,7 @@ def welcome(request):
         "country_options": about_you_country_options(),
         "next_url": next_url,
         "onboarding": onboarding,
-        # "Skip for now" belongs to the post-signup step and the plain
-        # checklist visit: in front of a registration (a ``next=`` without
-        # ``onboarding``) the required fields are the point of the page.
-        "skip_url": (next_url or "/") if onboarding or not next_url else "",
         "profile_complete": not missing_required_fields(profile),
-        # An email + password signup already clicked its verification link,
-        # which confirms the emails too; a social signup gets one message.
-        "newsletter_needs_email": ask_newsletter
-        and not email_signup_already_confirmed(request.user),
     }
     return render(request, "account/welcome.html", context)
 

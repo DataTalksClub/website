@@ -62,14 +62,20 @@ class SignupNewsletterConsentTests(TestCase):
     def confirm_deliveries(self):
         return EmailDelivery.objects.filter(template_key="newsletter-confirm")
 
-    def test_the_box_is_ticked_by_default_on_the_signup_step(self):
+    def test_the_box_starts_unticked_and_gates_finish_registration_on_the_signup_step(self):
         self.client.force_login(self.social_user())
 
         page = self.client.get(reverse("account_welcome"), {"onboarding": "1", "next": "/"})
 
         self.assertContains(page, "data-signup-newsletter")
-        self.assertTrue(page.context["form"]["newsletter"].value())
+        self.assertFalse(page.context["form"]["newsletter"].value())
+        self.assertTrue(page.context["form"].fields["newsletter"].required)
         self.assertContains(page, "unsubscribe anytime")
+        self.assertContains(page, "Finish registration")
+        self.assertContains(page, "data-newsletter-submit disabled")
+        self.assertNotContains(page, "Skip for now")
+        self.assertNotContains(page, "Fill in these details once")
+        self.assertNotContains(page, "By signing up you'll receive")
 
     def test_the_box_is_not_on_the_registration_gate(self):
         self.client.force_login(self.social_user())
@@ -112,11 +118,13 @@ class SignupNewsletterConsentTests(TestCase):
         self.assertEqual(user.newsletter_consent_source, SIGNUP_ONBOARDING_SOURCE)
         self.assertFalse(self.confirm_deliveries().exists())
 
-    def test_unticked_means_no_subscription_and_no_email(self):
+    def test_unticked_is_rejected_and_sends_no_email(self):
         user = self.social_user()
 
-        self.post_onboarding(user)
+        response = self.post_onboarding(user)
 
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("newsletter", response.context["form"].errors)
         user.refresh_from_db()
         self.assertEqual(newsletter_state(user), STATE_OFF)
         self.assertFalse(self.confirm_deliveries().exists())

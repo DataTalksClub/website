@@ -453,11 +453,14 @@ class AboutYouForm(forms.ModelForm):
         }
 
     newsletter = forms.BooleanField(
-        required=False,
-        initial=True,
+        required=True,
+        initial=False,
+        error_messages={
+            "required": "Please agree to receive course and community emails to continue.",
+        },
         label=(
-            "Send me emails about my course and the DataTalks.Club community, "
-            "including the weekly newsletter (you can unsubscribe anytime)"
+            "Send me emails about courses, events, and the DataTalks.Club "
+            "weekly newsletter (you can unsubscribe anytime)."
         ),
     )
 
@@ -473,7 +476,8 @@ class AboutYouForm(forms.ModelForm):
         for field_name in self.fields:
             self.fields[field_name].required = field_name in REQUIRED_PROFILE_FIELDS
         if "newsletter" in self.fields:
-            self.fields["newsletter"].initial = True
+            self.fields["newsletter"].required = True
+            self.fields["newsletter"].initial = False
         self.fields["years_experience"].choices = [
             ("", "Select years of experience"),
             *YEARS_EXPERIENCE_CHOICES,

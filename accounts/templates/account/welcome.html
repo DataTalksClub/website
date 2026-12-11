@@ -36,6 +36,12 @@
     padding-top: var(--space-3);
   }
 
+  .entrance-actions .cta:disabled {
+    box-shadow: none;
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
   {% include "forms/_country_combobox_styles.html" %}
 {% endblock %}
 
@@ -47,15 +53,12 @@
       About you
     {% endif %}
   </h1>
-  <p class="entrance-lede">
-    {% if profile_complete %}
+  {% if profile_complete %}
+    <p class="entrance-lede">
       Check these details and update anything that changed. Every course
       registration uses them.
-    {% else %}
-      Fill in these details once, and we use them for every course registration.
-      You can change them later in account settings.
-    {% endif %}
-  </p>
+    </p>
+  {% endif %}
 {% endblock %}
 
 {% block auth_content %}
@@ -98,17 +101,6 @@
     </details>
     {% if form.newsletter %}
       <div class="welcome-consent" data-signup-newsletter>
-        <p class="entrance-fineprint">
-          By signing up you'll receive emails about your course and the
-          DataTalks.Club community, including the weekly newsletter.
-          {% if newsletter_needs_email %}
-            We'll email you a confirmation link first: nothing else arrives
-            until you click it.
-          {% else %}
-            Your email is already confirmed, so they start right away.
-          {% endif %}
-          You can unsubscribe anytime.
-        </p>
         <label class="welcome-consent-label" for="{{ form.newsletter.id_for_label }}">
           {{ form.newsletter }}
           <span>{{ form.newsletter.label }}</span>
@@ -116,22 +108,40 @@
       </div>
     {% endif %}
     <div class="entrance-actions">
-      <button class="cta cta-primary interactive-lift" type="submit">
+      <button
+        class="cta cta-primary interactive-lift"
+        type="submit"
+        {% if form.newsletter %}data-newsletter-submit{% if not form.newsletter.value %} disabled aria-disabled="true"{% endif %}{% endif %}
+      >
         {% if next_url and not onboarding %}
           Save and continue
         {% else %}
-          Save
+          Finish registration
         {% endif %}
       </button>
     </div>
   </form>
-  {% if skip_url %}
-    <p class="entrance-alternative">
-      <a class="band-link" href="{{ skip_url }}">Skip for now</a>
-    </p>
-  {% endif %}
 {% endblock %}
 
 {% block auth_scripts %}
   <script src="{% static 'country_combobox.js' %}"></script>
+  {% if form.newsletter %}
+    <script>
+      (function () {
+        var box = document.getElementById("{{ form.newsletter.id_for_label }}");
+        var btn = document.querySelector("[data-newsletter-submit]");
+        if (!box || !btn) return;
+        function sync() {
+          btn.disabled = !box.checked;
+          if (btn.disabled) {
+            btn.setAttribute("aria-disabled", "true");
+          } else {
+            btn.removeAttribute("aria-disabled");
+          }
+        }
+        sync();
+        box.addEventListener("change", sync);
+      })();
+    </script>
+  {% endif %}
 {% endblock %}

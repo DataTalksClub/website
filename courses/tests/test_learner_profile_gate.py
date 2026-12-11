@@ -344,14 +344,14 @@ class PostSignupOnboardingTests(TestCase):
 
         self.assertEqual(response["Location"], "/courses/")
 
-    def test_the_onboarding_step_can_be_skipped_back_to_next(self):
+    def test_the_onboarding_step_has_no_skip_link(self):
         user = User.objects.create_user(username="skip-one", email="skip@example.com")
         self.client.force_login(answered_member(user))
 
         page = self.client.get(reverse("account_welcome"), {"next": "/events/", "onboarding": "1"})
 
-        self.assertContains(page, "Skip for now")
-        self.assertEqual(page.context["skip_url"], "/events/")
+        self.assertNotContains(page, "Skip for now")
+        self.assertNotIn("skip_url", page.context)
 
 
 class VerifiedEmailRegistrationTests(LearnerProfileGateTestBase):
