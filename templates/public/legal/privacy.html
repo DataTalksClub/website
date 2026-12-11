@@ -5,199 +5,599 @@
 {% endblock %}
 
 {% block lede %}
-  This policy describes the DataTalks.Club website data boundary. It distinguishes public
-  editorial content from private account, community, event, and learning records.
+  What personal data DataTalks.Club collects on datatalks.club and in the services
+  connected to it, why it is used, who else receives it, how long it is kept,
+  and what you can ask for.
 {% endblock %}
 
 {% block meta %}
-  Last updated: 23 November 2026
+  Last updated: 11 December 2026
 {% endblock %}
 
 {% block content %}
   <h2>1. Controller and contact</h2>
   <p>
-    The controller is DataTalks.Club, Schonensche Straße 13, 10439 Berlin, Germany, represented by
-    Alexey Grigorev. The full operator details are in the
-    <a href="{% url 'impressum' %}">Impressum</a>. For a question about this policy or about your
-    personal data, write to
+    The controller for this processing is DataTalks.Club, Schonensche Straße 13,
+    10439 Berlin, Germany, represented by Alexey Grigorev.
+    The full operator details are in the
+    <a href="{% url 'impressum' %}">Impressum</a>.
+    For a question about this policy or about your personal data, write to
     <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>.
+  </p>
+  <p>
+    The supervisory authority for us is the Berlin Commissioner for Data
+    Protection and Freedom of Information (Berliner Beauftragte für
+    Datenschutz und Informationsfreiheit).
+    You can complain to them, or to your local authority, at any time.
   </p>
 
   <h2>2. Data we handle</h2>
-  <h3>Website and public content</h3>
+  <h3>Public website content</h3>
   <p>
-    Public pages include GitHub-authored and versioned articles, podcasts, books, documentation,
-    wiki material, courses, events, and public editorial people records. Source revision and
-    validation data support publication. A public editorial person is separate from a private
-    member profile and is never linked by inference.
+    Public pages include articles, podcasts, books, documentation, wiki material,
+    courses, events, and public editorial people records.
+    Most of them are written and versioned on GitHub.
+    A public editorial person, such as a podcast guest or an article author,
+    is separate from a private member account, and we never link the two
+    by guesswork.
   </p>
 
-  <h3>Accounts, sign-in, and member profiles</h3>
+  <h3>Accounts and sign-in</h3>
   <p>
-    Account records can include email identity, authentication-provider links, security and
-    session state, preferences, and audit records. Private member profiles can include the
-    fields a member enters for community and learner onboarding, such as display or certificate
-    name, country or region, organization, work status, professional role, and seniority.
+    You can create an account with an email address and password, or sign in
+    with Google, GitHub, or Slack.
+    For an email and password account we store your email address, a hashed
+    password, and whether you have verified the address.
+    For a social sign-in we store the link to that provider account and the
+    basic details the provider shares with us, such as your name and email
+    address.
+    We also store your session, security events, time zone and email
+    preferences, and choices such as your theme.
+  </p>
+  <p>
+    You need to confirm your email address.
+    While it is unconfirmed, the site shows a reminder banner, and the emails
+    we send you carry a short notice with a confirmation link.
+    A password account that is never verified, never signed in, and has no
+    course registration is deactivated 24 hours after signup.
   </p>
 
-  <h3>Slack onboarding</h3>
+  <h3>Your member profile</h3>
   <p>
-    The website records profile completion and eligibility for the shared DataTalks.Club Slack
-    access link. It does not infer Slack membership, operate a Slack invitation API, synchronize a
-    public member directory, or make the private profile public.
+    Your profile can hold your name for certificates, country and region, role,
+    company, years of experience, a short bio, and links to your GitHub,
+    LinkedIn, X, and personal website.
+    You enter and change these yourself in your account settings.
+    The profile is private by default.
+    It becomes visible to others only in the places described below, such as a
+    course leaderboard where you chose to show your public profile, or a Slack
+    application that a reviewer checks.
   </p>
 
-  <h3>Courses and cohorts</h3>
+  <h3>Newsletter and email subscriptions</h3>
   <p>
-    Course records can include enrollment and registration data, a limited snapshot
-    of confirmed profile fields, the selected course or cohort, comments, privacy-notice and
-    separate optional marketing-consent records, homework and project links, answers, scores,
-    peer reviews, complaints, leaderboard results, and certificates. Profile changes apply to
-    future registrations unless a specific correction process says otherwise.
+    We send the DataTalks.Club Weekly newsletter and course and community
+    emails only after you confirm your address by clicking a link we email you
+    (double opt-in).
+    We record the consent text version, the time you confirmed, and where you
+    signed up, for example a course registration, an event registration,
+    signup onboarding, or the newsletter page.
+  </p>
+  <p>
+    Subscribing to the newsletter is a condition of registering for a course
+    or an event: when you register and have not yet made a newsletter choice
+    on your account, the registration form asks you to agree to the newsletter.
+    If you do not want the newsletter, do not register.
+    You can unsubscribe at any time afterwards with the link in every email or
+    in your account settings.
+    Unsubscribing does not cancel your course or event registration.
   </p>
 
-  <h3>Events and registrations</h3>
+  <h3>Slack community</h3>
   <p>
-    Event records can include the event, email, name or other fields requested by the registration
-    flow, attendance or status, the accepted privacy notice, and separate optional marketing
-    consent. Verification and management tokens are stored and handled as protected credentials,
-    not as analytics or public content.
+    To join the DataTalks.Club Slack you apply on the website.
+    Your application uses your account, your short bio, and your optional
+    profile links.
+    You can be approved in one of two ways: an existing Slack member vouches
+    for you through your vouch link, or you publish a public LinkedIn post
+    that contains a one-time code we give you and you send us its link (and
+    optionally your profile link).
+    A reviewer then checks that the post is public, that it comes from you,
+    and that your LinkedIn profile shows LinkedIn identity verification.
+  </p>
+  <p>
+    Staff review every application.
+    We record the decision, who made it and when, and the member who vouched
+    for you, if any.
+    Once you are approved we send you a single-use invite link that expires
+    after 24 hours.
+  </p>
+  <p>
+    After you join, we link your Slack user ID to your account.
+    We keep a record of workspace membership and of who invited or vouched for
+    whom, so that we can review joins and remove spam accounts.
+    If a member is banned for spam or abuse, the access of the accounts they
+    vouched for can also be revoked.
+  </p>
+  <p>
+    To keep public channels free of spam, an automated job reads new messages
+    in public Slack channels every hour.
+    It does not read private channels or direct messages.
+    It deletes clear spam and duplicates.
+    Messages that might be spam can be sent to an AI model for a decision
+    (see section 5).
+    We keep a copy of deleted messages and their attachments, together with
+    the moderation decision, for as long as we need them to review mistakes
+    and improve the filter, and we delete them on request.
   </p>
 
-  <h3>Transactional email</h3>
+  <h3>Courses</h3>
   <p>
-    The website sends transactional email through Relay, the one service it uses for email
-    delivery. It keeps only the record of what was to be sent, the redacted delivery status, and
-    the reconciliation and audit data needed for that purpose. The sending provider sits behind
-    Relay, so the website holds no second email integration.
+    When you register for a course we store your registration: name, email,
+    country, role, company, experience, years of experience, motivation,
+    optional LinkedIn and GitHub links, the prerequisites you confirmed,
+    your comment, how you heard about the course or who invited you, and your
+    consent choices.
+    Some courses ask further optional questions, such as which part of Ukraine
+    you live in for regional support.
+  </p>
+  <p>
+    During a course we store your homework and project submissions (including
+    repository and learning-in-public links), answers, scores, peer reviews you
+    give and receive, complaints, and your certificate.
+  </p>
+  <p>
+    By default you appear on leaderboards under a generated pseudonym.
+    You can choose to show your public profile.
+    Your name, bio, and profile links then appear on your public score page,
+    and that page also lists the learning-in-public links you submitted.
+  </p>
+  <p>
+    Scored project repositories are listed publicly on the course pages by
+    their GitHub owner and repository name, with the project title and result.
+    We generate a short description from the repository public README with an
+    AI model.
+    Before the README is sent, we remove email addresses and phone numbers,
+    and we skip private repositories.
+  </p>
+  <p>
+    A certificate shows the name you set for certificates.
+    It is stored as a file that anyone with its link can open.
+  </p>
+  <p>
+    You get a personal invite link.
+    The invite leaderboard shows display names only.
+    Your yearly Wrapped summary is private unless you create a share link, and
+    you can revoke that link.
+  </p>
+  <p>
+    Some courses are run with a partner.
+    For courses with an application review, the form asks whether we may share
+    your application with Nebius and Nebius Academy for review, credits, and
+    course operation, and these courses require that permission.
+  </p>
+
+  <h3>Events</h3>
+  <p>
+    When you register for an event on the site we store your email address,
+    an optional name, an optional company if the event asks for it, your
+    newsletter choice and, where offered, whether you agree to share your
+    email with the event sponsor.
+    We use this to confirm your registration, send reminders and the link to
+    join, and tell you when the stream starts.
+    If you agreed to sponsor sharing, we pass your email address to that
+    sponsor only.
+    We also record attendance.
+  </p>
+  <p>
+    Events usually run on Zoom and are streamed live to YouTube.
+    Recordings are published on YouTube.
+    If you speak, ask a question on camera, or appear in the chat, that may be
+    part of the recording.
+    In the live Q and A you can ask questions with or without a name.
+    Q and A questions are kept for up to 365 days by default.
+  </p>
+  <p>
+    For speakers and hosts we publish the name, bio, photo, and links they
+    give us on the event page.
+  </p>
+  <p>
+    Older events used Luma and Eventbrite.
+    From those we kept only the fact that someone registered and their
+    attendance.
+    We did not keep names or email addresses from those platforms in the
+    website database.
+  </p>
+
+  <h3>Downloads, surveys, and the Academy</h3>
+  <p>
+    To download some resources you give your name, country, and role.
+    Surveys can ask for an optional name and contact email.
+    You can share your answers through a link you control, and results are
+    published only in aggregate when a survey says so.
+    Academy waitlist, syllabus, and recording requests store your email
+    address, optional name, your answers, the campaign parameters and
+    referring page of the link you followed, and your browser language.
+    They are stored in the website database.
+    The Academy privacy notice at
+    <a href="https://datatalks.club/academy/privacy/">/academy/privacy/</a>
+    gives more detail.
+  </p>
+
+  <h3>Emails we send you</h3>
+  <p>
+    The website and the newsletter send email through Relay, our own email
+    service, which delivers through Amazon SES.
+    We keep a record of each message sent, its delivery status (delivered,
+    bounced, complained), and your subscription and unsubscribe status.
+  </p>
+  <p>
+    Replies to our emails go to alexey@datatalks.club.
+    We use service providers, including AI tools, to handle our correspondence.
   </p>
 
   <h3>Email opens and clicks</h3>
   <p>
-    When you open our emails or click links in them, we record the IP address and the approximate
-    location, meaning the country and, where available, the city, derived from it. We use this to
-    target communications more precisely by location, for example country-specific campaigns. We use
-    this data only for location targeting and for no other purpose.
-  </p>
-
-  <h3>Country suggestion</h3>
-  <p>
-    On some onboarding pages, an AWS CloudFront country header may be used only to suggest an
-    editable country value. The member confirms or changes it. The header is not retained or
-    logged as a separate fact about the member.
+    Our emails contain a small tracking image and links that pass through
+    Relay.
+    When you open an email or click a link, we record the time, the link, and
+    your IP address.
+    We also record your approximate location (country and, where available,
+    city), which we look up from the IP address in an offline database on our
+    own server.
+    We use this to target communications by location, for example
+    country-specific campaigns, and to keep the list healthy, for example by
+    removing inactive subscribers.
+    We keep this data for as long as we need it to manage the list, and we
+    delete it on request.
+    Write to
+    <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>
+    from the address on your account if you want it deleted.
+    You can opt out of this tracking by unsubscribing from the newsletter.
   </p>
 
   <h3>Security and operational data</h3>
   <p>
-    The service handles bounded request and correlation identifiers, safe path and response
-    metadata, security events, audit records, job state, and error diagnostics. Logs exclude
-    authorization data, cookies, complete query strings, raw IP addresses, profile values,
-    registration answers, Slack secrets, and message bodies under the documented application and
-    infrastructure policy.
+    The service records request and correlation identifiers, response status
+    and timing, security events, audit records, job state, and error
+    diagnostics.
+    Our application logs leave out authorization data, cookies, complete query
+    strings, profile values, registration answers, and message bodies.
+    To protect public leaderboard pages from scraping, we count requests per
+    IP address for a short time window in memory and then discard the count.
+    Staff with support access can sign in as a member to help with a support
+    request, and that access is restricted and recorded.
   </p>
 
-  <h2>3. Why we use data and lawful bases</h2>
+  <h2>3. Why we use data and on what legal basis</h2>
   <ul>
-    <li>to provide an account, community access, events, courses, submissions, reviews, and certificates;</li>
-    <li>to perform requested services and manage the relationship with participants;</li>
-    <li>to secure, diagnose, audit, and maintain the website and its integrations;</li>
-    <li>to publish content or contributions when the contributor has authorized publication;</li>
-    <li>to comply with legal duties and establish, exercise, or defend legal claims; and</li>
-    <li>to use optional analytics or marketing data only when a separate valid consent applies.</li>
+    <li>
+      Providing your account, courses, events, certificates, downloads, and
+      Slack access you asked for.
+      Legal basis: performance of a contract or of steps you requested
+      (Art. 6(1)(b) GDPR).
+    </li>
+    <li>
+      Newsletter and community emails.
+      Legal basis: consent (Art. 6(1)(a) GDPR), which you can withdraw at any
+      time by unsubscribing.
+      Subscribing is a condition of registering for a course or an event, as
+      described in section 2.
+    </li>
+    <li>
+      Sharing your application with a course partner or your email with an
+      event sponsor.
+      Legal basis: consent (Art. 6(1)(a) GDPR), given on the form.
+    </li>
+    <li>
+      Showing your profile on leaderboards or sharing your Wrapped page.
+      Legal basis: consent (Art. 6(1)(a) GDPR), through the setting you choose.
+    </li>
+    <li>
+      Location targeting and list health from email opens and clicks.
+      Legal basis: legitimate interest (Art. 6(1)(f) GDPR).
+      You can opt out by unsubscribing.
+    </li>
+    <li>
+      Spam moderation, application review, security, abuse prevention, logs,
+      and backups.
+      Legal basis: legitimate interest in running a safe community and service
+      (Art. 6(1)(f) GDPR).
+    </li>
+    <li>
+      Project gallery descriptions from public repositories.
+      Legal basis: legitimate interest in showing course outcomes
+      (Art. 6(1)(f) GDPR).
+    </li>
+    <li>
+      Optional analytics.
+      Legal basis: consent (Art. 6(1)(a) GDPR).
+    </li>
+    <li>
+      Records the law requires and handling legal claims.
+      Legal basis: legal obligation (Art. 6(1)(c) GDPR) and legitimate
+      interest (Art. 6(1)(f) GDPR).
+    </li>
   </ul>
   <p>
-    Depending on the activity and applicable law, these purposes rely on performance of a
-    requested service, legitimate interests in operating a safe educational community, consent,
-    or legal obligations. Consent can be withdrawn for future processing without changing the
-    lawfulness of earlier processing.
+    Withdrawing consent does not affect processing that happened before.
   </p>
 
-  <h2>4. Cookies and analytics</h2>
+  <h2>4. Cookies, analytics, and embedded content</h2>
   <p>
-    Necessary session and CSRF cookies protect sign-in and form submissions. A minimal
-    <code>dtc_analytics_consent</code> cookie stores version 1 of the allow or
-    deny choice for 180 days using a site-wide path, SameSite=Lax, and Secure on HTTPS. It
-    contains no account, profile, country, or session identifier.
+    Necessary cookies and storage.
+    These are needed for the site to work and do not need your consent:
   </p>
-  <p>
-    Optional analytics stays off until you allow it. We use self-hosted Umami on our Contabo
-    infrastructure to count anonymous public pageviews. It receives the public page path,
-    website hostname, browser language, and screen size. We exclude signed-in visits and private
-    account, registration, and learning routes. We send no query strings, fragments, referrers,
-    page titles, custom events, account identifiers, profile values, or credentials.
-    Umami does not set analytics cookies. Like any requested service, the analytics server
-    receives your network address to deliver the request; we do not add it to event payloads.
-  </p>
-  <p>
-    Use the Analytics preferences button in any footer to allow, reject, or withdraw the choice.
-    Rejection and withdrawal expire optional first-party analytics cookies and do not block site,
-    signup, Slack, course, or event functionality.
-  </p>
-
-  <h2>5. Recipients, subprocessors, and transfers</h2>
-  <p>
-    Data is shared only as needed with the services that operate the requested function. Current
-    boundaries include AWS hosting, database, storage, edge delivery, and operational logging;
-    GitHub for public source content and a chosen sign-in method; Google for a chosen sign-in
-    method; Slack when a member follows the community access link; and Relay for transactional
-    email. Course, event, and public-content destinations may use their own linked services.
-  </p>
-  <p>
-    These services may process data outside the country where a participant lives. For the
-    regions and transfer safeguards that apply to a particular service, write to
-    <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>. The optional analytics
-    service is operated by us on Contabo infrastructure; it is not Umami Cloud.
-  </p>
-
-  <h2>6. Retention</h2>
-  <p>Records are kept only as long as they are needed, on the following schedule:</p>
   <ul>
-    <li>unverified course or event registrations are removed after 14 days;</li>
-    <li>event registration personal data is removed or anonymized 90 days after the event;</li>
-    <li>course enrollment, submissions, grading, certificates, and consent records remain while the educational record is active, then follow the published deletion or anonymization schedule;</li>
-    <li>Relay email records and redacted delivery metadata are retained for 180 days;</li>
-    <li>security audit records are retained for one year; and</li>
-    <li>operational logs are retained for 30 days.</li>
+    <li>
+      The session and CSRF cookies that keep you signed in and protect forms.
+    </li>
+    <li>
+      dtc_analytics_consent, which stores your analytics choice (allow or
+      deny) for 180 days.
+    </li>
+    <li>
+      dtc_event_reg, which remembers that this browser registered for an
+      event, for the length of the session.
+    </li>
+    <li>
+      event_qna_participant (up to 400 days) and event_qna_cohost (30 days),
+      which let you see and manage your own Q and A questions.
+    </li>
+    <li>
+      _dtc_rw, which lasts 5 seconds and makes sure you see your own changes
+      right after saving.
+    </li>
   </ul>
   <p>
-    Account and profile data is retained while the account is active and then deleted or
-    anonymized subject to legal, security, abuse-prevention, and educational-record requirements.
+    Your light or dark theme choice is stored in your browser local storage.
+  </p>
+  <p>
+    Optional analytics.
+    Analytics stays off until you allow it.
+    We use Umami, which we host ourselves on our Contabo servers in the EU.
+    It is not Umami Cloud.
+    It counts anonymous pageviews of public pages and receives the page path,
+    hostname, browser language, and screen size.
+    Signed-in visits and private account, registration, and learning pages are
+    excluded.
+    We send no query strings, fragments, referrers, page titles, account
+    identifiers, or profile values.
+    Umami does not set cookies.
+    Like any web server, it receives your IP address in order to answer the
+    request.
+    Use the Analytics preferences button in the footer to allow, reject, or
+    withdraw the choice at any time.
+  </p>
+  <p>
+    Embedded videos and audio.
+    Course lessons embed YouTube videos, which load when you open the lesson.
+    Podcast episode pages play the episode audio from our feed and can show
+    the YouTube recording after you press play.
+    Some pages link to Spotify.
+    When such a player loads, your browser connects to YouTube or Spotify,
+    which receive your IP address and browser details and may set their own
+    cookies under their own privacy policies.
   </p>
 
-  <h2>7. Your choices and rights</h2>
+  <h2>5. Who receives your data</h2>
   <p>
-    Depending on applicable law, you may ask for access, export, correction, deletion, restriction,
-    or portability of personal data, and may object to processing based on legitimate interests.
-    You may withdraw analytics or marketing consent for future processing at any time. You may
-    also complain to the competent data protection authority.
+    We share data only as far as each service needs it.
   </p>
+  <ul>
+    <li>
+      Contabo (hosting provider).
+      Servers for the website, its database, Relay, Umami, and our logs.
+      EU.
+    </li>
+    <li>
+      Amazon Web Services (AWS EMEA SARL).
+      CloudFront content delivery in front of the site, Amazon SES for sending
+      email, S3 storage for certificates, public media, and encrypted backup
+      copies.
+      Ireland (eu-west-1).
+      CloudFront serves from edge locations worldwide.
+    </li>
+    <li>
+      Hetzner (hosting provider).
+      The server that runs our Slack moderation job and internal tools.
+      EU.
+    </li>
+    <li>
+      Google (Google sign-in, YouTube).
+      Sign-in if you choose Google, event streams, recordings, and embedded
+      videos.
+      EU and USA.
+    </li>
+    <li>
+      GitHub.
+      Public content sources, sign-in if you choose GitHub, and project
+      repositories you submit.
+      USA.
+    </li>
+    <li>
+      Slack.
+      The community workspace, and sign-in if you choose Slack.
+      USA.
+    </li>
+    <li>
+      LinkedIn.
+      Only the public verification post you publish yourself.
+      USA and Ireland.
+    </li>
+    <li>
+      Zoom.
+      Live events.
+      USA.
+    </li>
+    <li>
+      Spotify.
+      Podcast players that load it, and links to it.
+      EU and USA.
+    </li>
+    <li>
+      OpenRouter and the AI model provider it routes to.
+      Spam decisions on public Slack messages.
+      USA.
+    </li>
+    <li>
+      Comet (Opik cloud).
+      Tracing of moderation decisions.
+      USA.
+    </li>
+    <li>
+      Z.ai.
+      Short descriptions of public project READMEs, with email addresses and
+      phone numbers removed first.
+      Outside the EU.
+    </li>
+    <li>
+      Dapier (our own integration service).
+      Starting the Zoom to YouTube stream.
+      Our own infrastructure.
+    </li>
+    <li>
+      Nebius and Nebius Academy.
+      Your course application, only for the courses that say so and only with
+      your permission on the form.
+    </li>
+    <li>
+      Event sponsors.
+      Your email address, only for the event where you ticked the sponsor box.
+      Depends on the sponsor.
+    </li>
+  </ul>
   <p>
-    Some public GitHub-authored material is corrected in the repository it is written in, while
-    private account, profile, course, and event records use the relevant account or support
-    process. Identity and authorization may be checked before fulfilling a request.
+    We do not sell personal data.
   </p>
 
-  <h2>8. Security</h2>
+  <h2>6. Transfers outside the EU</h2>
   <p>
-    DataTalks.Club uses access control, secure cookies, request forgery protection, encryption in
-    transit, bounded audit records, redaction, least-privilege service roles, protected credentials,
-    and reviewed deployment controls. No internet service can promise absolute security.
+    Some recipients above are in the USA or other countries outside the EU.
+    Where a recipient is certified under the EU-US Data Privacy Framework, we
+    rely on that certification.
+    Otherwise we rely on the Standard Contractual Clauses of the European
+    Commission.
+    You can ask us for a copy of the safeguards that apply by writing to
+    <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>.
   </p>
 
-  <h2>9. Minors</h2>
+  <h2>7. How long we keep data</h2>
   <p>
-    DataTalks.Club is an educational community, not a service designed to profile children. A
-    person who cannot validly agree to these terms where they live should use the service only
-    with appropriate parent or guardian involvement. If you believe a child has given us personal
-    data without that involvement, write to
-    <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a> and we will remove it.
+    Records are kept only as long as they are needed.
+    The retention schedule is:
+  </p>
+  <ul>
+    <li>
+      Unconfirmed sign-up requests (course, event, download, or newsletter
+      requests whose confirmation link was never clicked): deleted 30 days
+      after the link expires, which is about 37 days after the request.
+    </li>
+    <li>
+      Password accounts that are never verified, never signed in, and have no
+      course registration: deactivated 24 hours after signup, then deleted
+      under the account rule below.
+    </li>
+    <li>
+      Accounts and profiles: kept while your account exists, then deleted or
+      anonymized when you ask us or after 3 years without login.
+      Records we must keep for legal, security, or abuse-prevention reasons
+      are kept as described below.
+    </li>
+    <li>
+      Course records (registrations, submissions, scores, peer reviews, and
+      certificates): kept as long as the account.
+      Certificates and leaderboards stay available so that you can show your
+      results.
+    </li>
+    <li>
+      Event registrations: kept as long as the account.
+    </li>
+    <li>
+      Live Q and A questions: up to 365 days by default.
+    </li>
+    <li>
+      Email sending, delivery, open, and click records (including the IP
+      address, city, and country on open and click events): kept for as long
+      as needed for delivery, bounces, complaints, and list management, and
+      deleted on request.
+    </li>
+    <li>
+      Slack moderation archive (deleted messages and attachments): kept for as
+      long as needed for community moderation and abuse handling, and deleted
+      on request.
+    </li>
+    <li>
+      Security audit records: one year.
+    </li>
+    <li>
+      Server logs: 30 days.
+    </li>
+  </ul>
+
+  <h2>8. Your rights</h2>
+  <p>
+    Depending on the law that applies to you, you can ask for access to your
+    data, a copy of it in a portable format, correction, deletion, or
+    restriction of processing.
+    You can also object to processing based on legitimate interests.
+    You can withdraw consent at any time.
+  </p>
+  <ul>
+    <li>
+      You can change your profile, newsletter and email preferences, and
+      leaderboard visibility yourself in your account settings.
+    </li>
+    <li>
+      Every email has an unsubscribe link.
+    </li>
+    <li>
+      For a copy of your data, or to delete your account and its data, write
+      to
+      <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>
+      from the address on your account.
+      There is no self-service export or deletion yet.
+      We may check that the request comes from you before acting on it.
+    </li>
+    <li>
+      Material published in a public GitHub repository is corrected in that
+      repository.
+    </li>
+  </ul>
+  <p>
+    You can also complain to a data protection authority.
+    The authority responsible for us is the Berlin Commissioner for Data
+    Protection and Freedom of Information.
   </p>
 
-  <h2>10. Changes and contact</h2>
+  <h2>9. Security</h2>
   <p>
-    A material change to this policy is published here with a new last-updated date. For a
-    privacy question, a request about your data, or a complaint, write to
-    <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>; the operator's postal
-    details are in the <a href="{% url 'impressum' %}">Impressum</a>.
+    DataTalks.Club uses access control, secure cookies, request forgery
+    protection, encryption in transit, audit records, redaction of logs,
+    least-privilege service roles, and protected credentials.
+    Staff access to member accounts is restricted and recorded.
+    No internet service can promise absolute security.
+  </p>
+
+  <h2>10. Minors</h2>
+  <p>
+    DataTalks.Club is an educational community, not a service designed to
+    profile children.
+    A person who cannot validly agree to these terms where they live should use
+    the service only with appropriate parent or guardian involvement.
+    If you believe a child has given us personal data without that involvement,
+    write to
+    <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>
+    and we will remove it.
+  </p>
+
+  <h2>11. Changes and contact</h2>
+  <p>
+    A material change to this policy is published here with a new last-updated
+    date.
+    For a privacy question, a request about your data, or a complaint, write to
+    <a href="mailto:alexey@datatalks.club">alexey@datatalks.club</a>.
+    The operator postal details are in the
+    <a href="{% url 'impressum' %}">Impressum</a>.
   </p>
 {% endblock %}
