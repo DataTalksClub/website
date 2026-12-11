@@ -82,6 +82,8 @@ HEADLESS_FAQ_USERS = {
     "academy/templates/academy/faq.html",
     # The invite page's one "What counts as an invite?" rule.
     "courses/templates/courses/referrals.html",
+    # A course FAQ module page: the page's h1 names the module.
+    "templates/review/course_faq_module.html",
 }
 
 

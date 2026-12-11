@@ -8,7 +8,6 @@ from django.conf import settings
 from django.test import TestCase
 
 REMOVED_PAGE_EYEBROWS = {
-    "templates/review/faq_detail.html": ('<p class="mono-label mono-label-indigo">Course FAQ</p>'),
     "templates/studio/event_identity_detail.html": "Studio · Event identity",
     "studio_courses/templates/studio_courses/course_list.html": (
         '<p class="mono-label mono-label-indigo">Studio</p>'

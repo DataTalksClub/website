@@ -6,6 +6,12 @@ text as a template; Markdown is rendered only after image tokens are resolved an
 shared HTML allow-list has sanitized the result.  Cached read models are keyed by the
 synced state they were built from, so a sync rebuilds them instead of serving stale
 courses or stale question links (audit ARC-02).
+
+A course FAQ is route-addressed under its course: ``/courses/<family>/faq`` is
+its home and ``/courses/<family>/faq/<section id>`` is one module.  The address
+is derived from the document's identity (:func:`faq_course_path`), never read
+back from a stored column, so every reader names the same path before a re-sync
+has rewritten the row.
 """
 
 from __future__ import annotations
@@ -125,17 +131,17 @@ def _faq_question_slug(filename: str) -> str | None:
 
 
 def _add_faq_question_reference(
-    references: dict[str, str | None], key: str, question_id: str
+    references: dict[str, str | None], key: str, question_path: str
 ) -> None:
     """Add one reference while dropping ambiguous aliases from the bounded index."""
 
     existing = references.get(key)
     if existing is None and key in references:
         return
-    if existing is not None and existing != question_id:
+    if existing is not None and existing != question_path:
         references[key] = None
         return
-    references[key] = question_id
+    references[key] = question_path
 
 
 @lru_cache(maxsize=32)
@@ -145,10 +151,11 @@ def _faq_question_reference_index(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Build same-course lookup maps for one FAQ render, bound to one synced state.
 
-    The key names the synced state the maps were built from: a sync changes the
-    stamp, so a warmed index never resolves a link to a question id the current
-    rows do not publish, and the maps rebuild instead of serving stale ones
-    (audit ARC-02).
+    Each map goes from a source-relative alias (the question's file name, or
+    its human-readable slug) to the question's public path.  The key names the
+    synced state the maps were built from: a sync changes the stamp, so a
+    warmed index never resolves a link to a question the current rows do not
+    publish, and the maps rebuild instead of serving stale ones (audit ARC-02).
     """
 
     courses = _faq_synced_catalogue(stamp)["courses"]
@@ -159,17 +166,19 @@ def _faq_question_reference_index(
     filenames: dict[str, str | None] = {}
     slugs: dict[str, str | None] = {}
     for question in faq_questions(course):
-        question_id = question["id"]
         source_path = question.get("source_path")
         if not isinstance(source_path, str):
             continue
         filename = PurePosixPath(source_path).name
         if not filename or filename in {".", ".."}:
             continue
-        _add_faq_question_reference(filenames, filename, question_id)
+        question_path = str(question.get("path") or "")
+        if not question_path:
+            continue
+        _add_faq_question_reference(filenames, filename, question_path)
         slug = _faq_question_slug(filename)
         if slug:
-            _add_faq_question_reference(slugs, slug, question_id)
+            _add_faq_question_reference(slugs, slug, question_path)
 
     # An ambiguous alias is deliberately omitted rather than guessed.  This keeps every
     # rewrite bounded to one projected question in the current course.
@@ -212,7 +221,11 @@ def _resolve_faq_question_link(
     question_links: Mapping[str, str],
     question_slugs: Mapping[str, str],
 ) -> str:
-    """Resolve one exact source-relative question reference to its public FAQ fragment."""
+    """Resolve one exact source-relative question reference to its public path.
+
+    The destination is the question's permalink: its module page plus its own
+    ten-character fragment.
+    """
 
     if not course_slug or not value or "\\" in value or value.startswith("/"):
         return value
@@ -225,12 +238,12 @@ def _resolve_faq_question_link(
 
     path = parsed.path
     filename = PurePosixPath(path).name
-    question_id = question_links.get(filename)
-    if question_id is None and "/" not in path and path in question_slugs:
-        question_id = question_slugs[path]
-    if question_id is None:
+    question_path = question_links.get(filename)
+    if question_path is None and "/" not in path and path in question_slugs:
+        question_path = question_slugs[path]
+    if question_path is None:
         return value
-    return f"/faq/{course_slug}.html#{question_id}"
+    return question_path
 
 
 def faq_sync_stamp() -> tuple[int, str]:
@@ -287,21 +300,29 @@ def _synced_course_record(row: SyncedDocument) -> dict[str, Any]:
     The image public paths are derived the way the reviewed build derived them:
     the course's declared images publish flat under the course's asset route,
     named by their own file name, with the bytes checked in beside the app.
+
+    The course's and each section's own addresses are route-derived
+    (:func:`faq_course_path`, :func:`faq_module_path`); a question's ``path``
+    is its permalink, the module page plus its fragment.
     """
 
     record = row.record if isinstance(row.record, dict) else {}
     course_slug = str(row.stable_key)
+    course_path = faq_course_path(course_slug)
     sections: list[dict[str, Any]] = []
     for section in record.get("sections") or ():
         if not isinstance(section, dict):
             continue
+        module_path = faq_module_path(course_slug, str(section.get("id") or ""))
         questions: list[dict[str, Any]] = []
         for question in section.get("questions") or ():
             if not isinstance(question, dict):
                 continue
+            question_id = str(question.get("id") or "")
             questions.append(
                 {
-                    "id": str(question.get("id") or ""),
+                    "id": question_id,
+                    "path": f"{module_path}#{question_id}" if question_id else module_path,
                     "slug": question.get("slug"),
                     "question": str(question.get("question") or ""),
                     "answer": question.get("body") if isinstance(question.get("body"), str) else "",
@@ -330,12 +351,14 @@ def _synced_course_record(row: SyncedDocument) -> dict[str, Any]:
                 "id": str(section.get("id") or ""),
                 "name": str(section.get("name") or ""),
                 "comment": str(section.get("comment") or ""),
+                "path": module_path,
+                "question_count": len(questions),
                 "questions": tuple(questions),
             }
         )
     return {
         "slug": course_slug,
-        "public_path": row.public_path,
+        "public_path": course_path,
         "name": row.title,
         "slack_channel": str(record.get("slack_channel") or ""),
         # The published counts the feeds and the hub state: derived from the
@@ -379,6 +402,23 @@ def family_slug_for_faq_course(faq_course_slug: str) -> str:
     """Return the course family slug corresponding to one FAQ course slug."""
 
     return FAMILY_SLUG_BY_FAQ_COURSE_SLUG.get(faq_course_slug, faq_course_slug)
+
+
+def faq_course_path(faq_course_slug: str) -> str:
+    """The home of one course FAQ: ``/courses/<family>/faq``.
+
+    Route, not content: the address follows from the document's identity the
+    way ``review_views.SLACK_PUBLIC_PATH`` does, so the hub, the sitemap, the
+    course landing and the breadcrumb all name one path.
+    """
+
+    return f"/courses/{family_slug_for_faq_course(faq_course_slug)}/faq"
+
+
+def faq_module_path(faq_course_slug: str, section_id: str) -> str:
+    """One module of a course FAQ: ``/courses/<family>/faq/<section id>``."""
+
+    return f"{faq_course_path(faq_course_slug)}/{section_id}"
 
 
 def faq_course_for_family_slug(family_slug: str) -> dict[str, Any] | None:
@@ -721,6 +761,46 @@ def rendered_faq_sections(course_slug: str) -> tuple[dict[str, Any], ...]:
     """Return pre-rendered FAQ sections for *course_slug* at the current sync stamp."""
 
     return _rendered_faq_sections(faq_sync_stamp(), course_slug)
+
+
+@lru_cache(maxsize=64)
+def _rendered_faq_module(
+    stamp: tuple[int, str],
+    course_slug: str,
+    section_id: str,
+) -> dict[str, Any] | None:
+    """Return one pre-rendered FAQ section, bound to one synced state.
+
+    A module page draws a single section, so only that section's answers are
+    rendered here -- not the rest of the course's. ``None`` when the course or
+    the section id is unknown at that state.
+    """
+
+    courses = _faq_synced_catalogue(stamp)["courses"]
+    course = next((held for held in courses if held["slug"] == course_slug), None)
+    if course is None:
+        return None
+    section = next((held for held in course["sections"] if held["id"] == section_id), None)
+    if section is None:
+        return None
+    markdown_renderer = _faq_course_markdown(stamp, course_slug)
+    rendered_questions: list[dict[str, Any]] = []
+    for question in section["questions"]:
+        answer_html = render_faq_answer(question, markdown_renderer=markdown_renderer)
+        rendered_questions.append(
+            {
+                **question,
+                "answer_html": answer_html,
+                "answer_text": _answer_text_from_html(answer_html),
+            }
+        )
+    return {**section, "questions": tuple(rendered_questions)}
+
+
+def rendered_faq_module(course_slug: str, section_id: str) -> dict[str, Any] | None:
+    """Return one pre-rendered FAQ section at the current sync stamp, or ``None``."""
+
+    return _rendered_faq_module(faq_sync_stamp(), course_slug, section_id)
 
 
 @lru_cache(maxsize=64)

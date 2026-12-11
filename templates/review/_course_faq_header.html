@@ -1,0 +1,45 @@
+{% load breadcrumbs %}
+{% comment %}
+  The header the course FAQ's two pages share (course_faq.html,
+  course_faq_module.html): the trail, the title, a line on what the page
+  holds, and the search row.  Searching is the pages' one primary action, so
+  the row sits in the header of both: a reader on a module page searches from
+  there instead of going back.  The course's own drawing fills the header's
+  second track, the way the docs hub's does.
+
+  faq_course            the course's FAQ record
+  faq_module            the module's rendered section; absent on the FAQ home
+  course_family_slug    the course family, for the drawing
+  faq_query             the current search query, if any
+  breadcrumb_trail      the page's core.breadcrumbs.Trail
+{% endcomment %}
+<div class="hero-split">
+  <div class="course-faq-header">
+    {% breadcrumbs breadcrumb_trail %}
+    <h1 class="page-title" id="course-faq-heading">
+      {% if faq_module %}
+        {{ faq_module.name }}
+      {% else %}
+        {{ faq_course.name }} FAQ
+      {% endif %}
+    </h1>
+    {% if faq_module %}
+      <p class="prose-lede">
+        {{ faq_module.question_count }} question{{ faq_module.question_count|pluralize }} from the {{ faq_course.name }} FAQ.
+      </p>
+    {% else %}
+      <p class="prose-lede">
+        Answers to common questions from {{ faq_course.name }} learners.
+      </p>
+      <p class="mono-note course-faq-count">
+        {{ faq_course.section_count }} module{{ faq_course.section_count|pluralize }}
+        &middot;
+        {{ faq_course.question_count }} question{{ faq_course.question_count|pluralize }}
+      </p>
+    {% endif %}
+    {% include "core/_search_row.html" with action=faq_course.public_path input_id="course-faq-query" label="Search the "|add:faq_course.name|add:" FAQ" placeholder="Search the FAQ" value=faq_query classes="course-faq-search" %}
+  </div>
+  <div class="hero-art">
+    {% include "core/_course_illustration.html" with family_slug=course_family_slug sizes="240px" loading="eager" only %}
+  </div>
+</div>

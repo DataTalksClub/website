@@ -136,7 +136,8 @@ class _PageFixture(TestCase):
             "content.review_views.docs_home": "/docs/",
             "content.review_views.docs_page": docs.public_path,
             "content.review_views.faq_home": "/faq/",
-            "content.review_views.faq_course": "/faq/data-engineering-zoomcamp.html",
+            "content.review_views.course_faq": "/courses/de-zoomcamp/faq",
+            "content.review_views.course_faq_module": "/courses/de-zoomcamp/faq/templating",
             "content.public_views.wiki_graph": "/wiki/graph",
             "content.public_views.wiki_search": "/wiki/search",
             "academy.views.page": "/academy/",
@@ -205,7 +206,7 @@ class ScopedViewFamilyTests(_PageFixture):
             ("courses.sharedlesson", "courses.views.shared_course.shared_lesson_view"),
             ("content.synceddocument", "academy.views.page"),
             ("content.synceddocument", "content.public_views.article_detail"),
-            ("content.synceddocument", "content.review_views.faq_course"),
+            ("content.synceddocument", "content.review_views.course_faq"),
             ("events.event", "content.public_views.podcast_detail"),
         )
         for label, view in cases:

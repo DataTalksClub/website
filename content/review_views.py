@@ -1,12 +1,8 @@
 from __future__ import annotations
 
-import hashlib
 import json
-import threading
 from typing import Any
 
-from django.conf import settings
-from django.core.cache import cache
 from django.http import (
     FileResponse,
     Http404,
@@ -17,15 +13,13 @@ from django.http import (
     JsonResponse,
 )
 from django.shortcuts import render
-from django.template.loader import render_to_string
-from django.urls import reverse
 from django.utils.cache import patch_vary_headers
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_safe
 
-from core.breadcrumbs import trail
-from core.runtime_config import get_str_setting
-from core.ttl_cache import MonotonicTTLCache
+from core.breadcrumbs import Trail, trail
+from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
+from core.sensitive_query import has_sensitive_query_key
 
 from . import catalogue
 from .docs_presentation import (
@@ -52,17 +46,17 @@ from .docs_reader import (
     docs_page as published_docs_page,
 )
 from .faq_data import (
-    family_slug_for_faq_course,
     faq_asset_content_type,
     faq_asset_path,
+    faq_course_for_family_slug,
     faq_courses,
     faq_questions,
-    faq_sync_stamp,
-    rendered_faq_sections,
+    rendered_faq_module,
 )
 from .faq_data import (
     faq_course as faq_course_data,
 )
+from .faq_search import FAQ_SEARCH_QUERY_MAX_CHARS, faq_search
 from .legacy_redirects import docs_retired_target
 from .topic_reading import articles_citing, topic_reading
 from .tour_content import tour_page
@@ -257,41 +251,46 @@ def faq_home(request: HttpRequest) -> HttpResponse:
     )
 
 
-def _faq_sections(course: dict[str, Any]) -> tuple[dict[str, Any], ...]:
-    return rendered_faq_sections(course["slug"])
-
-
-def _faq_breadcrumb_data(course: dict[str, Any]) -> str:
+def _faq_breadcrumb_data(course: dict[str, Any], module: dict[str, Any] | None = None) -> str:
     """The page's breadcrumb trail.
 
     The FAQPage node is written by the FAQ block (core/_faq.html, via
     `faq_structured_data`) from the same questions the page draws.
     """
 
-    canonical = _canonical(course["public_path"])
+    elements = [
+        {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": _canonical("/"),
+        },
+        {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "FAQ",
+            "item": _canonical("/faq/"),
+        },
+        {
+            "@type": "ListItem",
+            "position": 3,
+            "name": course["name"],
+            "item": _canonical(course["public_path"]),
+        },
+    ]
+    if module is not None:
+        elements.append(
+            {
+                "@type": "ListItem",
+                "position": 4,
+                "name": module["name"],
+                "item": _canonical(module["path"]),
+            }
+        )
     graph = [
         {
             "@type": "BreadcrumbList",
-            "itemListElement": [
-                {
-                    "@type": "ListItem",
-                    "position": 1,
-                    "name": "Home",
-                    "item": _canonical("/"),
-                },
-                {
-                    "@type": "ListItem",
-                    "position": 2,
-                    "name": "FAQ",
-                    "item": _canonical("/faq/"),
-                },
-                {
-                    "@type": "ListItem",
-                    "position": 3,
-                    "name": course["name"],
-                    "item": canonical,
-                },
-            ],
+            "itemListElement": elements,
         },
     ]
     return json.dumps(
@@ -299,144 +298,173 @@ def _faq_breadcrumb_data(course: dict[str, Any]) -> str:
     ).replace("<", "\\u003c")
 
 
-_FAQ_DETAIL_BODY_CACHE_TTL_SECONDS = 60 * 60 * 24
-_FAQ_DETAIL_LOCAL_CACHE_MAX_ENTRIES = 32
-_FAQ_DETAIL_LOCAL_LOCK = threading.Lock()
-_FAQ_DETAIL_LOCAL_CACHE: dict[tuple[tuple[int, str], str, str], dict[str, Any]] = {}
-_FAQ_COURSE_FAMILY_URL_CACHE: MonotonicTTLCache[str, str] = MonotonicTTLCache(
-    ttl_seconds=60.0,
-    invalidated_by_labels=frozenset({"courses.course"}),
-)
+def _course_faq_card(course: dict[str, Any]) -> dict[str, Any]:
+    """The course record the FAQ templates draw their header from."""
+
+    return {
+        "slug": course["slug"],
+        "public_path": course["public_path"],
+        "name": course["name"],
+        "section_count": course["section_count"],
+        "question_count": course["question_count"],
+    }
 
 
-def _clear_faq_detail_local_cache() -> None:
-    """Clear the per-process FAQ detail body cache (used by tests)."""
+def _course_faq_trail(course: dict[str, Any], module: dict[str, Any] | None = None) -> Trail:
+    """The trail the course FAQ's two pages draw through their shared header.
 
-    with _FAQ_DETAIL_LOCAL_LOCK:
-        _FAQ_DETAIL_LOCAL_CACHE.clear()
-
-
-def _faq_detail_cache_key(
-    stamp: tuple[int, str],
-    course_slug: str,
-    canonical_origin: str,
-) -> str:
-    # The body is rendered HTML, so it is only as fresh as the templates that
-    # drew it: the release is part of the key, and a deploy that changes the
-    # FAQ markup (core/_faq.html) never serves yesterday's body for a day.
-    release = settings.RUNTIME_IDENTITY.source_sha or settings.RUNTIME_IDENTITY.version
-    digest = hashlib.sha256(
-        f"{stamp[0]}:{stamp[1]}:{canonical_origin}:{release}".encode()
-    ).hexdigest()[:16]
-    # The key names the sync stamp, not the renderer, so a change to how answers
-    # render (v2: core.markdown_fences) bumps the version to retire stored bodies.
-    return f"faq:detail-body:v2:{course_slug}:{digest}"
-
-
-def _faq_detail_payload(
-    stamp: tuple[int, str],
-    course_slug: str,
-    canonical_origin: str,
-) -> dict[str, Any] | None:
-    """Return cached course metadata and rendered body fragment for one FAQ course.
-
-    Two tiers avoid re-rendering 400-question templates and re-parsing Markdown
-    across Gunicorn workers:
-    1. Per-process memory cache keyed by ``(stamp, course_slug, canonical_origin)``.
-    2. Shared Django cache (Redis in production) so a cold worker after restart
-       reads the pre-rendered body fragment directly instead of loading all FAQ
-       JSONB rows and re-running Mistune + Bleach + 400 template iterations.
+    The visible trail stops at the parent; the published JSON-LD names the
+    page it describes, so the trail carries the page's own level too.
     """
 
-    local_key = (stamp, course_slug, canonical_origin)
-    with _FAQ_DETAIL_LOCAL_LOCK:
-        local_hit = _FAQ_DETAIL_LOCAL_CACHE.get(local_key)
-    if local_hit is not None:
-        return local_hit
-
-    cache_key = _faq_detail_cache_key(stamp, course_slug, canonical_origin)
-    shared_hit = cache.get(cache_key)
-    if (
-        isinstance(shared_hit, dict)
-        and isinstance(shared_hit.get("body_html"), str)
-        and isinstance(shared_hit.get("course"), dict)
-    ):
-        with _FAQ_DETAIL_LOCAL_LOCK:
-            if len(_FAQ_DETAIL_LOCAL_CACHE) >= _FAQ_DETAIL_LOCAL_CACHE_MAX_ENTRIES:
-                _FAQ_DETAIL_LOCAL_CACHE.clear()
-            _FAQ_DETAIL_LOCAL_CACHE[local_key] = shared_hit
-        return shared_hit
-
-    course = faq_course_data(course_slug)
-    if course is None:
-        return None
-
-    sections = _faq_sections(course)
-    questions = tuple(question for section in sections for question in section["questions"])
-    body_html = render_to_string(
-        "review/_faq_detail_body.html",
-        {
-            "faq_sections": sections,
-            "faq_questions": questions,
-            "faq_page_url": f"{canonical_origin}{course['public_path']}",
-        },
-    )
-    payload: dict[str, Any] = {
-        "course": {
-            "slug": course["slug"],
-            "public_path": course["public_path"],
-            "name": course["name"],
-            "section_count": course["section_count"],
-            "question_count": course["question_count"],
-        },
-        "body_html": body_html,
-    }
-    cache.set(cache_key, payload, timeout=_FAQ_DETAIL_BODY_CACHE_TTL_SECONDS)
-    with _FAQ_DETAIL_LOCAL_LOCK:
-        if len(_FAQ_DETAIL_LOCAL_CACHE) >= _FAQ_DETAIL_LOCAL_CACHE_MAX_ENTRIES:
-            _FAQ_DETAIL_LOCAL_CACHE.clear()
-        _FAQ_DETAIL_LOCAL_CACHE[local_key] = payload
-    return payload
-
-
-def _faq_course_family_url(faq_course_slug: str) -> str:
-    family_slug = family_slug_for_faq_course(faq_course_slug)
-
-    def _lookup() -> str:
-        from courses.models import Course
-
-        return (
-            reverse("course_family", kwargs={"course_slug": family_slug})
-            if Course.objects.filter(slug=family_slug, visible=True).exists()
-            else ""
-        )
-
-    return _FAQ_COURSE_FAMILY_URL_CACHE.get_or_compute(family_slug, _lookup)
+    levels = [("FAQ", "/faq/"), (str(course["name"]), str(course["public_path"]))]
+    if module is not None:
+        levels.append((str(module["name"]), str(module["path"])))
+    return trail(*levels)
 
 
 @require_safe
-def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
-    stamp = faq_sync_stamp()
-    canonical_origin = get_str_setting("site.origin.canonical")
-    payload = _faq_detail_payload(stamp, course_slug, canonical_origin)
-    if payload is None:
-        raise Http404("FAQ course is unavailable.")
-    course = payload["course"]
-    course_family_url = _faq_course_family_url(course["slug"])
+def course_faq(request: HttpRequest, course_slug: str) -> HttpResponse:
+    """One course's FAQ home: its search row and one link per module.
+
+    A `?q=` request replaces the module list with the course's search
+    results on the same path rather than a separate route (the docs hub's
+    contract).  A results page is one reader's own query, so the template
+    marks it noindex.
+    """
+
+    course = faq_course_for_family_slug(course_slug)
+    if course is None:
+        raise Http404("Course FAQ is unavailable.")
+    query = request.GET.get("q", "").strip()[:FAQ_SEARCH_QUERY_MAX_CHARS]
+    results = faq_search(course["slug"], query) if query else ()
+    sections = course["sections"]
     return _render(
         request,
-        "review/faq_detail.html",
+        "review/course_faq.html",
         path=course["public_path"],
         title=f"{course['name']} FAQ — DataTalks.Club",
         description=f"Answers to common questions about {course['name']}.",
         context={
-            "faq_course": course,
-            "course_family_url": course_family_url,
-            "faq_body_html": payload["body_html"],
+            "faq_course": _course_faq_card(course),
+            "course_family_slug": course_slug,
+            "faq_sections": sections,
+            "faq_query": query,
+            "faq_results": results,
+            "faq_question_index": {
+                section["id"]: [question["id"] for question in section["questions"]]
+                for section in sections
+            },
             "primary_navigation_current": "faq",
+            "breadcrumb_trail": _course_faq_trail(course),
             "structured_data": _faq_breadcrumb_data(course),
         },
     )
+
+
+@require_safe
+def course_faq_module(request: HttpRequest, course_slug: str, section_id: str) -> HttpResponse:
+    """One module of a course's FAQ: the questions of one FAQ section.
+
+    Every question keeps the ten-character id and `#id` link it always had,
+    and the page keeps the old `#section-<id>` anchor, so no link to it
+    breaks.
+    """
+
+    course = faq_course_for_family_slug(course_slug)
+    if course is None:
+        raise Http404("Course FAQ is unavailable.")
+    module = rendered_faq_module(course["slug"], section_id)
+    if module is None:
+        raise Http404("FAQ module is unavailable.")
+    sections = course["sections"]
+    position = next(
+        (index for index, section in enumerate(sections) if section["id"] == section_id),
+        None,
+    )
+    siblings = (
+        (sections[position - 1] if position and position > 0 else None),
+        (sections[position + 1] if position is not None and position + 1 < len(sections) else None),
+    )
+
+    def _sibling_link(section: dict[str, Any] | None) -> dict[str, Any] | None:
+        if section is None:
+            return None
+        return {"name": section["name"], "path": section["path"]}
+
+    return _render(
+        request,
+        "review/course_faq_module.html",
+        path=module["path"],
+        title=f"{module['name']} — {course['name']} FAQ — DataTalks.Club",
+        description=(
+            f"{module['question_count']} answers to {course['name']} learners' "
+            f"questions about {module['name']}."
+        ),
+        context={
+            "faq_course": _course_faq_card(course),
+            "faq_module": module,
+            "faq_previous": _sibling_link(siblings[0]),
+            "faq_next": _sibling_link(siblings[1]),
+            "course_family_slug": course_slug,
+            "primary_navigation_current": "faq",
+            "breadcrumb_trail": _course_faq_trail(course, module),
+            "structured_data": _faq_breadcrumb_data(course, module),
+        },
+    )
+
+
+def course_faq_slash_redirect(
+    request: HttpRequest, course_slug: str, section_id: str | None = None
+) -> HttpResponse:
+    """The slashed spelling of a course FAQ page redirects to its canonical."""
+
+    target = f"/courses/{course_slug}/faq"
+    if section_id is not None:
+        target = f"{target}/{section_id}"
+    return _faq_redirect(request, target)
+
+
+def _faq_redirect(request: HttpRequest, target: str) -> HttpResponse:
+    """One permanent hop of a retired or slashed FAQ address to its canonical.
+
+    The same bounded contract as the site's other public redirects
+    (`content.public_views.permanent_public_redirect`): unsafe methods are
+    rejected before any redirect work, a credential-shaped query key is
+    refused rather than copied into a publicly cacheable `Location`, and the
+    hop itself is publicly cacheable for five minutes.
+    """
+
+    if request.method not in {"GET", "HEAD"}:
+        return _no_store_plain(HttpResponseNotAllowed(("GET", "HEAD")))
+    if has_sensitive_query_key(request):
+        return _no_store_plain(
+            HttpResponse("Invalid request.", status=400, content_type="text/plain")
+        )
+    query = request.META.get("QUERY_STRING", "")
+    response = HttpResponsePermanentRedirect(f"{target}?{query}" if query else target)
+    response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
+    return response
+
+
+def _no_store_plain(response: HttpResponse) -> HttpResponse:
+    response["Cache-Control"] = "no-store, max-age=0"
+    return response
+
+
+def faq_course(request: HttpRequest, course_slug: str) -> HttpResponse:
+    """The retired per-course FAQ address: one hop to the course's FAQ home.
+
+    Old links named `/faq/<course>.html`.  The questions now live on the
+    course's FAQ modules, so every old address 301s to the FAQ home, whose
+    own script forwards a surviving `#<question id>` or `#section-<id>`
+    fragment to the module page that holds it.
+    """
+
+    course = faq_course_data(course_slug)
+    if course is None:
+        raise Http404("FAQ course is unavailable.")
+    return _faq_redirect(request, course["public_path"])
 
 
 @require_safe

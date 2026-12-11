@@ -1,0 +1,146 @@
+{% extends "core/content_page.html" %}
+{% load seo %}
+{% comment %}
+  One course's FAQ home (content.review_views.course_faq).  Its one goal is
+  that a reader finds the answer to a question: the header holds the search
+  row, the page's primary action, and the content band lists the course's FAQ
+  modules, each a page of its own (course_faq_module.html).  A `?q=` request
+  replaces the list with the results.  No question is rendered on this page.
+{% endcomment %}
+
+{% block document_title %}
+  {{ seo_title }}
+{% endblock %}
+
+{% block metadata %}
+  {% canonical_link canonical_url %}
+  <meta name="description" content="{{ seo_description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DataTalks.Club">
+  <meta property="og:title" content="{{ seo_title }}">
+  <meta property="og:description" content="{{ seo_description }}">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:site" content="@DataTalksClub">
+  <meta name="twitter:title" content="{{ seo_title }}">
+  <meta name="twitter:description" content="{{ seo_description }}">
+  {% comment %}
+    A results page is one reader's own query: it is linked from nowhere, so
+    it is not indexed.
+  {% endcomment %}
+  {% if faq_query %}
+    <meta name="robots" content="noindex, follow">
+  {% endif %}
+{% endblock %}
+
+{% block page_styles %}
+  {% include "review/_course_faq_styles.html" %}
+{% endblock %}
+
+{% block head_extra %}
+  {% if structured_data %}
+    <script type="application/ld+json">
+      {{ structured_data|safe }}
+    </script>
+  {% endif %}
+{% endblock %}
+
+{% block header_attributes %}
+  aria-labelledby="course-faq-heading"
+{% endblock %}
+
+{% block page_header %}
+  {% include "review/_course_faq_header.html" with faq_course=faq_course course_family_slug=course_family_slug faq_query=faq_query breadcrumb_trail=breadcrumb_trail only %}
+{% endblock %}
+
+{% block page_content %}
+  {% if faq_query %}
+    <section aria-labelledby="course-faq-results-heading">
+      <div class="band-head">
+        <div>
+          {% if faq_results %}
+            <h2 id="course-faq-results-heading" class="course-faq-results-heading">
+              {{ faq_results|length }} result{{ faq_results|length|pluralize }} for &ldquo;{{ faq_query }}&rdquo;
+            </h2>
+          {% else %}
+            <h2 id="course-faq-results-heading" class="course-faq-results-heading">
+              No results for &ldquo;{{ faq_query }}&rdquo;
+            </h2>
+            <p>Try fewer or shorter words, or open a module below.</p>
+          {% endif %}
+        </div>
+      </div>
+      {% if faq_results %}
+        <div class="row-list">
+          {% for result in faq_results %}
+            <article class="list-row course-faq-result">
+              <div class="course-faq-result-body">
+                <p class="mono-note course-faq-result-module">
+                  <a href="{{ result.module_path }}">{{ result.module_name }}</a>
+                </p>
+                <h3 class="course-faq-result-title">
+                  <a href="{{ result.url }}">{{ result.question_html|safe }}</a>
+                </h3>
+                {% if result.snippet_html %}
+                  <p class="course-faq-result-snippet">
+                    {{ result.snippet_html|safe }}
+                  </p>
+                {% endif %}
+              </div>
+            </article>
+          {% endfor %}
+        </div>
+      {% endif %}
+      <p class="band-more">
+        <a class="band-link" href="{{ faq_course.public_path }}">Clear search →</a>
+      </p>
+    </section>
+  {% endif %}
+  {% if not faq_query or not faq_results %}
+    <section aria-labelledby="course-faq-modules-heading">
+      <div class="band-head">
+        <div>
+          <h2 id="course-faq-modules-heading">Browse by module</h2>
+        </div>
+      </div>
+      {% comment %}
+        The module list is navigation, and it stays an ordered list because
+        the modules read in order; role="list" keeps those semantics after the
+        design system removes the markers.
+      {% endcomment %}
+      <nav aria-label="FAQ modules">
+        <ol class="row-list course-faq-modules" role="list">
+          {% for section in faq_sections %}
+            <li class="list-row">
+              <a href="{{ section.path }}">{{ section.name }}</a>
+              <span class="mono-note course-faq-module-count">
+                {{ section.question_count }} question{{ section.question_count|pluralize }}
+              </span>
+            </li>
+          {% endfor %}
+        </ol>
+      </nav>
+    </section>
+  {% endif %}
+{% endblock %}
+
+{% block page_scripts %}
+  {% comment %}
+    An old link named one question (`/faq/<course>.html#<id>`).  Its redirect
+    keeps the fragment, but the question now lives on its module page, so this
+    index of question ids by module forwards such a fragment, and an old
+    `#section-<id>` link, to the page that holds it.  A fragment that names
+    something on this page, or nothing known, is left alone.
+  {% endcomment %}
+  {{ faq_question_index|json_script:"course-faq-question-index" }}
+  <script>
+    (function () {
+      var hash = location.hash.slice(1);
+      if (!hash || document.getElementById(hash)) return;
+      var index = JSON.parse(document.getElementById("course-faq-question-index").textContent);
+      var modules = Object.keys(index);
+      var module = modules.find(function (id) { return index[id].indexOf(hash) !== -1 || "section-" + id === hash; });
+      if (module) location.replace("{{ faq_course.public_path }}/" + module + "#" + hash);
+    })();
+  </script>
+{% endblock %}

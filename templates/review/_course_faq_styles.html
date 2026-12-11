@@ -1,0 +1,78 @@
+{% comment %}
+  The course FAQ's two pages (course_faq.html, course_faq_module.html) share
+  these rules.  Everything visual is a shared primitive -- .hero-split,
+  .page-title, .prose-lede, .search-row, .band-head, .band-more,
+  .row-list/.list-row, .mono-note and the FAQ list (core/_faq.html) -- so what
+  follows is only these two pages' own layout.
+{% endcomment %}
+
+/* The header's stack follows the spacing roles (design-system.md): the grid's
+   row gap is the tight step, and the title and its line add the difference up
+   to an eyebrow (trail to h1) and a stack (h1 to lede). */
+.course-faq-header {
+  display: grid;
+  row-gap: var(--space-tight);
+}
+
+.course-faq-header h1 {
+  margin-top: var(--space-1);
+}
+
+.course-faq-header .prose-lede {
+  margin-top: var(--space-2);
+}
+
+/* The search row is the page's one primary action: a head below the words
+   above it, the way a hero's actions sit. */
+.course-faq-search {
+  margin-top: var(--space-3);
+}
+
+/* The rows sit on the lavender ground, where the shared muted tone does not
+   clear 4.5:1 in the dark theme; the count takes the body tone. */
+.course-faq-module-count {
+  color: var(--body-text);
+}
+
+/* One result: the module it comes from, the question (the link), then a
+   short excerpt of the answer. */
+.course-faq-result-body {
+  display: grid;
+  row-gap: var(--space-tight);
+}
+
+.course-faq-result-snippet {
+  color: var(--body-text);
+  font-size: 0.92rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* A matched term is ink on a tint: the link's indigo on this ground measures
+   4.11:1 and fails AA.  The question stays a link, so the marked word is
+   still visibly part of it. */
+.course-faq-result mark {
+  background: var(--lavender-deep);
+  border-radius: var(--radius-sm);
+  box-decoration-break: clone;
+  color: var(--ink);
+  padding-inline: 0.1em;
+}
+
+/* A long query is quoted in the heading; it wraps rather than pushes the
+   column sideways. */
+.course-faq-results-heading {
+  overflow-wrap: anywhere;
+}
+
+/* The steps to the neighbouring modules share the reading column of the FAQ
+   list above them, so both blocks keep one left edge.  A step's first column
+   is the direction, its second the module. */
+.course-faq-module-nav {
+  margin-inline: auto;
+  max-width: var(--reading-width);
+}
+
+.course-faq-module-steps {
+  --row-cols: 5rem minmax(0, 1fr);
+}

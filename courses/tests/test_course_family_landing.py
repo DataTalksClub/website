@@ -1249,7 +1249,7 @@ class CourseFamilyFaqPreviewTests(TestCase):
         self.assertContains(response, "Questions before you start?")
         self.assertContains(response, first_question["question"])
         self.assertIn(render_faq_answer(first_question), body)
-        self.assertContains(response, 'href="/faq/machine-learning-zoomcamp.html"')
+        self.assertContains(response, 'href="/courses/ml-zoomcamp/faq"')
         self.assertContains(response, "See the full course FAQ")
         # The preview is bounded, not the whole document, however many
         # questions the real FAQ carries.

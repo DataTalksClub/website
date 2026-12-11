@@ -35,9 +35,9 @@ TRAILED = (
     "templates/events/qna/present.html",
     "templates/events/qna/cohost_gate.html",
     "templates/public/person_detail.html",
-    # Docs and FAQ.
+    # Docs and FAQ (the course FAQ's two pages draw theirs through one header).
     "templates/review/docs_detail.html",
-    "templates/review/faq_detail.html",
+    "templates/review/_course_faq_header.html",
     # Courses: family, cohort, curriculum, homework, projects, leaderboard.
     "courses/templates/courses/course_family.html",
     "courses/templates/courses/course.html",

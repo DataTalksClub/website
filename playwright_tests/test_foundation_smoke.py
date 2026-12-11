@@ -203,9 +203,22 @@ def test_docs_and_faq_root_trailing_slash_browser_contract(
     docs_asset = page.request.get(f"{origin}{docs_asset_path}")
     assert docs_asset.status == 200
 
-    faq_detail = page.goto(f"{origin}/faq/ai-dev-tools-zoomcamp.html", wait_until="networkidle")
-    assert faq_detail is not None and faq_detail.status == 200
+    faq_home = page.goto(f"{origin}/courses/ai-dev-tools-zoomcamp/faq", wait_until="networkidle")
+    assert faq_home is not None and faq_home.status == 200
     assert page.locator('a[href="/faq/"]').count() >= 1
+    faq_search = page.goto(
+        f"{origin}/courses/ai-dev-tools-zoomcamp/faq?q=modules", wait_until="networkidle"
+    )
+    assert faq_search is not None and faq_search.status == 200
+    faq_module = page.goto(
+        f"{origin}/courses/ai-dev-tools-zoomcamp/faq/synthetic-section-5",
+        wait_until="networkidle",
+    )
+    assert faq_module is not None and faq_module.status == 200
+    assert page.locator('a[href="/faq/"]').count() >= 1
+    retired = page.goto(f"{origin}/faq/ai-dev-tools-zoomcamp.html", wait_until="networkidle")
+    assert retired is not None and retired.status == 200
+    expect(page).to_have_url(f"{origin}/courses/ai-dev-tools-zoomcamp/faq")
     faq_courses = page.request.get(f"{origin}/faq/json/courses.json")
     assert faq_courses.status == 200
     faq_course = page.request.get(f"{origin}/faq/json/ai-dev-tools-zoomcamp.json")

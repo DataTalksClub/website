@@ -25,6 +25,9 @@ DIRECT_CHILDREN = (
     "courses/templates/homework/stats.html",
     "courses/templates/courses/_submission_page.html",
     "courses/templates/projects/_base.html",
+    # The course FAQ's two pages are ordinary content pages in the same shell.
+    "templates/review/course_faq.html",
+    "templates/review/course_faq_module.html",
     # The Academy's pages are ordinary content pages in the same shell.
     *(
         f"academy/templates/academy/{name}.html"

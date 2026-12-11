@@ -61,10 +61,12 @@ DESIGN_SYSTEM_TEMPLATES = (
     # share is the source-backed navigation from issue #176.
     "review/docs_home.html",
     "review/docs_detail.html",
-    # The FAQ hub and one course FAQ; the hub indexes the courses and the course
-    # page is the long question-and-answer document behind it.
+    # The FAQ hub, one course FAQ and one of its modules; the hub indexes the
+    # courses, the course FAQ searches them and lists its modules, and a module
+    # page is the question-and-answer list behind it.
     "review/faq_home.html",
-    "review/faq_detail.html",
+    "review/course_faq.html",
+    "review/course_faq_module.html",
     # The enrolled learner's own pages, below the course page: the course
     # dashboard, the per-course enrollment profile, the registration campaign
     # landing page, the year in review and one person's shareable copy of it,
@@ -252,10 +254,18 @@ class PublicPageFixtures(TestCase):
             # pages are two templates sharing one section tree.
             "docs index": reverse("docs-home"),
             "docs page": "/docs/courses/ai-dev-tools-zoomcamp/getting-started/",
-            # The FAQ hub and the smallest course FAQ below it, because the two
-            # are separate templates rather than one page in two states.
+            # The FAQ hub, the smallest course FAQ and one of its modules,
+            # because the three are separate templates rather than one page in
+            # several states.
             "faq index": reverse("faq-home"),
-            "faq course": reverse("faq-course", kwargs={"course_slug": "ai-dev-tools-zoomcamp"}),
+            "faq course": reverse("course_faq", kwargs={"course_slug": "ai-dev-tools-zoomcamp"}),
+            "faq module": reverse(
+                "course_faq_module",
+                kwargs={
+                    "course_slug": "ai-dev-tools-zoomcamp",
+                    "section_id": "synthetic-section-5",
+                },
+            ),
             # All three legal documents, because they share one base and a page
             # that overrides a block can still lose the shell in one branch.
             "terms": reverse("terms"),
@@ -446,6 +456,7 @@ class DesignFiveAShellTests(PublicPageFixtures):
             "docs page",
             "faq index",
             "faq course",
+            "faq module",
         }
         for name, body in self.rendered_pages().items():
             with self.subTest(page=name):
@@ -484,6 +495,7 @@ class DesignFiveAShellTests(PublicPageFixtures):
             # publish, but no primary entry marks while they are open.
             "faq index": None,
             "faq course": None,
+            "faq module": None,
             # The legal documents sit under no navigation entry; the footer's own
             # Legal navigation is how a reader reaches them.
             "terms": None,

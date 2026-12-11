@@ -111,17 +111,46 @@ class PublicRouteAndSeoTests(TestCase):
                 self.assertEqual(head.headers["Location"], f"{final_path}?{query}")
                 self.assertEqual(self.client.post(alias_path).status_code, 405)
 
-        faq_detail = self.client.get("/faq/ai-dev-tools-zoomcamp.html")
+        faq_home = self.client.get("/courses/ai-dev-tools-zoomcamp/faq")
         match = re.search(
             r'<script type="application/ld\+json">\s*(.*?)\s*</script>',
-            faq_detail.content.decode(),
+            faq_home.content.decode(),
             re.DOTALL,
         )
         if match is None:
-            self.fail("FAQ detail does not emit JSON-LD")
+            self.fail("Course FAQ home does not emit JSON-LD")
         graph = json.loads(match.group(1))["@graph"]
         breadcrumb = next(item for item in graph if item["@type"] == "BreadcrumbList")
         self.assertEqual(breadcrumb["itemListElement"][1]["item"], "https://datatalks.club/faq/")
+        self.assertEqual(
+            [element["item"] for element in breadcrumb["itemListElement"]],
+            [
+                "https://datatalks.club/",
+                "https://datatalks.club/faq/",
+                "https://datatalks.club/courses/ai-dev-tools-zoomcamp/faq",
+            ],
+        )
+
+        faq_module = self.client.get("/courses/ai-dev-tools-zoomcamp/faq/synthetic-section-5")
+        self.assertEqual(faq_module.status_code, 200)
+        module_match = re.search(
+            r'<script type="application/ld\+json">\s*(.*?)\s*</script>',
+            faq_module.content.decode(),
+            re.DOTALL,
+        )
+        if module_match is None:
+            self.fail("Course FAQ module does not emit JSON-LD")
+        module_graph = json.loads(module_match.group(1))["@graph"]
+        module_breadcrumb = next(item for item in module_graph if item["@type"] == "BreadcrumbList")
+        self.assertEqual(
+            [element["item"] for element in module_breadcrumb["itemListElement"]],
+            [
+                "https://datatalks.club/",
+                "https://datatalks.club/faq/",
+                "https://datatalks.club/courses/ai-dev-tools-zoomcamp/faq",
+                "https://datatalks.club/courses/ai-dev-tools-zoomcamp/faq/synthetic-section-5",
+            ],
+        )
 
         for section, root in (("docs", "/docs/"), ("faq", "/faq/")):
             with self.subTest(section=section):
@@ -150,6 +179,36 @@ class PublicRouteAndSeoTests(TestCase):
         document = ElementTree.fromstring(response.content)
         locations = {node.text or "" for node in document.findall("s:url/s:loc", SITEMAP_NAMESPACE)}
         self.assertEqual(locations, {f"https://datatalks.club{path}" for path in expected_paths})
+
+    def test_faq_sitemap_enumerates_the_hub_every_home_and_every_module(self) -> None:
+        """F2: the FAQ sitemap lists the hub, each course home and each module page.
+
+        The read model the sitemap draws is the single source: a hand-picked
+        pair of homes drifts as courses gain or lose FAQ documents.
+        """
+
+        from content.faq_data import faq_courses
+
+        expected_paths = {"/faq/"}
+        for course in faq_courses():
+            expected_paths.add(course["public_path"])
+            expected_paths.update(section["path"] for section in course["sections"])
+        self.assertGreater(len(expected_paths), 2)
+
+        response = self.client.get("/sitemaps/faq.xml")
+        self.assertEqual(response.status_code, 200)
+        document = ElementTree.fromstring(response.content)
+        locations = [node.text or "" for node in document.findall("s:url/s:loc", SITEMAP_NAMESPACE)]
+        self.assertEqual(locations.count("https://datatalks.club/faq/"), 1)
+        self.assertNotIn("https://datatalks.club/faq", locations)
+        self.assertEqual(
+            set(locations), {f"https://datatalks.club{path}" for path in expected_paths}
+        )
+        first_course = faq_courses()[0]
+        self.assertIn(f"https://datatalks.club{first_course['public_path']}", set(locations))
+        self.assertIn(
+            f"https://datatalks.club{first_course['sections'][0]['path']}", set(locations)
+        )
 
     def test_explicit_hub_redirects_are_permanent_one_hop_and_query_preserving(self) -> None:
         redirects = {
@@ -476,7 +535,7 @@ class PublicRouteAndSeoTests(TestCase):
             "This page is maintained on",
         }
         for path in (
-            "/faq/ai-dev-tools-zoomcamp.html",
+            "/courses/ai-dev-tools-zoomcamp/faq",
             "/slack",
         ):
             with self.subTest(path=path):

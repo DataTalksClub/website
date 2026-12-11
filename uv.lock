@@ -482,6 +482,7 @@ dependencies = [
     { name = "segno" },
     { name = "urllib3" },
     { name = "whitenoise" },
+    { name = "zerosearch" },
 ]
 
 [package.dev-dependencies]
@@ -522,6 +523,7 @@ requires-dist = [
     { name = "segno", specifier = ">=1.6,<2" },
     { name = "urllib3", specifier = ">=2.8,<3" },
     { name = "whitenoise", specifier = ">=6.9,<7" },
+    { name = "zerosearch", specifier = ">=0.5,<0.6" },
 ]
 
 [package.metadata.requires-dev]
@@ -1327,4 +1329,13 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/cb/2a/55b3f3a4ec326cd077c1c3defeee656b9298372a69229134d930151acd01/whitenoise-6.12.0.tar.gz", hash = "sha256:f723ebb76a112e98816ff80fcea0a6c9b8ecde835f8ddda25df7a30a3c2db6ad", size = 26841, upload-time = "2026-02-27T00:05:42.028Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/db/eb/d5583a11486211f3ebd4b385545ae787f32363d453c19fffd81106c9c138/whitenoise-6.12.0-py3-none-any.whl", hash = "sha256:fc5e8c572e33ebf24795b47b6a7da8da3c00cff2349f5b04c02f28d0cc5a3cc2", size = 20302, upload-time = "2026-02-27T00:05:40.086Z" },
+]
+
+[[package]]
+name = "zerosearch"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/32/db/2c1beb705254a166cec3a4a872c6d53382ac36f4c912e02f7c62730b4339/zerosearch-0.5.0.tar.gz", hash = "sha256:113c9a1805c8656a8cd82fa35677cbfa75c000833cb2ce34a9f20027eef9bc87", size = 75130, upload-time = "2026-07-02T08:04:51.415Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/76/5b/f4ec7976778dec19abbbe791155010d8b4681405385397b9809ce2bed586/zerosearch-0.5.0-py3-none-any.whl", hash = "sha256:5ddef71abf94b6a2b1e09881e99d80099c389a8458ee80ece7352e478f20b7d8", size = 10715, upload-time = "2026-07-02T08:04:50.342Z" },
 ]

@@ -17,16 +17,18 @@ from content.faq_data import (
     FAQ_ENGINE_SOURCE_SLUG,
     _faq_course_markdown,
     _faq_synced_catalogue,
+    _rendered_faq_module,
     _rendered_faq_sections,
     faq_course_for_family_slug,
     faq_courses,
+    faq_module_path,
     faq_questions,
     render_faq_answer,
+    rendered_faq_module,
     rendered_faq_preview_questions,
     rendered_faq_sections,
 )
 from content.models import SyncedDocument
-from content.review_views import _clear_faq_detail_local_cache
 from core.ttl_cache import clear_all_ttl_caches, invalidate_ttl_caches_for_model
 
 
@@ -67,7 +69,7 @@ class FaqRoutesTests(TestCase):
             self.assertContains(response, escape(course["name"]))
             self.assertContains(response, f'href="{course["public_path"]}"')
 
-    def test_course_pages_render_every_question_with_canonical_and_faq_json_ld(self) -> None:
+    def test_course_faq_homes_list_modules_with_canonical_and_breadcrumb_json_ld(self) -> None:
         for course in faq_courses():
             with self.subTest(course=course["slug"]):
                 response = self.client.get(course["public_path"])
@@ -77,13 +79,124 @@ class FaqRoutesTests(TestCase):
                     response,
                     f'<link rel="canonical" href="https://datatalks.club{course["public_path"]}">',
                 )
-                self.assertContains(response, '"@type": "FAQPage"')
-                self.assertNotIn("c8da1deea9e24945922702994de101dd90a5380a", body)
+                self.assertContains(
+                    response,
+                    f'<meta property="og:url" content="https://datatalks.club{course["public_path"]}">',
+                )
+                self.assertContains(response, '"@type": "BreadcrumbList"')
+                self.assertNotContains(response, '"@type": "FAQPage"')
+                self.assertContains(response, 'id="course-faq-query"')
+                for section in course["sections"]:
+                    self.assertContains(response, f'href="{section["path"]}"')
+                    self.assertContains(response, escape(section["name"]))
+                # No question is drawn on the home: each keeps its own module page.
                 for question in faq_questions(course):
-                    self.assertIn(f'id="{question["id"]}"', body)
-                    self.assertIn(escape(question["question"]), body)
+                    self.assertNotIn(f'id="{question["id"]}"', body)
                 self.assertEqual(self.client.head(course["public_path"]).status_code, 200)
                 self.assertEqual(self.client.post(course["public_path"]).status_code, 405)
+
+    def test_course_faq_modules_render_every_question_with_canonical_and_faq_json_ld(
+        self,
+    ) -> None:
+        for course in faq_courses():
+            for section in course["sections"]:
+                with self.subTest(course=course["slug"], section=section["id"]):
+                    response = self.client.get(section["path"])
+                    self.assertEqual(response.status_code, 200)
+                    body = response.content.decode()
+                    self.assertContains(
+                        response,
+                        f'<link rel="canonical" href="https://datatalks.club{section["path"]}">',
+                    )
+                    self.assertContains(response, '"@type": "FAQPage"')
+                    self.assertContains(response, '"@type": "BreadcrumbList"')
+                    self.assertIn(f'id="section-{section["id"]}"', body)
+                    self.assertNotIn("c8da1deea9e24945922702994de101dd90a5380a", body)
+                    for question in section["questions"]:
+                        self.assertIn(f'id="{question["id"]}"', body)
+                        self.assertIn(escape(question["question"]), body)
+                    self.assertEqual(self.client.head(section["path"]).status_code, 200)
+                    self.assertEqual(self.client.post(section["path"]).status_code, 405)
+
+    def test_course_faq_modules_link_to_their_siblings(self) -> None:
+        course = next(course for course in faq_courses() if course["slug"] == "llm-zoomcamp")
+        sections = course["sections"]
+        self.assertGreater(len(sections), 2)
+        middle = self.client.get(sections[1]["path"])
+        self.assertContains(middle, f'href="{sections[0]["path"]}"')
+        self.assertContains(middle, f'href="{sections[2]["path"]}"')
+        self.assertContains(middle, 'rel="prev"')
+        self.assertContains(middle, 'rel="next"')
+        first = self.client.get(sections[0]["path"])
+        self.assertNotContains(first, 'rel="prev"')
+        self.assertContains(first, 'rel="next"')
+        last = self.client.get(sections[-1]["path"])
+        self.assertContains(last, 'rel="prev"')
+        self.assertNotContains(last, 'rel="next"')
+
+    def test_legacy_course_urls_redirect_permanently_to_the_faq_home(self) -> None:
+        for course in faq_courses():
+            with self.subTest(course=course["slug"]):
+                legacy = f"/faq/{course['slug']}.html"
+                response = self.client.get(legacy, follow=False)
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response.headers["Location"], course["public_path"])
+                head = self.client.head(legacy, follow=False)
+                self.assertEqual(head.status_code, 301)
+                self.assertEqual(head.headers["Location"], course["public_path"])
+                self.assertEqual(self.client.post(legacy).status_code, 405)
+                queried = self.client.get(f"{legacy}?utm_source=audit", follow=False)
+                self.assertEqual(queried.status_code, 301)
+                self.assertEqual(
+                    queried.headers["Location"], f"{course['public_path']}?utm_source=audit"
+                )
+                followed = self.client.get(legacy, follow=True)
+                self.assertEqual(followed.status_code, 200)
+                self.assertEqual(followed.redirect_chain, [(course["public_path"], 301)])
+                # The slash spelling of the retired address redirects the same way.
+                slashed = self.client.get(f"/faq/{course['slug']}/", follow=False)
+                self.assertEqual(slashed.status_code, 301)
+                self.assertEqual(slashed.headers["Location"], course["public_path"])
+
+    def test_course_faq_slash_variants_redirect_to_the_canonical(self) -> None:
+        course = next(course for course in faq_courses() if course["slug"] == "llm-zoomcamp")
+        module_path = faq_module_path(course["slug"], course["sections"][0]["id"])
+        query = "utm_source=audit&q=codespaces"
+        for source, target in (
+            (f"{course['public_path']}/", course["public_path"]),
+            (f"{module_path}/", module_path),
+        ):
+            with self.subTest(source=source):
+                response = self.client.get(f"{source}?{query}", follow=False)
+                self.assertEqual(response.status_code, 301)
+                self.assertEqual(response.headers["Location"], f"{target}?{query}")
+                self.assertEqual(response.headers["Cache-Control"], "public, max-age=300")
+                head = self.client.head(f"{source}?{query}", follow=False)
+                self.assertEqual(head.status_code, 301)
+                self.assertEqual(head.headers["Location"], f"{target}?{query}")
+                self.assertEqual(head.content, b"")
+                self.assertEqual(self.client.post(source).status_code, 405)
+
+    def test_course_faq_search_returns_result_links_and_marks_results_noindex(self) -> None:
+        course = next(course for course in faq_courses() if course["slug"] == "llm-zoomcamp")
+        response = self.client.get(f"{course['public_path']}?q=codespaces")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<meta name="robots" content="noindex, follow">')
+        target = next(
+            question for question in faq_questions(course) if question["id"] == "aa310de435"
+        )
+        self.assertContains(response, f'href="{target["path"]}"')
+        # The plain home is indexable and lists the modules instead.
+        home = self.client.get(course["public_path"])
+        self.assertEqual(home.status_code, 200)
+        self.assertNotContains(home, '<meta name="robots"')
+        for section in course["sections"]:
+            self.assertContains(home, f'href="{section["path"]}"')
+        # A query with no hits is still a 200 with the modules to fall back on.
+        empty = self.client.get(f"{course['public_path']}?q=zzzznoresult")
+        self.assertEqual(empty.status_code, 200)
+        self.assertContains(empty, "No results")
+        self.assertContains(empty, '<meta name="robots" content="noindex, follow">')
 
     def test_course_json_feeds_match_the_legacy_schema(self) -> None:
         courses_response = self.client.get("/faq/json/courses.json")
@@ -129,14 +242,14 @@ class FaqRoutesTests(TestCase):
             question for question in faq_questions(course) if question["id"] == "58586a16a6"
         )
         self.assertIn("{% macro", question["answer"])
-        response = self.client.get(course["public_path"])
+        response = self.client.get(faq_module_path("data-engineering-zoomcamp", "templating"))
         body = response.content.decode()
         self.assertIn("{% macro", body)
         self.assertIn("{%- endmacro %}", body)
 
-    def test_same_course_source_references_render_as_canonical_faq_fragments(self) -> None:
+    def test_same_source_course_references_render_as_canonical_faq_permalinks(self) -> None:
         course = next(course for course in faq_courses() if course["slug"] == "llm-zoomcamp")
-        questions = {question["id"]: question for question in faq_questions(course)}
+        by_id = {question["id"]: question for question in faq_questions(course)}
         cases = (
             (
                 "830f3d2018",
@@ -159,10 +272,10 @@ class FaqRoutesTests(TestCase):
         )
         for source_id, target_id, reference, label in cases:
             with self.subTest(source_id=source_id):
-                self.assertIn(f"]({reference})", questions[source_id]["answer"])
-                rendered = render_faq_answer(questions[source_id])
+                self.assertIn(f"]({reference})", by_id[source_id]["answer"])
+                rendered = render_faq_answer(by_id[source_id])
                 self.assertIn(
-                    f'<a href="/faq/llm-zoomcamp.html#{target_id}">{label}</a>',
+                    f'<a href="{by_id[target_id]["path"]}">{label}</a>',
                     rendered,
                 )
 
@@ -192,9 +305,10 @@ class FaqRoutesTests(TestCase):
             )
         )
         rendered = render_faq_answer({**question, "answer": answer})
-        self.assertIn('href="/faq/llm-zoomcamp.html#aa310de435">filename</a>', rendered)
-        self.assertIn('href="/faq/llm-zoomcamp.html#649c280e6d">nested</a>', rendered)
-        self.assertIn('href="/faq/llm-zoomcamp.html#152af39a53">slug</a>', rendered)
+        module_path = faq_module_path("llm-zoomcamp", "cross-references")
+        self.assertIn(f'href="{module_path}#aa310de435">filename</a>', rendered)
+        self.assertIn(f'href="{module_path}#649c280e6d">nested</a>', rendered)
+        self.assertIn(f'href="{module_path}#152af39a53">slug</a>', rendered)
         for reference in (
             "999_unknown.md",
             other_question["source_path"].rsplit("/", 1)[-1],
@@ -266,7 +380,7 @@ class FaqRoutesTests(TestCase):
         response = self.client.get(image["public_path"])
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "image/png")
-        page = self.client.get(course["public_path"])
+        page = self.client.get(question["path"].split("#")[0])
         self.assertContains(page, image["public_path"])
         self.assertEqual(
             self.client.get("/faq/images/mlops-zoomcamp/not-referenced.png").status_code,
@@ -405,11 +519,15 @@ class FaqRoutesTests(TestCase):
                 self.assertEqual(self.client.get(f"/faq/json/{slug}.json").content, before)
 
     def test_unknown_faq_records_are_404(self) -> None:
+        llm = next(course for course in faq_courses() if course["slug"] == "llm-zoomcamp")
         for path in (
             "/faq/missing-course.html",
+            "/faq/missing-course/",
             "/faq/json/missing-course.json",
             "/faq/images/missing-course/asset.png",
             "/faq/assets/missing-course/asset.png",
+            "/courses/missing-course/faq",
+            f"{llm['public_path']}/missing-section",
         ):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 404)
@@ -441,42 +559,53 @@ class FaqPreRenderCacheTests(TestCase):
     def setUp(self) -> None:
         super().setUp()
         clear_all_ttl_caches()
-        _clear_faq_detail_local_cache()
+        _faq_synced_catalogue.cache_clear()
+        _rendered_faq_sections.cache_clear()
+        _rendered_faq_module.cache_clear()
+        _faq_course_markdown.cache_clear()
         cache.clear()
         self.addCleanup(clear_all_ttl_caches)
-        self.addCleanup(_clear_faq_detail_local_cache)
+        self.addCleanup(_faq_synced_catalogue.cache_clear)
+        self.addCleanup(_rendered_faq_sections.cache_clear)
+        self.addCleanup(_rendered_faq_module.cache_clear)
+        self.addCleanup(_faq_course_markdown.cache_clear)
         self.addCleanup(cache.clear)
 
-    def test_course_page_reuses_prerendered_html_without_reparsing_markdown(self) -> None:
+    def test_module_page_reuses_prerendered_html_without_reparsing_markdown(self) -> None:
         slug = "data-engineering-zoomcamp"
-        path = f"/faq/{slug}.html"
-
-        first_sections = rendered_faq_sections(slug)
-        self.assertTrue(first_sections)
-        first_question = first_sections[0]["questions"][0]
+        module = rendered_faq_module(slug, "templating")
+        self.assertIsNotNone(module)
+        assert module is not None
+        path = module["path"]
+        self.assertTrue(module["questions"])
+        first_question = module["questions"][0]
         self.assertIn("answer_html", first_question)
         self.assertIn("answer_text", first_question)
         self.assertTrue(first_question["answer_html"])
         self.assertTrue(first_question["answer_text"])
 
         with patch("content.faq_data.render_faq_answer", side_effect=AssertionError("re-parsed")):
-            second_sections = rendered_faq_sections(slug)
+            second_module = rendered_faq_module(slug, "templating")
             response = self.client.get(path)
 
         self.assertEqual(response.status_code, 200)
-        self.assertIs(first_sections, second_sections)
+        self.assertIs(module, second_module)
         self.assertContains(response, first_question["answer_html"], html=False)
 
     def test_cache_invalidates_when_faq_sync_stamp_changes(self) -> None:
         slug = "data-engineering-zoomcamp"
-        path = f"/faq/{slug}.html"
-
-        # Warm full sections, preview, and rendered body caches at the initial stamp.
         before_sections = rendered_faq_sections(slug)
+        section_id = before_sections[0]["id"]
+        path = faq_module_path(slug, section_id)
+
+        # Warm full sections, the module, the preview, and the rendered page
+        # at the initial stamp.
+        before_module = rendered_faq_module(slug, section_id)
         before_preview = rendered_faq_preview_questions(slug, 2)
         before_response = self.client.get(path)
         self.assertEqual(before_response.status_code, 200)
         self.assertTrue(before_sections)
+        self.assertIsNotNone(before_module)
         self.assertTrue(before_preview)
         self.assertNotIn(
             "Updated synced FAQ marker", before_sections[0]["questions"][0]["answer_html"]
@@ -504,9 +633,12 @@ class FaqPreRenderCacheTests(TestCase):
         invalidate_ttl_caches_for_model(SyncedDocument)
 
         after_sections = rendered_faq_sections(slug)
+        after_module = rendered_faq_module(slug, section_id)
         after_preview = rendered_faq_preview_questions(slug, 2)
         response = self.client.get(path)
 
+        self.assertIsNotNone(after_module)
+        assert after_module is not None
         self.assertEqual(response.status_code, 200)
         self.assertIn(
             "Updated synced FAQ marker with <strong>bold</strong> detail.",
@@ -518,6 +650,10 @@ class FaqPreRenderCacheTests(TestCase):
         )
         self.assertIn(
             "Updated synced FAQ marker with <strong>bold</strong> detail.",
+            after_module["questions"][0]["answer_html"],
+        )
+        self.assertIn(
+            "Updated synced FAQ marker with <strong>bold</strong> detail.",
             after_preview[0][0]["answer_html"],
         )
         self.assertContains(
@@ -525,77 +661,29 @@ class FaqPreRenderCacheTests(TestCase):
             "Updated synced FAQ marker with <strong>bold</strong> detail.",
         )
 
-    def test_cold_worker_reuses_shared_cache_body_byte_identically(self) -> None:
-        slug = "data-engineering-zoomcamp"
-        path = f"/faq/{slug}.html"
-
-        first = self.client.get(path)
-        self.assertEqual(first.status_code, 200)
-        self.assertIn(f"https://datatalks.club{path}#", first.content.decode("utf-8"))
-
-        # Simulate a fresh worker after restart: drop all process-local caches
-        # while keeping the shared Django cache (Redis in production) populated.
-        _clear_faq_detail_local_cache()
-        _faq_synced_catalogue.cache_clear()
-        _rendered_faq_sections.cache_clear()
-        _faq_course_markdown.cache_clear()
-
-        with (
-            patch("content.faq_data.render_faq_answer", side_effect=AssertionError("re-parsed")),
-            patch(
-                "content.faq_data._rendered_faq_sections",
-                side_effect=AssertionError("rebuilt sections"),
-            ),
-            patch(
-                "content.faq_data._faq_synced_catalogue",
-                side_effect=AssertionError("loaded full FAQ JSONB"),
-            ),
-            patch(
-                "content.review_views.render_to_string",
-                side_effect=AssertionError("re-rendered body fragment"),
-            ),
-        ):
-            second = self.client.get(path)
-
-        self.assertEqual(second.status_code, 200)
-        self.assertEqual(second.content, first.content)
-
-    def test_shared_body_cache_is_keyed_by_the_release(self) -> None:
-        """A deploy that changes the FAQ markup never serves the old body.
-
-        2026-12-09: the FAQ items became <details>, but /faq/<course> kept the
-        open markup from the shared cache, keyed only by the content stamp.
-        """
-        from dataclasses import replace
-
-        from django.conf import settings
-
-        from content.review_views import _faq_detail_cache_key
-
-        stamp = (1, "stamp")
-        before = _faq_detail_cache_key(stamp, "x", "https://datatalks.club")
-        identity = replace(settings.RUNTIME_IDENTITY, source_sha="a" * 40)
-        with self.settings(RUNTIME_IDENTITY=identity):
-            after = _faq_detail_cache_key(stamp, "x", "https://datatalks.club")
-        self.assertNotEqual(before, after)
+    def test_rendered_module_covers_one_section_and_misses_unknown_records(self) -> None:
+        module = rendered_faq_module("llm-zoomcamp", "cross-references")
+        self.assertIsNotNone(module)
+        assert module is not None
+        self.assertEqual(module["path"], faq_module_path("llm-zoomcamp", "cross-references"))
+        self.assertEqual(module["question_count"], len(module["questions"]))
+        self.assertEqual(
+            [question["id"] for question in module["questions"]],
+            ["aa310de435", "152af39a53", "649c280e6d", "830f3d2018", "8e21752415", "d8b28c47a0"],
+        )
+        for question in module["questions"]:
+            self.assertEqual(question["path"], f"{module['path']}#{question['id']}")
+        self.assertIsNone(rendered_faq_module("llm-zoomcamp", "no-such-section"))
+        self.assertIsNone(rendered_faq_module("no-such-course", "cross-references"))
 
     def test_warm_request_hits_local_cache_within_tight_query_budget(self) -> None:
-        slug = "data-engineering-zoomcamp"
-        path = f"/faq/{slug}.html"
+        path = faq_module_path("data-engineering-zoomcamp", "templating")
 
         first = self.client.get(path)
         self.assertEqual(first.status_code, 200)
 
         with (
             patch("content.faq_data.render_faq_answer", side_effect=AssertionError("re-parsed")),
-            patch(
-                "content.review_views.render_to_string",
-                side_effect=AssertionError("re-rendered body fragment"),
-            ),
-            patch(
-                "content.review_views.cache.get",
-                side_effect=AssertionError("hit shared cache on warm worker"),
-            ),
             CaptureQueriesContext(connection) as queries,
         ):
             second = self.client.get(path)

@@ -36,7 +36,7 @@ PHASE1_301_REDIRECTS: tuple[tuple[str, str], ...] = (
         "/blog/datatalks.club/blog/free-data-engineering-courses.html",
         "/blog/free-data-engineering-courses.html",
     ),
-    ("/faq/data-engineering-zoomcamp/", "/faq/data-engineering-zoomcamp.html"),
+    ("/faq/data-engineering-zoomcamp/", "/courses/de-zoomcamp/faq"),
     ("/courses/machine-learning-zoomcamp.html", "/courses/ml-zoomcamp"),
     ("/courses/ml-zoomcamp.html", "/courses/ml-zoomcamp"),
     ("/blog/ml-zoomcamp.html", "/blog/machine-learning-zoomcamp.html"),

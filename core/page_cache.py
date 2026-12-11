@@ -179,7 +179,8 @@ CACHEABLE_VIEWS = frozenset(
         "content.review_views.docs_home",
         "content.review_views.docs_page",
         "content.review_views.faq_home",
-        "content.review_views.faq_course",
+        "content.review_views.course_faq",
+        "content.review_views.course_faq_module",
         "content.review_views.slack",
         "courses.views.course_list.course_list",
         "courses.views.site_project_gallery.site_project_gallery_view",
@@ -420,7 +421,8 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     ),
     "content.review_views.docs_page": (KNOWLEDGE_BASE_FAMILY,),
     "content.review_views.faq_home": (),
-    "content.review_views.faq_course": (COURSE_CATALOGUE_FAMILY,),
+    "content.review_views.course_faq": (COURSE_CATALOGUE_FAMILY,),
+    "content.review_views.course_faq_module": (COURSE_CATALOGUE_FAMILY,),
     "academy.views.page": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
     # Module pages resolve to ``courses.views.course.course_view`` (it owns
     # the two-segment shape) and keep every family.
@@ -1096,7 +1098,8 @@ COUNT_FREE_VIEWS = frozenset(
         "content.review_views.docs_home",
         "content.review_views.docs_page",
         "content.review_views.faq_home",
-        "content.review_views.faq_course",
+        "content.review_views.course_faq",
+        "content.review_views.course_faq_module",
         "content.review_views.slack",
         "core.views.sponsors",
         "core.views.tour",
@@ -1448,7 +1451,7 @@ QUERY_READ_KEYS: dict[str, frozenset[str]] = {
     "content.public_views.wiki_detail": frozenset(),
     "content.review_views.docs_page": frozenset(),
     "content.review_views.faq_home": frozenset(),
-    "content.review_views.faq_course": frozenset(),
+    "content.review_views.course_faq_module": frozenset(),
     # ``?join=1`` renders the private Join Slack panel (intake 2955fb98): the
     # view reads it, so it must bypass the shared page and never be dropped.
     "content.review_views.slack": frozenset({"join"}),

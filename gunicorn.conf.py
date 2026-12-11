@@ -229,7 +229,8 @@ WARMUP_TEMPLATES = (
     "public/person_detail.html",
     "public/wiki_hub.html",
     "public/wiki_detail.html",
-    "review/faq_detail.html",
+    "review/course_faq.html",
+    "review/course_faq_module.html",
     "404.html",
 )
 

@@ -77,7 +77,7 @@ OFF_PATHS = (
     "/courses/ml-zoomcamp/",
     "/docs/courses/data-engineering-zoomcamp/",
     "/docs/courses/zoomcamp-logistics/",
-    "/faq/data-engineering-zoomcamp.html",
+    "/courses/de-zoomcamp/faq",
     "/events",
     "/events/",
     "/events/past",

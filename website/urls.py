@@ -295,6 +295,7 @@ urlpatterns = [
         name="faq-asset",
     ),
     path("faq/<slug:course_slug>.html", review_views.faq_course, name="faq-course"),
+    path("faq/<slug:course_slug>/", review_views.faq_course, name="faq-course-slash"),
     path("slack", review_views.slack, name="slack"),
     path("joinslack", public_views.permanent_public_redirect, {"target": "/slack"}),
     path("slack.html", public_views.permanent_public_redirect, {"target": "/slack"}),
@@ -473,6 +474,32 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": "/courses/projects"},
         name="all-projects-slash-redirect",
+    ),
+    # A course's FAQ lives under its family: the FAQ home lists the course's
+    # modules (and answers `?q=` searches), and one page per module draws its
+    # questions.  Registered ahead of the family catch-all below (the same
+    # technique "courses" itself uses above), so a family is never mistaken
+    # for a course literally named "faq".
+    path(
+        "courses/<slug:course_slug>/faq",
+        review_views.course_faq,
+        name="course_faq",
+    ),
+    path(
+        "courses/<slug:course_slug>/faq/",
+        review_views.course_faq_slash_redirect,
+        {"section_id": None},
+        name="course-faq-slash-redirect",
+    ),
+    path(
+        "courses/<slug:course_slug>/faq/<slug:section_id>",
+        review_views.course_faq_module,
+        name="course_faq_module",
+    ),
+    path(
+        "courses/<slug:course_slug>/faq/<slug:section_id>/",
+        review_views.course_faq_slash_redirect,
+        name="course-faq-module-slash-redirect",
     ),
     path(
         "courses/",

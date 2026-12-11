@@ -51,9 +51,9 @@ _SANITIZER_CORPUS = (
 )
 
 _PUBLIC_ROUTE_CASES = (
-    ("/faq/data-engineering-zoomcamp.html", "Data Engineering Zoomcamp"),
-    ("/faq/mlops-zoomcamp.html", "MLOps Zoomcamp"),
-    ("/faq/llm-zoomcamp.html", "LLM Zoomcamp"),
+    ("/courses/de-zoomcamp/faq", "Data Engineering Zoomcamp"),
+    ("/courses/mlops-zoomcamp/faq", "MLOps Zoomcamp"),
+    ("/courses/llm-zoomcamp/faq", "LLM Zoomcamp"),
     ("/docs/activities/", "Activities"),
     ("/blog/ai-dev-tools-zoomcamp.html", "AI Dev Tools Zoomcamp"),
 )

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from events.queries import published_event_records
 
-from . import catalogue, wiki_reader
+from . import catalogue, faq_data, wiki_reader
 
 #: The routes the site serves regardless of what is published.
 FIXED_PATHS = frozenset(
@@ -30,7 +30,6 @@ FIXED_PATHS = frozenset(
         "/docs/",
         "/docs/courses/ai-dev-tools-zoomcamp/getting-started/",
         "/faq/",
-        "/faq/ai-dev-tools-zoomcamp.html",
         "/wiki/graph",
         "/wiki/search",
         "/wiki/special-pages",
@@ -49,6 +48,14 @@ def public_paths() -> tuple[str, ...]:
     """The fixed routes plus one path per published record, sorted."""
 
     paths = set(FIXED_PATHS) | set(WIKI_SPECIAL_PATHS)
+    # The course FAQ homes and their module pages are routes under the course
+    # family, read from the synced FAQ documents that publish them (an
+    # un-ingested database yields the fixed routes and nothing more).
+    if faq_data.faq_sync_stamp()[0]:
+        for course in faq_data.faq_courses():
+            paths.add(course["public_path"])
+            for section in course["sections"]:
+                paths.add(section["path"])
     for published in (
         catalogue.articles,
         catalogue.podcasts,

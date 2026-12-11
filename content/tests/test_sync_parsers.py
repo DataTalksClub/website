@@ -28,6 +28,7 @@ from django.conf import settings as settings_module
 from django.test import SimpleTestCase, TestCase
 from PIL import Image
 
+from content.faq_data import faq_course_path
 from content.media_store import (
     LocalMediaStore,
     MediaStoreUnavailable,
@@ -1241,7 +1242,7 @@ class FaqParserTests(_CheckoutCase):
             result = parser.upsert(items[0], source, media_store())
             self.assertEqual(result.action, "created")
             stored = SyncedDocument.objects.get(source=source, content_kind="faq")
-            self.assertEqual(stored.public_path, "/faq/test-zoomcamp.html")
+            self.assertEqual(stored.public_path, faq_course_path("test-zoomcamp"))
             self.assertEqual(
                 stored.record["sections"][0]["questions"][0]["images"][0]["path"],
                 "images/test-zoomcamp/first-q.png",

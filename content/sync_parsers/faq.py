@@ -1,9 +1,10 @@
 """FAQ parser: the course FAQ from ``DataTalksClub/faq``.
 
-One published document per course (the course is one public page at
-``/faq/<course>.html``), mirroring the reviewed FAQ import the staged
-pipeline carried (``scripts/prod/import_faq.py``).  The record carries the
-course's section tree -- section names and order from the course's
+One published document per course.  Its public pages are routes under the
+course family -- the FAQ home ``/courses/<family>/faq`` and one module page per
+section (``content.faq_data.faq_course_path``) -- mirroring the reviewed FAQ
+import the staged pipeline carried (``scripts/prod/import_faq.py``).  The record
+carries the course's section tree -- section names and order from the course's
 ``_metadata.yaml``, questions from ``_questions/<course>/<section>/`` sorted
 by their declared ``sort_order`` -- plus each question's raw markdown body
 and declared image list, so the reader keeps rendering the bodies at request
@@ -17,7 +18,7 @@ from community_base.content_sync.orchestration import UpsertResult
 from community_base.content_sync.parsers import SourceItem, register_parser
 
 from content import projection_helpers as builder
-from content.faq_data import _QUESTION_ID, _faq_question_slug
+from content.faq_data import _QUESTION_ID, _faq_question_slug, faq_course_path
 
 from . import base
 
@@ -48,7 +49,7 @@ class FaqParser:
             slug=record["course"],
             title=record["course_name"],
             summary="",
-            public_path=f"/faq/{record['course']}.html",
+            public_path=faq_course_path(record["course"]),
             source_path=record["source_path"],
             checksum=item.data["checksum"],
             record=record,

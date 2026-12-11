@@ -3301,7 +3301,11 @@ def _section_records(section: str) -> tuple[tuple[str, str], ...]:
             docs_records.append((public_path, ""))
         return tuple(docs_records)
     if section == "faq":
-        return (("/faq/", ""),) + tuple((course["public_path"], "") for course in faq_courses())
+        entries = [("/faq/", "")]
+        for faq in faq_courses():
+            entries.append((faq["public_path"], ""))
+            entries.extend((part["path"], "") for part in faq["sections"])
+        return tuple(entries)
     if section == "blog":
         return (("/blog", ""),) + tuple(
             (record["public_path"], record["published"][:10]) for record in catalogue.articles()

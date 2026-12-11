@@ -178,13 +178,44 @@ class CanonicalRouteTests(TestCase):
         self.assertEqual(self.client.get("/slack").status_code, 200)
         self.assertEqual(self.client.get("/slack.html")["Location"], "/slack")
 
+    def test_retired_faq_course_urls_redirect_to_the_faq_home(self) -> None:
+        query = "utm_source=newsletter.diversifytech.com&utm_medium=referral"
+        cases = (
+            ("/faq/machine-learning-zoomcamp.html", "/courses/ml-zoomcamp/faq"),
+            ("/faq/llm-zoomcamp.html", "/courses/llm-zoomcamp/faq"),
+            ("/faq/machine-learning-zoomcamp/", "/courses/ml-zoomcamp/faq"),
+        )
+        for alias, target in cases:
+            for method in ("GET", "HEAD"):
+                with self.subTest(alias=alias, method=method):
+                    response = self.client.generic(method, f"{alias}?{query}")
+                    self.assertEqual(response.status_code, 301)
+                    self.assertEqual(response["Location"], f"{target}?{query}")
+                    self.assertEqual(response["Cache-Control"], "public, max-age=300")
+                    if method == "HEAD":
+                        self.assertEqual(response.content, b"")
+            post_response = self.client.post(alias)
+            self.assertEqual(post_response.status_code, 405)
+            self.assertEqual(post_response["Allow"], "GET, HEAD")
+            self.assertEqual(post_response["Cache-Control"], "no-store, max-age=0")
+            self.assertEqual(post_response.content, b"")
+            final = self.client.get(alias, follow=True)
+            self.assertEqual(final.status_code, 200)
+            self.assertEqual(final.redirect_chain, [(target, 301)])
+        refused = self.client.get("/faq/llm-zoomcamp.html?preview_token=secret", follow=False)
+        self.assertEqual(refused.status_code, 400)
+        self.assertNotIn("Location", refused.headers)
+        for unknown in ("/faq/missing-course.html", "/faq/missing-course/"):
+            with self.subTest(unknown=unknown):
+                self.assertEqual(self.client.get(unknown).status_code, 404)
+
     def test_docs_and_faq_replace_legacy_slack_links_when_rendered(self) -> None:
         docs = self.client.get("/docs/general/slack/")
         self.assertEqual(docs.status_code, 200)
         self.assertNotIn("datatalks.club/slack.html", visible_html(docs))
         self.assertContains(docs, 'href="/slack"')
 
-        faq = self.client.get("/faq/machine-learning-zoomcamp.html")
+        faq = self.client.get("/courses/ml-zoomcamp/faq/slack-help")
         self.assertEqual(faq.status_code, 200)
         self.assertNotIn("datatalks.club/slack.html", visible_html(faq))
 
@@ -202,7 +233,10 @@ class CanonicalRouteTests(TestCase):
         self.assertNotContains(getting_started, "app.slack.com")
         self.assertContains(getting_started, 'href="/slack"')
 
-        for faq_path in ("/faq/machine-learning-zoomcamp.html", "/faq/llm-zoomcamp.html"):
+        for faq_path in (
+            "/courses/ml-zoomcamp/faq/slack-help",
+            "/courses/llm-zoomcamp/faq/slack-help",
+        ):
             with self.subTest(faq_path=faq_path):
                 faq = self.client.get(faq_path)
                 self.assertEqual(faq.status_code, 200)
@@ -210,7 +244,7 @@ class CanonicalRouteTests(TestCase):
                 self.assertNotContains(faq, "datatalks-club.slack.com")
                 self.assertContains(faq, 'href="/slack"')
 
-        untouched = self.client.get("/faq/data-engineering-zoomcamp.html")
+        untouched = self.client.get("/courses/de-zoomcamp/faq/resources")
         self.assertEqual(untouched.status_code, 200)
         self.assertContains(untouched, 'href="https://datatalks.club/docs/general/slack/"')
 

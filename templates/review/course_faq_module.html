@@ -1,0 +1,75 @@
+{% extends "core/content_page.html" %}
+{% load seo %}
+{% comment %}
+  One module of a course's FAQ (content.review_views.course_faq_module): the
+  questions of one FAQ section, in the site's shared FAQ list, under the same
+  header as the FAQ home (course_faq.html).  Every question keeps the
+  ten-character id and `#id` link it always had, and the module keeps the old
+  `#section-<id>` anchor, so no link to it breaks.
+{% endcomment %}
+
+{% block document_title %}
+  {{ seo_title }}
+{% endblock %}
+
+{% block metadata %}
+  {% canonical_link canonical_url %}
+  <meta name="description" content="{{ seo_description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DataTalks.Club">
+  <meta property="og:title" content="{{ seo_title }}">
+  <meta property="og:description" content="{{ seo_description }}">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:site" content="@DataTalksClub">
+  <meta name="twitter:title" content="{{ seo_title }}">
+  <meta name="twitter:description" content="{{ seo_description }}">
+{% endblock %}
+
+{% block page_styles %}
+  {% include "review/_course_faq_styles.html" %}
+{% endblock %}
+
+{% block head_extra %}
+  {% if structured_data %}
+    <script type="application/ld+json">
+      {{ structured_data|safe }}
+    </script>
+  {% endif %}
+{% endblock %}
+
+{% block header_attributes %}
+  aria-labelledby="course-faq-heading"
+{% endblock %}
+
+{% block page_header %}
+  {% include "review/_course_faq_header.html" with faq_course=faq_course faq_module=faq_module course_family_slug=course_family_slug breadcrumb_trail=breadcrumb_trail only %}
+{% endblock %}
+
+{% block page_content %}
+  {% url 'slack' as slack_url %}
+  {% comment %}
+    The page's h1 already names the module, so the list carries no heading of
+    its own (the Academy FAQ's shape).
+  {% endcomment %}
+  {% include "core/_faq.html" with items=faq_module.questions section_id="section-"|add:faq_module.id permalinks=True closing="Have more questions?" closing_url=slack_url closing_label="Join Slack" request=request only %}
+  <nav class="course-faq-module-nav" aria-label="Other modules in this FAQ">
+    <p class="band-more">
+      <a class="band-link" href="{{ faq_course.public_path }}">All {{ faq_course.name }} FAQ modules →</a>
+    </p>
+    <ul class="row-list course-faq-module-steps">
+      {% if faq_previous %}
+        <li class="list-row">
+          <span class="mono-note">Previous</span>
+          <a href="{{ faq_previous.path }}" rel="prev" aria-label="Previous module: {{ faq_previous.name }}">{{ faq_previous.name }}</a>
+        </li>
+      {% endif %}
+      {% if faq_next %}
+        <li class="list-row">
+          <span class="mono-note">Next</span>
+          <a href="{{ faq_next.path }}" rel="next" aria-label="Next module: {{ faq_next.name }}">{{ faq_next.name }}</a>
+        </li>
+      {% endif %}
+    </ul>
+  </nav>
+{% endblock %}
