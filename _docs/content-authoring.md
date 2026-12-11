@@ -3,8 +3,9 @@
 ## Where each kind of content is authored (since 2026-11-25)
 
 All new DataTalks.Club content is authored on the new site's sources. The old repository
-`DataTalksClub/datatalksclub.github.io` is read-only history plus the interim home of people
-profiles (see the last row); its README and PR template say so. `_data/events.yaml` and
+`DataTalksClub/datatalksclub.github.io` is read-only history (including the former
+`_people/<short>.md` profiles, now superseded by `DataTalksClub/content`); its README and PR
+template say so. `_data/events.yaml` and
 `_podcast/`, `_posts/`, `_books/` there are **not** edited any more.
 
 | Content | Author it here | How it reaches the site |
@@ -21,7 +22,7 @@ profiles (see the last row); its README and PR template say so. `_data/events.ya
 | Navigation | Website repository (`DataTalksClub/website`): reviewed template change | Normal website deploy |
 | Course content | The course repositories registered on the website (see [course content push and pull](runbooks/course-content-push-and-pull.md)) | Course repository sync |
 | Newsletter | Authored in the newsletter tool (Relay/Datamailer), not in any website repository | Not part of the website |
-| People (speaker/author profiles) | Interim: `_people/<short>.md` + `images/authors/<short>.jpg` in the old repository, plus `dtc events speakers create` for the event system | Content Sync of `dtc-main-site` (the same workflow syncs it; dispatch it after pushing); moving this into `DataTalksClub/content` is tracked as a follow-up |
+| People (speaker/author profiles) | `people/<short>.md` + `images/authors/<short>.jpg` in `DataTalksClub/content`. Separately, `dtc events speakers create` creates an event-system speaker record when one is needed on its own | Content Sync of the `dtc-content` source (dispatch it after pushing). Sync alone does not necessarily create a `Host`: at event assignment the website first looks for a `Host` by `external_ref`/slug, and if none exists it resolves the profile from the synced people catalogue (`people_by_slug()`) and creates the `Host` then |
 
 An event on the website always needs a type and at least one speaker before it can be published.
 `dtc events create` automatically generates the standard banner and publishes the event by default.

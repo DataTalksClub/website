@@ -142,14 +142,14 @@ This document answers all 10 open questions in `bots-management/agents/contracts
 
 ## 2. Attaching a speaker and creating a new speaker
 
-- **Attach existing speaker(s):** pass `--speakers <short1>,<short2>` on `create` or `update`. The server resolves each `short` against existing `Host` rows or the synced people catalogue (`_people/<short>.md`).
+- **Attach existing speaker(s):** pass `--speakers <short1>,<short2>` on `create` or `update`. The server resolves each `short` against existing `Host` rows (by `external_ref`/slug) and, if none exists, the synced people catalogue (`people/<short>.md` in `DataTalksClub/content`, via `people_by_slug()`), creating the `Host` at assignment.
 - **Create a new speaker:**
   - In the event system immediately:
     ```bash
     dtc events speakers create --short janedoe --name "Jane Doe" --title "Staff ML Engineer"
     dtc events speakers list [--search jane]
     ```
-  - For a full public `/people/<short>.html` profile page, add `_people/<short>.md` (and `images/authors/<short>.jpg`) in `DataTalksClub/datatalksclub.github.io`. This is the one content type that is still authored on the old repository (interim); the `dtc-main-site` source is now part of the Content Sync workflow, so the profile appears after the next Content Sync run (dispatch it: `gh workflow run content-sync.yml -R DataTalksClub/website`). Moving people authoring to `DataTalksClub/content` is a tracked follow-up.
+  - For a full public `/people/<short>.html` profile page, add `people/<short>.md` (and `images/authors/<short>.jpg`) in `DataTalksClub/content`. The `dtc-content` source is synced by the Content Sync workflow, so the profile appears after the next Content Sync run (dispatch it: `gh workflow run content-sync.yml -R DataTalksClub/website`). Content Sync alone need not create a `Host`; that happens lazily at event assignment (see the attach bullet above). The explicit `dtc events speakers create` stays available when a registry record is needed separately. Profiles formerly authored as `_people/<short>.md` in `DataTalksClub/datatalksclub.github.io` are legacy provenance and that repository is no longer a write path.
 
 ---
 
@@ -404,7 +404,7 @@ a link in a description.
 | --- | --- |
 | Podcast episode pages | `DataTalksClub/content` (`podcasts/<slug>.yaml`, synced via `dtc-content` webhook) |
 | Podcast transcripts | `DataTalksClub/content` (`podcasts/transcripts/<slug>.yaml`, synced via `dtc-content` webhook) |
-| Speaker profiles (`/people/<short>.html`) | Interim: `DataTalksClub/datatalksclub.github.io` (`_people/<short>.md`, synced by the Content Sync workflow, source `dtc-main-site`) + `dtc events speakers create` |
+| Speaker profiles (`/people/<short>.html`) | `DataTalksClub/content` (`people/<short>.md`, `images/authors/`, synced by the Content Sync workflow, source `dtc-content`); `dtc events speakers create` only when a registry record is separately needed (legacy `_people/` in `datatalksclub.github.io` is read-only history) |
 | `_data/events.yaml` + Luma scraping (no longer edited; the old file is frozen at 2026-11-25) | Website database via `dtc events list --upcoming --limit 200 --format json` (update `week_sources.py` / `week_sources.rb` to read this instead of `_data/events.yaml`) |
 
 ---
