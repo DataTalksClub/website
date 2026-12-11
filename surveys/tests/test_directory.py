@@ -81,7 +81,12 @@ class DirectoryTests(TestCase):
         # The open and the closed-unprocessed editions link their results address.
         for survey in (self.current, self.pending):
             results = reverse("surveys:results", args=[survey.slug])
-            self.assertContains(page, f'<a href="{results}">Results pending</a>', html=True)
+            # A full-size touch target: the shared compact secondary button.
+            self.assertRegex(
+                page.content.decode(),
+                r'<a\s+class="cta cta-secondary cta-compact[^"]*"[^>]*'
+                rf'\shref="{results}"[^>]*>\s*Results pending\s*</a>',
+            )
         self.assertContains(page, "Results pending", count=2)
 
     def test_shows_no_counts(self):

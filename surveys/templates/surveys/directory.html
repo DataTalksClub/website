@@ -20,7 +20,7 @@
         {% if edition.results_published %}
           {% button "View results" href=results_url variant="secondary" compact=True %}
         {% else %}
-          <a href="{{ results_url }}">Results pending</a>
+          {% button "Results pending" href=results_url variant="secondary" compact=True %}
         {% endif %}
         {% if edition.is_open %}
           {% url 'surveys:take' edition.survey.slug as take_url %}

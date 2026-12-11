@@ -375,7 +375,8 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
   and other forms never listed): the title, then its actions only. An open
   edition's `Take the survey` is the page's one `.cta-primary`; a published
   archive has a compact secondary `View results`; an edition whose results are
-  not published has a quiet `Results pending` text link to its results address.
+  not published has a compact secondary `Results pending` button (a full touch
+  target) to its results address.
   No counts on the directory.
 - **Survey results pending (`/surveys/<slug>/results/` before publication,
   `surveys/results_pending.html`):** Primary goal = say when results will
