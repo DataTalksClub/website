@@ -626,6 +626,7 @@ module = [
     "courses.services.module_homework",
     "courses.views.module_homework",
     "courses.tests.test_module_homework",
+    "courses.tests.test_embedded_homework_design",
     "courses.invite_code_jobs",
     "courses.tests.test_cohort_series_link_cache",
     "courses.tests.test_homework_draft_reads",
