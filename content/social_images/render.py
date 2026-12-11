@@ -371,33 +371,46 @@ def _motif_svg(name: str) -> SafeString:
     return SafeString("")
 
 
-def _inline_photo_faces(card: SocialCard) -> list[_Face]:
-    """Small ringed portraits for instructors on a course card (real photos only)."""
+def inline_face_step(count: int) -> int:
+    """The x step between ``count`` overlapping strip portraits.
 
-    faces: list[_Face] = []
+    Every instructor is drawn (owner, 2026-12-11: "all the instructors should
+    be there"), so the strip never drops a face: it keeps the event art's
+    overlap while the row fits the text column and tightens the overlap,
+    never the face size, when it would not.
+    """
+
+    if count < 2:
+        return INLINE_FACE_STEP
+    fit = (COLUMN_W - INLINE_FACE_D - INLINE_FACE_SHADOW) // (count - 1)
+    return min(INLINE_FACE_STEP, fit)
+
+
+def _inline_photo_faces(card: SocialCard) -> list[_Face]:
+    """Small ringed portraits of every instructor with a real photo (a course card)."""
+
+    circles: list[bytes] = []
     for person in card.people:
         if person.load_photo is None:
             continue
         payload = person.load_photo()
         circle = circle_photo(payload, INLINE_FACE_D - 2 * INLINE_FACE_BORDER) if payload else None
-        if not circle:
-            continue
-        idx = len(faces)
-        faces.append(
-            _Face(
-                COLUMN_X + idx * INLINE_FACE_STEP,
-                0,
-                INLINE_FACE_D,
-                INLINE_FACE_SHADOW,
-                INLINE_FACE_BORDER,
-                "",
-                0,
-                _data_uri(circle, "image/png"),
-            )
+        if circle:
+            circles.append(circle)
+    step = inline_face_step(len(circles))
+    return [
+        _Face(
+            COLUMN_X + idx * step,
+            0,
+            INLINE_FACE_D,
+            INLINE_FACE_SHADOW,
+            INLINE_FACE_BORDER,
+            "",
+            0,
+            _data_uri(circle, "image/png"),
         )
-        if len(faces) == 3:
-            break
-    return faces
+        for idx, circle in enumerate(circles)
+    ]
 
 
 def _faces(card: SocialCard) -> list[_Face]:
@@ -513,9 +526,7 @@ def layout(card: SocialCard) -> dict:
             "text": ellipsize(card.date_line, DATE_FONT, COLUMN_W),
         }
         baseline -= DATE_FONT + 16
-    names_x = COLUMN_X + (
-        (len(inline_faces) - 1) * INLINE_FACE_STEP + INLINE_FACE_D + 18 if inline_faces else 0
-    )
+    names_x = inline_faces[-1].x + INLINE_FACE_D + 18 if inline_faces else COLUMN_X
     names_w = WIDTH - MARGIN - names_x
     names, _ = wrap(card.names_line, NAMES_FONT, names_w, NAMES_MAX_LINES)
     name_lines: list[dict[str, Any]] = []

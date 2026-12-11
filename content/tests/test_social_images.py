@@ -481,7 +481,7 @@ class CourseCardTests(SimpleTestCase):
         )
 
     def test_instructors_are_drawn_as_photographs_never_as_words(self) -> None:
-        for count in range(0, 6):
+        for count in range(0, 7):
             people = tuple(
                 CardPerson(f"Person {index}", str(index), _loader((index * 40, 80, 120)))
                 for index in range(count)
@@ -491,7 +491,8 @@ class CourseCardTests(SimpleTestCase):
                 ctx = render.layout(card)
                 self.assertEqual(ctx["names"]["lines"], [])
                 self.assertEqual(ctx["faces"], [])
-                self.assertEqual(len(ctx["inline_faces"]), min(count, 3))
+                # Every instructor with a photograph, never a capped subset.
+                self.assertEqual(len(ctx["inline_faces"]), count)
                 svg = render.render_svg(card)
                 self.assertNotIn("instructor", svg)
                 self.assertNotIn("Person", svg)
@@ -516,6 +517,35 @@ class CourseCardTests(SimpleTestCase):
             [render.COLUMN_X, render.COLUMN_X + render.INLINE_FACE_STEP],
         )
         self.assertEqual(ctx["names"]["lines"], [])
+
+    def test_four_instructors_with_photographs_are_four_faces(self) -> None:
+        # The Data Engineering Zoomcamp has four instructors: all four are drawn.
+        people = tuple(
+            CardPerson(f"Person {index}", str(index), _loader((index * 50, 90, 140)))
+            for index in range(4)
+        )
+        faces = render.layout(self._course(people))["inline_faces"]
+        self.assertEqual(
+            [face.x for face in faces],
+            [render.COLUMN_X + index * render.INLINE_FACE_STEP for index in range(4)],
+        )
+        self.assertEqual(len({face.photo_uri for face in faces}), 4)
+
+    def test_a_long_roster_tightens_the_overlap_and_stays_in_the_column(self) -> None:
+        for count in (8, 14, 20):
+            people = tuple(
+                CardPerson(f"Person {index}", str(index), _portrait) for index in range(count)
+            )
+            with self.subTest(instructors=count):
+                faces = render.layout(self._course(people))["inline_faces"]
+                self.assertEqual(len(faces), count)
+                self.assertEqual({face.d for face in faces}, {render.INLINE_FACE_D})
+                steps = {b.x - a.x for a, b in zip(faces, faces[1:], strict=False)}
+                self.assertEqual(len(steps), 1)
+                self.assertGreater(min(steps), 0)
+                self.assertLessEqual(min(steps), render.INLINE_FACE_STEP)
+                right = faces[-1].x + faces[-1].d + faces[-1].shadow
+                self.assertLessEqual(right, render.WIDTH - render.MARGIN)
 
     def test_instructors_without_any_photograph_leave_no_row(self) -> None:
         card = self._course((CardPerson("Ada Lovelace"), CardPerson("Grace Hopper")))

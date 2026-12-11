@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 #: Bump on any change to the drawing (template, layout, fonts, palette): every
 #: digest changes with it, so every page names a new URL and previews refetch.
-TEMPLATE_VERSION = "3"
+TEMPLATE_VERSION = "4"
 
 WIDTH = 1200
 HEIGHT = 630
