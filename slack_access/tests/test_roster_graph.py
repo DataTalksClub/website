@@ -941,8 +941,10 @@ class LineageCredentialCommandTests(Fixtures, TestCase):
             voucher = self.member("UVOUCH01", self.person("voucher"))
             spammer = self.member("USPAM001", self.person("spammer"))
             self.edge(voucher, spammer)
-            headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
-            read = self.client.get("/api/v1/admin/slack/branches/USPAM001/", **headers)
+            auth = f"Bearer {token}"
+            read = self.client.get(
+                "/api/v1/admin/slack/branches/USPAM001/", HTTP_AUTHORIZATION=auth
+            )
             self.assertEqual(read.status_code, 200, read.content)
             self.assertEqual(
                 read.json()["lineage"]["inviter"],
@@ -961,7 +963,7 @@ class LineageCredentialCommandTests(Fixtures, TestCase):
                     data=json.dumps(body),
                     content_type="application/json",
                     HTTP_IDEMPOTENCY_KEY="synthetic",
-                    **headers,
+                    HTTP_AUTHORIZATION=auth,
                 )
                 self.assertIn(denied.status_code, (401, 403), denied.content)
             self.assertFalse(Membership.objects.filter(banned_at__isnull=False).exists())
