@@ -183,12 +183,7 @@ def render_form(request, survey, definition, *, posted, errors, contact_error, k
         "country_options": next(
             ([o["value"] for o in q["options"]] for q in questions if q["country"]), None
         ),
-        "uses_combobox": any(q["country"] or q["suggest"] and not q["known"] for q in questions),
-        "known_answers": [
-            {"prompt": q["prompt"], "value": known[q["id"]]} for q in questions if q["known"]
-        ]
-        if known
-        else [],
+        "uses_combobox": any((q["country"] or q["suggest"]) and not q["known"] for q in questions),
         **extra,
     }
     status = 400 if errors or contact_error else 200
@@ -221,13 +216,24 @@ def take(request, slug):
         )
     posted = request.POST.copy()
     # What the profile already holds is the answer; the page did not ask it.
+    # A profile country outside the version's list is skipped unanswered.
     for qid, value in known.items():
-        posted[f"q_{qid}"] = value
+        if value:
+            posted[f"q_{qid}"] = value
+        else:
+            posted.pop(f"q_{qid}", None)
     try:
         token = uuid.UUID(posted.get("submission_token", ""))
     except ValueError:
         token = uuid.uuid4()
-    answers, errors = clean_submission(definition, posted)
+    unanswered = {qid for qid, value in known.items() if not value}
+    answers, errors = clean_submission(
+        {
+            **definition,
+            "questions": [q for q in definition["questions"] if q["id"] not in unanswered],
+        },
+        posted,
+    )
     if user is None:
         email, contact_error = _clean_email(posted)
     else:

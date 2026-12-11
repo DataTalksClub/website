@@ -77,13 +77,6 @@
     {% include "forms/_error_summary.html" with heading_id="survey-errors" title="Check the highlighted questions" items=error_items %}
   {% endif %}
   <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% elif respondent_user %}You are signed in, so your answers are linked to your account. We never store your IP address with them.{% else %}Your answers stay anonymous unless you sign in or leave your email at the end. We never store your IP address with them.{% endif %}</p>
-  {% if known_answers %}
-    <p class="field-hint" id="survey-known">
-      From your profile, so we don't ask again:
-      {% for k in known_answers %}{{ k.prompt }} <strong>{{ k.value }}</strong>{% if not forloop.last %}; {% endif %}{% endfor %}.
-      <a href="{% url 'account_settings' %}">Change it in your account settings</a>.
-    </p>
-  {% endif %}
   {% for q in questions %}
     {% if q.section %}<h2 class="survey-section-title"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>{{ q.section }}</h2>{% endif %}
     {% if q.known %}

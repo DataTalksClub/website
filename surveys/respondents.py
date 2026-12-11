@@ -63,8 +63,24 @@ def _fits(question: dict, value: str) -> bool:
     return 0 < len(value) <= 300
 
 
+def _listed_country(question: dict, value: str) -> str:
+    """The version's own spelling of a profile country, matched ignoring case and spacing."""
+
+    def key(text: str) -> str:
+        return " ".join(text.casefold().split())
+
+    wanted = key(value)
+    return next((o["value"] for o in question.get("options", []) if key(o["value"]) == wanted), "")
+
+
 def known_profile_answers(definition, user) -> dict[str, str]:
-    """question id -> the signed-in respondent's profile value, for questions not asked again."""
+    """question id -> the signed-in respondent's profile value, for questions not asked again.
+
+    A country question is never asked once the profile holds any country.  A
+    value the version's list spells differently ("spain") records the listed
+    spelling; one the list does not hold at all maps to ``""``: the question is
+    skipped and left unanswered, and the profile keeps what it says.
+    """
 
     profile = learner_profile_for(user) if user is not None else None
     if profile is None:
@@ -73,7 +89,11 @@ def known_profile_answers(definition, user) -> dict[str, str]:
     known = {}
     for qid, field in profile_questions(definition).items():
         value = str(getattr(profile, field, "") or "").strip()
-        if value and _fits(by_id[qid], value):
+        if not value:
+            continue
+        if is_country_question(by_id[qid]):
+            known[qid] = _listed_country(by_id[qid], value)
+        elif _fits(by_id[qid], value):
             known[qid] = value
     return known
 

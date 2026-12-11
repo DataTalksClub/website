@@ -215,20 +215,84 @@ class SignedInTests(FlowTestCase):
         )
         self.client.force_login(self.member)
 
-    def test_profile_country_is_not_asked_again_and_is_recorded(self):
+    def test_profile_country_is_silently_skipped_and_is_recorded(self):
         profile = ensure_learner_profile(self.member)
         profile.country = "Spain"
         profile.save()
         page = self.client.get(self.url).content.decode()
         self.assertNotIn('name="q_country"', page)
-        self.assertIn("From your profile", page)
-        self.assertIn("Spain", page)
+        # Nothing on the page lists what the profile holds.
+        self.assertNotIn("From your profile", page)
+        self.assertNotIn('id="survey-known"', page)
+        self.assertNotIn("Spain", page)
+        self.assertNotIn("country_combobox.js", page)
+        # A hand-crafted different country never replaces the profile's.
         self.client.post(
-            self.url, {"q_activities": ["courses"], "submission_token": str(uuid.uuid4())}
+            self.url,
+            {
+                "q_country": "France",
+                "q_activities": ["courses"],
+                "submission_token": str(uuid.uuid4()),
+            },
         )
         saved = SurveyResponse.objects.get()
         self.assertEqual(saved.answers["country"], "Spain")
         self.assertEqual(saved.user, self.member)
+        profile.refresh_from_db()
+        self.assertEqual(profile.country, "Spain")
+
+    def test_missing_country_is_asked_with_the_shared_dropdown_and_saved(self):
+        page = self.client.get(self.url)
+        self.assertContains(page, 'name="q_country"')
+        self.assertContains(page, "country_combobox.js")
+        self.assertContains(page, "data-country-combobox-panel")
+        self.assertNotContains(page, "From your profile")
+        self.submit(q_country="Portugal")
+        self.assertEqual(SurveyResponse.objects.get().answers["country"], "Portugal")
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.learner_profile.country, "Portugal")
+
+    def test_a_listed_country_spelled_differently_is_recorded_in_the_list_spelling(self):
+        profile = ensure_learner_profile(self.member)
+        profile.country = "  spain "
+        profile.save()
+        self.assertNotContains(self.client.get(self.url), 'name="q_country"')
+        self.client.post(
+            self.url, {"q_activities": ["courses"], "submission_token": str(uuid.uuid4())}
+        )
+        self.assertEqual(SurveyResponse.objects.get().answers["country"], "Spain")
+        profile.refresh_from_db()
+        self.assertEqual(profile.country, "  spain ")
+
+    def test_an_older_unlisted_profile_country_is_hidden_and_never_blocks_or_overwrites(self):
+        survey = services.create_survey(slug="syn-required", title="Required country")
+        services.save_draft(
+            survey, {"questions": [{**PROFILE_COUNTRY, "required": True}, ACTIVITIES]}
+        )
+        services.publish(survey)
+        url = reverse("surveys:take", args=["syn-required"])
+        profile = ensure_learner_profile(self.member)
+        profile.country = "Atlantis"
+        profile.save()
+        page = self.client.get(url).content.decode()
+        self.assertNotIn('name="q_country"', page)
+        self.assertNotIn("Atlantis", page)
+        self.assertNotIn("From your profile", page)
+        posted = self.client.post(
+            url,
+            {
+                "q_country": "Portugal",
+                "q_activities": ["courses"],
+                "submission_token": str(uuid.uuid4()),
+            },
+        )
+        self.assertEqual(posted.status_code, 200)
+        self.assertNotContains(posted, "Check the highlighted questions")
+        saved = SurveyResponse.objects.get()
+        self.assertNotIn("country", saved.answers)
+        self.assertEqual(saved.answers["activities"], ["courses"])
+        profile.refresh_from_db()
+        self.assertEqual(profile.country, "Atlantis")
 
     def test_blank_profile_is_filled_and_the_tree_email_goes_to_the_account(self):
         self.submit(respondent_name="Sam")
