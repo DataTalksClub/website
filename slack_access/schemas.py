@@ -191,7 +191,31 @@ def slack_schemas():
                 "website_banned": {"type": "boolean"},
             }
         ),
-        "SlackBranchPreview": _object({**branch, "scope_token": token}),
+        "SlackLineageInviter": _object(
+            {
+                "slack_user_id": slack_id,
+                "edge_source": {"type": "string", "enum": ["vouch", "historical_evidence"]},
+            }
+        ),
+        "SlackLineageApprover": _object(
+            {
+                "slack_user_id": {**slack_id, "type": ["string", "null"]},
+                "classification": {
+                    "type": "string",
+                    "enum": ["member", "unlinked", "system", "unverified"],
+                },
+                "approval_source": {"type": "string", "maxLength": 16},
+            }
+        ),
+        "SlackLineage": _object(
+            {
+                "inviter": {"oneOf": [_reference("SlackLineageInviter"), {"type": "null"}]},
+                "approver": {"oneOf": [_reference("SlackLineageApprover"), {"type": "null"}]},
+            }
+        ),
+        "SlackBranchPreview": _object(
+            {**branch, "scope_token": token, "lineage": _reference("SlackLineage")}
+        ),
         "SlackBranchSuspendRequest": _object(
             {
                 "confirmed": {"type": "boolean", "const": True},

@@ -4148,6 +4148,9 @@
             "pattern": "^[UW][A-Z0-9]{5,31}$",
             "type": "string"
           },
+          "lineage": {
+            "$ref": "#/components/schemas/SlackLineage"
+          },
           "members": {
             "items": {
               "$ref": "#/components/schemas/SlackBranchMember"
@@ -4182,7 +4185,8 @@
           "root_relation",
           "affected_count",
           "members",
-          "scope_token"
+          "scope_token",
+          "lineage"
         ],
         "type": "object"
       },
@@ -4456,6 +4460,88 @@
           "joins",
           "next_after",
           "monitor"
+        ],
+        "type": "object"
+      },
+      "SlackLineage": {
+        "additionalProperties": false,
+        "properties": {
+          "approver": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SlackLineageApprover"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inviter": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SlackLineageInviter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "inviter",
+          "approver"
+        ],
+        "type": "object"
+      },
+      "SlackLineageApprover": {
+        "additionalProperties": false,
+        "properties": {
+          "approval_source": {
+            "maxLength": 16,
+            "type": "string"
+          },
+          "classification": {
+            "enum": [
+              "member",
+              "unlinked",
+              "system",
+              "unverified"
+            ],
+            "type": "string"
+          },
+          "slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "slack_user_id",
+          "classification",
+          "approval_source"
+        ],
+        "type": "object"
+      },
+      "SlackLineageInviter": {
+        "additionalProperties": false,
+        "properties": {
+          "edge_source": {
+            "enum": [
+              "vouch",
+              "historical_evidence"
+            ],
+            "type": "string"
+          },
+          "slack_user_id": {
+            "pattern": "^[UW][A-Z0-9]{5,31}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slack_user_id",
+          "edge_source"
         ],
         "type": "object"
       },

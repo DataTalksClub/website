@@ -27,7 +27,14 @@ from .management_services import (
     _integer,
     _payload,
 )
-from .models import Membership, RosterMember
+from .models import (
+    Application,
+    InvitationEdge,
+    JoinObservation,
+    MemberJoinEvent,
+    Membership,
+    RosterMember,
+)
 from .slack_api import SLACK_ID
 
 _REFERENCE = re.compile(r"[A-Za-z0-9._:/#-]{1,128}\Z")
@@ -161,13 +168,95 @@ def _branch(incident):
     }, relations
 
 
+#: Edge sources that record a real direct invitation (never inferred for baseline members).
+LINEAGE_EDGE_SOURCES = ("vouch", "historical_evidence")
+#: An application that actually admitted a member was approved at some point.
+ADMITTED_STATES = (
+    Application.State.APPROVED,
+    Application.State.JOINED,
+    Application.State.BANNED,
+)
+
+
+def _admitted(incident, application):
+    """The application is the one that admitted this exact Slack member.
+
+    It belongs to the member's own website account, was approved by a recorded actor
+    and is backed by join evidence for this Slack ID: the confirmed ``joined_at`` or a
+    website-approved join observation/event that points at this very application. An
+    unrelated or merely pending record never qualifies.
+    """
+    if application.state not in ADMITTED_STATES or application.approved_at is None:
+        return False
+    if application.joined_at is not None:
+        return True
+    return (
+        JoinObservation.objects.filter(
+            slack_user_id=incident.slack_user_id,
+            application=application,
+            classification="website_approved",
+        ).exists()
+        or MemberJoinEvent.objects.filter(
+            slack_user_id=incident.slack_user_id,
+            application=application,
+            classification=MemberJoinEvent.Classification.WEBSITE_APPROVED,
+        ).exists()
+    )
+
+
+def _lineage(incident):
+    """Recorded direct inviter and human approver of one member (read-only, never recursive).
+
+    The inviter is the single inbound InvitationEdge: its voucher Membership already
+    carries the exact Slack ID, so no linked website account is needed. The approver is
+    the user who approved the member's admitting application, identified only through
+    that user's own linked Membership (never by name or email). ``system`` means the
+    approval recorded no actor; ``unlinked`` an approver with no Slack Membership;
+    ``unverified`` an application that is not shown to have admitted this member.
+    Roles are facts, not exemptions: the caller applies its own Slack-side protections.
+    """
+    edge = (
+        InvitationEdge.objects.filter(invitee_id=incident.pk, source__in=LINEAGE_EDGE_SOURCES)
+        .select_related("voucher")
+        .first()
+    )
+    inviter = (
+        {"slack_user_id": edge.voucher.slack_user_id, "edge_source": edge.source}
+        if edge is not None
+        else None
+    )
+    approver = None
+    application = (
+        Application.objects.filter(user_id=incident.user_id).select_related("approved_by").first()
+        if incident.user_id
+        else None
+    )
+    if application is not None and application.approval_source:
+        slack_user_id, classification = None, "unverified"
+        if _admitted(incident, application):
+            if application.approved_by_id is None:
+                classification = "system"
+            else:
+                member = Membership.objects.filter(user_id=application.approved_by_id).first()
+                slack_user_id = member.slack_user_id if member else None
+                classification = "member" if member else "unlinked"
+        approver = {
+            "slack_user_id": slack_user_id,
+            "classification": classification,
+            "approval_source": application.approval_source,
+        }
+    return {"inviter": inviter, "approver": approver}
+
+
 @transaction.atomic
 def branch_preview(payload, *, context: ServiceContext):
     actor = _actor(context, ban=True)
     _payload(payload, {"slack_user_id"})
     slack_user_id = _slack_id(payload.get("slack_user_id"))
     services._lock()
-    summary, relations = _branch(_incident(slack_user_id))
+    incident = _incident(slack_user_id)
+    summary, relations = _branch(incident)
+    lineage = _lineage(incident)
     _audit(
         "slack.branches.preview",
         context,
@@ -177,7 +266,7 @@ def branch_preview(payload, *, context: ServiceContext):
             "affected_count": summary["affected_count"],
         },
     )
-    return {**summary, "members": _decorate(relations)}
+    return {**summary, "members": _decorate(relations), "lineage": lineage}
 
 
 def branch_suspend(payload, *, context: ServiceContext):

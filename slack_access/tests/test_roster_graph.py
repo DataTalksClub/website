@@ -560,6 +560,7 @@ class BranchAPITests(Fixtures, TestCase):
                 "affected_count",
                 "scope_token",
                 "members",
+                "lineage",
             },
         )
         self.assertEqual(body["workspace_id"], WORKSPACE)
@@ -600,6 +601,102 @@ class BranchAPITests(Fixtures, TestCase):
             ],
         )
         self.assertNotIn("dtcdev", response.content.decode())
+
+    def application(self, member, **fields):
+        fields.setdefault("state", Application.State.JOINED)
+        fields.setdefault("joined_at", timezone.now())
+        fields.setdefault("approved_at", timezone.now())
+        return Application.objects.create(user=member.user, who="S", work="S", what="S", **fields)
+
+    def lineage(self, slack_id="USPAM001"):
+        response = self.get(slack_id)
+        self.assertEqual(response.status_code, 200, response.content)
+        return response.json()["lineage"]
+
+    def test_lineage_names_the_direct_inviter_and_voucher_approver_once_each(self):
+        self.application(
+            self.spammer,
+            sponsor=self.voucher,
+            approval_source=Application.VOUCH_APPROVAL,
+            approved_by=self.voucher.user,
+        )
+        lineage = self.lineage()
+        self.assertEqual(lineage["inviter"], {"slack_user_id": "UVOUCH01", "edge_source": "vouch"})
+        self.assertEqual(
+            lineage["approver"],
+            {"slack_user_id": "UVOUCH01", "classification": "member", "approval_source": "vouch"},
+        )
+        self.assertNotIn("UCHILD01", json.dumps(lineage))
+
+    def test_site_reviewer_with_own_membership_is_a_valid_approver_not_an_exemption(self):
+        reviewer = self.person("reviewer", staff=True)
+        reviewer.user_permissions.add(
+            Permission.objects.get(content_type__app_label="slack_access", codename="ban_members")
+        )
+        self.member("UREVIEW1", reviewer)
+        self.application(
+            self.spammer, sponsor=self.voucher, approval_source="staff", approved_by=reviewer
+        )
+        self.assertEqual(
+            self.lineage()["approver"],
+            {"slack_user_id": "UREVIEW1", "classification": "member", "approval_source": "staff"},
+        )
+        # Never reads further up than the direct voucher.
+        self.edge(self.member("UGRANDP1"), self.voucher)
+        self.assertNotIn("UGRANDP1", json.dumps(self.lineage()))
+
+    def test_inviter_needs_no_linked_website_account_and_historical_edges_count(self):
+        self.edge(self.member("UHIST001"), self.unrelated, InvitationEdge.Source.HISTORICAL)
+        self.assertEqual(
+            self.lineage("UOTHER01")["inviter"],
+            {"slack_user_id": "UHIST001", "edge_source": "historical_evidence"},
+        )
+
+    def test_approver_without_own_membership_or_actor_is_never_named(self):
+        application = self.application(
+            self.spammer, approval_source="linkedin", approved_by=self.person("outsider")
+        )
+        self.assertEqual(
+            self.lineage()["approver"],
+            {"slack_user_id": None, "classification": "unlinked", "approval_source": "linkedin"},
+        )
+        application.approved_by = None
+        application.save()
+        self.assertEqual(
+            self.lineage()["approver"],
+            {"slack_user_id": None, "classification": "system", "approval_source": "linkedin"},
+        )
+
+    def test_application_that_did_not_admit_the_member_is_unverified(self):
+        application = self.application(
+            self.spammer,
+            state=Application.State.PENDING,
+            joined_at=None,
+            approval_source="vouch",
+            approved_by=self.voucher.user,
+        )
+        self.assertEqual(self.lineage()["approver"]["classification"], "unverified")
+        self.assertIsNone(self.lineage()["approver"]["slack_user_id"])
+        # Approved, but with no join evidence for this Slack ID: still unverified.
+        application.state = Application.State.APPROVED
+        application.save()
+        self.assertEqual(self.lineage()["approver"]["classification"], "unverified")
+        # A website-approved join observation pointing at this application is evidence.
+        JoinObservation.objects.create(
+            slack_user_id="USPAM001", application=application, classification="website_approved"
+        )
+        self.assertEqual(self.lineage()["approver"]["slack_user_id"], "UVOUCH01")
+
+    def test_lineage_is_empty_without_edge_or_approval(self):
+        self.assertEqual(self.lineage("UOTHER01"), {"inviter": None, "approver": None})
+        self.application(
+            self.spammer,
+            state=Application.State.PENDING,
+            joined_at=None,
+            approved_at=None,
+            sponsor=self.voucher,
+        )
+        self.assertIsNone(self.lineage()["approver"])
 
     def assert_moderator_contract(self, body):
         """The rules Moderator M2 enforces before acting on a branch."""
