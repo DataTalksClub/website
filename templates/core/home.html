@@ -153,9 +153,14 @@
       }
 
       /* The /courses catalogue card's facts line (level · weeks · format), in
-         the same muted weight.  The separator rides the end of each fact, so
-         a wrapped line never starts with a dot; its empty alternative keeps
-         it out of speech. */
+         the same muted weight.  The separator opens each fact after the
+         first, so it wraps with the fact it introduces and a line never ends
+         on a dangling dot; its empty alternative keeps it out of speech.  The
+         family's state is the last fact and takes a row of its own with no
+         separator: its labels are long and always wrap, and the dot that
+         opened that row read as a stray mark (owner, 2026-12-11).  A label
+         longer than the row ("Next cohort starts Mon 18 January 2027") wraps
+         between its own words instead of running past the card. */
       .course-facts {
         color: var(--muted);
         font-size: 0.82rem;
@@ -167,8 +172,17 @@
         white-space: nowrap;
       }
 
-      .course-facts span:not(:last-child)::after {
-        content: " ·" / "";
+      .course-facts span + span::before {
+        content: "· " / "";
+      }
+
+      .course-facts span:last-child {
+        display: block;
+        white-space: normal;
+      }
+
+      .course-facts span:last-child::before {
+        content: none;
       }
 
       .course-link {
