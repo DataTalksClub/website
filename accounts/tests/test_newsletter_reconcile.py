@@ -166,6 +166,32 @@ class NewsletterReconcileTests(RegistrantMailTestCase):
             run = reconcile(**kwargs)
         return run, get, request
 
+    def test_unconfirmed_social_account_registration_is_never_backfilled(self):
+        from allauth.socialaccount.models import SocialAccount
+
+        social = User.objects.create_user(
+            username="social-pending",
+            email="social-pending@example.invalid",
+            newsletter_subscribed=False,
+            newsletter_confirmation_sent_at=timezone.now() - timedelta(days=2),
+        )
+        SocialAccount.objects.create(user=social, provider="google", uid="g-reconcile")
+        self.registration("social-pending@example.invalid", user=social)
+        self.seat(
+            "social-pending@example.invalid",
+            user=social,
+            newsletter_consent=True,
+            verified_at=timezone.now() - timedelta(days=2),
+        )
+
+        run, _, request = self.run_reconcile(apply=True)
+
+        self.assertEqual(run.counts["excluded_unconfirmed_account"], 2)
+        pushed_emails = {
+            c.kwargs["json"]["email"] for c in request.call_args_list if c.args[1] == CONTACTS_URL
+        }
+        self.assertNotIn("social-pending@example.invalid", pushed_emails)
+
     def test_report_only_counts_gaps_and_pushes_nothing(self):
         run, get, request = self.run_reconcile()
 

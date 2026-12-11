@@ -93,21 +93,20 @@ def _keep_earliest(found: dict[str, Consent], email: str, consent: Consent) -> N
         found[email] = consent
 
 
-def _site_opt_outs(user_ids) -> dict[int, datetime]:
-    """Members who turned the newsletter off on the site, and when."""
+def _unsubscribed_users(user_ids) -> dict[int, datetime | None]:
+    """Linked accounts whose ``newsletter_subscribed`` is False, and any opt-out time."""
 
     from accounts.models import User
 
     rows = User.objects.filter(
         pk__in=set(user_ids),
         newsletter_subscribed=False,
-        newsletter_preference_changed_at__isnull=False,
     ).values_list("pk", "newsletter_preference_changed_at")
-    return {pk: changed_at for pk, changed_at in rows if changed_at is not None}
+    return {pk: changed_at for pk, changed_at in rows}
 
 
 def opted_in_consents(counts: Counter) -> dict[str, Consent]:
-    """Every confirmed, ticked consent on the site, earliest per address."""
+    """Every confirmed, double-opt-in consent on the site, earliest per address."""
 
     from community_base.events.models import EventRegistration
 
@@ -130,22 +129,30 @@ def opted_in_consents(counts: Counter) -> dict[str, Consent]:
             verified_at__isnull=False,
         ).values_list("normalized_email", "user_id", "newsletter_consented_at", "verified_at")
     )
-    opt_outs = _site_opt_outs(
+    unsubscribed = _unsubscribed_users(
         [row[2] for row in course_rows if row[2]] + [row[1] for row in event_rows if row[1]]
     )
 
     for email_normalized, email, user_id, confirmed_at, created_at in course_rows:
         moment = confirmed_at or created_at
-        if user_id in opt_outs and opt_outs[user_id] > moment:
-            counts["excluded_site_opt_out"] += 1
+        if user_id in unsubscribed:
+            changed_at = unsubscribed[user_id]
+            if changed_at is not None and changed_at > moment:
+                counts["excluded_site_opt_out"] += 1
+            else:
+                counts["excluded_unconfirmed_account"] += 1
             continue
         counts["course_registrations"] += 1
         _keep_earliest(found, email_normalized or email, Consent(SOURCE_COURSE, moment))
 
     for email, user_id, consented_at, verified_at in event_rows:
         moment = consented_at or verified_at
-        if user_id in opt_outs and opt_outs[user_id] > moment:
-            counts["excluded_site_opt_out"] += 1
+        if user_id in unsubscribed:
+            changed_at = unsubscribed[user_id]
+            if changed_at is not None and changed_at > moment:
+                counts["excluded_site_opt_out"] += 1
+            else:
+                counts["excluded_unconfirmed_account"] += 1
             continue
         counts["event_registrations"] += 1
         _keep_earliest(found, email, Consent(SOURCE_EVENT, moment))

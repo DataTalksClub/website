@@ -78,6 +78,19 @@ def resolve_mail_context(*, delivery, context: Mapping[str, Any]) -> dict[str, A
     ):
         if not resolved.get(key):
             resolved[key] = value
+    from core.mail_templates import UNCONFIRMED_BANNER_EXEMPT_PURPOSES
+
+    if delivery.purpose not in UNCONFIRMED_BANNER_EXEMPT_PURPOSES and not resolved.get(
+        "unconfirmed_email_confirm_url"
+    ):
+        from accounts.services.newsletter_consent import (
+            confirm_url,
+            user_needs_email_confirmation,
+        )
+
+        recipient_user = delivery.recipient_user
+        if user_needs_email_confirmation(recipient_user):
+            resolved["unconfirmed_email_confirm_url"] = confirm_url(recipient_user)
     from event_registrants.registrant_mail import resolve_event_join_context
 
     resolve_event_join_context(delivery, resolved)

@@ -106,26 +106,40 @@ class EventNewsletterContactsTests(RegistrantMailTestCase):
         self.assertEqual(intent.payload, {"registration_id": str(registration.pk)})
         self.assertEqual(intent.status, JobIntent.Status.SUCCEEDED)
 
-    def test_a_signed_in_member_who_ticks_the_box_is_pushed_before_the_account_confirms(
+    def test_a_signed_in_social_member_waits_for_newsletter_confirm_before_relay_push(
         self, request
     ):
-        # Owner rule (t4284u, 2026-12-07): a ticked box on a confirmed seat is
-        # consent; it does not wait for the account's own newsletter
-        # confirmation, which stays pending on the account.
+        # Double opt-in (Alexey, 2026-12-11): a social member whose
+        # ``newsletter_subscribed`` is still false gets ``newsletter-confirm``
+        # and is NOT pushed to Relay until they click that link.
+        from allauth.socialaccount.models import SocialAccount
+
+        from accounts.services.newsletter_consent import confirm_from_token, confirmation_token
+
         member = self.member(subscribed=False)
+        SocialAccount.objects.create(user=member, provider="google", uid="g-event-member")
 
         self.post(f"{self.path}/register", newsletter_consent="on")
         self.post(f"{self.path}/register", newsletter_consent="on")
 
+        # Nothing reaches Relay while newsletter-confirm is pending.
+        self.assertEqual(relay_calls(request), [])
+        self.assertFalse(JobIntent.objects.filter(handler=HANDLER).exists())
+        member.refresh_from_db()
+        self.assertFalse(member.newsletter_subscribed)
+        self.assertIsNotNone(member.newsletter_confirmation_sent_at)
+        self.assertTrue(EmailDelivery.objects.filter(purpose="newsletter-confirm").exists())
+
+        # Clicking newsletter-confirm activates the subscription and pushes to Relay.
+        with self.captureOnCommitCallbacks(execute=True):
+            confirm_from_token(confirmation_token(member))
+        member.refresh_from_db()
+        self.assertTrue(member.newsletter_subscribed)
         calls = relay_calls(request)
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0][0], CONTACTS_URL)
         self.assertEqual(calls[0][1]["status"], "subscribed")
         self.assertEqual(calls[0][1]["tags"], ["consent-site", "consent-event-registration"])
-        self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
-        member.refresh_from_db()
-        self.assertFalse(member.newsletter_subscribed)
-        self.assertIsNotNone(member.newsletter_confirmation_sent_at)
 
     def test_an_unticked_event_box_is_not_an_unsubscribe(self, request):
         # Email form: refused without the box, nothing reaches Relay.

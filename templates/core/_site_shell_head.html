@@ -256,6 +256,23 @@
     </div>
   </nav>
 </header>
+{% if show_email_confirm_banner %}
+  <aside class="email-confirm-banner" aria-label="Email confirmation reminder">
+    <div class="shell email-confirm-banner-inner">
+      <p class="email-confirm-banner-text">
+        Confirm your email to keep receiving course updates and the newsletter.
+      </p>
+      <div class="email-confirm-banner-actions">
+        <a class="email-confirm-banner-cta" href="{% url 'account_email_verification_sent' %}">
+          Resend confirmation email
+        </a>
+        <a class="email-confirm-banner-help" href="/docs/general/email-verification/">
+          Haven't received it?
+        </a>
+      </div>
+    </div>
+  </aside>
+{% endif %}
 {% if site_announcement %}
   <aside class="site-announcement" aria-label="Site announcement">
     <div class="shell">{{ site_announcement.message }}</div>

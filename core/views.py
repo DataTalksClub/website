@@ -598,17 +598,44 @@ def newsletter(request: HttpRequest) -> HttpResponse:
     return render(request, "core/newsletter.html", context, status=result.http_status)
 
 
+def _newsletter_direct_allowed(user: Any, normalized_email: str) -> bool:
+    """Whether ``POST /newsletter`` may queue directly without the onboarding confirm click.
+
+    Double opt-in (Alexey, 2026-12-11): only a signed-in member with saved
+    answers whose own address has already been proven by a real email
+    confirmation link from datatalks.club may skip onboarding; everyone else
+    (including social OAuth signups who never clicked one of our links, or a
+    member typing a different email) goes through ``onboarding`` so an
+    ``onboarding-verify`` link proves the address first.
+    """
+
+    from accounts.services.newsletter_consent import email_signup_already_confirmed
+    from courses.services import email_verification
+    from onboarding import entry as onboarding_entry
+
+    if onboarding_entry.needs_questionnaire(user):
+        return False
+    if normalized_email != (getattr(user, "email", "") or "").strip().lower():
+        return False
+    return bool(
+        getattr(user, "newsletter_subscribed", False)
+        or email_signup_already_confirmed(user)
+        or email_verification.is_confirmed(normalized_email)
+    )
+
+
 def _newsletter_questionnaire(
     request: HttpRequest, *, email: str, company: str, page: str
 ) -> HttpResponse | None:
-    """The onboarding entrance for a valid address that still needs the questionnaire.
+    """The onboarding entrance for a valid address that still needs confirmation.
 
-    Issue #670: a visitor (or a member without saved answers) answers the
-    entrance questionnaire and confirms the address before the signup is
-    queued; the confirmation completes through the same queued Relay call
-    (``onboarding.handlers.newsletter``).  ``None`` keeps the direct queue: a
-    member with saved answers and a verified address, the honeypot, and an
-    invalid address (the form shows its own error).
+    Issue #670 + double opt-in: a visitor, a member without saved answers, or
+    a social member whose address has not been confirmed by one of our links
+    answers the entrance questionnaire and confirms the address before the
+    signup is queued; the confirmation completes through the same queued Relay
+    call (``onboarding.handlers.newsletter``).  ``None`` keeps the direct
+    queue: a confirmed member subscribing their own address, the honeypot, and
+    an invalid address (the form shows its own error).
     """
 
     from django.core.exceptions import ValidationError
@@ -616,11 +643,14 @@ def _newsletter_questionnaire(
 
     from onboarding import entry as onboarding_entry
 
-    if company.strip() or not onboarding_entry.needs_questionnaire(request.user):
+    if company.strip():
         return None
+    normalized_email = email.strip().lower()
     try:
-        validate_email(email.strip().lower())
+        validate_email(normalized_email)
     except ValidationError:
+        return None
+    if _newsletter_direct_allowed(request.user, normalized_email):
         return None
     return onboarding_entry.begin(
         request,

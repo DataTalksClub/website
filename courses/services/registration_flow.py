@@ -484,14 +484,25 @@ def _reopened_instance(form, previous):
 def confirm_at_once(registration, now) -> None:
     """What a confirm click does, for a member whose address is confirmed.
 
-    Seats the cohort's events and confirms the ticked newsletter box (the
-    member is signed in and an earlier click proved the address); the
-    contacts push and the "you're registered" email ride in the created job.
+    Seats the cohort's events and records the ticked newsletter box with true
+    double opt-in: an email + password account that already clicked its
+    verification link is active at once, while a social account whose
+    ``newsletter_subscribed`` is still false receives ``newsletter-confirm``
+    and is not pushed to Relay until it clicks that link.  The contacts push
+    and the "you're registered" email ride in the created job.
     """
 
+    from accounts.services.newsletter_consent import STATE_OFF, newsletter_state
     from event_registrants.signup_events import queue_signup_events
 
-    confirm_registration_newsletter(registration, now=now)
+    user = registration.user
+    if (
+        user is not None
+        and registration.accepted_newsletter
+        and newsletter_state(user) == STATE_OFF
+        and user.newsletter_preference_changed_at is None
+    ):
+        _member_newsletter_opt_in(user)
     queue_signup_events(registration, stage="confirmed")
 
 

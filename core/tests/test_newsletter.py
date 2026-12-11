@@ -45,23 +45,54 @@ class NewsletterSignupTests(TestCase):
     def setUp(self) -> None:
         cache.clear()
 
-    def answered_member_session(self) -> None:
-        """A member with saved answers posts straight to the queue (issue #670).
+    def answered_member_session(self, email: str = "subscriber@example.invalid") -> None:
+        """A confirmed member with saved answers posts straight to the queue (issue #670).
 
-        A visitor goes through the onboarding questionnaire first, and its
-        confirmation completes through this same queue
+        Double opt-in (2026-12-11): only a member whose own address was already
+        proven by one of our confirmation links skips the onboarding link; a
+        visitor or an unconfirmed social signup goes through onboarding first
         (``onboarding/tests/test_actions.py``).
         """
 
         from accounts.models import User
+        from courses.models.email_verification import EmailVerification
         from onboarding.tests.helpers import answered_member
 
-        if "_auth_user_id" in self.client.session:
-            return
-        member = User.objects.create_user(
-            username="newsletter-member", email="newsletter-member@example.invalid"
+        normalized = email.strip().lower()
+        if "@" not in normalized:
+            normalized = "subscriber@example.invalid"
+        member, _ = User.objects.get_or_create(
+            email=normalized,
+            defaults={"username": f"nl-{normalized.split('@', 1)[0]}"},
+        )
+        EmailVerification.objects.get_or_create(
+            email_normalized=normalized,
+            defaults={"confirmed_at": timezone.now()},
         )
         self.client.force_login(answered_member(member))
+
+    def test_unconfirmed_social_member_goes_to_onboarding_not_direct_queue(self) -> None:
+        from allauth.socialaccount.models import SocialAccount
+
+        from accounts.models import User
+        from onboarding.tests.helpers import answered_member
+
+        social = User.objects.create_user(username="social-nl", email="social-nl@example.invalid")
+        social.set_unusable_password()
+        social.save()
+        SocialAccount.objects.create(user=social, provider="google", uid="g-nl")
+        self.client.force_login(answered_member(social))
+
+        response = self.client.post(
+            reverse("newsletter"),
+            data=json.dumps({"email": social.email, "company": "", "page": ""}),
+            content_type="application/json",
+            HTTP_ACCEPT="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "questionnaire")
+        self.assertEqual(response.json()["redirect"], "/onboarding/newsletter/")
+        self.assertFalse(PendingNewsletterSignup.objects.exists())
 
     def test_a_visitor_post_goes_to_the_onboarding_questionnaire(self) -> None:
         response = self.client.post(
@@ -149,7 +180,7 @@ class NewsletterSignupTests(TestCase):
         self.assertContains(response, "<loc>https://datatalks.club/newsletter</loc>")
 
     def _post_json(self, email: str = "subscriber@example.invalid", **extra: str):
-        self.answered_member_session()
+        self.answered_member_session(email)
         return self.client.post(
             reverse("newsletter"),
             data=json.dumps({"email": email, "company": "", **extra}),

@@ -394,6 +394,7 @@ module = [
     "accounts.views.downloads",
     "accounts.tests.test_announcement_relations",
     "accounts.tests.test_cmp_learner_profile_import",
+    "accounts.tests.test_email_confirm_banners",
     "accounts.tests.test_signup_newsletter_consent",
     "accounts.tests.test_email_verification_flow",
     "accounts.views.verification_sent",

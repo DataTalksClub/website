@@ -87,15 +87,21 @@ def _check_submission(intent_id: UUID, registration_id: int) -> None:
 
 
 def registration_newsletter_consent(registration) -> bool:
-    """A ticked box on a registration whose address is confirmed is consent.
+    """A ticked box on a confirmed registration is consent only after double opt-in.
 
-    Owner rule (Alexey, t4284u, 2026-12-07): everyone who ticked the box agreed
-    to the newsletter, so the push does not wait for the linked account's own
-    newsletter confirmation (``newsletter_subscribed`` may still be false).
+    Owner rule (Alexey, 2026-12-11): "for the newsletter I need double opt-in".
+    A linked account must have confirmed its newsletter opt-in
+    (``user.newsletter_subscribed`` is true, flipped only after clicking a real
+    confirmation email from datatalks.club); an unconfirmed social signup
+    whose ``newsletter-confirm`` email is still pending is never pushed to
+    Relay.  An unlinked legacy registration (``user_id is None``) already
+    required clicking our course confirmation email to set ``email_confirmed``.
     Only a later site opt-out by the same member outranks it.
     """
 
     if not registration.accepted_newsletter or not registration.email_confirmed:
+        return False
+    if registration.user_id is not None and not registration.user.newsletter_subscribed:
         return False
     consented_at = registration.email_confirmation_confirmed_at or registration.created_at
     return not opted_out_on_site_since(registration.user, consented_at)

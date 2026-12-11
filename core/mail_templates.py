@@ -68,7 +68,48 @@ def expand_buttons(body: str) -> str:
 
 #: Context the package mail app provides to every template on top of the
 #: purpose-specific values a send call passes.
-BUILT_IN_CONTEXT = ("user_email", "user_name", "site_name", "site_url")
+BUILT_IN_CONTEXT = (
+    "user_email",
+    "user_name",
+    "site_name",
+    "site_url",
+    "unconfirmed_email_confirm_url",
+)
+
+#: Purposes that are already verification/confirmation emails (or operator-only
+#: alerts) and must never carry the automatic unconfirmed-email reminder banner.
+UNCONFIRMED_BANNER_EXEMPT_PURPOSES = frozenset(
+    {
+        "account-verify-email",
+        "newsletter-confirm",
+        "onboarding-verify",
+        "course-registration-confirmation",
+        "course-registration-pending",
+        "course-interest-confirm",
+        "event-registration-verify",
+        "academy-signup-confirm",
+        "ops-alert",
+        "registration-digest-operator",
+    }
+)
+
+#: Rendered at the top of non-verification emails when the recipient account
+#: still has a pending email/newsletter confirmation.  Empty string when unset.
+UNCONFIRMED_EMAIL_BANNER = (
+    "{% if unconfirmed_email_confirm_url %}"
+    "> **Your email is not confirmed yet.** If you want to keep receiving our newsletter "
+    "and other updates, please verify it by clicking here: "
+    "[Confirm your email]({{ unconfirmed_email_confirm_url }}).\n\n"
+    "{% endif %}"
+)
+
+
+def with_unconfirmed_email_banner(template_key: str, body: str) -> str:
+    """Prepend the conditional unconfirmed-email notice for non-verification purposes."""
+
+    if template_key in UNCONFIRMED_BANNER_EXEMPT_PURPOSES:
+        return body
+    return f"{UNCONFIRMED_EMAIL_BANNER}{body}"
 
 
 @dataclass(frozen=True)
@@ -117,7 +158,7 @@ def load_templates() -> list[MailTemplate]:
             continue
         post = frontmatter.load(path)
         subject = str(post.metadata.get("subject", ""))
-        body = expand_buttons(post.content)
+        body = with_unconfirmed_email_banner(path.stem, expand_buttons(post.content))
         placeholders = _placeholders(subject, body)
         optional = optional_context(post.metadata.get("optional_context", ()), placeholders, path)
         templates.append(
@@ -149,7 +190,7 @@ def override_loader(template_key: str) -> tuple[str, str, str] | None:
     post = frontmatter.load(path)
     return (
         str(post.metadata.get("subject", template_key)),
-        expand_buttons(post.content).strip(),
+        with_unconfirmed_email_banner(template_key, expand_buttons(post.content).strip()),
         str(post.metadata.get("footer_note", "")),
     )
 

@@ -35,6 +35,7 @@ class NewsletterHandler(HandlerBase):
     title = "subscribe to the DataTalks.Club newsletter"
     newsletter_is_action = True
     owns_newsletter_consent = True
+    requires_confirmed_address = True
 
     def validate(self, context: Mapping[str, Any]) -> dict[str, Any]:
         return {}

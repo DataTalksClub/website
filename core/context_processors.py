@@ -88,6 +88,26 @@ def _primary_navigation_current(path: str) -> str:
     return ""
 
 
+def _show_email_confirm_banner(request: HttpRequest, resolver_match) -> bool:
+    """Whether to render the site-wide email confirmation banner.
+
+    Zero extra SQL queries: checks only fields already loaded on ``request.user``.
+    Always ``False`` for anonymous requests (never touches anonymous page cache)
+    and on ``/accounts/confirm-email/`` itself so it is never redundant.
+    """
+
+    user = getattr(request, "user", None)
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if (
+        resolver_match is not None and resolver_match.url_name == "account_email_verification_sent"
+    ) or request.path.rstrip("/") == "/accounts/confirm-email":
+        return False
+    from accounts.services.newsletter_consent import user_needs_email_confirmation
+
+    return user_needs_email_confirmation(user)
+
+
 def site_context(request: HttpRequest) -> dict[str, Any]:
     announcement = None
     resolver_match = request.resolver_match
@@ -199,6 +219,7 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
         "downloads_catalog_enabled": bool(getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False)),
         "primary_navigation_loose": primary_navigation_loose,
         "site_announcement": announcement,
+        "show_email_confirm_banner": _show_email_confirm_banner(request, resolver_match),
         "site_stats": SITE_STATS,
         # Every shared-view canonical is an explicit mapping, never host/path inference.
         "canonical_url": canonical_url,

@@ -42,9 +42,12 @@ def _confirmed_with_consent(registration) -> bool:
     )
     if not confirmed:
         return False
-    # A ticked box on a confirmed seat is consent even when the linked
-    # account's own newsletter confirmation is still pending (owner rule
-    # t4284u, 2026-12-07); only a later site opt-out by the member outranks it.
+    # Double opt-in (Alexey, 2026-12-11): a linked account must have confirmed
+    # its newsletter opt-in (``newsletter_subscribed`` is true) before anything
+    # is pushed to Relay.  An unconfirmed social signup stays pending until it
+    # clicks the ``newsletter-confirm`` link.
+    if registration.user_id is not None and not registration.user.newsletter_subscribed:
+        return False
     consented_at = registration.newsletter_consented_at or registration.verified_at
     return not opted_out_on_site_since(registration.user, consented_at)
 
@@ -69,7 +72,9 @@ def queue_event_newsletter_consent(registration) -> None:
 def sync_event_newsletter_consent(registration_id: str) -> str:
     from community_base.events.models import EventRegistration
 
-    registration = EventRegistration.objects.filter(pk=registration_id).first()
+    registration = (
+        EventRegistration.objects.select_related("user").filter(pk=registration_id).first()
+    )
     if registration is None or not _confirmed_with_consent(registration):
         return "skipped"
     outcome = push_consent_unless_opted_out(

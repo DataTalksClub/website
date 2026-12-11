@@ -55,6 +55,23 @@ def newsletter_state(user) -> str:
     return STATE_OFF
 
 
+def user_needs_email_confirmation(user) -> bool:
+    """Whether ``user`` is a signed-in member with a pending email confirmation.
+
+    Uses only columns already loaded on ``User`` (zero extra SQL queries).
+    """
+
+    if (
+        user is None
+        or not getattr(user, "is_authenticated", False)
+        or not getattr(user, "pk", None)
+    ):
+        return False
+    if not (getattr(user, "email", "") or "").strip():
+        return False
+    return newsletter_state(user) == STATE_PENDING
+
+
 def email_signup_already_confirmed(user) -> bool:
     """An email + password account whose verification link was clicked."""
 
@@ -256,6 +273,13 @@ def confirm_from_token(token: str, now=None):
         _activate(user, now or timezone.now())
         user.save(update_fields=list(_FIELDS))
         _push_if_active(user)
+        from courses.models.cohort import CourseRegistration
+        from courses.services.registration_contacts import queue_registration_contacts
+
+        for registration_id in CourseRegistration.objects.filter(
+            user=user, email_confirmed=True
+        ).values_list("pk", flat=True):
+            queue_registration_contacts(registration_id, stage="newsletter-confirmed")
     return user
 
 

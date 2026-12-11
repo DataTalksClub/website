@@ -2841,15 +2841,63 @@ html.js .scroller-controls {
 /* --- announcement / impersonation --------------------------------- */
 
 .site-announcement,
-.impersonation-banner {
+.impersonation-banner,
+.email-confirm-banner {
   background: var(--lavender);
   border-bottom: var(--rule);
   color: var(--ink);
 }
 
 .site-announcement .shell,
-.impersonation-banner .shell {
+.impersonation-banner .shell,
+.email-confirm-banner .shell {
   padding-block: var(--space-3);
+}
+
+.email-confirm-banner-inner {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  justify-content: space-between;
+  line-height: 1.5;
+}
+
+.email-confirm-banner-text {
+  font-size: var(--text-sm);
+  margin: 0;
+  max-width: 64ch;
+}
+
+.email-confirm-banner-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  max-width: 100%;
+}
+
+.email-confirm-banner-cta {
+  background: var(--card);
+  border: var(--border-strong);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  padding: var(--space-1) var(--space-3);
+  text-decoration: none;
+}
+
+.email-confirm-banner-cta:hover {
+  border-color: var(--ink);
+  text-decoration: underline;
+}
+
+.email-confirm-banner-help {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }
 
 /* Quiet inline Academy sentence (core/_academy_inline_note.html): ordinary

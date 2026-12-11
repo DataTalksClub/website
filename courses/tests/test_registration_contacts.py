@@ -403,9 +403,9 @@ def _posts(request):
 
 @override_settings(COMMUNITY_BASE=RELAY_SETTINGS, RELAY_NEWSLETTER_API_KEY=NEWSLETTER_KEY)
 class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
-    """AC2 (t4284u): a ticked, confirmed registration box is pushed; opt-outs never overridden."""
+    """Double opt-in (2026-12-11): only confirmed newsletter opt-in reaches Relay."""
 
-    def registration(self, *, subscribed=False, confirmed=True, ticked=True, **user_fields):
+    def registration(self, *, subscribed=True, confirmed=True, ticked=True, **user_fields):
         from django.utils import timezone
 
         user = User.objects.create_user(
@@ -429,17 +429,23 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
         )
 
     @patch("community_base.mail.relay.RequestsTransport.request", side_effect=_relay())
-    def test_ticked_confirmed_registration_is_pushed_although_account_is_not_subscribed(
-        self, request
-    ):
+    def test_ticked_confirmed_registration_waits_for_account_double_opt_in(self, request):
+        from accounts.services.newsletter_consent import confirm_from_token, confirmation_token
         from courses.services.registration_contacts import sync_registration_to_relay
 
         registration = self.registration(subscribed=False)
-        self.assertEqual(sync_registration_to_relay(registration.pk), "synced")
+        # Unconfirmed account (e.g. social OAuth signup) must NOT be pushed to Relay.
+        self.assertEqual(sync_registration_to_relay(registration.pk), "skipped")
+        self.assertEqual(_posts(request), [])
+
+        # Clicking newsletter-confirm flips newsletter_subscribed=True and syncs
+        # Relay including the course tags.
+        with self.captureOnCommitCallbacks(execute=True):
+            confirm_from_token(confirmation_token(registration.user))
+        registration.user.refresh_from_db()
+        self.assertTrue(registration.user.newsletter_subscribed)
         posts = _posts(request)
-        self.assertEqual(len(posts), 1, "a ticked, confirmed registration was not pushed")
-        self.assertEqual(posts[0].kwargs["json"]["status"], "subscribed")
-        self.assertEqual(posts[0].kwargs["json"]["tags"], PUSH_TAGS)
+        self.assertIn(PUSH_TAGS, [call.kwargs["json"]["tags"] for call in posts])
 
     def test_relay_opt_outs_are_never_overridden(self):
         from courses.services.registration_contacts import sync_registration_to_relay
@@ -487,7 +493,7 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
 
         from courses.services.registration_contacts import sync_registration_to_relay
 
-        registration = self.registration()
+        registration = self.registration(subscribed=False)
         User.objects.filter(pk=registration.user_id).update(
             newsletter_preference_changed_at=timezone.now() + timedelta(minutes=1)
         )
@@ -498,11 +504,15 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
     def test_unticked_or_unconfirmed_registration_is_not_pushed(self, request):
         from courses.services.registration_contacts import sync_registration_to_relay
 
-        self.assertEqual(sync_registration_to_relay(self.registration(ticked=False).pk), "skipped")
+        self.assertEqual(
+            sync_registration_to_relay(self.registration(subscribed=False, ticked=False).pk),
+            "skipped",
+        )
         CourseRegistration.objects.all().delete()
         User.objects.all().delete()
         self.assertEqual(
-            sync_registration_to_relay(self.registration(confirmed=False).pk), "skipped"
+            sync_registration_to_relay(self.registration(subscribed=False, confirmed=False).pk),
+            "skipped",
         )
         request.assert_not_called()
 
@@ -513,7 +523,7 @@ class TickedRegistrationPushRuleTests(RegistrationCampaignBase):
             issue_confirmation_token,
         )
 
-        registration = self.registration(confirmed=False)
+        registration = self.registration(subscribed=False, confirmed=False)
         with self.captureOnCommitCallbacks(execute=True):
             issue_confirmation_token(registration)
             registration.save()
