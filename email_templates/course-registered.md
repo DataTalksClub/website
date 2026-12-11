@@ -6,7 +6,8 @@ optional_context: [start_date]
 
 Hi {{ user_name }},
 
-{% if requires_approval %}Thanks, your application for **{{ course_title }}** is in. We review every
+{% if notify_only %}Thanks, your email is confirmed. You asked to hear about the next cohort of **{{ course_title }}**.
+{% elif requires_approval %}Thanks, your application for **{{ course_title }}** is in. We review every
 application and will email you once it is reviewed; submitting does not reserve a seat.
 {% else %}You're registered for **{{ course_title }}**.{% if start_date %} It starts on {{ start_date }}.{% endif %}
 {% endif %}

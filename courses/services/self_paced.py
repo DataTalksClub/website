@@ -362,6 +362,35 @@ def registration_for_opt_out(token: str) -> CourseRegistration | None:
     )
 
 
+def is_teaching_out(campaign: RegistrationCampaign) -> bool:
+    """MediaGen's live cohort still runs after its registration closed.
+
+    ``stop_registration`` promotes no cohort while the current one teaches
+    out, so a self-paced start then begins beside a running cohort, not in
+    the gap between cohorts.  The welcome's usual wording would say
+    otherwise: "No live cohort is running right now", and a move into the
+    next one that this course's rollover exclusion never makes.  Only this
+    course is corrected (intake 86d65727).
+    """
+
+    if campaign.slug not in ROLLOVER_EXCLUDED_CAMPAIGNS or campaign.current_course_id is not None:
+        return False
+    family = campaign_family(campaign)
+    if family is None:
+        return False
+    today = timezone.localdate()
+    return (
+        Cohort.objects.filter(
+            course=family,
+            delivery_mode=DeliveryMode.LIVE,
+            finished=False,
+            start_date__lte=today,
+        )
+        .filter(Q(end_date__isnull=True) | Q(end_date__gte=today))
+        .exists()
+    )
+
+
 def send_self_paced_welcome(registration: CourseRegistration, generation: str = "") -> None:
     """The self-paced variant of "you're registered"."""
 
@@ -386,6 +415,7 @@ def send_self_paced_welcome(registration: CourseRegistration, generation: str = 
             "start_url": _site_url(first_module_url(family, cohort)),
             "rollover": bool(registration.rollover),
             "self_paced_only": family_is_self_paced_only(family),
+            "teach_out": is_teaching_out(registration.campaign),
             "slack_url": slack_join_url(),
         },
         idempotency_key=mail_idempotency_key(WELCOME_PURPOSE, *key_parts),

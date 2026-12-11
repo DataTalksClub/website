@@ -88,6 +88,26 @@ def campaign_requires_approval(campaign) -> bool:
     return bool(campaign is not None and getattr(campaign, "requires_approval", False))
 
 
+def notify_only_sign_up(campaign, registration=None) -> bool:
+    """MediaGen's campaign promotes no cohort: the sign-up is next-edition interest.
+
+    ``stop_registration`` clears ``current_course`` and keeps the historical
+    ``requires_approval`` policy, so that flag alone keeps calling a
+    next-cohort sign-up an application under review.  Only this course's mail
+    is corrected (intake 86d65727); every other course reads the flag as
+    before.  A registration still attached to a cohort is an application for
+    that cohort, never next-edition interest.
+    """
+
+    from courses.genmedia_policy import CAMPAIGN_SLUG
+
+    if campaign is None or campaign.slug != CAMPAIGN_SLUG:
+        return False
+    if campaign.current_course_id is not None:
+        return False
+    return registration is None or registration.course_id is None
+
+
 def _token_hash(token: str) -> str:
     return hashlib.sha256((token or "").encode()).hexdigest()
 
@@ -188,6 +208,7 @@ def send_registered_mail(registration, generation: str = "") -> None:
     if not email:
         return
     campaign = registration.campaign
+    notify_only = notify_only_sign_up(campaign, registration)
     course = registration.course or campaign.current_course
     urls = registration_confirmation_urls(campaign, course, token="")
     course_context = registration_confirmation_course_context(course)
@@ -197,8 +218,10 @@ def send_registered_mail(registration, generation: str = "") -> None:
         context={
             "course_title": course_context["course_title"] or campaign.title,
             "course_url": urls["course_url"] or urls["registration_url"],
-            "start_date": course_context["course_start_date"],
+            # Next-edition interest promises no date.
+            "start_date": "" if notify_only else course_context["course_start_date"],
             "requires_approval": campaign_requires_approval(campaign),
+            "notify_only": notify_only,
             "slack_url": slack_join_url(),
         },
         idempotency_key=mail_idempotency_key(
@@ -582,6 +605,7 @@ def _send_pending_mail(pending: PendingCourseRegistration, token: str) -> None:
     from course_management.package_mail import mail_idempotency_key, send_package_mail
 
     campaign = pending.campaign
+    notify_only = notify_only_sign_up(campaign)
     course_context = registration_confirmation_course_context(campaign.current_course)
     send_package_mail(
         purpose=PENDING_PURPOSE,
@@ -589,8 +613,10 @@ def _send_pending_mail(pending: PendingCourseRegistration, token: str) -> None:
         context={
             "course_title": course_context["course_title"] or campaign.title,
             "confirm_url": _confirm_url(token),
-            "start_date": course_context["course_start_date"],
+            # Next-edition interest promises no date.
+            "start_date": "" if notify_only else course_context["course_start_date"],
             "requires_approval": campaign_requires_approval(campaign),
+            "notify_only": notify_only,
         },
         idempotency_key=mail_idempotency_key(
             "course-registration-pending", str(pending.pk), _token_hash(token)[:24]

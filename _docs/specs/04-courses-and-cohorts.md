@@ -236,6 +236,13 @@ shared graph (above) is referenced, never duplicated, by a duplicate cohort.
   self-paced" link, which removes that enrollment (never one holding submitted work) and turns
   rollover off; "Your courses" carries the same toggle. Unconfirmed rows are never enrolled or
   emailed, and Production AI Agents for Generative Media is excluded from the rollover job.
+  That course's transactional mail follows the campaign's state, not its historical
+  `requires_approval` flag (intake 86d65727): while its campaign promotes no cohort, the
+  pending, confirmation and registered mail (`notify_only`,
+  `registration_flow.notify_only_sign_up`) describes interest in the next cohort and promises
+  no review, seat, date or enrollment, and a self-paced start while the live cohort is still
+  running (`teach_out`, `self_paced.is_teaching_out`) says how to begin and promises no move
+  into the next cohort.
   A self-paced learner never submits graded work: homework and project pages show "Practice
   mode. Graded submissions open when the next cohort starts." instead of the form (with the
   date once announced), and save no submission. Certificates stay live-cohort only.

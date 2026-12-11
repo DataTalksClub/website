@@ -6,9 +6,9 @@ optional_context: [start_date, verify_email_prompt, suggested_courses]
 
 Hi {{ user_name }},
 
-Thanks for registering for **{{ course_title }}**! Please click the confirmation link to complete
-your registration.
-{% if requires_approval %}
+{% if notify_only %}Thanks for asking to hear about the next cohort of **{{ course_title }}**! Please click the confirmation link to confirm your email address.{% else %}Thanks for registering for **{{ course_title }}**! Please click the confirmation link to complete
+your registration.{% endif %}
+{% if requires_approval and not notify_only %}
 Your application will then wait for review: acceptance is not automatic, and we will
 email you once it is approved.
 {% endif %}

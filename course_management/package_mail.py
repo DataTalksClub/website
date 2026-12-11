@@ -161,7 +161,9 @@ def send_registration_confirmation_mail(registration):
     acceptance. Open campaigns keep the current "you're registered"
     wording. The ``requires_approval`` flag is block-tag-only context
     (the template's ``{% if %}``), so the required placeholder set is
-    unchanged.
+    unchanged.  MediaGen's next-edition sign-up (its campaign promotes no
+    cohort, ``registration_flow.notify_only_sign_up``) gets neither: the
+    same block-tag-only ``notify_only`` flag selects it.
     """
 
     import hashlib
@@ -171,12 +173,14 @@ def send_registration_confirmation_mail(registration):
         registration_confirmation_urls,
         registration_email,
     )
+    from courses.services.registration_flow import notify_only_sign_up
 
     email = registration_email(registration)
     if not email:
         return None
 
     campaign = registration.campaign
+    notify_only = notify_only_sign_up(campaign, registration)
     course = registration.course or campaign.current_course
     token = getattr(registration, "email_confirmation_token", "") or ""
     urls = registration_confirmation_urls(campaign, course, token=token)
@@ -194,12 +198,14 @@ def send_registration_confirmation_mail(registration):
         context={
             "course_title": course_title,
             "course_url": urls["course_url"] or urls["registration_url"],
-            "start_date": course_context["course_start_date"],
+            # Next-edition interest promises no date.
+            "start_date": "" if notify_only else course_context["course_start_date"],
             "campaign_title": campaign.title,
             "profile_url": urls["profile_url"],
             "confirmation_url": urls["confirmation_url"],
             "verify_email_prompt": _registration_verify_email_prompt(registration, email),
             "requires_approval": campaign_requires_approval(campaign),
+            "notify_only": notify_only,
             "suggested_courses": _registration_suggested_courses(registration),
         },
         idempotency_key=mail_idempotency_key(*key_parts),
