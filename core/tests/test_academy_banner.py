@@ -1,8 +1,8 @@
-"""The Academy AI Engineering 2027 inline link: no top strip, quiet inline sentence on 13 pages.
+"""The Academy AI Engineering 2027 inline link: no top strip, quiet inline sentence on 12 pages.
 
 The top announcement strip (previously ``templates/core/_academy_banner.html``)
 was removed everywhere so the site does not center on the Academy.  Only the
-thirteen remaining pages from the 2026-12-06 internal-link expansion (plus the
+twelve remaining pages from the 2026-12-06 internal-link expansion (plus the
 slashless ``/docs/general`` alias) carry an ordinary inline sentence with a
 link to ``/academy/ai-engineering/`` and the preserved ``utm_content`` value.
 """
@@ -51,7 +51,6 @@ EXPANSION_TABLE = {
         "8-newsletters-for-data-science-ai-and-ml-enthusiasts"
     ),
     "/wiki": "wiki",
-    "/podcast": "podcast",
     "/docs/general/": "docs-general",
     "/docs/general": "docs-general",
 }
@@ -83,6 +82,7 @@ OFF_PATHS = (
     "/events/",
     "/events/past",
     "/wiki/",
+    "/podcast",
     "/podcast/",
     "/docs/general/more",
     "/terms",
@@ -215,10 +215,7 @@ class AcademyInlineNoteTests(TestCase):
         self.assertNotIn("See the Academy program", page)
 
     def test_hub_pages_render_inline_note_without_top_banner(self) -> None:
-        for path, utm_content in (
-            ("/wiki", "wiki"),
-            ("/podcast", "podcast"),
-        ):
+        for path, utm_content in (("/wiki", "wiki"),):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
@@ -239,6 +236,15 @@ class AcademyInlineNoteTests(TestCase):
                 self.assertNotIn("data-academy-guide-note", page)
                 self.assertNotIn("data-academy-inline-note", page)
                 self.assertNotIn("Looking for structured, full-time training?", page)
+
+    def test_podcast_hub_has_no_inline_note(self) -> None:
+        response = self.client.get("/podcast")
+        self.assertEqual(response.status_code, 200)
+        page = response.content.decode()
+        self.assertNotIn("data-academy-banner", page)
+        self.assertNotIn("data-academy-guide-note", page)
+        self.assertNotIn("data-academy-inline-note", page)
+        self.assertNotIn("Looking for structured, full-time training?", page)
 
     def test_off_pages_have_no_top_banner_and_no_inline_note(self) -> None:
         off_article = next(
