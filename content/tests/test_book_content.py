@@ -67,3 +67,46 @@ class BookThreadMergeTests(SimpleTestCase):
         self.assertEqual([reply.name for reply in thread.replies], ["Ifra", "Angelica", "Ifra"])
         self.assertEqual(thread.replies[1].paragraphs, ("Part one.", "Part two."))
         self.assertIs(thread.replies[1].author, author)
+
+
+class BookThreadRoleTests(SimpleTestCase):
+    def test_replies_carry_author_asker_or_reader_roles(self) -> None:
+        from content.book_content import answered_question_count, question_count
+
+        author = {"key": "angelicaloduca", "name": "Angelica Lo Duca", "public_path": ""}
+        archive = [
+            {
+                "name": "Angelica Lo Duca",
+                "text": "Shall we discuss?",
+                "replies": [{"name": "Yi Huei", "text": "Yes!"}],
+            },
+            {
+                "name": "Yi Huei",
+                "text": "A question?",
+                "replies": [
+                    {"name": "Angelica Lo Duca", "text": "An answer."},
+                    {"name": "Yi Huei", "text": "Thanks!"},
+                    {"name": "Fazal", "text": "Same here."},
+                ],
+            },
+        ]
+        starter, question = book_threads(archive, [author])
+        self.assertIsNotNone(starter.asker_author)
+        self.assertIsNone(question.asker_author)
+        self.assertEqual([reply.role for reply in starter.replies], ["reader"])
+        self.assertEqual([reply.role for reply in question.replies], ["author", "asker", "reader"])
+        self.assertEqual(question_count(archive, ["angelicaloduca"]), 1)
+        self.assertEqual(answered_question_count(archive, ["angelicaloduca"]), 1)
+
+    def test_a_shortened_slack_name_still_matches_the_author_key(self) -> None:
+        author = {"key": "douglasgray", "name": "Douglas Gray", "public_path": ""}
+        archive = [
+            {
+                "name": "Reader",
+                "text": "A question?",
+                "replies": [{"name": "Doug Gray", "text": "An answer."}],
+            }
+        ]
+        (thread,) = book_threads(archive, [author])
+        self.assertEqual(thread.replies[0].role, "author")
+        self.assertIs(thread.replies[0].author, author)

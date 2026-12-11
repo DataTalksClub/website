@@ -76,7 +76,7 @@ from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_re
 from . import wiki_hub as wiki_hub_content
 from .article_content import article_view, render_body_markdown
 from .article_faq import article_faq
-from .book_content import book_threads
+from .book_content import book_threads, question_count
 from .docs_reader import docs_pages
 from .event_content import (
     EventGroups,
@@ -2660,6 +2660,7 @@ def _render_book_detail(request: HttpRequest, book: dict) -> HttpResponse:
             "summary_html": summary_html,
             "summary_is_block": summary_is_block,
             "threads": book_threads(book["archive"], book["author_profiles"]),
+            "question_count": question_count(book["archive"], book.get("authors", ())),
             "og_type": "book",
             "og_image_url": _canonical(book["image_path"]) if book["image_path"] else "",
             "structured_data": _json_ld(

@@ -15,6 +15,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
+from content.book_content import answered_question_count as _answered_questions
+
 #: SyncedDocument ``content_kind`` values whose full ``record`` JSONB carries a
 #: heavy body/transcript/archive that list paths do not need.
 METADATA_SPLIT_KINDS = frozenset({"article", "podcast", "book"})
@@ -161,20 +163,16 @@ def transcript_chapters_from_entries(transcript: object) -> list[dict[str, Any]]
     return chapters
 
 
-def answered_question_count_from_archive(archive: object) -> int:
-    """Count of book Q&A threads with at least one non-asker reply."""
+def answered_question_count_from_archive(archive: object, author_keys: object = ()) -> int:
+    """Count of real question threads with at least one non-asker reply.
 
-    if not isinstance(archive, (list, tuple)):
-        return 0
-    answered = 0
-    for thread in archive:
-        if not isinstance(thread, Mapping):
-            continue
-        asker = thread.get("name")
-        replies = thread.get("replies") or ()
-        if any(isinstance(reply, Mapping) and reply.get("name") != asker for reply in replies):
-            answered += 1
-    return answered
+    The author's own discussion starters are not questions. Kept here so the
+    metadata split keeps working; the rule lives in
+    :mod:`content.book_content`, shared with the read model so the hub row and
+    the book page agree.
+    """
+
+    return _answered_questions(archive, author_keys)
 
 
 def extract_cited_paths(blocks: object) -> list[str]:
@@ -204,5 +202,7 @@ def build_catalogue_metadata(content_kind: str, record: Any) -> dict[str, Any]:
     elif content_kind == "article":
         metadata["cited_paths"] = extract_cited_paths(record.get("blocks"))
     elif content_kind == "book":
-        metadata["answered_count"] = answered_question_count_from_archive(record.get("archive"))
+        metadata["answered_count"] = answered_question_count_from_archive(
+            record.get("archive"), record.get("authors", ())
+        )
     return metadata

@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from content.book_content import answered_question_count as _answered_questions
 from content.projection_helpers import _plain_inline, _podcast_event_lineage
 
 #: One byline credit, as templates draw it: the source key, the display name
@@ -99,23 +100,15 @@ def book_lead(summary: object) -> str:
     return ""
 
 
-def answered_question_count(archive: object) -> int:
-    """How many of the week's question threads someone other than the asker replied to.
+def answered_question_count(archive: object, author_keys: object = ()) -> int:
+    """How many question threads someone other than the asker replied to.
 
-    A thread whose only replies are the asker's own follow-ups was not answered.
+    Kept here so existing imports keep working; the rule lives in
+    :mod:`content.book_content` next to the thread composition, shared with
+    the catalogue metadata split so the hub row and the book page agree.
     """
 
-    if not isinstance(archive, (list, tuple)):
-        return 0
-    answered = 0
-    for thread in archive:
-        if not isinstance(thread, Mapping):
-            continue
-        asker = thread.get("name")
-        replies = thread.get("replies") or ()
-        if any(isinstance(reply, Mapping) and reply.get("name") != asker for reply in replies):
-            answered += 1
-    return answered
+    return _answered_questions(archive, author_keys)
 
 
 def book_record(record: Mapping[str, Any], people_by_slug: Mapping[str, Mapping[str, Any]]) -> dict:
@@ -135,7 +128,9 @@ def book_record(record: Mapping[str, Any], people_by_slug: Mapping[str, Mapping[
     )
     derived["lead"] = book_lead(record.get("summary"))
     if "archive" in record:
-        derived["answered_count"] = answered_question_count(record.get("archive"))
+        derived["answered_count"] = _answered_questions(
+            record.get("archive"), record.get("authors", ())
+        )
     else:
         raw_count = record.get("answered_count")
         derived["answered_count"] = (

@@ -264,6 +264,15 @@
         font-weight: 800;
       }
 
+      /* The asker's own follow-up inside their thread keeps the plain name
+         with a quiet tag, so it reads neither as another answer nor as a
+         stranger joining in. */
+      .book-followup {
+        color: var(--muted);
+        font-size: 0.85em;
+        font-weight: 600;
+      }
+
       /* A reader's follow-up inside the author's thread is quieter than the
          answers around it. */
       .book-reply-reader .book-text {
@@ -448,19 +457,30 @@
             <div class="band-head">
               <div>
                 <h2 id="book-questions-heading">Questions and answers</h2>
-                <p>
-                  {{ threads|counted:"question" }} from the community, answered by the
-                  author{{ record.author_profiles|pluralize }} in
-                  <code class="mono-code">#book-of-the-week</code>
-                  on Slack.
-                </p>
+                {% if question_count %}
+                  <p>
+                    {{ question_count|counted:"question" }} from the community, answered by the
+                    author{{ record.author_profiles|pluralize }} in
+                    <code class="mono-code">#book-of-the-week</code>
+                    on Slack.
+                  </p>
+                {% else %}
+                  <p>
+                    Discussion with the author{{ record.author_profiles|pluralize }} in
+                    <code class="mono-code">#book-of-the-week</code>
+                    on Slack.
+                  </p>
+                {% endif %}
               </div>
             </div>
             {% comment %}
               One thread per question (content.book_content).  The asker and the
               question lead; the replies follow in the soft frame, the author's
-              under the author's person chip and every other reply under a plain
-              name.  Each thread is addressable (#question-N) so an answer can be
+              under the author's person chip, the asker's own follow-ups under
+              their name with a follow-up tag, and every other reply under a
+              plain name.  A thread the author opened themselves is a discussion
+              starter, labelled as such and left out of the question count.
+              Each thread is addressable (#question-N) so an answer can be
               linked to.
             {% endcomment %}
             <ol class="row-list book-threads">
@@ -471,6 +491,7 @@
                       <p class="book-speaker">
                         {% include "public/_person_chip.html" with person=thread.asker_author|person_chip chip_role="Author of the book" %}
                       </p>
+                      <p class="book-asker">started the discussion</p>
                     {% else %}
                       <p class="book-asker">
                         <strong>{{ thread.asker }}</strong>
@@ -493,6 +514,8 @@
                             <p class="book-speaker">
                               {% include "public/_person_chip.html" with person=reply.author|person_chip chip_role="Author of the book" %}
                             </p>
+                          {% elif reply.role == "asker" %}
+                            <p class="book-speaker">{{ reply.name }} <span class="book-followup">· follow-up</span></p>
                           {% else %}
                             <p class="book-speaker">{{ reply.name }}</p>
                           {% endif %}

@@ -236,6 +236,20 @@ class BookRowFactsTests(TestCase):
         self.assertEqual(answered_question_count(archive), 1)
         self.assertEqual(answered_question_count(None), 0)
 
+    def test_the_authors_own_starters_are_not_counted_as_answered_questions(self) -> None:
+        from content.public_records import answered_question_count
+
+        archive = [
+            {
+                "name": "Angelica Lo Duca",
+                "text": "Shall we discuss?",
+                "replies": [{"name": "Reader", "text": "Yes!"}],
+            },
+            {"name": "Reader", "text": "q?", "replies": [{"name": "Angelica", "text": "a"}]},
+        ]
+        self.assertEqual(answered_question_count(archive, ["angelicaloduca"]), 1)
+        self.assertEqual(answered_question_count(archive), 2)
+
 
 class ArticlePreviewTests(TestCase):
     def test_preview_sources_become_public_paths(self) -> None:
