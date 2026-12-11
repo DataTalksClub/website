@@ -51,6 +51,7 @@ from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
+from courses.views.family_primary_action import PROGRAM_ANCHOR
 
 DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
 # ``/unified/`` renders the same view as ``/``.  It is not editorial: it is the
@@ -184,13 +185,14 @@ def home(request: HttpRequest):
     # The featured panel is the cohort an editor flagged ``featured``, or nothing at
     # all when none is flagged; the template renders no hero in that case.
     #
-    # The call to action goes to that cohort's own database-backed course page, the same
-    # `/courses/<family>/<year>` route the catalogue cards use.  It used to go to a
-    # hardcoded per-cohort landing route whose copy was written in Python, including a
-    # "materials are still being finalized" notice that had gone stale; that route and its
-    # page are gone, so there is one cohort page and the hero links to it.
+    # Both calls to action open the family's page, the same `/courses/<family>` route
+    # every catalogue card uses: "Register free" at its top, "View the syllabus" at the
+    # page's own "Program and schedule" list.  The syllabus link used to open the
+    # cohort's own page, a different page from the one registration opens.
     featured_entry = featured_course(catalog)
-    featured_cohort_path = featured_entry.public_path if featured_entry is not None else ""
+    featured_syllabus_path = (
+        f"{featured_entry.family_path}{PROGRAM_ANCHOR}" if featured_entry is not None else ""
+    )
     # The one-line definition under the hero is the About page's own record
     # (``/about``): nothing when no record is published or the database is unreachable.
     tour_content = homepage_tour_page()
@@ -204,7 +206,7 @@ def home(request: HttpRequest):
             "hide_tour_cta": True,
             "upcoming_events": upcoming,
             "recent_events": events.recent[:1],
-            "featured_cohort_path": featured_cohort_path,
+            "featured_syllabus_path": featured_syllabus_path,
             "featured_catalog_entry": featured_entry,
             "featured_cohort_format": featured_entry.delivery_format if featured_entry else "",
             "featured_cohort_summary": featured_entry.promo_summary if featured_entry else "",

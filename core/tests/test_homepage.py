@@ -24,6 +24,7 @@ from courses.services.testimonials import homepage_testimonials
 from courses.views.course import course_view
 from courses.views.course_aliases import legacy_course_redirect
 from courses.views.course_list import course_list
+from courses.views.family_primary_action import PROGRAM_ANCHOR
 from test_support.course_catalog import build_reviewed_catalog
 from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
@@ -293,11 +294,10 @@ class MainHomepageRoutingTests(TestCase):
         self.assertContains(response, "Courses")
         self.assertContains(response, "AI Dev Tools Zoomcamp")
         self.assertContains(response, "Starts August 31")
-        # The featured call to action goes to the cohort's own database-backed course
-        # page, the same route the catalogue cards use.  The hardcoded per-cohort
-        # landing route it used to point at has been removed.
+        # The featured panel's calls to action open the family page, the same route
+        # the catalogue cards use; "View the syllabus" lands on its program list.
         featured = next(entry for entry in course_catalog() if entry.family == FEATURED_FAMILY)
-        self.assertContains(response, f'href="{featured.public_path}"')
+        self.assertContains(response, f'href="{featured.family_path}{PROGRAM_ANCHOR}"')
         self.assertContains(response, "View the syllabus")
         self.assertContains(response, "see all courses →")
         self.assertEqual(
@@ -306,6 +306,25 @@ class MainHomepageRoutingTests(TestCase):
         )
         self.assertContains(response, '<link rel="canonical" href="https://datatalks.club/">')
         self.assertNotContains(response, "/static/core/site.css")
+
+    def test_featured_panel_opens_one_page_and_its_syllabus_section_exists(self) -> None:
+        """Both calls to action open the family page; the syllabus one names a real section.
+
+        The syllabus link used to open the cohort's own page, a different page from
+        the one registration opens.
+        """
+
+        build_reviewed_catalog()
+        body = self.client.get(reverse("home")).content.decode()
+        panel = body[body.index("data-featured-course") :]
+        panel = panel[: panel.index("catalog-scroller")]
+        featured = next(entry for entry in course_catalog() if entry.family == FEATURED_FAMILY)
+
+        self.assertIn(f'href="{featured.family_path}"', panel)
+        self.assertIn(f'href="{featured.family_path}{PROGRAM_ANCHOR}"', panel)
+        self.assertNotIn(f'href="{featured.public_path}"', panel)
+        family_page = self.client.get(featured.family_path).content.decode()
+        self.assertIn(f'id="{PROGRAM_ANCHOR.removeprefix("#")}"', family_page)
 
     def test_homepage_carries_its_own_stylesheet_and_loads_no_legacy_css(self) -> None:
         """Design system (issue #179) replaced the adopted shell with one inline stylesheet."""
@@ -1432,7 +1451,7 @@ class HomepageDesignReviewTests(TestCase):
             ["Explore free courses", "Register free"],
         )
         self.assertRegex(
-            body, r'<a class="cta cta-secondary[^"]*" href="\{\{ featured_cohort_path \}\}">'
+            body, r'<a class="cta cta-secondary[^"]*" href="\{\{ featured_syllabus_path \}\}">'
         )
         response = self.client.get(reverse("home"))
         self.assertContains(

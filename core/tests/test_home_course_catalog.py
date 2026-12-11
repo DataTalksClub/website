@@ -240,13 +240,10 @@ class HomepageCourseRenderingTests(TestCase):
     def test_every_course_link_on_the_homepage_resolves(self) -> None:
         body = self.client.get(reverse("home")).content.decode()
 
-        catalog = course_catalog()
-        featured = featured_course(catalog)
-        self.assertIsNotNone(featured)
-        for entry in catalog:
-            # The featured family's hero call to action goes to its cohort page; every
-            # other family's card goes to the family page.  Both answer 200.
-            path = entry.public_path if entry is featured else entry.family_path
+        for entry in course_catalog():
+            # The featured family's panel and every other family's card alike
+            # link the family page.  It answers 200.
+            path = entry.family_path
             with self.subTest(path=path):
                 self.assertTrue(path)
                 self.assertEqual(self.client.get(path).status_code, 200)

@@ -295,7 +295,7 @@ def test_homepage_course_controls_page_only_the_course_row(
     assert button_box["y"] >= row_box["y"] + row_box["height"]
     assert link_box["x"] < button_box["x"]
     expect(spotlight.get_by_role("link", name="View the syllabus")).to_have_attribute(
-        "href", "/courses/ai-dev-tools-zoomcamp/2026"
+        "href", "/courses/ai-dev-tools-zoomcamp#course-program"
     )
     expect(row.get_by_role("link", name="View course")).to_have_count(5)
     expect(row.locator('a[href="/courses/de-zoomcamp"]')).to_have_text("View course")
