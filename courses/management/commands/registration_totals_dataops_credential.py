@@ -1,15 +1,16 @@
 """Issue the bots-management registration-totals credential; the token goes to a private file.
 
 Creates (or reuses) the service principal
-``service:bots-management-registration-totals`` holding only the two
-permissions the totals capabilities check (``courses.view_course`` and
-``event_registrants.view_event_admin``) and issues one credential with only
-``courses.registrations.totals`` and ``events.registrations.totals``. The raw
-token is written once to ``--token-file`` (created exclusively, mode 0600) and
-nowhere else: not stdout, not a log, not the audit trail, not the database
-(only its digest is stored). Metadata goes to stderr. ``--revoke-previous``
-revokes the principal's other unrevoked credentials in the same transaction,
-for rotation.
+``service:bots-management-registration-totals`` holding the two permissions
+the totals capabilities check (``courses.view_course`` and
+``event_registrants.view_event_admin``) plus ``core.access_studio`` for the
+``dtc login``/``whoami`` health check, and issues one credential with
+``courses.registrations.totals``, ``events.registrations.totals`` and
+``studio.home.read``. The raw token is written once to ``--token-file``
+(created exclusively, mode 0600) and nowhere else: not stdout, not a log, not
+the audit trail, not the database (only its digest is stored). Metadata goes
+to stderr. ``--revoke-previous`` revokes the principal's other unrevoked
+credentials in the same transaction, for rotation.
 
 On production run it through ``deploy/oneoff.sh`` so the file lands in the
 job's persisted output dir, then pipe it without printing::
@@ -40,10 +41,12 @@ NAME = "Bots management registration totals"
 PERMISSIONS = (
     ("courses", "view_course"),
     ("event_registrants", "view_event_admin"),
+    ("core", "access_studio"),
 )
 SCOPES = (
     "courses.registrations.totals",
     "events.registrations.totals",
+    "studio.home.read",
 )
 
 

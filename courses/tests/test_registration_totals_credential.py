@@ -1,4 +1,4 @@
-"""The bots-management registration-totals credential reaches only the totals APIs."""
+"""The bots-management registration-totals credential reaches the totals APIs and health."""
 
 from __future__ import annotations
 
@@ -47,10 +47,15 @@ class RegistrationTotalsCredentialTests(TestCase):
                 200,
             )
             self.assertEqual(client.get("/api/v1/admin/events", headers=headers).status_code, 403)
+            self.assertEqual(client.get("/api/v1/admin/health", headers=headers).status_code, 200)
             credential = APICredential.objects.get()
             self.assertEqual(
                 sorted(credential.scopes),
-                ["courses.registrations.totals", "events.registrations.totals"],
+                [
+                    "courses.registrations.totals",
+                    "events.registrations.totals",
+                    "studio.home.read",
+                ],
             )
             self.assertEqual(credential.principal.kind, APIPrincipal.Kind.SERVICE)
             self.assertEqual(
