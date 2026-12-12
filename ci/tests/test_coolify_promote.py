@@ -19,6 +19,7 @@ from deploy.coolify_promote import (
     fetch_certified_releases,
     promote_prod,
     select_release_for_promotion,
+    wait_for_health_convergence,
 )
 
 SHA_A = "a" * 40
@@ -624,3 +625,90 @@ def test_promote_prod_writes_the_selected_release_before_promoting(
     with pytest.raises(TimeoutError):
         promote_module.main(["promote-prod", "--selected-output", str(out)])
     assert CertifiedRelease.from_dict(__import__("json").loads(out.read_text())) == rel
+
+
+class _TimelineCoolify:
+    """Coolify whose deployment status follows the fake clock."""
+
+    def __init__(self, clock: list[float], phases: list[tuple[float, str]]) -> None:
+        self.clock = clock
+        self.phases = phases
+
+    def request(self, method: str, path: str, payload: Any = None) -> Any:
+        status = "queued"
+        for at, name in self.phases:
+            if self.clock[0] >= at:
+                status = name
+        return {"status": status}
+
+
+def _converge(
+    clock: list[float],
+    coolify: Any,
+    serves_new_at: float,
+    *,
+    timeout: float = 240.0,
+    grace: float = 300.0,
+) -> tuple[float, dict[str, Any]]:
+    def probe(_u: str) -> tuple[int, dict[str, Any] | None]:
+        if clock[0] >= serves_new_at:
+            return 200, {"source_sha": SHA_B, "image_digest": DIGEST_B}
+        return 200, {"source_sha": SHA_A, "image_digest": DIGEST_A}
+
+    return wait_for_health_convergence(
+        health_url="https://dev.example/health/ready",
+        expected_sha=SHA_B,
+        expected_digest=DIGEST_B,
+        client=coolify,
+        deployment_uuid="dep-1",
+        timeout_seconds=timeout,
+        queue_grace_seconds=grace,
+        probe=probe,
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+        monotonic=lambda: clock[0],
+    )
+
+
+def test_queued_time_is_not_charged_against_the_execution_budget() -> None:
+    clock = [0.0]
+    coolify = _TimelineCoolify(clock, [(100.0, "in_progress")])
+    elapsed, payload = _converge(clock, coolify, serves_new_at=100.0 + 200.0)
+    assert payload["source_sha"] == SHA_B
+    assert elapsed > 240.0  # would have timed out under the old fixed 240s deadline
+
+
+def test_queue_credit_is_capped_and_hard_deadline_holds() -> None:
+    clock = [0.0]
+    coolify = _TimelineCoolify(clock, [])  # stays queued forever
+    with pytest.raises(TimeoutError):
+        _converge(clock, coolify, serves_new_at=10**9)
+    assert 539.0 <= clock[0] <= 542.0  # 240 + 300 grace, never beyond
+
+
+def test_execution_time_after_queue_still_bounded_by_240s() -> None:
+    clock = [0.0]
+    coolify = _TimelineCoolify(clock, [(100.0, "in_progress")])
+    with pytest.raises(TimeoutError):
+        _converge(clock, coolify, serves_new_at=100.0 + 260.0)
+    assert 340.0 <= clock[0] <= 345.0
+
+
+def test_no_queue_credit_without_grace_or_when_not_queued() -> None:
+    clock = [0.0]
+    coolify = _TimelineCoolify(clock, [(0.0, "in_progress")])
+    with pytest.raises(TimeoutError):
+        _converge(clock, coolify, serves_new_at=250.0)
+    assert 240.0 <= clock[0] <= 242.0
+    clock = [0.0]
+    coolify = _TimelineCoolify(clock, [])
+    with pytest.raises(TimeoutError):
+        _converge(clock, coolify, serves_new_at=10**9, grace=0.0)
+    assert 240.0 <= clock[0] <= 242.0
+
+
+def test_terminal_failure_while_queued_fails_fast() -> None:
+    clock = [0.0]
+    coolify = _TimelineCoolify(clock, [(30.0, "failed")])
+    with pytest.raises(RuntimeError, match="failed"):
+        _converge(clock, coolify, serves_new_at=10**9)
+    assert clock[0] < 35.0

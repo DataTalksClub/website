@@ -267,6 +267,11 @@ def verify_rolling_guard(app: dict[str, Any]) -> None:
         )
 
 
+# Coolify serializes deployments; a dev deploy may wait behind another one before it runs.
+# Queued time is credited against the 240s execution budget up to this cap (hard cap 540s).
+DEV_QUEUE_GRACE_SECONDS = 300.0
+
+
 def wait_for_health_convergence(
     *,
     health_url: str,
@@ -278,21 +283,39 @@ def wait_for_health_convergence(
     require_deployments_finished: bool = False,
     consecutive_matches: int = 1,
     timeout_seconds: float = 180.0,
+    queue_grace_seconds: float = 0.0,
     poll_interval_seconds: float = 1.0,
     probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> tuple[float, dict[str, Any]]:
-    """Poll ``/health/ready`` at 1s intervals until ``source_sha`` and ``image_digest`` match."""
+    """Poll ``/health/ready`` at 1s intervals until ``source_sha`` and ``image_digest`` match.
+
+    ``timeout_seconds`` is the execution budget. Coolify runs deployments through one
+    serialized queue, so time every watched deployment spends in ``queued`` status is
+    not charged against it, up to ``queue_grace_seconds``. The hard deadline is therefore
+    ``start + timeout_seconds + queue_grace_seconds`` and never moves past it. With the
+    default grace of 0 the behaviour is the plain fixed deadline.
+    """
 
     start = monotonic()
-    deadline = start + timeout_seconds
     polls = 0
+    queued_seconds = 0.0
+    last_tick = start
+    dep_status_by_uuid: dict[str, str] = {}
     streak = 0
     watched_uuids = tuple(deployment_uuids) or ((deployment_uuid,) if deployment_uuid else ())
     finished_uuids: set[str] = set()
     last_seen = "no probe"
-    while monotonic() < deadline:
+    while True:
+        now = monotonic()
+        unfinished = [u for u in watched_uuids if u not in finished_uuids]
+        if unfinished and all(dep_status_by_uuid.get(u) == "queued" for u in unfinished):
+            queued_seconds += now - last_tick
+        last_tick = now
+        deadline = start + timeout_seconds + min(queued_seconds, max(0.0, queue_grace_seconds))
+        if now >= deadline:
+            break
         polls += 1
         if client is not None and watched_uuids and (polls == 1 or polls % 2 == 0):
             for watched in watched_uuids:
@@ -305,6 +328,7 @@ def wait_for_health_convergence(
                         continue
                     raise
                 dep_status = str(dep.get("status") or "")
+                dep_status_by_uuid[watched] = dep_status
                 if dep_status in ("failed", "cancelled", "cancelled-by-user"):
                     raise RuntimeError(
                         f"Coolify deployment {watched} ended with status={dep_status!r}"
@@ -359,6 +383,7 @@ def deploy_dev(
     allow_older: bool = False,
     health_url: str = DEV_HEALTH_URL,
     timeout_seconds: float = 240.0,
+    queue_grace_seconds: float = DEV_QUEUE_GRACE_SECONDS,
     probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
@@ -434,6 +459,7 @@ def deploy_dev(
         client=client,
         deployment_uuid=dep_uuid,
         timeout_seconds=timeout_seconds,
+        queue_grace_seconds=queue_grace_seconds,
         probe=probe,
         sleep=sleep,
         monotonic=monotonic,
