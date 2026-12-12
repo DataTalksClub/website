@@ -52,6 +52,7 @@ from core.sponsors import public_home_sponsors, public_sponsors, public_supporte
 from courses.services.member_home import member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
 from courses.views.family_primary_action import PROGRAM_ANCHOR
+from deploy.development_target import DEVELOPMENT_HOSTNAME
 
 DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nAllow: /\n"
 PRIVATE_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
@@ -321,6 +322,7 @@ def robots(request: HttpRequest) -> HttpResponse:
         body = (
             DEVELOPMENT_ROBOTS_BODY
             if settings.ENVIRONMENT == "development"
+            or request.get_host().partition(":")[0].lower() == DEVELOPMENT_HOSTNAME
             else PRIVATE_ROBOTS_BODY
         )
         return _development_seo_response(body, ROBOTS_CONTENT_TYPE)

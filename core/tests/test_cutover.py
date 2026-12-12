@@ -37,12 +37,15 @@ class ApexCutoverTests(TestCase):
         self.assertEqual(self.get("/courses")["X-Robots-Tag"], "noindex, nofollow")
         self.assertContains(self.get("/robots.txt"), "Disallow: /")
 
-    def test_robots_body_changes_on_apex_only_and_retains_security(self):
+    @override_settings(ENVIRONMENT="production")
+    def test_robots_body_is_scoped_to_apex_and_dev_hosts(self):
         response = self.get("/robots.txt")
         self.assertContains(response, "Sitemap: https://datatalks.club/sitemap.xml")
         self.assertNotContains(response, "Disallow: /\n")
         self.assertEqual(response["X-Content-Type-Options"], "nosniff")
-        self.assertContains(self.get("/robots.txt", "dev.datatalks.club"), "Disallow: /")
+        dev = self.get("/robots.txt", "dev.datatalks.club")
+        self.assertEqual(dev.content, b"User-agent: *\nAllow: /\n")
+        self.assertEqual(dev["X-Robots-Tag"], "noindex, nofollow")
 
     def test_private_errors_and_sensitive_query_keep_noindex(self):
         for path in ("/accounts/login/", "/missing-page", "/courses?token=opaque"):
