@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from community_base.homework_steps.models import HomeworkDraft
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import override_settings
 from django.urls import resolve, reverse
@@ -205,6 +206,44 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         super().setUp()
         Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
         self.client.force_login(self.learner)
+
+    def test_autosave_route_reads_the_standby_until_it_writes(self) -> None:
+        self.assertIn("embedded_homework_answer", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
+
+    def test_steady_state_autosave_skips_the_submission_answers(self) -> None:
+        """A save onto an existing draft reads no submission answer rows.
+
+        The first write seeds the draft from the submission; every later
+        autosave merges into the draft row directly (one SELECT, one UPDATE).
+        """
+
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=Enrollment.objects.get(student=self.learner),
+        )
+        Answer.objects.create(submission=submission, question=self.choice, answer_text="2")
+        page = self.client.get(self.homework_page())
+        draft = page.context["embedded_draft"]
+        url = self.save_url(self.key(self.free_form))
+
+        first = self.client.post(
+            url, {"draft_token": str(draft.token), "revision": 0, "answer": "forty-two"}
+        )
+        self.assertEqual(first.status_code, 200, first.content)
+        revision = first.json()["revision"]
+
+        with self.assertNumQueries(9):
+            saved = self.client.post(
+                url,
+                {"draft_token": str(draft.token), "revision": revision, "answer": "forty-three"},
+            )
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(saved.json()["revision"], revision + 1)
+        # The other question's seeded answer survives the merge.
+        draft = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(draft.answers[self.key(self.choice)], "2")
+        self.assertEqual(draft.answers[self.key(self.free_form)], "forty-three")
 
     def test_autosave_then_review_and_submit_creates_one_submission(self) -> None:
         page = self.client.get(self.homework_page())

@@ -73,6 +73,7 @@ from courses.services.module_homework import (
 from courses.views.homework_steps import (
     LEARNING_IN_PUBLIC_KEY,
     DtcHomeworkStepsAdapter,
+    assignment_key,
     build_state_assignment,
     learning_in_public_cap,
     question_result,
@@ -853,10 +854,21 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     )
     if mode == LIVE and embedded_homework_enabled(course):
         enrollment = enrollments.by_cohort.get(placement.cohort_id)
+        full = _full_questions(homework)
+        # Seeding a brand-new draft copies the submission's answers; a save
+        # onto an existing draft never reads them, so steady-state autosaves
+        # skip that query.  The probe doubles as the draft lookup below.
+        existing = _existing_draft(request.user, assignment_key(homework))
+        submission_answers = (
+            list(Answer.objects.filter(submission=submission))
+            if existing is None and submission is not None
+            else []
+        )
         assignment = _live_assignment(
-            placement, homework, _full_questions(homework), submission, enrollment
+            placement, homework, full, submission, enrollment, answers=submission_answers
         )
     elif mode == PRACTICE:
+        existing = None
         assignment = practice_assignment(module, public_questions(homework))
     else:
         return JsonResponse({"error": "This homework is not open for answers."}, status=403)
@@ -874,11 +886,12 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         return JsonResponse({"error": "Invalid revision"}, status=400)
     # The page drew an unsaved draft when the learner had none; its first
     # save (revision 0) creates the row with the page's token.
-    draft = (
-        draft_for_first_write(request.user, assignment, token)
-        if revision == 0
-        else _existing_draft(request.user, assignment.key)
-    )
+    if existing is not None:
+        draft = existing
+    elif revision == 0:
+        draft = draft_for_first_write(request.user, assignment, token)
+    else:
+        draft = _existing_draft(request.user, assignment.key)
     if draft is None or draft.token != token:
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     answer = (

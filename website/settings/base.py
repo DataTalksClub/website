@@ -282,6 +282,10 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         "registration_campaign",
         "cohort_homework_step",
         "homework_step",
+        # The embedded homework autosave reads the session, user, placement,
+        # submission and draft before its one revision-checked UPDATE on the
+        # primary; a lagging draft read loses on that UPDATE and answers 409.
+        "embedded_homework_answer",
         "update_timezone_preference",
         "google_login",
         "github_login",
