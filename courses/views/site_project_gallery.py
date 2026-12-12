@@ -663,8 +663,14 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
 
 
-def _course_index(course_slug: str) -> _CourseIndex | None:
-    """The picked course's gallery index, shared for an hour (``None``: no such visible course).
+def _course_rows_index(course_slug: str, memo: dict | None = None) -> _CourseIndex | None:
+    """The picked course's full gallery index, shared for an hour (``None``: no such visible course).
+
+    About 0.8 MB pickled for the largest course, so a page never reads it
+    directly: ``_course_index`` (a few KB) answers the scope and the selects,
+    and ``_index_selection`` reads this one only to build a selection nobody
+    read in the last hour.  ``memo`` keeps one request from building it twice
+    when the shared cache is off.
 
     One build (four statements) serves every cohort, project, sort, facet and
     page of the course: the misses of a crawler's walk used to build a
@@ -737,8 +743,46 @@ def _course_index(course_slug: str) -> _CourseIndex | None:
         )
         return _CourseIndex(family, cohorts, tuple(rows), list(choices.values()), facets)
 
-    return shared_public_value(
+    if memo is not None and course_slug in memo:
+        return memo[course_slug]  # type: ignore[no-any-return]
+    index = shared_public_value(
         "project-gallery-course-index",
+        build,
+        parts=(course_slug,),
+        ttl=GALLERY_INDEX_TTL_SECONDS,
+        prefetch=False,
+    )
+    if memo is not None:
+        memo[course_slug] = index
+    return index
+
+
+class _CourseMeta:
+    """What every page of a picked course reads: its family, cohorts and select choices."""
+
+    __slots__ = ("choices", "cohorts", "family")
+
+    def __init__(self, family, cohorts, choices) -> None:
+        self.family = family
+        self.cohorts = cohorts
+        self.choices = choices
+
+    def __getstate__(self):
+        return (self.family, self.cohorts, self.choices)
+
+    def __setstate__(self, state) -> None:
+        self.family, self.cohorts, self.choices = state
+
+
+def _course_index(course_slug: str, memo: dict | None = None) -> _CourseMeta | None:
+    """The picked course's scope and select choices, shared for an hour (``None``: no such course)."""
+
+    def build() -> _CourseMeta | None:
+        index = _course_rows_index(course_slug, memo)
+        return None if index is None else _CourseMeta(index.family, index.cohorts, index.choices)
+
+    return shared_public_value(
+        "project-gallery-course-meta",
         build,
         parts=(course_slug,),
         ttl=GALLERY_INDEX_TTL_SECONDS,
@@ -746,7 +790,31 @@ def _course_index(course_slug: str) -> _CourseIndex | None:
     )
 
 
-def _index_selection(index: _CourseIndex, filters, facets: dict[str, str], scope: str):
+def _index_selection(
+    course_slug: str, filters, facets: dict[str, str], scope: str, memo: dict | None = None
+):
+    """``(ordered pks, facet options)`` of a valid selection, shared for an hour.
+
+    The selection's result is a few KB, so every page of a walk reads that
+    instead of unpickling the course's 0.8 MB index and filtering its rows
+    again (about 190 ms of a page, intake d981bebb).
+    """
+
+    def build():
+        index = _course_rows_index(course_slug, memo)
+        assert index is not None  # The caller already resolved the course.
+        return _select_from_index(index, filters, facets, scope)
+
+    return shared_public_value(
+        "project-gallery-selection",
+        build,
+        parts=(course_slug, _gallery_selectors(filters), tuple(sorted(facets.items()))),
+        ttl=GALLERY_INDEX_TTL_SECONDS,
+        prefetch=False,
+    )
+
+
+def _select_from_index(index: _CourseIndex, filters, facets: dict[str, str], scope: str):
     """``(ordered pks, facet options)`` of a valid selection, from the course index.
 
     The same rows, order and options ``_apply_filters``/``_facet_filters``
@@ -891,7 +959,10 @@ def _render_gallery(
     # gallery lists passed work only, so its course list comes from passed
     # rows. A picked course offers every cohort and assignment it has public
     # submissions for (its index), never another course's failed-only facets.
-    index = _course_index(selected_course) if family is None and selected_course else None
+    index_memo: dict = {}
+    index = (
+        _course_index(selected_course, index_memo) if family is None and selected_course else None
+    )
     if family is None:
         facet_rows = _site_choice_rows(eligible_submissions)
         if index is not None:
@@ -962,7 +1033,7 @@ def _render_gallery(
         indexed_pks = None
         if index is not None and filters.is_valid():
             indexed_pks, context["gallery_facet_filters"] = _index_selection(
-                index, filters, facets, facet_scope
+                selected_course, filters, facets, facet_scope, index_memo
             )
         else:
             context["gallery_facet_filters"] = _facet_filters(
