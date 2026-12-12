@@ -1,9 +1,20 @@
+from pathlib import Path
+
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.cache import cache
 from django.test import TestCase
 
-from management_auth.device_login import is_device_login_admin
+from management_auth.device_login import _SLACK_REVIEW_DEVICE_LABEL, is_device_login_admin
 from management_auth.models import APICredential
+
+_REVIEW_SCOPES = [
+    "studio.home.read",
+    "slack.applications.list",
+    "slack.applications.review",
+    "slack.applications.linkedin_review",
+]
 
 
 def _permission(app_label, codename):
@@ -12,6 +23,9 @@ def _permission(app_label, codename):
 
 class DeviceLoginTests(TestCase):
     def setUp(self):
+        # The anonymous device endpoints keep a per-IP budget in the cache, which
+        # is not cleared between tests. Each test starts with a fresh one.
+        cache.delete_many(["device-login:start:127.0.0.1", "device-login:poll:127.0.0.1"])
         self.user = get_user_model().objects.create_user(
             username="fixture-reviewer", email="reviewer@example.invalid", is_staff=True
         )
@@ -66,6 +80,86 @@ class DeviceLoginTests(TestCase):
         )
         self.user.user_permissions.remove(self.review)
         self.assertEqual(self.client.get(applications, headers=header).status_code, 403)
+
+    def test_reviewer_device_stays_narrow_for_an_approver_with_two_roles(self):
+        """The same approver manages course launches and reviews Slack applications."""
+        self.user.user_permissions.add(
+            self.studio,
+            self.review,
+            _permission("courses", "manage_course_launch"),
+            _permission("courses", "read_course_launch"),
+        )
+        self.assertEqual(self._poll(self._approve()).status_code, 200)
+        ordinary = APICredential.objects.get(principal__user=self.user)
+        self.assertIn("courses.launch.read", ordinary.scopes)
+        self.assertIn("slack.applications.list", ordinary.scopes)
+
+        response = self._poll(self._approve(_SLACK_REVIEW_DEVICE_LABEL))
+        self.assertEqual(response.status_code, 200)
+        reviewer = APICredential.objects.exclude(pk=ordinary.pk).get()
+        self.assertCountEqual(reviewer.scopes, _REVIEW_SCOPES)
+
+        # Slack review works; the operator scopes of the same account do not.
+        header = {"Authorization": f"Bearer {response.json()['token']}"}
+        self.assertEqual(self.client.get("/api/v1/admin/health", headers=header).status_code, 200)
+        self.assertEqual(
+            self.client.get("/api/v1/admin/slack/applications", headers=header).status_code, 200
+        )
+        for path in (
+            "/api/v1/admin/events",
+            "/api/v1/admin/course-launch",
+            "/api/v1/admin/slack/recovery/invites",
+            "/api/v1/admin/slack/reconciliation/already-members",
+        ):
+            self.assertEqual(self.client.get(path, headers=header).status_code, 403, path)
+
+        # A narrow credential is still the account's: revoking the permission
+        # refuses its next request.
+        self.user.user_permissions.remove(self.review)
+        self.assertEqual(
+            self.client.get("/api/v1/admin/slack/applications", headers=header).status_code, 403
+        )
+
+    def test_reviewer_device_label_is_exact_and_never_widens(self):
+        self.user.user_permissions.add(
+            self.studio,
+            self.review,
+            _permission("courses", "manage_course_launch"),
+            _permission("courses", "read_course_launch"),
+        )
+        self._poll(self._approve(_SLACK_REVIEW_DEVICE_LABEL + "s"))
+        # A look-alike label is an ordinary device: both roles are merged.
+        lookalike = APICredential.objects.get(principal__user=self.user).scopes
+        self.assertIn("courses.launch.read", lookalike)
+        self.assertIn("slack.applications.list", lookalike)
+
+    def test_course_operator_cannot_mint_a_reviewer_device(self):
+        self.user.user_permissions.add(
+            self.studio,
+            _permission("courses", "manage_course_launch"),
+            _permission("courses", "read_course_launch"),
+        )
+        response = self._poll(self._approve(_SLACK_REVIEW_DEVICE_LABEL))
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "access_denied")
+        self.assertIn("approver needs Slack review access", response.json()["error_description"])
+        self.assertFalse(APICredential.objects.exists())
+
+    def test_reviewer_permission_revoked_after_approval_cannot_mint_a_reviewer_device(self):
+        self.user.user_permissions.add(self.studio, self.review)
+        code = self._approve(_SLACK_REVIEW_DEVICE_LABEL)
+        self.user.user_permissions.remove(self.review)
+        response = self._poll(code)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"], "access_denied")
+        self.assertFalse(APICredential.objects.exists())
+
+    def test_cli_reports_the_server_reviewer_device_label(self):
+        """The CLI is installed from this repository; the label selects the credential."""
+        source = (Path(settings.BASE_DIR) / "dtc_cli/dtc_cli/commands/slack_auth.py").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(f'REVIEWER_DEVICE_LABEL = "{_SLACK_REVIEW_DEVICE_LABEL}"', source)
 
     def test_slack_recovery_device_receives_only_recovery_scopes(self):
         self.user.user_permissions.add(

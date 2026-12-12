@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import click
 
-from dtc_cli.client import APIError, get_client
+from dtc_cli.commands.slack_auth import operator_profile, refusal
 from dtc_cli.output import emit
 
 API = "/api/v1/admin/slack/reconciliation/already-members"
@@ -23,7 +23,10 @@ def preview(after: int, limit: int) -> None:
 
     The output carries eligible_count and scope_token; pass both to `apply`.
     """
-    emit(get_client().get(API, params={"after": after, "limit": limit}))
+    profile = operator_profile()
+    with refusal("slack.reconciliation.preview", profile.credential):
+        result = profile.client.get(API, params={"after": after, "limit": limit})
+    emit(result)
 
 
 @reconcile.command("apply")
@@ -35,8 +38,9 @@ def apply(expected_count: int, scope_token: str, yes: bool, idempotency_key: str
     """Mark exactly the previewed requests as already joined (no mail, no approval)."""
     if not yes:
         raise click.UsageError("Pass --yes to confirm the previewed scope.")
-    try:
-        result = get_client().post(
+    profile = operator_profile()
+    with refusal("slack.reconciliation.apply", profile.credential):
+        result = profile.client.post(
             API,
             json_body={
                 "confirmed": True,
@@ -45,6 +49,4 @@ def apply(expected_count: int, scope_token: str, yes: bool, idempotency_key: str
             },
             idempotency_key=idempotency_key,
         )
-    except APIError as exc:
-        raise click.ClickException(str(exc)) from exc
     emit(result)

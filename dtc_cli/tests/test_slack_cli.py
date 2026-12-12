@@ -129,7 +129,14 @@ def test_review_surfaces_permission_refusal(invoke):
 
     result = invoke(handler, "review", TARGET, "approve")
     assert result.exit_code == 1
-    assert result.output == "Error: permission_denied: Scope required.\n"
+    lines = result.output.splitlines()
+    # The server's answer stays the first line; what follows says which scope
+    # and permission the decision needed and how to sign in for it.
+    assert lines[0] == "Error: permission_denied: Scope required."
+    assert lines[1] == "Used DTC_TOKEN at https://controlled.example."
+    assert "credential scope slack.applications.review" in result.output
+    assert "slack_access.review_applications" in result.output
+    assert "dtc slack login --url https://controlled.example" in result.output
 
 
 def test_linkedin_correction_preserves_the_pending_application(invoke):

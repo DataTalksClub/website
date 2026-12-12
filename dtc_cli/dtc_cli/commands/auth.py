@@ -15,6 +15,7 @@ from dtc_cli.config import (
     DEFAULT_URL,
     ConfigError,
     clear_profile,
+    clear_slack_reviewer_profile,
     profile_path,
     read_profile,
     resolve_origin,
@@ -23,18 +24,26 @@ from dtc_cli.config import (
 from dtc_cli.output import emit
 
 
-def _device_login(base_url: str, label: str) -> str:
-    """Run the shared community-base device login (same loop as DataOps/Dapier)."""
+def device_credential(base_url: str, label: str) -> dict:
+    """Run the shared community-base device login (same loop as DataOps/Dapier).
+
+    The label is shown on the approval page, and the approving server may mint
+    a narrower credential for a label it knows (``dtc slack login``).
+    """
     with httpx.Client(timeout=30.0, follow_redirects=False) as http:
-        try:
-            credential = device_login(
-                base_url,
-                label=label,
-                printer=lambda line: click.echo(line, err=True),
-                client=http,
-            )
-        except DeviceLoginError as exc:
-            raise click.ClickException(str(exc)) from exc
+        return device_login(
+            base_url,
+            label=label,
+            printer=lambda line: click.echo(line, err=True),
+            client=http,
+        )
+
+
+def _device_login(base_url: str, label: str) -> str:
+    try:
+        credential = device_credential(base_url, label)
+    except DeviceLoginError as exc:
+        raise click.ClickException(str(exc)) from exc
     return str(credential["token"])
 
 
@@ -65,9 +74,13 @@ def login_cmd(url: str | None, token_stdin: bool, label: str | None) -> None:
 
 @click.command("logout")
 def logout_cmd() -> None:
-    """Remove saved credentials from the local profile."""
+    """Remove saved credentials from the local profiles (the default and the Slack reviewer one)."""
     clear_profile()
-    emit({"status": "logged_out", "profile": str(profile_path())})
+    slack_profile = clear_slack_reviewer_profile()
+    result: dict[str, object] = {"status": "logged_out", "profile": str(profile_path())}
+    if slack_profile is not None:
+        result["slack_profile"] = str(slack_profile)
+    emit(result)
 
 
 @click.command("whoami")

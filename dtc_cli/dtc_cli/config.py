@@ -320,8 +320,23 @@ def profile_path() -> Path:
     return Path(raw).expanduser()
 
 
-def read_profile() -> dict[str, str]:
-    path = profile_path()
+#: Written inside the Slack reviewer profile. ``dtc slack login`` replaces only
+#: a file that carries it, never one that holds some other credential.
+SLACK_REVIEWER_PURPOSE = "slack-reviewer"
+
+
+def slack_reviewer_profile_path() -> Path:
+    """Where ``dtc slack login`` saves a Slack reviewer credential.
+
+    Its own file beside the default profile, so signing in as a reviewer never
+    replaces the profile the other commands use.
+    """
+    default = profile_path()
+    return default.with_name(f"{default.stem}-slack-reviewer{default.suffix}")
+
+
+def read_profile(path: Path | None = None) -> dict[str, str]:
+    path = path or profile_path()
     if not path.exists():
         return {}
     _check_profile_permissions(path)
@@ -334,8 +349,8 @@ def read_profile() -> dict[str, str]:
     return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
 
 
-def write_profile(profile: dict[str, str]) -> Path:
-    path = profile_path()
+def write_profile(profile: dict[str, str], path: Path | None = None) -> Path:
+    path = path or profile_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     if not _is_windows():
         path.parent.chmod(0o700)
@@ -365,9 +380,16 @@ def clear_profile() -> None:
         path.unlink()
 
 
-def resolve_origin(url: str | None = None) -> str:
-    profile = read_profile()
-    base = (url or os.getenv("DTC_URL") or profile.get("url") or DEFAULT_URL).rstrip("/")
+def clear_slack_reviewer_profile() -> Path | None:
+    """Remove the Slack reviewer profile; return its path when there was one."""
+    path = slack_reviewer_profile_path()
+    if path.exists():
+        path.unlink()
+        return path
+    return None
+
+
+def _validated_origin(base: str) -> str:
     parsed = urlsplit(base)
     if (
         parsed.username
@@ -383,6 +405,31 @@ def resolve_origin(url: str | None = None) -> str:
     ):
         raise ConfigError("Use HTTPS, or HTTP on localhost.")
     return base
+
+
+def resolve_origin(url: str | None = None) -> str:
+    profile = read_profile()
+    base = (url or os.getenv("DTC_URL") or profile.get("url") or DEFAULT_URL).rstrip("/")
+    return _validated_origin(base)
+
+
+def read_slack_profiles() -> tuple[dict[str, str], dict[str, str]]:
+    """The default profile and the Slack reviewer profile."""
+    return read_profile(), read_profile(slack_reviewer_profile_path())
+
+
+def slack_origin(
+    url: str | None, default_profile: dict[str, str], reviewer_profile: dict[str, str]
+) -> str:
+    """The origin every ``dtc slack`` command signs in to or talks to."""
+    base = (
+        url
+        or os.getenv("DTC_URL")
+        or default_profile.get("url")
+        or reviewer_profile.get("url")
+        or DEFAULT_URL
+    ).rstrip("/")
+    return _validated_origin(base)
 
 
 def resolve_credentials(url: str | None = None, token: str | None = None) -> tuple[str, str]:

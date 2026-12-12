@@ -22,7 +22,8 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   dtc login --url https://datatalks.club  # prints the browser approval URL
   dtc login --token-stdin            # non-interactive / bot login via stdin
   dtc whoami                         # verify active token & server health
-  dtc logout                         # remove ~/.config/dtc/credentials.json
+  dtc logout                         # remove ~/.config/dtc/credentials.json and
+                                      # the Slack reviewer profile beside it
   ```
   Device login is the shared `community_base.device_login` loop (DataTalksClub/auth
   `dtc_device_login`, the same as `asl`, `dataops` and `dapier`): it prints
@@ -66,6 +67,12 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   attendance import, messaging, cancel and complete are outside its scope and
   return `permission_denied`. It expires after 89 days (see `expires_at`); rotate
   it before then and replace the secret.
+
+  `dtc login` and `dtc whoami` check only the health endpoint, which needs
+  `studio.home.read`: they prove no other scope. This service token is one
+  example: it passes both and cannot review Slack applications. Slack review has
+  its own sign-in and profile, `dtc slack login` (CLI 0.6.0 or later); see the
+  [Slack CLI runbook](slack-application-cli.md).
 
   To update an existing speaker's headline, send
   `PATCH /api/v1/admin/events/speakers/<short>` with `{"title": "Engineer at Example"}`.

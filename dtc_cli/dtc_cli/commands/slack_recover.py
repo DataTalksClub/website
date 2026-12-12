@@ -6,7 +6,7 @@ from uuid import UUID
 
 import click
 
-from dtc_cli.client import APIError, get_client
+from dtc_cli.commands.slack_auth import operator_profile, refusal
 from dtc_cli.output import emit
 
 API = "/api/v1/admin/slack/recovery/invites"
@@ -29,7 +29,10 @@ def preview(application_id: UUID | None, after: int, limit: int) -> None:
     params: dict[str, str | int] = {"after": after, "limit": limit}
     if application_id is not None:
         params["application_id"] = str(application_id)
-    emit(get_client().get(API, params=params))
+    profile = operator_profile()
+    with refusal("slack.invite_recovery.preview", profile.credential):
+        result = profile.client.get(API, params=params)
+    emit(result)
 
 
 @recover.command("apply")
@@ -44,8 +47,9 @@ def apply(application_id: UUID, scope_token: str, yes: bool, idempotency_key: st
     """Invalidate the old invite, mint one fresh invite and enqueue its email."""
     if not yes:
         raise click.UsageError("Pass --yes to confirm sending to the previewed applicant.")
-    try:
-        result = get_client().post(
+    profile = operator_profile()
+    with refusal("slack.invite_recovery.apply", profile.credential):
+        result = profile.client.post(
             API,
             json_body={
                 "application_id": str(application_id),
@@ -55,6 +59,4 @@ def apply(application_id: UUID, scope_token: str, yes: bool, idempotency_key: st
             idempotency_key=idempotency_key
             or f"slack-invite-recovery:{application_id}:{scope_token[:16]}",
         )
-    except APIError as exc:
-        raise click.ClickException(str(exc)) from exc
     emit(result)

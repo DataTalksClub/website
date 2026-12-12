@@ -132,6 +132,10 @@ _SLACK_REVIEW_SCOPES = (
     "slack.applications.review",
     "slack.applications.linkedin_review",
 )
+#: ``dtc slack login`` reports this device label; the credential then carries
+#: the Slack review scopes alone. A reviewer who also manages courses or events
+#: would otherwise receive the merged device scopes, all 64 allowed ones.
+_SLACK_REVIEW_DEVICE_LABEL = "DTC Slack application reviewer"
 _SLACK_INVITE_RECOVERY_DEVICE_LABEL = "DTC Slack invite recovery"
 _SLACK_INVITE_RECOVERY_SCOPES = (
     "studio.home.read",
@@ -206,6 +210,12 @@ def _entitled_permissions(user, candidates: tuple[str, ...]) -> dict[str, Permis
 
 
 def _device_permissions(user, label: str) -> dict[str, Permission]:
+    if label == _SLACK_REVIEW_DEVICE_LABEL:
+        # A label only ever narrows: these scopes are the ones the ordinary
+        # device already merges for a reviewer.
+        if not _can_review_slack(user):
+            raise ValueError("approver needs Slack review access")
+        return _entitled_permissions(user, _SLACK_REVIEW_SCOPES)
     # The separately approved recovery device stays within the 64-scope credential
     # limit without removing normal scopes or broadening its bearer permissions.
     if label == _SLACK_INVITE_RECOVERY_DEVICE_LABEL:

@@ -16,9 +16,37 @@ from dtc_cli.config import ConfigError, resolve_credentials
 class APIError(RuntimeError):
     """HTTP or API error returned by the management server."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        code: str = "",
+        request_id: str = "",
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.request_id = request_id
+
 
 class EdgeBlockedError(APIError):
     """CloudFront/WAF refused the request before it reached the server."""
+
+
+class TransportError(APIError):
+    """The server was never reached, so it gave no answer at all."""
+
+
+class PermissionDeniedError(APIError):
+    """The server's exact ``permission_denied``: a scope or a permission is missing."""
+
+
+def _error(response: httpx.Response, message: str, *, code: str, request_id: str = "") -> APIError:
+    status = response.status_code
+    if status == 403 and code == "permission_denied":
+        return PermissionDeniedError(message, status_code=status, code=code, request_id=request_id)
+    return APIError(message, status_code=status, code=code, request_id=request_id)
 
 
 def _is_cloudfront_block(response: httpx.Response) -> bool:
@@ -83,12 +111,12 @@ class DtcClient:
                 if method != "GET"
                 else "retry later"
             )
-            raise APIError(
+            raise TransportError(
                 f"{method} {path} timed out after {self._timeout:g}s waiting for "
                 f"{self.base_url}; {outcome}."
             ) from exc
         except httpx.TransportError as exc:
-            raise APIError(
+            raise TransportError(
                 f"{method} {path} could not reach {self.base_url}: {type(exc).__name__}: {exc}"
             ) from exc
 
@@ -120,9 +148,14 @@ class DtcClient:
                     message = err.get("message", response.text)
                     req_id = err.get("request_id") or ""
                     suffix = f" [request_id={req_id}]" if req_id else ""
-                    raise APIError(f"{code}: {message}{suffix}")
+                    raise _error(
+                        response,
+                        f"{code}: {message}{suffix}",
+                        code=code if isinstance(code, str) else "",
+                        request_id=req_id if isinstance(req_id, str) else "",
+                    )
                 if isinstance(err, str):
-                    raise APIError(f"{err}: {body.get('message', response.text)}")
+                    raise _error(response, f"{err}: {body.get('message', response.text)}", code=err)
             if _is_cloudfront_block(response):
                 cf_id = response.headers.get("x-amz-cf-id", "")
                 suffix = f" (cf_id={cf_id})" if cf_id else ""
@@ -131,7 +164,10 @@ class DtcClient:
                     "check request body size (edge WAF caps single bodies at 8 KB) "
                     "or IPv4/IPv6 routing."
                 )
-            raise APIError(f"HTTP {response.status_code}: {response.text[:300]}")
+            raise APIError(
+                f"HTTP {response.status_code}: {response.text[:300]}",
+                status_code=response.status_code,
+            )
         try:
             data = response.json()
         except ValueError as exc:

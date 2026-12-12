@@ -292,7 +292,10 @@ Engineering never runs `apply` against production. After deployment:
    credential whose scopes include `slack.reconciliation.preview` and
    `slack.reconciliation.apply`. Existing credentials are not broadened; issue
    or extend one explicitly. Studio users with that permission use
-   `/studio/slack/reconciliation/`.
+   `/studio/slack/reconciliation/`. For `dtc slack reconcile`, save that
+   credential under `DTC_PROFILE_PATH`: the command does not use the Slack
+   reviewer profile of `dtc slack login`, and a refusal names this sign-in
+   ([CLI runbook](../_docs/runbooks/slack-application-cli.md)).
 2. **Dry-run (read-only, no writes beyond one audit row):**
    `dtc slack reconcile preview --limit 100`. Check `eligible_count` (expected
    53), the `excluded` reasons, and the sample rows. No applicant notice is

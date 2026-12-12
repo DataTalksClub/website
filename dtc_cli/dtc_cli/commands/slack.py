@@ -6,7 +6,7 @@ from uuid import UUID
 
 import click
 
-from dtc_cli.client import APIError, get_client
+from dtc_cli.commands.slack_auth import login_cmd, refusal, slack_profile, whoami_cmd
 from dtc_cli.commands.slack_reconcile import reconcile
 from dtc_cli.commands.slack_recover import recover
 from dtc_cli.output import emit
@@ -32,7 +32,9 @@ def applications() -> None:
 @click.option("--limit", type=click.IntRange(1, 100), default=25, show_default=True)
 def list_applications(state: str, after: int, limit: int) -> None:
     """List application summaries. Pass next_after to --after for the next page."""
-    page = get_client().get(API, params={"state": state, "after": after, "limit": limit})
+    profile = slack_profile()
+    with refusal("slack.applications.list", profile.credential):
+        page = profile.client.get(API, params={"state": state, "after": after, "limit": limit})
     emit(
         {
             "applications": [
@@ -49,29 +51,31 @@ def list_applications(state: str, after: int, limit: int) -> None:
 @click.option("--state", type=STATES, default="pending", show_default=True)
 def show_application(application_id: UUID, state: str) -> None:
     """Find one application UUID in the selected queue and show its evidence."""
-    client = get_client()
-    after = 0
-    while True:
-        page = client.get(API, params={"state": state, "after": after, "limit": 100})
-        for application in page["applications"]:
-            if application["id"] == str(application_id):
-                emit(application)
-                return
-        cursor = page["next_after"]
-        if cursor is None:
-            raise click.ClickException(f"Application {application_id} was not found in {state}.")
-        if not isinstance(cursor, int) or cursor <= after:
-            raise click.ClickException("The application queue returned an invalid cursor.")
-        after = cursor
+    profile = slack_profile()
+    with refusal("slack.applications.list", profile.credential):
+        after = 0
+        while True:
+            page = profile.client.get(API, params={"state": state, "after": after, "limit": 100})
+            for application in page["applications"]:
+                if application["id"] == str(application_id):
+                    emit(application)
+                    return
+            cursor = page["next_after"]
+            if cursor is None:
+                raise click.ClickException(
+                    f"Application {application_id} was not found in {state}."
+                )
+            if not isinstance(cursor, int) or cursor <= after:
+                raise click.ClickException("The application queue returned an invalid cursor.")
+            after = cursor
 
 
-def _review(application_id: UUID, endpoint: str, body: dict, key: str | None) -> None:
-    try:
-        result = get_client().post(
+def _review(application_id: UUID, endpoint: str, body: dict, key: str | None, scope: str) -> None:
+    profile = slack_profile()
+    with refusal(scope, profile.credential):
+        result = profile.client.post(
             f"{API}/{application_id}/{endpoint}", json_body=body, idempotency_key=key
         )
-    except APIError as exc:
-        raise click.ClickException(str(exc)) from exc
     emit(result)
 
 
@@ -89,7 +93,7 @@ def review_application(
         if action != "reject":
             raise click.UsageError("--reason is available for reject decisions.")
         body["reason"] = reason
-    _review(application_id, "review", body, idempotency_key)
+    _review(application_id, "review", body, idempotency_key, "slack.applications.review")
 
 
 @applications.command("linkedin-verify")
@@ -124,6 +128,7 @@ def linkedin_verify(
             },
         },
         idempotency_key,
+        "slack.applications.linkedin_review",
     )
 
 
@@ -141,8 +146,11 @@ def linkedin_correct(application_id: UUID, issue: str, idempotency_key: str | No
         "linkedin-review",
         {"outcome": "mismatch", "issue": issue, "expected_status": "submitted"},
         idempotency_key,
+        "slack.applications.linkedin_review",
     )
 
 
 slack.add_command(reconcile)
 slack.add_command(recover)
+slack.add_command(login_cmd)
+slack.add_command(whoami_cmd)
