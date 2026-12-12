@@ -367,7 +367,7 @@ def wait_for_health_convergence(
 
     raise TimeoutError(
         f"{health_url} did not converge to sha={expected_sha[:12]} digest={expected_digest[:19]} "
-        f"within {timeout_seconds}s (last served {last_seen}; unfinished Coolify deployments: "
+        f"within {timeout_seconds}s + {round(min(queued_seconds, max(0.0, queue_grace_seconds)), 1)}s queue credit (last served {last_seen}; unfinished Coolify deployments: "
         f"{sorted(set(watched_uuids) - finished_uuids) if require_deployments_finished else []})"
     )
 
