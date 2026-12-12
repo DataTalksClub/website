@@ -22,10 +22,12 @@ def attach_survey_response_at_signup(sender, request, user, sociallogin=None, **
 
 @receiver(post_save, sender=EmailAddress)
 def issue_survey_certificate_for_verified_address(
-    sender, instance, update_fields=None, raw=False, using=None, **kwargs
+    sender, instance, created=False, update_fields=None, raw=False, using=None, **kwargs
 ):
+    # New verified signups can issue the certificate when their response is attached.
     if (
         raw
+        or created
         or not instance.verified
         or (update_fields is not None and "verified" not in update_fields)
     ):
