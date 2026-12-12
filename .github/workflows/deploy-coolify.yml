@@ -437,3 +437,37 @@ jobs:
           path: .tmp/certified/certified-release.json
           if-no-files-found: error
           retention-days: 90
+
+  watch-staging:
+    name: Watch Staging Health (alert on consecutive failures)
+    # Alert-triage core 10: staging/Certify can fail on every main run (and
+    # prod go stale) with no alert naming it, because check-lag only fires
+    # once something new is certified. This job evaluates the streak after
+    # every main run and pages dev@dtcdev.click once per incident
+    # (ci/staging_watch.py). Read-only plus an idempotent issue latch, so it
+    # deliberately takes no concurrency group and never delays deploys; it
+    # never fails the run (a broken alerter must not feed its own streak).
+    needs: [deploy, test, core-django, core-postgres, core-playwright, certify-release]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - name: Evaluate staging streak and page dev@ once per incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+        run: |
+          python3 -m ci.staging_watch \
+            --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --sha "$GITHUB_SHA"

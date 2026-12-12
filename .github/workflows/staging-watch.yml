@@ -1,0 +1,53 @@
+name: Watch Website Staging Health
+
+# Alert-triage core 10: catches a red staging streak (or prod going stale with
+# nothing certifying) even when no main push is running -- e.g. overnight or
+# when every push is cancelled. The per-push hook in deploy-coolify.yml
+# (watch-staging job) covers active push flow; this schedule covers the quiet
+# gaps. Same watcher, same one-incident-one-alert latch (ci/staging_watch.py).
+# Read-only plus an idempotent issue latch; mails go to dev@dtcdev.click only.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      drill:
+        description: "Send a drill-marked test mail to dev@ without touching issues"
+        required: false
+        default: "true"
+        type: choice
+        options: ["true", "false"]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+jobs:
+  watch:
+    name: Evaluate staging streak (schedule)
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - name: Evaluate staging streak and page dev@ once per incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+        run: |
+          args=(
+            --repository "$GITHUB_REPOSITORY"
+            --run-id "$GITHUB_RUN_ID"
+            --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            --sha "$GITHUB_SHA"
+          )
+          if [[ "${{ inputs.drill }}" == "true" ]]; then
+            args+=(--drill)
+          fi
+          python3 -m ci.staging_watch "${args[@]}"
