@@ -293,22 +293,30 @@ def test_staging_build_and_certify_queue_instead_of_replacing_each_other() -> No
     # previous release's queued certification, and a superseded commit's
     # certification cancelled the newest commit's pending build (12 Dec 2026
     # 10:28-11:25 UTC, intake 4860a609).
-    queued = {"group": "website-coolify-dev-env", "cancel-in-progress": "false", "queue": "max"}
+    #
+    # A re-run keeps the workflow file it was created with, so queue: max alone
+    # still lost the whole waiting line to every re-run of an older run: one
+    # re-run of a run from 08:46 cancelled four jobs at 12:21 and 12:32 UTC,
+    # the head's build among them. The queue therefore lives in a group that
+    # archived workflow versions never name.
+    queued = {"group": "website-coolify-dev-queue", "cancel-in-progress": "false", "queue": "max"}
     assert jobs["deploy"]["concurrency"] == queued
     assert jobs["certify-release"]["concurrency"] == queued
     assert {name for name, job in jobs.items() if "concurrency" in job} == {
         "deploy",
         "certify-release",
     }
-    # Nothing else joins the staging group: it would wait behind builds or hold
-    # them up.
+    # Nothing else joins the staging queue: it would wait behind builds or hold
+    # them up. No workflow names the group archived runs rejoin.
     for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
         if path.name != "deploy-coolify.yml":
-            assert "website-coolify-dev-env" not in path.read_text(encoding="utf-8"), path.name
+            assert "website-coolify-dev-queue" not in text, path.name
+        assert "group: website-coolify-dev-env" not in text, path.name
     runbook = (ROOT / "_docs/runbooks/coolify-production-deployments.md").read_text(
         encoding="utf-8"
     )
-    assert "actions/concurrency_groups/website-coolify-dev-env" in runbook
+    assert "actions/concurrency_groups/website-coolify-dev-queue" in runbook
 
     # Queueing changes who waits, not what a certification requires.
     certify = jobs["certify-release"]
