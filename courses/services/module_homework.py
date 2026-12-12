@@ -591,8 +591,14 @@ def _rewrite_homework_markdown_links(homework: Homework, markdown: str) -> str:
     return _MARKDOWN_LINK_RE.sub(replace, markdown)
 
 
-def homework_sections(homework: Homework) -> HomeworkSections:
-    """The rendered, question-bound instructions of ``homework`` (public; cached)."""
+def homework_sections(
+    homework: Homework, questions: list[PublicQuestion] | None = None
+) -> HomeworkSections:
+    """The rendered, question-bound instructions of ``homework`` (public; cached).
+
+    ``questions`` reuses the public questions the caller already holds, so a
+    render that drew the rows does not re-read them from the shared cache.
+    """
 
     from courses.registration import render_markdown
 
@@ -600,6 +606,7 @@ def homework_sections(homework: Homework) -> HomeworkSections:
     markdown = homework.instructions_markdown or ""
 
     def build() -> HomeworkSections:
+        bound = questions if questions is not None else public_questions(homework)
         if not markdown.strip():
             return HomeworkSections()
         rewritten = _rewrite_homework_markdown_links(homework, markdown)
@@ -611,18 +618,17 @@ def homework_sections(homework: Homework) -> HomeworkSections:
                 and first_line.lstrip("#").strip().casefold() == homework.title.strip().casefold()
             ):
                 intro = rest.lstrip("\n")
-        questions = public_questions(homework)
         numbers = [number for number, _, _ in sections]
         if (
             not sections
             or numbers != list(range(1, len(sections) + 1))
-            or len(sections) > len(questions)
+            or len(sections) > len(bound)
         ):
             # Nothing to bind safely: the instructions stay one document.
             cleaned_doc, had_closest_hint = strip_submit_results_section(rewritten)
             note = (
                 CLOSEST_MATCH_NOTE
-                if had_closest_hint or any(is_closest_match_question(q) for q in questions)
+                if had_closest_hint or any(is_closest_match_question(q) for q in bound)
                 else ""
             )
             return HomeworkSections(
@@ -632,14 +638,14 @@ def homework_sections(homework: Homework) -> HomeworkSections:
         cleaned_closing, had_closest_hint = strip_submit_results_section(closing)
         note = (
             CLOSEST_MATCH_NOTE
-            if had_closest_hint or any(is_closest_match_question(q) for q in questions)
+            if had_closest_hint or any(is_closest_match_question(q) for q in bound)
             else ""
         )
         prompts: dict[str, str] = {}
         labels: dict[str, str] = {}
         leads: dict[str, str] = {}
         for number, lead, section in sections:
-            key = questions[number - 1].key
+            key = bound[number - 1].key
             heading, _, body = section.partition("\n")
             labels[key] = heading.lstrip("#").strip()
             prompts[key] = render_markdown(body.strip()) if body.strip() else ""

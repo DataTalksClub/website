@@ -1,6 +1,7 @@
 from datetime import datetime
 from unittest import mock
 
+from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
 
@@ -9,6 +10,9 @@ from courses.tests.homework_view_base import (
     HomeworkDetailViewTestBase,
     credentials,
 )
+from courses.views.homework_post_preview import handle_homework_post
+from courses.views.homework_submission import HomeworkPostData
+
 from .util import join_possible_answers
 
 
@@ -76,6 +80,38 @@ class HomeworkSubmissionViewTests(HomeworkDetailViewTestBase):
                 self.question5: "3.141516",
                 self.question6: "1,2,3",
             },
+        )
+
+    def test_post_with_lagging_standby_read_updates_the_primary_submission(self):
+        """The submit re-reads the submission on the primary inside its transaction.
+
+        Pre-write reads may ride the standby (``DB_REPLICA_UNTIL_WRITE``): a
+        read that missed the learner's existing submission must never create a
+        second one.
+        """
+
+        self.create_submission_with_answers(question3_answer="1,2")
+        request = RequestFactory().post(self.homework_url(), self.answer_post_data())
+        request.user = self.user
+        # The view's success redirect carries a message; a bare factory
+        # request needs the cookie storage for it.
+        from django.contrib.messages.storage.cookie import CookieStorage
+
+        request._messages = CookieStorage(request)
+        stale = HomeworkPostData(
+            request=request,
+            course=self.course,
+            homework=self.homework,
+            questions=self.questions,
+            submission=None,
+            enrollment=self.enrollment,
+        )
+
+        response = handle_homework_post(stale)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            Submission.objects.filter(homework=self.homework, student=self.user).count(), 1
         )
 
     def test_submit_homework_submission_artifacts_dispayed_correctly(

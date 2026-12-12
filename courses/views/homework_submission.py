@@ -15,8 +15,8 @@ from courses.models.homework import (
     Question,
     Submission,
 )
-from courses.services.enrollment import enroll_learner
 from courses.registration_wall import require_registration_approval
+from courses.services.enrollment import enroll_learner
 from courses.views.homework_confirmation import (
     HomeworkConfirmationEmailData,
     build_homework_update_url,
@@ -53,12 +53,13 @@ def homework_answers_from_post(request):
     return answers_dict
 
 
-def homework_submission_for_user(user, course, homework, submission):
+def homework_submission_for_user(user, course, homework, submission, enrollment=None):
     if submission:
         submission.submitted_at = timezone.now()
         return submission
 
-    enrollment, _ = enroll_learner(user, course)
+    if enrollment is None:
+        enrollment, _ = enroll_learner(user, course)
     return Submission.objects.create(
         homework=homework,
         student=user,
@@ -132,6 +133,7 @@ def save_homework_submission_data(data):
         data.course,
         data.homework,
         data.submission,
+        data.enrollment,
     )
     save_homework_answers(submission, data.questions, answers_dict)
     field_data = HomeworkSubmissionFieldData(

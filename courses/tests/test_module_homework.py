@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from unittest import mock
 
 from community_base.homework_steps.models import HomeworkDraft
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.db import connection
 from django.test import override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 from django.utils import timezone
 
@@ -27,6 +30,10 @@ from courses.services.module_homework import (
     public_questions,
     split_question_sections,
 )
+from courses.services.module_homework import (
+    homework_sections as build_homework_sections,
+)
+from courses.tests.test_homework_project_page_reads import _app_queries, _reads_of
 from courses.tests.test_shared_course_routes import SharedWorldTestCase
 
 FREE_FORM_KEY = "SECRET-ANSWER-7731"
@@ -210,6 +217,15 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
     def test_autosave_route_reads_the_standby_until_it_writes(self) -> None:
         self.assertIn("embedded_homework_answer", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
 
+    def test_form_routes_read_the_standby_until_they_write(self) -> None:
+        for name in (
+            "cohort_homework",
+            "homework",
+            "shared_module_homework",
+            "shared_module_homework_step",
+        ):
+            self.assertIn(name, settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
+
     def test_steady_state_autosave_skips_the_submission_answers(self) -> None:
         """A save onto an existing draft reads no submission answer rows.
 
@@ -292,6 +308,71 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         submit[f"answer-{self.key(self.free_form)}"] = "forty-three"
         self.client.post(self.homework_page(), submit)
         self.assertEqual(Submission.objects.filter(student=self.learner).count(), 1)
+
+    def test_submit_reads_questions_once_and_skips_render_sections(self) -> None:
+        """The form POST redirects, so it never renders the instruction sections.
+
+        The public questions and the full rows are each read once (the submit
+        reuses the rows already in hand instead of reading the homework's
+        questions a second time).
+        """
+
+        page = self.client.get(self.homework_page())
+        draft = page.context["embedded_draft"]
+        submit = {
+            "draft_token": str(draft.token),
+            "intent": "submit",
+            f"present-{self.key(self.choice)}": "1",
+            f"answer-{self.key(self.choice)}": "2",
+            f"present-{self.key(self.free_form)}": "1",
+            f"answer-{self.key(self.free_form)}": "forty-two",
+        }
+
+        with (
+            mock.patch(
+                "courses.views.module_homework.homework_sections",
+                wraps=build_homework_sections,
+            ) as sections,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.post(self.homework_page(), submit)
+
+        self.assertEqual(response.status_code, 302)
+        sections.assert_not_called()
+        self.assertEqual(
+            _reads_of(_app_queries(captured), "courses_question"),
+            2,
+            [query["sql"][:160] for query in captured],
+        )
+
+    def test_submitted_rail_state_reuses_the_loaded_rows(self) -> None:
+        """A closed homework's rail state reads no draft at all.
+
+        Submitted means the drafts are gone with the submit, and the page
+        never seeds one on a GET, so neither the page nor its rail state has
+        a draft row to look up.
+        """
+
+        self.run_cohort()
+        enrollment = Enrollment.objects.get(student=self.learner, course=self.cohort_2026)
+        submission = Submission.objects.create(
+            homework=self.homework, student=self.learner, enrollment=enrollment
+        )
+        Answer.objects.create(submission=submission, question=self.free_form, answer_text="mine")
+        self.homework.state = HomeworkState.CLOSED.value
+        self.homework.save()
+        self.client.get(self.homework_page())  # warms the shared rows
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.homework_page())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.context["rail_homework_state"])
+        self.assertEqual(
+            _reads_of(_app_queries(captured), "cb_homework_steps_homeworkdraft"),
+            0,
+            [query["sql"][:160] for query in captured],
+        )
 
     def test_open_live_cohort_page_redirects_to_module_homework(self) -> None:
         response = self.client.get(self.cohort_homework_page())

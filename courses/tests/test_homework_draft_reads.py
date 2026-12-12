@@ -173,7 +173,10 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             other_tab = self._autosave(tab_b, "other tab")
             same_tab = self._autosave(tab_a, "same tab, stale revision", revision=0)
 
-        self.assertEqual(lookup.call_count, 2)
+        # Each first save probes twice: the steady-state lookup that also
+        # skips the submission-answers seeding read, and the creation path's
+        # own lookup inside ``get_or_create``.
+        self.assertEqual(lookup.call_count, 4)
         self.assertEqual(other_tab.status_code, 409)
         self.assertEqual(same_tab.status_code, 409)
         self.assertEqual(HomeworkDraft.objects.filter(user=self.learner).count(), 1)

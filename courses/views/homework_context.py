@@ -48,6 +48,9 @@ class AuthenticatedHomeworkContext:
     context: dict
     submission: Submission | None
     enrollment: Enrollment
+    #: The submission's answers, read once and shared by the page render and
+    #: the learner state (``None`` when there is no submission to read).
+    answers: list[Answer] | None = None
 
 
 def homework_deadline_passed(homework: Homework) -> bool:
@@ -411,6 +414,7 @@ def authenticated_homework_context(
     create_enrollment: bool = False,
     submission: Submission | None = None,
     submission_loaded: bool = False,
+    answers: list[Answer] | None = None,
 ):
     if not submission_loaded:
         submission = Submission.objects.filter(
@@ -427,6 +431,10 @@ def authenticated_homework_context(
             student=user,
             course=course,
         ).first()
+    if answers is None and submission is not None:
+        # One read shared by the page render and the learner state below;
+        # the questions are already in hand, so no select_related is needed.
+        answers = list(Answer.objects.filter(submission=submission))
     context_data = HomeworkDetailContextData(
         course=course,
         homework=homework,
@@ -434,7 +442,7 @@ def authenticated_homework_context(
         submission=submission,
         enrollment=enrollment,
     )
-    context = homework_detail_build_context_authenticated(context_data)
+    context = homework_detail_build_context_authenticated(context_data, answers=answers)
     context.update(registration_wall_context(course, user))
     context["registration_campaign"] = active_campaign_for_cohort(course)
     if context["registration_wall_blocked"]:
@@ -443,4 +451,5 @@ def authenticated_homework_context(
         context=context,
         submission=submission,
         enrollment=enrollment,
+        answers=answers,
     )

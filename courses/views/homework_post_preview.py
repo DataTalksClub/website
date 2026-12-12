@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -6,7 +8,7 @@ from django.shortcuts import redirect
 
 from course_management.observability import record_event
 from courses.models.cohort import Cohort
-from courses.models.homework import Homework
+from courses.models.homework import Homework, Submission
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.launch_validation import serialize_rows
 from courses.views.homework_post_context import homework_validation_context
@@ -61,7 +63,14 @@ def handle_homework_post(data: HomeworkPostData):
             locked = rows.get()
             if not homework_accepting_submissions(locked):
                 return closed_homework_submission_response(data.request, data.course, locked)
-            return process_homework_submission(data)
+            # The pre-write reads may have ridden the standby
+            # (DB_REPLICA_UNTIL_WRITE_URL_NAMES): re-read the submission on
+            # the primary inside the transaction, so a lagging standby read
+            # can never double-create one.
+            fresh_submission = Submission.objects.filter(
+                homework=locked, student=data.request.user
+            ).first()
+            return process_homework_submission(replace(data, submission=fresh_submission))
     except ValidationError as error:
         record_event(
             "homework.validation_failed",

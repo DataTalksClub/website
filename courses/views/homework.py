@@ -17,10 +17,10 @@ from courses.models.homework import (
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
 from courses.services.deadline_availability import homework_accepting_submissions
+from courses.services.enrollment import enroll_learner
 from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.services.self_paced import practice_notice
 from courses.views.homework_context import (
-    AuthenticatedHomeworkContext,
     authenticated_homework_context,
     homework_detail_build_context_not_authenticated,
     homework_detail_objects,
@@ -57,58 +57,69 @@ class HomeworkRequestData:
 
 
 def authenticated_homework_response(data: HomeworkRequestData):
+    if data.request.method == "POST":
+        return authenticated_homework_post_light(data)
     authenticated_context = authenticated_homework_context(
         user=data.request.user,
         course=data.course,
         homework=data.homework,
         questions=data.questions,
-        # A POST submission is the only path that may enroll; a read render
-        # of the page must never create an Enrollment as a side effect.
-        create_enrollment=data.request.method == "POST",
         submission=data.submission,
         submission_loaded=data.submission_loaded,
     )
 
-    if data.request.method != "POST":
-        # Everything the state needs was read above: one Submission, one
-        # Enrollment, one draft and the cached questions.
-        authenticated_context.context["homework_state"] = learner_homework_state(
-            data.request.user,
-            data.homework,
-            course=data.course,
-            enrollment=authenticated_context.enrollment,
-            enrollment_loaded=True,
-            questions=data.questions,
-            submission=authenticated_context.submission,
-            submission_loaded=True,
-            draft=data.draft,
-            draft_loaded=data.draft_loaded,
-        )
-        response = render(
-            data.request,
-            "homework/homework.html",
-            authenticated_context.context,
-        )
-        return response
-
-    return authenticated_homework_post_response(
-        data,
-        authenticated_context,
+    # Everything the state needs was read above: one Submission, one
+    # Enrollment, one answers list, one draft and the cached questions.
+    authenticated_context.context["homework_state"] = learner_homework_state(
+        data.request.user,
+        data.homework,
+        course=data.course,
+        enrollment=authenticated_context.enrollment,
+        enrollment_loaded=True,
+        questions=data.questions,
+        submission=authenticated_context.submission,
+        submission_loaded=True,
+        answers=authenticated_context.answers,
+        draft=data.draft,
+        draft_loaded=data.draft_loaded,
     )
+    response = render(
+        data.request,
+        "homework/homework.html",
+        authenticated_context.context,
+    )
+    return response
 
 
-def authenticated_homework_post_response(
-    data: HomeworkRequestData,
-    authenticated_context: AuthenticatedHomeworkContext,
-):
+def authenticated_homework_post_light(data: HomeworkRequestData):
+    """The classic-form submit without the render-only reads.
+
+    A successful submit redirects, so the page context (answers, navigation,
+    campaign, wall display flags) it would have built is thrown away; the
+    failure path builds its own from the POST.  Only the two rows the write
+    needs are read here: the submission and the enrollment it submits
+    against (created when missing, as the GET render never enrolls).
+    """
+
+    submission = Submission.objects.filter(
+        homework=data.homework, student=data.request.user
+    ).first()
+    enrollment, _ = enroll_learner(data.request.user, data.course)
     post_data = HomeworkPostData(
         request=data.request,
         course=data.course,
         homework=data.homework,
         questions=data.questions,
-        submission=authenticated_context.submission,
-        enrollment=authenticated_context.enrollment,
+        submission=submission,
+        enrollment=enrollment,
     )
+    return authenticated_homework_post_result(data, post_data)
+
+
+def authenticated_homework_post_result(
+    data: HomeworkRequestData,
+    post_data: HomeworkPostData,
+):
     post_result = handle_homework_post(post_data)
     if not isinstance(post_result, dict):
         if post_result.status_code in (301, 302, 303):

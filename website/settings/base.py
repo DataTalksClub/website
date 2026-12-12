@@ -280,12 +280,23 @@ MIDDLEWARE = [
 DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
     {
         "registration_campaign",
+        "cohort_homework",
         "cohort_homework_step",
+        "homework",
         "homework_step",
+        "shared_module_homework",
+        "shared_module_homework_step",
         # The embedded homework autosave reads the session, user, placement,
         # submission and draft before its one revision-checked UPDATE on the
         # primary; a lagging draft read loses on that UPDATE and answers 409.
         "embedded_homework_answer",
+        # The classic cohort homework submit reads the session, user,
+        # submission and enrollment before its first write; the submission is
+        # re-read on the primary inside the submit transaction, so a lagging
+        # standby read can never double-create one.  The module homework form
+        # submit is guarded the same way: its per-answer saves are
+        # revision-checked UPDATEs and the submit re-reads the draft
+        # (SELECT FOR UPDATE) and the submission on the primary.
         "update_timezone_preference",
         "google_login",
         "github_login",

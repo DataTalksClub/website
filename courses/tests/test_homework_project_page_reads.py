@@ -404,6 +404,23 @@ class SignedInHomeworkLandingReadsTests(HomeworkDetailViewTestBase):
             response.context["homework_state"], learner_homework_state(self.user, self.homework)
         )
 
+    def test_open_landing_with_submission_reads_answers_once(self) -> None:
+        """The render and the learner state share one answers read."""
+
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.user,
+            enrollment=Enrollment.objects.get(student=self.user, course=self.course),
+        )
+        Answer.objects.create(submission=submission, question=self.question1, answer_text="1")
+
+        response, queries = self._warm_landing()
+
+        self.assertEqual(response.status_code, 200)
+        self.assert_reads_each_learner_row_once(queries)
+        self.assertEqual(_reads_of(queries, "courses_answer"), 1)
+        self.assertLessEqual(len(queries), 8, queries)
+
 
 class ProjectPageViewDoesNotEnrollTests(ProjectViewTestBase):
     def setUp(self) -> None:

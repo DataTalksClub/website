@@ -297,13 +297,24 @@ def embedded_homework(
     request: HttpRequest,
     course: Course,
     module: SharedModule,
+    *,
+    enrich: bool = True,
 ) -> EmbeddedHomework | None:
-    """Resolve the reader's homework for ``module``; ``None`` when there is none."""
+    """Resolve the reader's homework for ``module``; ``None`` when there is none.
+
+    ``enrich=False`` skips the rendered instruction sections: a form POST
+    redirects without rendering, so it needs the rows but never their
+    prompts.
+    """
 
     found = _embedded_homework(request, course, module)
     if found is None:
         return None
-    found.sections = homework_sections(found.homework)
+    if not enrich:
+        return found
+    found.sections = homework_sections(
+        found.homework, questions=[row.question for row in found.rows]
+    )
     for row in found.rows:
         row.prompt_html = found.sections.prompts.get(row.question.key, "")
         row.prompt_label = found.sections.labels.get(row.question.key, "")
@@ -492,7 +503,9 @@ def _rail_homework_state(request: HttpRequest, found: EmbeddedHomework):
 
     The submission and the enrollment are always read by ``_embedded_homework``;
     the questions, the submission's answers and the homework's own draft only
-    in the live and submitted modes (a practice draft has another key).
+    in the live and submitted modes (a practice draft has another key).  A
+    submitted homework is closed, so its drafts are gone with the submit:
+    there is nothing to look up.
     """
 
     from courses.views.homework_states import learner_homework_state
@@ -508,7 +521,7 @@ def _rail_homework_state(request: HttpRequest, found: EmbeddedHomework):
         submission_loaded=True,
         answers=found.answers,
         draft=found.draft if found.mode == LIVE else None,
-        draft_loaded=found.mode == LIVE,
+        draft_loaded=found.mode in {LIVE, SUBMITTED},
     )
 
 
@@ -594,17 +607,19 @@ def module_homework_view(
     course, module = _module_or_404(course_slug, module_slug)
     if request.user.is_authenticated:
         request.private_response_required = True  # type: ignore[attr-defined]
-    found = embedded_homework(request, course, module)
+    # A form POST redirects without rendering: it needs the rows but never
+    # their rendered instruction sections.
+    found = embedded_homework(request, course, module, enrich=request.method != "POST")
     if found is None:
         raise Http404("This module sets no homework.")
     if _answered_on_cohort_page(course, found):
         return redirect(
             "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
         )
-    steps = _build_steps(found)
     if request.method == "POST":
-        return _submit(request, found, steps)
+        return _submit(request, found)
 
+    steps = _build_steps(found)
     step_keys = {step.key for step in steps}
     if homework_step is not None:
         if homework_step not in step_keys:
@@ -776,7 +791,6 @@ def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
 def _submit(
     request: HttpRequest,
     found: EmbeddedHomework,
-    steps: list[HomeworkStep] | None = None,
 ) -> HttpResponse:
     """Save the posted answers; with ``intent=submit``, then submit the draft once."""
 
@@ -798,13 +812,16 @@ def _submit(
     try:
         draft = _save_posted(request, found, found.draft)
         if intent != "submit":
-            valid_keys = {step.key for step in (steps or ())}
+            # The step forms post their own step as ``next_step``; only the
+            # rows in hand can name a valid one (the rail steps are a render
+            # concern and are never built on a POST).
+            valid_keys = {"intro", "review"} | {row.question.key for row in found.rows}
             if next_step and next_step in valid_keys:
                 return redirect(module_homework_step_path(found.course, found.module, next_step))
             messages.success(request, "Your answers are saved.", extra_tags="homework")
             return redirect(_return_path(request, page))
         adapter = DtcHomeworkStepsAdapter(
-            found.cohort, found.homework, _full_questions(found.homework)
+            found.cohort, found.homework, found.full_questions or _full_questions(found.homework)
         )
         result = submit_draft(
             request, found.assignment, adapter, revision=draft.revision, token=draft.token

@@ -309,7 +309,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
     def test_other_posts_stay_on_primary(self) -> None:
         for path in (
-            "/courses/llm-zoomcamp/2026/homework/hw1",
+            "/courses/llm-zoomcamp/2026/project/final-project",
             "/accounts/login/",
             "/no/such/route/at/all/here/x",
         ):
