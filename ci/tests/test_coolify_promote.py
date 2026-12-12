@@ -12,6 +12,7 @@ import pytest
 from deploy.coolify_promote import (
     IMAGE_REPO,
     PROD_APP_UUIDS,
+    PROD_WORKER_SERVICE_UUID,
     REQUIRED_CORE_GATE_JOB_NAMES,
     STAGING_UUID,
     CertifiedRelease,
@@ -519,6 +520,66 @@ def test_promote_prod_rolls_the_migrating_replica_first_and_waits_until_it_is_re
     )
     assert first_b_write > a_finished
     assert res["migrating_ready_seconds"] > 0
+
+
+def test_promote_prod_waits_for_a_slow_rollout_after_exact_digest_is_served() -> None:
+    migrating, other = PROD_APP_UUIDS
+    migrating_deployment = f"/api/v1/deployments/dep-{migrating[:6]}"
+    worker_restart = f"/api/v1/services/{PROD_WORKER_SERVICE_UUID}/restart"
+    clock = [0.0]
+    finishes_at = 576.0  # Coolify's completion time in run 48977841937.
+
+    class _SlowMigratingCoolify(_FakeCoolify):
+        def request(self, method: str, path: str, payload: Any = None) -> Any:
+            if method == "GET" and path == migrating_deployment:
+                return {"status": "in_progress" if clock[0] < finishes_at else "finished"}
+            if method == "POST" and path in (f"/api/v1/deploy?uuid={other}", worker_restart):
+                assert clock[0] >= finishes_at
+            return super().request(method, path, payload)
+
+    def probe(_url: str) -> tuple[int, dict[str, Any] | None]:
+        if clock[0] < 270.0:
+            return 200, {"source_sha": SHA_A, "image_digest": DIGEST_A}
+        return 200, {"source_sha": SHA_B, "image_digest": DIGEST_B}
+
+    fake = _SlowMigratingCoolify()
+    res = promote_prod(
+        fake,  # type: ignore[arg-type]
+        _make_release(),
+        probe=probe,
+        sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+        monotonic=lambda: clock[0],
+    )
+
+    assert res["status"] == "promoted"
+    assert res["migrating_ready_seconds"] >= finishes_at
+    assert res["prod_image_digest"] == DIGEST_B
+    assert ("POST", worker_restart, None) in fake.calls
+    assert ("POST", f"/api/v1/deploy?uuid={other}", None) in fake.calls
+
+
+def test_promote_prod_requires_a_trackable_migrating_deployment() -> None:
+    migrating, other = PROD_APP_UUIDS
+
+    class _MissingDeploymentCoolify(_FakeCoolify):
+        def request(self, method: str, path: str, payload: Any = None) -> Any:
+            if method == "POST" and path == f"/api/v1/deploy?uuid={migrating}":
+                return {"deployments": [{"resource_uuid": migrating}]}
+            return super().request(method, path, payload)
+
+    fake = _MissingDeploymentCoolify()
+    with pytest.raises(RuntimeError, match="no trackable deployment"):
+        promote_prod(
+            fake,  # type: ignore[arg-type]
+            _make_release(),
+            allow_older=True,
+            probe=lambda _url: (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+        )
+    assert all(method != "POST" for method, _path, _payload in fake.calls)
+    assert not any(
+        method == "PATCH" and path.startswith(f"/api/v1/applications/{other}")
+        for method, path, _payload in fake.calls
+    )
 
 
 def test_promote_prod_never_starts_the_other_replica_when_the_migrating_one_fails() -> None:

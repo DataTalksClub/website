@@ -792,10 +792,9 @@ def promote_prod(
     prod_uuids: Sequence[str] = PROD_APP_UUIDS,
     worker_service_uuid: str = PROD_WORKER_SERVICE_UUID,
     health_url: str = PROD_HEALTH_URL,
-    # The rolling web replica on a loaded contabo-a can stay "in_progress" in
-    # Coolify for >5 min after prod already serves the certified digest
-    # (2026-12-12 13:00 run 48977260530 failed at 300 s while serving c2e0f0e2;
-    # the 13:16 web-migrate roll took ~8 min, so the second app and worker never rolled).
+    # Coolify recorded 328 s and 576 s to finish the migrating replica in
+    # runs 48977260530 and 48977841937. Public readiness can match earlier
+    # while Coolify is still checking the new container or draining the old one.
     timeout_seconds: float = 900.0,
     probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
     sleep: Callable[[float], None] = time.sleep,
@@ -878,7 +877,10 @@ def promote_prod(
         }
         client.request("PATCH", f"/api/v1/applications/{app_uuid}", patch_payload)
         resp = client.request("POST", f"/api/v1/deploy?uuid={app_uuid}")
-        return resolve_triggered_deployments(client, app_uuid, resp)
+        triggered = resolve_triggered_deployments(client, app_uuid, resp)
+        if not triggered:
+            raise RuntimeError(f"Coolify returned no trackable deployment for {app_uuid}")
+        return triggered
 
     # The first application runs web-migrate (web_bootstrap + migrations); the
     # others run plain web and stay not-ready until the release's migrations

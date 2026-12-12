@@ -188,6 +188,24 @@ and `PAGE_CACHE_REFRESH=false` there, so a staging deploy no longer renders the
 whole page cache (1,378 pages, up to 15 minutes, 0.3-0.45 cores on 9 Dec 2026).
 Production's settings are separate (native applications) and unchanged.
 
+### Production readiness during a rolling update
+
+Production promotion allows up to 900 seconds for each of its two convergence
+stages. The migrating replica must finish its Coolify deployment and serve the
+certified SHA and digest before promotion starts the worker and second replica.
+The final stage also requires finished Coolify deployments and four consecutive
+matching readiness responses.
+
+On 12 December 2026, runs [48977260530](https://github.com/DataTalksClub/website/actions/runs/48977260530)
+and [48977841937](https://github.com/DataTalksClub/website/actions/runs/48977841937)
+both saw the certified digest at the public endpoint before Coolify finished the
+migrating rollout. The first rollout was draining its old container at the
+300-second cutoff. The retry still had a new container in Docker health status
+`starting` at that cutoff, even though production could already serve the same
+release from the previous rollout. Coolify recorded both deployments as
+`finished` after 328 and 576 seconds respectively, after the new container
+became healthy and the old container drained and stopped.
+
 ### Promotion overlapping the Hetzner follower (issue #608)
 
 The Hetzner `coolify-rolling-web` follower (machine-management) used to roll
