@@ -83,3 +83,61 @@ rejoin `website-coolify-dev-env` and cannot reach the queue. Those from before
 the build of any commit that is no longer the head of `main`. The later ones
 are not serialized with the queue by GitHub; the single `contabo-web` runner
 runs them one at a time, which the runbook makes a condition of this design.
+
+## After the move
+
+Both groups were read back from 13:30, every 15 seconds from 13:37; earlier
+rows are job timestamps.
+
+| Time | Event |
+| --- | --- |
+| 13:21:59 | Archived run `48968226692` (`16374d56`, created 11:22:26) is re-run. Its Build joins `website-coolify-dev-env`. |
+| 13:24:00 | `40451d63`, then the head of `main`, is pushed. Its Build waits in the queue for the runner. |
+| 13:24:23 to 13:24:34 | The archived Build runs: superseded, builds nothing. |
+| 13:24:35 | The archived Certify joins `website-coolify-dev-env`; the head's Build is still waiting. |
+| 13:25:41 | The head's Build starts. Nothing was cancelled. |
+| 13:35:53 | `40451d63` reaches `dev`; its Certify joins the queue. |
+| 13:36:47 | `b331bdd4` is pushed; its Build joins the queue behind that certification. |
+| 13:37:00 to 13:37:34 | The archived Certify runs in its own group: nothing to adopt, no artifact. |
+| 13:37:32 to 13:38:52 | Readback: `40451d63` Certify holds the queue, `b331bdd4` Build waits. |
+| 13:38:41 to 13:38:54 | `40451d63` Certify runs and succeeds. |
+| 13:39:08 | `b331bdd4` Build holds the queue. |
+
+Both earlier failures recurred here without loss: an archived certification
+arrived while the head's build waited (13:24:35, as at 12:32:40), and a newer
+commit's build arrived while an older release's certification waited
+(13:36:47, as at 10:40:03 and 11:22:27). No job of a run created after the move
+has been cancelled. `c2e0f0e2`, `26102761` and `40451d63` built, reached `dev`
+and were certified (`certified-release` artifacts at 12:53:47, 13:15:00 and
+13:38:50), each with all five core gates green.
+
+A re-run of an archived run cannot change staging, whichever version it was
+created with:
+
+- Its build is skipped when its commit is not the head of `main`. Every
+  version since 9 Dec 2026 (`23961ca6`) has that check; the 13:24 re-run logged
+  it.
+- Its reconcile of `dev` stops unless `dev` serves the failed commit
+  (`noop_dev_moved_on`).
+- Since `eab56926` its certification can only adopt, and adoption writes an
+  artifact.
+
+### What the queue does not cover
+
+The queue decides the order. The single `contabo-web` runner decides when a
+job starts, and production Promote jobs and Watch Staging Health share it.
+Waits after the move:
+
+| Job | Waited for the runner | Run |
+| --- | --- | --- |
+| `26102761` Certify | 6m45s (13:08:06 to 13:14:51) | `48976921935` |
+| `26102761` Watch Staging Health | 6m37s (13:15:03 to 13:21:40) | `48976921935` |
+| `40451d63` Build | 1m41s (13:24:00 to 13:25:41) | `48979441884` |
+| `40451d63` Certify | 2m48s (13:35:53 to 13:38:41) | `48979441884` |
+
+Both waits of `26102761` ended behind a production Promote job (13:09:13 to
+13:14:38 and 13:16:10 to 13:21:39). The second one reaches production:
+`fetch_certified_releases` lists completed runs only, so the release certified
+at 13:15:00 could not be selected until its run completed at 13:21:53, and the
+Promote job that started at 13:16:10 took `c2e0f0e2`. That delay is a separate
+defect; it is recorded here and not fixed by this change.
