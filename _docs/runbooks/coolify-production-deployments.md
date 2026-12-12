@@ -163,7 +163,11 @@ the exact `source_sha` and `image_digest` from `/health/ready`; a `failed` or
 stays fail-closed and the `<=1m` dev performance SLO is measured separately and
 is not relaxed. `promote-prod` passes no grace, so production keeps its fixed
 deadline, and the same late-answer and status-call stops apply to it too: a
-matching readiness answer arriving after that deadline is rejected. If a deploy that was never `queued` still misses the budget, the cause is
+matching readiness answer arriving after that deadline is rejected.
+A call already in flight when the deadline passes is not interrupted: the Coolify
+status call (30s socket timeout) and the readiness probe (10s) can each return
+after the cap, so wall time can exceed it by at most that one call's timeout, but
+the late result is never accepted and no further call starts. If a deploy that was never `queued` still misses the budget, the cause is
 boot time, not the queue: do not raise the budget, investigate the boot.
 
 ### Superseded staging runs
