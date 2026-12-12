@@ -2,7 +2,7 @@ from django import forms
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 
-from . import services
+from . import linkedin_short_links, services
 
 VOUCH_WARNING = (
     "If you know this person, vouch only if you trust them to join. "
@@ -75,6 +75,14 @@ class LinkedInEvidenceForm(forms.Form):
             raise forms.ValidationError(str(error)) from None
 
     def clean_post_url(self):
+        value = self.cleaned_data["post_url"]
+        if linkedin_short_links.is_short_link(value):
+            # A LinkedIn app share link: one bounded request to lnkd.in, here and
+            # only here (outside any transaction); the service gets the post URL.
+            try:
+                return linkedin_short_links.resolve(value)
+            except linkedin_short_links.ShortLinkError as error:
+                raise forms.ValidationError(str(error)) from None
         return self._clean_url("post_url", "post")
 
     def clean_profile_url(self):
