@@ -18,9 +18,12 @@ Where the production latency record lives and how to query it.
     `session` = session/CSRF cookie but no user, `anon` = neither, `-` = answered
     before Django's middleware (static files, apex redirects).
   - `authenticated` / `route` / `duration_ms` / `status` (since the t4291u deploy):
-    `authenticated=true` iff the request resolved to a logged-in user (static files,
-    which skip Django, use session-cookie presence); `route` is the URL template, never
-    the concrete path; `static` is `/static/*`. The `auth` mode groups on `authenticated`.
+    `authenticated=true` when the Django session cookie was present or a user
+    resolved (static files, which skip Django, use session-cookie presence);
+    `route` is the URL template, never the concrete path; the request line and
+    the path atoms also carry the route template, never the concrete path, so
+    no path segment carrying personal data reaches the shipped log. `static`
+    is `/static/*`. The `auth`/`split` modes group on `authenticated`.
   - `pcache`: anonymous page cache outcome, `hit` / `miss` / `bypass`, or `-`.
 - No cookie value, header or user id is logged.
 - Traefik access lines (`message:traefik_access`, `duration_ns`, `request_path`) sit
@@ -33,11 +36,14 @@ contabo-a (measure from Hetzner, not the Grok box):
 
 ```sh
 ssh contabo-a 'bash -s' < scripts/ops/response_times.sh hourly 24h   # p50/p95/p99 + count per hour
-ssh contabo-a 'bash -s' < scripts/ops/response_times.sh auth 24h     # same, split by auth
-ssh contabo-a 'bash -s' < scripts/ops/response_times.sh paths 1h     # 25 paths with most server time
+ssh contabo-a 'bash -s' < scripts/ops/response_times.sh auth 24h     # same, split by auth per hour
+ssh contabo-a 'bash -s' < scripts/ops/response_times.sh split 1h     # p50/p95/p99 + count by authenticated over the window
+ssh contabo-a 'bash -s' < scripts/ops/response_times.sh paths 1h     # 25 routes with the most server time
 ```
 
-An hourly report can call the `hourly` and `auth` modes with window `1h`.
+An hourly report uses the `split` mode with window `1h` (current hour) and
+`split "1h offset 1h"` (previous hour): one row per `authenticated=true/false`
+with p50/p95/p99 and count, replacing traefik histograms.
 
 ## Sign-in phases
 

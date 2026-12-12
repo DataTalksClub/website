@@ -118,7 +118,7 @@ class RecipientTokenSafeLogger(Logger):
     def _replace_path(values: dict) -> None:  # type: ignore[type-arg]
         """Write the route label wherever gunicorn would write the concrete path."""
 
-        route = values["{dtc.route}e"]
+        route = values.get("{dtc.route}e", "-") or "-"
         values["U"] = route
         if "r" in values:
             values["r"] = f"{values.get('m', '-')} {route} {values.get('H', '-')}"

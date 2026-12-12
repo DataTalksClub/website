@@ -113,8 +113,19 @@ def viewer_class(request: HttpRequest) -> str:
 def is_authenticated(request: HttpRequest, viewer: str) -> bool:
     """The ``authenticated`` label: a session cookie is present or a user resolved."""
 
-    session_cookie = getattr(settings, "SESSION_COOKIE_NAME", "sessionid")
-    return viewer == "user" or session_cookie in request.COOKIES
+    if viewer == "user":
+        return True
+    try:
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated:
+            return True
+    except Exception:
+        pass
+    try:
+        session_cookie = getattr(settings, "SESSION_COOKIE_NAME", "sessionid")
+        return session_cookie in request.COOKIES
+    except Exception:
+        return False
 
 
 def edge_partition(request: HttpRequest) -> str:
