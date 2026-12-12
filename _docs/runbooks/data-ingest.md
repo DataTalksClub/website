@@ -2929,6 +2929,35 @@ never overwritten unless `--replace-draft` is given) or a refusal (`definition_i
 "options_source": "countries"}`: it renders as the registration country dropdown, and
 publishing freezes the resolved list into the version.
 
+### Changing a published edition's questions (`patch_survey_definition`)
+
+`load_survey_draft` refuses a published survey. To change the questions of one that is
+already live, keep small reviewed patch files outside the repository
+(`~/prod/community-surveys/patches-<date>/*.json`, mode 0600) and apply them with
+`patch_survey_definition`. It starts from the live definition, applies each patch
+(replace a question, change a question's prompt and options, insert questions, insert an
+option, change an option label), validates the result and publishes it as the **next
+version**: earlier versions, every response, private edit links, account links and
+profile mappings stay exactly as they were, a response keeps the version it answered, and
+the survey's open or closed status is kept. Studio's results page tallies the latest
+version only, by design; the per-version response counts remain visible.
+
+```
+deploy/oneoff.sh run --name survey-patch-<date> \
+    --input ~/prod/community-surveys/patches-<date>/a.json [--input ... b.json] \
+    -- python manage.py patch_survey_definition --slug community-survey-2026 \
+       /oneoff/input/a.json [/oneoff/input/b.json ...] [--apply --allow-production-write]
+```
+
+Dry-run is the default and reports counts and an outcome only: `would_publish`,
+`published`, `unchanged` (replay-safe: an operation whose result is already in place is
+skipped) or a refusal code: `patch_conflict` (the live definition no longer matches what a
+patch expects), `patch_unsupported`, `edition_mismatch`, `survey_not_published`,
+`draft_differs_from_live` (unpublished Studio edits are never published or lost) and
+`definition_invalid`. The read-back fails the run, rolling it back, only if an earlier
+version changed, a response was lost or the status moved; responses arriving during the
+run are fine.
+
 ## Historical course registrations and certificates backfill
 
 Two one-time, replay-safe backfill scripts restore historical course data into the
