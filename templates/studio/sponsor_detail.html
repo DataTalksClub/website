@@ -244,7 +244,7 @@
       </label>
       {% if can_write and sponsor.lifecycle != "archived" %}
         <div class="admin-form-actions">
-          <button class="cta cta-primary" type="submit">Save sponsor</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Save sponsor" variant="primary" %}
         </div>
       {% endif %}
     </form>
@@ -268,7 +268,7 @@
           <span>Confirm archival of {{ sponsor.key }}</span>
         </label>
         <div class="admin-form-actions">
-          <button class="cta cta-secondary" type="submit">Archive sponsor</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Archive sponsor" variant="secondary" %}
         </div>
       </form>
     </section>
@@ -291,7 +291,7 @@
           <span>Confirm reactivation of {{ sponsor.key }}</span>
         </label>
         <div class="admin-form-actions">
-          <button class="cta cta-primary" type="submit">Reactivate sponsor</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Reactivate sponsor" variant="primary" %}
         </div>
       </form>
     </section>

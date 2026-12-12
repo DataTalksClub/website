@@ -89,7 +89,8 @@
               Browse courses, earn certificates, and join the community.
             </p>
             <div class="auth-actions">
-              <a class="cta cta-primary" href="{% url 'course_list' %}">Start Learning</a>
+              {% url 'course_list' as course_list_url %}
+              {% include "core/_button.html" with href=course_list_url label="Start Learning" variant="primary" %}
             </div>
           </div>
         </div>

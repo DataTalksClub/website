@@ -92,8 +92,10 @@
               You can try logging in again whenever you are ready.
             </p>
             <div class="auth-actions">
-              <a class="cta cta-primary" href="{% url 'login' %}">Try Login Again</a>
-              <a class="cta cta-secondary" href="{% url 'course_list' %}">Browse Courses</a>
+              {% url 'login' as login_url %}
+              {% url 'course_list' as course_list_url %}
+              {% include "core/_button.html" with href=login_url label="Try Login Again" variant="primary" %}
+              {% include "core/_button.html" with href=course_list_url label="Browse Courses" variant="secondary" %}
             </div>
           </div>
         </div>

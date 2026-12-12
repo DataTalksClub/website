@@ -162,7 +162,7 @@
 
       {% if can_write %}
         <div class="admin-form-actions">
-          <button class="cta cta-primary" type="submit">Save site navigation</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Save site navigation" variant="primary" %}
         </div>
       {% endif %}
     </form>

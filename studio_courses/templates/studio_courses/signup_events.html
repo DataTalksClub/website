@@ -52,7 +52,7 @@
       </div>
       <p class="admin-note">Changes apply to new signups. People who already signed up are not changed.</p>
       <div class="admin-form-actions">
-        <button type="submit" class="cta cta-primary cta-compact">Save</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Save" variant="primary" compact=True %}
       </div>
     </section>
   </form>

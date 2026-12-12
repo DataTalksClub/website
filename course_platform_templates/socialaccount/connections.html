@@ -131,14 +131,9 @@
                     action="{% url 'socialaccount_remove' account.id %}"
                   >
                     {% csrf_token %}
-                    <button
-                      class="cta cta-compact cta-secondary"
-                      type="submit"
-                      onclick="return confirm('Are you sure you want to disconnect this account?')"
-                    >
-                      Disconnect
-                      <span class="sr-only">&nbsp;{{ account.provider|title }}</span>
-                    </button>
+                    {% with account.provider|title as provider_title %}
+                      {% button "Disconnect" variant="secondary" compact=True tag="button" type="submit" onclick="return confirm('Are you sure you want to disconnect this account?')" aria_label="Disconnect "|add:provider_title %}
+                    {% endwith %}
                   </form>
                 </div>
               {% endfor %}
@@ -156,9 +151,7 @@
           </div>
           <div class="auth-choices">
             {% for provider in providers %}
-              <a class="cta cta-compact cta-secondary" href="{{ provider.login_url }}?process=connect">
-                Connect {{ provider.name }}
-              </a>
+              {% include "core/_button.html" with href=provider.login_url|add:"?process=connect" label="Connect "|add:provider.name variant="secondary" compact=True %}
             {% empty %}
               <div class="auth-notice">
                 No additional providers are available to connect.

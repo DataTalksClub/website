@@ -45,7 +45,7 @@
           <input class="field-input" id="name-{{ item.cohort }}" name="name" value="Rick Astley" required>
         </p>
         <input type="hidden" name="format" value="pdf">
-        <button class="button" type="submit">Preview certificate</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Preview certificate" variant="secondary" %}
       </form>
       {% if can_issue %}
         <form class="admin-form" method="post" action="{% url 'studio:cohort-certificate-issue' item.cohort %}">
@@ -56,7 +56,7 @@
             </label>
             <input class="field-input" id="confirm-{{ item.cohort }}" name="confirm" autocomplete="off">
           </p>
-          <button class="button" type="submit">Generate certificates</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Generate certificates" variant="secondary" %}
         </form>
       {% endif %}
     </section>

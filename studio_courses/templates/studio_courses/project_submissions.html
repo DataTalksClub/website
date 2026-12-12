@@ -78,7 +78,7 @@
             <input type="hidden"
                    name="next"
                    value="{% url 'studio_courses_project_submissions' course.slug project.slug %}">
-            <button type="submit" class="cta cta-compact cta-secondary">Assign peer reviews</button>
+            {% include "core/_button.html" with tag="button" type="submit" label="Assign peer reviews" variant="secondary" compact=True %}
           </form>
         {% endif %}
         {% if project.needs_scoring %}
@@ -89,7 +89,7 @@
             <input type="hidden"
                    name="next"
                    value="{% url 'studio_courses_project_submissions' course.slug project.slug %}">
-            <button type="submit" class="cta cta-compact cta-primary">Score projects</button>
+            {% include "core/_button.html" with tag="button" type="submit" label="Score projects" variant="primary" compact=True %}
           </form>
         {% endif %}
       </div>
@@ -118,16 +118,17 @@
                  class="field-input"
                  placeholder="Email or username">
         </div>
-        <button type="submit" class="cta cta-compact cta-primary">Search</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="primary" compact=True %}
         {% if search_query %}
-          <a href="?{% if status_filter != 'all' %}status={{ status_filter }}{% endif %}" class="cta cta-compact cta-secondary">Clear</a>
+          {% if status_filter != 'all' %}
+            {% with status_filter|urlencode as status_qs %}
+              {% include "core/_button.html" with href="?status="|add:status_qs label="Clear" variant="secondary" compact=True %}
+            {% endwith %}
+          {% else %}
+            {% include "core/_button.html" with href="?" label="Clear" variant="secondary" compact=True %}
+          {% endif %}
         {% endif %}
-        <button id="copyEmailsBtn"
-                type="button"
-                class="cta cta-compact cta-secondary"
-                onclick="copyEmails()">
-          Copy All Emails
-        </button>
+        {% include "core/_button.html" with tag="button" type="button" label="Copy All Emails" variant="secondary" compact=True id="copyEmailsBtn" onclick="copyEmails()" %}
         <span id="copyFeedback" class="admin-copy-feedback" role="status" style="display: none">Copied!</span>
       </form>
 
@@ -251,11 +252,9 @@
                       <input type="hidden"
                              name="next"
                              value="{% url 'studio_courses_project_submissions' course.slug project.slug %}">
-                      <button type="submit"
-                              class="cta cta-compact cta-secondary"
-                              title="Log in as {{ submission.student.email }}">
-                        Log in as
-                      </button>
+                      {% with "Log in as "|add:submission.student.email as login_as_title %}
+                        {% include "core/_button.html" with tag="button" type="submit" label="Log in as" variant="secondary" compact=True title=login_as_title %}
+                      {% endwith %}
                     </form>
                     {% endif %}
                   </td>

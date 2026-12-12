@@ -95,9 +95,7 @@
         <label class="field-label" for="audit-correlation-id">Correlation ID</label>
         <input class="field-input" id="audit-correlation-id" name="correlation_id" value="{{ filters.correlation_id|default:'' }}">
       </div>
-      <button class="cta cta-primary cta-compact" type="submit">
-        Apply filters
-      </button>
+      {% include "core/_button.html" with tag="button" type="submit" label="Apply filters" variant="primary" compact=True %}
     </form>
   </section>
 
@@ -153,8 +151,8 @@
     {% endif %}
     {% if audit_page.has_previous or audit_page.has_next %}
       <nav aria-label="Audit pages" class="admin-pagination">
-        {% if audit_page.has_previous %}<a class="cta cta-secondary cta-compact" href="{% querystring page=audit_page.number|add:'-1' %}">Previous</a>{% endif %}
-        {% if audit_page.has_next %}<a class="cta cta-secondary cta-compact" href="{% querystring page=audit_page.number|add:'1' %}">Next</a>{% endif %}
+        {% if audit_page.has_previous %}{% querystring page=audit_page.number|add:'-1' as audit_prev_url %}{% include "core/_button.html" with href=audit_prev_url label="Previous" variant="secondary" compact=True %}{% endif %}
+        {% if audit_page.has_next %}{% querystring page=audit_page.number|add:'1' as audit_next_url %}{% include "core/_button.html" with href=audit_next_url label="Next" variant="secondary" compact=True %}{% endif %}
       </nav>
     {% endif %}
   </section>
@@ -201,7 +199,7 @@
           <span>Confirm a bounded, redacted CSV export of {{ audit_page.total_count }} matching events</span>
         </label>
         <div class="admin-form-actions">
-          <button class="cta cta-secondary" type="submit">Export CSV</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Export CSV" variant="secondary" %}
         </div>
       </form>
     </section>

@@ -65,9 +65,9 @@
         <input type="hidden" name="revision" value="{{ qna.revision }}">
         <input type="hidden" name="session_id" value="{{ qna.session_id }}">
         {% if separate_room %}
-          <button type="submit" class="cta cta-secondary cta-compact" name="room_scope" value="series">Use series Q&amp;A</button>
+          {% include "core/_button.html" with tag="button" type="submit" name="room_scope" value="series" label="Use series Q&amp;A" variant="secondary" compact=True %}
         {% else %}
-          <button type="submit" class="cta cta-secondary cta-compact" name="room_scope" value="separate">Use a separate room</button>
+          {% include "core/_button.html" with tag="button" type="submit" name="room_scope" value="separate" label="Use a separate room" variant="secondary" compact=True %}
         {% endif %}
       </form>
         {% endif %}
@@ -91,7 +91,7 @@
       <label><input type="checkbox" name="allow_names"{% if qna.settings.allow_names %} checked{% endif %}> Allow names</label>
       <label><input type="checkbox" name="require_names"{% if qna.settings.require_names %} checked{% endif %}> Require names</label>
       <label>Default sort <select name="default_sort"><option value="popular"{% if qna.settings.default_sort == 'popular' %} selected{% endif %}>Popular</option><option value="recent"{% if qna.settings.default_sort == 'recent' %} selected{% endif %}>Recent</option></select></label>
-      <button type="submit">Save session</button>
+      {% include "core/_button.html" with tag="button" type="submit" label="Save session" variant="secondary" %}
     </form>
   </section>
 
@@ -106,13 +106,13 @@
             {% csrf_token %}<input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
             <input type="hidden" name="revision" value="{{ qna.revision }}">
             <input type="hidden" name="session_id" value="{{ qna.session_id }}">
-            <button name="action" value="answer" type="submit">Answer</button>
-            <button name="action" value="delete" type="submit">Delete</button>
+            {% include "core/_button.html" with tag="button" type="submit" name="action" value="answer" label="Answer" variant="secondary" %}
+            {% include "core/_button.html" with tag="button" type="submit" name="action" value="delete" label="Delete" variant="secondary" %}
             {% if question.pinned %}
             {# UX-12: the action/label pair follows the rendered server state, so a moderator can undo a pin here instead of hunting for another surface. #}
-            <button name="action" value="unpin" type="submit">Unpin</button>
+            {% include "core/_button.html" with tag="button" type="submit" name="action" value="unpin" label="Unpin" variant="secondary" %}
             {% else %}
-            <button name="action" value="pin" type="submit">Pin</button>
+            {% include "core/_button.html" with tag="button" type="submit" name="action" value="pin" label="Pin" variant="secondary" %}
             {% endif %}
           </form>
         </li>

@@ -21,12 +21,10 @@
       Every course in the catalogue, with its visibility and completion state.
     </p>
     <div class="admin-toolbar">
-      <a href="{% url 'studio_courses_campaign_create' %}" class="cta cta-primary cta-compact">
-        New landing page
-      </a>
-      <a href="{% url 'studio_courses_cloudwatch_dashboard' %}" class="cta cta-secondary cta-compact">
-        CloudWatch
-      </a>
+      {% url 'studio_courses_campaign_create' as new_landing_page_url %}
+      {% include "core/_button.html" with href=new_landing_page_url label="New landing page" variant="primary" compact=True %}
+      {% url 'studio_courses_cloudwatch_dashboard' as cloudwatch_url %}
+      {% include "core/_button.html" with href=cloudwatch_url label="CloudWatch" variant="secondary" compact=True %}
     </div>
   </div>
 {% endblock %}

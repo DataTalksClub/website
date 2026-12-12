@@ -61,9 +61,7 @@
     <div class="admin-toolbar">
       <form method="post" action="{% url 'logout' %}">
         {% csrf_token %}
-        <button class="cta cta-secondary cta-compact" type="submit">
-          Sign out
-        </button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Sign out" variant="secondary" compact=True %}
       </form>
     </div>
   </section>

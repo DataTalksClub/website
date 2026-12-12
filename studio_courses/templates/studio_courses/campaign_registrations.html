@@ -42,12 +42,11 @@
       <a href="{% url 'registration_campaign' campaign.slug %}">/courses/register/{{ campaign.slug }}/</a>
     </p>
     <div class="admin-toolbar">
-      <a href="{% url 'studio_courses_campaign_edit' campaign.slug %}" class="cta cta-secondary cta-compact">
-        Edit landing page
-      </a>
-      <a href="/admin/courses/registrationcampaign/{{ campaign.id }}/change/" class="cta cta-secondary cta-compact">
-        Django
-      </a>
+      {% url 'studio_courses_campaign_edit' campaign.slug as campaign_edit_url %}
+      {% include "core/_button.html" with href=campaign_edit_url label="Edit landing page" variant="secondary" compact=True %}
+      {% with campaign.id|stringformat:"s" as campaign_id_text %}
+        {% include "core/_button.html" with href="/admin/courses/registrationcampaign/"|add:campaign_id_text|add:"/change/" label="Django" variant="secondary" compact=True %}
+      {% endwith %}
     </div>
   </div>
 {% endblock %}
@@ -151,9 +150,7 @@
           placeholder="Search email, name, or company"
         >
       </div>
-      <button type="submit" class="cta cta-secondary cta-compact">
-        Search
-      </button>
+      {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="secondary" compact=True %}
     </form>
     {% if filters.role or filters.country or filters.region or filters.status or search_query %}
       <p class="admin-note">

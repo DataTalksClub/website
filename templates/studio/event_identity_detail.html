@@ -102,7 +102,7 @@
           {% if launch_error %}
             <p class="admin-notice admin-notice-error event-launch-feedback" id="event-launch-error" role="alert">{{ launch_error }}</p>
           {% endif %}
-          <button type="submit" class="cta cta-primary">Save and email attendees</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Save and email attendees" variant="primary" %}
         </form>
       {% elif launch_error %}
         <p class="admin-notice admin-notice-error" role="alert">{{ launch_error }}</p>
@@ -159,20 +159,20 @@
           {% if livestream.can_retry %}
             <form method="post" action="{% url 'studio:event-livestream-retry' event_id=identity.id %}">
               {% csrf_token %}
-              <button class="cta cta-secondary cta-compact" type="submit">Retry</button>
+              {% include "core/_button.html" with tag="button" type="submit" label="Retry" variant="secondary" compact=True %}
             </form>
           {% endif %}
           {% if livestream.can_manual %}
             <form method="post" action="{% url 'studio:event-livestream' event_id=identity.id %}">
               {% csrf_token %}
               <input type="hidden" name="mode" value="manual">
-              <button class="cta cta-secondary cta-compact" type="submit">Switch to manual</button>
+              {% include "core/_button.html" with tag="button" type="submit" label="Switch to manual" variant="secondary" compact=True %}
             </form>
           {% elif livestream.can_resume %}
             <form method="post" action="{% url 'studio:event-livestream' event_id=identity.id %}">
               {% csrf_token %}
               <input type="hidden" name="mode" value="auto">
-              <button class="cta cta-secondary cta-compact" type="submit">Resume automatic</button>
+              {% include "core/_button.html" with tag="button" type="submit" label="Resume automatic" variant="secondary" compact=True %}
             </form>
           {% endif %}
         </div>
@@ -186,9 +186,11 @@
       </h2>
       <div class="admin-toolbar">
         {% if can_manage_qna %}
-          <a class="cta cta-secondary cta-compact" href="{% url 'studio:event-qna-detail' event_id=event.pk %}">Manage Q&amp;A</a>
+          {% url 'studio:event-qna-detail' event_id=event.pk as event_qna_url %}
+          {% include "core/_button.html" with href=event_qna_url label="Manage Q&amp;A" variant="secondary" compact=True %}
         {% endif %}
-        <a class="cta cta-secondary cta-compact" href="{% url 'community_base_mail_announcement_compose' scope_type='event' scope_id=identity.id %}">Send announcement</a>
+        {% url 'community_base_mail_announcement_compose' scope_type='event' scope_id=identity.id as event_announce_url %}
+        {% include "core/_button.html" with href=event_announce_url label="Send announcement" variant="secondary" compact=True %}
       </div>
     </div>
     <dl class="admin-facts">
@@ -269,12 +271,8 @@
         {% if picture.can_download %}
           <form method="post" action="{% url 'studio:event-picture-download' event_id=identity.id %}" class="admin-toolbar">
             {% csrf_token %}
-            <button class="cta cta-compact cta-secondary" type="submit" name="download" value="meetup">
-              Download Meetup PNG (1000 × 1000)
-            </button>
-            <button class="cta cta-compact cta-secondary" type="submit" name="download" value="youtube">
-              Download YouTube PNG (1280 × 720)
-            </button>
+            {% include "core/_button.html" with tag="button" type="submit" name="download" value="meetup" label="Download Meetup PNG (1000 × 1000)" variant="secondary" compact=True %}
+            {% include "core/_button.html" with tag="button" type="submit" name="download" value="youtube" label="Download YouTube PNG (1280 × 720)" variant="secondary" compact=True %}
           </form>
         {% endif %}
         {% if picture.can_generate %}
@@ -282,9 +280,7 @@
             {% csrf_token %}
             <p>Generate picture updates the image shown when you share the event link.</p>
             <div class="admin-toolbar">
-              <button class="cta cta-compact cta-secondary" type="submit">
-                Generate picture
-              </button>
+              {% include "core/_button.html" with tag="button" type="submit" label="Generate picture" variant="secondary" compact=True %}
             </div>
           </form>
         {% elif picture.image_path and not picture.can_download %}

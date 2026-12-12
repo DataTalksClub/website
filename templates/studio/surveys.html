@@ -35,7 +35,7 @@
         <div class="field"><label class="field-label" for="survey-title">Title</label><input class="field-input" id="survey-title" name="title" maxlength="200" required></div>
         <div class="field"><label class="field-label" for="survey-slug">Slug</label><input class="field-input" id="survey-slug" name="slug" maxlength="80" required></div>
       </div>
-      <div class="cmp-form-actions"><button type="submit" class="cta cta-primary cta-compact">Create draft</button></div>
+      <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Create draft" variant="primary" compact=True %}</div>
     </form>
   </section>
 {% endblock %}
