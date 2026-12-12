@@ -558,6 +558,28 @@ def test_promote_prod_waits_for_a_slow_rollout_after_exact_digest_is_served() ->
     assert ("POST", f"/api/v1/deploy?uuid={other}", None) in fake.calls
 
 
+@pytest.mark.parametrize("stale_sha,stale_digest", [(SHA_A, DIGEST_B), (SHA_B, DIGEST_A)])
+def test_stale_success_response_breaks_the_readiness_streak(
+    stale_sha: str, stale_digest: str
+) -> None:
+    matching = {"source_sha": SHA_B, "image_digest": DIGEST_B}
+    stale = {"source_sha": stale_sha, "image_digest": stale_digest}
+    responses = iter([matching, stale, matching, matching, matching, matching])
+    clock = [0.0]
+
+    wait_for_health_convergence(
+        health_url="https://example.test/health/ready",
+        expected_sha=SHA_B,
+        expected_digest=DIGEST_B,
+        consecutive_matches=4,
+        probe=lambda _url: (200, next(responses)),
+        sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds),
+        monotonic=lambda: clock[0],
+    )
+
+    assert next(responses, None) is None
+
+
 def test_promote_prod_requires_a_trackable_migrating_deployment() -> None:
     migrating, other = PROD_APP_UUIDS
 

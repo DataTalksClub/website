@@ -368,9 +368,8 @@ def wait_for_health_convergence(
                         return round(monotonic() - start, 2), payload
                     sleep(0.25)
                     continue
-        else:
-            streak = 0
 
+        streak = 0
         sleep(poll_interval_seconds)
 
     credit = round(min(queued_seconds, max(0.0, queue_grace_seconds)), 1)
