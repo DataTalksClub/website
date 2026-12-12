@@ -15,6 +15,7 @@ urlpatterns = [
         name="edit-account-response",
     ),
     path("<slug:slug>/thanks/", views.thanks, name="thanks"),
+    path("<slug:slug>/certificate-request/", views.request_certificate, name="request-certificate"),
     path("<slug:slug>/thanks/<uuid:share_id>/", views.continue_response, name="continue"),
     path("<slug:slug>/confirm/<str:token>/", views.confirm, name="confirm"),
     path("<slug:slug>/certificate/<str:token>/", views.certificate, name="certificate"),

@@ -1,4 +1,5 @@
 from allauth.account import forms as allauth_forms
+from allauth.core import context as allauth_context
 from django import forms
 from django.conf import settings
 
@@ -100,7 +101,33 @@ class SiteResetPasswordKeyForm(_QuietPasswordFieldsMixin, allauth_forms.ResetPas
 
 
 class SiteSignupForm(_QuietPasswordFieldsMixin, allauth_forms.SignupForm):
-    """Signup whose "address already taken" check uses the normalized key."""
+    """Signup with normalized email matching and a name for survey certificates."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from surveys import respondents
+
+        request = allauth_context.request
+        if respondents.certificate_claim_response(request) is None:
+            return
+        if respondents.profile_full_name(getattr(request, "user", None)):
+            return
+        self.fields["survey_certificate_name"] = forms.CharField(
+            label="Full name",
+            max_length=respondents.MAX_CERTIFICATE_NAME,
+            widget=forms.TextInput(attrs={"autocomplete": "name"}),
+        )
+        self.order_fields(["survey_certificate_name"])
+
+    def save(self, request):
+        user = super().save(request)
+        name = " ".join(self.cleaned_data.get("survey_certificate_name", "").split())
+        if name:
+            profile = ensure_learner_profile(user)
+            if not profile.certificate_name:
+                profile.certificate_name = name
+                profile.save(update_fields=["certificate_name"])
+        return user
 
     def validate_unique_email(self, value):
         email = super().validate_unique_email(value)

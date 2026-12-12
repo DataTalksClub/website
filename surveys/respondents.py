@@ -7,15 +7,21 @@ links still resolve the account for the original address.
 
 from __future__ import annotations
 
+from datetime import timedelta
+from functools import partial
 from typing import Any
+from uuid import UUID
 
+from allauth.account.utils import get_next_redirect_url
+from community_base.mail.models import EmailDelivery
 from django.core import signing
 from django.db import transaction
-from django.urls import reverse
+from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
 
 from accounts.services import newsletter_consent
 from accounts.services.confirmed_accounts import account_for_confirmed_email
+from accounts.services.email_verification import is_account_email_verified
 from course_management.package_mail import mail_idempotency_key, send_package_mail
 from courses.models.learner_profile import ensure_learner_profile, learner_profile_for
 
@@ -29,6 +35,8 @@ CONFIRM_SALT = "surveys.response-confirm"
 CERTIFICATE_SALT = "surveys.response-certificate"
 CONFIRM_MAX_AGE_SECONDS = 7 * 24 * 3600
 MAX_CERTIFICATE_NAME = 150
+CERTIFICATE_CLAIM_SESSION_KEY = "survey-certificate-claim"
+CERTIFICATE_CLAIM_MAX_AGE = timedelta(days=1)
 
 
 # ---- profile answers ------------------------------------------------------
@@ -108,7 +116,7 @@ def profile_full_name(user) -> str:
     (``get_full_name``).  Never the username or the address.
     """
 
-    if user is None:
+    if not getattr(user, "pk", None):
         return ""
     profile = learner_profile_for(user)
     name = (
@@ -134,6 +142,12 @@ def account_address(user) -> str:
     except ValidationError:
         return ""
     return email
+
+
+def verified_account_address(user) -> str:
+    """Return the account's current email only after its ownership is proved."""
+    address = account_address(user)
+    return address if address and is_account_email_verified(user, address) else ""
 
 
 def asks_newsletter(user) -> bool:
@@ -186,11 +200,14 @@ def response_for_certificate(slug: str, token: str) -> SurveyResponse | None:
         payload = signing.loads(token or "", salt=CERTIFICATE_SALT)
     except signing.BadSignature:
         return None
-    return (
+    response = (
         SurveyResponse.objects.select_related("version__survey")
         .filter(pk=payload.get("r"), version__survey__slug=slug, certificate_requested=True)
         .first()
     )
+    if response and _uses_submit_first(response) and not certificate_issued(response):
+        return None
+    return response
 
 
 @transaction.atomic
@@ -224,17 +241,145 @@ def confirm(response: SurveyResponse) -> tuple[Any, bool]:
 # ---- new responses and browser continuation -------------------------------
 
 
+def _uses_submit_first(response: SurveyResponse) -> bool:
+    # Writes made before the survey opted in keep their original certificate policy.
+    return response.version.survey.account_after_submit and response.edit_token_digest is None
+
+
+def certificate_claim_response(request, target=None, *, user=None) -> SurveyResponse | None:
+    """Resolve the short-lived, explicitly requested signup continuation."""
+    if request is None:
+        return None
+    claim = getattr(request, "session", {}).get(CERTIFICATE_CLAIM_SESSION_KEY)
+    if not isinstance(claim, dict):
+        return None
+    slug = claim.get("slug")
+    if not isinstance(slug, str) or not slug:
+        return None
+    try:
+        response_id = UUID(claim.get("response_id", ""))
+        claim_url = reverse("surveys:request-certificate", args=[slug])
+    except (AttributeError, NoReverseMatch, TypeError, ValueError):
+        return None
+    target = target if target is not None else get_next_redirect_url(request)
+    if target != claim_url:
+        return None
+    response = SurveyResponse.objects.filter(
+        pk=response_id,
+        version__survey__slug=slug,
+        version__survey__account_after_submit=True,
+        submitted_at__gte=timezone.now() - CERTIFICATE_CLAIM_MAX_AGE,
+        contact_email="",
+    ).first()
+    if response is None:
+        return None
+    if response.user_id is None and response.confirmed_at is None:
+        return response
+    return response if user is not None and response.user_id == user.pk else None
+
+
+def certificate_issued(response: SurveyResponse) -> bool:
+    """A named certificate is available once its email has been queued."""
+    return bool(
+        response.user_id
+        and response.certificate_requested
+        and response.certificate_name
+        and EmailDelivery.objects.filter(
+            idempotency_key=mail_idempotency_key(PURPOSE_TREE, str(response.pk))
+        ).exists()
+    )
+
+
+def _queue_verified_certificate(response, user) -> bool:
+    """Queue once while holding the response lock."""
+    if certificate_issued(response):
+        return True
+    address = verified_account_address(user)
+    name = response.certificate_name or profile_full_name(user)
+    if not (address and name):
+        return False
+    if response.certificate_name != name:
+        response.certificate_name = name
+        response.save(update_fields=["certificate_name"])
+    send_tree_email(response, to=address, user=user, confirm_url="", confirm_note="")
+    return True
+
+
+@transaction.atomic
+def request_account_certificate(response_id, user) -> bool:
+    """Record an owned response's request even while the account awaits verification."""
+    if not getattr(user, "pk", None):
+        return False
+    response = (
+        SurveyResponse.objects.select_for_update(of=("self",))
+        .select_related("version__survey")
+        .filter(
+            pk=response_id,
+            user=user,
+            version__survey__account_after_submit=True,
+            edit_token_digest__isnull=True,
+        )
+        .first()
+    )
+    if response is None:
+        return False
+    if not response.certificate_requested:
+        response.certificate_requested = True
+        response.save(update_fields=["certificate_requested"])
+    if not _queue_verified_certificate(response, user):
+        # Recheck once our request is visible if verification raced its creation.
+        transaction.on_commit(
+            partial(queue_pending_certificates, user.pk, response.pk), robust=True
+        )
+    return True
+
+
+@transaction.atomic
+def queue_pending_certificates(user_id, response_id=None) -> None:
+    """Issue pending named certificates when the account can receive them."""
+    responses = (
+        SurveyResponse.objects.select_for_update(of=("self",))
+        .select_related("version__survey", "user", "user__learner_profile")
+        .filter(
+            user_id=user_id,
+            user__is_active=True,
+            certificate_requested=True,
+            version__survey__account_after_submit=True,
+            edit_token_digest__isnull=True,
+        )
+        .order_by("pk")
+    )
+    if response_id is not None:
+        responses = responses.filter(pk=response_id)
+    for response in responses:
+        _queue_verified_certificate(response, response.user)
+
+
 @transaction.atomic
 def attach_guest_response(response_id, user, certificate: bool) -> bool:
     """Claim a browser-authorized response once and queue its optional certificate."""
-    response = SurveyResponse.objects.select_for_update().get(pk=response_id)
+    response = (
+        SurveyResponse.objects.select_for_update(of=("self",))
+        .select_related("version__survey")
+        .filter(pk=response_id)
+        .first()
+    )
+    if response is None:
+        return False
+    submit_first = _uses_submit_first(response)
     if response.user_id is not None:
-        return response.user_id == user.pk
+        if response.user_id != user.pk:
+            return False
+        return (
+            request_account_certificate(response.pk, user) if submit_first and certificate else True
+        )
     if response.confirmed_at is not None or response.contact_email:
         return False
 
-    address = account_address(user)
-    if certificate and not address:
+    if submit_first:
+        if response.submitted_at < timezone.now() - CERTIFICATE_CLAIM_MAX_AGE:
+            return False
+    elif certificate and not account_address(user):
         return False
     response.confirmed_at = timezone.now()
     response.certificate_requested = certificate
@@ -249,6 +394,16 @@ def after_submit(response: SurveyResponse, user) -> bool:
     response.user = user
     response.save(update_fields=["user"])
     apply_profile_answers(user, response.version.definition, response.answers, only_blank=True)
+    if _uses_submit_first(response):
+        if response.certificate_requested:
+            request_account_certificate(response.pk, user)
+        if response.newsletter_requested and asks_newsletter(user):
+            state = newsletter_consent.record_signup_email_choice(
+                user, subscribe=True, source=SURVEY_CONSENT_SOURCE
+            )
+            return state == newsletter_consent.STATE_PENDING
+        return False
+
     confirm_url = ""
     if response.newsletter_requested and asks_newsletter(user):
         state = newsletter_consent.request_consent_in_flow_mail(user, source=SURVEY_CONSENT_SOURCE)

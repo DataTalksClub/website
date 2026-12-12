@@ -1,9 +1,11 @@
+{% if not survey.account_after_submit %}
 <h2 class="survey-section-title">Your tree</h2>
 <p>For every response we plant one tree.</p>
 {% if respondent_user %}
   {% include "surveys/_certificate_opt_in.html" %}
 {% elif not preview %}
   <p>You can sign in or create a free account after submitting if you’d like a certificate.</p>
+{% endif %}
 {% endif %}
 {% if asks_newsletter %}
   <div class="field">

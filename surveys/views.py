@@ -1,12 +1,10 @@
 """Public survey taking and editing: no account required, no third-party scripts.
 
-A respondent who wants to change an answer later keeps a private link whose token is
-generated server-side and shown once; only its SHA-256 digest is stored.
+A survey can offer a certificate after submission using standard account entry.
+In that flow, a guest's submitted response stays saved even if they leave the
+site. The browser session authorizes attaching the response to an account.
 
-Signed-in respondents can request a tree certificate. A guest can submit first
-and then use standard account entry to attach their answers from the same
-browser. "Submit answers" is the primary action on the survey. The thank-you
-page confirms receipt and lets the respondent keep their private edit link.
+Earlier surveys can still issue one-time private edit links.
 """
 
 import uuid
@@ -24,7 +22,9 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
 from accounts.navigation import login_url_for_path
+from accounts.services.email_verification import email_address_for_verification
 from accounts.views.login import get_available_providers
+from accounts.views.verification_sent import remember_verification_sent
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.countries import country_combobox_widget
 
@@ -43,6 +43,8 @@ from .models import COMMUNITY_SERIES, Survey, SurveyResponse
 PUBLIC_MIN_COUNT = 5
 CONTINUATION_MAX_AGE = timedelta(days=1)
 CONTINUATION_SESSION_KEY = "survey-continuations"
+SUBMIT_FIRST_SESSION_KEY = "survey-last-submission"
+SUBMIT_FIRST_NEWSLETTER_SESSION_KEY = "survey-last-submission-newsletter"
 MAX_PENDING_CONTINUATIONS = 20
 
 
@@ -204,7 +206,7 @@ def take(request, slug):
         return render(request, "surveys/closed.html", {"survey": survey})
     definition = version.definition
     user = request.user if request.user.is_authenticated else None
-    if survey.requires_account and user is None:
+    if survey.requires_account and not survey.account_after_submit and user is None:
         return _private(
             render(
                 request,
@@ -229,7 +231,7 @@ def take(request, slug):
             errors={},
             known=known,
             token=uuid.uuid4(),
-            **_respondent_context(request, user),
+            **_respondent_context(request, user, offer_account=not survey.account_after_submit),
         )
     posted = request.POST.copy()
     # What the profile already holds is the answer; the page did not ask it.
@@ -260,8 +262,13 @@ def take(request, slug):
             errors=errors,
             known=known,
             token=token,
-            **_respondent_context(request, user, posted),
+            **_respondent_context(
+                request, user, posted, offer_account=not survey.account_after_submit
+            ),
         )
+    if survey.account_after_submit:
+        return _save_submit_first(request, survey, version, token, answers, user)
+
     address = respondents.account_address(user)
     certificate = bool(address) and posted.get("certificate") == "yes"
     newsletter = posted.get("newsletter") == "yes" and respondents.asks_newsletter(user)
@@ -310,6 +317,142 @@ def take(request, slug):
     )
 
 
+def _save_submit_first(request, survey, version, token, answers, user):
+    newsletter = request.POST.get("newsletter") == "yes" and respondents.asks_newsletter(user)
+    with transaction.atomic():
+        response, created = services.submit_without_edit_link(
+            version, token, answers, newsletter_requested=newsletter
+        )
+        newsletter_confirmation_sent = bool(
+            created and user is not None and respondents.after_submit(response, user)
+        )
+    if created:
+        request.session[SUBMIT_FIRST_SESSION_KEY] = _submission_reference(response)
+        request.session[SUBMIT_FIRST_NEWSLETTER_SESSION_KEY] = newsletter_confirmation_sent
+    elif request.session.get(SUBMIT_FIRST_SESSION_KEY) != _submission_reference(response):
+        # A repeated token is not proof of ownership of the original response.
+        return _render_submit_first(request, survey, "saved")
+    return _private(redirect("surveys:thanks", slug=survey.slug))
+
+
+def _submission_reference(response):
+    return {"slug": response.version.survey.slug, "response_id": str(response.pk)}
+
+
+def _session_response(request, survey):
+    reference = request.session.get(SUBMIT_FIRST_SESSION_KEY)
+    if not isinstance(reference, dict) or reference.get("slug") != survey.slug:
+        return None
+    try:
+        response_id = uuid.UUID(str(reference.get("response_id")))
+    except ValueError:
+        return None
+    response = (
+        SurveyResponse.objects.select_related("version__survey")
+        .filter(pk=response_id, version__survey=survey)
+        .first()
+    )
+    if response is None:
+        return None
+    if response.user_id is not None:
+        return (
+            response
+            if request.user.is_authenticated and response.user_id == request.user.pk
+            else None
+        )
+    if response.submitted_at < timezone.now() - respondents.CERTIFICATE_CLAIM_MAX_AGE:
+        return None
+    return response
+
+
+def _render_submit_first(request, survey, state, response=None, **extra):
+    claim_path = reverse("surveys:request-certificate", args=[survey.slug])
+    return _private(
+        render(
+            request,
+            "surveys/submit_first_thanks.html",
+            {
+                "survey": survey,
+                "claim_path": claim_path,
+                "state": state,
+                "response_id": response.pk if response is not None else "",
+                **extra,
+            },
+        )
+    )
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def request_certificate(request, slug):
+    """Continue an explicitly requested certificate using the browser session."""
+    request.private_response_required = True
+    survey = get_object_or_404(Survey, slug=slug, account_after_submit=True)
+    if survey.status == Survey.Status.DRAFT:
+        raise Http404
+    response = _session_response(request, survey)
+    if response is None:
+        return _private(redirect("surveys:thanks", slug=slug))
+
+    if request.method == "POST":
+        if request.POST.get("response") != str(response.pk):
+            return _private(redirect("surveys:thanks", slug=slug))
+        destination = request.POST.get("destination")
+        if not request.user.is_authenticated and destination in ("signup", "login"):
+            request.session[respondents.CERTIFICATE_CLAIM_SESSION_KEY] = _submission_reference(
+                response
+            )
+            links = _auth_links(request.path)
+            return _private(
+                redirect(links["sign_up_url" if destination == "signup" else "sign_in_url"])
+            )
+        if not request.user.is_authenticated or destination != "certificate":
+            raise Http404
+        request.session[respondents.CERTIFICATE_CLAIM_SESSION_KEY] = _submission_reference(response)
+    elif (
+        request.method == "HEAD"
+        or not request.user.is_authenticated
+        or request.session.get(respondents.CERTIFICATE_CLAIM_SESSION_KEY)
+        != _submission_reference(response)
+    ):
+        return _private(redirect("surveys:thanks", slug=slug))
+
+    user = request.user
+    if response.user_id is None:
+        requested = respondents.attach_guest_response(response.pk, user, True)
+    else:
+        requested = respondents.request_account_certificate(response.pk, user)
+    if not requested:
+        raise Http404
+
+    first_request = not response.certificate_requested
+    response.refresh_from_db()
+    if respondents.certificate_issued(response):
+        return _render_submit_first(
+            request, survey, "requested", response, **_tree_page_context(response)
+        )
+    address = respondents.account_address(user)
+    if not address:
+        return _render_submit_first(request, survey, "unavailable", response)
+    if respondents.verified_account_address(user):
+        if not respondents.profile_full_name(user):
+            profile_url = reverse("account_welcome")
+            return _private(redirect(f"{profile_url}?{urlencode({'next': request.path})}"))
+        return _render_submit_first(request, survey, "requested", response)
+
+    verify_url = reverse("account_email_verification_sent")
+    query = urlencode({"verify": "account", "next": request.path})
+    if first_request:
+        email_address = email_address_for_verification(user, address)
+        if not email_address.verified:
+            email_address.send_confirmation(request, signup=True)
+            remember_verification_sent(request, email=address, next_url=request.path)
+        return _private(redirect(f"{verify_url}?{query}"))
+    return _render_submit_first(
+        request, survey, "verify", response, verify_url=f"{verify_url}?{query}"
+    )
+
+
 def _continuation_links(slug, share_id):
     path = reverse("surveys:continue", args=[slug, share_id])
     return _auth_links(path)
@@ -322,7 +465,7 @@ def _auth_links(path):
     }
 
 
-def _respondent_context(request, user, posted=None) -> dict:
+def _respondent_context(request, user, posted=None, *, offer_account=True) -> dict:
     """The account choices and the two independent opt-ins."""
     context = {
         "respondent_user": user,
@@ -331,9 +474,9 @@ def _respondent_context(request, user, posted=None) -> dict:
         "account_email": respondents.account_address(user),
         "certificate_checked": posted is not None and posted.get("certificate") == "yes",
         "newsletter_checked": posted is not None and posted.get("newsletter") == "yes",
-        "show_account_choice": user is None,
+        "show_account_choice": user is None and offer_account,
     }
-    if user is None:
+    if context["show_account_choice"]:
         path = request.path
         context.update(providers=get_available_providers(path), **_auth_links(path))
     return context
@@ -351,6 +494,27 @@ def thanks(request, slug):
     version = survey.live_version
     if survey.status == Survey.Status.DRAFT or version is None:
         raise Http404
+    if survey.account_after_submit:
+        request.private_response_required = True
+        response = _session_response(request, survey)
+        state = "saved"
+        if response is not None and response.user_id is None:
+            state = "member" if request.user.is_authenticated else "guest"
+        elif response is not None:
+            if response.certificate_requested and request.session.get(
+                respondents.CERTIFICATE_CLAIM_SESSION_KEY
+            ) == _submission_reference(response):
+                return _private(redirect("surveys:request-certificate", slug=slug))
+            state = "member"
+        return _render_submit_first(
+            request,
+            survey,
+            state,
+            response,
+            newsletter_confirmation_sent=bool(
+                response is not None and request.session.get(SUBMIT_FIRST_NEWSLETTER_SESSION_KEY)
+            ),
+        )
     return render(
         request,
         "surveys/thanks.html",
@@ -570,6 +734,12 @@ def _shared_response(slug, share_id) -> SurveyResponse:
         .first()
     )
     if response is None or response.version.survey.status == Survey.Status.DRAFT:
+        raise Http404
+    if (
+        response.version.survey.account_after_submit
+        and not response.edit_token_digest
+        and not respondents.certificate_issued(response)
+    ):
         raise Http404
     return response
 

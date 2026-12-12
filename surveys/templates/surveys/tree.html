@@ -15,14 +15,25 @@
 {% block page_styles %}
   {% include "surveys/_certificate_styles.html" %}
   .survey-tree-links { margin-top: var(--space-3); }
+  {% if survey.account_after_submit %}
+    .band:has(.survey-shared-title) { border: 0; padding: 0; }
+    .band:has(.survey-shared-title) .text-page-head > * { margin-top: 0; }
+    .survey-tree-invite { margin-top: var(--space-4); }
+  {% endif %}
 {% endblock %}
+{% block title_attributes %}{% if survey.account_after_submit %}class="sr-only survey-shared-title"{% endif %}{% endblock %}
 {% block title %}A tree for the community{% endblock %}
-{% block lede %}DataTalks.Club will plant a tree for this survey response.{% endblock %}
+{% block lede %}{% if not survey.account_after_submit %}DataTalks.Club will plant a tree for this survey response.{% endif %}{% endblock %}
 {% block content %}
-{% include "surveys/_tree_share.html" with standalone_tree_page=True %}
+{% if survey.account_after_submit and survey_open %}
+  {% url 'surveys:take' survey.slug as survey_take_url %}
+  {% include "surveys/_tree_share.html" with standalone_tree_page=True survey_invite_url=survey_take_url %}
+{% else %}
+  {% include "surveys/_tree_share.html" with standalone_tree_page=True %}
+{% endif %}
 {% endblock %}
 {% block actions %}
-{% if survey_open %}
+{% if survey_open and not survey.account_after_submit %}
   {% url 'surveys:take' survey.slug as survey_take_url %}
   {% include "core/_button.html" with href=survey_take_url label="Take the survey" variant="primary" %}
 {% endif %}

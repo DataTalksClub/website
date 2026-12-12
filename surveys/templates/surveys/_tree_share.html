@@ -4,6 +4,9 @@
   ``tree_urls``.  The page includes surveys/_certificate_styles.html.
 {% endcomment %}
 {% include "surveys/_certificate.html" with certificate=display_certificate|default:tree %}
+{% if survey_invite_url %}
+  <p class="survey-tree-invite">Do you want to plant a tree with us? <a href="{{ survey_invite_url }}">Take part in our survey</a>.</p>
+{% endif %}
 <p class="survey-tree-links">
   Share it:
   <a href="https://www.linkedin.com/sharing/share-offsite/?url={{ tree_urls.page|urlencode:'' }}" rel="noopener" target="_blank">LinkedIn</a> ·

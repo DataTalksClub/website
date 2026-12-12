@@ -797,13 +797,19 @@ class AccountAdapter(DefaultAccountAdapter):
             from allauth.account.utils import get_login_redirect_url
             from django.urls import reverse
 
+            from surveys import respondents
+
             target = get_login_redirect_url(request, redirect_url, signup=True)
             destination = urlsplit(target)
             join_requested = parse_qs(destination.query).get("join") == ["1"]
             slack_join = join_requested and destination.path == reverse("slack")
-            # Course registration and Slack ask for profile details inline.
-            if target.startswith(reverse("login_popup_done")) or (
-                destination.fragment == "register" or slack_join
+            # These flows collect profile details before or after their account step.
+            survey_claim = respondents.certificate_claim_response(request, target, user=user)
+            if (
+                target.startswith(reverse("login_popup_done"))
+                or destination.fragment == "register"
+                or slack_join
+                or (survey_claim is not None and respondents.profile_full_name(user))
             ):
                 redirect_url = target
             else:

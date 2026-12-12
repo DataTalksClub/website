@@ -1,0 +1,62 @@
+{% extends "public/text_page.html" %}
+{% block document_title %}<title>Your answers are saved · {{ survey.title }}</title>{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block page_styles %}
+  .survey-claim-form {
+    display: grid;
+    gap: var(--space-3);
+    justify-items: start;
+  }
+
+  .survey-claim-form .survey-sign-in {
+    color: var(--indigo);
+    font: inherit;
+    min-height: 2.75rem;
+    padding: 0;
+    text-decoration: underline;
+  }
+
+  .prose .survey-claim-form p { margin: 0; }
+  {% if state == "requested" and tree %}
+    {% include "surveys/_certificate_styles.html" %}
+    .survey-tree-links { margin-top: var(--space-3); }
+  {% endif %}
+{% endblock %}
+{% block title %}Your answers are saved.{% endblock %}
+{% block lede %}
+  {% if state == "guest" or state == "member" %}Thank you for taking the survey. We’ll plant a tree for your response.{% endif %}
+{% endblock %}
+{% block content %}
+  {% if state == "guest" %}
+    <form method="post" action="{{ claim_path }}" class="survey-claim-form">
+      {% csrf_token %}
+      <input type="hidden" name="response" value="{{ response_id }}">
+      {% include "core/_button.html" with tag="button" type="submit" name="destination" value="signup" label="Create a free account to get your certificate" variant="primary" %}
+      <p>Already have an account? {% include "core/_button.html" with tag="button" type="submit" name="destination" value="login" label="Sign in" variant="text" classes="survey-sign-in" %}</p>
+    </form>
+  {% elif state == "member" %}
+    <form method="post" action="{{ claim_path }}" class="survey-claim-form">
+      {% csrf_token %}
+      <input type="hidden" name="response" value="{{ response_id }}">
+      {% include "core/_button.html" with tag="button" type="submit" name="destination" value="certificate" label="Get my tree planting certificate" variant="primary" %}
+    </form>
+  {% elif state == "verify" %}
+    <h2>Verify your email address</h2>
+    {% if verification_sent %}
+      <p>We’ve sent you a verification link. Once you verify your email, we’ll send you your tree planting certificate.</p>
+    {% else %}
+      <p>Once you verify your email, we’ll send you your tree planting certificate.</p>
+    {% endif %}
+    {% if verify_url %}<p><a href="{{ verify_url }}">Manage email verification</a></p>{% endif %}
+  {% elif state == "requested" %}
+    <p>We’ll email your tree planting certificate.</p>
+    {% if tree %}
+      {% include "surveys/_tree_share.html" %}
+    {% endif %}
+  {% elif state == "unavailable" %}
+    <p>We couldn’t request your tree planting certificate.</p>
+  {% endif %}
+  {% if newsletter_confirmation_sent %}
+    <p>Check your inbox for a link to confirm your newsletter subscription.</p>
+  {% endif %}
+{% endblock %}

@@ -118,6 +118,19 @@ def submit_response(
     return response, (edit_token if created else None)
 
 
+def submit_without_edit_link(version, token, answers, *, newsletter_requested=False):
+    """Record the response before account entry, without giving it a bearer edit token."""
+    return SurveyResponse.objects.get_or_create(
+        version=version,
+        submission_token=token,
+        defaults={
+            "answers": answers,
+            "share_id": uuid.uuid4(),
+            "newsletter_requested": newsletter_requested,
+        },
+    )
+
+
 def find_editable(slug: str, token: str) -> SurveyResponse | None:
     """The response a private link belongs to, or None. Never distinguishes why."""
     if not token or len(token) > 100:

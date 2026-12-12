@@ -29,7 +29,7 @@
   .survey-scale { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .survey-scale .form-check { min-width: 2.75rem; }
   .survey-preview-notice { margin-bottom: var(--space-6); }
-  {% include "surveys/_certificate_styles.html" %}
+  {% if not survey.account_after_submit %}{% include "surveys/_certificate_styles.html" %}{% endif %}
   .form-check-linked {
     align-items: center;
     display: grid;
@@ -49,8 +49,16 @@
   .survey-specify[hidden] { display: none; }
   .cmp-form .survey-section-title { margin: 0 0 var(--space-4); padding-top: var(--space-5); border-top: var(--seam); }
   .survey-section-title[hidden] { display: none; }
+  {% if survey.account_after_submit %}
+    .cmp-form .survey-section-title:first-of-type { border-top: 0; padding-top: 0; }
+
+    @media (max-width: 47.99rem) {
+      main .band-cream { padding-block: var(--space-head); }
+      main .text-page-read { padding-block-start: var(--space-head); }
+    }
+  {% endif %}
   {% if uses_combobox %}{% include "forms/_country_combobox_styles.html" %}{% endif %}
-  {% if show_account_choice %}
+  {% if show_account_choice and not survey.account_after_submit %}
     {% include "account/_entrance_styles.html" %}
     {% include "account/_auth_card_styles.html" %}
     .survey-account { margin-bottom: var(--space-6); }
@@ -67,16 +75,16 @@
       {% endif %}
     </div>
   {% endif %}
-  {% if account_required %}
+  {% if account_required and not survey.account_after_submit %}
     <p>Do you want to plant a tree with us? <a href="{{ sign_in_url }}">Take part in our survey</a>.</p>
   {% endif %}
-  {% if certificate_sample and not editing and not preview_state %}
+  {% if certificate_sample and not editing and not preview_state and not survey.account_after_submit %}
     <figure class="survey-certificate-sample" aria-label="Certificate preview">
       {% include "surveys/_certificate.html" with certificate=certificate_sample %}
       <figcaption class="fineprint">{% if account_required or respondent_user %}You can request your own at the end.{% else %}Members who sign in can request their own.{% endif %}</figcaption>
     </figure>
   {% endif %}
-  {% if show_account_choice and not preview_state %}
+  {% if show_account_choice and not preview_state and not survey.account_after_submit %}
     <section class="card auth-panel survey-account" aria-labelledby="survey-account-heading">
       <h2 id="survey-account-heading">Already a community member?</h2>
       <p class="auth-lede"><a href="{{ sign_in_url }}">Sign in</a> to keep your answers and get a tree certificate. New here? <a href="{{ sign_up_url }}">Create a free account</a>. You can also take the survey without an account.</p>
@@ -96,7 +104,7 @@
   {% if error_items %}
     {% include "forms/_error_summary.html" with heading_id="survey-errors" title="Check the highlighted questions" items=error_items %}
   {% endif %}
-  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% elif respondent_user %}You are signed in, so your answers are linked to your account. We never store your IP address with them.{% else %}Your answers stay anonymous unless you save them to your account. We never store your IP address with them.{% endif %}</p>
+  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required.{% if survey.account_after_submit %}{% elif editing %} You are editing your own answers. Keep this page's link private.{% elif respondent_user %} You are signed in, so your answers are linked to your account. We never store your IP address with them.{% else %} Your answers stay anonymous unless you save them to your account. We never store your IP address with them.{% endif %}</p>
   {% for q in questions %}
     {% if q.section %}<h2 class="survey-section-title"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>{{ q.section }}</h2>{% endif %}
     {% if q.known %}

@@ -33,6 +33,7 @@ class Survey(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.DRAFT)
     draft_definition = models.JSONField(default=dict, blank=True)
     requires_account = models.BooleanField(default=False)
+    account_after_submit = models.BooleanField(default=False)
     # Edition awareness: surveys of one series (e.g. the annual community survey)
     # are separate editions; a historic edition is imported closed.
     series = models.SlugField(max_length=80, blank=True, default="")

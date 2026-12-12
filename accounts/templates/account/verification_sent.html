@@ -33,7 +33,12 @@
 {% endblock %}
 
 {% block auth_header %}
-  {% if account_recovery %}
+  {% if survey_certificate %}
+    <h1 id="auth-heading">One last step: verify your email</h1>
+    {% if email and survey_verification_sent %}
+      <p class="entrance-lede">We sent a verification link to <strong>{{ email }}</strong>.</p>
+    {% endif %}
+  {% elif account_recovery %}
     <h1 id="auth-heading">Verify your email</h1>
     {% if email %}
       <p class="entrance-lede">
@@ -55,7 +60,9 @@
 {% block auth_content %}
   <div class="verify-body">
     <p>
-      {% if account_recovery %}
+      {% if survey_certificate %}
+      Once you verify your email, we’ll send you your tree planting certificate.
+      {% elif account_recovery %}
       Open the link in the verification email and confirm your address to continue.
       {% else %}
       Please confirm your email address to keep your account active &mdash;

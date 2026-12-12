@@ -23,6 +23,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpRequest, HttpResponse
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from accounts.identity_values import sha256_text
@@ -176,8 +177,20 @@ def verification_sent(request: HttpRequest) -> HttpResponse:
                 resend_status = "sent"
                 wait_seconds = RESEND_COOLDOWN_SECONDS
 
+    from surveys.respondents import CERTIFICATE_CLAIM_SESSION_KEY
+
+    claim = request.session.get(CERTIFICATE_CLAIM_SESSION_KEY)
+    survey_slug = claim.get("slug") if isinstance(claim, dict) else None
+    survey_certificate = bool(
+        kind == "account"
+        and isinstance(survey_slug, str)
+        and survey_slug
+        and next_url == reverse("surveys:request-certificate", args=[survey_slug])
+    )
     context = {
         "email": email,
+        "survey_certificate": survey_certificate,
+        "survey_verification_sent": bool(state.get("sent_at")),
         "kind": kind,
         "account_recovery": account_recovery,
         "next_url": next_url,
