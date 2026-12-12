@@ -212,8 +212,15 @@ class EventQnaHttpTests(TestCase):
         document = ElementTree.fromstring(svg.content)
         self.assertEqual(document.attrib["aria-label"], "Event Q&A share code")
         self.assertIn(b'aria-label="Event Q&amp;A share code"', svg.content)
-        self.assertIn(b"currentColor", svg.content)
-        self.assertNotIn(b"width=", svg.content)
+        self.assertNotIn("width", document.attrib)
+        self.assertNotIn("height", document.attrib)
+        namespace = "{http://www.w3.org/2000/svg}"
+        quiet_zone = document.find(f"{namespace}rect")
+        modules = document.find(f"{namespace}path")
+        assert quiet_zone is not None and modules is not None
+        _, _, width, height = document.attrib["viewBox"].split()
+        self.assertEqual(quiet_zone.attrib, {"width": width, "height": height, "fill": "#fff"})
+        self.assertEqual(modules.attrib["fill"], "#000")
 
         png_url = reverse(
             "public-event-qna-qr",
