@@ -124,9 +124,9 @@ class EventRegisterFormTests(TestCase):
 
         self.assertRegex(
             body,
-            r'class="callout callout-info event-register-notice"\s+role="alert"\s+'
-            r'tabindex="-1"\s+data-focus-error-summary\s*>\s*<p>\s*'
-            r"<strong>You're registered for this event.</strong>",
+            r'class="event-register-done"\s+role="alert"\s+'
+            r'tabindex="-1"\s+data-focus-error-summary\s*>\s*'
+            r"<strong>You're registered for this event\.</strong>",
         )
         self.assertNotIn('class="a11y-error-summary"', body)
         self.assertNotIn('id="event-register-email-form"', body)

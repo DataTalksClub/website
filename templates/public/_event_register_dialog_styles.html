@@ -75,10 +75,12 @@
   margin: 0;
 }
 
-/* The Register call to action that opens the dialog: the card's one primary
-   action, full width like the form's own submit. */
+/* The Register call to action that opens the dialog: a normal content-width
+   primary button, never stretched full width by the row's grid. */
 .event-register-open {
-  width: 100%;
+  justify-self: start;
+  width: auto;
+  max-width: 100%;
 }
 
 @media (max-width: 35.99rem) {

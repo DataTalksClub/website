@@ -70,11 +70,11 @@
           <div class="series-actions">
             {% url 'event-series-register' slug=series.slug as register_url %}
             {% if signup.registered %}
-              <div class="callout callout-info series-registration" data-testid="series-registration-active">
+              <div class="series-registration" data-testid="series-registration-active" role="status">
                 <p>
                   <strong>You're registered for this series.</strong>
+                  New sessions you're eligible for are added to your registration automatically.
                 </p>
-                <p>New sessions you're eligible for are added to your registration automatically.</p>
                 <form method="post" action="{% url 'event-series-cancel' slug=series.slug %}">
                   {% csrf_token %}
                   <button type="submit" class="cta cta-secondary cta-compact interactive-lift">

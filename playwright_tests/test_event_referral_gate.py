@@ -113,7 +113,7 @@ def _settle(page: Page, dark: bool, name: str) -> None:
         keep_off.first.click()
     page.evaluate("document.activeElement && document.activeElement.blur()")
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
-    page.locator("#event-register-heading").scroll_into_view_if_needed()
+    page.locator(".event-register").first.scroll_into_view_if_needed()
     page.screenshot(path=SCREENSHOTS / f"{name}.png")
     page.screenshot(path=SCREENSHOTS / f"{name}-full.png", full_page=True)
 

@@ -81,7 +81,7 @@ def test_log_in_to_register_opens_a_dialog_and_signs_in_on_the_event(
     assert_accessible_page(page, f"event registration card {suffix}")
     # The registration form lives in a modal: open it, then the Sign in link
     # inside it opens the sign-in dialog.
-    page.get_by_role("button", name="Register for this event").click()
+    page.get_by_role("button", name="Register", exact=True).click()
     register_dialog = page.locator("dialog#event-register-dialog")
     expect(register_dialog).to_be_visible()
     trigger = register_dialog.get_by_role("link", name="Sign in")
@@ -144,5 +144,5 @@ def test_log_in_to_register_opens_a_dialog_and_signs_in_on_the_event(
     expect(one_click).to_be_visible()
     expect(page.locator(".event-register-who-email")).to_have_text(email)
     assert urlsplit(page.url).path == event_path
-    page.locator("#event-register-heading").scroll_into_view_if_needed()
+    page.locator(".event-register").first.scroll_into_view_if_needed()
     page.screenshot(path=SCREENSHOTS / f"signed-in-{suffix}.png")

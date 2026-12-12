@@ -261,9 +261,9 @@ class GatedRegisterPostTests(ReferralGateBase):
 
 
 def _card(body: str) -> str:
-    """The Registration card's markup, up to its script."""
+    """The registration row's markup, up to its script."""
 
-    start = body.index('id="event-register-heading"')
+    start = body.index('aria-label="Registration"')
     return body[start : body.index("<script>", start)]
 
 

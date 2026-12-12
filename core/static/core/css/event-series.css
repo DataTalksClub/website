@@ -49,7 +49,14 @@
 }
 
 .series-registration {
+  display: grid;
   flex-basis: 100%;
+  gap: var(--space-2);
+  max-width: 42em;
+}
+
+.series-registration p {
+  margin: 0;
 }
 
 .series-register-form .registration-actions {
@@ -84,11 +91,11 @@
 
 @media (max-width: 47.99rem) {
   .series-actions {
-    align-items: stretch;
+    align-items: start;
     flex-direction: column;
   }
 
-  .series-actions .cta {
+  .series-actions .cta:not(.event-register-open) {
     width: 100%;
   }
 }

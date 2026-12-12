@@ -216,13 +216,30 @@
         justify-self: start;
       }
 
-      /* Registration, after Luma: a light card with a small header strip, a
-         greeting, and the shortest way in.  A signed-in visitor sees who they
-         are and one Register button; a signed-out visitor gets "Log in to
-         register in one click" first and the one-off email form one click
-         behind it (shown outright without JS).  One soft 1px edge and no
-         offset shadow.  Inputs take the system's --border-field. */
-      .event-register,
+      /* Registration is one subtle row, not a card: the Register action (or
+         the short registered line) sits inline in the page flow, at a normal
+         content width.  The modal it opens keeps the form's own treatment. */
+      .event-register {
+        display: grid;
+        gap: var(--space-3);
+      }
+
+      .event-register-row {
+        display: grid;
+        gap: var(--space-3);
+        min-width: 0;
+      }
+
+      /* The confirmed state is one short line, with the meeting link beside
+         it when this viewer has one. */
+      .event-register-done {
+        color: var(--ink);
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-1) var(--space-2);
+        margin: 0;
+      }
+
       .event-episode {
         background: var(--card);
         border: var(--border-soft);
@@ -243,7 +260,8 @@
         letter-spacing: 0;
       }
 
-      .event-register-body {
+      .event-episode .event-register-body,
+      .event-recording-gate .event-register-body {
         padding: var(--space-5);
       }
 
@@ -265,12 +283,14 @@
         margin: 0;
       }
 
-      .event-register .registration-actions {
+      /* The modal form's own submit keeps the form's full-width action; the
+         row itself never stretches a call to action. */
+      .event-register dialog .registration-actions {
         border-top: 0;
         padding-top: 0;
       }
 
-      .event-register .registration-actions .cta {
+      .event-register dialog .registration-actions .cta {
         justify-content: center;
         width: 100%;
       }
@@ -325,7 +345,6 @@
         overflow-wrap: anywhere;
       }
 
-      .event-register .cta.event-register-submit,
       .event-episode .cta {
         width: 100%;
       }
@@ -457,7 +476,8 @@
           margin-top: calc(var(--space-2) * -1);
         }
 
-        .event-register-body {
+        .event-episode .event-register-body,
+        .event-recording-gate .event-register-body {
           padding: var(--space-4);
         }
       }

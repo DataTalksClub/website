@@ -1,15 +1,15 @@
 {% load accessibility %}
 {% comment %}
-  The event page's registration card (intake 7e1c92f6).  The page renders it
+  The event page's registration row (intake 7e1c92f6).  The page renders it
   inline; ``/events/<id>/registration-card`` renders it alone, for a signed-out
   browser whose own state (a pending or confirmed email registration, the
   one-click account offer) must never enter the shared, cached page.  Expects
   ``registered`` (the ``?registered=`` outcome) from the including template.
 
-  A visitor who still has to register gets a Register call to action that
-  opens the shared registration modal
+  Deliberately subtle: no card, no heading, just one content-width primary
+  Register action that opens the shared registration modal
   (``public/_event_register_dialog.html``); every status (registered,
-  pending, closed, gated) stays inline in this section.
+  pending, closed, gated) stays inline in this row.
 {% endcomment %}
 <section
   class="event-register"
@@ -20,31 +20,27 @@
   {% if zoom_join_url %}
     data-zoom-join-url="{{ zoom_join_url }}"
   {% endif %}
-  aria-labelledby="event-register-heading"
+  aria-label="Registration"
 >
-  <div class="event-register-body auth-panel">
-    <div class="event-register-title-head">
-      <h2 id="event-register-heading" class="event-register-title">
-        {% if event_state == "upcoming" and registered != "ok" and not viewer_registered and not email_registration %}
-          Register for this event
-        {% else %}
-          Registration
-        {% endif %}
-      </h2>
-    </div>
+  <div class="event-register-row">
     {% if registered == "ok" or viewer_registered or email_registration and not email_registration.pending %}
-      <div
-        class="callout callout-info event-register-notice"
+      <p
+        class="event-register-done"
         {% if registered == "ok" or email_registration %}
           role="alert"
           tabindex="-1"
           data-focus-error-summary
+        {% else %}
+          role="status"
         {% endif %}
       >
-        <p>
-          <strong>You're registered for this event.</strong>
-        </p>
-      </div>
+        <strong>You're registered for this event.</strong>
+        {% if zoom_join_url %}
+          <a class="band-link" href="{{ zoom_join_url }}" target="_blank" rel="noopener noreferrer">
+            Join the meeting<span class="sr-only"> (opens Zoom in a new tab)</span>
+          </a>
+        {% endif %}
+      </p>
       {% if account_ready %}
         <p class="event-register-account-ready" tabindex="-1">
           Your account is ready — you're signed in as
@@ -187,7 +183,7 @@
       {% elif request.user.is_authenticated and request.user.email %}
         {% comment %}
           A signed-in visitor registers in one click, inside the shared
-          registration modal; the trigger below is the card's one action.
+          registration modal; the trigger below is the row's one action.
         {% endcomment %}
         {% event_signup_form event as event_form %}
         {% with viewer_name=request.user.get_full_name|default:request.user.email %}
@@ -201,7 +197,7 @@
           error outcome opens this dialog carrying its errors.
         {% endcomment %}
         {% event_signup_form event as event_form %}
-        {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-dialog-title" register_trigger_label="Register for this event" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="email" register_form=event_form register_action=event.public_path|add:"/register" register_submit_label="Register" register_form_id="event-register-email-form" register_form_class="event-register-form event-register-email" register_login_providers=event_login_providers register_login_url=account_login_url register_sign_in_dialog=True register_sign_in_title="Log in to register" register_outcome=registered %}
+        {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-dialog-title" register_trigger_label="Register" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="email" register_form=event_form register_action=event.public_path|add:"/register" register_submit_label="Register" register_form_id="event-register-email-form" register_form_class="event-register-form event-register-email" register_login_providers=event_login_providers register_login_url=account_login_url register_sign_in_dialog=True register_sign_in_title="Log in to register" register_outcome=registered %}
       {% endif %}
     {% endif %}
     {% if event_state == "upcoming" and not request.user.is_authenticated %}

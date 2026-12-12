@@ -70,7 +70,7 @@ def _settle(page: Page, dark: bool, name: str) -> None:
         page.get_by_test_id("event-register-open").click()
         expect(dialog).to_be_visible()
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
-    page.locator("#event-register-heading").scroll_into_view_if_needed()
+    page.locator(".event-register").first.scroll_into_view_if_needed()
     page.screenshot(path=SCREENSHOTS / f"{name}.png")
 
 
@@ -110,7 +110,7 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     page.goto(f"{live_server.url}{upcoming}")
     # The registration form lives in a modal: the page shows a Register call
     # to action that opens it.
-    closed_trigger = page.get_by_role("button", name="Register for this event")
+    closed_trigger = page.get_by_role("button", name="Register", exact=True)
     expect(closed_trigger).to_be_visible()
     expect(page.locator("dialog#event-register-dialog")).not_to_be_visible()
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
@@ -224,7 +224,7 @@ def test_event_register_form_states_use_the_shared_form_primitives(
     assert_accessible_page(page, f"event register ok {suffix} {theme}")
 
     page.goto(f"{live_server.url}{past}")
-    expect(page.locator("#event-register-heading")).to_have_count(0)
+    expect(page.locator(".event-register")).to_have_count(0)
     page.goto(f"{live_server.url}{past}?registered=closed")
     closed = page.get_by_role("alert").filter(has_text="Registration for this event is closed")
     expect(closed).to_be_visible()
