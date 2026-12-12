@@ -81,7 +81,7 @@ class SlackHandler(HandlerBase):
         return {"invite": invite}
 
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
-        from slack_access import request_details, shared_links
+        from slack_access import request_details
         from slack_access import services as slack_services
         from slack_access.existing_member import current_member
         from slack_access.models import Application
@@ -104,13 +104,13 @@ class SlackHandler(HandlerBase):
                 # The profile-completion step (intake 2955fb98). A signed-out
                 # start for an address that already has an account only fills
                 # empty profile fields: anyone can type an address.
+                signed_in = intent.user_id is not None
                 application = request_details.submit(
-                    user, profile, sponsor=sponsor, fill_only=intent.user_id is None
-                )
-                # The links members see on the vouch page (intake 7e1fa8d3),
-                # chosen in the same form; only a signed-in start chose them.
-                shared_links.save_answers(
-                    application, intent.answers, signed_in=intent.user_id is not None
+                    user,
+                    profile,
+                    sponsor=sponsor,
+                    fill_only=not signed_in,
+                    vouch_answers=intent.answers if signed_in else None,
                 )
             else:
                 if current_member(user) is not None:

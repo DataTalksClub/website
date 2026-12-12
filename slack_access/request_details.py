@@ -90,6 +90,7 @@ def submit(
     *,
     sponsor: Any = None,
     fill_only: bool = False,
+    vouch_answers: Mapping[str, Any] | None = None,
 ) -> Any:
     """Open (or resume) the Slack request and complete the profile, in one transaction.
 
@@ -99,18 +100,22 @@ def submit(
     the caller's transaction, or opens its own.
     """
 
-    from . import services
+    from . import services, shared_links
 
     if not transaction.get_connection().in_atomic_block:
         with transaction.atomic():
-            return submit(user, values, sponsor=sponsor, fill_only=fill_only)
+            return submit(
+                user, values, sponsor=sponsor, fill_only=fill_only, vouch_answers=vouch_answers
+            )
     # Inside the caller's transaction (the onboarding engine's): no savepoint
     # pair. ``apply_in_transaction`` raises its refusals before any write, so
     # a refusal leaves that transaction usable.
     if not isinstance(values.get("about_me"), str) or not values["about_me"].strip():
         raise ValueError("A short bio is required.")
-    application = services.apply_in_transaction(user, sponsor=sponsor)
+    application, created = services.apply_in_transaction(user, sponsor=sponsor)
     save_profile(user, values, fill_only=fill_only)
+    if vouch_answers is not None:
+        shared_links.save_submitted_profile(application, vouch_answers, created=created)
     return application
 
 

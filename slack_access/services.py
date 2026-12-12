@@ -225,11 +225,12 @@ def apply(user, *, sponsor=None):
     The applicant's bio and links live on their own profile (``request_details``),
     never on the request; staff review reads them from there.
     """
-    return apply_in_transaction(user, sponsor=sponsor)
+    application, _created = apply_in_transaction(user, sponsor=sponsor)
+    return application
 
 
 def apply_in_transaction(user, *, sponsor=None):
-    """Apply inside the caller's transaction, including the graph lock.
+    """Return the application and whether it was created, under the graph lock.
 
     A current Slack member is refused with ``AlreadyInSlack``. Policy errors
     occur before the application, decision and evidence writes. Database
@@ -264,7 +265,8 @@ def apply_in_transaction(user, *, sponsor=None):
         )
         Decision.objects.create(application=application, actor=user, action="apply")
         _evidence(application, new=True)
-    return application
+        return application, True
+    return application, False
 
 
 @transaction.atomic

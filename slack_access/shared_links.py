@@ -203,7 +203,9 @@ def initial(application: Application, user: Any) -> dict[str, str]:
     }
 
 
-def _replace(application: Application, bio: str, values: Mapping[str, Any]) -> int:
+def _replace(
+    application: Application, bio: str, values: Mapping[str, Any], *, replace_existing: bool = True
+) -> int:
     links = []
     for field, kind in _LINK_FIELDS.items():
         value = values.get(field)
@@ -214,7 +216,8 @@ def _replace(application: Application, bio: str, values: Mapping[str, Any]) -> i
         except ValueError:
             continue
         links.append(SharedLink(application=application, kind=kind, url=url))
-    _shared_rows(application).delete()
+    if replace_existing:
+        _shared_rows(application).delete()
     if links:
         SharedLink.objects.bulk_create(links)
     now = timezone.now()
@@ -252,16 +255,15 @@ def save(user: Any, values: Mapping[str, Any]) -> int:
         return _replace(application, bio, values)
 
 
-def save_answers(application: Application, stored: Any, *, signed_in: bool) -> int:
-    """Snapshot a signed-in start's consent after its account email is verified."""
-    if not signed_in or not isinstance(stored, Mapping) or stored.get(CONSENT_FIELD) is not True:
+def save_submitted_profile(
+    application: Application, stored: Mapping[str, Any], *, created: bool
+) -> int:
+    """Snapshot a signed-in start's consent under the caller's graph lock."""
+    if stored.get(CONSENT_FIELD) is not True:
         return 0
     bio = stored.get("about_me")
     if not isinstance(bio, str) or not bio.strip() or len(bio) > BIO_MAX:
         return 0
-    with transaction.atomic():
-        services._lock()
-        application = Application.objects.select_for_update().get(pk=application.pk)
-        if application.vouch_profile_consented_at is not None or not awaiting(application):
-            return 0
-        return _replace(application, bio.strip(), stored)
+    if application.vouch_profile_consented_at is not None or not awaiting(application):
+        return 0
+    return _replace(application, bio.strip(), stored, replace_existing=not created)

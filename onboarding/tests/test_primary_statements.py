@@ -56,7 +56,7 @@ from slack_access.models import Application, MonitorState
 
 ANSWERS = {"about_me": "Synthetic data"}
 #: The Join Slack form on /slack (AC revisions 4-5) asks only the profile.
-SLACK_PROFILE = {"about_me": "Synthetic data"}
+SLACK_PROFILE = {"about_me": "Synthetic data", "public_profile_consent": "on"}
 SLACK_JOIN = "/slack?join=1"
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 

@@ -113,6 +113,7 @@ def test_unverified_member_confirms_then_returns_to_their_request(page: Page, li
     _shot(page, "questionnaire-errors", width)
     page.get_by_label("Short bio").fill("I build synthetic dashboards")
     page.get_by_label("LinkedIn profile URL").fill("https://www.linkedin.com/in/synthetic-analyst/")
+    panel.locator('[name="public_profile_consent"]').check()
     _shot(page, "questionnaire", width)
     page.locator('[data-slack-join="form"]').get_by_role(
         "button", name="Request access", exact=True
