@@ -9,6 +9,8 @@ name: Deploy Website Coolify (Contabo)
 # 3. `certify-release` binds (version, source_sha, image_digest) into `certified-release`
 #    only when `deploy` AND every parallel core gate succeed; if a core gate fails after
 #    `dev` updated, `certify-release` reconciles `dev` back to the newest certified green digest.
+#    A run that built nothing (superseded) adopts the newest built+gate-green+dev-serving
+#    head instead, so a push storm with cancellations still certifies within ~1 run.
 
 on:
   workflow_dispatch:
@@ -374,6 +376,23 @@ jobs:
         if: needs.deploy.outputs.superseded == 'true'
         run: echo "::notice::${GITHUB_SHA} was superseded on main before it built; nothing to certify."
 
+      # Push-storm recovery (2026-12-12 09:11-11:00 UTC): the head's own run
+      # can build and even roll dev, then die before certifying (cancelled
+      # certify job), leaving dev serving a release nobody certified. Adopt
+      # that orphan (gates green + dev serving its exact digest now) so the
+      # release still certifies within ~1 run instead of starving prod.
+      - name: Adopt newest built head when this run built nothing
+        id: adopt
+        if: needs.deploy.outputs.superseded == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result="$(python3 -m deploy.coolify_promote adopt-built \
+            --repository "$GITHUB_REPOSITORY" \
+            --output .tmp/certified/certified-release.json)"
+          echo "$result"
+          echo "adopted=$(jq -r '.adopted' <<< "$result")" >> "$GITHUB_OUTPUT"
+
       - name: Reconcile dev back to newest green if a parallel core gate failed
         if: >-
           needs.deploy.result == 'success' &&
@@ -407,7 +426,7 @@ jobs:
           exit 1
 
       - name: Require image booted on dev unless superseded by a newer main commit
-        if: needs.deploy.outputs.superseded != 'true'
+        if: needs.deploy.outputs.superseded != 'true' && needs.deploy.outputs.dev_status != 'superseded_on_dev'
         env:
           DEV_STATUS: ${{ needs.deploy.outputs.dev_status }}
         run: |
@@ -416,8 +435,12 @@ jobs:
             exit 1
           fi
 
+      - name: Report dev already serves a newer commit (nothing to certify)
+        if: needs.deploy.outputs.superseded != 'true' && needs.deploy.outputs.dev_status == 'superseded_on_dev'
+        run: echo "::notice::Dev already serves a newer main commit than ${GITHUB_SHA}; this build stays out of the way instead of failing the run."
+
       - name: Write certified green release record
-        if: needs.deploy.outputs.superseded != 'true'
+        if: needs.deploy.outputs.superseded != 'true' && needs.deploy.outputs.dev_status != 'superseded_on_dev'
         env:
           IMAGE_TAG: ${{ needs.deploy.outputs.image_tag }}
           IMAGE_DIGEST: ${{ needs.deploy.outputs.image_digest }}
@@ -430,7 +453,7 @@ jobs:
             --output .tmp/certified/certified-release.json
 
       - name: Upload certified release artifact
-        if: needs.deploy.outputs.superseded != 'true'
+        if: needs.deploy.outputs.superseded != 'true' || steps.adopt.outputs.adopted == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: certified-release

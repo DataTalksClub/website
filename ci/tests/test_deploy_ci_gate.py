@@ -248,11 +248,32 @@ def test_a_superseded_staging_run_builds_and_deploys_nothing() -> None:
         for name in (
             "Require image booted on dev unless superseded by a newer main commit",
             "Write certified green release record",
-            "Upload certified release artifact",
         )
     ]
     for step in writes:
-        assert step["if"] == "needs.deploy.outputs.superseded != 'true'"
+        assert step["if"] == (
+            "needs.deploy.outputs.superseded != 'true' "
+            "&& needs.deploy.outputs.dev_status != 'superseded_on_dev'"
+        )
+    upload = run_step(certify, "Upload certified release artifact")
+    assert upload["if"] == (
+        "needs.deploy.outputs.superseded != 'true' || steps.adopt.outputs.adopted == 'true'"
+    )
+    # A run whose build was skipped but whose image dev already outgrew stays
+    # green without certifying (adopted head or clean skip, never fail-closed).
+    dev_moved_on = run_step(
+        certify, "Report dev already serves a newer commit (nothing to certify)"
+    )
+    assert dev_moved_on["if"] == (
+        "needs.deploy.outputs.superseded != 'true' "
+        "&& needs.deploy.outputs.dev_status == 'superseded_on_dev'"
+    )
+    adopt = run_step(certify, "Adopt newest built head when this run built nothing")
+    assert adopt["id"] == "adopt"
+    assert adopt["if"] == "needs.deploy.outputs.superseded == 'true'"
+    assert "adopt-built" in "\n".join(
+        step["run"] for step in certify["steps"] if isinstance(step, dict) and "run" in step
+    )
     reconcile = run_step(
         certify, "Reconcile dev back to newest green if a parallel core gate failed"
     )

@@ -460,6 +460,7 @@ REQUIRED_CORE_GATE_JOB_NAMES = (
     "Core PostgreSQL 16 Gate",
     "Core Playwright User Journeys",
 )
+DEPLOY_JOB_NAME = "Build & Deploy Dev (<=1m)"
 _BUILT_PUSHED_RE = re.compile(
     r"Built & pushed [^\s:]+:(\d{8}-\d{6}-[0-9a-f]{7}) \((sha256:[0-9a-f]{64})\)"
 )
@@ -954,6 +955,314 @@ def _sha_has_deploy_run(
         return False
 
 
+def _head_runs(
+    repository: str,
+    sha: str,
+    *,
+    workflow_file: str = "deploy-coolify.yml",
+    completed_only: bool = False,
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> list[dict[str, Any]]:
+    """Newest-first workflow runs for one head SHA (empty on any API error)."""
+    status = "&status=completed" if completed_only else ""
+    args = [
+        "api",
+        f"repos/{repository}/actions/workflows/{workflow_file}/runs"
+        f"?head_sha={sha}{status}&per_page=10",
+    ]
+    try:
+        if gh_runner is not None:
+            raw = gh_runner(args)
+        else:
+            raw = subprocess.run(
+                ["gh", *args], check=True, capture_output=True, text=True, timeout=30
+            ).stdout
+        runs = json.loads(raw or "{}").get("workflow_runs") or []
+        return [r for r in runs if isinstance(r, dict)]
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ):
+        return []
+
+
+def _live_head_run_exists(
+    repository: str,
+    sha: str,
+    *,
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> bool:
+    """True when a queued/in-progress run for ``sha`` will still handle the head.
+
+    A skip based on a merely *completed* head run starves certification under
+    a push storm (09:11-11:00 UTC 2026-12-12): every queued run skips because
+    the head "has a run", the live ones get cancelled, and nobody ever builds
+    the head. Only a live run justifies skipping.
+    """
+    return any(
+        str(r.get("status") or "") in ("queued", "in_progress", "waiting", "pending")
+        for r in _head_runs(repository, sha, gh_runner=gh_runner)
+    )
+
+
+def _run_has_certified_artifact(
+    repository: str,
+    run_id: str,
+    *,
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> bool:
+    args = ["api", f"repos/{repository}/actions/runs/{run_id}/artifacts?per_page=30"]
+    try:
+        if gh_runner is not None:
+            raw = gh_runner(args)
+        else:
+            raw = subprocess.run(
+                ["gh", *args], check=True, capture_output=True, text=True, timeout=30
+            ).stdout
+        artifacts = json.loads(raw or "{}").get("artifacts") or []
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ):
+        return False
+    return any(
+        isinstance(a, dict)
+        and not a.get("expired", False)
+        and a.get("name") == CERTIFIED_ARTIFACT_NAME
+        for a in artifacts
+    )
+
+
+def _head_is_certified(
+    repository: str,
+    sha: str,
+    *,
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> bool:
+    """True when the head's newest completed run provably certified (artifact present)."""
+    for run in _head_runs(repository, sha, completed_only=True, gh_runner=gh_runner):
+        if str(run.get("conclusion") or "") != "success":
+            continue
+        run_id = str(run.get("id") or "")
+        if run_id and _run_has_certified_artifact(repository, run_id, gh_runner=gh_runner):
+            return True
+        # Newest completed run did not certify; older ones are moot.
+        return False
+    return False
+
+
+def _run_jobs_by_name(
+    repository: str,
+    run_id: str,
+    *,
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    args = ["api", f"repos/{repository}/actions/runs/{run_id}/jobs?per_page=30"]
+    try:
+        if gh_runner is not None:
+            raw = gh_runner(args)
+        else:
+            raw = subprocess.run(
+                ["gh", *args], check=True, capture_output=True, text=True, timeout=30
+            ).stdout
+        jobs = json.loads(raw or "{}").get("jobs") or []
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ):
+        return {}
+    return {str(j.get("name") or ""): j for j in jobs if isinstance(j, dict)}
+
+
+def _run_build_release(
+    repository: str,
+    run: dict[str, Any],
+    *,
+    gh_runner: Callable[[list[str]], str] | None = None,
+) -> CertifiedRelease | None:
+    """Rebuild the (version, sha, digest) record from a run's build log, if it built."""
+    run_id = str(run.get("id") or "")
+    head_sha = str(run.get("head_sha") or "")
+    if not run_id or not SHA_RE.fullmatch(head_sha):
+        return None
+    jobs = _run_jobs_by_name(repository, run_id, gh_runner=gh_runner)
+    job = jobs.get(DEPLOY_JOB_NAME)
+    if not isinstance(job, dict) or not job.get("id"):
+        return None
+    args = ["api", f"repos/{repository}/actions/jobs/{job['id']}/logs"]
+    try:
+        if gh_runner is not None:
+            log_text = gh_runner(args)
+        else:
+            log_text = subprocess.run(
+                ["gh", *args], check=True, capture_output=True, text=True, timeout=30
+            ).stdout
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ):
+        return None
+    return _extract_release_from_job_log(
+        log_text,
+        head_sha=head_sha,
+        run_id=run_id,
+        certified_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    )
+
+
+def _candidate_ahead_of_certified(
+    candidate_sha: str,
+    candidate_created_at: str,
+    newest_green: CertifiedRelease | None,
+) -> bool:
+    """True when adopting ``candidate_sha`` cannot regress the certified line."""
+    if newest_green is None:
+        return True
+    if candidate_sha == newest_green.source_sha:
+        return False
+    if is_strictly_older_than_served(newest_green.source_sha, candidate_sha):
+        return True
+    # Ancestry unknown (shallow checkout): fall back to build timestamps so an
+    # old orphan can never leapfrog a newer certification.
+    try:
+        built = datetime.fromisoformat(candidate_created_at.replace("Z", "+00:00"))
+        certified_dt = datetime.fromisoformat(newest_green.certified_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return built > certified_dt and not is_strictly_older_than_served(
+        candidate_sha, newest_green.source_sha
+    )
+
+
+def adopt_newest_built_head(
+    repository: str,
+    *,
+    max_candidates: int = 10,
+    out_path: str = "",
+    gh_runner: Callable[[list[str]], str] | None = None,
+    probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Certify the newest built+gate-green+dev-serving head when this run built nothing.
+
+    Under a push storm with cancellations, the head's own run can build and
+    even roll dev, then die before certifying (cancelled certify job): dev
+    serves a release nobody certified and prod starves. The next run's
+    certify-release adopts that orphan instead of certifying nothing: the
+    candidate must have all core gates green, its image must be served by dev
+    *right now* (exact sha+digest), and it must not regress the certified
+    line. Never fails: returns ``adopted: False`` when nothing qualifies.
+    """
+    try:
+        certified = fetch_certified_releases(repository, max_results=1, gh_runner=gh_runner)
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ):
+        return {"adopted": False, "reason": "runs_unavailable"}
+    newest_green = certified[0] if certified else None
+    current_time = now or datetime.now(UTC)
+
+    args = [
+        "api",
+        f"repos/{repository}/actions/workflows/deploy-coolify.yml/runs"
+        "?branch=main&status=completed&per_page=20",
+    ]
+    try:
+        if gh_runner is not None:
+            raw = gh_runner(args)
+        else:
+            raw = subprocess.run(
+                ["gh", *args], check=True, capture_output=True, text=True, timeout=30
+            ).stdout
+        runs = json.loads(raw or "{}").get("workflow_runs") or []
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        ValueError,
+        OSError,
+        RuntimeError,
+    ):
+        return {"adopted": False, "reason": "runs_unavailable"}
+
+    for run in [r for r in runs if isinstance(r, dict)][:max_candidates]:
+        head_sha = str(run.get("head_sha") or "")
+        run_id = str(run.get("id") or "")
+        if not SHA_RE.fullmatch(head_sha) or not run_id:
+            continue
+        if newest_green is not None and head_sha == newest_green.source_sha:
+            continue
+        jobs = _run_jobs_by_name(repository, run_id, gh_runner=gh_runner)
+        gate_names = (
+            DEPLOY_JOB_NAME,
+            *REQUIRED_CORE_GATE_JOB_NAMES,
+        )
+        gate = {name: jobs.get(name) for name in gate_names}
+        # The deploy job may read success-after-timeout or even failure: the
+        # ground truth is dev serving the digest now, not the job conclusion.
+        # Core gates must all be green; the certify job itself is what died.
+        if any(
+            not isinstance(job, dict) or job.get("conclusion") != "success"
+            for name, job in gate.items()
+            if name != DEPLOY_JOB_NAME
+        ):
+            continue
+        deploy_job = gate[DEPLOY_JOB_NAME]
+        if not isinstance(deploy_job, dict) or deploy_job.get("conclusion") not in (
+            "success",
+            "failure",
+        ):
+            continue
+        rel = _run_build_release(repository, run, gh_runner=gh_runner)
+        if rel is None:
+            continue
+        if newest_green is not None and rel.image_digest == newest_green.image_digest:
+            continue
+        code, payload = probe(DEV_HEALTH_URL)
+        if (
+            code != 200
+            or not isinstance(payload, dict)
+            or str(payload.get("source_sha") or "") != head_sha
+            or str(payload.get("image_digest") or "") != rel.image_digest
+        ):
+            continue
+        if not _candidate_ahead_of_certified(
+            head_sha, str(run.get("created_at") or ""), newest_green
+        ):
+            continue
+        adopted = CertifiedRelease(
+            version=rel.version,
+            source_sha=head_sha,
+            image_digest=rel.image_digest,
+            image=f"{IMAGE_REPO}@{rel.image_digest}",
+            dev_run_id=run_id,
+            certified_at=current_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        )
+        if out_path:
+            dest = Path(out_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(json.dumps(adopted.to_dict(), indent=2) + "\n", encoding="utf-8")
+        result: dict[str, Any] = adopted.to_dict()
+        result["adopted"] = True
+        return result
+    return {"adopted": False, "reason": "no_qualifying_build"}
+
+
 def check_prod_lag(
     *,
     newest_green: CertifiedRelease,
@@ -1030,6 +1339,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--repository", default=os.environ.get("GITHUB_REPOSITORY", "DataTalksClub/website")
     )
 
+    p_adopt = sub.add_parser(
+        "adopt-built",
+        help="certify the newest built+gate-green+dev-serving head when this run built nothing.",
+    )
+    p_adopt.add_argument(
+        "--repository", default=os.environ.get("GITHUB_REPOSITORY", "DataTalksClub/website")
+    )
+    p_adopt.add_argument("--output", required=True)
+
     p_lag = sub.add_parser("check-lag")
     p_lag.add_argument(
         "--repository", default=os.environ.get("GITHUB_REPOSITORY", "DataTalksClub/website")
@@ -1040,14 +1358,36 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.cmd == "superseded-check":
         head = _main_head_from_origin()
+        live_newer = (
+            bool(head) and head != args.sha and _live_head_run_exists(args.repository, head)
+        )
+        head_certified = (
+            (not live_newer)
+            and bool(head)
+            and head != args.sha
+            and _head_is_certified(args.repository, head)
+        )
         superseded = main_head_supersedes(
             args.sha,
             main_head=head,
-            head_has_deploy_run=bool(head)
-            and head != args.sha
-            and _sha_has_deploy_run(args.repository, head),
+            head_has_deploy_run=live_newer or head_certified,
         )
-        print(json.dumps({"superseded": superseded, "sha": args.sha, "main_head": head}))
+        if live_newer:
+            reason = "live_newer_run"
+        elif head_certified:
+            reason = "head_certified"
+        else:
+            reason = "none"
+        print(
+            json.dumps(
+                {"superseded": superseded, "reason": reason, "sha": args.sha, "main_head": head}
+            )
+        )
+        return 0
+
+    if args.cmd == "adopt-built":
+        res = adopt_newest_built_head(args.repository, out_path=args.output)
+        print(json.dumps(res))
         return 0
 
     if args.cmd == "certify":
