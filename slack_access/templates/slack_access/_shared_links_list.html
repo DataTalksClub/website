@@ -11,8 +11,7 @@
 
   Each link opens in a new tab and carries no referrer (``noreferrer``): the
   destination never learns the vouch address, which is the key to this page.
-  Nothing here calls a link public: a Slack profile, for one, opens only for
-  members signed in to Slack.
+  A Slack profile may need access to that workspace, which the member view says.
 {% endcomment %}
 {% if own_view %}
   <h2>Links members see on your vouch page</h2>
@@ -26,10 +25,7 @@
   </p>
 {% elif links %}
   <h2>Links the applicant shared</h2>
-  <p>
-    Links the applicant chose to share, so you can check who they are before you decide.{% if need_slack %}
-    A Slack profile opens only when you are signed in to Slack.{% endif %}
-  </p>
+  {% if need_slack %}<p>A Slack profile may require access to that workspace.</p>{% endif %}
 {% else %}
   <p>The applicant shared no links.</p>
 {% endif %}

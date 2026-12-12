@@ -187,7 +187,7 @@ def test_an_applicant_shares_links_and_a_member_sees_them(page: Page, live_serve
     page.goto(vouch)
     expect(page.get_by_role("heading", name="Links the applicant shared")).to_be_visible()
     expect(
-        page.get_by_text("A Slack profile opens only when you are signed in to Slack.")
+        page.get_by_text("A Slack profile may require access to that workspace.")
     ).to_be_visible()
     listing = page.locator(".row-list")
     expect(listing.locator("a")).to_have_count(3)

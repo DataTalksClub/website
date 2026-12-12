@@ -308,7 +308,12 @@ def save(user: Any, form: Any) -> int:
 
 
 def answers(form: Any) -> dict[str, Any]:
-    """What the onboarding intent keeps of a validated join form's sharing section."""
+    """What the onboarding intent keeps of a validated join form's sharing section.
+
+    ``{}`` when the applicant chose nothing, so a blank section is not stored.
+    """
+    if not form.vouch_links:
+        return {}
     kept: dict[str, Any] = {"linkedin": "", "slack": "", "posts": []}
     for kind, url in form.vouch_links:
         if kind == SharedLink.Kind.POST:
@@ -353,10 +358,15 @@ def save_answers(application: Application, stored: Any, *, signed_in: bool) -> i
     ``request_details.submit`` took just before in this same transaction, and
     a request that already saved its links from the request page keeps them.
     """
+    links = stored.get("vouch_links") if signed_in and isinstance(stored, Mapping) else None
+    kept = entries(links) if isinstance(links, Mapping) else []
+    if not kept:
+        # Nothing chosen (a signed-out start, no section, or a blank one): no
+        # lock and no write, the request simply shows no links.
+        return 0
     with transaction.atomic():
         services._lock()
         application = Application.objects.select_for_update().get(pk=application.pk)
-        links = stored.get("vouch_links") if signed_in and isinstance(stored, Mapping) else None
-        if not isinstance(links, Mapping) or application.shared_links_saved_at is not None:
+        if application.shared_links_saved_at is not None:
             return count(application)
-        return replace(application, entries(links))
+        return replace(application, kept)

@@ -203,7 +203,7 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
             # A field the post leaves out keeps its stored value. The links
             # members see on the vouch page ride along (intake 7e1fa8d3).
             answers={name: cleaned.get(name, "") for name in PROFILE_FIELDS if name in request.POST}
-            | {"vouch_links": shared_link_answers(form)},
+            | ({"vouch_links": links} if (links := shared_link_answers(form)) else {}),
             context=_start_context(request, request.POST),
             newsletter=cleaned.get("newsletter") is True,
         )

@@ -603,7 +603,7 @@ class VouchPageTests(People, TestCase):
         # Only the shared list: the shell's own links open in new tabs too.
         list_html = body[body.index('<div class="row-list">') : body.index("<p>Vouching records")]
         self.assertContains(page, "Links the applicant shared")
-        self.assertContains(page, "A Slack profile opens only when you are signed in to Slack.")
+        self.assertContains(page, "A Slack profile may require access to that workspace.")
         for label, url in (
             ("LinkedIn profile", LINKEDIN),
             ("Slack profile", SLACK),
@@ -787,7 +787,7 @@ class LockingTests(People, TransactionTestCase):
         self.assertEqual(shared_links.save(self.applicant, form), 1)
         # The normal owner POST: in autocommit, an unlocked SELECT ... FOR UPDATE is refused.
         self.client.force_login(self.applicant)
-        self.assertEqual(self.save(slack_profile_url=SLACK).status_code, 302)
+        self.assertEqual(self.save(share_linkedin="on", slack_profile_url=SLACK).status_code, 302)
         self.assertEqual(self.rows(application), [("linkedin", LINKEDIN), ("slack", SLACK)])
 
     @postgres_only
@@ -837,4 +837,5 @@ class LockingTests(People, TransactionTestCase):
         self.assertIn("done", outcome)
         self.assertIn("error", outcome)
         self.assertFalse(SharedLink.objects.filter(application=application).exists())
-        self.assertIsNone(application.refresh_from_db().shared_links_saved_at)
+        application.refresh_from_db()
+        self.assertIsNone(application.shared_links_saved_at)
