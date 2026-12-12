@@ -165,6 +165,7 @@ class DeliveryContextTests(SharedWorldTestCase):
         self.assertEqual(context.source, "none")
         self.assertFalse(context.varies_response)
 
+
 class SharedRouteTests(SharedWorldTestCase):
     def test_shared_module_page_renders_anonymously(self) -> None:
         self.end_cohort()
@@ -265,6 +266,7 @@ class SharedRouteTests(SharedWorldTestCase):
         self.assertEqual(len(flow), 1)
         self.assertEqual(flow[0].kind, "module")
         self.assertEqual(flow[0].module.pk, self.module.pk)
+        self.assertIn("overview_markdown", flow[0].module.get_deferred_fields())
         self.assertIs(flow[0].homework, response.context["homeworks"][0])
         self.assertContains(response, self.module.title)
         self.assertContains(
@@ -274,6 +276,14 @@ class SharedRouteTests(SharedWorldTestCase):
                 kwargs={"course_slug": self.course.slug, "module_slug": self.module.slug},
             ),
         )
+
+    def test_self_paced_timeline_loads_only_shared_module_summary(self) -> None:
+        response = self.client.get(reverse("cohort", args=[self.course.slug, "self-paced"]))
+
+        self.assertContains(response, self.module.title)
+        entry = response.context["curriculum_flow"][0]
+        self.assertEqual(entry.module.pk, self.module.pk)
+        self.assertIn("overview_markdown", entry.module.get_deferred_fields())
 
     def test_cohort_page_module_link_is_the_clean_module_path(self) -> None:
         """The cohort page links the cohort-free module page.

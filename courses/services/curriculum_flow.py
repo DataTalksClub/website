@@ -159,7 +159,10 @@ def _shared_flow(
         "cohort-shared-placements",
         lambda: list(
             CohortSharedModule.objects.filter(cohort=cohort)
-            .select_related("shared_module", "terminal_homework")
+            .select_related("shared_module")
+            # The timeline needs the module label and URL. The module page
+            # owns the overview, and the homework comes from homeworks_by_id.
+            .only("position", "terminal_homework_id", "shared_module__slug", "shared_module__title")
             .order_by("position", "id")
         ),
         parts=(cohort.pk,),
