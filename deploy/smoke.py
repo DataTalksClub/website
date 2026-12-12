@@ -24,7 +24,7 @@ from deploy.contracts import (
 from deploy.deployment_targets import SELECTED_TARGET
 
 ROBOTS_VALUE = "noindex, nofollow"
-ROBOTS_BODY = b"User-agent: *\nDisallow: /\n"
+ROBOTS_BODY = b"User-agent: *\nAllow: /\n"
 _STATIC_REFERENCE = re.compile(r'(?:href|src)="(?P<path>/static/[^"?#]+)')
 # The public home identity, as design system renders it (issue #179).
 HOME_IDENTITY_MARKER = "Free courses and a community for learning data and AI"

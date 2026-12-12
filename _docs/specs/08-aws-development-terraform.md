@@ -269,7 +269,7 @@ Terraform plan/apply remains in the infrastructure repository with separate OIDC
 Infrastructure and Django jointly ensure:
 
 - `X-Robots-Tag: noindex, nofollow` at the edge and application;
-- restrictive development `robots.txt`;
+- development `robots.txt` allows crawlers to read the `noindex` header;
 - no production sitemap submission;
 - production canonical URLs on equivalent content;
 - no caching of authenticated/PII routes;

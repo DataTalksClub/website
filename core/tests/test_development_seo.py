@@ -166,12 +166,14 @@ class DevelopmentResponsePolicyTests(TestCase):
 
 @override_settings(ROOT_URLCONF=FIXTURE_URLCONF, APPEND_SLASH=False, NOINDEX=True)
 class DevelopmentRobotsAndSitemapTests(TestCase):
+    @override_settings(ENVIRONMENT="development")
     def test_robots_get_and_head_are_exact(self) -> None:
         response = self.client.get("/robots.txt")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Content-Type"], "text/plain; charset=utf-8")
         self.assertEqual(response.content.decode(), DEVELOPMENT_ROBOTS_BODY)
-        self.assertNotIn("Allow", response.content.decode())
+        self.assertIn("Allow: /\n", response.content.decode())
+        self.assertNotIn("Disallow", response.content.decode())
         self.assertNotIn("Sitemap", response.content.decode())
 
         head = self.client.head("/robots.txt")

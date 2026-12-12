@@ -383,7 +383,7 @@ behaviour is now held by the tests of the pages that render the links.
 Every response from `web.dtcdev.click`, content previews, and unpublished course/cohort pages must:
 
 - include `X-Robots-Tag: noindex, nofollow`;
-- be disallowed in the development `robots.txt`;
+- allow crawlers to read the development response and see its `noindex` header;
 - expose the production-origin root and section sitemap structure for parity inspection without
   submitting it to crawlers;
 - use the corresponding `https://datatalks.club/...` canonical for a production-equivalent public page;

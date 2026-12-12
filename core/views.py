@@ -53,7 +53,8 @@ from courses.services.member_home import member_home_context
 from courses.services.testimonials import homepage_testimonials, tour_testimonials
 from courses.views.family_primary_action import PROGRAM_ANCHOR
 
-DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
+DEVELOPMENT_ROBOTS_BODY = "User-agent: *\nAllow: /\n"
+PRIVATE_ROBOTS_BODY = "User-agent: *\nDisallow: /\n"
 # ``/unified/`` renders the same view as ``/``.  It is not editorial: it is the
 # deployment's rendered-page probe (``deploy.smoke`` and ``ci.container_check``
 # both need a full template render, which ``/health/live`` deliberately is not),
@@ -316,7 +317,13 @@ def robots(request: HttpRequest) -> HttpResponse:
         not_allowed_response["Cache-Control"] = "no-store, max-age=0"
         return not_allowed_response
     if settings.NOINDEX:
-        return _development_seo_response(DEVELOPMENT_ROBOTS_BODY, ROBOTS_CONTENT_TYPE)
+        # Crawlers need access to the development response to see its noindex header.
+        body = (
+            DEVELOPMENT_ROBOTS_BODY
+            if settings.ENVIRONMENT == "development"
+            else PRIVATE_ROBOTS_BODY
+        )
+        return _development_seo_response(body, ROBOTS_CONTENT_TYPE)
     response = HttpResponse(PRODUCTION_ROBOTS_BODY, content_type=ROBOTS_CONTENT_TYPE)
     # Crawlers fetch robots.txt hundreds of times a day (565 origin requests
     # on 8 Dec 2026).  It changes only with a deploy, so browsers and the edge

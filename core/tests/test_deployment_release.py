@@ -2796,7 +2796,7 @@ class RemoteSmokeSafetyTests(SimpleTestCase):
             Response(
                 200,
                 noindex | {"content-type": "text/plain; charset=utf-8"},
-                b"User-agent: *\nDisallow: /\n",
+                b"User-agent: *\nAllow: /\n",
             ),
             Response(
                 200,
@@ -3042,7 +3042,7 @@ class SmokeFailureTokenScreeningTests(SimpleTestCase):
             Response(
                 200,
                 noindex | {"content-type": "text/plain; charset=utf-8"},
-                b"User-agent: *\nDisallow: /\n",
+                b"User-agent: *\nAllow: /\n",
             ),
             Response(
                 200,
