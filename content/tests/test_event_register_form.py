@@ -88,8 +88,11 @@ class EventRegisterFormTests(TestCase):
         self.assertIn('name="newsletter_consent"', form)
         self.assertIn('<label for="id_reg_newsletter_consent" class="checkbox-label">', form)
         self.assertIn('class="registration-actions"', form)
-        self.assertIn('class="cta cta-primary registration-submit-button interactive-lift"', form)
-        self.assertRegex(form, r">Register</button>")
+        self.assertInHTML(
+            '<button type="submit" data-busy-label="" data-registration-submit '
+            'class="cta cta-primary registration-submit-button interactive-lift">Register</button>',
+            form,
+        )
         self.assertNotIn('name="company"', form)
         self.assertNotIn('name="sponsor_sharing_consent"', form)
         self.assertNotIn("aria-invalid", form)

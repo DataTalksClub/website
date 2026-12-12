@@ -351,7 +351,7 @@ class PastPodcastEventLinkTests(StableEventClockTestCase):
         self.assertIn('<section class="event-episode"', body)
         self.assertIn("Season 1 · Episode 2", body)
         self.assertIn(self.link.title, body)
-        self.assertIn(
+        self.assertInHTML(
             f'<a class="cta cta-primary cta-compact interactive-lift" '
             f'href="{self.link.public_path}">Listen to the episode</a>',
             body,
