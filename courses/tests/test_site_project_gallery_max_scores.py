@@ -6,6 +6,7 @@ shared reads on every page-cache miss. It now reads one ``project-max-scores``
 map for all of them. These tests pin the single read and the labels it feeds.
 """
 
+from datetime import timedelta
 from unittest import mock
 
 from django.test import TestCase, override_settings
@@ -30,9 +31,14 @@ LOC_MEM_CACHES = {
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, CACHES=LOC_MEM_CACHES)
 class GalleryMaxScoresTests(TestCase):
+    rubric_project: Project
+    yaml_project: Project
+    plain_project: Project
+    legacy_project: Project
+
     @classmethod
-    def setUpTestData(cls):
-        due = timezone.now() + timezone.timedelta(days=7)
+    def setUpTestData(cls) -> None:
+        due = timezone.now() + timedelta(days=7)
         family = Course.objects.create(slug="de-zoomcamp", title="De Zoomcamp")
         cohort_a = Cohort.objects.create(
             course=family,
@@ -59,7 +65,7 @@ class GalleryMaxScoresTests(TestCase):
             description="",
         )
 
-        def completed_project(cohort, slug):
+        def completed_project(cohort: Cohort, slug: str) -> Project:
             return Project.objects.create(
                 course=cohort,
                 slug=slug,
@@ -113,7 +119,9 @@ class GalleryMaxScoresTests(TestCase):
             review_criteria_type=ReviewCriteriaTypes.RADIO_BUTTONS.value,
         )
 
-        def scored_submission(project, cohort, score, login):
+        def scored_submission(
+            project: Project, cohort: Cohort, score: int, login: str
+        ) -> ProjectSubmission:
             user = User.objects.create_user(username=login, email=f"{login}@example.com")
             enrollment = Enrollment.objects.create(student=user, course=cohort)
             return ProjectSubmission.objects.create(

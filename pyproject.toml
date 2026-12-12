@@ -495,6 +495,7 @@ module = [
     # Fast pages (intake bf001b67): warm query budgets for the logged-in
     # account pages.
     "accounts.tests.test_logged_in_page_budgets",
+    "accounts.tests.test_welcome_query_budgets",
     # Intake 1a849b81: the site-design banner generator.
     "scripts.banners.render",
     # Owner request: no account entrance dead-ends.
@@ -550,6 +551,7 @@ module = [
     # Project gallery performance: query budget and shared-cache contract.
     "courses.tests.test_site_project_gallery_query_budget",
     "courses.tests.test_site_project_gallery_cache",
+    "courses.tests.test_site_project_gallery_max_scores",
     "courses.tests.test_project_gallery_shared_prefetch",
     "courses.tests.test_signed_in_shared_cache_cohort",
     "courses.tests.test_signed_in_shared_cache_home",

@@ -503,6 +503,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Fast pages (intake bf001b67): warm query budgets for the logged-in
     # account pages (member home is pinned with the public budgets).
     "accounts/tests/test_logged_in_page_budgets.py",
+    "accounts/tests/test_welcome_query_budgets.py",
     # Intake 81995d56 (t1832u follow-up): counts-only usage measurement for
     # the retirement surfaces is new integration code, so lint, format, and
     # typecheck must reach it.
@@ -576,6 +577,7 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # Project gallery performance: query budget and shared-cache contract.
     "courses/tests/test_site_project_gallery_query_budget.py",
     "courses/tests/test_site_project_gallery_cache.py",
+    "courses/tests/test_site_project_gallery_max_scores.py",
     # Gallery rows off the prefetch list, shared pk list, robots (intake d981bebb).
     "courses/tests/test_project_gallery_shared_prefetch.py",
     # Signed-in public parts from the shared cache (intake fd400b73).
