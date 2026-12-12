@@ -8,7 +8,9 @@ from community_base.coursework.answer_crypto import (
 )
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -293,6 +295,33 @@ class MissingAnswerKeyStatsTestCase(HomeworkQuestionStatsFixture):
             {"question_id": self.encrypted_question.id, "homework_id": self.homework.id},
         )
         self.assertNotIn("blue", " ".join(r.getMessage() for r in logs.records))
+
+    @patch("core.operator_alerts.notify_operator_alert")
+    def test_a_degraded_page_is_never_stored_in_the_shared_stats_cache(self, _alert):
+        """Intake a3e1ee17: the stats page is a shared entry per homework, but a
+        page built without an answer key is served once and not kept, so the
+        key coming back (configuration, no database write) shows at once."""
+        self.create_answers(2, "42")
+
+        with self.assertLogs("courses.homework_answer_resolution", "ERROR"):
+            self.client.get(self.url)
+            with CaptureQueriesContext(connection) as second:
+                response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        answer_reads = [q for q in second if 'FROM "courses_answer"' in q["sql"]]
+        self.assertEqual(len(answer_reads), 1)
+
+    def test_a_complete_page_is_served_from_the_shared_stats_cache(self):
+        self.encrypted_question.delete()
+        self.create_answers(2, "42")
+        self.client.get(self.url)
+
+        with CaptureQueriesContext(connection) as second:
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse([q for q in second if 'FROM "courses_answer"' in q["sql"]])
 
     @patch("core.operator_alerts.notify_operator_alert", side_effect=RuntimeError("down"))
     def test_a_failed_alert_still_renders_the_page(self, _alert):
