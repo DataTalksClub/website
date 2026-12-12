@@ -228,7 +228,7 @@ class MemberHomeStateTests(TestCase):
         self.assertNotIn('name="redirect_to"', card)
 
         application = apps.get_model("slack_access", "Application")
-        request = application.objects.create(user=self.member, who="w", work="w", what="w")
+        request = application.objects.create(user=self.member)
         body = self.client.get(reverse("home")).content.decode()
         self.assertIn("You're ready to go", body)
 
@@ -874,9 +874,7 @@ class MemberHomeContextCacheTests(TestCase):
         key = member_home_key(self.member.pk)
         self._get()
         self.assertIsNotNone(_backend().get(key))
-        apps.get_model("slack_access", "Application").objects.create(
-            user=self.member, who="w", work="w", what="w"
-        )
+        apps.get_model("slack_access", "Application").objects.create(user=self.member)
         self.assertIsNone(_backend().get(key))
 
     def test_another_members_write_keeps_this_members_entry(self):

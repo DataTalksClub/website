@@ -71,9 +71,10 @@ STRUCTURAL_LEFT_BORDERS: dict[tuple[str, str], str] = {
     "the dated rail, not a mark on the row.",
     (
         "templates/core/home.html",
-        ".latest-grid > * + *",
+        ".latest-grid > .latest-seam",
     ): "The dashed rule between the two latest-columns, drawn only at >=40rem, is the divider "
-    "the bands use; it separates siblings and disappears with the second column.",
+    "the bands use; it is its own empty grid track centred between the two columns, so it "
+    "separates siblings and disappears when the columns stack.",
     (
         "courses/templates/courses/dashboard.html",
         ".share > div + div",

@@ -118,9 +118,33 @@ class QnaLinkTests(CohortFixture):
 
 
 class PublicSurfaceTests(CohortFixture):
+    def _sign_in_as_registered_attendee(self, event) -> None:
+        """An upcoming event shows its Q&A link only to a confirmed registrant.
+
+        Owner, 2026-12-11 (``content/tests/test_event_register_form.py``): an
+        upcoming event gates its Q&A to registered attendees, so the link is
+        read the way an attendee sees it.
+        """
+
+        from community_base.events.models import EventRegistration
+        from django.contrib.auth import get_user_model
+
+        member = get_user_model().objects.create_user(
+            username="cohort-attendee", email="cohort-attendee@example.invalid"
+        )
+        EventRegistration.objects.create(
+            event=event,
+            user=member,
+            original_email=member.email,
+            normalized_email=member.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        self.client.force_login(member)
+
     def test_event_page_shows_the_chip_and_the_shared_qna_link(self) -> None:
         set_event_cohort(self.first, "de-zoomcamp/2027", hosts_qna=True)
         set_event_cohort(self.second, "de-zoomcamp/2027")
+        self._sign_in_as_registered_attendee(self.second)
         response = self.client.get(f"/events/{self.second.public_id}/{self.second.slug}")
         self.assertEqual(response.status_code, 200)
         body = response.content.decode()
@@ -132,6 +156,7 @@ class PublicSurfaceTests(CohortFixture):
         self.assertNotIn("qna.dtcdev.click", body)
 
     def test_event_page_without_cohort_links_its_own_room(self) -> None:
+        self._sign_in_as_registered_attendee(self.first)
         response = self.client.get(f"/events/{self.first.public_id}/{self.first.slug}")
         body = response.content.decode()
         self.assertNotIn('data-testid="event-cohort-chip"', body)
@@ -155,4 +180,4 @@ class PublicSurfaceTests(CohortFixture):
         self.assertIn("no-store", response["Cache-Control"])
         host = self.client.get(response["Location"])
         self.assertEqual(host.status_code, 200)
-        self.assertIn("<h1>Course Q&amp;A</h1>", host.content.decode())
+        self.assertIn('<h1 class="qna-title">Course Q&amp;A</h1>', host.content.decode())

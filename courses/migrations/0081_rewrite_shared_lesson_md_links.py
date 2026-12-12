@@ -208,9 +208,10 @@ def _is_external_button_href(href: str) -> bool:
 def _button_html(label_html: str, href: str, variant: str) -> str:
     escaped_href = html.escape(href, quote=True)
     rel_attr = ' rel="noopener noreferrer"' if _is_external_button_href(href) else ""
+    # Attribute order follows ``core/_button.html``: ``rel`` before ``href``.
     control = (
-        f'<a class="cta cta-{variant} interactive-lift" href="{escaped_href}"'
-        f"{rel_attr}>{label_html}</a>"
+        f'<a class="cta cta-{variant} interactive-lift"{rel_attr} href="{escaped_href}">'
+        f"{label_html}</a>"
     )
     return f'<p class="{_BUTTON_PARAGRAPH_CLASS}">{control}</p>\n'
 

@@ -18,9 +18,10 @@ from content.projection_helpers import _plain_inline
 from core.markdown_actions import is_button_line, strip_link_markers
 from courses.registration import render_markdown as render_course_markdown
 
+#: ``core/_button.html`` writes ``href`` last (de1fa22c), after ``rel``.
 SECONDARY = (
     '<p class="prose-action"><a class="cta cta-secondary interactive-lift" '
-    'href="https://example.invalid/subscribe" rel="noopener noreferrer">Subscribe</a></p>'
+    'rel="noopener noreferrer" href="https://example.invalid/subscribe">Subscribe</a></p>'
 )
 
 
@@ -43,7 +44,7 @@ class BodyButtonRenderingTests(SimpleTestCase):
                     # Course Markdown opens every outside link in a new tab.
                     self.assertIn(
                         '<a class="cta cta-secondary interactive-lift" '
-                        'href="https://example.invalid/subscribe" rel="noopener noreferrer" '
+                        'rel="noopener noreferrer" href="https://example.invalid/subscribe" '
                         'target="_blank">Subscribe</a>',
                         html,
                     )

@@ -195,10 +195,17 @@ class FamilyProjectGallerySubmissionListTests(FamilyProjectGalleryTestBase):
             fetch_redirect_response=False,
         )
 
-    def test_a_hidden_cohorts_slug_path_and_year_404(self):
+    def test_a_hidden_cohorts_slug_path_404s_and_its_year_is_dropped(self):
         hidden_slug = reverse("family_projects", kwargs={"course_slug": self.cohort_hidden.slug})
         self.assertEqual(self.client.get(hidden_slug).status_code, 404)
-        self.assertEqual(self.get_gallery(cohort="2026").status_code, 404)
+        # Owner, 2026-12-11 (spec 02): a hidden cohort's year names nothing on
+        # the gallery, so the filter is dropped silently; its projects stay
+        # out of the list.
+        response = self.get_gallery(cohort="2026")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["gallery_filters"].errors)
+        self.assertContains(response, "https://github.com/example/repo")
+        self.assertNotContains(response, "hidden-repo")
 
     def test_the_removed_cohort_gallery_path_404s(self):
         response = self.client.get(f"/courses/{self.family.slug}/2025/projects")

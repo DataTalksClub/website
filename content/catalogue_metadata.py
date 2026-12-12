@@ -12,10 +12,9 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from collections.abc import Mapping
 from typing import Any
-
-from content.book_content import answered_question_count as _answered_questions
 
 #: SyncedDocument ``content_kind`` values whose full ``record`` JSONB carries a
 #: heavy body/transcript/archive that list paths do not need.
@@ -163,16 +162,106 @@ def transcript_chapters_from_entries(transcript: object) -> list[dict[str, Any]]
     return chapters
 
 
+# --- Book of the Week Q&A counting ------------------------------------------
+# The rule a book's answered-question count follows, shared by this projection
+# and the book page (``content.book_content``).  It lives here because
+# historical migrations load this module, which therefore imports no
+# application code (``test_support/tests/test_migrations.py``).
+
+
+def book_name_key(name: object) -> str:
+    return " ".join(str(name or "").split()).casefold()
+
+
+#: Letters NFKD cannot decompose, mapped to their ASCII base first.
+_NON_DECOMPOSABLE = str.maketrans(
+    {
+        "ı": "i",
+        "İ": "i",
+        "ł": "l",
+        "Ł": "l",
+        "ø": "o",
+        "Ø": "o",
+        "đ": "d",
+        "Đ": "d",
+        "ð": "d",
+        "Ð": "d",
+        "þ": "th",
+        "Þ": "th",
+        "ß": "ss",
+        "æ": "ae",
+        "Æ": "ae",
+        "œ": "oe",
+        "Œ": "oe",
+        "ŋ": "n",
+        "Ŋ": "n",
+    }
+)
+
+
+def book_flat_name(name: object) -> str:
+    """The squash-folded form that matches a written name to an author key.
+
+    Author keys are usually the display name without spaces (``angelicaloduca``)
+    but sometimes a shortened form (``douglasgray`` for "Doug Gray"); this is a
+    best-effort match for the keys-only readers that never see the profiles.
+    Diacritics fold to ASCII first (``Yıldırım`` matches ``savasyildirim``).
+    The precise profile-name match in :func:`content.book_content.book_threads`
+    stays authoritative for rendering.
+    """
+
+    base = book_name_key(name).translate(_NON_DECOMPOSABLE)
+    folded = unicodedata.normalize("NFKD", base)
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    return "".join(ch for ch in folded if ch.isalnum())
+
+
+def author_askers(archive: object, author_keys: object) -> set[str]:
+    """The squash-folded asker names that match one of the book's author keys."""
+
+    if not isinstance(archive, (list, tuple)) or not isinstance(author_keys, (list, tuple)):
+        return set()
+    authors = {book_flat_name(key) for key in author_keys}
+    authors.discard("")
+    return {
+        book_flat_name(thread.get("name"))
+        for thread in archive
+        if isinstance(thread, Mapping) and book_flat_name(thread.get("name")) in authors
+    }
+
+
+def answered_question_count(archive: object, author_keys: object = ()) -> int:
+    """How many question threads someone other than the asker replied to.
+
+    A thread nobody answered, a thread whose only replies are the asker's own
+    follow-ups, and a discussion the author opened themselves are not answered
+    questions.
+    """
+
+    if not isinstance(archive, (list, tuple)):
+        return 0
+    starters = author_askers(archive, author_keys)
+    answered = 0
+    for thread in archive:
+        if not isinstance(thread, Mapping):
+            continue
+        if book_flat_name(thread.get("name")) in starters:
+            continue
+        asker = thread.get("name")
+        replies = thread.get("replies") or ()
+        if any(isinstance(reply, Mapping) and reply.get("name") != asker for reply in replies):
+            answered += 1
+    return answered
+
+
 def answered_question_count_from_archive(archive: object, author_keys: object = ()) -> int:
     """Count of real question threads with at least one non-asker reply.
 
-    The author's own discussion starters are not questions. Kept here so the
-    metadata split keeps working; the rule lives in
-    :mod:`content.book_content`, shared with the read model so the hub row and
-    the book page agree.
+    The author's own discussion starters are not questions
+    (:func:`answered_question_count`, which the book page reads too).
     """
 
-    return _answered_questions(archive, author_keys)
+    return answered_question_count(archive, author_keys)
 
 
 def extract_cited_paths(blocks: object) -> list[str]:

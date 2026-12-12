@@ -33,15 +33,20 @@ class PublicCourseAuditTests(RegistrationCampaignBase):
         self.campaign.save()
 
     def test_empty_course_stays_public_for_anonymous_and_pending(self):
+        # The cohort page draws no "Course materials" pill any more (owner,
+        # 2026-12-11): the materials ride the hero's primary action, which
+        # for an approval-only course is the application, so the page stays
+        # public without linking the repository before acceptance.
         response = self.client.get(self.course_url())
+        self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Apply for this course")
-        self.assertContains(response, self.course.github_repo_url)
+        self.assertNotContains(response, "Course materials on GitHub")
         user = self.create_registered_course_user()
         self.client.force_login(user)
         response = self.client.get(self.course_url())
+        self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Application pending review")
         self.assertNotContains(response, "Apply for this course")
-        self.assertContains(response, self.course.github_repo_url)
         self.assertFalse(Enrollment.objects.exists())
 
     def test_family_page_apply_and_pending_states(self):

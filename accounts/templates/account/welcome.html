@@ -111,7 +111,11 @@
       <button
         class="cta cta-primary interactive-lift"
         type="submit"
-        {% if form.newsletter %}data-newsletter-submit{% if not form.newsletter.value %} disabled aria-disabled="true"{% endif %}{% endif %}
+        {% if form.newsletter and not form.newsletter.value %}
+          data-newsletter-submit disabled aria-disabled="true"
+        {% elif form.newsletter %}
+          data-newsletter-submit
+        {% endif %}
       >
         {% if next_url and not onboarding %}
           Save and continue

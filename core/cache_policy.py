@@ -427,6 +427,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "management_api.project_repo_views.project_repo_update": PRIVATE_DYNAMIC,
     "api.views.course_package_mail.course_package_mail_preview_view": PRIVATE_DYNAMIC,
     "api.views.course_package_mail.course_package_mail_test_send_view": PRIVATE_DYNAMIC,
+    # Staff-token reset of an allowlisted test account (POST).
+    "api.views.account_reset.reset_test_user_view": PRIVATE_DYNAMIC,
     "api.views.courses.course_detail_view": PRIVATE_DYNAMIC,
     "api.views.courses.courses_list_view": PRIVATE_DYNAMIC,
     "api.views.enrollment_certificates.bulk_update_enrollment_certificates_view": PRIVATE_DYNAMIC,
@@ -485,6 +487,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.course_leaderboard.leaderboard_complaint_view": PRIVATE_DYNAMIC,
     "courses.views.course_leaderboard.leaderboard_score_breakdown_view": PRIVATE_DYNAMIC,
     "courses.views.course_leaderboard.leaderboard_view": PRIVATE_DYNAMIC,
+    # A signed-in learner's own POST toggle.
+    "courses.views.course_leaderboard.toggle_leaderboard_public_profile_view": PRIVATE_DYNAMIC,
     "courses.views.referrals.referral_page_view": PRIVATE_DYNAMIC,
     "courses.views.referrals.referral_leaderboard_view": PRIVATE_DYNAMIC,
     "courses.views.referrals.referral_reward_download_view": PRIVATE_DYNAMIC,
@@ -568,6 +572,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "loginas.views.user_login": PRIVATE_DYNAMIC,
     "loginas.views.user_logout": PRIVATE_DYNAMIC,
     "management_api.event_views.event_attendance": PRIVATE_DYNAMIC,
+    "management_api.event_views.event_registration_totals": PRIVATE_DYNAMIC,
     "management_api.event_views.event_banner": PRIVATE_DYNAMIC,
     "management_api.event_views.event_pictures": PRIVATE_DYNAMIC,
     "management_api.event_views.event_picture_download": PRIVATE_DYNAMIC,
@@ -669,6 +674,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "studio.testimonial_views.testimonial_set": PRIVATE_DYNAMIC,
     "management_api.urls.course_catalog": PRIVATE_DYNAMIC,
     "management_api.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,
+    "management_api.catalog_views.course_registration_totals": PRIVATE_DYNAMIC,
+    # Management credential downloads of a podcast episode's artwork.
+    "management_api.podcast_views.episode_picture_download": PRIVATE_DYNAMIC,
+    "management_api.podcast_views.episode_draft_picture_download": PRIVATE_DYNAMIC,
     "management_api.resource_views.resource_detail": PRIVATE_DYNAMIC,
     "management_api.resource_views.resource_list": PRIVATE_DYNAMIC,
     "studio.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,

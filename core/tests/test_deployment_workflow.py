@@ -298,7 +298,7 @@ STUDIO_COURSES_PYPROJECT_SHA256 = "0d0a5644fe8521ae1360aed31b9b31ed96b7b1959e4b2
 # in it moves. It reached main without a seal and is sealed with intake
 # 5e31c40e's pyproject opt-in.
 SECURITY_REMEDIATED_UV_LOCK_SHA256 = (
-    "84b740b1f928ce241c9951bdb3a9d14ae9e33d20113cf8c9f8f162230ab04a17"
+    "724b4646303f77e836a4dafae6e48e92b38fac9f8828b4dea0dcf652d9658a7e"
 )
 SECRET_PREFIX = (
     f"arn:aws:secretsmanager:{SELECTED_TARGET.aws_region}:{SELECTED_TARGET.aws_account_id}"

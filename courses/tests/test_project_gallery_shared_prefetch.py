@@ -207,8 +207,10 @@ class GalleryUncachedPageStatementTests(GalleryDatasetTestBase):
                 self.assertLessEqual(len(queries), 2, [sql[:160] for sql in queries])
                 self.assertFalse(any("COUNT(*)" in sql for sql in queries), queries)
         # A filtered selection has its own list: first page builds, later pages reuse.
-        self._anonymous_miss(f"{base}?sort=votes")
-        _response, queries = self._anonymous_miss(f"{base}?page=2&sort=votes")
+        # (``?sort=`` is gone since 946a232a; a query the cache does not allow
+        # bypasses it, so the filtered walk uses a bounded facet instead.)
+        self._anonymous_miss(f"{base}?repos=available")
+        _response, queries = self._anonymous_miss(f"{base}?page=2&repos=available")
         self.assertLessEqual(len(queries), 2, [sql[:160] for sql in queries])
         # A walk through one course's pages (the most common miss in
         # production): the picked course is shared too, so page 2 is still
@@ -226,9 +228,9 @@ class GalleryUncachedPageStatementTests(GalleryDatasetTestBase):
         self._anonymous_miss(f"{base}?course=de-zoomcamp")
         for query in (
             "course=de-zoomcamp&cohort=2025",
-            "course=de-zoomcamp&cohort=2024&sort=votes",
-            "course=de-zoomcamp&cohort=2024&project=capstone&sort=recent",
-            "course=de-zoomcamp&sort=score&page=2",
+            "course=de-zoomcamp&cohort=2024",
+            "course=de-zoomcamp&cohort=2024&project=capstone",
+            "course=de-zoomcamp&page=2",
             "course=de-zoomcamp&repos=available",
         ):
             with self.subTest(query=query):
@@ -322,9 +324,9 @@ class CourseIndexSelectionTests(GalleryDatasetTestBase):
             for query in (
                 "course=ml-zoomcamp",
                 "course=ml-zoomcamp&cohort=2025",
-                "course=ml-zoomcamp&cohort=2024&sort=votes",
+                "course=ml-zoomcamp&cohort=2024",
                 "course=ml-zoomcamp&cohort=2024&project=capstone",
-                "course=ml-zoomcamp&sort=recent&page=2",
+                "course=ml-zoomcamp&page=2",
             ):
                 self.assertEqual(self.client.get(f"{base}?{query}").status_code, 200, query)
         index_writes = [
@@ -338,11 +340,17 @@ class CourseIndexSelectionTests(GalleryDatasetTestBase):
         ):
             self.assertFalse([key for key in recording.stored_keys if name in key], name)
 
-    def test_unknown_course_and_cohort_still_404(self) -> None:
+    def test_an_unknown_course_404s_and_an_unknown_cohort_is_dropped(self) -> None:
         base = reverse("all_projects")
         self.assertEqual(self.client.get(base, {"course": "no-such-course"}).status_code, 404)
+        # Owner, 2026-12-11 (spec 02): an unknown cohort of a known course is
+        # dropped silently and the course lists as usual.
+        dropped = self.client.get(base, {"course": "de-zoomcamp", "cohort": "1999"})
+        self.assertEqual(dropped.status_code, 200)
+        self.assertFalse(dropped.context["gallery_filters"].errors)
         self.assertEqual(
-            self.client.get(base, {"course": "de-zoomcamp", "cohort": "1999"}).status_code, 404
+            dropped.context["gallery_total"],
+            self.client.get(base, {"course": "de-zoomcamp"}).context["gallery_total"],
         )
         self.assertEqual(
             self.client.get(base, {"course": "de-zoomcamp", "cohort": "2024"}).status_code, 200

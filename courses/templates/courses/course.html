@@ -57,9 +57,12 @@
       /* Single-column cohort page (hero, workspace tabs, syllabus timeline,
          editions): hold the shared reading measure (--reading-width: 44rem)
          so rows and deadlines stay visually connected instead of stretching
-         apart across the wider 56rem column (owner feedback 2026-12-10). */
+         apart across the wider 56rem column (owner feedback 2026-12-10).
+         The Academy stripe above the footer holds the same column
+         (core/_academy_cta.html: it sits on the column of the page above). */
       .course-hero > .content-shell,
-      .course-content > .content-shell {
+      .course-content > .content-shell,
+      .academy-cta-band > .content-shell {
         max-width: var(--reading-width);
       }
 

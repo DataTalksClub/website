@@ -115,6 +115,19 @@ def test_event_page_studio_launch_browser_journey(page: Page, live_server, width
     expect(page.get_by_role("heading", level=1)).to_contain_text(event.title)
     _snapshot(page, "studio-qna", width, scheme)
 
+    # The attendee's view: an upcoming event shows its join and Q&A links
+    # only to a confirmed registrant (owner, 2026-12-11), so the operator
+    # takes a seat (with the address the seat lookup reads) before reading
+    # the page as an attendee.
+    operator.email = "launch-operator@example.invalid"
+    operator.save(update_fields=["email"])
+    EventRegistration.objects.create(
+        event=event,
+        user=operator,
+        original_email=operator.email,
+        normalized_email=operator.email,
+        status=EventRegistration.Status.CONFIRMED,
+    )
     page.goto(f"{live_server.url}{event_path}")
     join = reverse("public-event-join", args=[event.public_id])
     expect(page.locator(f"a[href='{join}']").first).to_be_visible()

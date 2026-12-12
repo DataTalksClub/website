@@ -885,15 +885,19 @@
                   <a
                     class="cta cta-compact cta-secondary enrollment-action"
                     href="{{ download.file_url }}"
-                    {% if not download.has_custom_target %}download{% endif %}
+                    {% if not download.has_custom_target %}
+                      download
+                    {% endif %}
                   >
-                    {% if download.has_custom_target %}Open resource{% else %}Download PDF{% endif %}
+                    {{ download.has_custom_target|yesno:'Open resource,Download PDF' }}
                   </a>
                 </div>
               {% endfor %}
             </div>
           {% else %}
-            <p class="settings-note">You have no downloads yet. <a href="{% url 'resources' %}">Browse free resources</a>.</p>
+            <p class="settings-note">
+              You have no downloads yet. <a href="{% url 'resources' %}">Browse free resources</a>.
+            </p>
           {% endif %}
         </div>
       </section>

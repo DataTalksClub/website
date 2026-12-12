@@ -26,10 +26,29 @@ author opened themselves (a welcome post) is attributed to the author too.
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
+
+# The name folding and the answered-question rule live in the metadata
+# projection, a module historical migrations load, so it must not import this
+# read model; the page reads the same rule from there and the hub row and the
+# book page keep agreeing.
+from content.catalogue_metadata import (
+    answered_question_count,
+    author_askers,
+)
+from content.catalogue_metadata import book_flat_name as _flat
+from content.catalogue_metadata import book_name_key as _key
+
+__all__ = [
+    "BookMessage",
+    "BookThread",
+    "answered_question_count",
+    "author_askers",
+    "book_threads",
+    "question_count",
+]
 
 
 @dataclass(frozen=True)
@@ -63,67 +82,6 @@ def _paragraphs(text: object) -> tuple[str, ...]:
     return tuple(line.strip() for line in text.splitlines() if line.strip())
 
 
-def _key(name: object) -> str:
-    return " ".join(str(name or "").split()).casefold()
-
-
-#: Letters NFKD cannot decompose, mapped to their ASCII base first.
-_NON_DECOMPOSABLE = str.maketrans(
-    {
-        "ı": "i",
-        "İ": "i",
-        "ł": "l",
-        "Ł": "l",
-        "ø": "o",
-        "Ø": "o",
-        "đ": "d",
-        "Đ": "d",
-        "ð": "d",
-        "Ð": "d",
-        "þ": "th",
-        "Þ": "th",
-        "ß": "ss",
-        "æ": "ae",
-        "Æ": "ae",
-        "œ": "oe",
-        "Œ": "oe",
-        "ŋ": "n",
-        "Ŋ": "n",
-    }
-)
-
-
-def _flat(name: object) -> str:
-    """The squash-folded form that matches a written name to an author key.
-
-    Author keys are usually the display name without spaces (``angelicaloduca``)
-    but sometimes a shortened form (``douglasgray`` for "Doug Gray"); this is a
-    best-effort match for the keys-only readers that never see the profiles.
-    Diacritics fold to ASCII first (``Yıldırım`` matches ``savasyildirim``).
-    The precise profile-name match in :func:`book_threads` stays authoritative
-    for rendering.
-    """
-
-    base = _key(name).translate(_NON_DECOMPOSABLE)
-    folded = unicodedata.normalize("NFKD", base)
-    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
-    return "".join(ch for ch in folded if ch.isalnum())
-
-
-def author_askers(archive: object, author_keys: object) -> set[str]:
-    """The squash-folded asker names that match one of the book's author keys."""
-
-    if not isinstance(archive, (list, tuple)) or not isinstance(author_keys, (list, tuple)):
-        return set()
-    authors = {_flat(key) for key in author_keys}
-    authors.discard("")
-    return {
-        _flat(thread.get("name"))
-        for thread in archive
-        if isinstance(thread, Mapping) and _flat(thread.get("name")) in authors
-    }
-
-
 def question_count(archive: object, author_keys: object) -> int:
     """How many threads are real questions: every thread but the author's own starters."""
 
@@ -135,30 +93,6 @@ def question_count(archive: object, author_keys: object) -> int:
         for thread in archive
         if isinstance(thread, Mapping) and _flat(thread.get("name")) not in starters
     )
-
-
-def answered_question_count(archive: object, author_keys: object = ()) -> int:
-    """How many question threads someone other than the asker replied to.
-
-    A thread nobody answered, a thread whose only replies are the asker's own
-    follow-ups, and a discussion the author opened themselves are not answered
-    questions.
-    """
-
-    if not isinstance(archive, (list, tuple)):
-        return 0
-    starters = author_askers(archive, author_keys)
-    answered = 0
-    for thread in archive:
-        if not isinstance(thread, Mapping):
-            continue
-        if _flat(thread.get("name")) in starters:
-            continue
-        asker = thread.get("name")
-        replies = thread.get("replies") or ()
-        if any(isinstance(reply, Mapping) and reply.get("name") != asker for reply in replies):
-            answered += 1
-    return answered
 
 
 def book_threads(

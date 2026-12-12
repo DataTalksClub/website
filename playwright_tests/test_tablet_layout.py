@@ -70,10 +70,12 @@ def test_homepage_phone_keeps_full_width_actions(page: Page, live_server) -> Non
     ("path", "selector", "width", "stacked"),
     (
         ("/", '[aria-labelledby="newsletter-heading"]', 320, True),
-        ("/", '[aria-labelledby="newsletter-heading"]', 768, True),
-        # The shared signup form (owner, 2026-12-09): the button sits under
-        # its field at every width, as on the course registration form.
-        ("/", '[aria-labelledby="newsletter-heading"]', 1366, True),
+        # The single-field newsletter form puts Email and Subscribe on one
+        # aligned row once the form has 30rem (owner, 70bd6250 2026-12-10;
+        # heights matched in e3e18e2f, core/tests/test_homepage.py); on a
+        # phone the button still sits under its field.
+        ("/", '[aria-labelledby="newsletter-heading"]', 768, False),
+        ("/", '[aria-labelledby="newsletter-heading"]', 1366, False),
         ("/newsletter", ".newsletter-close-panel", 360, True),
     ),
 )

@@ -61,7 +61,9 @@ def distinct_project_counts(cohort_ids: Iterable[int]) -> dict[int, int]:
     return {cohort_id: len(titles) for cohort_id, titles in bases.items()}
 
 
-def visible_course_list_queryset(*, prefetch_assignments: bool = True):
+def visible_course_list_queryset(
+    *, prefetch_assignments: bool = True, annotate_project_count: bool = True
+):
     """The annotated visible cohorts with the relations public surfaces read.
 
     ``homework_set``/``project_set`` feed the course list's assignment labels
@@ -70,17 +72,24 @@ def visible_course_list_queryset(*, prefetch_assignments: bool = True):
     with ``prefetch_assignments=False`` and skips two full-table prefetches
     per render.  ``build_items`` stays prefetched in position order for every
     caller: ``core.home_content`` reads the cached relation.
+
+    The homepage catalogue counts projects with :func:`distinct_project_counts`
+    (attempts of one project counted once), so it also opts out of the raw
+    ``project_count`` subquery with ``annotate_project_count=False`` instead of
+    reading the project table a third time per render.
     """
 
     courses = Cohort.objects.filter(visible=True, course__visible=True)
     # Correlated subqueries avoid the 4-way LEFT OUTER JOIN Cartesian product
     # across homework x project x enrollment x modules on every catalogue read.
-    courses = courses.annotate(
-        homework_count=_cohort_relation_count(Homework, "course"),
-        project_count=_cohort_relation_count(Project, "course"),
-        learner_count=_cohort_relation_count(Enrollment, "course"),
-        module_count=_cohort_relation_count(Module, "cohort"),
-    )
+    counts = {
+        "homework_count": _cohort_relation_count(Homework, "course"),
+        "learner_count": _cohort_relation_count(Enrollment, "course"),
+        "module_count": _cohort_relation_count(Module, "cohort"),
+    }
+    if annotate_project_count:
+        counts["project_count"] = _cohort_relation_count(Project, "course")
+    courses = courses.annotate(**counts)
     courses = courses.select_related("course")
     if prefetch_assignments:
         courses = courses.prefetch_related("homework_set", "project_set")
@@ -103,11 +112,17 @@ def visible_cohorts(*, prefetch_assignments: bool = False) -> list[Cohort]:
     """Every visible cohort of a visible family, or none when the read fails.
 
     The fail-soft read the front door stands on: an empty or unreachable database
-    yields an empty list, and the public page that asked still renders.
+    yields an empty list, and the public page that asked still renders.  The
+    cohorts carry no ``project_count``: the homepage counts distinct projects
+    itself (:func:`distinct_project_counts`).
     """
 
     try:
-        return list(visible_course_list_queryset(prefetch_assignments=prefetch_assignments))
+        return list(
+            visible_course_list_queryset(
+                prefetch_assignments=prefetch_assignments, annotate_project_count=False
+            )
+        )
     except DatabaseError:
         logger.warning("Course catalogue read failed; rendering an empty catalogue.")
         return []

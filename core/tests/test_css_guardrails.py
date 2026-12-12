@@ -116,7 +116,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "templates/public/person_detail.html": 1,
     "templates/public/podcast_detail.html": 3,
     "templates/public/podcast_hub.html": 1,
-    "templates/public/wiki_detail.html": 4,
+    "templates/public/wiki_detail.html": 3,
     "templates/public/wiki_graph.html": 1,
     "templates/public/wiki_hub.html": 3,
     "templates/public/wiki_special.html": 1,

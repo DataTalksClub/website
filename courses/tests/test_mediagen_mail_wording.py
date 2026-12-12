@@ -353,7 +353,7 @@ class DormantWhileApplicationsAreOpenTests(MediaGenMailBase):
 
         delivery, rendered = self.render(CONFIRMATION, "member@example.com")
         self.assertIs(delivery.context_data["notify_only"], False)
-        self.assert_wording(rendered, "wait for review", "complete registration")
+        self.assert_wording(rendered, "wait for review", "complete your registration")
 
 
 class AnotherCourseTests(MediaGenMailBase):

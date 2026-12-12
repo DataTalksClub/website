@@ -3186,12 +3186,9 @@ html.has-consent-banner {
    the body instead left a bare 367px page-coloured band below the cream
    footer on every page at desktop widths, where the banner is only a
    corner card (owner, 2026-12-10).  A page without the site footer keeps
-   the reservation on the body. */
-html.has-consent-banner body > .site-footer {
-  padding-bottom: var(--consent-banner-space, 0px);
-}
-
-html.has-consent-banner body:not(:has(> .site-footer)) {
+   the reservation on the body.  One rule: :is() is forgiving, so a browser
+   without :has() still pads the footer. */
+html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer))) {
   padding-bottom: var(--consent-banner-space, 0px);
 }
 

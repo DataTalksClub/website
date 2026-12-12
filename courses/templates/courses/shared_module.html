@@ -176,14 +176,22 @@
         justify-content: space-between;
       }
 
-      .syllabus-topic-link {
+      /* The page's two title links (syllabus rows, homework/project cards)
+         share one ink treatment; only the syllabus row sets the weight. */
+      .syllabus-topic-link,
+      .module-work-card h3 a {
         color: var(--ink);
-        font-weight: 700;
         text-decoration: none;
       }
 
+      .syllabus-topic-link {
+        font-weight: 700;
+      }
+
       .syllabus-topic-link:hover,
-      .syllabus-topic-link:focus-visible {
+      .syllabus-topic-link:focus-visible,
+      .module-work-card h3 a:hover,
+      .module-work-card h3 a:focus-visible {
         text-decoration: underline;
         text-underline-offset: 0.2em;
       }
@@ -221,17 +229,6 @@
 
       .module-work-card h3 {
         font-size: 1.1rem;
-      }
-
-      .module-work-card h3 a {
-        color: var(--ink);
-        text-decoration: none;
-      }
-
-      .module-work-card h3 a:hover,
-      .module-work-card h3 a:focus-visible {
-        text-decoration: underline;
-        text-underline-offset: 0.2em;
       }
 
       .module-work-card .mono-note {

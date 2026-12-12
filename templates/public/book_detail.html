@@ -516,7 +516,9 @@
                               {% include "public/_person_chip.html" with person=reply.author|person_chip chip_role="Author of the book" %}
                             </p>
                           {% elif reply.role == "asker" %}
-                            <p class="book-speaker">{{ reply.name }} <span class="book-followup">· follow-up</span></p>
+                            <p class="book-speaker">
+                              {{ reply.name }} <span class="book-followup">· follow-up</span>
+                            </p>
                           {% else %}
                             <p class="book-speaker">{{ reply.name }}</p>
                           {% endif %}

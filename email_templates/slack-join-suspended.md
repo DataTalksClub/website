@@ -3,7 +3,7 @@ name: Slack account suspended (joined before approval)
 subject: "Your DataTalks.Club Slack account is suspended"
 ---
 
-Hi {{ user_name }},
+Hi{% if user_name %} {{ user_name }}{% endif %},
 
 You joined the DataTalks.Club Slack before your request to join was approved,
 so we have suspended your Slack account.

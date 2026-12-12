@@ -263,6 +263,10 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     # Per-visitor or live fragments.
     "content.public_views.event_banner": "live event banner fragment, short edge cache",
     "content.public_views.event_registration_count": "live registration count fragment",
+    "accounts.views.downloads.download_providers_fragment": (
+        "social sign-in buttons fragment for /resources/<slug>; short edge cache of its own, "
+        "private when no provider is configured"
+    ),
     # Pages whose render carries a CSRF form (never storable) or is owned
     # elsewhere; cheap, low-traffic templates.
     "core.views.newsletter": "newsletter form with a CSRF token",

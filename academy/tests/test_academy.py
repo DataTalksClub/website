@@ -311,7 +311,7 @@ class AcademyPageTests(TestCase):
         # A marked standalone link in the body is the shared secondary action.
         self.assertIn(
             '<p class="prose-action"><a class="cta cta-secondary interactive-lift" '
-            'href="https://example.invalid/apply" rel="noopener noreferrer">'
+            'rel="noopener noreferrer" href="https://example.invalid/apply">'
             "Synthetic body action</a></p>",
             content,
         )

@@ -131,15 +131,17 @@ def _faq_anchor_sample() -> dict[str, str]:
 
     The audit needs one real question with a stable anchor, not a particular
     one, so it takes the first question of the reviewed course rather than
-    naming a question that an upstream FAQ edit could retire.
+    naming a question that an upstream FAQ edit could retire.  The anchored
+    surface is the question's permalink -- its module page plus its fragment
+    (50a39843) -- because the course's FAQ home lists modules and forwards a
+    question fragment there only with JavaScript.
     """
 
     course = faq_course("ai-dev-tools-zoomcamp")
     assert course is not None, "the reviewed FAQ course is absent"
     question = faq_questions(course)[0]
     return {
-        "public_path": course["public_path"],
-        "question_id": question["id"],
+        "permalink": question["path"],
         "question": question["question"],
     }
 
@@ -383,7 +385,7 @@ def accessibility_environment() -> AccessibilityEnvironment:
         "course": Surface(public_course["public_path"]),
         "wiki-detail": Surface(wiki["public_path"]),
         "docs-detail": Surface("/docs/courses/ai-dev-tools-zoomcamp/getting-started/"),
-        "faq-anchor": Surface(f"{faq['public_path']}#{faq['question_id']}"),
+        "faq-anchor": Surface(faq["permalink"]),
         "wiki-results": Surface("/wiki?q=machine+learning"),
         "wiki-zero": Surface("/wiki?q=no-such-public-topic"),
         "wiki-graph": Surface("/wiki/graph"),

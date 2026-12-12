@@ -159,8 +159,12 @@ ALLOWED_UP_LINKS = {
     ("courses/templates/courses/registration_confirm.html", ">Back to registration"),
     ("courses/templates/courses/registration_resend_status.html", ">Back to registration"),
     ("courses/templates/courses/registration_fix_email_status.html", ">Back to registration"),
-    # Auth flow: the next step of the reset flow is signing in again.
-    ("accounts/templates/account/password_reset_done.html", ">Back to sign in"),
+    # Auth flow: the next step of the reset flow is signing in again (drawn by
+    # the shared ``core/_button.html`` include).
+    ("accounts/templates/account/password_reset_done.html", 'label="Back to sign in"'),
+    # A module homework split into steps (ed4a247d): the previous question of
+    # the same form, a step back in its order, not a way up the hierarchy.
+    ("courses/templates/courses/module_homework.html", "← Back to last question</a>"),
 }
 
 #: Sequence navigation that reads like a way back but is the previous step of a

@@ -313,9 +313,15 @@
         font-weight: 700;
       }
 
-      .event-register-who-email {
+      /* The registration card's small muted lines: the signed-in email and
+         the pending state's hints. */
+      .event-register-who-email,
+      .event-register-pending-hint {
         color: var(--muted);
         font-size: 0.9rem;
+      }
+
+      .event-register-who-email {
         overflow-wrap: anywhere;
       }
 
@@ -358,11 +364,6 @@
 
       .event-register-pending-to {
         overflow-wrap: anywhere;
-      }
-
-      .event-register-pending-hint {
-        color: var(--muted);
-        font-size: 0.9rem;
       }
 
       .event-register-resend {

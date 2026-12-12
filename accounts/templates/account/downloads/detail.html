@@ -38,7 +38,7 @@
   <div class="resource-hero">
     {% url 'resources' as resources_url %}
     {% breadcrumbs "Resources" resources_url resource.category_label resources_url|add:"#"|add:resource.category_anchor %}
-    <div class="registration-hero-body{% if resource.illustration_slug %} course-hero-with-art{% endif %}">
+    <div class="registration-hero-body{{ resource.illustration_slug|yesno:' course-hero-with-art,' }}">
       <div class="course-hero-copy">
         <h1 class="page-title">{{ resource.title }}</h1>
         {% if resource.page_lead %}
@@ -54,21 +54,23 @@
             <a
               class="cta cta-secondary interactive-lift"
               href="{{ outcome.file_url }}"
-              {% if not resource.has_custom_target %}download{% endif %}
+              {% if not resource.has_custom_target %}
+                download
+              {% endif %}
               data-resource-hero-cta
-            >{% if resource.has_custom_target %}Open again{% else %}Download again{% endif %}</a>
+            >{{ resource.has_custom_target|yesno:'Open again,Download again' }}</a>
           {% elif card_state == "repeat" %}
             <a
               class="cta cta-secondary interactive-lift"
               href="#get-pdf"
               data-resource-hero-cta
-            >{% if resource.has_custom_target %}Open again{% else %}Download again{% endif %}</a>
+            >{{ resource.has_custom_target|yesno:'Open again,Download again' }}</a>
           {% else %}
             <a
               class="cta cta-primary interactive-lift"
               href="#get-pdf"
               data-resource-hero-cta
-            >{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</a>
+            >{{ resource.has_custom_target|yesno:'Get the resource,Get the PDF' }}</a>
           {% endif %}
         </div>
       </div>

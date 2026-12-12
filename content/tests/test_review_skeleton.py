@@ -7,6 +7,7 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
@@ -480,6 +481,11 @@ class PublishedCatalogueTests(TestCase):
                     self.assertIn(parsed.scheme, {"http", "https"})
                     continue
                 if not parsed.path or parsed.path.startswith("/static/"):
+                    continue
+                # WhiteNoise serves the root icons (``/favicon.ico`` and the
+                # rest of ``WHITENOISE_ROOT``) before URL routing; such a link
+                # resolves only when the file is really there.
+                if (settings.WHITENOISE_ROOT / parsed.path.lstrip("/")).is_file():
                     continue
                 try:
                     resolve(parsed.path)

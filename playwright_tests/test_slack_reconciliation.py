@@ -51,9 +51,7 @@ def _shot(page, name):
 
 def _pending_member(snapshot, name, index):
     user = _person(name)
-    application = Application.objects.create(
-        user=user, who="Synthetic", work="Synthetic", what="Synthetic"
-    )
+    application = Application.objects.create(user=user)
     slack_id = f"URECONPW{index:03d}"
     membership = Membership.objects.create(user=user, slack_user_id=slack_id)
     RosterMember.objects.create(
@@ -77,9 +75,7 @@ def test_staff_previews_confirms_and_reads_back_reconciliation(page, live_server
         workspace_id=WORKSPACE, captured_at=timezone.now(), complete=True, is_baseline=True
     )
     applications = [_pending_member(snapshot, f"recon-pw-{width}-{n}", n) for n in range(3)]
-    Application.objects.create(
-        user=_person(f"recon-pw-none-{width}"), who="Synthetic", work="Synthetic", what="Synthetic"
-    )
+    Application.objects.create(user=_person(f"recon-pw-none-{width}"))
     staff = _person(f"recon-pw-staff-{width}", staff=True)
     staff.user_permissions.add(
         *Permission.objects.filter(

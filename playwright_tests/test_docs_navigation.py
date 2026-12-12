@@ -7,6 +7,7 @@ from community_base.knowledge_base.models import KnowledgeBasePage
 from playwright.sync_api import Browser, Page, expect
 
 from content.docs_presentation import (
+    DocsRailUnit,
     docs_body_without_primary_heading,
     docs_curriculum,
     docs_hub,
@@ -22,6 +23,12 @@ VIEWPORTS = (
     ({"width": 1440, "height": 900}, "desktop"),
     ({"width": 390, "height": 844}, "mobile"),
 )
+
+
+def _rail_link_count(units: tuple[DocsRailUnit, ...]) -> int:
+    """Links the rail draws: every row, plus the open group's own pages under it."""
+
+    return sum(1 + _rail_link_count(unit.children) for unit in units)
 
 
 def _assert_no_page_overflow(page: Page) -> None:
@@ -163,7 +170,7 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         rail = page.locator("#docs-rail")
         guide_rail = docs_rail(docs_navigation_tree(), "/docs/courses/ml-zoomcamp/curriculum/")
         assert guide_rail is not None
-        expect(rail.locator("a.rail-unit-link")).to_have_count(len(guide_rail.units))
+        expect(rail.locator("a.rail-unit-link")).to_have_count(_rail_link_count(guide_rail.units))
         expect(rail.locator('a[aria-current="page"]')).to_have_attribute(
             "href", "/docs/courses/ml-zoomcamp/curriculum/"
         )
@@ -200,7 +207,7 @@ def test_docs_system_hierarchy_and_responsive_evidence(
         rail = page.locator("#docs-rail")
         general_rail = docs_rail(docs_navigation_tree(), "/docs/general/guidelines/ai-usage/")
         assert general_rail is not None
-        expect(rail.locator("a.rail-unit-link")).to_have_count(len(general_rail.units))
+        expect(rail.locator("a.rail-unit-link")).to_have_count(_rail_link_count(general_rail.units))
         _assert_rail_shows_the_guide_without_a_click(page, viewport)
         # The edit link the page data always carried, drawn at last.
         expect(page.get_by_role("link", name="Edit this page on GitHub")).to_have_count(1)

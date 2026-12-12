@@ -174,6 +174,30 @@ GITHUB_COURSE_REPOSITORY_WEBHOOK_DATA = OperationData(
 )
 GITHUB_COURSE_REPOSITORY_WEBHOOK_OPERATION = operation(GITHUB_COURSE_REPOSITORY_WEBHOOK_DATA)
 
+ACCOUNTS_RESET_TEST_USER_RESPONSES = {
+    "200": response("Reset summary: deleted records per model, or not_found", JSON),
+    "400": INVALID_REQUEST_RESPONSE,
+    "403": schema_response(
+        "Staff token required, or the account is not allowlisted or is protected",
+        "Error",
+    ),
+}
+ACCOUNTS_RESET_TEST_USER_DATA = OperationData(
+    "api_accounts_reset_test_user",
+    ["Accounts"],
+    "Reset an allowlisted test account",
+    ACCOUNTS_RESET_TEST_USER_RESPONSES,
+    body=request_body(JSON),
+    description=(
+        "Staff only (`dtc accounts reset-test-user`). Deletes one allowlisted "
+        "test account and its related auth and test records so the same address "
+        'can sign up again. Body: {"email": "..."}. Refuses an address outside '
+        "the reset allowlist, staff and superuser accounts, and accounts linked "
+        "to an API principal. Idempotent: a second call reports not_found."
+    ),
+)
+ACCOUNTS_RESET_TEST_USER_OPERATION = operation(ACCOUNTS_RESET_TEST_USER_DATA)
+
 PROJECT_SUBMISSION_LINK_RESPONSES = {
     "200": response("Submission link before and after", JSON),
     "400": INVALID_REQUEST_RESPONSE,
@@ -281,5 +305,8 @@ DATA_PATHS_BY_URL_NAME = {
     },
     "api_github_course_repository_webhook": {
         "post": GITHUB_COURSE_REPOSITORY_WEBHOOK_OPERATION,
+    },
+    "api_accounts_reset_test_user": {
+        "post": ACCOUNTS_RESET_TEST_USER_OPERATION,
     },
 }

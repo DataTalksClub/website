@@ -14,32 +14,40 @@
   <h2 id="get-heading">Check your inbox</h2>
   <p class="resource-card-note">
     We sent one email to <strong>{{ submitted_email }}</strong> with a link that opens the
-    {% if resource.has_custom_target %}resource{% else %}PDF{% endif %}, and the link works for 7 days.
+    {{ resource.has_custom_target|yesno:'resource,PDF' }}, and the link works for 7 days.
   </p>
   <p class="resource-card-note">
     <a href="{{ resource.path }}?email=1#get-pdf">Use a different email</a>
   </p>
 
 {% elif card_state == "started" %}
-  <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+  <h2 id="get-heading">{{ resource.has_custom_target|yesno:'Get the resource,Get the PDF' }}</h2>
   <p class="resource-card-status">
-    <strong>{% if resource.has_custom_target %}Your resource is ready.{% else %}Your download has started.{% endif %}</strong>
+    <strong>{{ resource.has_custom_target|yesno:'Your resource is ready.,Your download has started.' }}</strong>
   </p>
   {% if outcome.file_url %}
     <a
       class="cta cta-secondary interactive-lift resource-card-cta"
       href="{{ outcome.file_url }}"
-      {% if not resource.has_custom_target %}download{% endif %}
+      {% if not resource.has_custom_target %}
+        download
+      {% endif %}
       data-resource-download-link
-      {% if auto_download %}data-auto-download="true"{% endif %}
-    >{% if resource.has_custom_target %}Open again{% else %}Download again{% endif %}</a>
+      {% if auto_download %}
+        data-auto-download="true"
+      {% endif %}
+    >{{ resource.has_custom_target|yesno:'Open again,Download again' }}</a>
   {% endif %}
   <p class="resource-card-note">
     It's saved in your account under <a href="{% url 'account_settings' %}#downloads">Downloads</a>.
   </p>
   {% if outcome.registration == "registered" and offer %}
     <p class="resource-card-note">
-      You're registered for the next cohort of {{ offer.course_title }}{% if offer.start_date_label %}, which starts {{ offer.start_date_label }}{% endif %}.
+      {% if offer.start_date_label %}
+        You're registered for the next cohort of {{ offer.course_title }}, which starts {{ offer.start_date_label }}.
+      {% else %}
+        You're registered for the next cohort of {{ offer.course_title }}.
+      {% endif %}
     </p>
     {% if offer.course_url %}
       <p class="resource-card-note">
@@ -54,7 +62,7 @@
   {% endif %}
 
 {% elif is_signed_in %}
-  <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+  <h2 id="get-heading">{{ resource.has_custom_target|yesno:'Get the resource,Get the PDF' }}</h2>
   <p class="resource-identity-pill">You're signed in as {{ viewer_email }}</p>
 
   {% if card_error %}
@@ -65,7 +73,7 @@
 
   {% if card_state == "repeat" and previous_download %}
     <p class="resource-card-note">
-      You got this {% if resource.has_custom_target %}resource{% else %}PDF{% endif %} on {{ previous_download.last_downloaded_at|date:"j M Y" }}.
+      You got this {{ resource.has_custom_target|yesno:'resource,PDF' }} on {{ previous_download.last_downloaded_at|date:"j M Y" }}.
     </p>
   {% elif card_state == "missing_profile" and missing_prompt %}
     <p class="resource-card-note">{{ missing_prompt }}</p>
@@ -111,15 +119,19 @@
 
   {% if card_state == "repeat" and offer and not already_registered %}
     <p class="resource-card-note">
-      The next cohort of {{ offer.course_title }}{% if offer.start_date_label %} starts {{ offer.start_date_label }}{% else %} is open{% endif %}.
+      {% if offer.start_date_label %}
+        The next cohort of {{ offer.course_title }} starts {{ offer.start_date_label }}.
+      {% else %}
+        The next cohort of {{ offer.course_title }} is open.
+      {% endif %}
       <a href="{{ offer.register_url }}">Register for the cohort</a>
     </p>
   {% endif %}
 
 {% else %}
-  <h2 id="get-heading">{% if resource.has_custom_target %}Get the resource{% else %}Get the PDF{% endif %}</h2>
+  <h2 id="get-heading">{{ resource.has_custom_target|yesno:'Get the resource,Get the PDF' }}</h2>
   <p class="resource-card-note">
-    Sign in and the {% if resource.has_custom_target %}resource opens{% else %}PDF downloads{% endif %} right away.
+    Sign in and the {{ resource.has_custom_target|yesno:'resource opens,PDF downloads' }} right away.
   </p>
 
   {% if resource.has_custom_target %}
@@ -143,7 +155,9 @@
     <details
       class="row-fold registration-email-fold"
       data-registration-email-fold
-      {% if email_fold_open or form.errors or form_error %}open{% endif %}
+      {% if email_fold_open or form.errors or form_error %}
+        open
+      {% endif %}
     >
       <summary class="row-fold-summary">
         <span class="row-fold-open">Or get it by email</span>

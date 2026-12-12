@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <svg
-   id="Слой_1"
-   data-name="Слой 1"
+   id="layer_1"
+   data-name="Layer 1"
    viewBox="0 0 230.49504 242.21077"
    version="1.1"
    sodipodi:docname="favicon_main.svg"
@@ -37,13 +37,13 @@
      inkscape:window-x="-9"
      inkscape:window-y="-9"
      inkscape:window-maximized="1"
-     inkscape:current-layer="Слой_1" />
+     inkscape:current-layer="layer_1" />
   <defs
      id="defs11">
     <style
-       id="style2">.cls-1{fill:url(#Безымянный_градиент_13);}</style>
+       id="style2">.cls-1{fill:url(#gradient_13);}</style>
     <linearGradient
-       id="Безымянный_градиент_13"
+       id="gradient_13"
        x1="13.63"
        y1="53.369999"
        x2="201.48"

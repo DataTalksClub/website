@@ -48,7 +48,9 @@
   id="{{ register_dialog_id }}"
   class="auth-dialog event-register-dialog"
   data-register-dialog
-  {% if register_outcome == "invalid_email" or register_outcome == "newsletter_required" %}data-register-auto-open{% endif %}
+  {% if register_outcome == "invalid_email" or register_outcome == "newsletter_required" %}
+    data-register-auto-open
+  {% endif %}
   aria-labelledby="{{ register_title_id }}"
 >
   <div class="auth-dialog-bar">

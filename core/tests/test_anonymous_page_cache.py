@@ -874,7 +874,7 @@ class SessionCookieVisitorTests(TestCase):
 
         anonymous = self._card(self.client)
         self.assertEqual(anonymous.status_code, 200)
-        self.assertContains(anonymous, "Register to join the event")
+        self.assertContains(anonymous, "Register for this event")
         self.assertContains(anonymous, "Log in to register")
         self.assertNotContains(anonymous, "You&#x27;re registered")
         self.assertNotContains(anonymous, "@example.invalid")

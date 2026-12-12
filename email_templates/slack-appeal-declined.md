@@ -3,7 +3,7 @@ name: Slack suspension appeal declined
 subject: "Your DataTalks.Club Slack appeal"
 ---
 
-Hi {{ user_name }},
+Hi{% if user_name %} {{ user_name }}{% endif %},
 
 The community team reviewed your appeal and could not approve it, so your
 DataTalks.Club Slack account stays suspended.

@@ -142,7 +142,7 @@ class CohortSetupTests(CourseDetailViewTestBase):
 
     def test_a_pending_slack_request_counts_and_a_refused_one_does_not(self):
         application = apps.get_model("slack_access", "Application")
-        row = application.objects.create(user=self.user, who="w", work="w", what="w")
+        row = application.objects.create(user=self.user)
         self.client.login(**credentials)
         self.assertIn("1 of 3 done", self.setup_card(self.page()))
 

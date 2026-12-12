@@ -5,9 +5,14 @@
   --page: var(--lavender);
 }
 
+/* One track that may shrink below its content: an implicit auto track grows
+   to the one-line breadcrumb trail's full width (a long event title), which
+   pushed the whole column past a phone viewport instead of letting the
+   trail cut its last crumb with an ellipsis. */
 .qna-column {
   display: grid;
   gap: var(--space-5);
+  grid-template-columns: minmax(0, 1fr);
   margin-inline: auto;
   max-width: var(--reading-width);
   width: 100%;

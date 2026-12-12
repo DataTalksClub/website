@@ -219,30 +219,35 @@ class InlineProfileTests(LearnerProfileGateTestBase):
 
 
 class ConfirmationBoundaryTests(LearnerProfileGateTestBase):
+    def set_profile_confirmed_at(self, confirmed_at):
+        """Complete the member's existing profile, confirmed at an exact instant.
+
+        ``answered_member`` already gave the member a profile row in ``setUp``,
+        so the boundary is written onto that row rather than a second one, and
+        the member is reloaded so the gate reads the row, not a cached relation.
+        """
+
+        LearnerProfile.objects.update_or_create(
+            user=self.user, defaults={**COMPLETE_PROFILE, "profile_confirmed_at": confirmed_at}
+        )
+        self.user = User.objects.get(pk=self.user.pk)
+
     def test_exactly_180_days_is_still_current(self):
         now = timezone.now()
-        LearnerProfile.objects.create(
-            user=self.user, **COMPLETE_PROFILE, profile_confirmed_at=now - timedelta(days=180)
-        )
+        self.set_profile_confirmed_at(now - timedelta(days=180))
 
         self.assertEqual(profile_gate_state(self.user, now=now), GATE_OK)
 
     def test_one_second_past_180_days_is_stale(self):
         now = timezone.now()
-        LearnerProfile.objects.create(
-            user=self.user,
-            **COMPLETE_PROFILE,
-            profile_confirmed_at=now - timedelta(days=180, seconds=1),
-        )
+        self.set_profile_confirmed_at(now - timedelta(days=180, seconds=1))
 
         self.assertEqual(profile_gate_state(self.user, now=now), GATE_STALE)
 
     @override_settings(LEARNER_PROFILE_CONFIRMATION_MAX_AGE_DAYS=30)
     def test_the_max_age_is_a_setting(self):
         now = timezone.now()
-        LearnerProfile.objects.create(
-            user=self.user, **COMPLETE_PROFILE, profile_confirmed_at=now - timedelta(days=31)
-        )
+        self.set_profile_confirmed_at(now - timedelta(days=31))
 
         self.assertEqual(profile_gate_state(self.user, now=now), GATE_STALE)
 

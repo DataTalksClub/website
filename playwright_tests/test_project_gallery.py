@@ -81,13 +81,14 @@ def test_family_project_gallery_shows_full_selected_filter_labels(
     family.save(update_fields=["title"])
     page.set_viewport_size({"width": 1366, "height": 900})
     cohort = family.cohorts.get().identifier
-    # One gallery: the picked course and cohort are GET filters on it.
-    path = f"{reverse('all_projects')}?course={family.slug}&cohort={cohort}&sort=recent"
+    # One gallery: the picked course and cohort are GET filters on it.  The
+    # filter bar is Course, Cohort and Project (946a232a removed Sort by).
+    path = f"{reverse('all_projects')}?course={family.slug}&cohort={cohort}"
     response = page.goto(f"{live_server.url}{path}")
     assert response is not None and response.status == 200
     expect(page.get_by_label("Course", exact=True)).to_have_value(family.slug)
     expect(page.get_by_label("Cohort", exact=True)).to_have_value(cohort)
-    expect(page.get_by_label("Sort by", exact=True)).to_have_value("recent")
+    expect(page.get_by_label("Sort by", exact=True)).to_have_count(0)
     page.evaluate("document.fonts.ready")
     for select in page.locator(".gallery-filter-bar select").all():
         assert select.evaluate(
@@ -104,7 +105,7 @@ def test_family_project_gallery_shows_full_selected_filter_labels(
 
 
 @pytest.mark.parametrize("width", [360, 768, 1366])
-def test_gallery_clear_link_and_hints_sit_under_the_filter_grid(
+def test_gallery_clear_link_sits_under_the_filter_grid(
     page: Page, live_server, project_gallery_data, width: int
 ) -> None:
     family, _, rows = project_gallery_data
@@ -114,25 +115,27 @@ def test_gallery_clear_link_and_hints_sit_under_the_filter_grid(
     cohort = course + f"&cohort={rows[0].project.course.identifier}"
     form = page.get_by_role("form", name="Filter learner projects")
     clear = form.get_by_role("link", name="Clear filters", exact=True)
-    hints = form.locator(".gallery-filter-hints")
 
-    for path, has_clear, hint_count in (
-        (catalog, False, 2),
-        (course, True, 1),
-        (cohort, True, 0),
-        (course + "&sort=unknown", True, 1),
-    ):
+    for path, has_clear in ((catalog, False), (course, True), (cohort, True)):
         page.goto(live_server.url + path)
         grid = form.locator(".gallery-filter-bar").bounding_box()
         assert grid is not None
         # Filters apply on change: with JavaScript there is no submit button.
         expect(form.get_by_role("button")).to_have_count(0)
+        # The bar is Course, Cohort and Project; the helper hints went with
+        # Sort by and the facet dropdowns (946a232a).
+        expect(form.locator(".gallery-filter-hints")).to_have_count(0)
 
         if width >= 768:
-            project = page.get_by_label("Project", exact=True).bounding_box()
-            sort = page.get_by_label("Sort by", exact=True).bounding_box()
-            assert project is not None and sort is not None
-            assert project["y"] == pytest.approx(sort["y"], abs=1)
+            # Three columns above 62rem, two up to it (site_gallery.html).
+            row = ("Course", "Cohort", "Project") if width > 992 else ("Course", "Cohort")
+            boxes = [page.get_by_label(label, exact=True).bounding_box() for label in row]
+            assert all(box is not None for box in boxes)
+            first = boxes[0]
+            assert first is not None
+            for box in boxes[1:]:
+                assert box is not None
+                assert box["y"] == pytest.approx(first["y"], abs=1)
 
         expect(clear).to_have_count(int(has_clear))
         below = grid["y"] + grid["height"]
@@ -141,17 +144,9 @@ def test_gallery_clear_link_and_hints_sit_under_the_filter_grid(
             assert secondary is not None
             assert secondary["x"] == pytest.approx(grid["x"], abs=1)
             assert secondary["y"] > below
-            below = secondary["y"] + secondary["height"]
 
-        expect(hints).to_have_count(int(hint_count > 0))
-        if hint_count:
-            expect(hints.locator("span")).to_have_count(hint_count)
-            help_row = hints.bounding_box()
-            assert help_row is not None
-            assert help_row["y"] >= below
-
-    page.goto(live_server.url + cohort + "&sort=recent")
-    page.get_by_label("Sort by", exact=True).focus()
+    page.goto(live_server.url + cohort)
+    page.get_by_label("Project", exact=True).focus()
     page.keyboard.press("Tab")
     expect(clear).to_be_focused()
     page.keyboard.press("Enter")
@@ -180,12 +175,14 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
         expect(page.get_by_role("heading", name="Projects", exact=True)).to_be_visible()
         # Owner feedback: no Reviews column; title-first Project cell.
         expect(page.locator(".gallery-table th", has_text="Reviews")).to_have_count(0)
-        expect(page.locator(".gallery-table th", has_text="Status")).to_have_count(1)
+        # The outcome column is "Result": a score label above the outcome
+        # pill (946a232a).
+        expect(page.locator(".gallery-table th", has_text="Result")).to_have_count(1)
         if width > 768:
             expect(page.get_by_role("columnheader", name="Project", exact=True)).to_be_visible()
-            expect(page.get_by_role("columnheader", name="Status", exact=True)).to_be_visible()
+            expect(page.get_by_role("columnheader", name="Result", exact=True)).to_be_visible()
         else:
-            expect(page.locator('.gallery-submission-row td[data-label="Status"]')).to_have_count(2)
+            expect(page.locator('.gallery-submission-row td[data-label="Result"]')).to_have_count(2)
         expect(page.locator(".gallery-submission-row")).to_have_count(2)
         # A submission with no repository link is never listed.
         expect(page.get_by_text("Repository link unavailable")).to_have_count(0)
@@ -207,8 +204,8 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
         )
         expect(page.get_by_label("Project", exact=True)).to_be_enabled()
         expect(page.locator(".gallery-submission-row")).to_have_count(2)
-        expect(page.locator(".gallery-status.is-passed")).to_have_text("Passed")
-        expect(page.locator(".gallery-status:not(.is-passed)")).to_have_text("Not passed")
+        expect(page.locator(".gallery-outcome.is-passed")).to_have_text("Passed")
+        expect(page.locator(".gallery-outcome:not(.is-passed)")).to_have_text("Not passed")
         page.get_by_label("Project", exact=True).select_option("capstone")
         expect(page.get_by_label("Project", exact=True)).to_have_value("capstone")
 
@@ -234,19 +231,27 @@ def test_project_gallery_dependency_table_and_statuses_in_both_themes(
 def test_gallery_invalid_filter_focus_and_targets_in_both_themes(
     page: Page, live_server, project_gallery_data, width: int
 ) -> None:
+    family, _, rows = project_gallery_data
     EVIDENCE.mkdir(parents=True, exist_ok=True)
     page.set_viewport_size({"width": width, "height": 900 if width == 1440 else 844})
-    gallery_url = f"{live_server.url}{reverse('all_projects')}"
+    # Sort is gone and an unknown cohort is dropped silently (owner,
+    # 2026-12-11); a project the picked cohort does not have is still refused.
+    cohort = rows[0].project.course.identifier
+    gallery_url = (
+        f"{live_server.url}{reverse('all_projects')}"
+        f"?course={family.slug}&cohort={cohort}&project=no-such-project"
+    )
     for theme in ("light", "dark"):
-        page.goto(gallery_url + "?sort=unknown")
+        page.goto(gallery_url)
         expect(page.locator(".a11y-error-summary")).to_be_focused()
         _set_theme(page, theme)
-        expect(page.get_by_label("Sort by", exact=True)).to_have_attribute("aria-invalid", "true")
-        error_link = page.locator('.a11y-error-summary a[href="#id_sort"]')
+        project = page.get_by_label("Project", exact=True)
+        expect(project).to_have_attribute("aria-invalid", "true")
+        error_link = page.locator('.a11y-error-summary a[href="#id_project"]')
         box = error_link.bounding_box()
         assert box is not None and box["height"] >= 44
         error_link.click()
-        expect(page.get_by_label("Sort by", exact=True)).to_be_focused()
+        expect(project).to_be_focused()
         assert axe_issues(page, f"project-gallery-invalid-{width}-{theme}") == []
         assert page.evaluate(
             "document.documentElement.scrollWidth === document.documentElement.clientWidth"
