@@ -987,7 +987,7 @@ def test_readiness_arriving_after_the_hard_deadline_is_rejected() -> None:
             health_url="https://dev.example/health/ready",
             expected_sha=SHA_B,
             expected_digest=DIGEST_B,
-            client=coolify,
+            client=coolify,  # type: ignore[arg-type]
             deployment_uuid="dep-1",
             timeout_seconds=240.0,
             queue_grace_seconds=300.0,
