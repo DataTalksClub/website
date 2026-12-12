@@ -1,5 +1,5 @@
 {% extends "account/auth_page.html" %}
-{% load accessibility static %}
+{% load accessibility design_system static %}
 
 {% block title %}
   <title>About you · DataTalks.Club</title>
@@ -108,21 +108,18 @@
       </div>
     {% endif %}
     <div class="entrance-actions">
-      <button
-        class="cta cta-primary interactive-lift"
-        type="submit"
-        {% if form.newsletter and not form.newsletter.value %}
-          data-newsletter-submit disabled aria-disabled="true"
-        {% elif form.newsletter %}
-          data-newsletter-submit
-        {% endif %}
-      >
-        {% if next_url and not onboarding %}
-          Save and continue
-        {% else %}
-          Finish registration
-        {% endif %}
-      </button>
+      {% if next_url and not onboarding %}
+        {% firstof "Save and continue" as welcome_submit_label %}
+      {% else %}
+        {% firstof "Finish registration" as welcome_submit_label %}
+      {% endif %}
+      {% if form.newsletter and not form.newsletter.value %}
+        {% button label=welcome_submit_label variant="primary" tag="button" type="submit" disabled=True aria_disabled="true" data_newsletter_submit=True %}
+      {% elif form.newsletter %}
+        {% button label=welcome_submit_label variant="primary" tag="button" type="submit" data_newsletter_submit=True %}
+      {% else %}
+        {% include "core/_button.html" with tag="button" type="submit" label=welcome_submit_label variant="primary" %}
+      {% endif %}
     </div>
   </form>
 {% endblock %}

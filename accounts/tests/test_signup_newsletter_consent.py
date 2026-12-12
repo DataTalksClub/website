@@ -72,7 +72,12 @@ class SignupNewsletterConsentTests(TestCase):
         self.assertTrue(page.context["form"].fields["newsletter"].required)
         self.assertContains(page, "unsubscribe anytime")
         self.assertContains(page, "Finish registration")
-        self.assertContains(page, "data-newsletter-submit disabled")
+        # The canonical button include renders `disabled` before the extra
+        # `data-*` attributes; the gate is the two attributes on one button.
+        self.assertRegex(
+            page.content.decode(),
+            r"<button(?=[^>]*data-newsletter-submit)(?=[^>]*\bdisabled\b)[^>]*>",
+        )
         self.assertNotContains(page, "Skip for now")
         self.assertNotContains(page, "Fill in these details once")
         self.assertNotContains(page, "By signing up you'll receive")

@@ -589,14 +589,6 @@
         text-underline-offset: 0.2em;
       }
 
-      /* The page's one primary action is "Explore free courses"; the closing
-         account signup is the ink button, edged in white so it reads on the
-         ink band in the light theme (in dark the ink token is the light one). */
-      .closing .cta-ink {
-        border-color: var(--on-ink);
-        box-shadow: none;
-      }
-
       /* ------------------------------------------------------------------ *
        * Narrow layout.  The mobile mockup is not the desktop page reflowed:
        * the hero drops its drawing, and the climb and events read as dashed
@@ -758,8 +750,9 @@
               DataTalks.Club is a community for learning data and AI by doing. Take free courses, build real projects, learn from practitioners, and connect with others in Slack.
             </p>
             <div class="hero-actions">
-              <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Explore free courses</a>
-              <a class="cta cta-secondary interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
+              {% url 'course_list' as home_courses_url %}
+              {% include "core/_button.html" with href=home_courses_url label="Explore free courses" variant="primary" %}
+              {% include "core/_button.html" with href=account_entry.landing_create_url label="Create free account" variant="secondary" %}
             </div>
           </div>
           <div class="hero-figure">
@@ -831,13 +824,9 @@
               {% if featured_build_items %}
                 <div class="featured-actions">
                   {% if featured_catalog_entry.family_path %}
-                    <a class="cta cta-primary interactive-lift" href="{{ featured_catalog_entry.family_path }}">
-                      Register free
-                    </a>
+                    {% include "core/_button.html" with href=featured_catalog_entry.family_path label="Register free" variant="primary" %}
                   {% endif %}
-                  <a class="cta cta-secondary interactive-lift" href="{{ featured_syllabus_path }}">
-                    View the syllabus
-                  </a>
+                  {% include "core/_button.html" with href=featured_syllabus_path label="View the syllabus" variant="secondary" %}
                 </div>
               {% endif %}
             </div>
@@ -860,13 +849,9 @@
             {% else %}
               <div class="featured-actions">
                 {% if featured_catalog_entry.family_path %}
-                  <a class="cta cta-primary interactive-lift" href="{{ featured_catalog_entry.family_path }}">
-                    Register free
-                  </a>
+                  {% include "core/_button.html" with href=featured_catalog_entry.family_path label="Register free" variant="primary" %}
                 {% endif %}
-                <a class="cta cta-secondary interactive-lift" href="{{ featured_syllabus_path }}">
-                  View the syllabus
-                </a>
+                {% include "core/_button.html" with href=featured_syllabus_path label="View the syllabus" variant="secondary" %}
               </div>
               <div class="featured-art" aria-hidden="true">
                 {% include "core/_course_illustration.html" with family_slug=featured_catalog_entry.family sizes="(max-width: 61.99rem) 1px, 216px" loading="lazy" only %}
@@ -1111,7 +1096,7 @@
               <a class="closing-link" href="{% url 'slack' %}">Slack</a>.
             </p>
           </div>
-          <a class="cta cta-ink interactive-lift" href="{{ account_entry.landing_create_url }}">Create free account</a>
+          {% include "core/_button.html" with href=account_entry.landing_create_url label="Create free account" variant="primary" %}
         </div>
       </section>
     </main>

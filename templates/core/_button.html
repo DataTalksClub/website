@@ -2,10 +2,22 @@
   Canonical action control (`core/_button.html`, also rendered by `{% button %}`
   from `{% load design_system %}`).
 
-  Pass `variant` as `primary`, `secondary`, or `subtle` (no rogue variants like
-  `cta-ink`). The default element is an anchor when `href` is given; pass
-  `tag="button"` (or omit `href` with `{% button %}`) for a form/control button.
-  Both elements deliberately produce the same `.cta cta-<variant>` class contract.
+  Pass `variant` as `primary`, `secondary`, `subtle`, or `text` (no rogue
+  variants like `cta-ink`). The default element is an anchor when `href` is
+  given; pass `tag="button"` (or omit `href` with `{% button %}`) for a
+  form/control button. The `primary`/`secondary`/`subtle` elements all produce
+  the same `.cta cta-<variant>` class contract.
+
+  `text` is the unstyled action: a submit or link that reads as running copy
+  (an underlined "Skip", a card's "×" dismiss) rather than a boxed call to
+  action. It renders `.cta-text` (a bare reset the caller's own classes finish
+  styling) instead of `.cta`, and it never adds `interactive-lift` itself —
+  pass it in `classes` when the original markup had it.
+
+  `icon_template` names a template drawn inside the control before the label
+  (the social providers' brand marks, `account/_provider_mark.html`, which
+  reads `provider_id` from the caller's context). The control keeps its flex
+  gap, so the mark and the words sit exactly as the raw markup drew them.
 
   `label_prefix` and `label_suffix` set an arrow on one side of the label (a
   previous/next link). Each is drawn as its own `.cta-affix` flex item beside a
@@ -16,7 +28,7 @@
 {% endcomment %}
 {% if tag == "button" %}
   <button
-    class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+    class="{% if variant == "text" %}cta-text{% else %}cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% endif %}{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
     {% if type %}type="{{ type }}"{% endif %}
     {% if id %}id="{{ id }}"{% endif %}
     {% if name %}name="{{ name }}"{% endif %}
@@ -33,10 +45,10 @@
         {{ attr_name }}="{{ attr_value }}"
       {% endif %}
     {% endfor %}
-  >{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</button>
+  >{% if icon_template %}{% include icon_template %}{% endif %}{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</button>
 {% else %}
   <a
-    class="cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
+    class="{% if variant == "text" %}cta-text{% else %}cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% endif %}{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"
     {% if id %}id="{{ id }}"{% endif %}
     {% if target %}target="{{ target }}"{% endif %}
     {% if rel %}rel="{{ rel }}"{% endif %}
@@ -51,5 +63,5 @@
         {{ attr_name }}="{{ attr_value }}"
       {% endif %}
     {% endfor %}
-    href="{{ href }}">{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</a>
+    href="{{ href }}">{% if icon_template %}{% include icon_template %}{% endif %}{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</a>
 {% endif %}

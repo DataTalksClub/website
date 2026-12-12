@@ -10,6 +10,7 @@
     11   error_prepare    file could not be prepared (request saved) + Try again
     12   error_failed     request failed (nothing saved) + Get the PDF
 {% endcomment %}
+{% load design_system %}
 {% if card_state == "check_inbox" %}
   <h2 id="get-heading">Check your inbox</h2>
   <p class="resource-card-note">
@@ -26,17 +27,13 @@
     <strong>{{ resource.has_custom_target|yesno:'Your resource is ready.,Your download has started.' }}</strong>
   </p>
   {% if outcome.file_url %}
-    <a
-      class="cta cta-secondary interactive-lift resource-card-cta"
-      href="{{ outcome.file_url }}"
-      {% if not resource.has_custom_target %}
-        download
-      {% endif %}
-      data-resource-download-link
-      {% if auto_download %}
-        data-auto-download="true"
-      {% endif %}
-    >{{ resource.has_custom_target|yesno:'Open again,Download again' }}</a>
+    {% if resource.has_custom_target %}
+      {% button "Open again" variant="secondary" href=outcome.file_url classes="resource-card-cta" data_resource_download_link=True %}
+    {% elif auto_download %}
+      {% button "Download again" variant="secondary" href=outcome.file_url classes="resource-card-cta" download=True data_resource_download_link=True data_auto_download="true" %}
+    {% else %}
+      {% button "Download again" variant="secondary" href=outcome.file_url classes="resource-card-cta" download=True data_resource_download_link=True %}
+    {% endif %}
   {% endif %}
   <p class="resource-card-note">
     It's saved in your account under <a href="{% url 'account_settings' %}#downloads">Downloads</a>.
@@ -147,9 +144,7 @@
       data-registration-login-url="{{ download_login_url }}"
     >
       <div class="registration-provider-choices">
-        <a class="cta cta-secondary interactive-lift provider-choice" href="{{ download_login_url }}">
-          Continue with Google, GitHub or Slack
-        </a>
+        {% include "core/_button.html" with href=download_login_url label="Continue with Google, GitHub or Slack" variant="secondary" classes="provider-choice" %}
       </div>
     </div>
     <details

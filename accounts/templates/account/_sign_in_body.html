@@ -11,6 +11,7 @@
   With no provider configured the social block, its divider and the
   privacy note are not drawn at all.
 {% endcomment %}
+{% load design_system %}
 {% if providers %}
   {% include "account/_social_provider_choices.html" with provider_list=providers provider_url_mode="provided" provider_container_class="auth-choices" %}
   {% if password_login_available %}
@@ -67,11 +68,7 @@
         >
       </div>
       <input type="hidden" name="next" value="{{ safe_next }}">
-      <button
-        class="cta cta-primary interactive-lift auth-submit"
-        type="submit"
-        data-busy-label="Signing in…"
-      >Sign in</button>
+      {% button "Sign in" variant="primary" tag="button" type="submit" classes="auth-submit" data_busy_label="Signing in…" %}
     </form>
   </section>
   {% if password_reset_url %}

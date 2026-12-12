@@ -1,5 +1,5 @@
 {% extends "account/auth_page.html" %}
-{% load breadcrumbs %}
+{% load breadcrumbs design_system %}
 {% comment %}
   The emailed link of the course download's Weekly signup.  Opening it only
   asks; the button confirms, so a mail scanner that follows links never
@@ -75,13 +75,11 @@
     <form method="post" action="{% url 'course_interest_confirm' %}" class="entrance-actions">
       {% csrf_token %}
       <input type="hidden" name="token" value="{{ token }}">
-      <button type="submit" class="cta cta-primary interactive-lift">
-        {% if state == "failed" %}
-          Try again
-        {% else %}
-          Yes, subscribe me
-        {% endif %}
-      </button>
+      {% if state == "failed" %}
+        {% include "core/_button.html" with tag="button" type="submit" label="Try again" variant="primary" %}
+      {% else %}
+        {% include "core/_button.html" with tag="button" type="submit" label="Yes, subscribe me" variant="primary" %}
+      {% endif %}
     </form>
   {% elif download_url %}
     {% comment %}
@@ -90,14 +88,15 @@
     {% endcomment %}
     <div class="entrance-actions">
       {% if custom_resource_target %}
-        <a class="cta cta-primary interactive-lift" href="{{ download_url }}">Get the resource</a>
+        {% include "core/_button.html" with href=download_url label="Get the resource" variant="primary" %}
       {% else %}
-        <a class="cta cta-primary interactive-lift" href="{{ download_url }}" download>Download the PDF</a>
+        {% button "Download the PDF" variant="primary" href=download_url download=True %}
       {% endif %}
     </div>
   {% elif state != "confirmed" or not course_slug %}
     <div class="entrance-actions">
-      <a class="cta cta-primary interactive-lift" href="{% url 'course_list' %}">Browse courses</a>
+      {% url 'course_list' as interest_courses_url %}
+      {% include "core/_button.html" with href=interest_courses_url label="Browse courses" variant="primary" %}
     </div>
   {% endif %}
 {% endblock %}

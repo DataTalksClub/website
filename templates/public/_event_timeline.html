@@ -1,4 +1,4 @@
-{% load people %}
+{% load people design_system %}
 {% comment %}
   Events as the /events timeline: the rail carries each day ("Nov 30" over
   "Monday, 2025", or "Tomorrow" over "Nov 30 · Mon"), and the soft
@@ -153,10 +153,7 @@
                 <form method="post" class="series-skip"
                       action="{% url 'event-series-skip' slug=series.slug public_id=event.public_id %}">
                   {% csrf_token %}
-                  <button type="submit" class="cta cta-secondary cta-compact interactive-lift"
-                          aria-label="Skip this session: {{ event.title }}">
-                    Skip this session
-                  </button>
+                  {% button "Skip this session" variant="secondary" compact=True tag="button" type="submit" aria_label="Skip this session: "|add:event.title %}
                 </form>
               {% endif %}
               {% if event.cohort or event.series and not hide_series_chip %}

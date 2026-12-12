@@ -51,26 +51,15 @@
         </div>
         <div class="resource-hero-actions">
           {% if card_state == "started" and outcome.file_url %}
-            <a
-              class="cta cta-secondary interactive-lift"
-              href="{{ outcome.file_url }}"
-              {% if not resource.has_custom_target %}
-                download
-              {% endif %}
-              data-resource-hero-cta
-            >{{ resource.has_custom_target|yesno:'Open again,Download again' }}</a>
+            {% if resource.has_custom_target %}
+              {% button "Open again" variant="secondary" href=outcome.file_url data_resource_hero_cta=True %}
+            {% else %}
+              {% button "Download again" variant="secondary" href=outcome.file_url download=True data_resource_hero_cta=True %}
+            {% endif %}
           {% elif card_state == "repeat" %}
-            <a
-              class="cta cta-secondary interactive-lift"
-              href="#get-pdf"
-              data-resource-hero-cta
-            >{{ resource.has_custom_target|yesno:'Open again,Download again' }}</a>
+            {% button label=resource.has_custom_target|yesno:"Open again,Download again" variant="secondary" href="#get-pdf" data_resource_hero_cta=True %}
           {% else %}
-            <a
-              class="cta cta-primary interactive-lift"
-              href="#get-pdf"
-              data-resource-hero-cta
-            >{{ resource.has_custom_target|yesno:'Get the resource,Get the PDF' }}</a>
+            {% button label=resource.has_custom_target|yesno:"Get the resource,Get the PDF" variant="primary" href="#get-pdf" data_resource_hero_cta=True %}
           {% endif %}
         </div>
       </div>

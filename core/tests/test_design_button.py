@@ -64,6 +64,28 @@ class CanonicalButtonTests(SimpleTestCase):
         assert "data-flag" in html
         assert "data-off" not in html
 
+    def test_text_variant_renders_unstyled_reset_without_cta_or_lift(self) -> None:
+        html = _render(
+            "{% load design_system %}"
+            '{% button label="Skip" type="submit" variant="text" '
+            'classes="checklist-skip interactive-lift" aria_label="Skip: step" %}'
+        )
+        assert "<button" in html
+        assert 'class="cta-text checklist-skip interactive-lift"' in html
+        assert "cta cta-" not in html
+        assert "interactive-lift cta" not in html
+        assert ">Skip</button>" in html
+
+    def test_icon_template_is_drawn_before_the_label(self) -> None:
+        html = _render(
+            '{% include "core/_button.html" with tag="button" type="submit" '
+            'label="Continue with GitHub" variant="secondary" '
+            'icon_template="account/_provider_mark.html" provider_id="github" only %}'
+        )
+        assert "<button" in html
+        assert "provider-mark" in html
+        assert html.index("provider-mark") < html.index("Continue with GitHub")
+
     def test_button_tag_rejects_non_canonical_variants(self) -> None:
         for bad_variant in ("ink", "dark", "danger", "ghost"):
             with pytest.raises(TemplateSyntaxError, match="Unsupported button variant"):

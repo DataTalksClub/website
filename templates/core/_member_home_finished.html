@@ -3,6 +3,7 @@
   total score when scored, the certificate link when present, and a
   "Register for the next edition" action when the family offers one.
 {% endcomment %}
+{% load design_system %}
 {% if finished_cards %}
   <section class="member-home-section" aria-labelledby="finished-courses-heading">
     <div class="band-head">
@@ -30,12 +31,11 @@
               <form method="post" action="{% url 'continue_self_paced' card.cohort.pk %}">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                <button type="submit" class="cta cta-compact cta-primary interactive-lift" data-continue-self-paced>Continue self-paced and join the next cohort</button>
+                {% button "Continue self-paced and join the next cohort" variant="primary" compact=True tag="button" type="submit" data_continue_self_paced=True %}
               </form>
             {% elif card.next_edition_campaign %}
-              <a class="cta cta-compact cta-primary interactive-lift" href="{% url 'registration_campaign' card.next_edition_campaign.slug %}">
-                Register for the next edition
-              </a>
+              {% url 'registration_campaign' card.next_edition_campaign.slug as next_edition_url %}
+              {% include "core/_button.html" with href=next_edition_url label="Register for the next edition" variant="primary" compact=True %}
             {% endif %}
           </div>
         </div>

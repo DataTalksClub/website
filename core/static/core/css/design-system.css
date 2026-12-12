@@ -1986,6 +1986,17 @@ body:has(main > .band-ink:last-child) .site-footer {
   color: var(--ink);
 }
 
+/* The unstyled action (`{% button %}` / `core/_button.html` variant "text"):
+   a submit or link that reads as running copy (an underlined "Skip", a card's
+   "×" dismiss) rather than a boxed call to action.  A bare reset the caller's
+   own classes finish styling — equal or weaker than every current caller, so
+   the caller's colours and decorations always win. */
+.cta-text {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
 /* --- interaction -------------------------------------------------- *
  *
  * One quiet, motionless hover for everything clickable (owner 2026-12-09:
@@ -5725,15 +5736,8 @@ select.form-control.is-invalid {
   }
 }
 
-/* CTA additions: the ink-and-bubble pair from the 6-series pages, a
-   low-emphasis action with no resting fill, and a compact size for row
-   actions (Register buttons in list rows). */
-.cta-ink {
-  background: var(--ink);
-  box-shadow: var(--shadow-cta-bubble);
-  color: var(--cream);
-}
-
+/* CTA additions: a low-emphasis action with no resting fill, and a compact
+   size for row actions (Register buttons in list rows). */
 .cta-subtle,
 #learning-in-public-links-container .cta-secondary,
 .project-toolbar .cta-secondary {

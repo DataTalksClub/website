@@ -44,8 +44,9 @@ CORE_STYLESHEET = "core/css/design-system.css"
 
 #: The only button variants the design system allows through `core/_button.html`
 #: and `{% button %}`.  Rogue variants like ``cta-ink`` or ``btn-dark`` are
-#: rejected so button styling stays consistent across the site.
-CANONICAL_BUTTON_VARIANTS: frozenset[str] = frozenset({"primary", "secondary", "subtle"})
+#: rejected so button styling stays consistent across the site.  ``text`` is
+#: the unstyled action (a submit that reads as running copy, never a box).
+CANONICAL_BUTTON_VARIANTS: frozenset[str] = frozenset({"primary", "secondary", "subtle", "text"})
 _ALLOWED_BUTTON_TAGS: frozenset[str] = frozenset({"a", "button"})
 _FORBIDDEN_BUTTON_ATTRS: frozenset[str] = frozenset({"class", "style"})
 _VALID_ATTR_NAME_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9:_-]*$")
@@ -185,18 +186,24 @@ def button(
     extra_class: str = "",
     label_prefix: str = "",
     label_suffix: str = "",
+    icon_template: str = "",
     attrs: Mapping[str, object] | None = None,
     **extra_kwargs: object,
 ) -> dict[str, object]:
     """Render the canonical button control through ``templates/core/_button.html``.
 
-    Enforces the three canonical variants (``primary``, ``secondary``, ``subtle``),
-    renders ``<a>`` when ``href`` is provided and ``<button>`` otherwise (unless
-    ``tag`` is given explicitly), and rejects rogue variant classes or inline
-    ``style`` attributes.
+    Enforces the canonical variants (``primary``, ``secondary``, ``subtle``,
+    ``text``), renders ``<a>`` when ``href`` is provided and ``<button>``
+    otherwise (unless ``tag`` is given explicitly), and rejects rogue variant
+    classes or inline ``style`` attributes.
 
     ``label_prefix`` and ``label_suffix`` set an arrow on one side of the label,
     each drawn as its own ``.cta-affix`` flex item beside a ``.cta-label``.
+
+    ``icon_template`` names a template drawn inside the control before the label
+    (the social providers' brand marks); it reads whatever the caller passes in
+    the context.  ``text`` renders the unstyled ``.cta-text`` reset instead of
+    ``.cta`` and never adds ``interactive-lift`` itself.
     """
 
     if variant not in CANONICAL_BUTTON_VARIANTS:
@@ -225,6 +232,7 @@ def button(
         "label": label,
         "label_prefix": label_prefix,
         "label_suffix": label_suffix,
+        "icon_template": icon_template,
         "variant": variant,
         "href": href,
         "tag": resolved_tag,

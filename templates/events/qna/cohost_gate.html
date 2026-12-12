@@ -22,7 +22,7 @@
         <input id="passcode" class="field-input" name="passcode" autocomplete="one-time-code" required>
       </div>
       <div class="qna-form-actions">
-        <button type="submit" class="cta cta-primary cta-compact interactive-lift">Continue</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Continue" variant="primary" compact=True %}
       </div>
     </form>
   </section>

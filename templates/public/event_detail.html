@@ -761,7 +761,7 @@
                   <div class="event-register-body">
                     <p class="event-episode-number">Season {{ episode.season }} · Episode {{ episode.episode }}</p>
                     <p class="event-episode-title">{{ episode.title }}</p>
-                    <a class="cta cta-primary cta-compact interactive-lift" href="{{ episode.public_path }}">Listen to the episode</a>
+                    {% include "core/_button.html" with href=episode.public_path label="Listen to the episode" variant="primary" compact=True %}
                   </div>
                 </section>
               {% endif %}
@@ -1152,7 +1152,7 @@
                       <h2 id="event-recording-heading" class="event-register-title">Watch the recording</h2>
                     </div>
                     <p class="event-register-greeting">Sign in or create a free DataTalks.Club account to watch this event's recording.</p>
-                    <a class="cta cta-primary interactive-lift event-register-submit" href="{{ account_login_url }}">Sign in to watch</a>
+                    {% include "core/_button.html" with href=account_login_url label="Sign in to watch" variant="primary" classes="event-register-submit" %}
                   </div>
                 </section>
               {% endif %}

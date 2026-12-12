@@ -52,7 +52,7 @@
         </div>
       {% endif %}
       <div class="qna-form-actions">
-        <button type="submit" class="cta cta-primary cta-compact interactive-lift">Submit question</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Submit question" variant="primary" compact=True %}
       </div>
       <p id="qna-form-error" class="a11y-error qna-error" role="alert">{{ form_error }}</p>
     </form>

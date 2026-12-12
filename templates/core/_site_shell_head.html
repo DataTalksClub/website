@@ -55,7 +55,7 @@
       </span>
       <form method="post" action="{% url 'stop_impersonating' %}">
         {% csrf_token %}
-        <button type="submit" class="impersonation-return-button interactive-lift">Return to admin account</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Return to admin account" variant="secondary" compact=True %}
       </form>
     </div>
   </div>
@@ -263,9 +263,8 @@
         Confirm your email to keep receiving course updates and the newsletter.
       </p>
       <div class="email-confirm-banner-actions">
-        <a class="email-confirm-banner-cta" href="{% url 'account_email_verification_sent' %}">
-          Resend confirmation email
-        </a>
+        {% url 'account_email_verification_sent' as email_banner_resend_url %}
+        {% include "core/_button.html" with href=email_banner_resend_url label="Resend confirmation email" variant="secondary" compact=True %}
         <a class="email-confirm-banner-help" href="/docs/general/email-verification/">
           Haven't received it?
         </a>

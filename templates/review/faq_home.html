@@ -147,9 +147,7 @@
                     {{ course.question_count }} question{{ course.question_count|pluralize }}
                   </p>
                 </div>
-                <a class="cta cta-compact cta-secondary faq-course-action interactive-lift" href="{{ course.public_path }}">
-                  Course FAQ
-                </a>
+                {% include "core/_button.html" with href=course.public_path label="Course FAQ" variant="secondary" compact=True classes="faq-course-action" %}
               </article>
             {% empty %}
               <p class="faq-empty">No FAQ courses are currently available.</p>

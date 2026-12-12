@@ -149,7 +149,7 @@ _INPUT_SUBMIT_TYPE_ATTR_RE = re.compile(
     re.IGNORECASE,
 )
 _COVERED_BUTTON_CLASS_RE = re.compile(
-    r"""\bclass\s*=\s*['"][^'"]*(?:\bcta\b|\bbtn\b|btn-|cta-ink)[^'"]*['"]""",
+    r"""\bclass\s*=\s*['"][^'"]*(?:\bcta\b|\bbtn\b|btn-|cta-ink|dk-button)[^'"]*['"]""",
     re.IGNORECASE,
 )
 #: Templates where a submit control can never go through ``core/_button.html``:
@@ -606,7 +606,7 @@ def _scan_template(
                     line=line_no,
                     message=(
                         f"Non-canonical button class '{rogue.group(1)}'; "
-                        "use variant='primary' | 'secondary' | 'subtle'."
+                        "use variant='primary' | 'secondary' | 'subtle' | 'text'."
                     ),
                     snippet=_snippet_at(raw_lines, line_no),
                 )
@@ -622,7 +622,7 @@ def _scan_template(
                     line=line_no,
                     message=(
                         "Non-canonical button class 'btn'; "
-                        "use variant='primary' | 'secondary' | 'subtle'."
+                        "use variant='primary' | 'secondary' | 'subtle' | 'text'."
                     ),
                     snippet=_snippet_at(raw_lines, line_no),
                 )

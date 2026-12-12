@@ -1,3 +1,4 @@
+{% load design_system %}
 {% comment %}
   The referral rule of a gated event, inside the Registration card
   (`events.registration_rules.rule_prompt`).  Everyone reads the rule; a
@@ -55,14 +56,9 @@
       {% include "courses/_invite_link.html" with invite_link=rule.invite_link invite_primary=True %}
     {% elif rule.course_url %}
       <p class="event-register-offer">Register for the course first to get your personal invite link.</p>
-      <a class="cta cta-primary cta-compact event-register-submit interactive-lift" href="{{ rule.course_url }}">Register for the course</a>
+      {% include "core/_button.html" with href=rule.course_url label="Register for the course" variant="primary" compact=True classes="event-register-submit" %}
     {% endif %}
   {% endif %}
 {% else %}
-  <a
-    class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
-    href="{{ account_login_url }}"
-    aria-haspopup="dialog"
-    data-dialog-title="Log in to register"
-  >Log in to register</a>
+  {% button "Log in to register" variant="primary" compact=True href=account_login_url classes="event-register-submit event-register-login-toggle" aria_haspopup="dialog" data_dialog_title="Log in to register" %}
 {% endif %}

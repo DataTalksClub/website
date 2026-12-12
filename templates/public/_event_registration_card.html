@@ -1,4 +1,4 @@
-{% load accessibility %}
+{% load accessibility design_system %}
 {% comment %}
   The event page's registration row (intake 7e1c92f6).  The page renders it
   inline; ``/events/<id>/registration-card`` renders it alone, for a signed-out
@@ -63,7 +63,7 @@
               <strong>Want one-click registration next time?</strong>
             </p>
             {% endspaceless %}
-            <button type="submit" class="cta cta-primary cta-compact event-register-submit interactive-lift">Create my free account</button>
+            {% include "core/_button.html" with tag="button" type="submit" label="Create my free account" variant="primary" compact=True classes="event-register-submit" %}
             <p class="event-register-quick-as">
               as
               <strong>{{ email_registration.email }}</strong>
@@ -78,12 +78,7 @@
           </form>
         {% elif email_registration.quick_account == "exists" %}
           <p class="event-register-offer">You already have an account.</p>
-          <a
-            class="cta cta-primary cta-compact event-register-submit event-register-login-toggle interactive-lift"
-            href="{{ account_login_url }}"
-            aria-haspopup="dialog"
-            data-dialog-title="Log in"
-          >Log in</a>
+          {% button "Log in" variant="primary" compact=True href=account_login_url classes="event-register-submit event-register-login-toggle" aria_haspopup="dialog" data_dialog_title="Log in" %}
         {% else %}
           <p class="event-register-offer">
             Want one-click registration next time?
@@ -131,7 +126,7 @@
         {% if registered != "resend_limit" %}
           <form method="post" action="{{ event.public_path }}/register/resend" class="event-register-resend">
             {% csrf_token %}
-            <button type="submit" class="cta cta-secondary cta-compact interactive-lift">Resend email</button>
+            {% include "core/_button.html" with tag="button" type="submit" label="Resend email" variant="secondary" compact=True %}
           </form>
         {% endif %}
       </div>

@@ -44,11 +44,14 @@
   {% endcomment %}
   <section class="card ready-card" aria-labelledby="next-heading">
     {% if outcome.file_ready %}
-      {% if resource.has_custom_target %}
-        <a class="cta cta-primary ready-action interactive-lift" href="{% url 'download_file' resource.slug %}?token={{ file_token|urlencode }}">Get the resource</a>
-      {% else %}
-        <a class="cta cta-primary ready-action interactive-lift" href="{% url 'download_file' resource.slug %}?token={{ file_token|urlencode }}" download>Download the PDF</a>
-      {% endif %}
+      {% url 'download_file' resource.slug as download_file_url %}
+      {% with download_token=file_token|urlencode %}
+        {% if resource.has_custom_target %}
+          {% include "core/_button.html" with href=download_file_url|add:"?token="|add:download_token label="Get the resource" variant="primary" classes="ready-action" %}
+        {% else %}
+          {% button "Download the PDF" variant="primary" href=download_file_url|add:"?token="|add:download_token download=True classes="ready-action" %}
+        {% endif %}
+      {% endwith %}
       <p class="mono-note">The link works for 7 days.</p>
       <h2 id="next-heading">What happens next</h2>
     {% else %}

@@ -11,8 +11,8 @@
   </div>
   <p class="qna-event">Studio / co-host · {{ event.title }}</p>
   <div class="qna-host-actions">
-    <a class="cta cta-secondary cta-compact interactive-lift" href="{{ qna.present_url }}">Presentation view</a>
-    <a class="cta cta-secondary cta-compact interactive-lift" href="{{ qna.share_url }}">Participant view</a>
+    {% include "core/_button.html" with href=qna.present_url label="Presentation view" variant="secondary" compact=True %}
+    {% include "core/_button.html" with href=qna.share_url label="Participant view" variant="secondary" compact=True %}
   </div>
   <p id="qna-connection" class="qna-connection" role="status" hidden></p>
 {% endblock %}

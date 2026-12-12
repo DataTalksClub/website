@@ -57,11 +57,11 @@
                   {% csrf_token %}
                   <input type="hidden" name="next" value="{{ request.get_full_path }}">
                   {% if card.self_paced.rolled_into %}
-                    <button type="submit" name="action" value="stay" class="your-course-invite-copy" aria-label="Stay self-paced in {{ card.cohort.course.title }}">Stay self-paced</button>
+                    {% include "core/_button.html" with tag="button" type="submit" name="action" value="stay" label="Stay self-paced" variant="text" classes="your-course-invite-copy" aria_label="Stay self-paced in "|add:card.cohort.course.title %}
                   {% elif card.self_paced.rollover %}
-                    <button type="submit" name="action" value="off" class="your-course-invite-copy" aria-label="Change: don't move me into the next {{ card.cohort.course.title }} cohort">Change</button>
+                    {% include "core/_button.html" with tag="button" type="submit" name="action" value="off" label="Change" variant="text" classes="your-course-invite-copy" aria_label="Change: don't move me into the next "|add:card.cohort.course.title|add:" cohort" %}
                   {% else %}
-                    <button type="submit" name="action" value="on" class="your-course-invite-copy" aria-label="Change: move me into the next {{ card.cohort.course.title }} cohort">Change</button>
+                    {% include "core/_button.html" with tag="button" type="submit" name="action" value="on" label="Change" variant="text" classes="your-course-invite-copy" aria_label="Change: move me into the next "|add:card.cohort.course.title|add:" cohort" %}
                   {% endif %}
                 </form>
               {% endif %}

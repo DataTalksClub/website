@@ -28,7 +28,7 @@
       <form class="entrance-form" method="post" action="{% url 'account_confirm_email' confirmation.key %}">
         {% csrf_token %}
         {{ redirect_field }}
-        <button class="cta cta-primary interactive-lift auth-submit" type="submit">Confirm my email</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Confirm my email" variant="primary" classes="auth-submit" %}
       </form>
     {% else %}
       <p>
@@ -36,8 +36,10 @@
         account. Sign in to that account, or reset its password.
       </p>
       <div class="entrance-actions">
-        <a class="cta cta-primary interactive-lift" href="{% url 'login' %}">Sign in</a>
-        <a class="cta cta-secondary interactive-lift" href="{% url 'account_reset_password' %}">Reset password</a>
+        {% url 'login' as email_confirm_login_url %}
+        {% url 'account_reset_password' as email_confirm_reset_url %}
+        {% include "core/_button.html" with href=email_confirm_login_url label="Sign in" variant="primary" %}
+        {% include "core/_button.html" with href=email_confirm_reset_url label="Reset password" variant="secondary" %}
       </div>
     {% endif %}
   {% else %}
@@ -46,7 +48,8 @@
       email and password and we will send you a fresh link.
     </p>
     <div class="entrance-actions">
-      <a class="cta cta-primary interactive-lift" href="{% url 'login' %}">Sign in</a>
+      {% url 'login' as email_confirm_expired_login_url %}
+      {% include "core/_button.html" with href=email_confirm_expired_login_url label="Sign in" variant="primary" %}
     </div>
   {% endif %}
 {% endblock %}

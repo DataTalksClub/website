@@ -1495,22 +1495,20 @@ class HomepageDesignReviewTests(TestCase):
 
     def test_homepage_ctas_use_canonical_primary_and_secondary_styles(self) -> None:
         body = self.home.split("</style>", 1)[1]
-        self.assertEqual(
-            sorted(
-                {
-                    label.strip()
-                    for label in re.findall(r'<a class="cta cta-primary[^"]*"[^>]*>([^<]*)<', body)
-                }
-            ),
-            ["Explore free courses", "Register free"],
-        )
-        self.assertRegex(
-            body, r'<a class="cta cta-secondary[^"]*" href="\{\{ featured_syllabus_path \}\}">'
-        )
+        # No raw call-to-action markup bypasses the canonical include.
+        self.assertNotRegex(body, r'<(a|button)[^>]*class="[^"]*\bcta\b')
+        for label in (
+            "Explore free courses",
+            "Create free account",
+            "Register free",
+            "View the syllabus",
+        ):
+            self.assertIn(label, body)
+        self.assertIn('{% include "core/_button.html" with', body)
         response = self.client.get(reverse("home"))
         self.assertContains(
             response,
-            f'<a class="cta cta-ink interactive-lift" href="{reverse("account_signup")}">'
+            f'<a class="cta cta-primary interactive-lift" href="{reverse("account_signup")}">'
             "Create free account</a>",
             html=True,
         )

@@ -886,10 +886,13 @@ to this document — do not fork it locally.
   canonical button control**: either `{% button ... %}` (from `{% load design_system %}`)
   or `{% include "core/_button.html" with ... only %}`. Both render the exact same
   `templates/core/_button.html` markup (`.cta cta-<variant> interactive-lift`, `--border-strong`,
-  `--radius-control`, `--shadow-cta`, `min-height: 3.25rem`). Only three canonical
+  `--radius-control`, `--shadow-cta`, `min-height: 3.25rem`). Four canonical
   variants are allowed: `primary` (green, white text), `secondary` (card surface, ink
-  text), and `subtle` (transparent), plus optional `compact=True` (`.cta-compact`,
-  row-sized: `min-height: 2.75rem`). Do **not** write raw `<a class="cta...">` or
+  text), `subtle` (transparent) and `text` (unstyled running copy: an underlined
+  "Skip", a card's "×" dismiss — renders `.cta-text`, never `.cta`, and never adds
+  `interactive-lift` itself), plus optional `compact=True` (`.cta-compact`,
+  row-sized: `min-height: 2.75rem`). `icon_template` names a template drawn inside
+  the control before the label (the social providers' brand marks). Do **not** write raw `<a class="cta...">` or
   `<button class="cta...">` tags, bare `<button type="submit">` / `<input
   type="submit">` controls, inline button styles, rogue variants such as
   `.cta-ink` or `.btn-dark`, or non-interactive status/badge/pill/chip selectors

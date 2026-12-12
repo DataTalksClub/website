@@ -1,4 +1,4 @@
-{% load accessibility %}
+{% load accessibility design_system %}
 {% comment %}
   THE signup / registration form (Alexey 2026-12-09: "use the same form as
   everywhere ... the approved one from course registrations").  Every lead
@@ -75,12 +75,11 @@
   {% endfor %}
   {% if fineprint %}<p class="registration-fineprint">{{ fineprint }}</p>{% endif %}
   <div class="registration-actions">
-    <button
-      class="cta {% if submit_style == 'secondary' %}cta-secondary{% else %}cta-primary{% endif %} registration-submit-button interactive-lift"
-      type="submit"
-      {% if busy_label %}data-busy-label="{{ busy_label }}"{% endif %}
-      data-registration-submit
-    >{{ submit_label|default:"Submit" }}</button>
+    {% if submit_style == "secondary" %}
+      {% button label=submit_label|default:"Submit" variant="secondary" tag="button" type="submit" classes="registration-submit-button" data_busy_label=busy_label data_registration_submit=True %}
+    {% else %}
+      {% button label=submit_label|default:"Submit" variant="primary" tag="button" type="submit" classes="registration-submit-button" data_busy_label=busy_label data_registration_submit=True %}
+    {% endif %}
   </div>
   {% if footnote %}<p class="registration-fineprint">{{ footnote }}</p>{% endif %}
 </form>
