@@ -180,6 +180,7 @@ def test_graph_is_valid_deterministic_and_preserves_reviewed_closures() -> None:
             "accounts",
             "api",
             "core",
+            "courses",
             "management_api",
             "management_auth",
             "slack_access",
