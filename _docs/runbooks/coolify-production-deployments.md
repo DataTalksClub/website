@@ -153,7 +153,8 @@ deploys reached the exact SHA/digest a few seconds after a fixed 240s deadline
 and failed certification although every application gate was green.
 `wait_for_health_convergence` can keep its **execution** budget but not charge time in
 which every watched deployment is still `queued`, up to `DEV_QUEUE_GRACE_SECONDS`
-(300s). The hard deadline is therefore at most budget + 300s after the
+(300s). The hard deadline is therefore at most budget + 300s (with the 600s
+`deploy_dev` budget, at most 900s) after the
 deploy request, and it never moves past that: a readiness answer that arrives
 after it (the probe blocks) is rejected too, and a Coolify status request
 that blocks past it stops the loop before any readiness probe starts. Unchanged: readiness still needs
@@ -161,7 +162,8 @@ the exact `source_sha` and `image_digest` from `/health/ready`; a `failed` or
 `cancelled` Coolify deployment still fails at once, queued or not; certification
 stays fail-closed and the `<=1m` dev performance SLO is measured separately and
 is not relaxed. `promote-prod` passes no grace, so production keeps its fixed
-deadline. If a deploy that was never `queued` still misses the budget, the cause is
+deadline, and the same late-answer and status-call stops apply to it too: a
+matching readiness answer arriving after that deadline is rejected. If a deploy that was never `queued` still misses the budget, the cause is
 boot time, not the queue: do not raise the budget, investigate the boot.
 
 ### Superseded staging runs
