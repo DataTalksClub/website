@@ -1,7 +1,23 @@
 {% extends "public/text_page.html" %}
+{% block document_title %}<title>Vouch for a Slack applicant · DataTalks.Club</title>{% endblock %}
 {% block title %}Vouch for a Slack applicant{% endblock %}
 {% block content %}
 <p>Request for site account #{{ applicant_id }}, created {{ requested_at|date:"j F Y" }}. Confirm this account reference with the person who shared this request.</p>
+{% comment %}
+  The links the applicant chose to share (intake 7e1fa8d3,
+  ``_shared_links_list.html``), between the account reference and the decision
+  a member is asked to make. The view passes them only to the applicant and to
+  a signed-in, verified Slack member, and only while the request still waits
+  for a vouch; everyone else gets the page as it was.
+{% endcomment %}
+{% if applicant_links is not None %}
+  {% include "slack_access/_shared_links_list.html" with links=applicant_links own_view=own_view edit_url=links_edit_url need_slack=links_need_slack only %}
+{% endif %}
+{% comment %}
+  The applicant sees the same page as a member does, with their own links in
+  place of the list; the warning and the form below are unchanged for them
+  (a vouch on one's own request is still refused).
+{% endcomment %}
 <p>Vouching records you as the accountable sponsor. {% if is_appeal %}The community team reviews the appeal.{% else %}An eligible applicant receives a single-use invitation by email, valid for 24 hours.{% endif %}</p>
 <div class="callout callout-attention" id="slack-responsibility-warning" role="note">
   <p>{{ warning }}</p>

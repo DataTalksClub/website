@@ -1,0 +1,50 @@
+{% comment %}
+  The sharing section of a Slack request (intake 7e1fa8d3): the links members
+  see on the applicant's vouch page. The same controls stand on the join form
+  (/slack?join=1) and in the request page's fold; ``form`` is either form.
+
+  The disclosure comes first, at the point of sharing. Nothing here is a
+  prefill: the LinkedIn profile is the account's own field, offered as a box
+  that starts unticked and names the link it would show, and a Slack profile
+  or a post is kept only when typed in. The second and third post wait behind
+  a native disclosure, which opens by itself when it holds a link or an error.
+
+  The section sits inside a form's ``.cmp-form-fields`` and is one itself, so
+  its rows keep the form's rhythm. ``fold`` (the request page) leaves out the
+  group's title: the fold around it already names it, and ``group_label_id``
+  is the id of that fold's heading. ``field_template`` is how its fields are
+  drawn: the join form's own partial, or the Slack pages'.
+{% endcomment %}
+<div
+  class="cmp-form-fields slack-vouch-links"
+  role="group"
+  aria-labelledby="{{ group_label_id|default:'slack-vouch-links-title' }}"
+  aria-describedby="slack-vouch-links-note"
+>
+  {% if not fold %}
+    <h3 class="slack-vouch-links-title" id="slack-vouch-links-title">Help members recognize you</h3>
+  {% endif %}
+  <p class="slack-vouch-links-note" id="slack-vouch-links-note">
+    Add links that help a member recognize you. Members who open your vouch request can see the links you choose to share.
+  </p>
+  {% include field_template with field=form.linkedin_control %}
+  {% for field in form.vouch_link_fields %}
+    {% include field_template with field=field %}
+  {% endfor %}
+  <details
+    class="slack-vouch-links-more"
+    {% if form.more_posts_open %}
+      open
+    {% endif %}
+  >
+    <summary class="faq-fold-summary">
+      <span class="faq-question-title">Add another post (optional)</span>
+      <span class="faq-fold-marker" aria-hidden="true"></span>
+    </summary>
+    <div class="cmp-form-fields slack-vouch-links-more-fields">
+      {% for field in form.more_post_fields %}
+        {% include field_template with field=field %}
+      {% endfor %}
+    </div>
+  </details>
+</div>

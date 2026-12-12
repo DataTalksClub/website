@@ -17,6 +17,11 @@
   <h2>Option 1: ask a member to vouch for you</h2>
   <p>Share this link with a DataTalks.Club Slack member who knows you. Your answers stay private.</p>
   <p><a href="{{ vouch_url }}">{{ vouch_url }}</a></p>
+  {% if links_form %}
+    <div class="faq-panel panel panel-outlined">
+      {% include "slack_access/_shared_links_fold.html" %}
+    </div>
+  {% endif %}
 {% else %}
   {% include "slack_access/_vouch_sharing.html" %}
 {% endif %}

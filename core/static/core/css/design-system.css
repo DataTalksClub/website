@@ -5171,6 +5171,12 @@ select.form-control.is-invalid {
   display: list-item;
 }
 
+/* A link in the summary can be one unbreakable address (a pasted URL); it
+   wraps at any character instead of widening the page on a phone. */
+.a11y-error-summary a {
+  overflow-wrap: anywhere;
+}
+
 .a11y-required {
   color: var(--olive);
   font-weight: 800;

@@ -11,19 +11,24 @@
   its placeholder, folded away behind its heading (the design system's
   disclosure fold) so the one next step, copying the link, stays on top.
 
+  The same panel holds the fold where the applicant chooses the links members
+  see on the vouch page (intake 7e1fa8d3, ``_shared_links_fold.html``): only
+  those, and nothing else of the request.
+
   ``vouch_sharing.js`` turns each ``[data-vouch-copy]`` region into a
   design-system ``.copy-field`` and gives it its copy button; the buttons live
   in a ``<template>`` so that without JavaScript nothing is drawn that cannot
   work (the link stays selectable in its field and the post stays readable).
 {% endcomment %}
 <h2>Option 1: ask a member to vouch for you</h2>
-<p>Share your vouch link with a DataTalks.Club Slack member. If you haven't met, they can check your public profile before deciding. Your application answers stay private.</p>
+<p>Share your vouch link with a DataTalks.Club Slack member. If you haven't met, they can check the links you share below before deciding. Your application answers stay private.</p>
 <div data-vouch-copy data-vouch-link-field>
   <input class="field-input" type="text" aria-label="Your vouch link" value="{{ vouch_url }}" readonly data-copy-value>
   <template>{% include "core/_button.html" with tag="button" type="button" label="Copy vouch link" variant="secondary" compact=True %}</template>
   <span class="sr-only" role="status"></span>
 </div>
 <div class="faq-panel panel panel-outlined">
+  {% include "slack_access/_shared_links_fold.html" %}
   <details class="faq-fold" data-vouch-copy>
     <summary class="faq-fold-summary">
       <h3 class="faq-question-title">Sample post to ask for a vouch</h3>

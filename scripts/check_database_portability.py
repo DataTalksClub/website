@@ -99,6 +99,12 @@ BACKEND_PATTERN_EXCEPTIONS: dict[Path, frozenset[str]] = {
     # transaction at database level.
     Path("onboarding/services.py"): frozenset({"select_for_update"}),
     Path("slack_access/monitoring.py"): frozenset({"select_for_update"}),
+    # Saving an applicant's vouch-page links takes the same graph lock and
+    # request row as every decision on the request, so a vouch that lands first
+    # closes the section (intake 7e1fa8d3). Its test checks that the lock is
+    # taken on PostgreSQL; SQLite serializes committed writers at database level.
+    Path("slack_access/shared_links.py"): frozenset({"select_for_update"}),
+    Path("slack_access/tests/test_shared_links.py"): frozenset({"has_select_for_update"}),
     Path("slack_access/management_services.py"): frozenset({"select_for_update"}),
     Path("courses/votes.py"): frozenset({"select_for_update"}),
     Path("courses/project_scoring.py"): frozenset({"select_for_update"}),

@@ -14,7 +14,7 @@ from django.views.decorators.http import require_http_methods
 
 from onboarding.models import PendingIntent
 
-from . import appeals, request_details, services
+from . import appeals, request_details, services, shared_links
 from .existing_member import WORKSPACE_URL, current_member
 from .forms import (
     KNOWN_MEMBER_VOUCH_WARNING,
@@ -23,9 +23,17 @@ from .forms import (
     LinkedInEvidenceForm,
     SlackProfileForm,
     VouchForm,
+    VouchLinksForm,
     linkedin_post_lines,
 )
-from .models import Application, LinkedInEvidence, MemberJoinEvent, Membership, Suspension
+from .models import (
+    Application,
+    LinkedInEvidence,
+    MemberJoinEvent,
+    Membership,
+    SharedLink,
+    Suspension,
+)
 from .rate_limits import business_rate
 
 
@@ -60,6 +68,18 @@ def application(request):
     # each service call reads the Application under its own lock, so the
     # request reads it once on success (intake 7e1c92f6).
     action = request.POST.get("action") if request.method == "POST" else None
+    if action == "shared_links":
+        # The fold under the vouch link (intake 7e1fa8d3): the same request,
+        # the same vouch link, only its links change.
+        links_form = VouchLinksForm(
+            request.POST,
+            profile_link=_offered_linkedin(request),
+            kept_linkedin=shared_links.kept_linkedin(_own_application(request.user)),
+        )
+        if links_form.is_valid():
+            shared_links.save(request.user, links_form)
+            return _links_saved("slack-access:application")
+        return _application_page(request, _own_application(request.user), links_form=links_form)
     if action == "redeem":
         # The same single-use invite the approval email carries; the signed-in
         # session is the account binding, so no token is needed.
@@ -122,7 +142,53 @@ def _profile_step_form(request, data=None):
     )
 
 
-def _application_page(request, current, *, linkedin_form=None, error="", status=200):
+def _offered_linkedin(request):
+    """The profile's LinkedIn URL as the sharing box can name it, or ``""``.
+
+    ``""`` when the profile holds none, or one stored before profile links were
+    validated: the section then asks for the link instead of offering it.
+    """
+    stored = request_details.profile_initial(request.user).get("linkedin_url") or ""
+    try:
+        return shared_links.clean_profile_url(stored)
+    except ValueError:
+        return ""
+
+
+def _links_form(request, current, *, data=None):
+    """The fold's form: the posted one, or one that opens on the request's saved links."""
+    offered = _offered_linkedin(request)
+    return VouchLinksForm(
+        data,
+        initial=None if data is not None else shared_links.initial(current, offered),
+        profile_link=offered,
+        kept_linkedin=shared_links.kept_linkedin(current),
+    )
+
+
+def _links_context(request, current, links_form=None):
+    """What the request and appeal pages draw the links fold with (intake 7e1fa8d3).
+
+    Only a request still waiting for a vouch has the fold, and only its
+    applicant reaches these pages.
+    """
+    if links_form is None and not shared_links.awaiting(current):
+        return {"links_form": None, "links_count": 0, "links_saved": False}
+    return {
+        "links_form": links_form if links_form is not None else _links_form(request, current),
+        "links_count": shared_links.count(current),
+        "links_saved": request.GET.get("links") == "saved",
+    }
+
+
+def _links_saved(page):
+    """Back from a save: the page again, with the fold open to confirm what it holds."""
+    return redirect(f"{reverse(page)}?links=saved#vouch-links")
+
+
+def _application_page(
+    request, current, *, linkedin_form=None, error="", status=200, links_form=None
+):
     # A current Slack member with no request (or one still pending) sees
     # workspace access instead of a questionnaire or the approval routes. A
     # declined, revoked, approved or joined request keeps its own page. Read
@@ -170,6 +236,7 @@ def _application_page(request, current, *, linkedin_form=None, error="", status=
             )
             if current
             else "",
+            **_links_context(request, current, links_form),
         },
         status=status,
     )
@@ -189,12 +256,25 @@ def appeal(request):
     """
 
     action = request.POST.get("action") if request.method == "POST" else None
-    form = linkedin_form = None
+    form = linkedin_form = links_form = None
     if action == "appeal_start":
         form = _profile_step_form(request, request.POST)
         if form.is_valid():
             request_details.submit_appeal(request.user, form.cleaned_data)
             return redirect("slack-access:appeal")
+    elif action == "shared_links":
+        # The fold under the appeal's vouch link (intake 7e1fa8d3).
+        application = appeals.status(request.user).application
+        if not shared_links.awaiting(application):
+            raise PermissionDenied("Unsupported appeal action.")
+        links_form = VouchLinksForm(
+            request.POST,
+            profile_link=_offered_linkedin(request),
+            kept_linkedin=shared_links.kept_linkedin(application),
+        )
+        if links_form.is_valid():
+            shared_links.save(request.user, links_form)
+            return _links_saved("slack-access:appeal")
     elif action == "linkedin_code":
         services.linkedin_code(request.user)
         return redirect("slack-access:appeal")
@@ -245,8 +325,18 @@ def appeal(request):
             if application is not None
             else "",
             "route_subject": "appeal",
+            **_links_context(request, application, links_form),
         },
     )
+
+
+def _verified_member(user):
+    """Whether ``user`` may vouch: a current Slack member with a verified account."""
+    try:
+        services.active_member(user)
+    except PermissionDenied:
+        return False
+    return True
 
 
 @private
@@ -264,6 +354,20 @@ def vouch(request, key):
         if form.is_valid():
             current = services.vouch(request.user, key)
             confirmed = True
+    pending = current.state == Application.State.PENDING and not current.sponsor_id
+    # Whose page this is (intake 7e1fa8d3). The applicant's links are read
+    # only for the applicant and for a signed-in, verified Slack member, and
+    # only while the request still waits for a vouch: a signed-out visitor or
+    # an account that is not a member gets the page without them, as before.
+    own_view = request.user.is_authenticated and request.user.pk == current.user_id
+    applicant_links = None
+    if (
+        not confirmed
+        and shared_links.awaiting(current)
+        and request.user.is_authenticated
+        and (own_view or _verified_member(request.user))
+    ):
+        applicant_links = shared_links.listed(current)
     return render(
         request,
         "slack_access/vouch.html",
@@ -272,11 +376,19 @@ def vouch(request, key):
             "warning": KNOWN_MEMBER_VOUCH_WARNING if is_appeal else VOUCH_WARNING,
             "confirmed": confirmed,
             "is_appeal": is_appeal,
-            "pending": current.state == Application.State.PENDING and not current.sponsor_id,
+            "pending": pending,
             "automatic_approval": current.state == Application.State.APPROVED
             and current.approval_source == Application.VOUCH_APPROVAL,
             "applicant_id": current.user_id,
             "requested_at": current.created_at,
+            "own_view": own_view,
+            "applicant_links": applicant_links,
+            "links_need_slack": any(
+                link["kind"] == SharedLink.Kind.SLACK for link in applicant_links or ()
+            ),
+            "links_edit_url": reverse(
+                "slack-access:appeal" if is_appeal else "slack-access:application"
+            ),
         },
     )
 
