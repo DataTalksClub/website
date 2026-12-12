@@ -569,11 +569,15 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
 def _shared_modules_flow(family: Course) -> tuple[ModuleFlowItem, ...]:
     """The family's published shared modules as a cohort page's module rows."""
 
-    modules = SharedModule.objects.filter(
-        curriculum__course=family,
-        published=True,
-        retired_at__isnull=True,
-    ).order_by("position", "id")
+    modules = (
+        SharedModule.objects.filter(
+            curriculum__course=family,
+            published=True,
+            retired_at__isnull=True,
+        )
+        .only("slug", "title")
+        .order_by("position", "id")
+    )
     return tuple(
         ModuleFlowItem(
             position=index,
