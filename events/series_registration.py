@@ -58,8 +58,14 @@ def viewer_series_status(
     return standing, confirmed, skipped, skippable
 
 
-def may_enroll_series_member(user: Any, event: Event) -> bool:
-    """Apply the site's gates before granting an automatic seat."""
+def may_enroll_series_member(user: Any, event: Event, *, taken: int | None = None) -> bool:
+    """Apply the site's gates before granting an automatic seat.
+
+    ``taken`` is the precomputed count of active seats on ``event``; the
+    series batch passes it so a capped event costs no extra query, while the
+    package's per-session fan-out (and every other caller) keeps the default
+    single count.
+    """
 
     # Referral seats are only available through the event's own registration.
     if not is_published(event) or event.start_datetime <= timezone.now() or is_gated(event):
@@ -73,10 +79,11 @@ def may_enroll_series_member(user: Any, event: Event) -> bool:
         return False
     if not event.max_participants:
         return True
-    return (
-        EventRegistration.objects.filter(event=event, status__in=ACTIVE_SEAT_STATUSES).count()
-        < event.max_participants
-    )
+    if taken is None:
+        taken = EventRegistration.objects.filter(
+            event=event, status__in=ACTIVE_SEAT_STATUSES
+        ).count()
+    return taken < event.max_participants
 
 
 @transaction.atomic

@@ -14,7 +14,9 @@ from community_base.events.models import (
     SeriesRegistration,
 )
 from community_base.kernel.access import LEVEL_BASIC
+from django.db import connection
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -278,3 +280,47 @@ class StandingSeriesTests(TestCase):
             dict(member_seats.values_list("event_id", "status")),
             {first.pk: "confirmed", direct.pk: "confirmed", skipped.pk: "cancelled"},
         )
+
+    def test_series_registration_query_count_is_independent_of_session_count(self):
+        """One POST costs the same statements for 2 sessions as for 6 (O(1), not O(N))."""
+
+        def queries_for_register(slug: str, username: str, public_base: int, count: int) -> int:
+            series = EventSeries.objects.create(name=slug, slug=slug)
+            now = timezone.now()
+            for index in range(count):
+                event = Event.objects.create(
+                    title=f"{slug} session {index}",
+                    slug=f"{slug}-s-{index}",
+                    description="A synthetic series session.",
+                    start_datetime=now + timedelta(days=3 + index),
+                    end_datetime=now + timedelta(days=3 + index, hours=1),
+                    status="upcoming",
+                    tags=encode_event_tags(event_type="webinar", season=None, episode=None),
+                    event_series=series,
+                    series_position=index + 1,
+                    public_id=public_base + index,
+                )
+                EventHost.objects.create(event=event, host=self.speaker, role="speaker")
+            member = User.objects.create_user(username=username, email=f"{username}@example.test")
+            EmailAddress.objects.create(user=member, email=member.email, verified=True)
+            LearnerProfile.objects.create(user=member, about_me="Practise data engineering")
+            client = Client(enforce_csrf_checks=True)
+            client.force_login(member)
+            page = reverse("event-series-detail", kwargs={"slug": series.slug})
+            csrf = client.get(page).cookies["csrftoken"].value
+            register = reverse("event-series-register", kwargs={"slug": series.slug})
+            with CaptureQueriesContext(connection) as seen:
+                response = client.post(register, {"csrfmiddlewaretoken": csrf})
+            self.assertRedirects(response, page)
+            self.assertEqual(EventRegistration.objects.filter(user=member).count(), count)
+            self.assertEqual(
+                EventRegistrationMeta.objects.filter(
+                    registration__event__event_series=series
+                ).count(),
+                count,
+            )
+            return len(seen)
+
+        small = queries_for_register("query-small", "query-small-member", 9710, 2)
+        large = queries_for_register("query-large", "query-large-member", 9810, 6)
+        self.assertEqual(small, large)

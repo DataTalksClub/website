@@ -273,10 +273,47 @@ def normalize_future_published_event(event: Event, *, now: datetime) -> None:
 
 @transaction.atomic
 def register_for_event_series(series: EventSeries, user: Any) -> None:
-    """Subscribe through the package, recognizing DTC's legacy publication value."""
+    """Subscribe, recognizing DTC's legacy publication value, in O(1) queries.
 
-    from community_base.events.models import EventSeries
-    from community_base.events.registration import register_for_series
+    Same contract as the shared package's ``register_for_series`` (the
+    standing row, forgotten opt-outs on a first join, one confirmation mail,
+    one seat per eligible session, a skip or cancellation left exactly as the
+    member left it), but the package seats one session per call -- an event
+    lock, a seat lookup, an insert, a meta insert, an opt-out delete and a
+    round of cache invalidations each -- which measured ~14 statements per
+    session on the test client and 50 primary statements for one series
+    registration in production.  This locks the series once, reads every
+    session, seat and opt-out in one query each, and writes every seat with
+    two ``bulk_create`` calls, so the statement count no longer depends on
+    the number of sessions.
+    """
+
+    from community_base.events.models import (
+        Event,
+        EventRegistration,
+        EventSeries,
+        SeriesOccurrenceOptOut,
+        SeriesRegistration,
+    )
+    from community_base.events.registration import (
+        SERIES_ENROLLMENT_REGISTRATION,
+        SERIES_SEAT_SOURCE,
+        SeriesEnrollmentSummary,
+    )
+    from community_base.events.signals import series_registered
+    from community_base.kernel.access import can_access
+    from django.db.models import Count, Q
+
+    from event_registrants.models import EventRegistrationMeta
+    from event_registrants.signup_events import ACTIVE_SEAT_STATUSES
+    from events.series_registration import may_enroll_series_member
+    from onboarding.services import member_email_verified
+
+    #: ``acquisition_metadata["cancelled_by_series"]``: the series whose
+    #: cancellation cancelled the seat.  Mirrors the package's private
+    #: ``_SERIES_CANCELLED``; the lookup string is a literal either way, and
+    #: the standing skip/rejoin tests pin the behavior.
+    CANCELLED_BY_SERIES = "cancelled_by_series"
 
     series = EventSeries.objects.select_for_update(of=("self",), no_key=True).get(pk=series.pk)
     now = timezone.now()
@@ -286,14 +323,208 @@ def register_for_event_series(series: EventSeries, user: Any) -> None:
     if legacy.exists():
         # Take occurrence locks in the same chronological order as the package
         # and course signup, before either legacy or ordinary seats can change.
+        # The host links ride along so the completeness check below reads no
+        # further rows.
         active = (
             series.events.select_for_update(of=("self",))
             .filter(status_q(UPCOMING, now) | status_q(IN_PROGRESS, now))
             .order_by("start_datetime", "pk")
+            .prefetch_related("event_host_links")
         )
         for event in active:
             normalize_future_published_event(event, now=now)
-    register_for_series(series, user)
+    standing, created = SeriesRegistration.objects.get_or_create(series=series, user=user)
+    if created:
+        SeriesOccurrenceOptOut.objects.filter(series=series, user=user).delete()
+    occurrences = [
+        event
+        for event in series.events.select_related("event_series", "operator_config")
+        .exclude(status__in=("draft", "cancelled", "archived"))
+        .order_by("start_datetime", "pk")
+        if is_published(event) and event.start_datetime > now
+    ]
+    if occurrences:
+        # One lock acquisition for the whole batch, in the same
+        # chronological order the package locks one session at a time, so a
+        # concurrent single-session registration queues behind this batch
+        # instead of racing its inserts.
+        list(
+            Event.objects.select_for_update(of=("self",))
+            .filter(pk__in=[event.pk for event in occurrences])
+            .order_by("start_datetime", "pk")
+        )
+    # One read for the questionnaire's member state; every gate below then
+    # rides the object cached on the user instead of re-reading the address.
+    member_email_verified(user)
+    email = (user.email or "").strip().lower()
+    if created:
+        opted_out: set[int] = set()
+    elif occurrences:
+        opted_out = set(
+            SeriesOccurrenceOptOut.objects.filter(user=user, event__in=occurrences).values_list(
+                "event_id", flat=True
+            )
+        )
+    else:
+        opted_out = set()
+    by_event: dict[int, Any] = {}
+    if occurrences and email:
+        for seat in (
+            EventRegistration.objects.filter(event__in=occurrences)
+            .filter(Q(user=user) | Q(normalized_email=email))
+            .order_by("-created_at", "id")
+        ):
+            by_event.setdefault(seat.event_id, seat)
+    capped = [event for event in occurrences if event.max_participants]
+    taken: dict[int, int] = {}
+    if capped:
+        for row in (
+            EventRegistration.objects.filter(
+                event_id__in=[event.pk for event in capped],
+                status__in=ACTIVE_SEAT_STATUSES,
+            )
+            .values("event_id")
+            .annotate(total=Count("id"))
+        ):
+            taken[row["event_id"]] = row["total"]
+    restorable: dict[int, Any] = {}
+    if created and occurrences:
+        # A first join restores what this standing's own cancellation took:
+        # cancelled series seats the member never explicitly skipped.
+        for seat in EventRegistration.objects.filter(
+            event__in=occurrences,
+            user=user,
+            status=EventRegistration.Status.CANCELLED,
+            acquisition_metadata__source=SERIES_SEAT_SOURCE,
+            acquisition_metadata__cancelled_by_series=series.pk,
+        ):
+            restorable.setdefault(seat.event_id, seat)
+    counts = {"registered": 0, "already_registered": 0, "no_access": 0, "opted_out": 0}
+    to_restore: list[Any] = []
+    to_create: list[Any] = []
+    for event in occurrences:
+        if event.pk in opted_out:
+            counts["opted_out"] += 1
+        elif (
+            not email
+            or not may_enroll_series_member(user, event, taken=taken.get(event.pk, 0))
+            # The site gate checks the series; the seat itself still needs
+            # the session, the way the package's per-session seater requires
+            # it (a gated child of an open series seats nobody).
+            or not can_access(user, event)
+        ):
+            counts["no_access"] += 1
+        elif event.pk in restorable:
+            counts["registered"] += 1
+            to_restore.append(restorable[event.pk])
+        elif event.pk in by_event:
+            counts["already_registered"] += 1
+        else:
+            counts["registered"] += 1
+            to_create.append(event)
+    if to_restore:
+        for seat in to_restore:
+            metadata = dict(seat.acquisition_metadata or {})
+            metadata.pop(CANCELLED_BY_SERIES, None)
+            seat.acquisition_metadata = metadata
+            seat.status = EventRegistration.Status.CONFIRMED
+            seat.version += 1
+            seat.cancelled_at = None
+            seat.verified_at = now
+            seat.verification_expires_at = None
+            seat.updated_at = now
+        EventRegistration.objects.bulk_update(
+            to_restore,
+            [
+                "acquisition_metadata",
+                "status",
+                "version",
+                "cancelled_at",
+                "verified_at",
+                "verification_expires_at",
+                "updated_at",
+            ],
+        )
+    new_seats: list[Any] = []
+    if to_create:
+        display_name = ((user.get_full_name() or "") or (user.username or ""))[:200]
+        for event in to_create:
+            new_seats.append(
+                EventRegistration(
+                    event=event,
+                    user=user,
+                    original_email=user.email,
+                    normalized_email=email,
+                    display_name=display_name,
+                    status=EventRegistration.Status.CONFIRMED,
+                    verified_at=now,
+                    acquisition_metadata={
+                        "source": SERIES_SEAT_SOURCE,
+                        "series_enrollment": SERIES_ENROLLMENT_REGISTRATION,
+                        "series_id": series.pk,
+                    },
+                )
+            )
+        # A concurrent single-session registration may win one (event,
+        # address) row between the lookup above and this insert; the loser is
+        # that member's seat either way, so conflicts are skipped and the
+        # meta rows below cover exactly the seats this batch wrote.
+        EventRegistration.objects.bulk_create(new_seats, ignore_conflicts=True)
+        fresh = EventRegistration.objects.filter(event__in=to_create).filter(
+            Q(user=user) | Q(normalized_email=email)
+        )
+        ours = [
+            seat
+            for seat in fresh
+            if seat.user_id == user.pk
+            and (seat.acquisition_metadata or {}).get("source") == SERIES_SEAT_SOURCE
+            and (seat.acquisition_metadata or {}).get("series_id") == series.pk
+        ]
+        if ours:
+            EventRegistrationMeta.objects.bulk_create(
+                [EventRegistrationMeta(registration=seat) for seat in ours],
+                ignore_conflicts=True,
+            )
+    else:
+        ours = []
+    summary = SeriesEnrollmentSummary(
+        registered=counts["registered"],
+        already_registered=counts["already_registered"],
+        no_access=counts["no_access"],
+        opted_out=counts["opted_out"],
+        total_occurrences=len(occurrences),
+    )
+    registrations = [*to_restore, *ours]
+    if created:
+        transaction.on_commit(
+            lambda: series_registered.send(
+                sender=SeriesRegistration,
+                standing=standing,
+                series=series,
+                user=user,
+                summary=summary,
+                registrations=registrations,
+            )
+        )
+    if created or to_restore or to_create:
+        # ``bulk_create``/``bulk_update`` send no ``post_save``: replicate the
+        # per-row invalidations once for the whole batch.  (Per-seat
+        # ``event_registered`` sends need no replica: no receiver is
+        # connected.)  Meta and opt-out rows are page-cache private; their
+        # TTL caches still move.
+        from core.page_cache import note_model_write
+        from core.ttl_cache import invalidate_ttl_caches_for_model
+        from events.queries import invalidate_event_record_caches
+
+        if created:
+            note_model_write(SeriesRegistration)
+            invalidate_ttl_caches_for_model(SeriesRegistration)
+            invalidate_ttl_caches_for_model(SeriesOccurrenceOptOut)
+        if to_restore or to_create:
+            note_model_write(EventRegistration)
+            invalidate_ttl_caches_for_model(EventRegistration)
+            invalidate_ttl_caches_for_model(EventRegistrationMeta)
+            invalidate_event_record_caches()
 
 
 @transaction.atomic

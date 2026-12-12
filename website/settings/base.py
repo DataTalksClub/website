@@ -302,6 +302,12 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # the ``user_id`` unique constraint and is re-read on the primary in
         # ``accounts.views.welcome._save_welcome_form``.
         "account_welcome",
+        # The series registration POST reads the series, the member state and
+        # the newsletter checks before its first write (the standing row and
+        # the batched seats, all inside one transaction, which stays on the
+        # primary); a series row the standby has not replayed yet is re-read
+        # under lock on the primary inside that transaction.
+        "event-series-register",
     }
 )
 
