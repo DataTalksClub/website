@@ -28,7 +28,27 @@
 {% endcomment %}
 {% if tag == "button" %}
   <button
-    class="{% if variant == "text" %}cta-text{% else %}cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% endif %}{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"{% if type %} type="{{ type }}"{% endif %}{% if id %} id="{{ id }}"{% endif %}{% if name %} name="{{ name }}"{% endif %}{% if value %} value="{{ value }}"{% endif %}{% if aria_label %} aria-label="{{ aria_label }}"{% endif %}{% if aria_describedby %} aria-describedby="{{ aria_describedby }}"{% endif %}{% if title %} title="{{ title }}"{% endif %}{% if onclick %} onclick="{{ onclick }}"{% endif %}{% if disabled %} disabled{% endif %}{% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %} {{ attr_name }}{% else %} {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %}>{% if icon_template %}{% include icon_template %}{% endif %}{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</button>
+    class="{% if variant == "text" %}cta-text{% else %}cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% endif %}{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"{% if type %}
+    type="{{ type }}"{% endif %}{% if id %}
+    id="{{ id }}"{% endif %}{% if name %}
+    name="{{ name }}"{% endif %}{% if value %}
+    value="{{ value }}"{% endif %}{% if aria_label %}
+    aria-label="{{ aria_label }}"{% endif %}{% if aria_describedby %}
+    aria-describedby="{{ aria_describedby }}"{% endif %}{% if title %}
+    title="{{ title }}"{% endif %}{% if onclick %}
+    onclick="{{ onclick }}"{% endif %}{% if disabled %}
+    disabled{% endif %}{% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %}
+    {{ attr_name }}{% else %}
+    {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %}>{% if icon_template %}{% include icon_template %}{% endif %}{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</button>
 {% else %}
-  <a class="{% if variant == "text" %}cta-text{% else %}cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% endif %}{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"{% if id %} id="{{ id }}"{% endif %}{% if target %} target="{{ target }}"{% endif %}{% if rel %} rel="{{ rel }}"{% endif %}{% if aria_label %} aria-label="{{ aria_label }}"{% endif %}{% if aria_describedby %} aria-describedby="{{ aria_describedby }}"{% endif %}{% if title %} title="{{ title }}"{% endif %}{% if onclick %} onclick="{{ onclick }}"{% endif %}{% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %} {{ attr_name }}{% else %} {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %} href="{{ href }}">{% if icon_template %}{% include icon_template %}{% endif %}{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</a>
+  <a class="{% if variant == "text" %}cta-text{% else %}cta cta-{{ variant|default:'secondary' }}{% if compact %} cta-compact{% endif %} interactive-lift{% endif %}{% if classes %} {{ classes }}{% endif %}{% if extra_class %} {{ extra_class }}{% endif %}"{% if id %}
+    id="{{ id }}"{% endif %}{% if target %}
+    target="{{ target }}"{% endif %}{% if rel %}
+    rel="{{ rel }}"{% endif %}{% if aria_label %}
+    aria-label="{{ aria_label }}"{% endif %}{% if aria_describedby %}
+    aria-describedby="{{ aria_describedby }}"{% endif %}{% if title %}
+    title="{{ title }}"{% endif %}{% if onclick %}
+    onclick="{{ onclick }}"{% endif %}{% for attr_name, attr_value in extra_attrs %}{% if attr_value is True %}
+    {{ attr_name }}{% else %}
+    {{ attr_name }}="{{ attr_value }}"{% endif %}{% endfor %} href="{{ href }}">{% if icon_template %}{% include icon_template %}{% endif %}{% if label_prefix %}<span class="cta-affix">{{ label_prefix }}</span> {% endif %}{% if label_prefix or label_suffix %}<span class="cta-label">{{ label }}</span>{% else %}{{ label }}{% endif %}{% if label_suffix %} <span class="cta-affix">{{ label_suffix }}</span>{% endif %}</a>
 {% endif %}

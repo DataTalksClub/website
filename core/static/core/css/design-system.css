@@ -2603,7 +2603,8 @@ span.person-chip-name {
   gap: var(--space-5);
 }
 
-.person-about {
+.person-about,
+.event-register-row {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
