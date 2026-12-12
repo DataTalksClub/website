@@ -5,13 +5,17 @@
 # containers, shipped by Vector into VictoriaLogs on contabo-a (127.0.0.1:9428,
 # ~2 weeks retention).  Static files (/static/*) are excluded.  Lines written
 # since 7 Dec 2026 carry auth=user|session|anon|-, authenticated=true|false, route, duration_ms and pcache=hit|miss|bypass|-
-# (core/access_log_context.py); older lines have neither.
+# (core/access_log_context.py); older lines have neither.  authenticated=true
+# means a Django session cookie was present or a user resolved.  Since t4291u
+# the request line carries the route template, not the concrete path.
 #
 # Usage, from any box with SSH to contabo-a:
-#   ssh contabo-a 'bash -s' < scripts/ops/response_times.sh [hourly|auth|paths] [window]
+#   ssh contabo-a 'bash -s' < scripts/ops/response_times.sh [hourly|auth|split|paths] [window]
 #   hourly  p50/p95/p99 + request count per hour         (default, window 24h)
-#   auth    the same, split by auth (logged-in vs anon) per hour
-#   paths   the 25 paths with the most total server time  (window 1h)
+#   auth    the same, split by authenticated=true|false per hour
+#   split   p50/p95/p99 + count by authenticated over the whole window (window 1h);
+#           the hourly response-time report uses: split 1h
+#   paths   the 25 routes with the most total server time (window 1h)
 # Output: one JSON object per row (VictoriaLogs jsonl).
 set -euo pipefail
 MODE=${1:-hourly}
@@ -21,22 +25,27 @@ BASE='label.coolify.resourceName:~"website-production-rolling-web" "HTTP/1.1\""
 | extract '"'"'"<method> <path> HTTP/1.1" <status> <size> <dur_us> '"'"'
 | filter path:!~"^/static/"
 | math dur_us/1000 as ms'
+# The trailing space bounds the value: without it extract takes the rest of the
+# line.  Lines from before the t4291u deploy have no authenticated= and drop out.
+AUTHENTICATED='| extract " authenticated=<authenticated> "
+| filter authenticated:in(true, false)'
 case "$MODE" in
   hourly)
     Q="_time:${WINDOW:-24h} $BASE
 | stats by (_time:1h) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
 | sort by (_time)" ;;
   auth)
-    # authenticated=true|false exists on lines written since the t4291u deploy;
-    # older lines (auth= only) fall into authenticated="" .
-    Q="_time:${WINDOW:-24h} $BASE
-| extract 'authenticated=<authenticated>'
+    Q="_time:${WINDOW:-24h} $BASE $AUTHENTICATED
 | stats by (_time:1h, authenticated) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
 | sort by (_time, authenticated)" ;;
+  split)
+    Q="_time:${WINDOW:-1h} $BASE $AUTHENTICATED
+| stats by (authenticated) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
+| sort by (authenticated)" ;;
   paths)
     Q="_time:${WINDOW:-1h} $BASE
 | stats by (method, path) count() requests, sum(ms) total_ms, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms
 | sort by (total_ms desc) | limit 25" ;;
-  *) echo "usage: response_times.sh [hourly|auth|paths] [window]" >&2; exit 64 ;;
+  *) echo "usage: response_times.sh [hourly|auth|split|paths] [window]" >&2; exit 64 ;;
 esac
 curl -fsS "$VL" --data-urlencode "query=$Q"
