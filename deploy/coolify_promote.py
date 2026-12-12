@@ -756,7 +756,10 @@ def promote_prod(
     prod_uuids: Sequence[str] = PROD_APP_UUIDS,
     worker_service_uuid: str = PROD_WORKER_SERVICE_UUID,
     health_url: str = PROD_HEALTH_URL,
-    timeout_seconds: float = 300.0,
+    # The rolling web replica on a loaded contabo-a can stay "in_progress" in
+    # Coolify for >5 min after prod already serves the certified digest
+    # (2026-12-12 13:00 run 48977260530 failed at 300 s while serving c2e0f0e2).
+    timeout_seconds: float = 600.0,
     probe: Callable[[str], tuple[int, dict[str, Any] | None]] = probe_health,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
