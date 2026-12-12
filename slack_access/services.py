@@ -76,6 +76,14 @@ def lock_pending_reminder_recipient(user_id):
     return None
 
 
+class UnverifiedAccountEmail(PermissionDenied):
+    """The account's current email address has not been verified."""
+
+
+class ActiveSlackMembershipRequired(PermissionDenied):
+    """The account has no active, linked membership in the workspace."""
+
+
 def _verified_unbanned(user):
     """``_verified`` then ``_unbanned`` in one database read.
 
@@ -90,7 +98,7 @@ def _verified_unbanned(user):
     # Mirrors accounts.services.email_verification.is_account_email_verified.
     email = normalize_account_email(user.email) if getattr(user, "pk", None) else None
     if email is None:
-        raise PermissionDenied("A verified active account is required.")
+        raise UnverifiedAccountEmail("A verified active account is required.")
     standing = (
         get_user_model()
         .objects.filter(pk=user.pk)
@@ -108,7 +116,7 @@ def _verified_unbanned(user):
         .first()
     )
     if not standing or not standing["verified"]:
-        raise PermissionDenied("A verified active account is required.")
+        raise UnverifiedAccountEmail("A verified active account is required.")
     if standing["banned_member"] or standing["banned_application"]:
         raise PermissionDenied("Slack access has been revoked.")
 
@@ -198,9 +206,9 @@ def _evidence_application(user):
 def active_member(user):
     _verified_unbanned(user)
     # One query: a member whose Slack account is recorded as deactivated cannot vouch.
-    member = moderator_decisions.confirmed_memberships().filter(user=user).first()
+    member = moderator_decisions.confirmed_memberships().filter(user=user, suspension="").first()
     if member is None:
-        raise PermissionDenied("Verified Slack membership is required.")
+        raise ActiveSlackMembershipRequired("Verified Slack membership is required.")
     return member
 
 

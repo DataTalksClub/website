@@ -1,0 +1,8 @@
+{% load design_system %}
+<div class="slack-member-actions">
+  {% button "Open Slack" variant="primary" href=workspace_url rel="noopener" data_slack_already_member=True %}
+  <div class="slack-member-links">
+    <a class="band-link" href="{% url 'account_settings' %}">Edit your profile</a>
+    <a class="band-link" href="{% url 'slack-access:invite' %}">Invite someone you know</a>
+  </div>
+</div>

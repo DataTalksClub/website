@@ -88,11 +88,11 @@ def _asks_newsletter(user: Any) -> bool:
 
 
 def _form(request: HttpRequest, user: Any, data: Any = None) -> SlackEntranceForm:
-    from slack_access.request_details import profile_initial
+    from slack_access.shared_links import account_initial
 
     return SlackEntranceForm(
         data,
-        initial=profile_initial(user),
+        initial=account_initial(user),
         ask_email=False,
         ask_newsletter=_asks_newsletter(user),
     )
@@ -117,7 +117,7 @@ def join_panel(request: HttpRequest, *, form: SlackEntranceForm | None = None) -
     """The panel's context for this viewer; every value is private to them."""
 
     from slack_access.existing_member import WORKSPACE_URL, current_member
-    from slack_access.forms import PROFILE_STEP_LEDE, PROFILE_STEP_TITLE
+    from slack_access.forms import PROFILE_STEP_TITLE
     from slack_access.models import Application
 
     user = _signed_in(request)
@@ -162,7 +162,6 @@ def join_panel(request: HttpRequest, *, form: SlackEntranceForm | None = None) -
         "needs_verification": not services.member_email_verified(user),
         "account_email": user.email,
         "title": PROFILE_STEP_TITLE,
-        "lede": PROFILE_STEP_LEDE,
     }
 
 
@@ -178,8 +177,6 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
 
     from slack_access.existing_member import current_member
     from slack_access.models import Application
-    from slack_access.request_details import PROFILE_FIELDS
-    from slack_access.shared_links import answers as shared_link_answers
 
     from .views import OUTCOME_ENVIRON_KEY, _finish, _remember
 
@@ -200,10 +197,7 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
             email="",
             user=user,
             entrance=None,
-            # A field the post leaves out keeps its stored value. The links
-            # members see on the vouch page ride along (intake 7e1fa8d3).
-            answers={name: cleaned.get(name, "") for name in PROFILE_FIELDS if name in request.POST}
-            | ({"vouch_links": links} if (links := shared_link_answers(form)) else {}),
+            answers=form.profile_answers(),
             context=_start_context(request, request.POST),
             newsletter=cleaned.get("newsletter") is True,
         )

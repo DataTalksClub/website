@@ -30,6 +30,7 @@
 {% endblock %}
 
 {% block page_styles %}
+  {% include "slack_access/_member_actions.css" %}
   :root { --page: var(--lavender); }
 
   /* --- hero: the shared .landing-hero -- title, lede, the one action and
@@ -167,6 +168,10 @@
 
   /* --- join: the private join state's one panel (intake 2955fb98). */
   .slack-join { scroll-margin-top: var(--space-6); }
+  .slack-join-form {
+    margin-inline: auto;
+    max-width: var(--form-measure);
+  }
   .slack-join-panel {
     align-items: center;
     display: grid;
@@ -181,9 +186,16 @@
     gap: 0 var(--space-2);
     margin: 0;
   }
-  .slack-join-panel-member .slack-join-body { max-width: 21rem; }
+  .slack-join-panel.slack-join-panel-member {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-stack);
+    justify-content: space-between;
+  }
+  .slack-join-panel-member h2 { text-wrap: balance; }
   @media (max-width: 35.99rem) {
     .slack-join-panel { padding: var(--space-4); }
+    .slack-join-panel-member .slack-member-actions { width: 100%; }
   }
 
   @media (min-width: 36rem) {
@@ -192,10 +204,6 @@
   @media (min-width: 48rem) {
     .slack-close-panel,
     .slack-join-panel { grid-template-columns: minmax(0, 1fr) auto; }
-    .slack-join-panel-form {
-      align-items: start;
-      grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    }
   }
 
   /* --- narrow: reshape, not reflow */

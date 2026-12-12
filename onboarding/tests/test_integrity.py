@@ -68,7 +68,7 @@ class AnswerIntegrityTests(TestCase):
         member = _member("own", verified=False, bio=True)
         LearnerProfile.objects.filter(user=member).update(about_me="Old bio")
         self.client.force_login(member)
-        self.client.post("/slack?join=1", PROFILE)
+        self.client.post("/slack?join=1", {**PROFILE, "public_profile_consent": "on"})
         self.client.post(reverse("onboarding:confirm", args=[_last_token()]))
         self.assertEqual(LearnerProfile.objects.get(user=member).about_me, PROFILE["about_me"])
 

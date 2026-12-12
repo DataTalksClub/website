@@ -12,6 +12,7 @@ from django.test import Client
 from django.urls import reverse
 from playwright.sync_api import expect
 
+from courses.models.learner_profile import LearnerProfile
 from slack_access import services
 from slack_access.models import Application, LinkedInEvidence, Membership
 
@@ -189,13 +190,13 @@ def test_linkedin_route_submit_mismatch_resubmit_verify_and_approve(
     expect(page.get_by_role("button", name="Join DataTalks.Club Slack", exact=True)).to_be_visible()
 
 
-@pytest.mark.parametrize("width", [360, 390, 1440, 1920])
+@pytest.mark.parametrize("width", [360, 390, 768, 1440, 1920])
 def test_vouch_page_warns_before_the_confirmation(page, live_server, width):
     applicant = _person(f"slack-li-vouchee-{width}")
     voucher = _person(f"slack-li-voucher-{width}")
     Membership.objects.create(user=voucher, slack_user_id=f"ULIVCH{width}")
     application = services.apply(applicant)
-    page.set_viewport_size({"width": width, "height": 900})
+    page.set_viewport_size({"width": width, "height": 800 if width == 360 else 900})
     vouch_url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
     _goto(page, live_server, vouch_url)
     expect(page.locator("main").get_by_role("link", name="Sign in", exact=True)).to_be_visible()
@@ -206,17 +207,75 @@ def test_vouch_page_warns_before_the_confirmation(page, live_server, width):
     expect(page.get_by_role("note")).to_contain_text(
         "If you haven't met them, look at their public profile"
     )
+    expect(page.locator("main")).not_to_contain_text("Required fields.")
+    expect(page.locator("main")).not_to_contain_text(
+        "Confirm only after reading the responsibility warning."
+    )
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    _shot(page, f"{width}-vouch")
+    for theme in ("light", "dark"):
+        page.evaluate("dark => window.applyDarkModePreference(dark)", theme == "dark")
+        _shot(page, f"vouch-acknowledgement-{width}-{theme}")
     acknowledgement = page.get_by_label(
         "I've checked who this person is and accept responsibility for vouching for them."
     )
+    expect(acknowledgement).to_have_attribute("aria-describedby", "slack-responsibility-warning")
     expect(acknowledgement).not_to_be_checked()
+    if width == 360:
+        page.get_by_role("button", name="Confirm my vouch", exact=True).click()
+        expect(page.locator('.a11y-error-summary a[href="#id_acknowledge"]')).to_have_text(
+            "Check the box before you vouch."
+        )
+        expect(acknowledgement).not_to_be_checked()
+        page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+        _shot(page, "vouch-acknowledgement-error-360-light")
     acknowledgement.check()
     page.get_by_role("button", name="Confirm my vouch", exact=True).click()
     expect(page.get_by_text("Your vouch is recorded.", exact=False)).to_be_visible()
     page.goto(vouch_url)
     expect(page.get_by_role("button", name="Confirm my vouch", exact=True)).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [360, 390, 768, 1440, 1920])
+def test_vouch_explains_email_and_workspace_requirements(page, live_server, width):
+    applicant = _person(f"eligibility-applicant-{width}")
+    voucher = _person(f"eligibility-voucher-{width}")
+    EmailAddress.objects.filter(user=voucher).update(verified=False)
+    application = services.apply(applicant)
+    vouch_url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
+    page.set_viewport_size({"width": width, "height": 800 if width == 360 else 900})
+    _sign_in(page, live_server, voucher)
+    _goto(page, live_server, vouch_url)
+    banner = page.get_by_role("complementary", name="Email confirmation reminder")
+    expect(banner).to_contain_text("Your email is not verified. Confirm it before you can vouch.")
+    verify = banner.get_by_role("link", name="Verify my email")
+    assert verify.bounding_box()["height"] >= 44
+    expect(page.get_by_role("button", name="Confirm my vouch")).to_have_count(0)
+    for theme in ("light", "dark"):
+        page.evaluate("dark => window.applyDarkModePreference(dark)", theme == "dark")
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        _shot(page, f"vouch-email-required-{width}-{theme}")
+
+    verify.click()
+    expect(page.get_by_role("heading", name="Verify your email")).to_be_visible()
+    expect(page.get_by_role("button", name="Send verification email")).to_be_visible()
+    for theme in ("light", "dark"):
+        dark = theme == "dark"
+        LearnerProfile.objects.update_or_create(user=voucher, defaults={"dark_mode": dark})
+        page.reload()
+        expect(page.locator("body")).to_have_attribute("data-dark-mode", str(dark).lower())
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        _shot(page, f"vouch-account-verification-{width}-{theme}")
+
+    EmailAddress.objects.filter(user=voucher).update(verified=True)
+    _goto(page, live_server, vouch_url)
+    expect(
+        page.get_by_text("Only current DataTalks.Club Slack members can vouch.", exact=False)
+    ).to_be_visible()
+    expect(page.get_by_role("button", name="Confirm my vouch")).to_have_count(0)
+    for theme in ("light", "dark"):
+        page.evaluate("dark => window.applyDarkModePreference(dark)", theme == "dark")
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        _shot(page, f"vouch-membership-required-{width}-{theme}")
 
 
 @pytest.mark.parametrize("width", [360, 390, 1440, 1920])
@@ -236,26 +295,31 @@ def test_member_invitation_retains_explicit_acknowledgement(page, live_server, w
     _shot(page, f"{width}-member-invitation")
 
 
-@pytest.mark.parametrize("width", [360, 390, 1440, 1920])
-def test_share_the_pending_application_vouch_link(page, live_server, width):
+@pytest.mark.parametrize("width", [360, 390, 768, 1440, 1920])
+@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+def test_share_the_pending_application_vouch_link(page, live_server, width, dark):
     applicant = _person(f"slack-share-{width}")
     application = services.apply(applicant)
-    page.set_viewport_size({"width": width, "height": 900})
+    LearnerProfile.objects.update_or_create(user=applicant, defaults={"dark_mode": dark})
+    page.set_viewport_size({"width": width, "height": 800 if width == 360 else 900})
     page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     _sign_in(page, live_server, applicant)
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
     url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
-    expect(page.get_by_label("Your vouch link")).to_have_value(url)
-    if width in (360, 1440):
-        _shot(page, f"{width}-application-share-collapsed")
+    theme = "dark" if dark else "light"
+    expect(page.locator("body")).to_have_attribute("data-dark-mode", str(dark).lower())
+    fallback = page.get_by_label("Your vouch link")
+    expect(fallback).to_have_value(url)
+    expect(fallback).to_be_hidden()
     copy_link = page.get_by_role("button", name="Copy vouch link")
-    # "Copied" is shorter than the label, and must not move the field beside it.
-    button_width = copy_link.evaluate("button => button.offsetWidth")
+    expect(copy_link).to_be_visible()
+    expect(copy_link).to_have_class(re.compile(r"\bcta-secondary\b"))
+    assert copy_link.evaluate("button => button.offsetHeight") >= 44
+    _shot(page, f"{width}-{theme}-application-share-collapsed")
     copy_link.click()
     assert page.evaluate("navigator.clipboard.readText()") == url
     copied = page.get_by_role("button", name="Copied", exact=True)
     expect(copied).to_be_visible()
-    assert copied.evaluate("button => button.offsetWidth") == button_width
     page.get_by_text("Sample post to ask for a vouch", exact=True).click()
     sample = page.locator("blockquote[data-copy-value]")
     # The owner's post, with the request's own vouch link for its placeholder.
@@ -267,7 +331,9 @@ def test_share_the_pending_application_vouch_link(page, live_server, width):
         "link below?",
         url,
     ]
-    page.get_by_role("button", name="Copy sample post").click()
+    copy_sample = page.get_by_role("button", name="Copy sample post")
+    expect(copy_sample).to_have_class(re.compile(r"\bcta-secondary\b"))
+    copy_sample.click()
     assert page.evaluate("navigator.clipboard.readText()") == (
         "Hey everyone! I'm [name], and I [say a little about what you do].\n\n"
         "I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].\n\n"
@@ -279,23 +345,44 @@ def test_share_the_pending_application_vouch_link(page, live_server, width):
     expect(page.locator('input[name="action"][value="redeem"]')).to_have_count(0)
     # One primary action on the page, and the copy controls are not it.
     expect(page.get_by_role("button", name="Submit for review")).to_be_visible()
-    for name in ("Copy vouch link", "Copy sample post"):
-        expect(page.get_by_role("button", name=name)).to_have_class(
-            re.compile(r"\bcta-secondary\b")
-        )
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     page.evaluate("document.activeElement?.blur(); window.scrollTo(0, 0)")
-    _shot(page, f"{width}-application-share-post")
+    _shot(page, f"{width}-{theme}-application-share-post")
     # The shared link opens the vouch page, which shows none of the answers.
     page.goto(url)
-    expect(page.get_by_role("note")).to_contain_text("both accounts can be suspended")
+    expect(page.get_by_role("heading", name="Your vouch profile")).to_be_visible()
+    expect(page.get_by_role("note")).to_have_count(0)
     expect(page.locator("main")).not_to_contain_text("Private")
     _goto(page, live_server, live_server.url + reverse("slack-access:application"))
-    page.get_by_text("Sample post to ask for a vouch", exact=True).click()
-    if width == 360:
-        page.evaluate(
-            "() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); }"
-        )
+    page.evaluate(
+        "() => { navigator.clipboard.writeText = () => Promise.reject(new Error('denied')); }"
+    )
+    copy_link.click()
+    expect(fallback).to_be_visible()
+    expect(fallback).to_be_focused()
+    selected_url = fallback.evaluate(
+        "field => field.value.slice(field.selectionStart, field.selectionEnd)"
+    )
+    assert selected_url == url
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+    _shot(page, f"{width}-{theme}-application-share-manual")
+    if width == 360 and not dark:
+        page.get_by_text("Sample post to ask for a vouch", exact=True).click()
         page.get_by_role("button", name="Copy sample post").click()
-        expect(page.get_by_role("button", name="Copy manually")).to_be_visible()
+        expect(page.locator("details").get_by_role("button", name="Copy manually")).to_be_visible()
         assert url in page.evaluate("window.getSelection().toString()")
+
+
+def test_pending_vouch_link_is_selectable_without_javascript(new_context, live_server):
+    applicant = _person("slack-share-no-js")
+    application = services.apply(applicant)
+    url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
+    context = new_context(java_script_enabled=False, viewport={"width": 360, "height": 800})
+    page = context.new_page()
+    _sign_in(page, live_server, applicant)
+    _goto(page, live_server, live_server.url + reverse("slack-access:application"))
+    fallback = page.get_by_label("Your vouch link")
+    expect(fallback).to_be_visible()
+    expect(fallback).to_have_value(url)
+    expect(page.get_by_role("button", name="Copy vouch link")).to_have_count(0)

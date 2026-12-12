@@ -3,28 +3,22 @@
   The first way a pending Slack request gets approved (#670): the applicant's
   own vouch link, and a sample post that carries it.
 
-  The link is the request's per-application vouch URL and nothing else: never
-  the single-use invitation, and none of the questionnaire answers (those stay
-  on the vouch page's far side, visible to staff only). A member who has not
-  met the applicant can read their public profile and still vouch, so the
-  sample post asks in public. It is the owner's text with the link in place of
-  its placeholder, folded away behind its heading (the design system's
-  disclosure fold) so the one next step, copying the link, stays on top.
+  The vouch link opens the applicant's shared profile and the vouch action.
+  The optional sample post uses the same link.
 
-  The same panel holds the fold where the applicant chooses the links members
-  see on the vouch page (intake 7e1fa8d3, ``_shared_links_fold.html``): only
-  those, and nothing else of the request.
-
-  ``vouch_sharing.js`` turns each ``[data-vouch-copy]`` region into a
-  design-system ``.copy-field`` and gives it its copy button; the buttons live
-  in a ``<template>`` so that without JavaScript nothing is drawn that cannot
-  work (the link stays selectable in its field and the post stays readable).
+  The copy buttons are added by JavaScript. The link is selectable without
+  JavaScript or when clipboard access fails.
 {% endcomment %}
 <h2>Option 1: ask a member to vouch for you</h2>
-<p>Share your vouch link with a DataTalks.Club Slack member. If you haven't met, they can check the links you share below before deciding. Your application answers stay private.</p>
-<div data-vouch-copy data-vouch-link-field>
-  <input class="field-input" type="text" aria-label="Your vouch link" value="{{ vouch_url }}" readonly data-copy-value>
-  <template>{% include "core/_button.html" with tag="button" type="button" label="Copy vouch link" variant="secondary" compact=True %}</template>
+<p>Share your vouch link with a DataTalks.Club Slack member. They can look at your vouch profile before deciding.</p>
+<div class="prose" data-vouch-copy>
+  <template>{% include "core/_button.html" with tag="button" type="button" label="Copy vouch link" variant="secondary" only %}</template>
+  <div data-vouch-url-fallback>
+    <div class="field">
+      <label class="field-label" for="vouch-share-url">Your vouch link</label>
+      <textarea class="field-input" id="vouch-share-url" rows="3" readonly data-copy-value>{{ vouch_url }}</textarea>
+    </div>
+  </div>
   <span class="sr-only" role="status"></span>
 </div>
 <div class="faq-panel panel panel-outlined">

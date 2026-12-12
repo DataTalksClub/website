@@ -21,11 +21,7 @@ from slack_access.models import Application, LinkedInEvidence
 
 User = get_user_model()
 JOIN = "/slack?join=1"
-COPY = (
-    "Add a short bio and any links you would like to share. We use these details to "
-    "review your Slack request and give other members a way to get to know you if your "
-    "profile is public. You can edit them later in Account settings."
-)
+CONSENT = {"public_profile_consent": "on"}
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
 
@@ -64,14 +60,18 @@ class SlackProfileStepPageTests(_LandingTestCase):
         self.client.force_login(_person("page"))
         response = self.client.get(JOIN)
         self.assertContains(response, "Complete your profile")
-        self.assertContains(response, COPY)
-        for label in ("Short bio", "LinkedIn profile URL", "X profile URL", "Personal website"):
+        for label in (
+            "Short bio",
+            "LinkedIn profile URL",
+            "GitHub profile URL",
+            "X profile",
+            "Personal website",
+        ):
             self.assertContains(response, label)
         for question in ("Who are you?", "What do you do?", "Where do you work or study?"):
             self.assertNotContains(response, question)
         self.assertNotContains(response, 'name="email"')
-        # Profile links are not the verification route.
-        self.assertContains(response, "does not replace the member vouch or the LinkedIn post")
+        self.assertContains(response, "will be public on my vouch page")
 
     def test_saved_profile_is_prefilled(self):
         user = _person(
@@ -110,6 +110,7 @@ class SlackProfileSubmitTests(_LandingTestCase):
         response = self.client.post(
             JOIN,
             {
+                **CONSENT,
                 "about_me": "I want to discuss data pipelines",
                 "linkedin_url": "https://www.linkedin.com/in/synthetic-submit/?trk=x",
                 "x_url": "https://twitter.com/synthetic_sub",
@@ -143,6 +144,7 @@ class SlackProfileSubmitTests(_LandingTestCase):
         response = self.client.post(
             JOIN,
             {
+                **CONSENT,
                 "about_me": "  ",
                 "linkedin_url": "https://example.com/in/x",
                 "x_url": "https://x.com/home",
@@ -155,7 +157,7 @@ class SlackProfileSubmitTests(_LandingTestCase):
         self.assertContains(response, "a11y-error-summary")
         self.assertContains(response, "Enter a valid LinkedIn profile URL")
         self.assertContains(response, "Enter a valid X profile URL")
-        self.assertContains(response, "Enter a valid website URL")
+        self.assertContains(response, "Enter a valid personal website URL")
         self.assertFalse(Application.objects.exists())
         self.assertFalse(PendingIntent.objects.exists())
 
@@ -172,11 +174,13 @@ class SlackProfileSubmitTests(_LandingTestCase):
         self.assertTrue(response["Location"].startswith("/accounts/login/?next="))
         self.assertFalse(PendingIntent.objects.exists())
 
-    def test_unchanged_legacy_link_never_blocks_the_request(self):
+    def test_an_existing_legacy_link_cannot_be_published_but_can_be_omitted(self):
         legacy = "http://linkedin.com/pub/legacy-synthetic"
         user = _person("legacy", linkedin_url=legacy)
         self.client.force_login(user)
-        response = self.client.post(JOIN, {"about_me": "Bio", "linkedin_url": legacy})
+        invalid = self.client.post(JOIN, {**CONSENT, "about_me": "Bio", "linkedin_url": legacy})
+        self.assertContains(invalid, "Enter a valid LinkedIn profile URL")
+        response = self.client.post(JOIN, {**CONSENT, "about_me": "Bio"})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(LearnerProfile.objects.get(user=user).linkedin_url, legacy)
 
@@ -187,7 +191,7 @@ class SlackProfileSubmitTests(_LandingTestCase):
             personal_website_url="https://keep.example/",
         )
         self.client.force_login(user)
-        self.client.post(JOIN, {"about_me": "Only the bio"})
+        self.client.post(JOIN, {**CONSENT, "about_me": "Only the bio"})
         profile = LearnerProfile.objects.get(user=user)
         self.assertEqual(profile.about_me, "Only the bio")
         self.assertEqual(profile.x_url, "https://x.com/keep_me")
@@ -197,9 +201,9 @@ class SlackProfileSubmitTests(_LandingTestCase):
         user = _person("unverified", verified=False)
         self.client.force_login(user)
         page = self.client.get(JOIN)
-        self.assertContains(page, "first to confirm your email")
+        self.assertContains(page, "to confirm your address")
         response = self.client.post(
-            JOIN, {"about_me": "Pending bio", "x_url": "https://x.com/pending"}
+            JOIN, {**CONSENT, "about_me": "Pending bio", "x_url": "https://x.com/pending"}
         )
         intent = PendingIntent.objects.get(user=user)
         self.assertRedirects(
@@ -238,7 +242,7 @@ class SlackProfileSubmitTests(_LandingTestCase):
     def test_existing_applicant_keeps_their_request(self):
         user = _person("existing")
         self.client.force_login(user)
-        self.client.post(JOIN, {"about_me": "First bio"})
+        self.client.post(JOIN, {**CONSENT, "about_me": "First bio"})
         application = Application.objects.get(user=user)
         response = self.client.post(JOIN, {"about_me": "Second bio"})
         self.assertEqual(response["Location"], "/slack?join=1#join")

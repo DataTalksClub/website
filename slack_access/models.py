@@ -76,6 +76,9 @@ class Application(models.Model):
     #: When the applicant last saved the links shown on their vouch page
     #: (``SharedLink``). Null on a request made before that section existed.
     shared_links_saved_at = models.DateTimeField(null=True, blank=True)
+    vouch_profile_consented_at = models.DateTimeField(null=True, blank=True)
+    vouch_display_name = models.CharField(max_length=150, blank=True, default="")
+    vouch_bio = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -170,18 +173,14 @@ class LinkedInEvidence(models.Model):
 
 
 class SharedLink(models.Model):
-    """One public link the applicant chose to show on their vouch page (intake 7e1fa8d3).
-
-    A row exists only because the applicant chose the link in the request's
-    sharing section: ticked the box that names their LinkedIn profile, or
-    typed in a Slack profile or a public post (``shared_links``). Nothing is
-    copied here from the profile, the LinkedIn evidence or the review data, and
-    removing the last row is the opt-out. The vouch page lists a request's rows
-    for its owner and for verified Slack members only (``views.vouch``).
-    """
+    """A snapshot of a link submitted for the request's vouch page."""
 
     class Kind(models.TextChoices):
         LINKEDIN = "linkedin", "LinkedIn profile"
+        GITHUB = "github", "GitHub"
+        X = "x", "X"
+        WEBSITE = "website", "Website"
+        # Historical values that the vouch page no longer presents.
         SLACK = "slack", "Slack profile"
         POST = "post", "Public post"
 

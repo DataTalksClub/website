@@ -1,32 +1,11 @@
-{% comment %}
-  The links an applicant chose to share, on the vouch page (intake 7e1fa8d3):
-  the list-row primitive, a label and its link to a row, so a member can
-  check who they are asked to vouch for.
-
-  The view hands ``links`` only to the applicant (``own_view``) and to a
-  signed-in, verified Slack member, and only while the request still waits
-  for a vouch. A signed-out visitor or an account that is not a member gets
-  the page without this block, as before. A request made before the section
-  existed, or one whose applicant shared nothing, says so in one line.
-
-  Each link opens in a new tab and carries no referrer (``noreferrer``): the
-  destination never learns the vouch address, which is the key to this page.
-  A Slack profile may need access to that workspace, which the member view says.
-{% endcomment %}
 {% if own_view %}
-  <h2>Links members see on your vouch page</h2>
-  <p>
-    {% if links %}
-      Members who open your vouch link see these links.
-    {% else %}
-      Members who open your vouch link see no links.
-    {% endif %}
-  </p>
-{% elif links %}
-  <h2>Links the applicant shared</h2>
-  {% if need_slack %}<p>A Slack profile may require access to that workspace.</p>{% endif %}
+  <h2 id="slack-vouch-profile-heading">Your vouch profile</h2>
+  {% if name %}<p><strong>{{ name }}</strong></p>{% endif %}
 {% else %}
-  <p>The applicant shared no links.</p>
+  <h2 id="slack-vouch-profile-heading">{{ name|default:"About the applicant" }}</h2>
+{% endif %}
+{% if bio %}
+  <p>{{ bio|linebreaksbr }}</p>
 {% endif %}
 {% if links %}
   <div class="row-list slack-vouch-links-list">
@@ -44,6 +23,19 @@
     {% endfor %}
   </div>
 {% endif %}
-{% if own_view %}
-  <p><a class="slack-vouch-links-edit" href="{{ edit_url }}">Change them on your request page</a></p>
+{% if not profile_shared %}
+  {% if own_view %}
+    <p>Review and share your profile so Slack members can see it here.</p>
+  {% elif links %}
+    <p>The applicant has shared a profile link. Ask them to complete their vouch profile for more context.</p>
+  {% else %}
+    <p>The applicant hasn’t shared a vouch profile yet. Ask them to complete it before you decide.</p>
+  {% endif %}
+{% endif %}
+{% if edit_url %}
+  {% if profile_shared %}
+    {% include "core/_button.html" with href=edit_url label="Edit your vouch profile" variant="primary" only %}
+  {% else %}
+    {% include "core/_button.html" with href=edit_url label="Complete your vouch profile" variant="primary" only %}
+  {% endif %}
 {% endif %}

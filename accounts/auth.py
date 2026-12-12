@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from datetime import timedelta
 from functools import wraps
 from typing import Any, NoReturn
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import requests
 from allauth.account.adapter import DefaultAccountAdapter
@@ -791,28 +791,22 @@ class AccountAdapter(DefaultAccountAdapter):
         signup,
         redirect_url,
     ):
-        """Send a brand-new account through the profile step first.
-
-        Right after a sign-up -- social or email + password, the latter on the
-        login that follows confirming the address -- the member lands on the
-        learner-profile card (``/accounts/welcome/?onboarding=1``) with
-        ``next=`` set to wherever the sign-in was going, so they continue
-        exactly there after saving or skipping.
-        """
+        """Send new accounts through the welcome profile step where needed."""
 
         if signup:
             from allauth.account.utils import get_login_redirect_url
             from django.urls import reverse
 
             target = get_login_redirect_url(request, redirect_url, signup=True)
-            # The event card's pop-up sign-in must land on the page that
-            # closes the pop-up, and course registration (#register) asks for
-            # the missing profile fields inline so the learner fills one form
-            # once instead of detouring through /accounts/welcome/.
-            if (
-                not target.startswith(reverse("login_popup_done"))
-                and urlsplit(target).fragment != "register"
+            destination = urlsplit(target)
+            join_requested = parse_qs(destination.query).get("join") == ["1"]
+            slack_join = join_requested and destination.path == reverse("slack")
+            # Course registration and Slack ask for profile details inline.
+            if target.startswith(reverse("login_popup_done")) or (
+                destination.fragment == "register" or slack_join
             ):
+                redirect_url = target
+            else:
                 redirect_url = (
                     f"{reverse('account_welcome')}?{urlencode({'next': target, 'onboarding': '1'})}"
                 )
@@ -874,7 +868,26 @@ class AccountAdapter(DefaultAccountAdapter):
             properties={"purpose": purpose},
         )
 
+    def get_email_confirmation_url(self, request, emailconfirmation):
+        from allauth.account.utils import get_next_redirect_url
+
+        from accounts.views.verification_sent import resend_destination
+
+        url = super().get_email_confirmation_url(request, emailconfirmation)
+        if request is None:
+            return url
+        next_url = get_next_redirect_url(request) or resend_destination(
+            request, emailconfirmation.email_address.email
+        )
+        if next_url:
+            parts = urlsplit(url)
+            query = "&".join(filter(None, (parts.query, urlencode({"next": next_url}))))
+            return parts._replace(query=query).geturl()
+        return url
+
     def respond_email_verification_sent(self, request, user):
+        from allauth.account.utils import get_next_redirect_url
+
         from accounts.views.verification_sent import remember_verification_sent
 
         email = ""
@@ -883,7 +896,9 @@ class AccountAdapter(DefaultAccountAdapter):
         elif request is not None:
             email = str(request.POST.get("email") or request.POST.get("login") or "").strip()
         if request is not None and email:
-            remember_verification_sent(request, email=email, kind="account")
+            remember_verification_sent(
+                request, email=email, kind="account", next_url=get_next_redirect_url(request) or ""
+            )
         return super().respond_email_verification_sent(request, user)
 
     def _mail_context(self, template_prefix: str, context: dict) -> dict:

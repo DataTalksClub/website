@@ -116,7 +116,7 @@ JOIN = "/slack?join=1"
 def _join(client, data, query: str = ""):
     """Post the Join Slack form on /slack (AC revisions 4-5: the only Slack form)."""
 
-    return client.post(f"{JOIN}{query}", data)
+    return client.post(f"{JOIN}{query}", {"public_profile_consent": "on", **data})
 
 
 class SlackEntryTests(TestCase):
@@ -202,7 +202,7 @@ class UnverifiedSlackJourneyTests(TestCase):
 
     def test_start_sends_one_link_and_creates_nothing_yet(self):
         page = self.client.get(JOIN)
-        self.assertContains(page, "first to confirm your email")
+        self.assertContains(page, "to confirm your address")
         response = self._start()
         intent = PendingIntent.objects.get()
         self.assertRedirects(
@@ -420,7 +420,7 @@ class MemberJourneyTests(TestCase):
         self.assertContains(page, 'value="https://www.linkedin.com/in/returning/"')
         self.assertNotContains(page, 'name="who"')
         self.assertNotContains(page, 'name="email"')
-        self.assertNotContains(page, "first to confirm your email")
+        self.assertNotContains(page, "to confirm your address")
         with self.captureOnCommitCallbacks(execute=True):
             response = _join(
                 self.client,
@@ -485,7 +485,7 @@ class MemberJourneyTests(TestCase):
         self.assertFalse(services.member_can_reuse(member))
         self.client.force_login(member)
         page = self.client.get(JOIN)
-        self.assertContains(page, "first to confirm your email")
+        self.assertContains(page, "to confirm your address")
         _join(self.client, PROFILE)
         self.assertFalse(Application.objects.exists())
         delivery = _deliveries(services.VERIFY_PURPOSE).get()

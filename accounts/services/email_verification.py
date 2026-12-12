@@ -54,7 +54,7 @@ def is_account_email_verified(user, email: str) -> bool:
     ).exists()
 
 
-def _email_address_for_verification(user, email: str) -> EmailAddress:
+def email_address_for_verification(user, email: str) -> EmailAddress:
     """The (possibly unverified) ``EmailAddress`` row backing the confirm link.
 
     Reuses an existing row for the address so a second registration under
@@ -86,7 +86,7 @@ def registration_verification_url(user, email: str) -> str:
 
     from course_management.public_urls import public_route_url
 
-    address = _email_address_for_verification(user, email)
+    address = email_address_for_verification(user, email)
     confirmation = EmailConfirmationHMAC(address)
     return public_route_url("account_confirm_email", {"key": confirmation.key})
 

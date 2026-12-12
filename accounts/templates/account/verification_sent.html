@@ -33,23 +33,32 @@
 {% endblock %}
 
 {% block auth_header %}
-  <h1 id="auth-heading">One last step</h1>
-  <p class="entrance-lede">
+  {% if account_recovery %}
+    <h1 id="auth-heading">Verify your email</h1>
+    {% if email %}<p class="entrance-lede">Confirm your account email, <strong>{{ email }}</strong>.</p>{% endif %}
+  {% else %}
+    <h1 id="auth-heading">One last step</h1>
+    <p class="entrance-lede">
     {% if email %}
       We sent a verification email to <strong>{{ email }}</strong>.
     {% else %}
       We sent you a verification email.
     {% endif %}
-  </p>
+    </p>
+  {% endif %}
 {% endblock %}
 
 {% block auth_content %}
   <div class="verify-body">
     <p>
+      {% if account_recovery %}
+      Open the link in the verification email and confirm your address to continue.
+      {% else %}
       Please confirm your email address to keep your account active &mdash;
       unverified accounts are deactivated after 24 hours.
       If you run into trouble,
       <a href="mailto:{{ support_email }}">contact support</a>.
+      {% endif %}
     </p>
 
     {% if resend_status == "sent" %}
@@ -75,10 +84,13 @@
     {% if can_resend and resend_status != "limit" %}
       <form method="post" action="{% url 'account_email_verification_sent' %}" class="verify-actions" data-resend-form>
         {% csrf_token %}
+        {% if account_recovery %}<input type="hidden" name="verify" value="account">{% endif %}
         {% if next_url %}
           <input type="hidden" name="next" value="{{ next_url }}">
         {% endif %}
-        {% if wait_seconds > 0 %}
+        {% if account_recovery and wait_seconds == 0 and not resend_status %}
+          {% button "Send verification email" variant="secondary" type="submit" id="resend-verification-btn" data_resend_button="true" %}
+        {% elif wait_seconds > 0 %}
           {% button "Resend verification email" variant="secondary" type="submit" disabled=True id="resend-verification-btn" data_resend_button="true" data_wait_seconds=wait_seconds %}
         {% else %}
           {% button "Resend verification email" variant="secondary" type="submit" id="resend-verification-btn" data_resend_button="true" data_wait_seconds="0" %}
@@ -96,9 +108,11 @@
     <p class="auth-account-links">
       {% if kind == "newsletter" %}
         <a href="{{ next_url|default:'/' }}">Continue to DataTalks.Club</a>
-      {% else %}
+      {% elif account_recovery and next_url %}
+        <a href="{{ next_url }}">Back</a>
+      {% elif not account_recovery %}
         Already confirmed?
-        <a href="{% url 'login' %}">Sign in</a>
+        <a href="{% url 'login' %}{% if next_url %}?next={{ next_url|urlencode:'' }}{% endif %}">Sign in</a>
       {% endif %}
     </p>
   </div>
@@ -113,7 +127,6 @@
       var readyLabel = "Resend verification email";
       if (!remaining || remaining <= 0) {
         btn.disabled = false;
-        btn.textContent = readyLabel;
         return;
       }
       function render() {

@@ -12,18 +12,22 @@ sign-in path.
 
 from __future__ import annotations
 
+from urllib.parse import parse_qs, urlsplit
+
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 
 from accounts.auth import AccountAdapter
+from accounts.views.verification_sent import VERIFICATION_SENT_SESSION_KEY
 
 User = get_user_model()
 
 FRESH_EMAIL = "never-registered-before@example.invalid"
 PASSWORD = "a-sufficiently-long-password-1"
+SLACK_JOIN = "/slack?join=1&partner=example#join"
 
 
 def _signup_payload(email: str) -> dict[str, str]:
@@ -52,6 +56,10 @@ class _FreshCacheTestCase(TestCase):
 
 
 class PasswordSignupTests(_FreshCacheTestCase):
+    def _verification_link(self):
+        delivery = EmailDelivery.objects.filter(recipient_email=FRESH_EMAIL).latest("created_at")
+        return urlsplit(delivery.context_data["verify_url"])
+
     def test_fresh_signup_creates_an_unverified_account_and_mails_the_link(self) -> None:
         response = self.client.post("/accounts/signup/", _signup_payload(FRESH_EMAIL))
 
@@ -63,6 +71,66 @@ class PasswordSignupTests(_FreshCacheTestCase):
         self.assertEqual(_purposes(FRESH_EMAIL), ["account-verify-email"])
         delivery = EmailDelivery.objects.get(recipient_email=FRESH_EMAIL)
         self.assertIn("/accounts/confirm-email/", delivery.context_data["verify_url"])
+
+    def test_confirmation_resumes_slack_join_in_the_signup_session(self) -> None:
+        self.client.post("/accounts/signup/", {**_signup_payload(FRESH_EMAIL), "next": SLACK_JOIN})
+        link = self._verification_link()
+        self.assertEqual(parse_qs(link.query), {"next": [SLACK_JOIN]})
+        self.client.get(link.path, {"next": SLACK_JOIN})
+        self.assertFalse(EmailAddress.objects.get(email=FRESH_EMAIL).verified)
+
+        # Links already sent before the change still work in the signup session.
+        response = self.client.post(link.path)
+
+        self.assertRedirects(response, SLACK_JOIN, fetch_redirect_response=False)
+        self.assertTrue(EmailAddress.objects.get(email=FRESH_EMAIL).verified)
+        self.assertIn("_auth_user_id", self.client.session)
+
+    def test_resent_confirmation_keeps_the_destination_in_a_new_browser(self) -> None:
+        self.client.post("/accounts/signup/", {**_signup_payload(FRESH_EMAIL), "next": SLACK_JOIN})
+        session = self.client.session
+        session[VERIFICATION_SENT_SESSION_KEY]["sent_at"] -= 120
+        session.save()
+        cache.clear()
+
+        sent = self.client.get("/accounts/confirm-email/")
+        self.assertContains(sent, 'name="next" value="/slack?join=1&amp;partner=example#join"')
+        self.client.post("/accounts/confirm-email/")
+        self.assertEqual(_purposes(FRESH_EMAIL), ["account-verify-email", "account-verify-email"])
+        link = self._verification_link()
+
+        other_browser = Client()
+        confirmation = other_browser.get(f"{link.path}?{link.query}")
+        self.assertContains(
+            confirmation, 'name="next" value="/slack?join=1&amp;partner=example#join"'
+        )
+        response = other_browser.post(link.path, {"next": SLACK_JOIN})
+        self.assertRedirects(response, SLACK_JOIN, fetch_redirect_response=False)
+        self.assertTrue(EmailAddress.objects.get(email=FRESH_EMAIL).verified)
+        self.assertNotIn("_auth_user_id", other_browser.session)
+
+        signed_in = other_browser.post(
+            "/accounts/login/", {"login": FRESH_EMAIL, "password": PASSWORD, "next": SLACK_JOIN}
+        )
+        self.assertRedirects(signed_in, SLACK_JOIN, fetch_redirect_response=False)
+
+    def test_used_confirmation_link_keeps_slack_destination_in_sign_in(self) -> None:
+        self.client.post("/accounts/signup/", {**_signup_payload(FRESH_EMAIL), "next": SLACK_JOIN})
+        link = self._verification_link()
+        self.client.post(link.path)
+
+        response = Client().get(f"{link.path}?{link.query}")
+        self.assertContains(response, "This link no longer works")
+        self.assertContains(response, f'href="/accounts/login/?{link.query}"')
+
+    def test_confirmation_rejects_an_external_destination(self) -> None:
+        external = "https://outside.example.invalid/"
+        self.client.post("/accounts/signup/", {**_signup_payload(FRESH_EMAIL), "next": external})
+        link = self._verification_link()
+        self.assertFalse(link.query)
+        response = Client().post(link.path, {"next": external})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(urlsplit(response["Location"]).netloc)
 
     def test_two_signups_get_distinct_usernames(self) -> None:
         self.client.post("/accounts/signup/", _signup_payload(FRESH_EMAIL))

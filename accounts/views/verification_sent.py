@@ -1,10 +1,11 @@
 """Post-signup email verification page and rate-limited resend endpoint.
 
-Serves both:
+Serves:
 * email + password signups (unauthenticated; email stashed in the session by
   ``AccountAdapter.respond_email_verification_sent``);
 * social signups after profile completion (authenticated with pending
-  ``newsletter-confirm`` double opt-in).
+  ``newsletter-confirm`` double opt-in);
+* signed-in members verifying their own account email to complete an action.
 
 Preserves ``ACCOUNT_PREVENT_ENUMERATION``: resending for an address that does
 not correspond to an unverified account updates the same cooldown and renders
@@ -17,13 +18,18 @@ import time
 from typing import Any
 
 from allauth.account.models import EmailAddress
+from allauth.account.utils import get_next_redirect_url
 from django.conf import settings
 from django.core.cache import cache
 from django.http import HttpRequest, HttpResponse
-from django.shortcuts import render
+from django.shortcuts import redirect, render
 from django.views.decorators.http import require_http_methods
 
 from accounts.identity_values import sha256_text
+from accounts.services.email_verification import (
+    email_address_for_verification,
+    is_account_email_verified,
+)
 from accounts.services.newsletter_consent import (
     STATE_PENDING,
     newsletter_state,
@@ -84,13 +90,36 @@ def _session_state(request: HttpRequest) -> dict[str, Any]:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
+def resend_destination(request: HttpRequest, email: str) -> str:
+    """Keep the original return path when resending for the pending account."""
+    route = request.resolver_match
+    if route is None or route.url_name != "account_email_verification_sent":
+        return ""
+    state = _session_state(request)
+    pending_email = str(state.get("email") or "").casefold()
+    if state.get("kind") == "account" and pending_email == email.casefold():
+        return safe_next_url(request, str(state.get("next_url") or ""), "")
+    return ""
+
+
 @require_http_methods(["GET", "POST"])
 def verification_sent(request: HttpRequest) -> HttpResponse:
     state = _session_state(request)
     user = request.user
+    params = request.POST if request.method == "POST" else request.GET
+    account_recovery = user.is_authenticated and params.get("verify") == "account"
     is_pending_social = bool(user.is_authenticated and newsletter_state(user) == STATE_PENDING)
 
-    if is_pending_social:
+    if account_recovery:
+        kind = "account"
+        email = str(user.email or "").strip()
+        next_url = get_next_redirect_url(request) or ""
+        if is_account_email_verified(user, email):
+            return redirect(next_url or "/")
+        # A newsletter confirmation or another account must not set the local timer.
+        if state.get("kind") != "account" or str(state.get("email") or "").lower() != email.lower():
+            state = {}
+    elif is_pending_social:
         kind = "newsletter"
         email = str(getattr(user, "email", "") or state.get("email") or "").strip()
         raw_next = (
@@ -100,7 +129,7 @@ def verification_sent(request: HttpRequest) -> HttpResponse:
     else:
         kind = "account"
         email = str(state.get("email") or "").strip()
-        next_url = ""
+        next_url = get_next_redirect_url(request) or resend_destination(request, email)
 
     now = int(time.time())
     raw_sent_at = state.get("sent_at")
@@ -123,6 +152,10 @@ def verification_sent(request: HttpRequest) -> HttpResponse:
             else:
                 if kind == "newsletter" and is_pending_social:
                     resend_signup_confirmation(user)
+                elif account_recovery:
+                    address = email_address_for_verification(user, email)
+                    if not address.verified:
+                        address.send_confirmation(request, signup=True)
                 else:
                     unverified = (
                         EmailAddress.objects.filter(email__iexact=email, verified=False)
@@ -146,6 +179,7 @@ def verification_sent(request: HttpRequest) -> HttpResponse:
     context = {
         "email": email,
         "kind": kind,
+        "account_recovery": account_recovery,
         "next_url": next_url,
         "wait_seconds": wait_seconds,
         "resend_status": resend_status,

@@ -91,7 +91,7 @@ class SlackHandler(HandlerBase):
         profile = {
             name: value
             for name, value in (intent.answers or {}).items()
-            if name in request_details.PROFILE_FIELDS
+            if name in request_details.SLACK_PROFILE_FIELDS
         }
         if not profile.get("about_me"):
             # An intent started before the profile step carries the old

@@ -256,15 +256,23 @@
     </div>
   </nav>
 </header>
-{% if show_email_confirm_banner %}
+{% if show_email_confirm_banner or verify_vouch_email_url %}
   <aside class="email-confirm-banner" aria-label="Email confirmation reminder">
     <div class="shell email-confirm-banner-inner">
       <p class="email-confirm-banner-text">
-        Confirm your email to keep receiving course updates and the newsletter.
+        {% if verify_vouch_email_url %}
+          Your email is not verified. Confirm it before you can vouch.
+        {% else %}
+          Confirm your email to keep receiving course updates and the newsletter.
+        {% endif %}
       </p>
       <div class="email-confirm-banner-actions">
-        {% url 'account_email_verification_sent' as email_banner_resend_url %}
-        {% include "core/_button.html" with href=email_banner_resend_url label="Resend confirmation email" variant="secondary" compact=True %}
+        {% if verify_vouch_email_url %}
+          {% include "core/_button.html" with href=verify_vouch_email_url label="Verify my email" variant="secondary" compact=True only %}
+        {% else %}
+          {% url 'account_email_verification_sent' as email_banner_resend_url %}
+          {% include "core/_button.html" with href=email_banner_resend_url label="Resend confirmation email" variant="secondary" compact=True %}
+        {% endif %}
         <a class="email-confirm-banner-help" href="/docs/general/email-verification/">
           Haven't received it?
         </a>

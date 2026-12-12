@@ -6,9 +6,7 @@ person's DataTalks.Club profile the way the Slack request does (intake
 the same ``LearnerProfile`` fields Account settings edits. Name, work and
 study are never asked: the account's own form or profile already has them.
 
-Only the Slack request also asks which links members may see on its vouch page
-(intake 7e1fa8d3): ``SlackEntranceForm`` adds the sharing section that
-``slack_access.forms.VouchLinks`` describes.
+Only the Slack request asks for consent to show profile details on its vouch page.
 """
 
 from __future__ import annotations
@@ -18,7 +16,7 @@ from typing import Any
 
 from django import forms
 
-from slack_access.forms import SHARED_FIELDS, SlackProfileForm, VouchLinks, VouchLinksForm
+from slack_access.forms import SlackProfileForm, VouchLinksForm
 
 NEWSLETTER_LABEL = "Send me the weekly DataTalks.Club newsletter. I can unsubscribe at any time."
 NEWSLETTER_REQUIRED_ERROR = "Tick the box to subscribe to the newsletter."
@@ -41,64 +39,34 @@ GENERAL_HELP = {
 }
 
 
+def _with_contact_fields(fields, *, ask_email, ask_newsletter):
+    if ask_email:
+        fields = {"email": copy.deepcopy(EMAIL_FIELD), **fields}
+    if ask_newsletter:
+        fields["newsletter"] = copy.deepcopy(NEWSLETTER_FIELD)
+    return fields
+
+
 class _ProfileStep(SlackProfileForm):
     """The profile step, with the address (visitors only) and the newsletter box."""
 
     def __init__(self, *args: Any, ask_email: bool, ask_newsletter: bool, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        fields: dict[str, forms.Field] = {}
-        if ask_email:
-            fields["email"] = copy.deepcopy(EMAIL_FIELD)
-        fields.update(self.fields)
-        if ask_newsletter:
-            fields["newsletter"] = copy.deepcopy(NEWSLETTER_FIELD)
-        self.fields = fields
+        self.fields = _with_contact_fields(
+            self.fields, ask_email=ask_email, ask_newsletter=ask_newsletter
+        )
 
 
-class SlackEntranceForm(VouchLinks, _ProfileStep):
-    """The Slack request's questionnaire: a profile-completion step and a
-    sharing section (intake 2955fb98, 7e1fa8d3).
-
-    Email (visitors only), the profile's bio and links
-    (``slack_access.forms.SlackProfileForm``), then the links members see on
-    the vouch page, then the separate newsletter box. Never the entrance
-    questions (who, what, work): the Slack request reuses what the account
-    already saved instead. ``EntranceForm`` is the same questionnaire for
-    every other signup, without the sharing section.
-    """
+class SlackEntranceForm(VouchLinksForm):
+    """The Slack request's profile fields and vouch-page consent."""
 
     def __init__(self, *args: Any, ask_email: bool, ask_newsletter: bool, **kwargs: Any) -> None:
-        super().__init__(*args, ask_email=ask_email, ask_newsletter=ask_newsletter, **kwargs)
-        # The sharing section follows the profile's own links and comes before
-        # the newsletter box; the LinkedIn profile stays the profile's field.
-        names = list(self.fields)
-        before = names[: names.index("newsletter")] if "newsletter" in names else names
-        after = names[len(before) :]
-        self.fields = {
-            **{name: self.fields[name] for name in before},
-            **{name: copy.deepcopy(VouchLinksForm.base_fields[name]) for name in SHARED_FIELDS},
-            **{name: self.fields[name] for name in after},
-        }
-        self.share_section(linkedin_field=True)
-
-    def _outside_section(self, *, after: bool) -> list:
-        """The bound fields before the sharing section, or the ones after it."""
-        names = list(self.fields)
-        start = names.index("share_linkedin")
-        if after:
-            start += len(SHARED_FIELDS)
-            return [self[name] for name in names[start:]]
-        return [self[name] for name in names[:start]]
-
-    @property
-    def before_fields(self):
-        """The fields ahead of the sharing section."""
-        return self._outside_section(after=False)
-
-    @property
-    def after_fields(self):
-        """The newsletter box, which follows the sharing section."""
-        return self._outside_section(after=True)
+        super().__init__(*args, **kwargs)
+        consent = self.fields.pop("public_profile_consent")
+        self.fields = _with_contact_fields(
+            self.fields, ask_email=ask_email, ask_newsletter=ask_newsletter
+        )
+        self.fields["public_profile_consent"] = consent
 
 
 class EntranceForm(_ProfileStep):

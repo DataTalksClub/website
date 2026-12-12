@@ -17,6 +17,10 @@
   for (const region of document.querySelectorAll("[data-vouch-copy]")) {
     const source = region.querySelector("[data-copy-value]");
     const control = region.querySelector("template");
+    const fallback = region.querySelector("[data-vouch-url-fallback]");
+    if (fallback && typeof navigator.clipboard?.writeText !== "function") {
+      continue;
+    }
     const button = control.content.firstElementChild.cloneNode(true);
     const status = region.querySelector("[role=status]");
     const label = button.textContent;
@@ -31,6 +35,9 @@
         button.textContent = "Copied";
         status.textContent = "Copied to clipboard.";
       } catch {
+        if (fallback) {
+          fallback.hidden = false;
+        }
         selectText(source);
         button.textContent = "Copy manually";
         status.textContent = "Text selected. Copy it using your browser or keyboard.";
@@ -40,11 +47,8 @@
       }, 2500);
     });
     control.replaceWith(button);
-    // "Copied" is shorter than the label: hold the button's width so the
-    // field beside it does not jump on every copy.
-    button.style.minWidth = button.offsetWidth + "px";
-    if (region.hasAttribute("data-vouch-link-field")) {
-      region.classList.add("copy-field");
+    if (fallback) {
+      fallback.hidden = true;
     }
   }
 })();

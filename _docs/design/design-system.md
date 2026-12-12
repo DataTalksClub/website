@@ -1356,6 +1356,10 @@ outside the reviewed non-step lists.
 
 ## Forms
 
+**Forms use a single column at every viewport.** Stack the heading, instructions,
+fields, consent and actions in reading order. Keep the form at the shared form
+measure on wide screens.
+
 **Every signup and registration form is `forms/_signup_form.html`.** Course
 registration, a resource's download form, the course page's Weekly signup, the
 newsletter signup and the event email registration all draw

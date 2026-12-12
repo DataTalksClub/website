@@ -34,7 +34,10 @@ class PartnerCodeOnboardingTests(TestCase):
         # The Join Slack form on /slack (AC revisions 4-5), signed in on an
         # account whose address the emailed link still has to confirm.
         self.client.force_login(_member(name, verified=False))
-        self.client.post(f"/slack?join=1{query}", {**PROFILE, "partner": "SYNTH-ONB", **data})
+        self.client.post(
+            f"/slack?join=1{query}",
+            {**PROFILE, "partner": "SYNTH-ONB", "public_profile_consent": "on", **data},
+        )
 
     def test_partner_link_carries_the_code_into_the_questionnaire(self):
         _code()
@@ -119,7 +122,13 @@ class PartnerCodeOnboardingTests(TestCase):
         member = _member("member", bio=True)
         _code()
         self.client.force_login(member)
-        self.client.post("/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **PROFILE})
-        self.client.post("/slack?join=1&partner=SYNTH-ONB", {"partner": "SYNTH-ONB", **PROFILE})
+        self.client.post(
+            "/slack?join=1&partner=SYNTH-ONB",
+            {"partner": "SYNTH-ONB", "public_profile_consent": "on", **PROFILE},
+        )
+        self.client.post(
+            "/slack?join=1&partner=SYNTH-ONB",
+            {"partner": "SYNTH-ONB", "public_profile_consent": "on", **PROFILE},
+        )
         self.assertEqual(PartnerRedemption.objects.filter(user=member).count(), 1)
         self.assertEqual(PartnerCode.objects.get().redemption_count, 1)

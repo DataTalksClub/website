@@ -7,6 +7,7 @@ from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -24,6 +25,7 @@ from slack_access.models import (
     JoinObservation,
     MemberJoinEvent,
     Membership,
+    RosterMember,
     Suspension,
 )
 from slack_access.monitoring import poll_joins
@@ -59,7 +61,7 @@ class FlowTests(TestCase):
             )
         )
         # The request page's form is the profile-completion step (intake 2955fb98).
-        self.profile = {"about_me": "Study data"}
+        self.profile = {"about_me": "Study data", "public_profile_consent": "on"}
 
     def apply(self, user=None, sponsor=True):
         from slack_access import request_details
@@ -88,15 +90,90 @@ class FlowTests(TestCase):
         response = self.client.post("/slack?join=1", self.profile)
         self.assertEqual(response.status_code, 302)
         application = Application.objects.get(user=self.applicant)
-        response = self.client.get(reverse("slack-access:vouch", args=[application.vouch_key]))
-        self.assertContains(response, escape(VOUCH_WARNING))
-        self.assertNotContains(response, self.profile["about_me"])
+        vouch_url = reverse("slack-access:vouch", args=[application.vouch_key])
+        response = self.client.get(vouch_url)
+        self.assertNotContains(response, escape(VOUCH_WARNING))
+        self.assertContains(response, "Your vouch profile")
+        self.assertContains(response, self.profile["about_me"])
+        self.assertNotContains(Client().get(vouch_url), self.profile["about_me"])
+        self.client.force_login(self.sponsor)
+        member_page = self.client.get(vouch_url)
+        self.assertContains(member_page, escape(VOUCH_WARNING))
+        self.assertNotContains(member_page, self.applicant.email)
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(response["Referrer-Policy"], "same-origin")
         # The newsletter is managed separately: applying neither subscribes nor
         # unsubscribes.  A new account starts unsubscribed (accounts 0012).
         self.applicant.refresh_from_db()
         self.assertFalse(self.applicant.newsletter_subscribed)
+
+    def test_unverified_voucher_can_request_account_email_verification_and_return(self):
+        cache.clear()
+        application = self.apply(sponsor=False)
+        url = reverse("slack-access:vouch", args=[application.vouch_key])
+        EmailAddress.objects.filter(user=self.sponsor).update(verified=False)
+        self.sponsor.newsletter_confirmation_sent_at = timezone.now()
+        self.sponsor.save(update_fields=["newsletter_confirmation_sent_at"])
+        self.client.force_login(self.sponsor)
+
+        page = self.client.get(url)
+        self.assertContains(page, "Your email is not verified. Confirm it before you can vouch.")
+        self.assertNotContains(page, "Confirm my vouch")
+        self.assertNotContains(page, "Confirm your email to keep receiving course updates")
+        self.assertEqual(self.client.post(url, {"acknowledge": "on"}).status_code, 403)
+        self.assertFalse(Decision.objects.filter(application=application, action="vouch").exists())
+
+        verification = reverse(
+            "account_email_verification_sent", query={"verify": "account", "next": url}
+        )
+        self.assertContains(page, escape(verification))
+        self.assertContains(self.client.get(verification), "Send verification email")
+        self.assertFalse(EmailDelivery.objects.filter(recipient_email=self.sponsor.email).exists())
+        self.client.post(
+            reverse("account_email_verification_sent"),
+            {"verify": "account", "next": url, "email": self.applicant.email},
+        )
+        delivery = EmailDelivery.objects.get(recipient_email=self.sponsor.email)
+        self.assertEqual(delivery.purpose, "account-verify-email")
+        link = urlsplit(delivery.context_data["verify_url"])
+        self.assertEqual(parse_qs(link.query), {"next": [url]})
+        self.client.get(f"{link.path}?{link.query}")
+        self.assertFalse(EmailAddress.objects.get(user=self.sponsor).verified)
+        self.assertRedirects(self.client.post(link.path, {"next": url}), url)
+        verified_page = self.client.get(url)
+        self.assertContains(verified_page, "Confirm my vouch")
+        self.assertNotContains(verified_page, "Email confirmation reminder")
+        self.sponsor.refresh_from_db()
+        self.assertFalse(self.sponsor.newsletter_subscribed)
+
+    def test_only_active_slack_members_get_the_form_and_can_submit_a_vouch(self):
+        application = self.apply(sponsor=False)
+        url = reverse("slack-access:vouch", args=[application.vouch_key])
+        for state in ("nonmember", "absent", "suspended", "deactivated"):
+            with self.subTest(state=state):
+                account = self.person(state)
+                if state != "nonmember":
+                    member = Membership.objects.create(
+                        user=account,
+                        slack_user_id=f"U-{state}",
+                        present=state != "absent",
+                        suspension=Suspension.JOIN_FLOW if state == "suspended" else "",
+                    )
+                    if state == "deactivated":
+                        RosterMember.objects.create(
+                            workspace_id="TSYNTHETIC",
+                            slack_user_id=member.slack_user_id,
+                            membership=member,
+                            slack_state=RosterMember.SlackState.DEACTIVATED,
+                            state_source="roster",
+                            state_recorded_at=timezone.now(),
+                        )
+                self.client.force_login(account)
+                response = self.client.get(url)
+                self.assertContains(response, "Only current DataTalks.Club Slack members can vouch")
+                self.assertNotContains(response, "Confirm my vouch")
+                self.assertEqual(self.client.post(url, {"acknowledge": "on"}).status_code, 403)
+        self.assertFalse(Decision.objects.filter(application=application, action="vouch").exists())
 
     def test_staff_permission_and_vouch_required(self):
         application = self.apply(sponsor=False)
@@ -260,7 +337,9 @@ class FlowTests(TestCase):
             ),
             body,
         )
-        self.assertIn(escape("Confirm only after reading the responsibility warning."), body)
+        self.assertNotContains(page, "Confirm only after reading the responsibility warning.")
+        self.assertNotContains(page, "Required fields.")
+        self.assertContains(page, 'aria-describedby="slack-responsibility-warning"')
         # A stranger's request can be vouched for; nothing else moved.
         self.assertIn("Request for site account #", body)
         self.assertIn('name="csrfmiddlewaretoken"', body)
@@ -303,7 +382,7 @@ class FlowTests(TestCase):
             f"http://testserver{reverse('slack-access:vouch', args=[application.vouch_key])}"
         )
         # The owner's post, with the request's own vouch link as its last line.
-        self.assertContains(page, f'value="{vouch_url}"')
+        self.assertContains(page, f">{vouch_url}</textarea>")
         for paragraph in (
             "Hey everyone! I'm [name], and I [say a little about what you do].",
             "I'd like to join the DataTalksClub Slack to [say what you want to learn or discuss].",
@@ -312,8 +391,9 @@ class FlowTests(TestCase):
         ):
             self.assertContains(page, f"<p>{paragraph}</p>", html=False)
         self.assertContains(page, f"<p>{vouch_url}</p>")
-        # The applicant's profile bio stays private on the vouch page.
-        self.assertNotContains(page, self.profile["about_me"])
+        # The pending editor prefills the owner's bio privately.
+        self.assertContains(page, self.profile["about_me"])
+        self.assertNotContains(self.client.get(vouch_url), self.profile["about_me"])
         # Never a single-use invitation or another applicant's link.
         self.assertNotContains(page, "?invite=")
         self.assertNotContains(page, 'value="redeem"')

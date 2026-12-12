@@ -666,7 +666,6 @@ code {
 }
 
 .faq-fold[open] > .faq-fold-summary .faq-fold-marker,
-.slack-vouch-links-more[open] > .faq-fold-summary .faq-fold-marker,
 .faq-list-item[open] > summary .faq-list-marker,
 .row-fold[open] .row-fold-marker {
   transform: translateY(35%) rotate(-135deg);
@@ -4091,8 +4090,11 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
 
 /* The links an applicant shares on a Slack vouch page: each link is a touch
    target of at least 44px (2.75rem), however the row lays out. */
-.slack-vouch-links-list a,
-.slack-vouch-links-edit {
+.slack-vouch-profile {
+  overflow-wrap: anywhere;
+}
+
+.slack-vouch-links-list a {
   align-items: center;
   display: inline-flex;
   min-height: 2.75rem;

@@ -160,10 +160,13 @@ class AlreadyMemberEntryPointTests(TestCase):
 
     def assert_already_member_page(self, response):
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "already in DataTalks.Club Slack")
+        self.assertContains(response, "already in Slack")
         self.assertContains(response, f'href="{WORKSPACE_URL}"')
-        self.assertContains(response, "Open Slack")
-        self.assertContains(response, reverse("account_settings"))
+        self.assertContains(response, "Open Slack", count=1)
+        self.assertContains(response, f'href="{reverse("account_settings")}">Edit your profile</a>')
+        self.assertContains(
+            response, f'href="{reverse("slack-access:invite")}">Invite someone you know</a>'
+        )
         self.assertNotContains(response, "Short bio")
         self.assertNotContains(response, "Request access")
         self.assertIn("no-store", response["Cache-Control"])
@@ -179,9 +182,8 @@ class AlreadyMemberEntryPointTests(TestCase):
         response = self.client.get("/slack?join=1")
         if response.status_code == 404:
             self.skipTest("The Slack landing record is not seeded in this database.")
+        self.assert_already_member_page(response)
         self.assertContains(response, 'data-slack-join="member"')
-        self.assertContains(response, f'href="{WORKSPACE_URL}"')
-        self.assertNotContains(response, "Short bio")
         response = self.client.post("/slack?join=1", {"about_me": "Synthetic bio"})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], "/slack?join=1#join")

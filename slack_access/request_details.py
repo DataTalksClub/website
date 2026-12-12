@@ -30,15 +30,17 @@ from django.db import transaction
 
 #: The profile fields the Slack step completes, in form order.
 PROFILE_FIELDS = ("about_me", "linkedin_url", "x_url", "personal_website_url")
+SLACK_PROFILE_FIELDS = (*PROFILE_FIELDS, "github_url")
 
 
-def profile_initial(user: Any) -> dict[str, str]:
+def profile_initial(user: Any, *, include_github: bool = False) -> dict[str, str]:
     """The form's prefills: the profile's stored values."""
 
     from courses.models.learner_profile import learner_profile_for
 
     profile = learner_profile_for(user) if user is not None else None
-    return {name: str(getattr(profile, name, "") or "") for name in PROFILE_FIELDS}
+    fields = SLACK_PROFILE_FIELDS if include_github else PROFILE_FIELDS
+    return {name: str(getattr(profile, name, "") or "") for name in fields}
 
 
 def save_profile(user: Any, values: Mapping[str, Any], *, fill_only: bool = False) -> list[str]:
@@ -60,14 +62,14 @@ def save_profile(user: Any, values: Mapping[str, Any], *, fill_only: bool = Fals
         # savepoint pair, then a second UPDATE).
         values = {
             name: str(values[name] or "").strip()
-            for name in PROFILE_FIELDS
+            for name in SLACK_PROFILE_FIELDS
             if name in values and str(values[name] or "").strip()
         }
         profile = LearnerProfile.objects.create(user=user, **values)
         LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
         return sorted(values)
     changed = []
-    for name in PROFILE_FIELDS:
+    for name in SLACK_PROFILE_FIELDS:
         if name not in values:
             continue
         new = str(values[name] or "").strip()

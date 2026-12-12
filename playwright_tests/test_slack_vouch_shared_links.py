@@ -1,11 +1,7 @@
-"""The links an applicant shares on their vouch page, in a real browser (intake 7e1fa8d3).
+"""Browser coverage for the public profile an applicant shares with Slack members."""
 
-Synthetic accounts only. Captures the design evidence (phone, desktop, wide;
-light and dark) under ``.tmp/screenshots/slack-vouch-links``.
-"""
-
-import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from allauth.account.models import EmailAddress
@@ -13,34 +9,28 @@ from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.test import Client
 from django.urls import reverse
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Page, expect
 
 from courses.models.learner_profile import LearnerProfile
 from playwright_tests.accessibility_support import assert_accessible_page
 from slack_access import services
-from slack_access.models import Application, Membership, SharedLink
+from slack_access.models import Application, Membership
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
-SCREENSHOTS = Path(".tmp/screenshots/slack-vouch-links")
-WIDTHS = [390, 1440, 1920]
-DARK_AT = {390, 1440}
-LINKEDIN = "https://www.linkedin.com/in/synthetic-vouch/"
-SLACK = "https://datatalks-club.slack.com/team/U0123456789"
-POST_X = "https://x.com/synthetic_vouch/status/1234567890"
-LONG_POST = "https://www.reddit.com/r/dataengineering/comments/abc123/" + "a-long-title-" * 14
-BOX = "Show my LinkedIn profile on my vouch page"
-NOTE = (
-    "Add links that help a member recognize you. Members who open your vouch request can "
-    "see the links you choose to share."
-)
+SCREENSHOTS = Path(".tmp/screenshots/slack-vouch-profile")
+NAME = "Synthetic Public Name"
+BIO = "I build data pipelines.\nI help other learners debug their projects."
+PROFILES = {
+    "LinkedIn profile URL": "https://www.linkedin.com/in/synthetic-vouch/",
+    "GitHub profile URL": "https://github.com/synthetic-vouch",
+    "X profile": "https://x.com/synthetic_vouch",
+    "Personal website": "https://synthetic.example/" + "long-page-slug-" * 8 + "about",
+}
 
 
 def _person(name, **profile):
     user = get_user_model().objects.create_user(
-        username=name,
-        email=f"dev+{name}@dtcdev.click",
-        first_name="Synthetic",
-        last_name="Person",
+        username=name, email=f"{name}@example.invalid", first_name="Synthetic", last_name="Person"
     )
     EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
     if profile:
@@ -48,302 +38,124 @@ def _person(name, **profile):
     return user
 
 
-def _sign_in(page: Page, live_server, user) -> None:
+def _sign_in(page: Page, live_server, user=None) -> None:
     page.context.clear_cookies()
-    if user is None:
-        return
-    client = Client()
-    client.force_login(user)
-    page.context.add_cookies(
-        [
-            {
-                "name": django_settings.SESSION_COOKIE_NAME,
-                "value": client.cookies[django_settings.SESSION_COOKIE_NAME].value,
-                "url": live_server.url,
-            }
-        ]
-    )
+    cookies = [{"name": "dtc_analytics_consent", "value": "v1.deny", "url": live_server.url}]
+    if user is not None:
+        client = Client()
+        client.force_login(user)
+        session = django_settings.SESSION_COOKIE_NAME
+        cookies.append(
+            {"name": session, "value": client.cookies[session].value, "url": live_server.url}
+        )
+    page.context.add_cookies(cookies)
 
 
-def _theme(page: Page, dark: bool) -> None:
-    """The shell's own theme switch, defined on every page."""
-    page.evaluate(f"window.applyDarkModePreference({'true' if dark else 'false'})")
-    expect(page.locator("body.dark-mode")).to_have_count(1 if dark else 0)
-
-
-def _no_sideways_scroll(page: Page) -> None:
-    overflow = page.evaluate(
-        "document.documentElement.scrollWidth - document.documentElement.clientWidth"
-    )
-    assert overflow <= 1, overflow
-
-
-def _shot(page: Page, name: str, width: int, target: Locator | None = None) -> None:
+def _shot(page: Page, state: str, width: int) -> None:
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
-    theme = "dark" if page.locator("body.dark-mode").count() else "light"
-    path = SCREENSHOTS / f"{name}-{width}-{theme}.png"
-    if target is not None:
-        target.scroll_into_view_if_needed()
-        target.screenshot(path=str(path))
-    else:
-        page.screenshot(path=str(path), full_page=True)
+    for dark in (False, True):
+        theme = "dark" if dark else "light"
+        page.evaluate("dark => window.applyDarkModePreference(dark)", dark)
+        expect(page.locator("body.dark-mode")).to_have_count(int(dark))
+        page.evaluate("window.scrollTo({top: 0, behavior: 'instant'})")
+        page.screenshot(path=str(SCREENSHOTS / f"{state}-{width}-{theme}.png"), full_page=True)
 
 
-def _in_both_themes(page: Page, width: int, name: str, target: Locator | None) -> None:
-    """The evidence in light, and on a phone and a desktop in dark as well."""
-    _shot(page, name, width, target)
-    if width in DARK_AT:
-        _theme(page, dark=True)
-        _shot(page, name, width, target)
-        _theme(page, dark=False)
-
-
-def _links(application) -> list[tuple[str, str]]:
-    return [(row.kind, row.url) for row in application.shared_links.all()]
-
-
-def _open_join_form(page: Page, live_server, user, width: int) -> Locator:
-    page.set_viewport_size({"width": width, "height": 900})
-    _sign_in(page, live_server, user)
-    page.goto(live_server.url + "/slack?join=1#join")
-    panel = page.locator('[data-slack-join="form"]')
-    expect(panel.get_by_role("heading", name="Complete your profile", level=2)).to_be_visible()
-    return panel
-
-
-def _open_request_fold(page: Page, live_server, application) -> Locator:
-    page.goto(live_server.url + reverse("slack-access:application"))
-    fold = page.locator("#vouch-links")
-    expect(fold).to_be_attached()
-    return fold
-
-
-@pytest.mark.parametrize("width", WIDTHS)
-def test_an_applicant_shares_links_and_a_member_sees_them(page: Page, live_server, width):
-    user = _person(
-        f"vouch-links-{width}",
-        about_me="I build synthetic pipelines",
-        linkedin_url=LINKEDIN,
-        x_url="https://x.com/synthetic_kept",
-    )
+@pytest.mark.parametrize("width", [360, 390, 768, 1440, 1920])
+def test_applicant_profile_reaches_the_member_vouch_page(page, live_server, width):
+    applicant = _person(f"vouch-applicant-{width}")
     member = _person(f"vouch-member-{width}")
-    Membership.objects.create(user=member, slack_user_id=f"UVL{width:04d}")
+    Membership.objects.create(user=member, slack_user_id=f"UWHO{width:04d}")
+    page.set_viewport_size({"width": width, "height": 800 if width == 360 else 900})
 
-    # The join form asks under its disclosure; the profile's LinkedIn is an unticked offer.
-    panel = _open_join_form(page, live_server, user, width)
-    section = panel.locator(".slack-vouch-links")
-    section.scroll_into_view_if_needed()
-    expect(section.get_by_role("heading", name="Help members recognize you")).to_be_visible()
-    expect(section.get_by_text(NOTE)).to_be_visible()
-    box = section.get_by_label(BOX)
-    expect(box).not_to_be_checked()
-    expect(section.get_by_text("www.linkedin.com/in/synthetic-vouch/")).to_be_visible()
-    expect(section.locator("details")).not_to_have_attribute("open", "")
-    # The profile's own links are still asked, ahead of the section.
-    expect(panel.get_by_label("X profile URL")).to_have_value("https://x.com/synthetic_kept")
-    _no_sideways_scroll(page)
-    assert_accessible_page(page, f"slack.vouch-links.join.{width}")
-    _in_both_themes(page, width, "join-form-section", section)
-
-    section.get_by_label("Slack profile URL (optional)", exact=True).fill(SLACK)
-    section.get_by_label("Public post URL (optional)", exact=True).fill(POST_X)
-    box.check()
+    _sign_in(page, live_server, applicant)
+    page.goto(f"{live_server.url}/slack?join=1#join")
+    panel = page.locator('[data-slack-join="form"]')
+    name = panel.get_by_label("Display name", exact=True)
+    expect(name).to_have_value("Synthetic Person")
+    name.fill(NAME)
+    panel.get_by_label("Short bio").fill(BIO)
+    for field, url in PROFILES.items():
+        panel.get_by_label(field, exact=False).fill(url)
+    consent = panel.locator('[name="public_profile_consent"]')
+    expect(consent).not_to_be_checked()
+    consent.check()
     panel.get_by_role("button", name="Request access", exact=True).click()
-    expect(page).to_have_url(re.compile(r"/community/slack/(#join)?$"))
-    application = Application.objects.get(user=user)
-    assert _links(application) == [
-        ("linkedin", LINKEDIN),
-        ("slack", SLACK),
-        ("post", POST_X),
-    ]
-    assert LearnerProfile.objects.get(user=user).linkedin_url == LINKEDIN
+    expect(page.get_by_role("button", name="Copy vouch link")).to_be_visible()
+    application = Application.objects.get(user=applicant)
+    vouch_url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
 
-    # The request keeps its vouch link; the fold under it holds what was chosen.
-    fold = _open_request_fold(page, live_server, application)
-    expect(fold.locator("#vouch-links-title")).to_contain_text("(3)")
-    expect(fold).not_to_have_attribute("open", "")
-    _no_sideways_scroll(page)
-    _in_both_themes(page, width, "request-fold-closed", fold)
-    fold.locator("summary").first.click()
-    expect(fold.get_by_label(BOX)).to_be_checked()
-    expect(fold.get_by_label("Slack profile URL (optional)", exact=True)).to_have_value(SLACK)
-    expect(fold.get_by_label("Public post URL (optional)", exact=True)).to_have_value(POST_X)
-    _no_sideways_scroll(page)
-    assert_accessible_page(page, f"slack.vouch-links.fold.{width}")
-    _in_both_themes(page, width, "request-fold-open", fold)
+    page.goto(vouch_url)
+    expect(page.get_by_role("heading", name="Your vouch profile")).to_be_visible()
+    expect(page.get_by_text(NAME, exact=True)).to_be_visible()
+    expect(page.get_by_role("button", name="Confirm my vouch")).to_have_count(0)
+    _shot(page, "owner-profile", width)
+    page.get_by_role("link", name="Edit your vouch profile").click()
+    editor = page.locator("#vouch-links")
+    expect(editor.get_by_label("Display name", exact=True)).to_have_value(NAME)
+    expect(editor.get_by_label("Short bio")).to_have_value(BIO)
+    _shot(page, "edit-profile", width)
 
-    # The applicant's own vouch page shows what members get, and no vouch form.
-    vouch = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
-    page.goto(vouch)
-    expect(page.get_by_role("heading", name="Links members see on your vouch page")).to_be_visible()
-    expect(page.get_by_role("link", name="Change them on your request page")).to_be_visible()
-    expect(page.locator(".row-list a")).to_have_count(3)
-    _no_sideways_scroll(page)
-    assert_accessible_page(page, f"slack.vouch-links.own.{width}")
-    _in_both_themes(page, width, "vouch-own", page.locator("main"))
-
-    # A verified member reads the list before the decision.
     _sign_in(page, live_server, member)
-    page.goto(vouch)
-    expect(page.get_by_role("heading", name="Links the applicant shared")).to_be_visible()
-    expect(
-        page.get_by_text("A Slack profile may require access to that workspace.")
-    ).to_be_visible()
-    listing = page.locator(".row-list")
-    expect(listing.locator("a")).to_have_count(3)
-    expect(listing.locator("a").nth(0)).to_have_attribute("href", LINKEDIN)
-    expect(listing.locator("a").nth(0)).to_have_attribute("target", "_blank")
-    expect(listing.locator("a").nth(0)).to_have_attribute("rel", "noopener noreferrer nofollow")
-    expect(listing.locator(".mono-label")).to_have_text(
-        ["LinkedIn profile", "Slack profile", "Post on X"]
-    )
+    page.goto(vouch_url)
+    expect(page.get_by_role("heading", name=NAME)).to_be_visible()
+    for line in BIO.splitlines():
+        expect(page.get_by_text(line, exact=False)).to_be_visible()
+    links = page.locator(".slack-vouch-links-list a")
+    expect(links).to_have_count(len(PROFILES))
+    for index, url in enumerate(PROFILES.values()):
+        link = links.nth(index)
+        expect(link).to_have_attribute("href", url)
+        expect(link).to_have_attribute("rel", "noopener noreferrer nofollow")
+        assert link.bounding_box()["height"] >= 43.5
+    warning = page.locator("#slack-responsibility-warning")
+    assert links.last.bounding_box()["y"] < warning.bounding_box()["y"]
     expect(page.get_by_role("button", name="Confirm my vouch")).to_be_visible()
-    _no_sideways_scroll(page)
-    assert_accessible_page(page, f"slack.vouch-links.member.{width}")
-    _in_both_themes(page, width, "vouch-member", page.locator("main"))
+    expect(page.locator("main")).not_to_contain_text(applicant.email)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert_accessible_page(page, f"slack.vouch-profile.{width}")
+    _shot(page, "member-profile", width)
 
-    # Signed out, the page has no list and signs back in to the same address.
-    _sign_in(page, live_server, None)
-    page.goto(vouch)
+    _sign_in(page, live_server)
+    page.goto(vouch_url)
+    expect(page.get_by_role("heading", name=NAME)).to_have_count(0)
+    expect(page.locator(".slack-vouch-links-list")).to_have_count(0)
+    sign_in = page.locator("main").get_by_role("link", name="Sign in")
+    assert urlsplit(sign_in.get_attribute("href")).path == "/accounts/login/"
+
+
+@pytest.mark.parametrize("width", [360, 390, 768, 1440, 1920])
+def test_existing_applicant_can_complete_their_vouch_profile(page, live_server, width):
+    applicant = _person("existing-vouch-applicant", about_me=BIO)
+    member = _person("existing-vouch-member")
+    Membership.objects.create(user=member, slack_user_id="UWHOEXISTING")
+    application = services.apply(applicant)
+    vouch_url = live_server.url + reverse("slack-access:vouch", args=[application.vouch_key])
+
+    page.set_viewport_size({"width": width, "height": 800 if width == 360 else 900})
+    _sign_in(page, live_server, member)
+    page.goto(vouch_url)
     expect(
-        page.get_by_text("Sign in with your verified Slack member account to vouch.")
+        page.get_by_text("The applicant hasn’t shared a vouch profile yet.", exact=False)
     ).to_be_visible()
-    expect(page.locator(".row-list")).to_have_count(0)
-    expect(page.get_by_text("www.linkedin.com/in/synthetic-vouch/")).to_have_count(0)
-    expect(page.locator("main").get_by_role("link", name="Sign in", exact=True)).to_have_attribute(
-        "href", re.compile(r"^/accounts/login/\?next=")
-    )
+    expect(page.get_by_text(BIO.splitlines()[0], exact=False)).to_have_count(0)
+    _shot(page, "member-profile-unshared", width)
 
-    # Back as the applicant: an empty save is the opt-out.
-    _sign_in(page, live_server, user)
-    fold = _open_request_fold(page, live_server, application)
-    fold.locator("summary").first.click()
-    fold.get_by_label(BOX).uncheck()
-    fold.get_by_label("Slack profile URL (optional)", exact=True).fill("")
-    fold.get_by_label("Public post URL (optional)", exact=True).fill("")
-    fold.get_by_role("button", name="Save links", exact=True).click()
-    expect(page).to_have_url(f"{live_server.url}/community/slack/?links=saved#vouch-links")
-    expect(page.locator("#vouch-links")).to_have_attribute("open", "")
-    expect(page.get_by_role("status").filter(has_text="Saved.")).to_have_text(
-        "Saved. Members who open your vouch link see no links."
-    )
-    expect(page.locator("#vouch-links-title")).to_contain_text("(none yet)")
-    expect(page.locator("#vouch-links").get_by_label(BOX)).not_to_be_checked()
-    assert SharedLink.objects.filter(application=application).count() == 0
-    _in_both_themes(page, width, "request-fold-opted-out", page.locator("#vouch-links"))
+    _sign_in(page, live_server, applicant)
+    page.goto(vouch_url)
+    expect(page.get_by_role("button", name="Confirm my vouch")).to_have_count(0)
+    _shot(page, "owner-profile-unshared", width)
+    page.get_by_role("link", name="Complete your vouch profile").click()
+    editor = page.locator("#vouch-links")
+    expect(editor.get_by_label("Display name", exact=True)).to_have_value("Synthetic Person")
+    expect(editor.get_by_label("Short bio")).to_have_value(BIO)
+    editor.locator('[name="public_profile_consent"]').check()
+    editor.get_by_role("button", name="Save vouch profile").click()
+    expect(page.get_by_role("status").filter(has_text="Vouch profile saved.")).to_be_visible()
 
-    # The member's page says so in one line; the vouch itself is as it was.
     _sign_in(page, live_server, member)
-    page.goto(vouch)
-    expect(page.get_by_text("The applicant shared no links.")).to_be_visible()
-    expect(page.locator(".row-list")).to_have_count(0)
-    page.get_by_label(re.compile("accept responsibility for vouching")).check()
-    page.get_by_role("button", name="Confirm my vouch", exact=True).click()
-    expect(page.get_by_text("Your vouch is recorded.")).to_be_visible()
-    expect(page.get_by_text("The applicant shared no links.")).to_have_count(0)
-    application.refresh_from_db()
-    assert application.state == Application.State.APPROVED
-
-
-def test_an_invalid_link_keeps_the_form_and_what_was_typed(page: Page, live_server):
-    width = 390
-    user = _person(
-        "vouch-links-retry", about_me="I build synthetic pipelines", linkedin_url=LINKEDIN
-    )
-    panel = _open_join_form(page, live_server, user, width)
-    section = panel.locator(".slack-vouch-links")
-    section.get_by_label("Slack profile URL (optional)", exact=True).fill(SLACK)
-    section.get_by_label(BOX).check()
-    section.locator("summary").first.click()
-    section.get_by_label("Public post URL 2 (optional)", exact=True).fill(
-        "https://example.invalid/x"
-    )
-    panel.get_by_role("button", name="Request access", exact=True).click()
-    expect(page.locator(".a11y-error-summary")).to_be_visible()
-    section = page.locator('[data-slack-join="form"] .slack-vouch-links')
-    expect(section.get_by_label(BOX)).to_be_checked()
-    expect(section.get_by_label("Slack profile URL (optional)", exact=True)).to_have_value(SLACK)
-    expect(section.get_by_label("Public post URL 2 (optional)", exact=True)).to_have_value(
-        "https://example.invalid/x"
-    )
-    # The fold that holds the error is open.
-    expect(section.locator("details")).to_have_attribute("open", "")
-    expect(section.get_by_text("Enter a valid link to a public post")).to_be_visible()
-    assert not Application.objects.filter(user=user).exists()
-    _no_sideways_scroll(page)
-    assert_accessible_page(page, "slack.vouch-links.join-error")
-    _shot(page, "join-form-error", width, section)
-    # Fixing the one field sends the request with everything that was kept.
-    section.get_by_label("Public post URL 2 (optional)", exact=True).fill(POST_X)
-    page.locator('[data-slack-join="form"]').get_by_role("button", name="Request access").click()
-    expect(page).to_have_url(re.compile(r"/community/slack/(#join)?$"))
-    application = Application.objects.get(user=user)
-    assert _links(application) == [("linkedin", LINKEDIN), ("slack", SLACK), ("post", POST_X)]
-
-
-@pytest.mark.parametrize("width", [360, 390])
-def test_long_links_wrap_on_a_small_phone(page: Page, live_server, width):
-    user = _person(f"vouch-links-long-{width}", about_me="I build synthetic pipelines")
-    application = services.apply(user, sponsor=None)
-    member = _person(f"vouch-links-long-member-{width}")
-    Membership.objects.create(user=member, slack_user_id=f"UVLLONG{width}")
-    page.set_viewport_size({"width": width, "height": 800})
-    _sign_in(page, live_server, user)
-    fold = _open_request_fold(page, live_server, application)
-    fold.locator("summary").first.click()
-    fold.get_by_label("LinkedIn profile URL (optional)", exact=True).fill(LINKEDIN)
-    fold.get_by_label("Public post URL (optional)", exact=True).fill(LONG_POST)
-    fold.get_by_role("button", name="Save links", exact=True).click()
-    expect(page.locator("#vouch-links")).to_have_attribute("open", "")
-    _no_sideways_scroll(page)
-    _in_both_themes(page, width, "request-fold-long-link", page.locator("#vouch-links"))
-    _sign_in(page, live_server, member)
-    page.goto(live_server.url + reverse("slack-access:vouch", args=[application.vouch_key]))
-    expect(page.locator(".row-list a")).to_have_count(2)
-    _no_sideways_scroll(page)
-    assert_accessible_page(page, "slack.vouch-links.long")
-    _shot(page, "vouch-member-long-link", width, page.locator("main"))
-
-
-@pytest.mark.parametrize("width", [390, 768, 820])
-def test_touch_targets_and_each_fold_marker_follow_their_own_state(page: Page, live_server, width):
-    user = _person(f"vouch-links-touch-{width}", about_me="I build synthetic pipelines")
-    application = services.apply(user, sponsor=None)
-    SharedLink.objects.bulk_create(
-        [
-            SharedLink(application=application, kind="linkedin", url=LINKEDIN),
-            SharedLink(application=application, kind="slack", url=SLACK),
-            SharedLink(application=application, kind="post", url=POST_X),
-        ]
-    )
-    Application.objects.filter(pk=application.pk).update(
-        shared_links_saved_at=application.created_at
-    )
-    page.set_viewport_size({"width": width, "height": 900})
-    # No chevron transition to catch half-way (design-system.css drops it here).
-    page.emulate_media(reduced_motion="reduce")
-    _sign_in(page, live_server, user)
-
-    # The owner's preview: complete copy first, the edit link after the list,
-    # and every link a touch target of at least 44px.
-    page.goto(live_server.url + reverse("slack-access:vouch", args=[application.vouch_key]))
-    links = page.locator(".slack-vouch-links-list a, .slack-vouch-links-edit")
-    expect(links).to_have_count(4)
-    for index in range(4):
-        assert links.nth(index).bounding_box()["height"] >= 43.5, (width, index)
-    listing = page.locator(".slack-vouch-links-list").bounding_box()
-    edit = page.locator(".slack-vouch-links-edit").bounding_box()
-    assert edit["y"] > listing["y"] + listing["height"] - 1
-    _no_sideways_scroll(page)
-
-    # An open outer fold does not turn the closed inner one: each marker is its own.
-    fold = _open_request_fold(page, live_server, application)
-    fold.locator("summary").first.click()
-    outer = fold.locator("summary").first.locator(".faq-fold-marker")
-    inner = fold.locator(".slack-vouch-links-more > summary .faq-fold-marker")
-    transform = "e => getComputedStyle(e).transform"
-    open_outer = outer.evaluate(transform)
-    assert inner.evaluate(transform) != open_outer
-    fold.locator(".slack-vouch-links-more > summary").click()
-    expect(fold.locator(".slack-vouch-links-more")).to_have_attribute("open", "")
-    assert inner.evaluate(transform) == outer.evaluate(transform)
+    page.goto(vouch_url)
+    expect(page.get_by_role("heading", name="Synthetic Person")).to_be_visible()
+    expect(page.get_by_text(BIO.splitlines()[-1], exact=False)).to_be_visible()
+    expect(page.locator(".slack-vouch-links-list")).to_have_count(0)
+    _shot(page, "member-profile-bio-only", width)

@@ -200,7 +200,10 @@ class SlackLandingJoinTests(TestCase):
         self.client.force_login(applicant)
         form = self.client.get(f"{JOIN}&invite={token}")
         self.assertContains(form, f'name="invite" value="{token}"')
-        self.client.post(f"{JOIN}&invite={token}", {"about_me": "Invited bio", "invite": token})
+        self.client.post(
+            f"{JOIN}&invite={token}",
+            {"about_me": "Invited bio", "invite": token, "public_profile_consent": "on"},
+        )
         self.assertEqual(Application.objects.get(user=applicant).sponsor_id, sponsor.pk)
 
     def test_both_partner_spellings_carry_the_code_into_the_request(self):
@@ -218,7 +221,14 @@ class SlackLandingJoinTests(TestCase):
                 self.client.force_login(user)
                 form = self.client.get(f"{JOIN}&{key}=SYNTH-JOIN")
                 self.assertContains(form, 'name="partner" value="SYNTH-JOIN"')
-                self.client.post(JOIN, {"about_me": "Partner bio", "partner": "SYNTH-JOIN"})
+                self.client.post(
+                    JOIN,
+                    {
+                        "about_me": "Partner bio",
+                        "partner": "SYNTH-JOIN",
+                        "public_profile_consent": "on",
+                    },
+                )
                 intent = PendingIntent.objects.get(user=user, action="slack")
                 self.assertEqual(intent.context.get("partner_code"), "SYNTH-JOIN")
 

@@ -5,9 +5,11 @@ under ``.tmp/screenshots/slack-profile-step``.
 """
 
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 from allauth.account.models import EmailAddress
+from community_base.mail.models import EmailDelivery
 from django.conf import settings as django_settings
 from django.contrib.auth import get_user_model
 from django.test import Client
@@ -63,6 +65,39 @@ def _no_sideways_scroll(page: Page) -> None:
     assert overflow <= 1, overflow
 
 
+@pytest.mark.parametrize("open_in_new_browser", [False, True])
+def test_email_signup_returns_to_slack_join(page: Page, live_server, open_in_new_browser):
+    email = f"slack-signup-{int(open_in_new_browser)}@example.invalid"
+    password = "a-sufficiently-long-password-1"
+    join_path = "/slack?join=1#join"
+    page.goto(f"{live_server.url}/slack")
+    page.locator(".slack-hero-actions").get_by_role("link", name="Create a free account").click()
+    signup = page.locator("form.entrance-form")
+    signup.locator('[name="email"]').fill(email)
+    signup.locator('[name="password1"]').fill(password)
+    signup.locator('[name="password2"]').fill(password)
+    signup.get_by_role("button", name="Create account").click()
+    expect(page.get_by_role("heading", name="One last step")).to_be_visible()
+    delivery = EmailDelivery.objects.get(recipient_email=email, purpose="account-verify-email")
+    link = urlsplit(delivery.context_data["verify_url"])
+
+    if open_in_new_browser:
+        page.context.clear_cookies()
+    page.goto(f"{live_server.url}{link.path}?{link.query}")
+    assert not EmailAddress.objects.get(email=email).verified
+    page.get_by_role("button", name="Confirm my email").click()
+    expect(page).to_have_url(f"{live_server.url}{join_path}")
+
+    if open_in_new_browser:
+        page.locator("#join").get_by_role("link", name="Sign in", exact=True).click()
+        login = page.locator("form.auth-form")
+        login.locator('[name="login"]').fill(email)
+        login.locator('[name="password"]').fill(password)
+        login.get_by_role("button", name="Sign in", exact=True).click()
+        expect(page).to_have_url(f"{live_server.url}{join_path}")
+    expect(page.locator("#join").get_by_label("Short bio")).to_be_visible()
+
+
 @pytest.mark.parametrize("width", WIDTHS)
 def test_signed_out_landing_offers_sign_in_and_account_creation(page: Page, live_server, width):
     page.set_viewport_size({"width": width, "height": 900})
@@ -105,6 +140,17 @@ def test_profile_step_prefills_saves_and_reads_back(page: Page, live_server, wid
     expect(page.get_by_label("LinkedIn profile URL")).to_have_value(
         "https://www.linkedin.com/in/synthetic-person/"
     )
+    expect(page.get_by_label("GitHub profile URL")).to_be_visible()
+    consent = panel.locator('[name="public_profile_consent"]')
+    expect(consent).not_to_be_checked()
+    expect(
+        panel.locator('[name="slack_profile_url"], [name="post_url"], [name="share_linkedin"]')
+    ).to_have_count(0)
+    title_box = panel.get_by_role("heading", level=2).bounding_box()
+    form_box = panel.locator("form").bounding_box()
+    assert title_box and form_box
+    assert abs(title_box["x"] - form_box["x"]) <= 1
+    assert title_box["y"] + title_box["height"] <= form_box["y"]
     for absent in ("Who are you?", "Where do you work or study?", "Email"):
         expect(page.get_by_label(absent, exact=True)).to_have_count(0)
     _no_sideways_scroll(page)
@@ -114,17 +160,28 @@ def test_profile_step_prefills_saves_and_reads_back(page: Page, live_server, wid
     _shot(page, "join-form-prefilled-full", width)
 
     # A failed submit stays on /slack with the errors and the typed values.
-    page.get_by_label("X profile URL").fill("https://example.com/not-x")
+    x_profile = panel.locator('[name="x_url"]')
+    x_profile.fill("https://example.com/not-x")
     panel.get_by_role("button", name="Request access", exact=True).click()
     expect(page.locator(".a11y-error-summary")).to_be_visible()
-    expect(page.get_by_label("X profile URL")).to_have_value("https://example.com/not-x")
+    expect(x_profile).to_have_value("https://example.com/not-x")
+    expect(
+        panel.locator(".a11y-error").get_by_text(
+            "Confirm that Slack members can see your vouch profile."
+        )
+    ).to_be_visible()
+    expect(panel.locator('.a11y-error-summary a[href="#id_public_profile_consent"]')).to_have_text(
+        "Confirm that Slack members can see your vouch profile."
+    )
     assert "/slack?join=1" in page.url
     _no_sideways_scroll(page)
     page.locator('[data-slack-join="form"]').scroll_into_view_if_needed()
     page.screenshot(path=str(SCREENSHOTS / f"join-form-error-{width}.png"))
 
-    page.get_by_label("X profile URL").fill("https://x.com/synth_person")
+    x_profile.fill("https://twitter.com/synth_person?ref=example")
+    page.get_by_label("GitHub profile URL").fill("https://github.com/synth-person")
     page.get_by_label("Personal website").fill("https://synthetic.example/")
+    consent.check()
     page.locator('[data-slack-join="form"]').get_by_role(
         "button", name="Request access", exact=True
     ).click()
@@ -134,6 +191,7 @@ def test_profile_step_prefills_saves_and_reads_back(page: Page, live_server, wid
     assert application.state == Application.State.PENDING
     profile = LearnerProfile.objects.get(user=user)
     assert profile.about_me == "I build synthetic pipelines"
+    assert profile.github_url == "https://github.com/synth-person"
 
     page.goto(live_server.url + "/slack?join=1#join")
     expect(page.locator('[data-slack-join="application"]')).to_be_visible()
@@ -166,9 +224,7 @@ def test_existing_member_sees_workspace_access(page: Page, live_server, settings
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, user)
     page.goto(live_server.url + "/slack?join=1#join")
-    expect(
-        page.get_by_role("heading", name="You're already in DataTalks.Club Slack", level=2)
-    ).to_be_visible()
+    expect(page.get_by_role("heading", name="You're already in Slack", level=2)).to_be_visible()
     expect(page.get_by_role("link", name="Open Slack", exact=True)).to_have_attribute(
         "href", WORKSPACE_URL
     )
