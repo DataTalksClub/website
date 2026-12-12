@@ -1,6 +1,7 @@
 """Project attempts as module rail rows, with sub-steps on the attempt's own pages."""
 
 from django import template
+from django.conf import settings
 
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from courses import coursework_badges
@@ -8,6 +9,7 @@ from courses.services.attempt_flow import (
     LearnerAttempts,
     attempt_rows,
     attempt_steps,
+    cohort_projects,
     learner_attempts,
     read_cohort_projects,
 )
@@ -37,12 +39,16 @@ def cohort_attempts_for_request(request, user, cohort) -> LearnerAttempts:
         return cache_map[key]
     # The cohort's visible projects are public; only the learner's own
     # submissions and reviews are read per request (``learner_attempts``).
-    projects = shared_public_value(
-        "cohort-projects",
-        lambda: read_cohort_projects(cohort),
-        parts=(cohort.pk,),
-        ttl=CONTENT_VALUE_TTL_SECONDS,
-    )
+    if settings.ANONYMOUS_PAGE_CACHE_ENABLED:
+        projects = shared_public_value(
+            "cohort-projects",
+            lambda: read_cohort_projects(cohort),
+            parts=(cohort.pk,),
+            ttl=CONTENT_VALUE_TTL_SECONDS,
+        )
+    else:
+        # Keep the query budget when the shared page cache is disabled.
+        projects = cohort_projects(cohort)
     attempts = learner_attempts(user, cohort, projects)
     if request is not None:
         if cache_map is None:

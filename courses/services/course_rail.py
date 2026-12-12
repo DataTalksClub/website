@@ -13,10 +13,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from django.conf import settings
+from django.db import connection
 from django.db.models import Count, Q
 from django.urls import reverse
 
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+from core.ttl_cache import SharedTTLCache
 from courses.models import (
     CohortSharedModule,
     SharedLesson,
@@ -84,6 +87,15 @@ class CourseRail:
         return self.modules[index + 1]
 
 
+_CURRICULUM_MODULES_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], list] = SharedTTLCache(
+    "courses.rail_curriculum_modules",
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"courses.sharedcurriculum", "courses.sharedmodule", "courses.sharedlesson"}
+    ),
+)
+
+
 def curriculum_modules(curriculum_id: int) -> list:
     """The curriculum's published modules, in order, each with ``lesson_count``.
 
@@ -108,6 +120,11 @@ def curriculum_modules(curriculum_id: int) -> list:
             .annotate(lesson_count=Count("lessons", filter=published_lessons))
             .order_by("position", "id")
         )
+
+    if not settings.ANONYMOUS_PAGE_CACHE_ENABLED:
+        savepoints = getattr(connection, "savepoint_ids", None)
+        scope = tuple(savepoints) if savepoints else ()
+        return _CURRICULUM_MODULES_CACHE.get_or_compute((curriculum_id, scope), compute)
 
     return shared_public_value(
         "rail-curriculum-modules",
