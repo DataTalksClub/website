@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-from datetime import date
 from io import BytesIO
 from unittest.mock import patch
 
@@ -162,8 +161,8 @@ class EpisodePictureDownloadTests(TestCase):
             patch("content.podcast_hub._podcast_event_records", return_value=(event,)),
             patch("content.speaker_pictures.render_png", return_value=_png(1400, 1400)) as render,
         ):
-            # The episode does have a recording day ...
-            self.assertEqual(podcast_hub.hub_episode(dict(record)).date, date(2026, 1, 5))
+            self.assertEqual(podcast_hub.event_index().match(record), event)
+            self.assertIsNone(podcast_hub.hub_episode(dict(record)).date)
             response = self.client.get(ROUTE, {"format": "spotify"}, headers=self.read)
         self.assertEqual(response.status_code, 200, response.content)
         fields = render.call_args.args[1]

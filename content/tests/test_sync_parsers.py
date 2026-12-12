@@ -1417,6 +1417,38 @@ class PodwikiParserTests(_CheckoutCase):
                 ["/wiki/hello-wiki", "/podcast/s3e11/test-episode.html"],
             )
 
+    def test_graph_keeps_episode_and_topic_link_for_canonical_podcast_url(self) -> None:
+        source = _source("dtc-podwiki")
+        self._entities()
+        canonical_url = "/podcast/s03/e11-test-episode"
+        SyncedDocument.objects.filter(
+            source__slug="dtc-content-entities", content_kind="podcast", stable_key="test-episode"
+        ).update(public_path=canonical_url)
+        graph_source = _wiki_graph().replace(
+            b"https://datatalks.club/podcast/test-episode",
+            f"https://datatalks.club{canonical_url}".encode(),
+        )
+        tree = {
+            "_wiki/hello-wiki.md": _wiki_page(
+                "Hello Wiki", "A section.\n\n## Section One\n\nBody text."
+            ),
+            "graph/graph.json": graph_source,
+            "search/search-corpus.json": _wiki_search().replace(
+                b"/podcast/s3e11/test-episode.html", canonical_url.encode()
+            ),
+            "assets/og-default.png": b"\x89PNG\r\n\x1a\npng-bytes",
+        }
+        with self.checkout(tree) as checkout:
+            items = get_parser("wiki").discover(checkout, source)
+
+        graph = next(item.data["record"] for item in items if item.key == "$wiki_graph")
+        self.assertEqual(graph["counts"], {"guides": 0, "nodes": 2, "links": 1, "podcasts": 1})
+        self.assertEqual(
+            [node["url"] for node in graph["nodes"]],
+            ["/wiki/hello-wiki", canonical_url],
+        )
+        self.assertEqual(graph["links"][0]["target"], "podcast:_s3e11_test-episode")
+
     def test_upsert_writes_pages_and_singletons_checksum_stably(self) -> None:
         source = _source("dtc-podwiki")
         self._entities()

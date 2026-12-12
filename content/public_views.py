@@ -123,7 +123,6 @@ from .podcast_hub import (
     HUB_LISTEN_ORDER,
     episode_date,
     event_episodes,
-    event_index,
     guest_cards,
     hub_episodes,
     hub_season,
@@ -2256,7 +2255,6 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
     og_image_url = social_subjects.og_image_url(
         "podcast", episode["slug"], social_subjects.episode_card_from_record(episode)
     )
-    events = event_index()
     try:
         related_matches = wiki_content.related_episode_matches(episode)
     except ImproperlyConfigured:
@@ -2301,9 +2299,7 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
         replace(card, topics=shared_by_slug[record["slug"]][:3])
         if shared_by_slug.get(record["slug"])
         else card
-        for record, card in zip(
-            related.records, hub_episodes(related.records, events=events), strict=True
-        )
+        for record, card in zip(related.records, hub_episodes(related.records), strict=True)
     )
     # The way back is the episode's own season page: "Podcast / Season 25".
     # The season route serves every season, the newest included, so the trail
@@ -2356,9 +2352,7 @@ def _render_podcast_detail(request: HttpRequest, episode: dict) -> HttpResponse:
             "next_episode": next_episode,
             **_player_context(episode, episode_page),
             "related": related,
-            # The head's fact line: the publication date (else the recording
-            # day, as the hub card dates it) and the length the transcript runs.
-            "episode_date": episode_date(episode, events),
+            "episode_date": episode_date(episode),
             "episode_minutes": transcript_minutes(episode),
             "related_cards": related_cards,
             "connections": connections,

@@ -1340,16 +1340,14 @@ class PodcastStalenessTests(TestCase):
 
     def test_the_homepage_heading_follows_the_episode_age(self) -> None:
         from content.podcast_content import ordered_podcasts
-        from content.podcast_hub import hub_episode
 
-        record = next(iter(ordered_podcasts()), None)
-        assert record is not None, "the reviewed catalogue publishes a podcast episode"
-        published = hub_episode(record).date
-        assert published is not None, "the latest episode carries a date"
-        self.assertEqual(
-            self._heading_for(published + timedelta(days=30)), "Latest podcast episode"
-        )
-        self.assertEqual(self._heading_for(published + timedelta(days=31)), "From the podcast")
+        record = ordered_podcasts()[0]
+        episode = {**record, "published": self.TODAY.isoformat()}
+        with mock.patch.object(core_views, "ordered_podcasts", return_value=(episode,)):
+            self.assertEqual(
+                self._heading_for(self.TODAY + timedelta(days=30)), "Latest podcast episode"
+            )
+            self.assertEqual(self._heading_for(self.TODAY + timedelta(days=31)), "From the podcast")
 
     def test_the_homepage_podcast_card_omits_platform_links_and_topics(self) -> None:
         body = self.client.get(reverse("home")).content.decode()

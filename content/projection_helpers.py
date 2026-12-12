@@ -1397,6 +1397,7 @@ def _canonicalize_wiki_document_urls(
 ) -> dict[str, Any]:
     result = _json_value(payload)
     records = result.get("nodes") or result.get("docs") or []
+    canonical_podcast_paths = set(podcast_paths.values())
     for record in records:
         if not isinstance(record, dict):
             continue
@@ -1417,8 +1418,11 @@ def _canonicalize_wiki_document_urls(
             recognized = False
             if parsed.path.startswith("/podcast/"):
                 recognized = True
-                key = parsed.path.removeprefix("/podcast/").removesuffix(".html")
-                canonical = podcast_paths.get(key, "")
+                if parsed.path in canonical_podcast_paths:
+                    canonical = parsed.path
+                else:
+                    key = parsed.path.removeprefix("/podcast/").removesuffix(".html")
+                    canonical = podcast_paths.get(key, "")
             elif parsed.path.startswith("/books/"):
                 recognized = True
                 key = parsed.path.removeprefix("/books/").removesuffix(".html")

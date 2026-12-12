@@ -3,10 +3,8 @@
 Every fact a card shows is derived here from records the database already
 holds; nothing is typed in by hand:
 
-* **date** — the episode's own ``published`` date.  The newest seasons were
-  never given one in the content source, so for those the date is the start of
-  the published podcast event that recorded the episode (matched by the
-  event's season/episode tags, else by its exact title).
+* **date** — the episode's publication date. Omit it when the content source
+  does not record one.
 * **minutes** — the last timestamp of the episode's transcript, rounded.
 * **guest role** — the opening clause of the guest's profile bio ("… is a
   Staff Data Engineer at …"); the people records carry no role field.
@@ -461,14 +459,11 @@ def audit_event_episode_links(
     return sorted(set(problems))
 
 
-def episode_date(record: dict[str, Any], events: _EventIndex) -> date | None:
-    """The episode's publication date, else the day its podcast event was recorded."""
+def episode_date(record: dict[str, Any]) -> date | None:
+    """Return the episode's publication date when the source provides it."""
 
     published = str(record.get("published") or "")
-    if published:
-        return date.fromisoformat(published[:10])
-    event = events.match(record)
-    return datetime.fromisoformat(event["starts_at"]).date() if event is not None else None
+    return date.fromisoformat(published[:10]) if published else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -517,12 +512,11 @@ class HubSeason:
         return f"{first:%b %Y} – {last:%b %Y}"
 
 
-def _hub_episode(record: dict[str, Any], episode: Episode, events: _EventIndex) -> HubEpisode:
-    when = episode_date(record, events)
+def _hub_episode(record: dict[str, Any], episode: Episode) -> HubEpisode:
     by_provider = {link.provider: link for link in episode.platform_links}
     return HubEpisode(
         episode=episode,
-        date=when,
+        date=episode_date(record),
         minutes=transcript_minutes(record),
         guests=tuple(
             HubGuest(guest=guest, role=guest_role(guest.summary)) for guest in episode.guests
@@ -535,7 +529,6 @@ def _hub_episode(record: dict[str, Any], episode: Episode, events: _EventIndex) 
 def hub_season(season: PodcastSeason) -> HubSeason:
     """Compose one season's timeline group from its catalogue records."""
 
-    events = event_index()
     people = catalogue.chip_people_by_slug()
     return HubSeason(
         number=season.number,
@@ -545,7 +538,6 @@ def hub_season(season: PodcastSeason) -> HubSeason:
                 # The hub shows no show notes, so it reads no transcript and
                 # resolves no cross-season resource (as ``season_episodes``).
                 episode_view(record, people_by_slug=people, include_transcript=False),
-                events,
             )
             for record in season.episodes
         ),
@@ -560,7 +552,6 @@ def hub_episode(record: dict[str, Any]) -> HubEpisode:
         episode_view(
             record, people_by_slug=catalogue.chip_people_by_slug(), include_transcript=False
         ),
-        event_index(),
     )
 
 
@@ -569,24 +560,21 @@ def _published_hub_episodes_map(
     editorial_stamp: tuple[int, str],
     people_stamp: tuple[int, str],
     wiki_stamp: tuple[int, str],
-    event_stamp: tuple[int, str],
 ) -> dict[str, HubEpisode]:
     """Every published podcast episode composed as a :class:`HubEpisode`, keyed by slug.
 
-    Bound to the four stamps its fields depend on (podcasts, people, wiki graph
-    topics, podcast event dates) so wiki pages and person profiles look up their
+    Bound to the podcast, people and wiki graph stamps so wiki pages and
+    person profiles look up their
     episode cards in O(1) instead of rebuilding ``episode_view`` and
     ``episode_topics`` for dozens or hundreds of episodes on every request.
     """
 
-    del editorial_stamp, people_stamp, wiki_stamp, event_stamp
-    events = event_index()
+    del editorial_stamp, people_stamp, wiki_stamp
     people = catalogue.chip_people_by_slug()
     return {
         record["slug"]: _hub_episode(
             record,
             episode_view(record, people_by_slug=people, include_transcript=False),
-            events,
         )
         for record in ordered_podcasts()
         if record.get("slug")
@@ -601,11 +589,10 @@ def published_hub_episodes_by_slug() -> dict[str, HubEpisode] | None:
         return None
     people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
     wiki_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
-    event_stamp = _event_index_stamp()
     podcasts = catalogue.podcasts()
     if catalogue._synced_editorial("podcast", editorial_stamp, people_stamp) is not podcasts:
         return None
-    return _published_hub_episodes_map(editorial_stamp, people_stamp, wiki_stamp, event_stamp)
+    return _published_hub_episodes_map(editorial_stamp, people_stamp, wiki_stamp)
 
 
 def topic_episodes(wiki_path: str) -> tuple[HubEpisode, ...]:
@@ -630,24 +617,20 @@ def topic_episodes(wiki_path: str) -> tuple[HubEpisode, ...]:
 
 def hub_episodes(
     records: tuple[dict[str, Any], ...] | list[dict[str, Any]],
-    *,
-    events: _EventIndex | None = None,
 ) -> tuple[HubEpisode, ...]:
     """Compose several episodes as hub cards, in the order given."""
 
-    if events is None and records:
+    if records:
         cached = published_hub_episodes_by_slug()
         if cached is not None and all(
             isinstance(record, dict) and record.get("slug") in cached for record in records
         ):
             return tuple(cached[record["slug"]] for record in records)
-    events = events if events is not None else event_index()
     people = catalogue.chip_people_by_slug()
     return tuple(
         _hub_episode(
             record,
             episode_view(record, people_by_slug=people, include_transcript=False),
-            events,
         )
         for record in records
     )

@@ -13,7 +13,7 @@ from django.template.loader import render_to_string
 from django.test import Client, TestCase
 from django.utils.html import conditional_escape, escape
 
-from content import catalogue
+from content import catalogue, podcast_hub
 from content.podcast_content import (
     EpisodeResource,
     ExternalLink,
@@ -503,6 +503,36 @@ class PodcastEpisodeParityTests(TestCase):
         self.assertNotIn("wiki_graph", body)
         self.assertNotIn("list-manage.com", body)
         self.assertNotIn(record["transcript_provenance"]["source_url"], body)
+
+    def test_public_podcast_pages_show_only_the_publication_date(self) -> None:
+        record = self.representative()
+        event = {
+            "type": "podcast",
+            "season": record["season"],
+            "episode": record["episode"],
+            "title": record["title"],
+            "starts_at": "2026-01-05T10:00:00+00:00",
+        }
+        index = podcast_hub._build_event_index([event])
+        for published, short_date in (("", ""), ("2026-01-09", "Jan 9")):
+            with self.subTest(published=published):
+                episode = {**record, "published": published}
+                self.assertEqual(index.match(episode), event)
+                with (
+                    patch("content.catalogue.podcasts", return_value=(episode,)),
+                    patch("content.podcast_hub._cached_event_index", return_value=index),
+                ):
+                    listing = self.client.get("/podcast")
+                    detail = self.client.get(episode["public_path"])
+                    home = self.client.get("/")
+                self.assertNotContains(listing, "Jan 5")
+                self.assertNotContains(detail, 'datetime="2026-01-05"')
+                self.assertEqual(home.context["podcast"].short_date, short_date)
+                if published:
+                    self.assertContains(listing, short_date)
+                    self.assertContains(detail, f'datetime="{published}"')
+                else:
+                    self.assertIsNone(detail.context["episode_date"])
 
     def test_the_head_holds_the_facts_the_guest_and_the_player(self) -> None:
         # The cream head holds the trail, the title, the season/episode fact
