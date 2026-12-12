@@ -2936,7 +2936,8 @@ already live, keep small reviewed patch files outside the repository
 (`~/prod/community-surveys/patches-<date>/*.json`, mode 0600) and apply them with
 `patch_survey_definition`. It starts from the live definition, applies each patch
 (replace a question, change a question's prompt and options, insert questions, insert an
-option, change an option label), validates the result and publishes it as the **next
+option, change an option label, change the survey's `intro` or `thanks` text with
+`definition_field` + `before` + `after`), validates the result and publishes it as the **next
 version**: earlier versions, every response, private edit links, account links and
 profile mappings stay exactly as they were, a response keeps the version it answered, and
 the survey's open or closed status is kept. Studio's results page tallies the latest
