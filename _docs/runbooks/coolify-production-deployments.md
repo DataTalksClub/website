@@ -90,6 +90,45 @@ For an exact release or a rollback, add `-f target_version=<YYYYMMDD-HHMMSS-sha7
 (see "Pinning and instant rollback"). A dispatch never waits for the schedule;
 it queues only behind a promotion already in progress.
 
+### The staging queue
+
+`deploy` (Build & Deploy Dev) and `certify-release` (Certify Green Release
+Digest) are the only two jobs in the `website-coolify-dev-env` concurrency
+group, so one staging mutation runs at a time. Both declare `queue: max`: a job
+that finds the group busy waits, up to 100 jobs wait at once, and they start
+first-in first-out, in the order they began waiting.
+
+Keep `queue: max` and `cancel-in-progress: false` on both. With GitHub's default
+single pending slot every arrival cancelled the job already waiting, although
+nothing running was cancelled. On 12 Dec 2026 (intake `4860a609`) that cost
+both directions:
+
+- **Overlapping pushes:** `8faa83b` built and reached `dev`; its queued
+  certification was cancelled when a newer commit's build arrived (10:28:36 to
+  10:40:03 UTC). `250caf0` lost its certification to `16374d5` the same way
+  (11:20:23 to 11:22:27).
+- **Superseded predecessor:** `e7409b6` waited 17 minutes for the group, was no
+  longer the head of `main`, and built nothing. Its certification then took the
+  pending slot from `669e59a`, the newest commit (10:46:37), which never built;
+  its content reached `dev` only with the next push. `16374d5`'s certification
+  cancelled `8f9ff0f`'s pending build the same way (11:24:50).
+
+Queued, the same sequence loses nothing: `8faa83b`'s certification runs, then
+`669e59a` builds and reaches `dev`, then `e7409b6`'s certification takes its
+turn behind it.
+
+Read the group back to see what runs and what waits:
+
+```bash
+gh api repos/DataTalksClub/website/actions/concurrency_groups/website-coolify-dev-env
+```
+
+One `in_progress` member is a build or a certification holding the group; the
+`pending` members wait in order. A cancelled job whose only annotation is
+`Canceling since a higher priority waiting request for website-coolify-dev-env
+exists` never got a runner: that is the single-slot replacement, not a failed
+build or certification.
+
 ### Superseded staging runs
 
 `deploy-coolify.yml` deploys every push to staging. A run whose commit is no

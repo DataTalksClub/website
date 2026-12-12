@@ -3,3 +3,7 @@ paths:
     ignore:
       # GitHub supports queued concurrency, but actionlint 1.7.12 predates this syntax.
       - 'unexpected key "queue" for "concurrency" section'
+  .github/workflows/deploy-coolify.yml:
+    ignore:
+      # Same stale schema: the staging Build and Certify queue uses `queue: max`.
+      - 'unexpected key "queue" for "concurrency" section'

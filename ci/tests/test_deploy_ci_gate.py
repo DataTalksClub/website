@@ -283,6 +283,69 @@ def test_a_superseded_staging_run_builds_and_deploys_nothing() -> None:
     assert "superseded" not in fail_closed["if"]
 
 
+def test_staging_build_and_certify_queue_instead_of_replacing_each_other() -> None:
+    coolify = workflow("deploy-coolify.yml")
+    jobs = coolify["jobs"]
+
+    # One staging mutation at a time, and every waiter keeps its place. With
+    # GitHub's default single pending slot each arrival cancelled the job already
+    # waiting for it, whatever cancel-in-progress said: a new build cancelled the
+    # previous release's queued certification, and a superseded commit's
+    # certification cancelled the newest commit's pending build (12 Dec 2026
+    # 10:28-11:25 UTC, intake 4860a609).
+    queued = {"group": "website-coolify-dev-env", "cancel-in-progress": "false", "queue": "max"}
+    assert jobs["deploy"]["concurrency"] == queued
+    assert jobs["certify-release"]["concurrency"] == queued
+    assert {name for name, job in jobs.items() if "concurrency" in job} == {
+        "deploy",
+        "certify-release",
+    }
+    # Nothing else joins the staging group: it would wait behind builds or hold
+    # them up.
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        if path.name != "deploy-coolify.yml":
+            assert "website-coolify-dev-env" not in path.read_text(encoding="utf-8"), path.name
+    runbook = (ROOT / "_docs/runbooks/coolify-production-deployments.md").read_text(
+        encoding="utf-8"
+    )
+    assert "actions/concurrency_groups/website-coolify-dev-env" in runbook
+
+    # Queueing changes who waits, not what a certification requires.
+    certify = jobs["certify-release"]
+    gates = ("deploy", "test", "core-django", "core-postgres", "core-playwright")
+    assert set(certify["needs"]) == set(gates)
+    names = [
+        step.get("name") for step in certify["steps"] if isinstance(step, dict) and step.get("name")
+    ]
+    chain = [
+        "Reconcile dev back to newest green if a parallel core gate failed",
+        "Fail closed if build/deploy or any core gate did not succeed",
+        "Require image booted on dev unless superseded by a newer main commit",
+        "Write certified green release record",
+        "Upload certified release artifact",
+    ]
+    positions = [names.index(name) for name in chain]
+    assert positions == sorted(positions)
+
+    fail_closed = run_step(certify, chain[1])
+    for gate in gates:
+        assert f"needs.{gate}.result != 'success'" in fail_closed["if"]
+    booted = run_step(certify, chain[2])
+    assert '"$DEV_STATUS" != "deployed" && "$DEV_STATUS" != "already_serving"' in booted["run"]
+    assert "exit 1" in booted["run"]
+    record = run_step(certify, chain[3])
+    assert record["env"] == {
+        "IMAGE_TAG": "${{ needs.deploy.outputs.image_tag }}",
+        "IMAGE_DIGEST": "${{ needs.deploy.outputs.image_digest }}",
+    }
+    assert "deploy.coolify_promote certify" in record["run"]
+    for flag in ('--version "$IMAGE_TAG"', '--sha "$GITHUB_SHA"', '--digest "$IMAGE_DIGEST"'):
+        assert flag in record["run"]
+    upload = run_step(certify, chain[4])
+    assert upload["with"]["name"] == "certified-release"
+    assert upload["with"]["if-no-files-found"] == "error"
+
+
 def test_staging_web_is_cpu_capped_and_never_warms_or_refreshes_the_page_cache() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.coolify.yaml").read_text(encoding="utf-8"))
     web = compose["services"]["web"]

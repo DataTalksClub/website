@@ -33,9 +33,17 @@ jobs:
     # end to end on 2026-12-12: pull + Coolify recreate + boot on a loaded
     # host), plus build/push overhead.
     timeout-minutes: 15
+    # One staging mutation at a time, and nothing that waits here is dropped.
+    # This job and certify-release share the group; with GitHub's default single
+    # pending slot every arrival cancelled the job already waiting for it
+    # (cancel-in-progress stays false): a new build cancelled the previous
+    # release's queued certification, and a superseded commit's certification
+    # cancelled the newest commit's pending build (12 Dec 2026, intake 4860a609).
+    # queue: max keeps every waiter, first-in first-out.
     concurrency:
       group: website-coolify-dev-env
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       packages: write
@@ -360,9 +368,12 @@ jobs:
     if: always() && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, contabo]
     timeout-minutes: 5
+    # Same group and queue as deploy: a certification takes its turn behind an
+    # older build and never displaces a newer one.
     concurrency:
       group: website-coolify-dev-env
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       actions: read
