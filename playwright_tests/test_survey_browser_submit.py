@@ -7,6 +7,8 @@ submit through Chromium, choosing the country through the registration
 dropdown (``country_combobox.js``) the way a respondent would.
 """
 
+from urllib.parse import urlsplit
+
 import pytest
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
@@ -109,7 +111,10 @@ def test_guest_signs_in_and_requests_a_certificate_in_the_same_browser(
     saved = SurveyResponse.objects.get()
     assert saved.user_id == user.pk
     delivery = EmailDelivery.objects.get(purpose="survey-tree")
-    assert delivery.context_data["certificate_name"] == "Ada Lovelace"
+    assert saved.certificate_name == "Ada Lovelace"
+    account_edit_url = urlsplit(delivery.context_data["edit_url"]).path
+    page.goto(f"{live_server.url}{account_edit_url}")
+    expect(page.get_by_role("button", name="Save changes")).to_be_visible()
 
     page.goto(edit_url)
     expect(page.get_by_role("button", name="Save changes")).to_be_visible()

@@ -13,6 +13,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import User
+from accounts.navigation import login_url_for_path
 from courses.models.learner_profile import ensure_learner_profile
 from surveys import respondents, services
 from surveys.models import SurveyResponse
@@ -167,7 +168,14 @@ class SignedInTests(CertificateTestCase):
         self.assertEqual(saved.respondent_name, "")
         delivery = _deliveries().get()
         self.assertEqual(delivery.recipient_email, user.email)
-        self.assertEqual(delivery.context_data["certificate_name"], "Ada Lovelace")
+        self.assertEqual(
+            _path(delivery.context_data["tree_image_url"]),
+            reverse("surveys:tree-file", args=["syn-cert", saved.share_id, "png"]),
+        )
+        self.assertEqual(
+            _path(delivery.context_data["edit_url"]),
+            reverse("surveys:edit-account-response", args=["syn-cert", saved.share_id]),
+        )
 
         file, post = self.certificate_pdf()
         self.assertEqual(file.status_code, 200)
@@ -187,6 +195,33 @@ class SignedInTests(CertificateTestCase):
             self.client.get(reverse("surveys:tree-file", args=["syn-cert", saved.share_id, "pdf"]))
         self.assertNotIn("Lovelace", share.call_args.args[0]["html"])
 
+    def test_emailed_edit_link_requires_the_response_owner(self):
+        owner = self.member()
+        self.submit(certificate="yes")
+        path = _path(_deliveries().get().context_data["edit_url"])
+
+        self.client.logout()
+        self.assertRedirects(
+            self.client.get(path), login_url_for_path(path), fetch_redirect_response=False
+        )
+        self.assertRedirects(
+            self.client.post(path, {"q_want_more": ["podcasts"]}),
+            login_url_for_path(path),
+            fetch_redirect_response=False,
+        )
+
+        other = User.objects.create_user(username="other", email="other@example.invalid")
+        self.client.force_login(other)
+        self.assertEqual(self.client.get(path).status_code, 404)
+        self.assertEqual(self.client.post(path, {"q_want_more": ["podcasts"]}).status_code, 404)
+
+        self.client.force_login(owner)
+        self.assertContains(self.client.get(path), "Save changes")
+        saved = self.client.post(path, {"q_want_more": ["podcasts"]})
+        self.assertContains(saved, "Your changes were saved.")
+        self.assertEqual(SurveyResponse.objects.get().answers["want_more"], ["podcasts"])
+        self.assertEqual(_deliveries().count(), 1)
+
     def test_no_name_on_the_profile_links_to_settings_and_sends_unnamed(self):
         self.member()
         page = self.client.get(self.url)
@@ -196,7 +231,7 @@ class SignedInTests(CertificateTestCase):
         self.submit(certificate="yes")
         saved = SurveyResponse.objects.get()
         self.assertEqual(saved.certificate_name, "")
-        self.assertEqual(_deliveries().get().context_data["certificate_name"], "")
+        self.assertTrue(_deliveries().get().context_data["certificate_url"])
 
     def test_an_account_without_an_address_is_not_offered_the_certificate(self):
         user = User.objects.create_user(username="noaddress", email="", first_name="Ada")

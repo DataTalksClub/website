@@ -307,7 +307,10 @@ class GuestContinuationTests(FlowTestCase):
         self.assertFalse(response.newsletter_requested)
         self.assertEqual(SurveyResponse.objects.count(), 1)
         self.assertEqual(_delivery().recipient_email, member.email)
-        self.assertEqual(_delivery().context_data["certificate_name"], profile.certificate_name)
+        self.assertEqual(
+            urlsplit(_delivery().context_data["edit_url"]).path,
+            reverse("surveys:edit-account-response", args=[self.survey.slug, response.share_id]),
+        )
         self.assertEqual(_delivery().context_data["confirm_url"], "")
         profile.refresh_from_db()
         self.assertEqual(profile.country, "Germany")

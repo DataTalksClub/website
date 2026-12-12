@@ -85,7 +85,13 @@ EXPECTED_KEYS = frozenset(
 SITE_SIGN_OFF = "Best,<br>\nThe {{ site_name }} team"
 ALEXEY_SIGN_OFF = "Best,<br>\nAlexey"
 ALEXEY_SIGNED = frozenset(
-    {"academy-recording", "academy-signup-confirm", "academy-syllabus", "course-interest-confirm"}
+    {
+        "academy-recording",
+        "academy-signup-confirm",
+        "academy-syllabus",
+        "course-interest-confirm",
+        "survey-tree",
+    }
 )
 #: No "Best," sign-off: the owner's literal pending-reminder copy (it ends
 #: "See you in Slack," plus the team) and the two operator-only mails.
@@ -520,5 +526,5 @@ class ButtonTests(SimpleTestCase):
         # The button comes before the explanation and the thank-you.
         self.assertLess(
             rendered.body_html.index("Confirm newsletter subscription</a>"),
-            rendered.body_html.index("We planted a tree"),
+            rendered.body_html.index("we will plant a tree on your behalf"),
         )

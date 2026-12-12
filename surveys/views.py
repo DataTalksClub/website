@@ -390,6 +390,26 @@ def edit(request, slug, token):
     response = services.find_editable(slug, token)
     if response is None:
         raise Http404
+    return _edit_response(request, response)
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def edit_account_response(request, slug, share_id):
+    """Only the account that owns the response can open the link sent by email."""
+    if not request.user.is_authenticated:
+        return _private(redirect(login_url_for_path(request.path)))
+    request.private_response_required = True
+    response = get_object_or_404(
+        SurveyResponse.objects.select_related("version__survey"),
+        version__survey__slug=slug,
+        share_id=share_id,
+        user_id=request.user.pk,
+    )
+    return _edit_response(request, response)
+
+
+def _edit_response(request, response):
     survey = response.version.survey
     if survey.status != Survey.Status.OPEN:
         status = 403 if request.method == "POST" else 200

@@ -7,7 +7,6 @@ links still resolve the account for the original address.
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
 from django.core import signing
@@ -275,14 +274,6 @@ NEWSLETTER_NOTE = (
 
 # ---- the tree email -------------------------------------------------------
 
-_MARKDOWN_SPECIAL = re.compile(r"([\\`*_\[\]#!|~<>])")
-
-
-def _plain(text: Any) -> str:
-    """One line of a person's own text, inert as markdown and HTML."""
-
-    return _MARKDOWN_SPECIAL.sub(r"\\\1", " ".join(str(text).split()))
-
 
 def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_note: str) -> dict:
     urls = tree.tree_urls(response)
@@ -300,13 +291,17 @@ def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_no
         "confirm_url": confirm_url,
         "confirm_note": confirm_note,
         "tree_page_url": urls["page"],
+        # A rolling release can still pin the previous Relay template version.
         "tree_image_url": urls["png"],
         "tree_square_url": urls["square"],
         "tree_pdf_url": urls["pdf"],
         "certificate_url": certificate_url(response) if response.certificate_requested else "",
-        "certificate_name": _plain(response.certificate_name)
-        if response.certificate_requested
-        else "",
+        "edit_url": (
+            tree.site_url()
+            + reverse("surveys:edit-account-response", args=[survey.slug, response.share_id])
+            if user is not None
+            else ""
+        ),
     }
 
 
