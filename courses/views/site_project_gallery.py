@@ -664,7 +664,7 @@ _MICROSECOND = timedelta(microseconds=1)
 
 
 def _course_rows_index(course_slug: str, memo: dict | None = None) -> _CourseIndex | None:
-    """The picked course's full gallery index, shared for an hour (``None``: no such visible course).
+    """The picked course's full gallery index, shared for an hour (``None``: no such course).
 
     About 0.8 MB pickled for the largest course, so a page never reads it
     directly: ``_course_index`` (a few KB) answers the scope and the selects,
@@ -775,7 +775,7 @@ class _CourseMeta:
 
 
 def _course_index(course_slug: str, memo: dict | None = None) -> _CourseMeta | None:
-    """The picked course's scope and select choices, shared for an hour (``None``: no such course)."""
+    """The picked course's scope and select choices, shared for an hour (``None``: none)."""
 
     def build() -> _CourseMeta | None:
         index = _course_rows_index(course_slug, memo)
