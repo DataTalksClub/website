@@ -25,7 +25,6 @@
     <p class="qna-event">
       <a href="/events/{{ event.public_id }}/{{ event.slug }}">{{ event.title }}</a>
       {% if event.start_datetime %}
-        <span class="qna-event-sep" aria-hidden="true">·</span>
         <time class="qna-event-date" datetime="{{ event.start_datetime|date:'c' }}">{{ event.start_datetime|date:"F j, Y" }}</time>
       {% endif %}
     </p>

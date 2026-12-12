@@ -79,12 +79,9 @@
   color: var(--ink);
 }
 
-.qna-event-sep {
-  color: var(--muted);
-}
-
 .qna-event-date {
   color: var(--muted);
+  flex-basis: 100%;
   font-variant-numeric: tabular-nums;
 }
 
