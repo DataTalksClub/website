@@ -969,3 +969,30 @@ def test_terminal_failure_while_queued_fails_fast() -> None:
     with pytest.raises(RuntimeError, match="failed"):
         _converge(clock, coolify, serves_new_at=10**9)
     assert clock[0] < 35.0
+
+
+def test_readiness_arriving_after_the_hard_deadline_is_rejected() -> None:
+    """A blocking probe that starts inside the budget but returns after it must not pass."""
+    clock = [0.0]
+
+    def slow_probe(_u: str) -> tuple[int, dict[str, Any] | None]:
+        if clock[0] >= 535.0:
+            clock[0] += 10.0  # the HTTP call itself blocks past the 540s cap
+            return 200, {"source_sha": SHA_B, "image_digest": DIGEST_B}
+        return 200, {"source_sha": SHA_A, "image_digest": DIGEST_A}
+
+    coolify = _TimelineCoolify(clock, [])  # queued forever: credit reaches the 300s cap
+    with pytest.raises(TimeoutError):
+        wait_for_health_convergence(
+            health_url="https://dev.example/health/ready",
+            expected_sha=SHA_B,
+            expected_digest=DIGEST_B,
+            client=coolify,
+            deployment_uuid="dep-1",
+            timeout_seconds=240.0,
+            queue_grace_seconds=300.0,
+            probe=slow_probe,
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            monotonic=lambda: clock[0],
+        )
+    assert clock[0] > 540.0

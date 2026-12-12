@@ -344,6 +344,10 @@ def wait_for_health_convergence(
         )
         status, payload = probe(health_url)
         last_seen = f"http={status}"
+        if monotonic() > deadline:
+            # The Coolify calls and the probe block; a readiness answer that arrives
+            # after the deadline is not accepted, so the cap is real, not advisory.
+            break
         if status == 200 and isinstance(payload, dict):
             last_seen += (
                 f" sha={str(payload.get('source_sha') or '')[:12]}"
