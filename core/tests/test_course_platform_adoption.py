@@ -50,6 +50,7 @@ EXPECTED_COMMANDS = {
     "preview_peer_review_email": "courses",
     "recover_failed_registrations": "courses",
     "referral_rewards": "courses",
+    "registration_totals_dataops_credential": "courses",
     "seed_local_courses": "courses",
     "seed_local_project_review": "courses",
     "seed_local_questions": "courses",
