@@ -1,7 +1,7 @@
 ---
 name: Survey thank-you with the respondent's tree
 subject: "Your tree 🌳 Thank you for the {{ survey_title }}"
-optional_context: [confirm_url, confirm_note, greeting_name, certificate_url, edit_url]
+optional_context: [confirm_url, confirm_note, greeting_name, certificate_url, certificate_image_url, edit_url]
 ---
 
 Hi{% if greeting_name %} {{ greeting_name }}{% elif user_name %} {{ user_name }}{% endif %},
@@ -13,7 +13,13 @@ Hi{% if greeting_name %} {{ greeting_name }}{% elif user_name %} {{ user_name }}
 Thank you for filling in the survey. To thank you for your time, we will plant a tree on your behalf.
 {% if certificate_url %}
 
-Here is your certificate: [Download your certificate (PDF)]({{ certificate_url }}).
+Here is your certificate:
+{% if certificate_image_url %}
+
+<a href="{{ certificate_url }}"><img src="{{ certificate_image_url }}" width="560" alt="Your Tree Planting Certificate" style="display:block;width:100%;max-width:560px;height:auto"></a>
+{% endif %}
+
+[Download your certificate (PDF)]({{ certificate_url }})
 {% endif %}
 
 Share it with your network: [your tree page]({{ tree_page_url }}) · [square picture]({{ tree_square_url }}) · [PDF to keep]({{ tree_pdf_url }}).

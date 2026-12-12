@@ -172,9 +172,10 @@ def certificate_token(response: SurveyResponse) -> str:
     return signing.dumps({"r": str(response.pk)}, salt=CERTIFICATE_SALT)
 
 
-def certificate_url(response: SurveyResponse) -> str:
+def certificate_url(response: SurveyResponse, *, preview: bool = False) -> str:
     slug = response.version.survey.slug
-    path = reverse("surveys:certificate", args=[slug, certificate_token(response)])
+    route = "surveys:certificate-preview" if preview else "surveys:certificate"
+    path = reverse(route, args=[slug, certificate_token(response)])
     return f"{tree.site_url()}{path}"
 
 
@@ -296,6 +297,9 @@ def tree_email_context(response: SurveyResponse, *, confirm_url: str, confirm_no
         "tree_square_url": urls["square"],
         "tree_pdf_url": urls["pdf"],
         "certificate_url": certificate_url(response) if response.certificate_requested else "",
+        "certificate_image_url": (
+            certificate_url(response, preview=True) if response.certificate_requested else ""
+        ),
         "edit_url": (
             tree.site_url()
             + reverse("surveys:edit-account-response", args=[survey.slug, response.share_id])

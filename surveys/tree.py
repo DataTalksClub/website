@@ -151,6 +151,13 @@ def document_html(tree: dict[str, str]) -> str:
 
 
 CERTIFICATE_FILENAME = "datatalks-club-tree-certificate.pdf"
+CERTIFICATE_PREVIEW = Canvas(
+    "png",
+    800,
+    566,
+    image={"device_scale_factor": 1.5},
+    filename="datatalks-club-tree-certificate.png",
+)
 #: Bumped when the certificate artwork changes, so a cached older PDF is not served.
 CERTIFICATE_DESIGN = "3"
 #: The made-up recipient of the public sample: never a real person's name.
@@ -184,24 +191,26 @@ def certificate_document_html(certificate: dict[str, Any]) -> str:
     )
 
 
-def render_certificate(response: SurveyResponse) -> bytes:
-    """The A4 PDF of the certificate made out to ``certificate_name`` (the private email link)."""
+def render_certificate(response: SurveyResponse, *, preview: bool = False) -> bytes:
+    """Render the same personalized certificate for download or inline display."""
 
     certificate = certificate_context(response)
     digest = hashlib.sha256(certificate["name"].encode()).hexdigest()[:16]
-    date_label = certificate["date_label"]
-    key = f"surveys:certificate:{CERTIFICATE_DESIGN}:{response.pk}:{digest}:{date_label}"
-    return _render(certificate_document_html(certificate), "pdf", key)
+    canvas = CERTIFICATE_PREVIEW if preview else CANVASES["pdf"]
+    key = (
+        f"surveys:certificate:{CERTIFICATE_DESIGN}:{response.pk}:{digest}:"
+        f"{response.submitted_at.date().isoformat()}:{canvas.fmt}"
+    )
+    return _render(certificate_document_html(certificate), canvas, key)
 
 
 def render(response: SurveyResponse, kind: str) -> bytes:
     tree = tree_context(response)
     key = f"surveys:tree:{response.share_id}:{kind}:{tree['first_name']}:{tree['date_label']}"
-    return _render(document_html(tree), kind, key)
+    return _render(document_html(tree), CANVASES[kind], key)
 
 
-def _render(html: str, kind: str, key: str) -> bytes:
-    canvas = CANVASES[kind]
+def _render(html: str, canvas: Canvas, key: str) -> bytes:
     cached = cache.get(key)
     if cached:
         return cached

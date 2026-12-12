@@ -528,3 +528,25 @@ class ButtonTests(SimpleTestCase):
             rendered.body_html.index("Confirm newsletter subscription</a>"),
             rendered.body_html.index("we will plant a tree on your behalf"),
         )
+
+    def test_survey_mail_shows_the_certificate_preview_only_when_present(self):
+        survey = {template.key: template for template in mail_templates.load_templates()}[
+            "survey-tree"
+        ]
+        context = {key: f"V-{key}" for key in survey.required_context}
+        delivery = EmailDelivery(template_key="survey-tree", recipient_email="x@example.com")
+        pdf = "https://example.com/signed-certificate/"
+        png = "https://example.com/signed-certificate/preview.png"
+        rendered = render_delivery(
+            delivery, {**context, "certificate_url": pdf, "certificate_image_url": png}
+        )
+        self.assertIn(f'<a href="{pdf}"><img src="{png}"', rendered.body_html)
+        self.assertIn("Download your certificate (PDF)", rendered.body_html)
+        self.assertIn("Download your certificate (PDF)", rendered.plain_text)
+
+        older_delivery = render_delivery(delivery, {**context, "certificate_url": pdf})
+        self.assertIn("Download your certificate (PDF)", older_delivery.body_html)
+        self.assertNotIn("<img", older_delivery.body_html)
+        without_certificate = render_delivery(delivery, context)
+        self.assertNotIn("Download your certificate", without_certificate.body_html)
+        self.assertNotIn("<img", without_certificate.body_html)

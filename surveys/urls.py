@@ -18,6 +18,12 @@ urlpatterns = [
     path("<slug:slug>/thanks/<uuid:share_id>/", views.continue_response, name="continue"),
     path("<slug:slug>/confirm/<str:token>/", views.confirm, name="confirm"),
     path("<slug:slug>/certificate/<str:token>/", views.certificate, name="certificate"),
+    path(
+        "<slug:slug>/certificate/<str:token>/preview.png",
+        views.certificate,
+        {"preview": True},
+        name="certificate-preview",
+    ),
     path("<slug:slug>/tree/<uuid:share_id>/", views.tree_page, name="tree"),
     path("<slug:slug>/tree/<uuid:share_id>/<str:kind>/", views.tree_file, name="tree-file"),
 ]

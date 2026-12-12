@@ -259,6 +259,30 @@ class SignedOutTests(CertificateTestCase):
         self.assertEqual(saved.contact_email, "")
         self.assertFalse(_deliveries().exists())
 
+    def test_named_png_uses_the_private_certificate_and_its_own_cache_entry(self):
+        self.member(first_name="Ada", last_name="Lovelace")
+        self.submit(certificate="yes")
+        delivery = _deliveries().get()
+        png_path = _path(delivery.context_data["certificate_image_url"])
+        pdf_path = _path(delivery.context_data["certificate_url"])
+        png = b"\x89PNG\r\n\x1a\nsynthetic"
+        self.client.logout()  # Mail image proxies never have the website's session cookie.
+
+        with mock.patch("core.banner_generator._post", side_effect=[PDF, png]) as post:
+            self.assertEqual(self.client.get(pdf_path).content, PDF)
+            image = self.client.get(png_path)
+            self.assertEqual(self.client.get(png_path).content, png)
+        self.assertEqual(post.call_count, 2)
+        self.assertEqual(post.call_args.args[0]["format"], "png")
+        self.assertIn("Ada Lovelace", post.call_args.args[0]["html"])
+        self.assertEqual(image.status_code, 200)
+        self.assertEqual(image.content, png)
+        self.assertEqual(image["Content-Type"], "image/png")
+        self.assertIn("inline;", image["Content-Disposition"])
+        self.assertIn("no-store", image["Cache-Control"])
+        self.assertIn("noindex", image["X-Robots-Tag"])
+        self.assertEqual(image["Cross-Origin-Resource-Policy"], "cross-origin")
+
     def test_certificate_links_cannot_be_forged_or_reused_elsewhere(self):
         self.member(first_name="Ada")
         self.submit(certificate="yes")
@@ -275,6 +299,10 @@ class SignedOutTests(CertificateTestCase):
         # A response that did not ask for one has no certificate, even with a valid signature.
         SurveyResponse.objects.update(certificate_requested=False)
         self.assertEqual(self.client.get(path).status_code, 404)
+        for slug, variant in (("syn-cert", "forged"), ("syn-other", token), ("syn-cert", token)):
+            with self.subTest(slug=slug, variant=variant):
+                preview = reverse("surveys:certificate-preview", args=[slug, variant])
+                self.assertEqual(self.client.get(preview).status_code, 404)
 
 
 class OldLinkTests(CertificateTestCase):

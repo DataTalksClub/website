@@ -146,6 +146,15 @@ class ResponseTimeFieldsTests(TestCase):
         self.assertIn("/onboarding/confirm/[token]/", line)
         self.assertNotIn("synthetic-token", line)
 
+    def test_certificate_paths_hide_the_full_django_signing_token(self) -> None:
+        for token in ("signed-data:timestamp:signature", "signed-data%3Atimestamp%3Asignature"):
+            for suffix in ("", "preview.png"):
+                with self.subTest(token=token, suffix=suffix):
+                    route = "/surveys/community-survey-2026/certificate/"
+                    line = _render({}, status="200 OK", path=f"{route}{token}/{suffix}")
+                    self.assertIn(f"{route}[token]/{suffix}", line)
+                    self.assertNotIn("signature", line)
+
     def test_homepage_route_is_labelled_root_not_unmatched(self) -> None:
         response = self.client.get("/")
         self.assertEqual(response.wsgi_request.META[ROUTE_ENVIRON_KEY], "/")

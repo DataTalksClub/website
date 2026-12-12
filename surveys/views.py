@@ -582,19 +582,25 @@ def tree_page(request, slug, share_id):
 
 
 @never_cache
-def certificate(request, slug, token):
-    """The respondent's named certificate PDF: reachable only by the link in their email."""
+def certificate(request, slug, token, *, preview=False):
+    """Serve the named certificate only through its signed email links."""
     response = respondents.response_for_certificate(slug, token)
     if response is None:
         raise Http404
     try:
-        body = tree.render_certificate(response)
+        body = tree.render_certificate(response, preview=preview)
     except tree.TreeUnavailable:
         unavailable = HttpResponse("The certificate is not available right now.", status=503)
         unavailable["Retry-After"] = "60"
         return _private(unavailable)
-    file = HttpResponse(body, content_type="application/pdf")
-    file["Content-Disposition"] = f'attachment; filename="{tree.CERTIFICATE_FILENAME}"'
+    if preview:
+        canvas = tree.CERTIFICATE_PREVIEW
+        file = HttpResponse(body, content_type=canvas.content_type)
+        file["Content-Disposition"] = f'inline; filename="{canvas.filename}"'
+        file["Cross-Origin-Resource-Policy"] = "cross-origin"
+    else:
+        file = HttpResponse(body, content_type="application/pdf")
+        file["Content-Disposition"] = f'attachment; filename="{tree.CERTIFICATE_FILENAME}"'
     return _private(file)
 
 
