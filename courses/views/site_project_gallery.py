@@ -28,6 +28,7 @@ from courses.models.project import (
     UNAVAILABLE_REPO_STATUSES,
     Project,
     ProjectState,
+    ProjectSubmission,
     RepoStatus,
     criteria_for_project,
     project_yaml_criteria,
@@ -432,9 +433,11 @@ def _apply_filters(submissions, filters):
     return submissions.order_by(*submissions.query.order_by, "pk")
 
 
-def _criteria_max_score(project: Project) -> int | None:
+def _options_max_score(option_lists) -> int | None:
+    """The most points a rubric gives: every criterion at its best option."""
+
     total = 0
-    for options in criteria_for_project(project).values_list("options", flat=True):
+    for options in option_lists:
         scores = [
             option.get("score")
             for option in (options if isinstance(options, list) else [])
@@ -444,6 +447,108 @@ def _criteria_max_score(project: Project) -> int | None:
     return total or None
 
 
+def _criteria_max_score(project: Project) -> int | None:
+    return _options_max_score(criteria_for_project(project).values_list("options", flat=True))
+
+
+def _assignment_max_score(project: Project) -> int | None:
+    """One assignment's rubric maximum, computed directly (no cache)."""
+
+    yaml_criteria = project_yaml_criteria(project)
+    if yaml_criteria:
+        return sum(max_points(criterion) for criterion in yaml_criteria) or None
+    return _criteria_max_score(project)
+
+
+def _build_assignment_max_scores() -> dict[int, int | None]:
+    """The rubric maximum of every assignment, in a handful of queries.
+
+    The same precedence ``project_max_score`` uses per assignment (criteria
+    set or inline YAML first, else the ordered ReviewCriteria rubric), but
+    batched: one project read (with its criteria set and cohort), one
+    rubric-assignment read and one legacy-criteria read for all of them.
+    """
+
+    from courses.models.project import Project, ProjectCriteriaAssignment, ReviewCriteria
+
+    projects = list(Project.objects.select_related("criteria_set", "course"))
+    scored: dict[int, int | None] = {}
+    plain: list[Project] = []
+    for assignment in projects:
+        yaml_criteria = project_yaml_criteria(assignment)
+        if yaml_criteria:
+            scored[assignment.pk] = (
+                sum(max_points(criterion) for criterion in yaml_criteria) or None
+            )
+        else:
+            plain.append(assignment)
+    if plain:
+        pks = [assignment.pk for assignment in plain]
+        with_rubric = set(
+            ProjectCriteriaAssignment.objects.filter(project_id__in=pks).values_list(
+                "project_id", flat=True
+            )
+        )
+        if with_rubric:
+            grouped: dict[int, list] = {}
+            rows = (
+                ReviewCriteria.objects.filter(project_assignments__project_id__in=with_rubric)
+                .order_by(
+                    "project_assignments__project_id",
+                    "project_assignments__position",
+                    "project_assignments__id",
+                )
+                .values_list("project_assignments__project_id", "options")
+            )
+            for project_id, options in rows:
+                grouped.setdefault(project_id, []).append(options)
+            for project_id, option_lists in grouped.items():
+                scored[project_id] = _options_max_score(option_lists)
+        legacy = [
+            assignment
+            for assignment in plain
+            if assignment.pk not in with_rubric
+            and getattr(assignment.course, "curriculum_format", "legacy") == "legacy"
+        ]
+        if legacy:
+            by_course: dict[int, list[int]] = {}
+            for assignment in legacy:
+                by_course.setdefault(assignment.course_id, []).append(assignment.pk)
+            options_by_course: dict[int, list] = {}
+            rows = (
+                ReviewCriteria.objects.filter(course_id__in=sorted(by_course))
+                .order_by("course_id", "id")
+                .values_list("course_id", "options")
+            )
+            for course_id, options in rows:
+                options_by_course.setdefault(course_id, []).append(options)
+            for assignment in legacy:
+                scored[assignment.pk] = _options_max_score(
+                    options_by_course.get(assignment.course_id, [])
+                )
+        for assignment in plain:
+            scored.setdefault(assignment.pk, None)
+    return scored
+
+
+def assignment_max_scores() -> dict[int, int | None]:
+    """Every assignment's rubric maximum, as one small shared value.
+
+    A gallery page used to read one ``project-max-score`` value per
+    assignment on it -- up to 25 sequential shared reads on every page-cache
+    miss. This is the same map in one value, so a build reads it once (and a
+    warm request prefetches it with the page's other values).
+    """
+
+    return shared_public_value(
+        "project-max-scores",
+        _build_assignment_max_scores,
+        parts=(),
+        ttl=GALLERY_INDEX_TTL_SECONDS,
+        own_generation=_COURSE_ROWS_GENERATION,
+    )
+
+
 def project_max_score(project: Project) -> int | None:
     """The most ``project_score`` points the project's rubric can give, or None.
 
@@ -451,16 +556,9 @@ def project_max_score(project: Project) -> int | None:
     else the project's ReviewCriteria, each criterion at its best option.
     """
 
-    yaml_criteria = project_yaml_criteria(project)
-    if yaml_criteria:
-        return sum(max_points(criterion) for criterion in yaml_criteria) or None
-    return shared_public_value(
-        "project-max-score",
-        lambda: _criteria_max_score(project),
-        parts=(project.pk,),
-        ttl=GALLERY_INDEX_TTL_SECONDS,
-        prefetch=False,
-    )
+    if project is None or project.pk is None:
+        return None
+    return assignment_max_scores().get(project.pk)
 
 
 def _score_label(submission, max_scores: dict[int, int | None]) -> str:
@@ -472,7 +570,7 @@ def _score_label(submission, max_scores: dict[int, int | None]) -> str:
     if not assignment.results_final or submission.project_score <= 0:
         return ""
     if assignment.pk not in max_scores:
-        max_scores[assignment.pk] = project_max_score(assignment)
+        max_scores[assignment.pk] = _assignment_max_score(assignment)
     maximum = max_scores[assignment.pk]
     if maximum:
         return f"{submission.project_score} / {maximum}"
@@ -496,7 +594,16 @@ def repo_unavailable(submission, enrichment: ProjectRepoEnrichment | None) -> bo
 
 def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
     slugs: dict[str, ProjectRepoEnrichment | None] = {}
-    max_scores: dict[int, int | None] = {}
+    # One shared read for every row's score label, not one per assignment:
+    # a page of mixed assignments used to make a sequential shared read each.
+    # Unscored selections (nothing completed or nothing scored yet) skip the
+    # read entirely, as the per-assignment lookup they replace did.
+    wants_labels = any(
+        submission.project_score > 0
+        and (project if project is not None else submission.project).results_final
+        for submission in submissions
+    )
+    max_scores: dict[int, int | None] = dict(assignment_max_scores()) if wants_labels else {}
     for submission in submissions:
         submission.cohort = cohort or submission.project.course
         submission.family = family or submission.cohort.course
@@ -1274,6 +1381,57 @@ def _ordered_gallery_pks(
     )
 
 
+#: Submission columns a gallery card never reads: wide text, the learner's
+#: own scoring inputs and per-score breakdowns.  Loading them widens every
+#: page build's row query, the stored page pickle and every signed-in
+#: unpickle of it.  The cards read the link, the outcome, the repository
+#: state and the related course, cohort, family and enrollment rows.
+_GALLERY_ROW_DEFERRED = (
+    "description",
+    "faq_contribution",
+    "faq_contribution_url",
+    "problems_comments",
+    "learning_in_public_links",
+    "time_spent",
+    "commit_id",
+    "invalid_repository_flagged",
+    "peer_review_score",
+    "peer_review_learning_in_public_score",
+    "project_faq_score",
+    "project_learning_in_public_score",
+    "total_score",
+    "reviewed_enough_peers",
+    "repo_status_checked_at",
+    "repo_status_failed_at",
+    "submitted_at",
+)
+
+
+def _hydrate_gallery_page(page_ids: list[int]) -> dict[int, ProjectSubmission]:
+    """The page's rows by primary key, without the base query's annotations.
+
+    The cards render the link, the outcome and the related rows -- never the
+    vote, review or display-score annotations the ordered keys sort by (those
+    stay on the base queryset that builds the keys).  Skipping them keeps the
+    correlated subqueries and the repository-state expression out of this
+    query's plan and its result.
+    """
+
+    return (
+        ProjectSubmission.objects.filter(pk__in=page_ids)
+        .select_related(
+            "project",
+            "project__course",
+            "project__course__course",
+            "enrollment",
+            "enrollment__student",
+            "enrollment__student__learner_profile",
+        )
+        .defer(*_GALLERY_ROW_DEFERRED)
+        .in_bulk()
+    )
+
+
 def _shared_gallery_page(
     request,
     submissions,
@@ -1317,7 +1475,7 @@ def _shared_gallery_page(
         )
         page = Paginator(ordered, SITE_PROJECT_SUBMISSIONS_PAGE_SIZE).get_page(raw_page)
         page_ids = list(page.object_list)
-        found = submissions.order_by().filter(pk__in=page_ids).in_bulk() if page_ids else {}
+        found = _hydrate_gallery_page(page_ids) if page_ids else {}
         rows = [found[pk] for pk in page_ids if pk in found]
         decorate_gallery_rows(rows, family, cohort)
         return page.number, len(ordered), rows

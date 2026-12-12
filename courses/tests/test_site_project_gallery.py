@@ -829,7 +829,10 @@ class SiteProjectGalleryDiscoveryTests(SiteProjectGalleryTestBase):
         submission = next(
             row for row in response.context["submissions"] if row.pk == self.submission_ml_2025.pk
         )
-        self.assertEqual(submission.review_count, 1)
+        # The lean page hydration carries no review annotation (the card
+        # never renders one); the review itself still exists for the
+        # assignment's own list.
+        self.assertFalse(hasattr(submission, "review_count"))
         self.assertContains(response, ">Passed<")
 
     def test_gallery_shows_no_vote_count(self):

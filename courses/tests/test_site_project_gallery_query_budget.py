@@ -180,10 +180,20 @@ class GalleryQueryBudgetTests(GalleryDatasetTestBase):
         page_rows = list(response.context["submissions"])
         expected = everything[25:50]
         self.assertEqual([row.pk for row in page_rows], [row.pk for row in expected])
-        for row in page_rows:
-            self.assertEqual(row.vote_count, ProjectVote.objects.filter(submission=row).count())
-            # Only submitted reviews count; the assigned one does not.
-            self.assertEqual(row.review_count, 1)
+        with self.assertNumQueries(0):
+            # The cards render the link, the outcome and the related rows --
+            # never the vote, review or display-score annotations the ordered
+            # keys sort by, so the lean page hydration leaves them out.
+            for row in page_rows:
+                _ = (
+                    row.github_link,
+                    row.passed,
+                    row.project_score,
+                    row.repo_status,
+                    row.project.course.course.slug,
+                    row.enrollment.display_name,
+                    row.score_label,
+                )
         self.assertEqual(response.context["gallery_total"], len(everything))
 
     def test_paginate_submissions_returns_ordered_hydrated_rows(self):
