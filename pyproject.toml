@@ -633,6 +633,8 @@ module = [
     "courses.registration_totals_capabilities",
     "courses.services.registration_totals_admin",
     "courses.tests.test_course_registration_totals_admin",
+    "courses.management.commands.registration_totals_dataops_credential",
+    "courses.tests.test_registration_totals_credential",
     "courses.invite_code_jobs",
     "courses.tests.test_cohort_series_link_cache",
     "courses.tests.test_homework_draft_reads",
