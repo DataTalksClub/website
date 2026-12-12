@@ -143,7 +143,6 @@ class ResponseTimeFieldsTests(TestCase):
             path="/onboarding/confirm/synthetic-token/",
         )
         self.assertIn("onboarding=confirmed", line)
-        self.assertIn("/onboarding/confirm/[token]/", line)
         self.assertNotIn("synthetic-token", line)
 
     def test_certificate_paths_hide_the_full_django_signing_token(self) -> None:
@@ -152,8 +151,35 @@ class ResponseTimeFieldsTests(TestCase):
                 with self.subTest(token=token, suffix=suffix):
                     route = "/surveys/community-survey-2026/certificate/"
                     line = _render({}, status="200 OK", path=f"{route}{token}/{suffix}")
-                    self.assertIn(f"{route}[token]/{suffix}", line)
+                    self.assertNotIn("signed-data", line)
                     self.assertNotIn("signature", line)
+
+    def test_session_cookie_without_user_is_authenticated(self) -> None:
+        self.client.cookies["sessionid"] = "stale-session-canary"
+        response = self.client.get("/sponsors")
+        self.assertEqual(response.wsgi_request.META[AUTH_ENVIRON_KEY], "session")
+        line = self._line_for(response)
+        self.assertIn(" authenticated=true ", line)
+        self.assertNotIn("stale-session-canary", line)
+
+    def test_csrf_cookie_alone_is_not_authenticated(self) -> None:
+        self.client.cookies["csrftoken"] = "csrf-canary"
+        line = self._line_for(self.client.get("/sponsors"))
+        self.assertIn(" authenticated=false ", line)
+
+    def test_concrete_path_never_reaches_the_line(self) -> None:
+        line = _render(
+            {"dtc.route": "/people/<slug:slug>/"},
+            path="/people/jane.doe@example.invalid/",
+        )
+        self.assertIn('"GET /people/<slug:slug>/ HTTP/1.1" 200 10 1234000 ', line)
+        self.assertNotIn("jane.doe", line)
+        unmatched = _render({"dtc.route": "unmatched"}, path="/someone@example.invalid")
+        self.assertIn('"GET unmatched HTTP/1.1" ', unmatched)
+        self.assertNotIn("example.invalid", unmatched)
+        before_django = _render({}, path="/apex-redirect/name@example.invalid")
+        self.assertIn('"GET - HTTP/1.1" ', before_django)
+        self.assertNotIn("example.invalid", before_django)
 
     def test_homepage_route_is_labelled_root_not_unmatched(self) -> None:
         response = self.client.get("/")
