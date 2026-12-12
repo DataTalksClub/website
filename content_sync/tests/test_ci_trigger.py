@@ -745,8 +745,8 @@ class GitHubSigningKeyCacheTests(TestCase):
 
         cache.delete(ci_trigger.JWKS_CACHE_KEY)
         self.addCleanup(cache.delete, ci_trigger.JWKS_CACHE_KEY)
-        ci_trigger._last_jwks_fetch = 0.0
-        self.addCleanup(setattr, ci_trigger, "_last_jwks_fetch", 0.0)
+        ci_trigger._last_jwks_fetch = None
+        self.addCleanup(setattr, ci_trigger, "_last_jwks_fetch", None)
 
     @staticmethod
     def jwks(*pairs):
@@ -770,16 +770,19 @@ class GitHubSigningKeyCacheTests(TestCase):
             self.assertEqual(claims["repository"], CONFIG["repository"])
             self.assertEqual(fetched.call_count, 1)
             # Another worker process: nothing in memory, the cache answers.
-            ci_trigger._last_jwks_fetch = 0.0
+            ci_trigger._last_jwks_fetch = None
             ci_trigger.verify_token(token())
             ci_trigger.verify_token(token())
             self.assertEqual(fetched.call_count, 1)
 
-    def test_rotated_key_refetches_once_then_unknown_ids_are_refused_without_fetching(self):
+    @patch.object(ci_trigger, "time")
+    def test_rotated_key_refetches_once_then_unknown_ids_are_refused_without_fetching(self, clock):
+        clock.monotonic.return_value = 10.0
         with self.fetches(self.jwks(("k1", PRIVATE_KEY))):
             ci_trigger.verify_token(token())
         rotated = jwt.encode(claims(), OTHER_KEY, algorithm="RS256", headers={"kid": "k2"})
-        ci_trigger._last_jwks_fetch = 0.0
+        # A newly started worker can refresh a stale shared key set even early after boot.
+        ci_trigger._last_jwks_fetch = None
         with self.fetches(self.jwks(("k1", PRIVATE_KEY), ("k2", OTHER_KEY))) as fetched:
             ci_trigger.verify_token(rotated)
             self.assertEqual(fetched.call_count, 1)

@@ -191,7 +191,7 @@ JWKS_CACHE_SECONDS = 3600
 #: An unknown key id refetches the set (GitHub rotated its keys), at most this
 #: often per process, so tokens naming made-up key ids cannot make us hammer GitHub.
 JWKS_REFETCH_MIN_SECONDS = 60
-_last_jwks_fetch = 0.0
+_last_jwks_fetch: float | None = None
 
 
 def _fetch_jwks() -> dict[str, Any]:
@@ -232,7 +232,12 @@ def signing_key(token: str):
     if key is not None:
         return key
     cached_set_known = cache.get(JWKS_CACHE_KEY) is not None
-    if cached_set_known and time.monotonic() - _last_jwks_fetch < JWKS_REFETCH_MIN_SECONDS:
+    last_fetch = _last_jwks_fetch
+    if (
+        cached_set_known
+        and last_fetch is not None
+        and time.monotonic() - last_fetch < JWKS_REFETCH_MIN_SECONDS
+    ):
         raise jwt.PyJWKClientError("unknown signing key id")
     key = _key_for(_fetch_jwks(), kid)
     if key is None:
