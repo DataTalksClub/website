@@ -155,7 +155,8 @@ and failed certification although every application gate was green.
 which every watched deployment is still `queued`, up to `DEV_QUEUE_GRACE_SECONDS`
 (300s). The hard deadline is therefore at most budget + 300s after the
 deploy request, and it never moves past that: a readiness answer that arrives
-after it (the probe blocks) is rejected too. Unchanged: readiness still needs
+after it (the probe blocks) is rejected too, and a Coolify status request
+that blocks past it stops the loop before any readiness probe starts. Unchanged: readiness still needs
 the exact `source_sha` and `image_digest` from `/health/ready`; a `failed` or
 `cancelled` Coolify deployment still fails at once, queued or not; certification
 stays fail-closed and the `<=1m` dev performance SLO is measured separately and
