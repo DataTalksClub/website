@@ -183,8 +183,12 @@ class CourseHandler(HandlerBase):
             # proven click's engine already holds it (``confirm_address``).
             lock_address(intent.email_normalized)
         # One read (or none for an account made by this click): an account
-        # without a profile row gets it in one INSERT.
+        # without a profile row gets it in one INSERT, carrying the
+        # questionnaire's own bio and links too, so the engine's profile step
+        # finds nothing left to write.
         no_profile = learner_profile_for(user) is None
+        from ..services import profile_step_values
+
         completion = flow.register_confirmed_address(
             campaign,
             user,
@@ -196,6 +200,7 @@ class CourseHandler(HandlerBase):
             overwrite_profile=intent.user_id is not None or no_profile,
             new_account=no_profile,
             apply_newsletter=False,
+            profile_step=profile_step_values(intent),
         )
         registration = completion.registration
         memo = current_memo()

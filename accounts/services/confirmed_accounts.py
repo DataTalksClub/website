@@ -27,7 +27,7 @@ from typing import Any
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.db.models.expressions import RawSQL
 
 from accounts.identity_values import normalize_account_email
 
@@ -44,14 +44,32 @@ def unique_username(email: str) -> str:
 
 def _matching_accounts(email: str) -> list:
     User = get_user_model()
-    row_users = EmailAddress.objects.filter(email__iexact=email).values_list("user_id", flat=True)
-    return list(
-        User.objects.filter(
-            Q(pk__in=row_users) | Q(email__iexact=email) | Q(identity__normalized_email=email)
-        )
-        .distinct()
-        .order_by("pk")
+    # One round trip: the address row, the account row and the identity row
+    # each answer from their own index (``upper(email)`` on the first two,
+    # ``normalized_email`` on the third).  The previous shape OR-ed across a
+    # LEFT JOIN to the identity table, which planned as a sequential scan of
+    # every account and every identity row (39 ms on the prod copy for what
+    # three index probes answer in under a millisecond).
+    from accounts_ext.models import IdentityState
+
+    user_table = User._meta.db_table
+    user_pk = User._meta.pk.column
+    user_email = User._meta.get_field("email").column
+    address_table = EmailAddress._meta.db_table
+    address_user = EmailAddress._meta.get_field("user").column
+    address_email = EmailAddress._meta.get_field("email").column
+    state_table = IdentityState._meta.db_table
+    state_user = IdentityState._meta.get_field("user").column
+    state_email = IdentityState._meta.get_field("normalized_email").column
+    union = (
+        f"SELECT {address_user} FROM {address_table}"
+        f" WHERE UPPER({address_email}) = UPPER(%s)"
+        f" UNION SELECT {user_pk} FROM {user_table}"
+        f" WHERE UPPER({user_email}) = UPPER(%s)"
+        f" UNION SELECT {state_user} FROM {state_table}"
+        f" WHERE {state_email} = %s"
     )
+    return list(User.objects.filter(pk__in=RawSQL(union, (email, email, email))).order_by("pk"))
 
 
 @transaction.atomic(savepoint=False)

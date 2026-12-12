@@ -151,6 +151,8 @@ class DownloadHandler(HandlerBase):
             if key in flow.PAYLOAD_KEYS and key != "accepted_newsletter"
         }
         payload["accepted_newsletter"] = intent.newsletter_consent
+        from ..services import profile_step_values
+
         completion = flow.register_confirmed_address(
             offer.campaign,
             user,
@@ -161,6 +163,7 @@ class DownloadHandler(HandlerBase):
             # The worksheet email is the one follow-up and says this too.
             send_registered=False,
             apply_newsletter=False,
+            profile_step=profile_step_values(intent),
         )
         if completion.created_registration:
             flow.record_submitted(completion.registration, user=user)

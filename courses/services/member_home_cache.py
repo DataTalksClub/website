@@ -57,6 +57,33 @@ MEMBER_HOME_CACHE_VERSION = 1
 #: 15 min, meant a repeat visit mostly missed (intakes 949f18e6, 3d5da444).
 MEMBER_HOME_CONTEXT_TTL = 60 * 60
 _KEY_PREFIX = "member-home"
+#: Request-memo key holding the ids of accounts created by this request.  An
+#: account created milliseconds ago can hold no cached member-home entry (the
+#: entry is keyed by member id and only ever built for an existing account),
+#: so every write the confirm flow makes for it skips the delete-now and the
+#: delete-after-commit.
+_CREATED_USER_IDS_KEY = "member_home.created_user_ids"
+
+
+def note_user_created_in_request(user_id: Any) -> None:
+    """Remember that this request created ``user_id``; its writes skip invalidation."""
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is not None and user_id is not None:
+        memo.setdefault(_CREATED_USER_IDS_KEY, set()).add(user_id)
+
+
+def is_request_created_user(user_id: Any) -> bool:
+    """Whether this request created ``user_id`` (see ``note_user_created_in_request``)."""
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None:
+        return False
+    return user_id in memo.get(_CREATED_USER_IDS_KEY, ())
 
 
 def _ttl() -> int:
@@ -163,9 +190,13 @@ def forget_member_home(user_id: Any) -> None:
 
     The second drop removes an entry a concurrent request may have rebuilt
     from the rows as they were before this transaction committed.
+
+    Skipped for an account this request just created: no entry can exist for
+    it yet (see ``note_user_created_in_request``), so every drop would be a
+    wasted round trip.
     """
 
-    if user_id is None:
+    if user_id is None or is_request_created_user(user_id):
         return
 
     def drop() -> None:

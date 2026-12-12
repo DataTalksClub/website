@@ -840,12 +840,25 @@ def _create_account(email: str, name: str):
     return user
 
 
-def _apply_profile(user, payload: dict, *, overwrite: bool, now, new_account: bool) -> None:
+def _apply_profile(
+    user,
+    payload: dict,
+    *,
+    overwrite: bool,
+    now,
+    new_account: bool,
+    profile_step: dict | None = None,
+) -> None:
     """Fill the learner profile without reading it again (intake 59a84e14).
 
     A new account was made in this transaction, so it has no row: one INSERT
     carries the values.  An existing account arrives with its row (or its
     absence) joined by ``_account_for_email``; anything else reads it as before.
+
+    ``profile_step`` is the questionnaire's own profile step (the bio and
+    links the onboarding engine keeps in the intent's entrance): carried in
+    the same write, so the engine's follow-up ``_save_profile_step`` finds
+    nothing left to change and costs no second ``UPDATE``.
     """
 
     from courses.models.learner_profile import LearnerProfile, ensure_learner_profile
@@ -857,6 +870,13 @@ def _apply_profile(user, payload: dict, *, overwrite: bool, now, new_account: bo
         "registration_role": payload.get("role") or "",
         "company_name": (payload.get("company_name") or "").strip(),
     }
+    if profile_step:
+        from slack_access.request_details import PROFILE_FIELDS
+
+        for name in PROFILE_FIELDS:
+            step_value = str(profile_step.get(name) or "").strip()
+            if step_value:
+                values[name] = step_value
     reverse = LearnerProfile.user.field.remote_field
     if new_account:
         fields = {field: value for field, value in values.items() if value}
@@ -997,6 +1017,7 @@ def register_confirmed_address(
     new_account: bool = False,
     send_registered: bool = True,
     apply_newsletter: bool = True,
+    profile_step: dict | None = None,
 ) -> Completion:
     """Register ``user`` on ``campaign`` for an address a click just confirmed.
 
@@ -1020,6 +1041,7 @@ def register_confirmed_address(
         overwrite=overwrite_profile,
         now=now,
         new_account=new_account,
+        profile_step=profile_step,
     )
     newsletter_ticked = _apply_newsletter(user, payload, now) if apply_newsletter else False
     email_normalized = normalized(email)

@@ -135,8 +135,13 @@ def _register_breakdown_cache_signals() -> None:
     def _on_profile_change(
         sender, instance, created=False, update_fields=None, **kwargs
     ):
+        from courses.services.member_home_cache import is_request_created_user
         from courses.versioned_cache import PROJECT_LIST_ROWS_CACHE
 
+        if is_request_created_user(instance.user_id):
+            # An account this request just created has no enrollments and no
+            # cached breakdown: skip the version bump and its follow-up reads.
+            return
         invalidate_learner_profile_breakdown_cache(instance.user_id)
         if not instance.user_id:
             return

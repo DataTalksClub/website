@@ -291,6 +291,26 @@ def profile_payload(cleaned_data: dict[str, Any]) -> dict[str, Any]:
     return {name: str(cleaned_data.get(name) or "").strip() for name in PROFILE_FIELDS}
 
 
+def profile_step_values(intent: PendingIntent) -> dict[str, str]:
+    """The intent's questionnaire profile step, as a profile write would store it.
+
+    Empty when the bio is blank: the profile step only ever writes alongside a
+    bio, so the course and download handlers carry exactly this and the
+    engine's follow-up write usually finds nothing left to change.
+    """
+
+    from slack_access.request_details import PROFILE_FIELDS
+
+    entrance = intent.entrance or {}
+    if not str(entrance.get("about_me") or "").strip():
+        return {}
+    return {
+        name: str(entrance.get(name) or "").strip()
+        for name in PROFILE_FIELDS
+        if str(entrance.get(name) or "").strip()
+    }
+
+
 # ---- starting an intent ---------------------------------------------------
 
 
@@ -627,6 +647,13 @@ def _resolve_account(intent: PendingIntent, *, proven: bool) -> tuple[Any, bool]
     user, created = account_for_confirmed_email(intent.email_normalized)
     if user is None:
         raise IntentError("ambiguous")
+    if created:
+        # Before anything else in this transaction saves for the account:
+        # the creation's own User write already fired its invalidation, and
+        # there is nothing cached to drop for it yet.
+        from courses.services.member_home_cache import note_user_created_in_request
+
+        note_user_created_in_request(user.pk)
     return user, created
 
 
@@ -817,6 +844,10 @@ def _save_profile_step(user: Any, intent: PendingIntent) -> None:
     handler, which may create the profile row itself (a course registration)
     in one ``INSERT``.  The Slack request's handler completes the profile
     itself; an intent started before the profile step carries nothing here.
+
+    The course and download handlers already carry these values in their own
+    profile write, so this is usually a no-op that costs no query (the
+    profile rides the user's cached relation).
     """
 
     from slack_access.request_details import PROFILE_FIELDS, save_profile
