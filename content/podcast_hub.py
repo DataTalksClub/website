@@ -6,8 +6,8 @@ holds; nothing is typed in by hand:
 * **date** — the episode's publication date. Omit it when the content source
   does not record one.
 * **minutes** — the last timestamp of the episode's transcript, rounded.
-* **guest role** — the opening clause of the guest's profile bio ("… is a
-  Staff Data Engineer at …"); the people records carry no role field.
+* **guest role** — the catalogue uses the published speaker title when set,
+  otherwise the opening clause of the guest's profile bio.
 * **topics** — the wiki pages the knowledge graph files the episode under,
   strongest first (:func:`content.wiki_content.episode_topics`).
 * **picture** — the speaker tile drawn in HTML from the episode's title and
@@ -31,6 +31,7 @@ from django.db.models import Count, Max
 from core.ttl_cache import MonotonicTTLCache
 from events.identity import decode_event_tags
 from events.lifecycle import PUBLISHED_STATUSES
+from events.queries import speaker_titles_by_short
 
 from . import catalogue, wiki_content
 from .podcast_content import (
@@ -512,14 +513,18 @@ class HubSeason:
         return f"{first:%b %Y} – {last:%b %Y}"
 
 
-def _hub_episode(record: dict[str, Any], episode: Episode) -> HubEpisode:
+def _hub_episode(
+    record: dict[str, Any], episode: Episode, *, speaker_titles: Mapping[str, str] | None = None
+) -> HubEpisode:
     by_provider = {link.provider: link for link in episode.platform_links}
+    titles = speaker_titles or {}
     return HubEpisode(
         episode=episode,
         date=episode_date(record),
         minutes=transcript_minutes(record),
         guests=tuple(
-            HubGuest(guest=guest, role=guest_role(guest.summary)) for guest in episode.guests
+            HubGuest(guest=guest, role=titles.get(guest.key) or guest_role(guest.summary))
+            for guest in episode.guests
         ),
         listen_links=tuple(by_provider[key] for key in HUB_LISTEN_ORDER if key in by_provider),
         topics=wiki_content.episode_topics(record["slug"], limit=CARD_TOPICS),
@@ -530,16 +535,19 @@ def hub_season(season: PodcastSeason) -> HubSeason:
     """Compose one season's timeline group from its catalogue records."""
 
     people = catalogue.chip_people_by_slug()
+    # The hub has no show notes, so it reads no transcripts or cross-season resources.
+    episodes = tuple(
+        episode_view(record, people_by_slug=people, include_transcript=False)
+        for record in season.episodes
+    )
+    speaker_titles = speaker_titles_by_short(
+        guest.key for episode in episodes for guest in episode.guests
+    )
     return HubSeason(
         number=season.number,
         episodes=tuple(
-            _hub_episode(
-                record,
-                # The hub shows no show notes, so it reads no transcript and
-                # resolves no cross-season resource (as ``season_episodes``).
-                episode_view(record, people_by_slug=people, include_transcript=False),
-            )
-            for record in season.episodes
+            _hub_episode(record, episode, speaker_titles=speaker_titles)
+            for record, episode in zip(season.episodes, episodes, strict=True)
         ),
     )
 

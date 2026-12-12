@@ -55,6 +55,13 @@ DISCLOSURE_USERS = {
     # A pending Slack request's sample post that asks for a vouch (#670): one
     # quoted post carrying the request's own link, kept under its copy field.
     "slack_access/templates/slack_access/_vouch_sharing.html",
+    # The links an applicant shows members on the vouch page (intake 7e1fa8d3):
+    # one optional form section folded away (not a list of questions), and the
+    # "Add another post" fields inside it.
+    "slack_access/templates/slack_access/_shared_links_fields.html",
+    "slack_access/templates/slack_access/_shared_links_fold.html",
+    # The same fold under a waiting request's vouch link.
+    "slack_access/templates/slack_access/_approval_routes.html",
 }
 #: Owner (2026-12-09): the /slack FAQ is being removed by the agent that owns
 #: that page, so it is not moved onto the section; drop this entry with it.

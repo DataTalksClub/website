@@ -10,6 +10,7 @@
     count_line           "890 already registered for the 2027 cohort"
     state_title/_note    the registration page's two-line state
     state_line           the family page's one-line state ("Starts ... · free")
+    state_parts          the same facts, one string each, each drawn unbreakable
 
   ``actions_template`` draws the buttons: the page's own primary action.
 {% endcomment %}
@@ -57,7 +58,14 @@
       {% if hero.state_note %}
         <p class="registration-note">{{ hero.state_note }}</p>
       {% endif %}
-      {% if hero.state_line %}
+      {% if hero.state_parts %}
+        {% comment %}
+          Each fact is one unbreakable unit that keeps its separator, so a
+          phone wraps the line between two facts, never inside one
+          ("... Feb 2027 ·" / "8 weeks · ..."), and never after a lone "·".
+        {% endcomment %}
+        <p class="course-hero-state">{% for part in hero.state_parts %}<span class="course-hero-fact">{{ part }}{% if not forloop.last %} ·{% endif %}</span> {% endfor %}</p>
+      {% elif hero.state_line %}
         <p class="course-hero-state">{{ hero.state_line }}</p>
       {% endif %}
       <div class="registration-hero-actions">

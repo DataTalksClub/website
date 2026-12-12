@@ -73,6 +73,9 @@ class Application(models.Model):
     redirect_consumed_at = models.DateTimeField(null=True, blank=True)
     #: Why a ``banned`` application was revoked; blank on an older ban means moderation.
     suspension = models.CharField(max_length=16, choices=Suspension.choices, blank=True)
+    #: When the applicant last saved the links shown on their vouch page
+    #: (``SharedLink``). Null on a request made before that section existed.
+    shared_links_saved_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -164,6 +167,42 @@ class LinkedInEvidence(models.Model):
 
     def __str__(self):
         return f"slack-linkedin-evidence:{self.pk}"
+
+
+class SharedLink(models.Model):
+    """One public link the applicant chose to show on their vouch page (intake 7e1fa8d3).
+
+    A row exists only because the applicant chose the link in the request's
+    sharing section: ticked the box that names their LinkedIn profile, or
+    typed in a Slack profile or a public post (``shared_links``). Nothing is
+    copied here from the profile, the LinkedIn evidence or the review data, and
+    removing the last row is the opt-out. The vouch page lists a request's rows
+    for its owner and for verified Slack members only (``views.vouch``).
+    """
+
+    class Kind(models.TextChoices):
+        LINKEDIN = "linkedin", "LinkedIn profile"
+        SLACK = "slack", "Slack profile"
+        POST = "post", "Public post"
+
+    application = models.ForeignKey(
+        Application, on_delete=models.CASCADE, related_name="shared_links"
+    )
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    #: Normalized by ``shared_links``: ``https://``, without query or fragment.
+    url = models.CharField(max_length=500)
+
+    class Meta:
+        ordering = ("pk",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=["application", "kind", "url"], name="slack_shared_link_once"
+            )
+        ]
+
+    def __str__(self):
+        # Never the URL: a shared link is shown on the vouch page, not logged.
+        return f"slack-shared-link:{self.pk}"
 
 
 class JoinObservation(models.Model):

@@ -207,6 +207,16 @@ def _load_public_announcement(*, using: str) -> JsonObject | None:
     return {"message": message}
 
 
+def announcement_shared_read(*, using: str = "default") -> tuple[SharedTTLCache, str] | None:
+    """The shared entry ``public_announcement`` would read now, or ``None`` when held locally.
+
+    ``core.context_processors.site_context`` reads it together with the
+    navigation's (``core.ttl_cache.prefetch_shared_entries``).
+    """
+
+    return None if _ANNOUNCEMENT_CACHE.holds(using) else (_ANNOUNCEMENT_SHARED_CACHE, using)
+
+
 def public_announcement(*, using: str = "default") -> JsonObject | None:
     """Return the cached public banner model, or fail closed to no banner."""
 

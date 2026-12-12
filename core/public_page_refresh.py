@@ -75,6 +75,7 @@ class RefreshResult:
     entries: int = 0
     pages_stored: int = 0
     pages_failed: int = 0
+    event_values: int = 0
     seconds: float = 0.0
 
 
@@ -141,6 +142,20 @@ def _refresh_course_list_entry() -> list[str]:
         reset_request_memo(token)
 
 
+def _prebuild_ended_event_values() -> int:
+    """Ended events' page values, built before a crawler's miss needs them (intake fa3ac061)."""
+
+    from content.event_page_values import prebuild_ended_event_values
+    from core.db_router import replica_reads
+
+    try:
+        with replica_reads():
+            return prebuild_ended_event_values()
+    except Exception:
+        logger.warning("ended_event_values_prebuild_failed", exc_info=True)
+        return 0
+
+
 def refresh_once(*, force: bool = False) -> RefreshResult:
     """One tick: refresh the family entries and pages if due and claimed."""
 
@@ -201,6 +216,7 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
                     result.pages_failed += 1
             except Exception:
                 result.pages_failed += 1
+        result.event_values = _prebuild_ended_event_values()
         backend.set(
             _state_key(release),
             {"generation": generation, "day": day, "at": now},
@@ -215,11 +231,13 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
             pass
     result.seconds = round(time.monotonic() - started, 2)
     logger.info(
-        "public_page_refresh reason=%s entries=%d pages_stored=%d pages_failed=%d seconds=%s",
+        "public_page_refresh reason=%s entries=%d pages_stored=%d pages_failed=%d "
+        "event_values=%d seconds=%s",
         result.reason,
         result.entries,
         result.pages_stored,
         result.pages_failed,
+        result.event_values,
         result.seconds,
     )
     return result

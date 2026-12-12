@@ -332,3 +332,87 @@ def ended_event_qna_link(identity: Any) -> Any:
         families=EVENT_VALUE_FAMILIES,
         ttl=CONTENT_VALUE_TTL_SECONDS,
     )
+
+
+#: Seconds of building one refresher tick spends on ended events' values; the
+#: rest wait for the next tick (``core.public_page_refresh`` ticks every 15 s).
+PREBUILD_BUDGET_SECONDS = 20.0
+
+#: Values built per request memo: each batch's values go out in one write.
+PREBUILD_BATCH_SIZE = 25
+
+
+def _prebuild_marker_key() -> str:
+    from core.page_cache import _CACHE_KEY_PREFIX
+
+    # Sorts after page keys like the other control keys (``core.page_cache``).
+    return f"{_CACHE_KEY_PREFIX}:zzz-ended-event-values"
+
+
+def prebuild_ended_event_values(*, budget_seconds: float = PREBUILD_BUDGET_SECONDS) -> int:
+    """Build every ended event's page value ahead of its first visitor; the count built.
+
+    Production, 12 Dec 2026 (10:20-14:20Z): every one of 108 ended-event page
+    misses also missed ``event-page-ended`` -- crawlers visit each past event
+    once in days, so the page and its value were cold together and each miss
+    paid the builder (speaker records, social card digest, JSON-LD) on top of
+    the render.  The background refresher (``core.public_page_refresh``) now
+    builds the values of every published ended event once per events /
+    course-catalogue / global generation and builder shape, newest first,
+    within ``budget_seconds`` per call, remembering in the shared backend
+    which it has done; an event that ends later is built on the next call.
+    A visitor's miss then reads the event row and renders.
+    """
+
+    import time
+
+    from community_base.events.models import Event
+
+    from core.page_cache import _backend, cache_generation
+    from core.request_cache import bind_request_memo, reset_request_memo
+    from core.shared_public_cache import value_scope
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    generation = cache_generation(EVENT_VALUE_FAMILIES)
+    if generation is None:
+        return 0
+    scope = f"{generation}|{value_scope(ended_event_page)}"
+    backend = _backend()
+    marker = backend.get(_prebuild_marker_key())
+    done: set[int] = (
+        set(marker.get("done") or ())
+        if isinstance(marker, dict) and marker.get("scope") == scope
+        else set()
+    )
+    # Loaded as the route loads its identity (``events.identity.resolve_public_id``).
+    pending = [
+        event
+        for event in Event.objects.filter(status__in=PUBLISHED_STATUSES, public_id__isnull=False)
+        .select_related("event_series", "operator_config")
+        .order_by("-start_datetime", "-pk")
+        if event.pk not in done and has_ended(event.start_datetime, event.end_datetime)
+    ]
+    if not pending:
+        return 0
+    started = time.monotonic()
+    built = 0
+    for index in range(0, len(pending), PREBUILD_BATCH_SIZE):
+        token = bind_request_memo()
+        try:
+            if index == 0:
+                _ended_qna_links()
+            for event in pending[index : index + PREBUILD_BATCH_SIZE]:
+                ended_event_page(event, str(event.public_id))
+                done.add(event.pk)
+                built += 1
+        finally:
+            # Writes the batch's values in one round trip.
+            reset_request_memo(token)
+        backend.set(
+            _prebuild_marker_key(),
+            {"scope": scope, "done": sorted(done)},
+            PAST_EVENT_VALUE_TTL_SECONDS,
+        )
+        if time.monotonic() - started >= budget_seconds:
+            break
+    return built

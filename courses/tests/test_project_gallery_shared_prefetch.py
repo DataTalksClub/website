@@ -311,8 +311,9 @@ class CourseIndexSelectionTests(GalleryDatasetTestBase):
 
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_a_walk_through_one_course_builds_its_index_once(self) -> None:
-        # Every cohort, project, sort and page under a course reads the same
-        # index; no value keyed by the selection is written on the way.
+        # Every cohort, project, sort and page under a course builds the same
+        # index once; a selection's few-KB result is written once and read by
+        # its other pages, so a page never unpickles the whole index.
         reset_page_cache_state()
         self.addCleanup(reset_page_cache_state)
         base = reverse("all_projects")
@@ -333,6 +334,11 @@ class CourseIndexSelectionTests(GalleryDatasetTestBase):
             key for key in recording.stored_keys if ":project-gallery-course-index:" in key
         ]
         self.assertEqual(len(index_writes), 1, index_writes)
+        selection_writes = [
+            key for key in recording.stored_keys if ":project-gallery-selection:" in key
+        ]
+        # Four distinct selections; ``page=2`` reuses the first one's result.
+        self.assertEqual(len(selection_writes), 4, selection_writes)
         for name in (
             ":project-gallery-pks:",
             ":project-gallery-facet-options:",

@@ -9,6 +9,8 @@ name: Deploy Website Coolify (Contabo)
 # 3. `certify-release` binds (version, source_sha, image_digest) into `certified-release`
 #    only when `deploy` AND every parallel core gate succeed; if a core gate fails after
 #    `dev` updated, `certify-release` reconciles `dev` back to the newest certified green digest.
+#    A run that built nothing (superseded) adopts the newest built+gate-green+dev-serving
+#    head instead, so a push storm with cancellations still certifies within ~1 run.
 
 on:
   workflow_dispatch:
@@ -31,9 +33,24 @@ jobs:
     # end to end on 2026-12-12: pull + Coolify recreate + boot on a loaded
     # host), plus build/push overhead.
     timeout-minutes: 15
+    # One staging mutation at a time, and nothing that waits here is dropped.
+    # This job and certify-release share the group; with GitHub's default single
+    # pending slot every arrival cancelled the job already waiting for it
+    # (cancel-in-progress stays false): a new build cancelled the previous
+    # release's queued certification, and a superseded commit's certification
+    # cancelled the newest commit's pending build (12 Dec 2026, intake 4860a609).
+    # queue: max keeps every waiter, first-in first-out.
+    #
+    # The queue is this workflow's alone, because a re-run keeps the workflow
+    # file it was created with: a re-run of a run older than queue: max still
+    # carried the single slot and cancelled every job waiting in the former
+    # shared group, the head's build among them (12 Dec 2026, 12:21 and 12:32
+    # UTC). Those archived runs stay in website-coolify-dev-env and cannot
+    # reach this queue.
     concurrency:
-      group: website-coolify-dev-env
+      group: website-coolify-dev-queue
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       packages: write
@@ -358,9 +375,12 @@ jobs:
     if: always() && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, contabo]
     timeout-minutes: 5
+    # Same group and queue as deploy: a certification takes its turn behind an
+    # older build and never displaces a newer one.
     concurrency:
-      group: website-coolify-dev-env
+      group: website-coolify-dev-queue
       cancel-in-progress: false
+      queue: max
     permissions:
       contents: read
       actions: read
@@ -373,6 +393,23 @@ jobs:
       - name: Report a superseded commit (newer head of main certifies instead)
         if: needs.deploy.outputs.superseded == 'true'
         run: echo "::notice::${GITHUB_SHA} was superseded on main before it built; nothing to certify."
+
+      # Push-storm recovery (2026-12-12 09:11-11:00 UTC): the head's own run
+      # can build and even roll dev, then die before certifying (cancelled
+      # certify job), leaving dev serving a release nobody certified. Adopt
+      # that orphan (gates green + dev serving its exact digest now) so the
+      # release still certifies within ~1 run instead of starving prod.
+      - name: Adopt newest built head when this run built nothing
+        id: adopt
+        if: needs.deploy.outputs.superseded == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          result="$(python3 -m deploy.coolify_promote adopt-built \
+            --repository "$GITHUB_REPOSITORY" \
+            --output .tmp/certified/certified-release.json)"
+          echo "$result"
+          echo "adopted=$(jq -r '.adopted' <<< "$result")" >> "$GITHUB_OUTPUT"
 
       - name: Reconcile dev back to newest green if a parallel core gate failed
         if: >-
@@ -407,7 +444,7 @@ jobs:
           exit 1
 
       - name: Require image booted on dev unless superseded by a newer main commit
-        if: needs.deploy.outputs.superseded != 'true'
+        if: needs.deploy.outputs.superseded != 'true' && needs.deploy.outputs.dev_status != 'superseded_on_dev'
         env:
           DEV_STATUS: ${{ needs.deploy.outputs.dev_status }}
         run: |
@@ -416,8 +453,12 @@ jobs:
             exit 1
           fi
 
+      - name: Report dev already serves a newer commit (nothing to certify)
+        if: needs.deploy.outputs.superseded != 'true' && needs.deploy.outputs.dev_status == 'superseded_on_dev'
+        run: echo "::notice::Dev already serves a newer main commit than ${GITHUB_SHA}; this build stays out of the way instead of failing the run."
+
       - name: Write certified green release record
-        if: needs.deploy.outputs.superseded != 'true'
+        if: needs.deploy.outputs.superseded != 'true' && needs.deploy.outputs.dev_status != 'superseded_on_dev'
         env:
           IMAGE_TAG: ${{ needs.deploy.outputs.image_tag }}
           IMAGE_DIGEST: ${{ needs.deploy.outputs.image_digest }}
@@ -430,10 +471,44 @@ jobs:
             --output .tmp/certified/certified-release.json
 
       - name: Upload certified release artifact
-        if: needs.deploy.outputs.superseded != 'true'
+        if: needs.deploy.outputs.superseded != 'true' || steps.adopt.outputs.adopted == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: certified-release
           path: .tmp/certified/certified-release.json
           if-no-files-found: error
           retention-days: 90
+
+  watch-staging:
+    name: Watch Staging Health (alert on consecutive failures)
+    # Alert-triage core 10: staging/Certify can fail on every main run (and
+    # prod go stale) with no alert naming it, because check-lag only fires
+    # once something new is certified. This job evaluates the streak after
+    # every main run and pages dev@dtcdev.click once per incident
+    # (ci/staging_watch.py). Read-only plus an idempotent issue latch, so it
+    # deliberately takes no concurrency group and never delays deploys; it
+    # never fails the run (a broken alerter must not feed its own streak).
+    needs: [deploy, test, core-django, core-postgres, core-playwright, certify-release]
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, contabo]
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    environment: coolify-staging
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 1
+
+      - name: Evaluate staging streak and page dev@ once per incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
+        run: |
+          python3 -m ci.staging_watch \
+            --repository "$GITHUB_REPOSITORY" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --sha "$GITHUB_SHA"

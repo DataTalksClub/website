@@ -213,6 +213,62 @@ class AnonymousLessonRoundTripTests(SharedWorldTestCase):
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class LessonDefaultCacheRoundTripTests(SharedWorldTestCase):
+    """The Redis calls of a lesson miss outside the page's own values (12 Dec 2026).
+
+    Production anonymous lesson misses still carried 7 Redis calls after AC1:
+    the rail's curriculum modules (every miss) and the cohort's projects (a
+    cold build) were default-cache TTL entries, a round trip each, and the
+    site announcement and masthead navigation were two more whenever a
+    worker's 5 s local copies had lapsed.  The rail values now ride the
+    page's prefetch, and the two chrome entries are read in one round trip.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def _miss_default_calls(self, path: str) -> list[str]:
+        from django.core.cache import caches
+
+        from core.ttl_cache import SharedTTLCache
+
+        drop_stored_pages(LESSON_VIEW, [path])
+        counting = _CountingBackend(caches["default"])
+        with mock.patch.object(SharedTTLCache, "_backend", staticmethod(lambda: counting)):
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, path)
+        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
+        return counting.calls
+
+    def test_a_lesson_miss_reads_the_rail_from_the_page_prefetch(self) -> None:
+        path = self.lesson_url()
+        self._get_twice(path)
+        # A courses write: every value is cold, the manifest still names them.
+        invalidate_anonymous_page_cache(family=COURSES_FAMILY)
+        self.assertEqual(self._miss_default_calls(path), [])
+        self.assertEqual(self._miss_default_calls(path), [])
+
+    def test_lapsed_chrome_copies_are_read_in_one_round_trip(self) -> None:
+        from core import navigation, site_settings
+
+        path = self.lesson_url()
+        self._get_twice(path)
+        site_settings._ANNOUNCEMENT_CACHE.clear()
+        navigation._NAVIGATION_CACHE.clear()
+        self.assertEqual(self._miss_default_calls(path), ["get_many"])
+
+    def _get_twice(self, path: str) -> None:
+        for _ in range(2):
+            self.assertEqual(self.client.get(path).status_code, 200)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class ManifestTemplateTests(SimpleTestCase):
     """The manifest names templates and drops the ones nothing reads any more."""
 

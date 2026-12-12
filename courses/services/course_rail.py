@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from django.conf import settings
 from django.db import connection
 from django.db.models import Count, Q
 from django.urls import reverse
@@ -86,10 +87,6 @@ class CourseRail:
         return self.modules[index + 1]
 
 
-#: The curriculum's published modules with their lesson counts are the same
-#: for every reader, so the rail on module, lesson, homework and project pages
-#: reads them from the shared cache (Redis in production).  A write to a
-#: module, lesson or curriculum replaces the generation for every worker.
 _CURRICULUM_MODULES_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], list] = SharedTTLCache(
     "courses.rail_curriculum_modules",
     ttl_seconds=300.0,
@@ -100,7 +97,16 @@ _CURRICULUM_MODULES_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], list] = S
 
 
 def curriculum_modules(curriculum_id: int) -> list:
-    """The curriculum's published modules, in order, each with ``lesson_count``."""
+    """The curriculum's published modules, in order, each with ``lesson_count``.
+
+    The same for every reader, so the rail on module, lesson, homework and
+    project pages reads them as a shared public value: it rides the page's
+    prefetch (``core.shared_public_cache``) instead of costing a Redis round
+    trip of its own on every render, as the default-cache TTL entry it
+    replaces did (intake fa3ac061: production anonymous lesson misses carried
+    7 Redis calls against the 6 the page's own values need).  A module,
+    lesson or curriculum write bumps the courses family, which re-keys it.
+    """
 
     def compute() -> list:
         published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
@@ -115,9 +121,17 @@ def curriculum_modules(curriculum_id: int) -> list:
             .order_by("position", "id")
         )
 
-    savepoints = getattr(connection, "savepoint_ids", None)
-    scope = tuple(savepoints) if savepoints else ()
-    return _CURRICULUM_MODULES_CACHE.get_or_compute((curriculum_id, scope), compute)
+    if not settings.ANONYMOUS_PAGE_CACHE_ENABLED:
+        savepoints = getattr(connection, "savepoint_ids", None)
+        scope = tuple(savepoints) if savepoints else ()
+        return _CURRICULUM_MODULES_CACHE.get_or_compute((curriculum_id, scope), compute)
+
+    return shared_public_value(
+        "rail-curriculum-modules",
+        compute,
+        parts=(curriculum_id,),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
 
 
 def course_rail(user, module: SharedModule) -> CourseRail:

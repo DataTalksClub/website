@@ -403,4 +403,5 @@ drift, validates all proposed reuse, executes reruns, captures/inspects required
 `.tmp/screenshots/`, and produces a tester-final report. Product acceptance remains a separate gate.
 
 `actionlint` 1.7.12 predates GitHub's supported `concurrency.queue` syntax. The repository actionlint
-configuration ignores only that stale-schema diagnostic for the scheduled workflow.
+configuration ignores only that stale-schema diagnostic, and only in the two workflows that use the
+key: the scheduled workflow and the staging deploy workflow.

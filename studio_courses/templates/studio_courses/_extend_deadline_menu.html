@@ -22,9 +22,7 @@ Context:
       <form method="post" action="{{ extend_url }}" data-confirm-message="Extend {{ deadline_label }} for {{ title }} by {{ option.label }}?">
         {% csrf_token %}
         <input type="hidden" name="days" value="{{ option.days }}">
-        <button type="submit" class="admin-menu-item">
-          {{ option.label }}
-        </button>
+        {% include "core/_button.html" with tag="button" type="submit" label=option.label variant="text" classes="admin-menu-item" %}
       </form>
     {% endfor %}
   </div>

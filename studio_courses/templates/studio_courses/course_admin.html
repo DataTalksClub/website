@@ -46,26 +46,23 @@
   <div class="admin-head">
     <h1>{{ course.title }}</h1>
     <div class="admin-toolbar">
-      <a href="{% url 'cohort' course.course.slug course.identifier %}" title="View public course page" class="cta cta-secondary cta-compact">
-        Public
-      </a>
-      <a href="/admin/courses/course/{{ course.id }}/change/" title="Edit in Django Admin" class="cta cta-secondary cta-compact">
-        Django
-      </a>
-      <a href="{% url 'studio_courses_signup_events' course.slug %}" title="Events signups are registered for" class="cta cta-secondary cta-compact">
-        Signup events
-      </a>
-      <a href="{% url 'community_base_mail_announcement_compose' scope_type='course_cohort' scope_id=course.pk %}" title="Send a service announcement to enrolled learners" class="cta cta-secondary cta-compact">
-        Send announcement
-      </a>
+      {% url 'cohort' course.course.slug course.identifier as cohort_public_url %}
+      {% include "core/_button.html" with href=cohort_public_url label="Public" variant="secondary" compact=True title="View public course page" %}
+      {% with course.id|stringformat:"s" as course_id_text %}
+        {% include "core/_button.html" with href="/admin/courses/course/"|add:course_id_text|add:"/change/" label="Django" variant="secondary" compact=True title="Edit in Django Admin" %}
+      {% endwith %}
+      {% url 'studio_courses_signup_events' course.slug as signup_events_url %}
+      {% include "core/_button.html" with href=signup_events_url label="Signup events" variant="secondary" compact=True title="Events signups are registered for" %}
+      {% url 'community_base_mail_announcement_compose' scope_type='course_cohort' scope_id=course.pk as announce_url %}
+      {% include "core/_button.html" with href=announce_url label="Send announcement" variant="secondary" compact=True title="Send a service announcement to enrolled learners" %}
       {% if primary_campaign %}
-        <a href="{% url 'studio_courses_campaign_edit' primary_campaign.slug %}" title="Manage registration landing page" class="cta cta-secondary cta-compact">
-          Landing page
-        </a>
+        {% url 'studio_courses_campaign_edit' primary_campaign.slug as landing_page_url %}
+        {% include "core/_button.html" with href=landing_page_url label="Landing page" variant="secondary" compact=True title="Manage registration landing page" %}
       {% else %}
-        <a href="{% url 'studio_courses_campaign_create' %}?course={{ course.slug|urlencode }}" title="Create registration landing page" class="cta cta-secondary cta-compact">
-          Landing page
-        </a>
+        {% url 'studio_courses_campaign_create' as campaign_create_url %}
+        {% with course.slug|urlencode as course_qs %}
+          {% include "core/_button.html" with href=campaign_create_url|add:"?course="|add:course_qs label="Landing page" variant="secondary" compact=True title="Create registration landing page" %}
+        {% endwith %}
       {% endif %}
     </div>
   </div>
@@ -78,15 +75,12 @@
     </div>
     <p class="admin-note">Find students, inspect rankings, and resolve leaderboard flags.</p>
     <div class="admin-toolbar">
-      <a href="{% url 'studio_courses_enrollments' course.slug %}" class="cta cta-primary cta-compact">
-        Find student
-      </a>
-      <a href="{% url 'cohort_leaderboard' course.course.slug course.identifier %}" class="cta cta-secondary cta-compact">
-        Leaderboard
-      </a>
-      <a href="{% url 'studio_courses_leaderboard_complaints' course.slug %}" class="cta cta-secondary cta-compact">
-        Flags
-      </a>
+      {% url 'studio_courses_enrollments' course.slug as enrollments_url %}
+      {% include "core/_button.html" with href=enrollments_url label="Find student" variant="primary" compact=True %}
+      {% url 'cohort_leaderboard' course.course.slug course.identifier as leaderboard_url %}
+      {% include "core/_button.html" with href=leaderboard_url label="Leaderboard" variant="secondary" compact=True %}
+      {% url 'studio_courses_leaderboard_complaints' course.slug as flags_url %}
+      {% include "core/_button.html" with href=flags_url label="Flags" variant="secondary" compact=True %}
     </div>
     <div class="stat-tiles workspace-tiles">
       <div class="stat-tile">
@@ -128,12 +122,10 @@
               </p>
             </div>
             <div class="admin-toolbar">
-              <a href="{% url 'studio_courses_campaign_registrations' item.campaign.slug %}" class="cta cta-secondary cta-compact">
-                View registrations
-              </a>
-              <a href="{% url 'studio_courses_campaign_edit' item.campaign.slug %}" class="cta cta-secondary cta-compact">
-                Edit landing page
-              </a>
+              {% url 'studio_courses_campaign_registrations' item.campaign.slug as item_registrations_url %}
+              {% include "core/_button.html" with href=item_registrations_url label="View registrations" variant="secondary" compact=True %}
+              {% url 'studio_courses_campaign_edit' item.campaign.slug as item_campaign_edit_url %}
+              {% include "core/_button.html" with href=item_campaign_edit_url label="Edit landing page" variant="secondary" compact=True %}
             </div>
             <div class="stat-tiles workspace-tiles">
               <div class="stat-tile">
@@ -241,17 +233,13 @@
                 {% if hw.can_open %}
                   <form method="post" action="{% url 'studio_courses_homework_open' course.slug hw.slug %}" data-confirm-message="Open {{ hw.title }} for student submissions?">
                     {% csrf_token %}
-                    <button type="submit" class="admin-menu-item">
-                      Open homework
-                    </button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Open homework" variant="text" classes="admin-menu-item" %}
                   </form>
                 {% endif %}
                 {% if hw.can_close %}
                   <form method="post" action="{% url 'studio_courses_homework_close' course.slug hw.slug %}" data-confirm-message="Close {{ hw.title }}?">
                     {% csrf_token %}
-                    <button type="submit" class="admin-menu-item">
-                      Close homework
-                    </button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Close homework" variant="text" classes="admin-menu-item" %}
                   </form>
                 {% endif %}
                 {% if hw.can_extend_deadline %}
@@ -260,30 +248,22 @@
                 {% endif %}
                 <form method="post" action="{% url 'studio_courses_homework_set_correct_answers' course.slug hw.slug %}" data-confirm-message="Set missing correct answers for {{ hw.title }} to the most frequent submitted answers?">
                   {% csrf_token %}
-                  <button type="submit" class="admin-menu-item">
-                    Select most frequent answer
-                  </button>
+                  {% include "core/_button.html" with tag="button" type="submit" label="Select most frequent answer" variant="text" classes="admin-menu-item" %}
                 </form>
                 <form method="post" action="{% url 'studio_courses_homework_clear_correct_answers' course.slug hw.slug %}" data-confirm-message="Clear all correct answers for {{ hw.title }}? Scores will need to be recalculated after setting answers again.">
                   {% csrf_token %}
-                  <button type="submit" class="admin-menu-item">
-                    Clear correct answers
-                  </button>
+                  {% include "core/_button.html" with tag="button" type="submit" label="Clear correct answers" variant="text" classes="admin-menu-item" %}
                 </form>
                 {% if hw.can_score %}
                   <form method="post" action="{% url 'studio_courses_homework_score' course.slug hw.slug %}" data-confirm-message="Score all submissions for {{ hw.title }} and notify learners?">
                     {% csrf_token %}
-                    <button type="submit" class="admin-menu-item">
-                      Score submissions
-                    </button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Score submissions" variant="text" classes="admin-menu-item" %}
                   </form>
                 {% endif %}
                 {% if hw.can_notify_scores %}
                   <form method="post" action="{% url 'studio_courses_homework_notify_scores' course.slug hw.slug %}" data-confirm-message="Email score notifications to all students who submitted {{ hw.title }}?">
                     {% csrf_token %}
-                    <button type="submit" class="admin-menu-item">
-                      Recover score emails
-                    </button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Recover score emails" variant="text" classes="admin-menu-item" %}
                   </form>
                 {% endif %}
               </div>
@@ -352,17 +332,13 @@
                 {% if proj.needs_review_assignment %}
                   <form method="post" action="{% url 'studio_courses_project_assign_reviews' course.slug proj.slug %}" data-confirm-message="Assign peer reviews for {{ proj.title }} and notify reviewers?">
                     {% csrf_token %}
-                    <button type="submit" class="admin-menu-item">
-                      Assign peer reviews
-                    </button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Assign peer reviews" variant="text" classes="admin-menu-item" %}
                   </form>
                 {% endif %}
                 {% if proj.needs_scoring %}
                   <form method="post" action="{% url 'studio_courses_project_score' course.slug proj.slug %}" data-confirm-message="Score all submissions for {{ proj.title }} and notify learners?">
                     {% csrf_token %}
-                    <button type="submit" class="admin-menu-item">
-                      Score projects
-                    </button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Score projects" variant="text" classes="admin-menu-item" %}
                   </form>
                 {% endif %}
               </div>

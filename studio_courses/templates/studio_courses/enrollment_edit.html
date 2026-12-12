@@ -32,17 +32,13 @@
       <form method="post" action="{% url 'loginas-user-login' enrollment.student.id %}">
         {% csrf_token %}
         <input type="hidden" name="next" value="{% url 'cohort' course.course.slug course.identifier %}">
-        <button type="submit" class="cta cta-secondary cta-compact">
-          Log in as student
-        </button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Log in as student" variant="secondary" compact=True %}
       </form>
       {% endif %}
-      <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id %}" class="cta cta-secondary cta-compact">
-        View Score Breakdown
-      </a>
-      <a href="{% url 'cohort_leaderboard' course.course.slug course.identifier %}" class="cta cta-secondary cta-compact">
-        View Leaderboard
-      </a>
+      {% url 'cohort_leaderboard_score_breakdown' course_slug=course.course.slug cohort_identifier=course.identifier enrollment_id=enrollment.id as score_breakdown_url %}
+      {% include "core/_button.html" with href=score_breakdown_url label="View Score Breakdown" variant="secondary" compact=True %}
+      {% url 'cohort_leaderboard' course.course.slug course.identifier as leaderboard_url %}
+      {% include "core/_button.html" with href=leaderboard_url label="View Leaderboard" variant="secondary" compact=True %}
     </div>
   </div>
 {% endblock %}
@@ -189,13 +185,11 @@
         {% endif %}
       </p>
       <div class="admin-form-actions">
-        <button type="submit" class="cta cta-secondary cta-compact">
-          {% if enrollment.disable_learning_in_public %}
-            Enable LiP
-          {% else %}
-            Disable LiP
-          {% endif %}
-        </button>
+        {% if enrollment.disable_learning_in_public %}
+          {% include "core/_button.html" with tag="button" type="submit" label="Enable LiP" variant="secondary" compact=True %}
+        {% else %}
+          {% include "core/_button.html" with tag="button" type="submit" label="Disable LiP" variant="secondary" compact=True %}
+        {% endif %}
       </div>
     </form>
   </section>

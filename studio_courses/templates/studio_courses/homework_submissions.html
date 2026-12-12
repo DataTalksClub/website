@@ -71,7 +71,7 @@
           <input type="hidden"
                  name="next"
                  value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-          <button type="submit" class="cta cta-compact cta-primary">Open homework</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Open homework" variant="primary" compact=True %}
         </form>
       {% endif %}
       <form method="post"
@@ -81,7 +81,7 @@
         <input type="hidden"
                name="next"
                value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-        <button type="submit" class="cta cta-compact cta-secondary">Select most frequent answer</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Select most frequent answer" variant="secondary" compact=True %}
       </form>
       <form method="post"
             action="{% url 'studio_courses_homework_clear_correct_answers' course.slug homework.slug %}"
@@ -90,7 +90,7 @@
         <input type="hidden"
                name="next"
                value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-        <button type="submit" class="cta cta-compact cta-secondary">Clear correct answers</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Clear correct answers" variant="secondary" compact=True %}
       </form>
       {% if not homework.is_scored %}
         <form method="post"
@@ -100,7 +100,7 @@
           <input type="hidden"
                  name="next"
                  value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-          <button type="submit" class="cta cta-compact cta-primary">Score submissions</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Score submissions" variant="primary" compact=True %}
         </form>
       {% else %}
         <form method="post"
@@ -110,7 +110,7 @@
           <input type="hidden"
                  name="next"
                  value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-          <button type="submit" class="cta cta-compact cta-primary">Rescore</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Rescore" variant="primary" compact=True %}
         </form>
         <form method="post"
               action="{% url 'studio_courses_homework_notify_scores' course.slug homework.slug %}"
@@ -119,7 +119,7 @@
           <input type="hidden"
                  name="next"
                  value="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}">
-          <button type="submit" class="cta cta-compact cta-secondary">Recover score emails</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Recover score emails" variant="secondary" compact=True %}
         </form>
       {% endif %}
     </div>
@@ -180,7 +180,7 @@
           </fieldset>
         {% endfor %}
         <div class="admin-form-actions">
-          <button type="submit" class="cta cta-compact cta-primary">Save answers</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Save answers" variant="primary" compact=True %}
         </div>
       </form>
     </section>
@@ -205,9 +205,10 @@
                  class="field-input"
                  placeholder="Email or username">
         </div>
-        <button type="submit" class="cta cta-compact cta-primary">Search</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="primary" compact=True %}
         {% if search_query %}
-          <a href="{% url 'studio_courses_homework_submissions' course.slug homework.slug %}" class="cta cta-compact cta-secondary">Clear</a>
+          {% url 'studio_courses_homework_submissions' course.slug homework.slug as clear_search_url %}
+          {% include "core/_button.html" with href=clear_search_url label="Clear" variant="secondary" compact=True %}
         {% endif %}
       </form>
 

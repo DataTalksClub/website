@@ -507,6 +507,12 @@ def _load_public_primary_navigation(*, using: str) -> tuple[JsonObject, ...]:
     return _public_entries(entries)
 
 
+def navigation_shared_read(*, using: str = "default") -> tuple[SharedTTLCache, str] | None:
+    """The shared entry ``public_primary_navigation`` reads now, or ``None`` when held here."""
+
+    return None if _NAVIGATION_CACHE.holds(using) else (_NAVIGATION_SHARED_CACHE, using)
+
+
 def public_primary_navigation(*, using: str = "default") -> tuple[JsonObject, ...]:
     """Return visible public masthead entries, or fail closed to the code-owned default."""
 

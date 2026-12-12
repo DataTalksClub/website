@@ -56,7 +56,18 @@
       {% endif %}
       <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
       <div class="cmp-form-fields">
-        {% for field in panel.form %}{% include "onboarding/_field.html" with field=field %}{% endfor %}
+        {% for field in panel.form.before_fields %}
+          {% include "onboarding/_field.html" with field=field %}
+        {% endfor %}
+        {% comment %}
+          The sharing section (intake 7e1fa8d3): the links members see on this
+          applicant's vouch page, under the disclosure that says so. It follows
+          the profile's own links, whose LinkedIn profile its box may show.
+        {% endcomment %}
+        {% include "slack_access/_shared_links_fields.html" with form=panel.form field_template="onboarding/_field.html" %}
+        {% for field in panel.form.after_fields %}
+          {% include "onboarding/_field.html" with field=field %}
+        {% endfor %}
       </div>
       {% if "newsletter" in panel.form.fields %}
         <p class="fineprint">The newsletter is separate from Slack and optional.</p>

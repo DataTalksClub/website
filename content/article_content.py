@@ -530,3 +530,34 @@ def _sponsor(value: Any) -> Sponsor | None:
     if not name or not url.startswith("https://"):
         raise ImproperlyConfigured("Public article sponsor is invalid.")
     return Sponsor(name=name, url=url)
+
+
+def shared_article_view(record: dict[str, Any], slug: str) -> ArticleView:
+    """The article page's composed reading view, from the shared public cache.
+
+    The view is identical for every viewer, so signed-in readers (who bypass
+    the anonymous page cache) take it from the shared cache instead of
+    re-reading the FAQ row and rebuilding the prose sections (Markdown plus
+    the sanitizer) on every request.  The byline needs portraits only, and the
+    article, its FAQ and the people are synced documents that move only the
+    global generation: no family is read, so an event, course or
+    knowledge-base write keeps it, and it lives a day (intake fa3ac061).
+
+    The builder lives here, next to ``article_view`` that shapes the value,
+    because a shared value is keyed by its builder's source file: in
+    ``content.public_views`` (66 commits in the week to 12 Dec 2026) nearly
+    every release re-keyed every article, and 61 of 105 production article
+    misses on 12 Dec rebuilt the body.
+    """
+
+    from content import catalogue
+    from content.article_faq import article_faq
+    from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+
+    return shared_public_value(
+        "article-view",
+        lambda: article_view(record, catalogue.chip_people_by_slug(), article_faq(slug)),
+        parts=(slug,),
+        families=(),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )

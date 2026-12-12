@@ -115,7 +115,7 @@
           <option value="168" {% if hours == 168 %}selected{% endif %}>7 days</option>
         </select>
       </div>
-      <button type="submit" class="cta cta-compact cta-secondary">Refresh</button>
+      {% include "core/_button.html" with tag="button" type="submit" label="Refresh" variant="secondary" compact=True %}
     </form>
   </section>
 

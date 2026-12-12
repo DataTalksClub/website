@@ -13,7 +13,7 @@ from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from courses.course_page_content import course_state_line
+from courses.course_page_content import course_state_parts
 from courses.course_state import course_date
 from courses.models import (
     Course,
@@ -247,7 +247,7 @@ class FamilyHeroStateLineTests(TestCase):
         self.assertNotIn("Starts", hero)
 
 
-class CourseStateLineUnitTests(SimpleTestCase):
+class CourseStatePartsUnitTests(SimpleTestCase):
     def test_the_family_length_not_the_cohort_span_is_the_length(self):
         # ML Zoomcamp 2026 runs 14 Sep - 25 Jan (19 weeks); its family's 16 is said.
         # A cohort whose span is its family's length arrives as that length
@@ -255,14 +255,28 @@ class CourseStateLineUnitTests(SimpleTestCase):
         cohort = SimpleNamespace(start_date=date(2026, 9, 14), end_date=date(2027, 1, 25))
 
         self.assertEqual(
-            course_state_line(next_cohort=cohort, duration_weeks=16),
+            course_state_parts(next_cohort=cohort, duration_weeks=16),
             # The schedule's own date format, so the hero and the program agree.
-            "Starts Mon 14 Sep 2026 · 16 weeks · free",
+            ("Starts Mon 14 Sep 2026", "16 weeks", "free"),
         )
 
-    def test_only_backed_parts_are_said(self):
-        self.assertEqual(course_state_line(), "free")
+    def test_the_registered_count_leads_a_line_that_says_when_a_running_cohort_ends(self):
+        # Production AI Agents for Generative Media 2026 on 2026-12-11: 1,843
+        # registered, running to 5 Feb 2027 (owner: "Y registered · ends on X · ...").
+        cohort = SimpleNamespace(start_date=date(2026, 11, 16), end_date=date(2027, 2, 5))
+
         self.assertEqual(
-            course_state_line(duration_weeks=1, hours_per_week=" 8–10 "),
-            "1 week · 8–10 h/week · free",
+            course_state_parts(
+                running_cohort=cohort, duration_weeks=8, hours_per_week="8–10", registered=1843
+            ),
+            ("1,843 registered", "ends on Fri 5 Feb 2027", "8 weeks", "8–10 h/week", "free"),
+        )
+        # Without a campaign count the line simply does not say one.
+        self.assertEqual(course_state_parts(duration_weeks=8), ("8 weeks", "free"))
+
+    def test_only_backed_parts_are_said(self):
+        self.assertEqual(course_state_parts(), ("free",))
+        self.assertEqual(
+            course_state_parts(duration_weeks=1, hours_per_week=" 8–10 "),
+            ("1 week", "8–10 h/week", "free"),
         )

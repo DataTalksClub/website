@@ -170,7 +170,7 @@ def button(
     variant: str = "secondary",
     href: str = "",
     tag: str = "",
-    type: str = "",
+    type: str | None = "",
     compact: bool = False,
     id: str = "",
     name: str = "",
@@ -224,7 +224,9 @@ def button(
     if resolved_tag == "a" and not href:
         raise template.TemplateSyntaxError("An anchor button requires a non-empty 'href'.")
 
-    resolved_type = type or ("button" if resolved_tag == "button" else "")
+    # ``type=None`` draws no type attribute: a control outside any form
+    # (the invite link's copy button) is inert without one.
+    resolved_type = "" if type is None else type or ("button" if resolved_tag == "button" else "")
     combined_classes = _validate_extra_classes(f"{classes} {extra_class}".strip())
     extra_attrs = _normalize_button_attrs(attrs, extra_kwargs)
 

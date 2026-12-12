@@ -74,12 +74,10 @@
     {% endif %}
     {% if campaign %}
       <div class="admin-toolbar">
-        <a href="{% url 'registration_campaign' campaign.slug %}" class="cta cta-secondary cta-compact">
-          Public
-        </a>
-        <a href="{% url 'studio_courses_campaign_registrations' campaign.slug %}" class="cta cta-secondary cta-compact">
-          Registrations
-        </a>
+        {% url 'registration_campaign' campaign.slug as public_campaign_url %}
+        {% include "core/_button.html" with href=public_campaign_url label="Public" variant="secondary" compact=True %}
+        {% url 'studio_courses_campaign_registrations' campaign.slug as campaign_registrations_url %}
+        {% include "core/_button.html" with href=campaign_registrations_url label="Registrations" variant="secondary" compact=True %}
       </div>
     {% endif %}
   </div>
@@ -139,11 +137,13 @@
       </div>
     </section>
     <div class="admin-form-actions">
-      <button type="submit" class="cta cta-primary cta-compact">{{ submit_label }}</button>
+      {% include "core/_button.html" with tag="button" type="submit" label=submit_label variant="primary" compact=True %}
       {% if course %}
-        <a href="{% url 'studio_courses_course' course.slug %}" class="cta cta-secondary cta-compact">Cancel</a>
+        {% url 'studio_courses_course' course.slug as cancel_course_url %}
+        {% include "core/_button.html" with href=cancel_course_url label="Cancel" variant="secondary" compact=True %}
       {% else %}
-        <a href="{% url 'studio_courses_course_list' %}" class="cta cta-secondary cta-compact">Cancel</a>
+        {% url 'studio_courses_course_list' as cancel_list_url %}
+        {% include "core/_button.html" with href=cancel_list_url label="Cancel" variant="secondary" compact=True %}
       {% endif %}
     </div>
   </form>
@@ -168,9 +168,7 @@
         <form method="post" class="admin-toolbar">
           {% csrf_token %}
           <input type="hidden" name="campaign_action" value="stop_registration">
-          <button type="submit" class="cta cta-secondary cta-compact">
-            Stop registration
-          </button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Stop registration" variant="secondary" compact=True %}
         </form>
       {% else %}
         <p>No cohort is currently open for registration.</p>
@@ -178,9 +176,7 @@
           {% csrf_token %}
           <input type="hidden" name="campaign_action" value="open_new_cohort">
           {% include 'studio_courses/include/campaign_field.html' with field=open_new_cohort_form.cohort %}
-          <button type="submit" class="cta cta-primary cta-compact">
-            Open new cohort
-          </button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Open new cohort" variant="primary" compact=True %}
         </form>
       {% endif %}
     </section>

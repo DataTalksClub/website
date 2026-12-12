@@ -92,10 +92,7 @@ class _Recorder:
             patch.stop()
 
 
-@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, SHARED_PUBLIC_FAMILY_AUDIT=True)
-class EventPageRenderCostTests(TestCase):
-    """AC2: a past event's uncached render runs at most 2 statements and is kept a day."""
-
+class _EventPages(TestCase):
     def setUp(self) -> None:
         super().setUp()
         _drop_process_caches()
@@ -139,6 +136,23 @@ class EventPageRenderCostTests(TestCase):
         self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
         return response, _app_statements(captured), recorder
 
+    def _ended_events(self) -> list[dict[str, Any]]:
+        from datetime import datetime
+
+        return [
+            record
+            for record in published_event_records()
+            if has_ended(
+                datetime.fromisoformat(record["starts_at"]),
+                datetime.fromisoformat(record["ends_at"]) if record.get("ends_at") else None,
+            )
+        ]
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, SHARED_PUBLIC_FAMILY_AUDIT=True)
+class EventPageRenderCostTests(_EventPages):
+    """AC2: a past event's uncached render runs at most 2 statements and is kept a day."""
+
     def test_an_ended_events_miss_runs_at_most_two_statements(self) -> None:
         path = self._ended_event()["public_path"]
         first, cold_statements, recorder = self._miss(path)
@@ -160,18 +174,6 @@ class EventPageRenderCostTests(TestCase):
         self.assertNotIn(
             ("event-qna-link", timezone.now().strftime("%Y-%m-%dT%H:%M")), recorder.keys
         )
-
-    def _ended_events(self) -> list[dict[str, Any]]:
-        from datetime import datetime
-
-        return [
-            record
-            for record in published_event_records()
-            if has_ended(
-                datetime.fromisoformat(record["starts_at"]),
-                datetime.fromisoformat(record["ends_at"]) if record.get("ends_at") else None,
-            )
-        ]
 
     def test_a_sweep_of_ended_events_pays_the_site_wide_reads_once(self) -> None:
         # After an events write every past page and its values are cold; a
@@ -271,10 +273,7 @@ class EventPageRenderCostTests(TestCase):
         self.assertEqual(recorder.page_ttls, [PAGE_CACHE_TTL_SECONDS])
 
 
-@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, SHARED_PUBLIC_FAMILY_AUDIT=True)
-class ArticleViewValueTests(TestCase):
-    """AC5: the rendered article moves only with the article."""
-
+class _ArticlePages(TestCase):
     def setUp(self) -> None:
         super().setUp()
         _drop_process_caches()
@@ -295,6 +294,11 @@ class ArticleViewValueTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return recorder.built
 
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, SHARED_PUBLIC_FAMILY_AUDIT=True)
+class ArticleViewValueTests(_ArticlePages):
+    """AC5: the rendered article moves only with the article."""
+
     def test_event_course_and_knowledge_base_writes_keep_the_rendered_body(self) -> None:
         self.assertIn("article-view", self._built())
         for family in (EVENTS_FAMILY, COURSES_FAMILY, KNOWLEDGE_BASE_FAMILY):
@@ -312,3 +316,105 @@ class ArticleViewValueTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             document.save()
         self.assertIn("article-view", self._built())
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, SHARED_PUBLIC_FAMILY_AUDIT=True)
+class EventPageFollowUpTests(_EventPages):
+    """Production 12 Dec 2026 (AC6 still open): the misses that remained after AC2.
+
+    145 of 253 event-detail misses in 4 h were the ~25 upcoming pages,
+    re-rendered once a registration anywhere was five minutes old, and every
+    one of the 108 ended-event misses also built its value.
+    """
+
+    def test_an_upcoming_page_is_not_re_rendered_by_a_registration(self) -> None:
+        from core.page_cache import _COUNTS_CHANGED_KEY
+
+        path = self._create_event(timezone.now() + timedelta(days=5))
+        first, _, recorder = self._miss(path)
+        self.assertContains(first, "data-registration-count-url")
+        self.assertEqual(recorder.page_ttls, [PAGE_CACHE_TTL_SECONDS])
+        # A registration elsewhere, long enough ago to have re-rendered a
+        # count-bearing page: the page's script fetches the live count, so the
+        # stored page is still served.
+        stored_at_later = page_cache.time.time() + 3600
+        page_cache._backend().set(_COUNTS_CHANGED_KEY, stored_at_later - 1, 3600)
+        with mock.patch.object(page_cache.time, "time", return_value=stored_at_later):
+            response = self.client.get(path)
+        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
+        self.assertEqual(response.content, first.content)
+
+    def test_an_upcoming_page_is_never_kept_past_its_start(self) -> None:
+        path = self._create_event(timezone.now() + timedelta(minutes=10))
+        _, _, recorder = self._miss(path)
+        self.assertEqual(len(recorder.page_ttls), 1)
+        ttl = recorder.page_ttls[0]
+        assert ttl is not None
+        self.assertLessEqual(ttl, 600)
+        self.assertGreater(ttl, 500)
+
+    def test_an_upcoming_page_reads_the_shared_host_titles(self) -> None:
+        path = self._create_event(timezone.now() + timedelta(days=5))
+        self._miss(path)
+        invalidate_anonymous_page_cache(family=COURSES_FAMILY)
+        _, statements, recorder = self._miss(path)
+        self.assertNotIn("event-host-titles", recorder.built)
+        self.assertFalse(
+            any("events_host" in sql and "WHERE" in sql and " IN (" in sql for sql in statements),
+            statements,
+        )
+
+    def test_prebuilt_ended_values_leave_a_crawler_miss_only_the_render(self) -> None:
+        from content.event_page_values import prebuild_ended_event_values
+        from core.navigation import public_primary_navigation
+        from core.site_settings import public_announcement
+
+        ended = self._ended_events()[:3]
+        if not ended:
+            self.skipTest("the fixture catalogue has no ended event")
+        built = prebuild_ended_event_values()
+        self.assertGreaterEqual(built, len(ended))
+        # Done for this generation: the next refresher tick builds nothing.
+        self.assertEqual(prebuild_ended_event_values(), 0)
+        # The site chrome every other route keeps warm.
+        public_announcement()
+        public_primary_navigation()
+        for record in ended:
+            with self.subTest(path=record["public_path"]):
+                _, statements, recorder = self._miss(record["public_path"])
+                self.assertEqual(recorder.built, [])
+                self.assertLessEqual(len(statements), 2, statements)
+        # An events write re-keys the values; the next tick builds them again.
+        invalidate_anonymous_page_cache(family=EVENTS_FAMILY)
+        self.assertGreaterEqual(prebuild_ended_event_values(), len(ended))
+
+    def test_the_prebuild_stops_at_its_budget_and_resumes(self) -> None:
+        from content import event_page_values
+
+        if len(self._ended_events()) < 2:
+            self.skipTest("the fixture catalogue has fewer than two ended events")
+        with mock.patch.object(event_page_values, "PREBUILD_BATCH_SIZE", 1):
+            first = event_page_values.prebuild_ended_event_values(budget_seconds=0)
+            self.assertEqual(first, 1)
+            rest = event_page_values.prebuild_ended_event_values()
+        self.assertGreaterEqual(rest, 1)
+        self.assertEqual(event_page_values.prebuild_ended_event_values(), 0)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, SHARED_PUBLIC_FAMILY_AUDIT=True)
+class ArticleViewReleaseTests(_ArticlePages):
+    """The rendered article survives a release that changes ``content.public_views``."""
+
+    def test_a_change_to_the_route_module_keeps_the_rendered_body(self) -> None:
+        import content.public_views as public_views
+
+        self.assertIn("article-view", self._built())
+        real_digest = shared_public_cache.source_digest
+
+        def digest(filename: str) -> str:
+            if filename == public_views.__file__:
+                return "changed-route"
+            return real_digest(filename)
+
+        with mock.patch.object(shared_public_cache, "source_digest", digest):
+            self.assertNotIn("article-view", self._built())

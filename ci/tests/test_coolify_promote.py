@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -624,3 +625,259 @@ def test_promote_prod_writes_the_selected_release_before_promoting(
     with pytest.raises(TimeoutError):
         promote_module.main(["promote-prod", "--selected-output", str(out)])
     assert CertifiedRelease.from_dict(__import__("json").loads(out.read_text())) == rel
+
+
+# --- Push-storm starvation: skip only for a live head run, adopt orphaned builds ---
+
+SHA_C = "c" * 40
+VER_C = f"20261212-100000-{SHA_C[:7]}"
+DIGEST_C = "sha256:" + "3" * 64
+
+
+def _gh_dispatch(routes: dict[str, Any]) -> Any:
+    def gh(args: list[str]) -> str:
+        joined = " ".join(args)
+        for key, value in routes.items():
+            if key in joined or key in args[1]:
+                if isinstance(value, Exception):
+                    raise value
+                return value if isinstance(value, str) else json.dumps(value)
+        raise AssertionError(f"unexpected gh call: {args}")
+
+    return gh
+
+
+def _jobs_payload(
+    deploy_conclusion: str, gate_conclusion: str = "success", deploy_id: int = 111
+) -> dict[str, Any]:
+    from deploy.coolify_promote import DEPLOY_JOB_NAME, REQUIRED_CORE_GATE_JOB_NAMES
+
+    jobs = [{"id": deploy_id, "name": DEPLOY_JOB_NAME, "conclusion": deploy_conclusion}]
+    jobs += [
+        {"id": 200 + i, "name": name, "conclusion": gate_conclusion}
+        for i, name in enumerate(REQUIRED_CORE_GATE_JOB_NAMES)
+    ]
+    return {"jobs": jobs}
+
+
+def _run_row(run_id: int, sha: str, conclusion: str, age_min: float = 10.0) -> dict[str, Any]:
+    created = (datetime.now() - timedelta(minutes=age_min)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {
+        "id": run_id,
+        "head_sha": sha,
+        "conclusion": conclusion,
+        "status": "completed",
+        "created_at": created,
+        "updated_at": created,
+        "html_url": f"https://github.com/o/r/actions/runs/{run_id}",
+    }
+
+
+def _built_log(version: str, digest: str) -> str:
+    return f"Built & pushed ghcr.io/datatalksclub/website:{version} ({digest}) in 90s\n"
+
+
+def test_skip_only_when_a_live_head_run_exists() -> None:
+    from deploy.coolify_promote import _live_head_run_exists
+
+    live = _gh_dispatch(
+        {
+            "runs?head_sha=": {
+                "workflow_runs": [
+                    {"status": "completed"},
+                    {"status": "in_progress"},
+                ]
+            }
+        }
+    )
+    assert _live_head_run_exists("o/r", SHA_B, gh_runner=live) is True
+    quiet = _gh_dispatch({"runs?head_sha=": {"workflow_runs": [{"status": "completed"}]}})
+    assert _live_head_run_exists("o/r", SHA_B, gh_runner=quiet) is False
+    broken = _gh_dispatch({"runs?head_sha=": RuntimeError("api down")})
+    assert _live_head_run_exists("o/r", SHA_B, gh_runner=broken) is False
+
+
+def test_head_certified_requires_success_plus_artifact() -> None:
+    from deploy.coolify_promote import _head_is_certified
+
+    gh = _gh_dispatch(
+        {
+            "runs?head_sha=": {"workflow_runs": [_run_row(9, SHA_B, "success")]},
+            "/actions/runs/9/artifacts": {
+                "artifacts": [{"name": "certified-release", "expired": False}]
+            },
+        }
+    )
+    assert _head_is_certified("o/r", SHA_B, gh_runner=gh) is True
+
+    no_artifact = _gh_dispatch(
+        {
+            "runs?head_sha=": {"workflow_runs": [_run_row(9, SHA_B, "success")]},
+            "/actions/runs/9/artifacts": {"artifacts": []},
+        }
+    )
+    assert _head_is_certified("o/r", SHA_B, gh_runner=no_artifact) is False
+
+    failed = _gh_dispatch(
+        {"runs?head_sha=": {"workflow_runs": [_run_row(9, SHA_B, "failure")]}},
+    )
+    assert _head_is_certified("o/r", SHA_B, gh_runner=failed) is False
+
+
+def test_adopt_certifies_orphaned_head_build_serving_on_dev(tmp_path: Any) -> None:
+    from deploy.coolify_promote import adopt_newest_built_head
+
+    old = _run_row(1, SHA_A, "success", age_min=180.0)
+    orphan = _run_row(2, SHA_B, "cancelled", age_min=10.0)
+    gh = _gh_dispatch(
+        {
+            "runs?branch=main": {"workflow_runs": [orphan, old]},
+            "/actions/runs/2/jobs": _jobs_payload("failure"),
+            "/actions/runs/1/jobs": _jobs_payload("success", deploy_id=110),
+            "/actions/jobs/111/logs": _built_log(VER_B, DIGEST_B),
+            "/actions/jobs/110/logs": _built_log(VER_A, DIGEST_A),
+            "run download": RuntimeError("no artifact"),
+        }
+    )
+    out = tmp_path / "certified-release.json"
+    res = adopt_newest_built_head(
+        "o/r",
+        out_path=str(out),
+        gh_runner=gh,
+        probe=lambda _url: (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+    )
+    assert res["adopted"] is True
+    assert res["source_sha"] == SHA_B and res["image_digest"] == DIGEST_B
+    assert res["dev_run_id"] == "2"
+    assert json.loads(out.read_text(encoding="utf-8"))["source_sha"] == SHA_B
+
+
+def test_adopt_skips_when_dev_serves_something_else(tmp_path: Any) -> None:
+    from deploy.coolify_promote import adopt_newest_built_head
+
+    old = _run_row(1, SHA_A, "success", age_min=180.0)
+    orphan = _run_row(2, SHA_B, "cancelled", age_min=10.0)
+    gh = _gh_dispatch(
+        {
+            "runs?branch=main": {"workflow_runs": [orphan, old]},
+            "/actions/runs/2/jobs": _jobs_payload("failure"),
+            "/actions/runs/1/jobs": _jobs_payload("success", deploy_id=110),
+            "/actions/jobs/111/logs": _built_log(VER_B, DIGEST_B),
+            "/actions/jobs/110/logs": _built_log(VER_A, DIGEST_A),
+            "run download": RuntimeError("no artifact"),
+        }
+    )
+    res = adopt_newest_built_head(
+        "o/r",
+        out_path=str(tmp_path / "certified-release.json"),
+        gh_runner=gh,
+        probe=lambda _url: (200, {"source_sha": SHA_A, "image_digest": DIGEST_A}),
+    )
+    assert res["adopted"] is False
+
+
+def test_adopt_skips_red_gates_and_certified_regressions(tmp_path: Any) -> None:
+    from deploy.coolify_promote import adopt_newest_built_head
+
+    old = _run_row(1, SHA_A, "success", age_min=180.0)
+    orphan = _run_row(2, SHA_B, "cancelled", age_min=10.0)
+    gate_jobs = _jobs_payload("failure")
+    gate_jobs["jobs"][1]["conclusion"] = "failure"
+    gh = _gh_dispatch(
+        {
+            "runs?branch=main": {"workflow_runs": [orphan, old]},
+            "/actions/runs/2/jobs": gate_jobs,
+            "/actions/runs/1/jobs": _jobs_payload("success", deploy_id=110),
+            "/actions/jobs/111/logs": _built_log(VER_B, DIGEST_B),
+            "/actions/jobs/110/logs": _built_log(VER_A, DIGEST_A),
+            "run download": RuntimeError("no artifact"),
+        }
+    )
+    res = adopt_newest_built_head(
+        "o/r",
+        out_path=str(tmp_path / "certified-release.json"),
+        gh_runner=gh,
+        probe=lambda _url: (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+    )
+    assert res["adopted"] is False
+
+    # An older orphan must never leapfrog a newer certification.
+    stale_orphan = _run_row(2, SHA_B, "cancelled", age_min=300.0)
+    gh2 = _gh_dispatch(
+        {
+            "runs?branch=main": {"workflow_runs": [stale_orphan, old]},
+            "/actions/runs/2/jobs": _jobs_payload("failure"),
+            "/actions/runs/1/jobs": _jobs_payload("success", deploy_id=110),
+            "/actions/jobs/111/logs": _built_log(VER_B, DIGEST_B),
+            "/actions/jobs/110/logs": _built_log(VER_A, DIGEST_A),
+            "run download": RuntimeError("no artifact"),
+        }
+    )
+    res2 = adopt_newest_built_head(
+        "o/r",
+        out_path=str(tmp_path / "c2.json"),
+        gh_runner=gh2,
+        probe=lambda _url: (200, {"source_sha": SHA_B, "image_digest": DIGEST_B}),
+    )
+    assert res2["adopted"] is False
+
+
+def test_adopt_returns_false_when_runs_are_unavailable() -> None:
+    from deploy.coolify_promote import adopt_newest_built_head
+
+    gh = _gh_dispatch({"runs?branch=main": RuntimeError("api down")})
+    res = adopt_newest_built_head("o/r", gh_runner=gh, probe=lambda _u: (0, None))
+    assert res == {"adopted": False, "reason": "runs_unavailable"}
+
+
+def test_candidate_ahead_guard_needs_newer_build_when_ancestry_unknown() -> None:
+    from deploy.coolify_promote import _candidate_ahead_of_certified
+
+    assert _candidate_ahead_of_certified(SHA_B, "2026-12-12T00:00:00Z", None) is True
+    current = _make_release()
+    assert _candidate_ahead_of_certified(SHA_B, "2026-12-12T00:00:00Z", current) is False
+    assert (
+        _candidate_ahead_of_certified(current.source_sha, "2026-12-12T00:00:00Z", current) is False
+    )
+    assert _candidate_ahead_of_certified(SHA_B, "not-a-date", current) is False
+
+
+def test_superseded_check_reports_why_it_skipped(
+    monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    import deploy.coolify_promote as cp
+
+    monkeypatch.setattr(cp, "_main_head_from_origin", lambda: SHA_B)
+    monkeypatch.setattr(cp, "_live_head_run_exists", lambda _r, _s: True)
+
+    def _must_not_run(_r: str, _s: str) -> bool:
+        raise AssertionError("must short-circuit")
+
+    monkeypatch.setattr(cp, "_head_is_certified", _must_not_run)
+    assert cp.main(["superseded-check", "--sha", SHA_A, "--repository", "o/r"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"superseded": True, "reason": "live_newer_run", "sha": SHA_A, "main_head": SHA_B}
+
+    monkeypatch.setattr(cp, "_live_head_run_exists", lambda _r, _s: False)
+    monkeypatch.setattr(cp, "_head_is_certified", lambda _r, _s: True)
+    assert cp.main(["superseded-check", "--sha", SHA_A, "--repository", "o/r"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["superseded"] is True and out["reason"] == "head_certified"
+
+    monkeypatch.setattr(cp, "_head_is_certified", lambda _r, _s: False)
+    assert cp.main(["superseded-check", "--sha", SHA_A, "--repository", "o/r"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out == {"superseded": False, "reason": "none", "sha": SHA_A, "main_head": SHA_B}
+
+
+def test_adopt_built_subcommand_never_fails_the_run(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch, capsys: Any
+) -> None:
+    import deploy.coolify_promote as cp
+
+    monkeypatch.setattr(
+        cp, "adopt_newest_built_head", lambda *a, **k: {"adopted": True, "source_sha": SHA_B}
+    )
+    out = tmp_path / "c.json"
+    assert cp.main(["adopt-built", "--repository", "o/r", "--output", str(out)]) == 0
+    assert json.loads(capsys.readouterr().out)["adopted"] is True

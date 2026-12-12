@@ -8,9 +8,10 @@ from typing import Any
 from unittest.mock import patch
 from xml.etree import ElementTree
 
+from community_base.events.models import Host
 from django.core.exceptions import ImproperlyConfigured
 from django.template.loader import render_to_string
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.utils.html import conditional_escape, escape
 
 from content import catalogue, podcast_hub
@@ -28,7 +29,9 @@ from content.podcast_content import (
     season_episodes,
 )
 from content.podcast_hub import guest_cards, podcast_season_path
+from core.page_cache import reset_page_cache_state
 from core.seo import validated_canonical_url
+from events.admin_services import update_speaker_title
 from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 AI_PRODUCTION_SLUG = "s24e06-how-to-build-ai-that-actually-ships-in-production"
@@ -1134,6 +1137,45 @@ class PodcastEpisodeParityTests(TestCase):
 
 
 class PodcastSeasonNavigationTests(TestCase):
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_podcast_catalogue_refreshes_when_a_guest_title_is_published(self) -> None:
+        reset_page_cache_state()
+        self.addCleanup(reset_page_cache_state)
+        new_title_key = "synthetic-published-title"
+        bio_only_key = "synthetic-biography-title"
+        Host.objects.create(
+            slug="synthetic-speaker-slug", external_ref=new_title_key, name="Example Guest"
+        )
+        Host.objects.create(slug=bio_only_key, name="Example Writer", title="")
+        record = {
+            **_episode(AI_PRODUCTION_SLUG),
+            "guest_profiles": [
+                {"key": new_title_key, "name": "Example Guest"},
+                {"key": bio_only_key, "name": "Example Writer"},
+            ],
+        }
+        people = {bio_only_key: {"summary": "Example Writer is a writer and developer."}}
+        title = "Staff Engineer at R&D"
+        title_chip = '<span class="person-chip-role">Staff Engineer at R&amp;D</span>'
+        fallback_chip = '<span class="person-chip-role">Writer and developer</span>'
+        with (
+            patch("content.catalogue.podcasts", return_value=(record,)),
+            patch("content.catalogue.chip_people_by_slug", return_value=people),
+        ):
+            self.assertContains(Client().get("/podcast"), fallback_chip, html=True)
+            cached = Client().get("/podcast")
+            self.assertEqual(cached.headers.get("X-Page-Cache"), "HIT")
+            self.assertNotContains(cached, title_chip, html=True)
+
+            with self.captureOnCommitCallbacks(execute=True):
+                update_speaker_title({"title": title}, short=new_title_key)
+
+            refreshed = Client().get("/podcast")
+            self.assertNotEqual(refreshed.headers.get("X-Page-Cache"), "HIT")
+            self.assertContains(refreshed, title_chip, html=True)
+            self.assertContains(refreshed, fallback_chip, html=True)
+            self.assertEqual(Client().get("/podcast").headers.get("X-Page-Cache"), "HIT")
+
     def test_an_empty_catalogue_draws_the_hub_instead_of_failing(self) -> None:
         """A fresh environment before the podcast ingest has no season at all."""
 

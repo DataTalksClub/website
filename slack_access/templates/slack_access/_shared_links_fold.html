@@ -1,0 +1,41 @@
+{% comment %}
+  The request page's way to change the links members see on its vouch page
+  (intake 7e1fa8d3): the request's own fold, directly under the vouch link it
+  describes, drawn like the sample post below it (the design system's
+  disclosure fold). A request made before the section existed opens on the
+  join form's prefills; a saved list opens as it was saved, and an empty save
+  is the opt-out. The vouch link does not change: nothing is applied for again.
+
+  The fold opens by itself after a save (``links_saved``, the redirect back)
+  and while the form has an error to show.
+{% endcomment %}
+{% if links_form %}
+  <details
+    class="faq-fold"
+    id="vouch-links"
+    {% if links_saved or links_form.errors %}
+      open
+    {% endif %}
+  >
+    <summary class="faq-fold-summary">
+      <h3 class="faq-question-title" id="vouch-links-title">
+        Links members see on your vouch page{% if links_count %} ({{ links_count }}){% else %} (none yet){% endif %}
+      </h3>
+      <span class="faq-fold-marker" aria-hidden="true"></span>
+    </summary>
+    <form method="post" class="cmp-form slack-vouch-links-form" novalidate>
+      {% csrf_token %}
+      <input type="hidden" name="action" value="shared_links">
+      {% if links_saved %}
+        <p class="slack-vouch-links-status" role="status">
+          Saved. Members who open your vouch link {% if links_count %}now see {{ links_count }} link{{ links_count|pluralize }}.{% else %}see no links.{% endif %}
+        </p>
+      {% endif %}
+      {% include "accessibility/error_summary.html" with form=links_form %}
+      {% include "slack_access/_shared_links_fields.html" with form=links_form fold=True group_label_id="vouch-links-title" field_template="slack_access/_field.html" %}
+      <div class="cmp-form-actions">
+        {% include "core/_button.html" with tag="button" type="submit" label="Save links" variant="secondary" %}
+      </div>
+    </form>
+  </details>
+{% endif %}

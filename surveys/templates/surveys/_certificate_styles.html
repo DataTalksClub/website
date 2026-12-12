@@ -1,34 +1,76 @@
-{% comment %}
-  CSS for surveys/_certificate.html: design-system tokens only.  The frame is a
-  size container, so the same markup is an A4 landscape page in the PDF (800 px
-  wide, sizes in cqw) and a phone-width preview (stacked, below 32rem).
-{% endcomment %}
-{% include "surveys/_tree_drawing_styles.html" %}
-.cert-frame { container-name: cert; container-type: inline-size; }
-.cert { background: var(--card); border: var(--border-strong); border-radius: var(--radius-card); box-sizing: border-box; display: grid; grid-template-columns: 34fr 66fr; overflow: hidden; width: 100%; aspect-ratio: 1123 / 794; }
-.cert-art { align-items: end; border-right: var(--border-strong); display: flex; justify-content: center; min-height: 0; padding: 4cqw 3cqw 0; position: relative; }
-.cert-art .tree-card-drawing { height: 100%; max-height: 100%; width: 100%; }
-.cert-badge { left: 3cqw; position: absolute; top: 3cqw; }
-.cert-body { align-content: center; display: grid; gap: 0; justify-items: start; min-width: 0; padding: 4cqw 5cqw; position: relative; }
-.cert-brand { font-size: max(0.8125rem, 2cqw); margin: 0 0 3.2cqw; }
-.cert-stamp { margin: 0; position: absolute; right: 3cqw; top: 3cqw; }
-.cert-kicker { color: var(--green-text); font-size: max(0.75rem, 1.7cqw); font-weight: 700; letter-spacing: 0.14em; margin: 0 0 1.4cqw; text-transform: uppercase; }
-.cert-lead { color: var(--muted); font-size: max(0.875rem, 2cqw); margin: 0 0 0.6cqw; }
-.cert-name { border-bottom: 2px solid var(--gold); color: var(--ink); font-size: max(1.5rem, 6.4cqw); font-weight: 700; line-height: 1.12; margin: 0 0 2.4cqw; overflow-wrap: anywhere; padding-bottom: 1.2cqw; width: 100%; }
-.cert-name-medium { font-size: max(1.375rem, 4.8cqw); }
-.cert-name-long { font-size: max(1.125rem, 3.7cqw); }
-.cert-text { color: var(--body-text); font-size: max(0.875rem, 2.3cqw); line-height: 1.45; margin: 0 0 3cqw; max-width: 52ch; }
-.cert-text-lead { font-size: max(1rem, 3cqw); margin-top: 1cqw; }
-.cert-brand-text { color: var(--green-text); }
-.cert-foot { color: var(--muted); font-size: max(0.75rem, 1.8cqw); margin: 0; }
-@container cert (max-width: 32rem) {
-  .cert { aspect-ratio: auto; grid-template-columns: 1fr; }
-  .cert-art { border-bottom: var(--border-strong); border-right: 0; height: 9rem; padding: var(--space-3) var(--space-3) 0; }
-  .cert-badge { left: var(--space-3); top: var(--space-3); }
-  .cert-body { padding: var(--space-4); }
-  .cert-brand { margin-bottom: var(--space-3); }
-  .cert-stamp { right: var(--space-3); top: var(--space-3); }
-  .cert-kicker { margin-bottom: var(--space-2); }
-  .cert-name { margin-bottom: var(--space-3); padding-bottom: var(--space-2); }
-  .cert-text { margin-bottom: var(--space-3); }
+/* Capture the light print palette at the root, before the page's dark-mode
+   overrides. Every measure on the certificate follows its own paper width. */
+:root {
+  --cert-ink: var(--ink);
+  --cert-muted: var(--body-text);
+  --cert-paper: var(--card);
+  --cert-rule: var(--graph-edge);
 }
+.cert-frame { container-type: inline-size; width: 100%; }
+.cert {
+  --cert-frame-radius: 1.8cqw;
+  aspect-ratio: 297 / 210;
+  background: var(--cert-paper);
+  box-sizing: border-box;
+  color: var(--cert-ink);
+  display: grid;
+  font-family: var(--font-sans);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  margin: 0;
+  padding: 5.2cqw 6.8cqw 4.7cqw;
+  position: relative;
+  row-gap: 2.2cqw;
+  text-align: center;
+  width: 100%;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.cert::before {
+  border: 0.21cqw solid var(--cert-ink);
+  border-radius: var(--cert-frame-radius);
+  content: "";
+  inset: 1.65cqw;
+  pointer-events: none;
+  position: absolute;
+}
+.cert h2, .cert p { margin: 0; }
+.cert-header, .cert-brand { align-items: center; display: flex; justify-content: center; }
+.cert-brand { font-size: 3.35cqw; font-weight: 700; gap: 0.75cqw; letter-spacing: -0.035em; line-height: 1; }
+.cert-brand .brand-mark { color: var(--cert-ink); height: 4.25cqw; width: 4.45cqw; }
+.cert-dedication { align-items: center; display: flex; flex-direction: column; min-width: 0; padding-top: 1.4cqw; }
+.cert .cert-title {
+  color: var(--cert-muted);
+  font-family: inherit;
+  font-size: 4.9cqw;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.12;
+}
+.cert .cert-name {
+  color: var(--cert-ink);
+  font-size: 8.15cqw;
+  font-weight: 700;
+  letter-spacing: -0.047em;
+  line-height: 1.08;
+  margin-top: 1.05cqw;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.cert .cert-name-medium { font-size: 6.35cqw; }
+.cert .cert-name-long { font-size: 4.7cqw; }
+.cert .cert-name-extended { font-size: 3.35cqw; }
+.cert-print { align-items: center; display: flex; justify-content: center; min-height: 0; }
+.cert-print img { display: block; height: 100%; object-fit: contain; width: 82%; }
+.cert-date {
+  align-items: center;
+  color: var(--cert-muted);
+  display: flex;
+  font-size: 3.25cqw;
+  font-weight: 600;
+  gap: 2.1cqw;
+  justify-content: center;
+  line-height: 1;
+  white-space: nowrap;
+}
+.cert-date::before, .cert-date::after { background: var(--cert-rule); content: ""; height: 0.16cqw; width: 5.4cqw; }

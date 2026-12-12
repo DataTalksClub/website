@@ -82,12 +82,10 @@
             connected to your account, or contact support for a reviewed recovery.
           </p>
           <div class="auth-actions">
-            <a class="cta cta-secondary" href="{% url 'login' %}">
-              Try another login method
-            </a>
-            <a class="cta cta-secondary" href="{% url 'home' %}">
-              Return home
-            </a>
+            {% url 'login' as login_url %}
+            {% url 'home' as home_url %}
+            {% include "core/_button.html" with href=login_url label="Try another login method" variant="secondary" %}
+            {% include "core/_button.html" with href=home_url label="Return home" variant="secondary" %}
           </div>
         </div>
       </section>

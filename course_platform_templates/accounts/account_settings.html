@@ -609,11 +609,7 @@
             </section>
 
             <div class="settings-actions">
-              <button
-                class="cta cta-primary"
-                type="submit"
-                data-busy-label="Saving…"
-              >Save changes</button>
+              {% button "Save changes" variant="primary" tag="button" type="submit" data_busy_label="Saving…" %}
             </div>
           </form>
         </div>
@@ -666,10 +662,13 @@
                   {% endif %}
                 </p>
               </div>
+              {% url 'account_change_password' as change_password_url %}
+              {% url 'account_set_password' as set_password_url %}
+              {% url 'account_settings' as account_settings_url %}
               {% if user.has_usable_password %}
-                <a class="cta cta-compact cta-secondary" href="{% url 'account_change_password' %}?next={% url 'account_settings' %}">Change password</a>
+                {% include "core/_button.html" with href=change_password_url|add:"?next="|add:account_settings_url label="Change password" variant="secondary" compact=True %}
               {% else %}
-                <a class="cta cta-compact cta-secondary" href="{% url 'account_set_password' %}?next={% url 'account_settings' %}">Set password</a>
+                {% include "core/_button.html" with href=set_password_url|add:"?next="|add:account_settings_url label="Set password" variant="secondary" compact=True %}
               {% endif %}
             </div>
             {% for connection in social_connections %}
@@ -685,10 +684,7 @@
                 >
                   {% csrf_token %}
                   <input type="hidden" name="account" value="{{ connection.pk }}">
-                  <button class="cta cta-compact cta-secondary" type="submit">
-                    Disconnect
-                    <span class="sr-only">&nbsp;{{ connection.provider_name }}</span>
-                  </button>
+                  {% include "core/_button.html" with tag="button" type="submit" label="Disconnect" variant="secondary" compact=True aria_label="Disconnect "|add:connection.provider_name %}
                 </form>
               </div>
             {% endfor %}
@@ -821,7 +817,7 @@
                     <form class="connection-form" method="post" action="{% url 'registration_confirmation_resend' %}">
                       {% csrf_token %}
                       <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
-                      <button class="cta cta-compact cta-secondary" type="submit">Resend confirmation</button>
+                      {% include "core/_button.html" with tag="button" type="submit" label="Resend confirmation" variant="secondary" compact=True %}
                     </form>
                   {% endif %}
                 </div>
@@ -851,12 +847,8 @@
                     </a>
                     <p class="enrollment-name">Leaderboard: {{ enrollment.display_name }}</p>
                   </div>
-                  <a
-                    class="cta cta-compact cta-secondary enrollment-action"
-                    href="{% url 'cohort_enrollment' enrollment.course.course.slug enrollment.course.identifier %}"
-                  >
-                    Edit course profile
-                  </a>
+                  {% url 'cohort_enrollment' enrollment.course.course.slug enrollment.course.identifier as edit_course_profile_url %}
+                  {% include "core/_button.html" with href=edit_course_profile_url label="Edit course profile" variant="secondary" compact=True classes="enrollment-action" %}
                 </div>
               {% endfor %}
             </div>
@@ -882,15 +874,11 @@
                     <a href="{{ download.path }}">{{ download.title }}</a>
                     <p class="enrollment-name">Downloaded on {{ download.downloaded_at|date:"j M Y" }}</p>
                   </div>
-                  <a
-                    class="cta cta-compact cta-secondary enrollment-action"
-                    href="{{ download.file_url }}"
-                    {% if not download.has_custom_target %}
-                      download
-                    {% endif %}
-                  >
-                    {{ download.has_custom_target|yesno:'Open resource,Download PDF' }}
-                  </a>
+                  {% if download.has_custom_target %}
+                    {% button "Open resource" variant="secondary" compact=True href=download.file_url classes="enrollment-action" %}
+                  {% else %}
+                    {% button "Download PDF" variant="secondary" compact=True href=download.file_url classes="enrollment-action" download=True %}
+                  {% endif %}
                 </div>
               {% endfor %}
             </div>

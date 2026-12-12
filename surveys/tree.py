@@ -26,7 +26,6 @@ from django.contrib.staticfiles import finders
 from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.urls import reverse
-from django.utils import timezone
 from django.utils.safestring import mark_safe
 
 from core import banner_generator
@@ -112,13 +111,13 @@ def tree_urls(response: SurveyResponse) -> dict[str, str]:
 
 
 @functools.cache
-def _font_data_url() -> str:
-    path = finders.find(FONT_STATIC_PATH)
+def _static_data_url(asset: str, media_type: str) -> str:
+    path = finders.find(asset)
     if not path:
         return ""
     with open(path, "rb") as handle:  # noqa: PTH123 - a staticfiles finder path
         encoded = base64.b64encode(handle.read()).decode("ascii")
-    return f"data:font/woff2;base64,{encoded}"
+    return f"data:{media_type};base64,{encoded}"
 
 
 @functools.cache
@@ -139,7 +138,7 @@ def _document(template: str, context: dict[str, Any]) -> str:
         template,
         {
             **context,
-            "font_data_url": _font_data_url(),
+            "font_data_url": _static_data_url(FONT_STATIC_PATH, "font/woff2"),
             "design_system_css": mark_safe(_design_system_css()),  # noqa: S308 - our own static file
         },
     )
@@ -153,47 +152,36 @@ def document_html(tree: dict[str, str]) -> str:
 
 CERTIFICATE_FILENAME = "datatalks-club-tree-certificate.pdf"
 #: Bumped when the certificate artwork changes, so a cached older PDF is not served.
-CERTIFICATE_DESIGN = "2"
+CERTIFICATE_DESIGN = "3"
 #: The made-up recipient of the public sample: never a real person's name.
 SAMPLE_CERTIFICATE_NAME = "Alex Morgan"
 
 
-def _edition_label(survey) -> str:
-    """The edition, unless the survey title already carries it (shown once)."""
-
-    edition = (survey.edition or "").strip()
-    return "" if not edition or edition.casefold() in survey.title.casefold() else edition
-
-
 def certificate_context(response: SurveyResponse) -> dict[str, Any]:
-    """The certificate made out to the respondent's full certificate name (private link)."""
+    """The full recipient name and date for the privately issued certificate."""
 
-    survey = response.version.survey
     return {
         "name": response.certificate_name,
-        "survey_label": survey.title,
-        "edition": _edition_label(survey),
         "date_label": f"{response.submitted_at:%-d %B %Y}",
-        "site_label": site_url().split("://", 1)[-1],
-        "sample": False,
     }
 
 
-def sample_certificate_context(survey) -> dict[str, Any]:
-    """The same certificate for a made-up person: what the survey page previews."""
+def sample_certificate_context() -> dict[str, Any]:
+    """Fixed example details let the respondent see the same layout as the PDF."""
 
-    return {
-        "name": SAMPLE_CERTIFICATE_NAME,
-        "survey_label": survey.title,
-        "edition": _edition_label(survey),
-        "date_label": f"{timezone.localdate():%-d %B %Y}",
-        "site_label": site_url().split("://", 1)[-1],
-        "sample": True,
-    }
+    return {"name": SAMPLE_CERTIFICATE_NAME, "date_label": "11 December 2026"}
 
 
 def certificate_document_html(certificate: dict[str, Any]) -> str:
-    return _document("surveys/certificate_document.html", {"certificate": certificate})
+    return _document(
+        "surveys/certificate_document.html",
+        {
+            "certificate": certificate,
+            "planting_data_url": _static_data_url(
+                "surveys/certificate-planting.webp", "image/webp"
+            ),
+        },
+    )
 
 
 def render_certificate(response: SurveyResponse) -> bytes:

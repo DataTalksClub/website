@@ -179,6 +179,7 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     from slack_access.existing_member import current_member
     from slack_access.models import Application
     from slack_access.request_details import PROFILE_FIELDS
+    from slack_access.shared_links import answers as shared_link_answers
 
     from .views import OUTCOME_ENVIRON_KEY, _finish, _remember
 
@@ -199,10 +200,10 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
             email="",
             user=user,
             entrance=None,
-            # A field the post leaves out keeps its stored value.
-            answers={
-                name: cleaned.get(name, "") for name in PROFILE_FIELDS if name in request.POST
-            },
+            # A field the post leaves out keeps its stored value. The links
+            # members see on the vouch page ride along (intake 7e1fa8d3).
+            answers={name: cleaned.get(name, "") for name in PROFILE_FIELDS if name in request.POST}
+            | ({"vouch_links": links} if (links := shared_link_answers(form)) else {}),
             context=_start_context(request, request.POST),
             newsletter=cleaned.get("newsletter") is True,
         )

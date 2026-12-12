@@ -57,9 +57,8 @@
       Find students, inspect score visibility, and handle Learning in Public exceptions.
     </p>
     <div class="admin-toolbar">
-      <a href="{% url 'cohort_leaderboard' course.course.slug course.identifier %}" class="cta cta-secondary cta-compact">
-        View Leaderboard
-      </a>
+      {% url 'cohort_leaderboard' course.course.slug course.identifier as leaderboard_url %}
+      {% include "core/_button.html" with href=leaderboard_url label="View Leaderboard" variant="secondary" compact=True %}
     </div>
     <nav class="filter-pills" aria-label="Enrollment views">
       <a href="{% querystring status=None page=None %}" class="filter-pill" {% if status_filter == 'all' %}aria-current="page"{% endif %}>
@@ -113,13 +112,10 @@
             placeholder="Search by email, username, or display name..."
           >
         </div>
-        <button type="submit" class="cta cta-primary cta-compact">
-          Search
-        </button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Search" variant="primary" compact=True %}
         {% if search_query %}
-          <a href="{% querystring q=None page=None %}" class="cta cta-secondary cta-compact">
-            Clear
-          </a>
+          {% querystring q=None page=None as clear_search_url %}
+          {% include "core/_button.html" with href=clear_search_url label="Clear" variant="secondary" compact=True %}
         {% endif %}
       </form>
       <div class="admin-scroll" tabindex="0" role="region" aria-labelledby="student-records-heading">

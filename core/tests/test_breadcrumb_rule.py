@@ -164,7 +164,7 @@ ALLOWED_UP_LINKS = {
     ("accounts/templates/account/password_reset_done.html", 'label="Back to sign in"'),
     # A module homework split into steps (ed4a247d): the previous question of
     # the same form, a step back in its order, not a way up the hierarchy.
-    ("courses/templates/courses/module_homework.html", "← Back to last question</a>"),
+    ("courses/templates/courses/module_homework.html", 'label="← Back to last question"'),
 }
 
 #: Sequence navigation that reads like a way back but is the previous step of a

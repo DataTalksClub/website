@@ -168,7 +168,7 @@
                  required>
         </div>
         <div class="admin-form-actions">
-          <button type="button" class="cta cta-compact cta-secondary" onclick="clearProjectLearningInPublicScore()">Remove LiP Score</button>
+          {% include "core/_button.html" with tag="button" type="button" label="Remove LiP Score" variant="secondary" compact=True onclick="clearProjectLearningInPublicScore()" %}
         </div>
       </div>
     </section>
@@ -197,7 +197,7 @@
                  required>
         </div>
         <div class="admin-form-actions">
-          <button type="button" class="cta cta-compact cta-secondary" onclick="clearPeerReviewLearningInPublicScore()">Remove LiP Score</button>
+          {% include "core/_button.html" with tag="button" type="button" label="Remove LiP Score" variant="secondary" compact=True onclick="clearPeerReviewLearningInPublicScore()" %}
         </div>
       </div>
     </section>
@@ -228,8 +228,9 @@
     </section>
 
     <div class="admin-form-actions">
-      <button type="submit" class="cta cta-compact cta-primary">Save Changes</button>
-      <a href="{% url 'studio_courses_project_submissions' course.slug project.slug %}" class="cta cta-compact cta-secondary">Cancel</a>
+      {% include "core/_button.html" with tag="button" type="submit" label="Save Changes" variant="primary" compact=True %}
+      {% url 'studio_courses_project_submissions' course.slug project.slug as submissions_url %}
+      {% include "core/_button.html" with href=submissions_url label="Cancel" variant="secondary" compact=True %}
     </div>
   </form>
 

@@ -1,3 +1,4 @@
+import re
 from datetime import timedelta
 
 from django.contrib import admin
@@ -5,6 +6,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from courses.course_page_content import schedule_date
 from courses.models import (
     CohortSharedModule,
     Course,
@@ -561,24 +563,63 @@ class ApplicationCourseHeroTests(TestCase):
         start = body.index('class="registration-hero-body')
         return body[start : body.index('class="course-hero-art"', start)]
 
-    def test_approval_hero_has_no_pills_and_a_quiet_count(self):
-        hero = self.hero(self.client.get(self.url))
+    @staticmethod
+    def said(fragment: str) -> str:
+        """The words a fragment renders, without its markup."""
 
-        self.assertIn("Apply for this course", hero)
+        return " ".join(re.sub(r"<[^>]+>", " ", fragment).split())
+
+    def self_paced_card(self, response) -> str:
+        body = response.content.decode()
+        start = body.index('class="card family-materials-card"')
+        return body[start : body.index("</article>", start)]
+
+    def test_the_visitor_hero_is_one_line_and_apply_alone(self):
+        hero = self.hero(self.client.get(self.url))
+        line = re.search(r'<p class="course-hero-state">(.*?)</p>', hero, re.S)
+
+        assert line is not None
+        # One line says it all: the count leads it and is not said a second time.
+        self.assertTrue(
+            self.said(line.group(0)).startswith(
+                f"1,840 registered · ends on {schedule_date(self.cohort.end_date)} · "
+            ),
+            self.said(line.group(0)),
+        )
+        self.assertNotIn('class="registration-count"', hero)
         self.assertNotIn('<span class="chip">', hero)
-        self.assertIn("1,840 registered", hero)
         self.assertNotIn("already registered", hero)
         self.assertNotIn("Running now", hero)
+        # Each fact keeps its separator, so a phone wraps the line between facts.
+        facts = re.findall(r'<span class="course-hero-fact">(.*?)</span>', line.group(1))
+        self.assertEqual(facts[0], "1,840 registered ·")
+        self.assertEqual(facts[-1], "free")
+        self.assertEqual(self.said(line.group(0)), " ".join(facts))
+        self.assertEqual(hero.count('class="cta cta-primary'), 1)
+        self.assertIn(">Apply for this course</a>", hero)
+        self.assertNotIn("cta-secondary", hero)
 
-    def test_anonymous_reader_gets_no_start_now_route(self):
-        hero = self.hero(self.client.get(self.url))
+    def test_a_reader_without_a_registration_is_never_offered_module_1(self):
+        user = User.objects.create_user(username="visitor", email="visitor@example.com")
+        for viewer in (None, user):
+            with self.subTest(signed_in=viewer is not None):
+                if viewer is not None:
+                    self.client.force_login(viewer)
+                response = self.client.get(self.url)
 
-        self.assertNotIn("Start module 1", hero)
-        self.assertNotIn("Open on GitHub", hero)
+                self.assertNotContains(response, "Start module 1")
+                # Their self-paced card sends them to the program the page carries.
+                self.assertIn(
+                    'href="#course-program">Browse the program</a>', self.self_paced_card(response)
+                )
+                self.assertContains(response, 'id="course-program"')
 
-    def test_applied_reader_keeps_the_materials_route(self):
+    def test_module_1_is_the_way_in_for_a_registration_that_stands(self):
         user = User.objects.create_user(username="applicant", email="applicant@example.com")
-        CourseRegistration.objects.create(
+        self.client.force_login(user)
+        module_url = reverse("shared_module", args=[self.family.slug, "intro"])
+        start = f'href="{module_url}">Start module 1</a>'
+        registration = CourseRegistration.objects.create(
             campaign=self.campaign,
             course=self.cohort,
             email=user.email,
@@ -587,12 +628,64 @@ class ApplicationCourseHeroTests(TestCase):
             country="DE",
             region="Europe",
         )
+        for status, sentence in (
+            (
+                CourseRegistration.Status.PENDING,
+                "Your application for the 2026 cohort is under review",
+            ),
+            (
+                CourseRegistration.Status.APPROVED,
+                "Application accepted for the 2026 cohort. Not enrolled yet.",
+            ),
+            (
+                CourseRegistration.Status.REJECTED,
+                "Your application for the 2026 cohort was not accepted",
+            ),
+        ):
+            with self.subTest(status=status):
+                registration.status = status
+                registration.save(update_fields=["status"])
+                response = self.client.get(self.url)
+                hero = self.hero(response)
+
+                # One status sentence, repeated in no pill, and no way back to Apply.
+                self.assertIn(f'<p class="family-action-status" role="status">{sentence}</p>', hero)
+                self.assertNotIn("status-pill", hero)
+                self.assertNotIn("Apply for this course", hero)
+                if status == CourseRegistration.Status.REJECTED:
+                    self.assertNotContains(response, "Start module 1")
+                    self.assertNotIn("cta-primary", hero)
+                    self.assertIn(
+                        'href="#course-program">Browse the program</a>',
+                        self.self_paced_card(response),
+                    )
+                else:
+                    # The primary action of the hero; the self-paced card's way in too.
+                    self.assertIn(start, hero)
+                    self.assertEqual(hero.count('class="cta cta-primary'), 1)
+                    self.assertNotIn("cta-secondary", hero)
+                    self.assertIn(start, self.self_paced_card(response))
+
+    def test_an_enrolled_learner_continues_and_opens_module_1_from_the_self_paced_card(self):
+        user = User.objects.create_user(username="learner", email="learner@example.com")
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            email=user.email,
+            user=user,
+            name="Learner",
+            country="DE",
+            region="Europe",
+            status=CourseRegistration.Status.APPROVED,
+        )
+        Enrollment.objects.create(student=user, course=self.cohort)
         self.client.force_login(user)
 
-        hero = self.hero(self.client.get(self.url))
+        response = self.client.get(self.url)
 
-        self.assertIn("Course materials", hero)
-        self.assertNotIn("Apply for this course", hero)
+        self.assertIn("Continue in the 2026 cohort", self.hero(response))
+        module_url = reverse("shared_module", args=[self.family.slug, "intro"])
+        self.assertIn(f'href="{module_url}">Start module 1</a>', self.self_paced_card(response))
 
 
 class CourseFamilyOutcomeStatsTests(TestCase):

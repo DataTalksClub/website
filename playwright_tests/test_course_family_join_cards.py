@@ -84,6 +84,7 @@ def family_path() -> str:
         ({"width": 1920, "height": 1080}, "wide", True),
         ({"width": 1440, "height": 900}, "desktop", True),
         ({"width": 390, "height": 844}, "phone", False),
+        ({"width": 360, "height": 800}, "phone-360", False),
     ],
 )
 def test_the_two_ways_to_take_it_are_boxes_of_one_height(
@@ -107,14 +108,15 @@ def test_the_two_ways_to_take_it_are_boxes_of_one_height(
     section.scroll_into_view_if_needed()
     cards = section.locator(".family-way-card")
     expect(cards).to_have_count(2)
+    expect(cards.first).not_to_contain_text("registered")
+    expect(cards.first).not_to_contain_text(" – ")
+    expect(page.locator("body")).not_to_contain_text("registered · Free")
     live, own = cards.evaluate_all(GEOMETRY)
 
     if side_by_side:
-        # The row holds cards whose contents weigh differently: the live
-        # cohort's fact line (dates, length, registrations) runs to two lines,
-        # the self-paced card's to one.  Without that difference the test
-        # proves nothing.
-        assert live["factLines"] > 1.5 > own["factLines"], (live, own)
+        # Owner 2026-12-11: the live cohort card says neither its dates nor how
+        # many registered; its fact line is the length alone.
+        assert live["factLines"] < 1.5 and own["factLines"] < 1.5, (live, own)
         assert abs(live["top"] - own["top"]) < 1
         assert abs(live["height"] - own["height"]) < 1
         # Each action sits at its card's foot.

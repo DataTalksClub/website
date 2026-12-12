@@ -103,6 +103,51 @@ class RoutingFileTests(TestCase):
             )
         self.assertIsNone(re.match(redirect["regex"], "https://courses.datatalks.club/api/"))
 
+    def test_the_mailed_settings_footer_goes_to_the_apex_settings(self) -> None:
+        routers = self.config["http"]["routers"]
+        router = routers["courses-accounts-settings-to-apex"]
+        self.assertEqual(router["service"], "noop@internal")
+        self.assertEqual(router["middlewares"], ["courses-accounts-settings-to-apex"])
+        self.assertLess(router["priority"], routers["courses-root-to-apex"]["priority"])
+        self.assertGreater(router["priority"], routers["courses-migrated-to-website"]["priority"])
+        pattern = regex_of(self.config, "courses-accounts-settings-to-apex")
+        for path in (
+            "/accounts/settings",
+            "/accounts/settings/",
+            "/accounts/settings/toggle/",
+        ):
+            self.assertTrue(pattern.match(path), path)
+        for path in (
+            "/accounts/",
+            "/accounts/google/login/callback/",
+            "/api/",
+            "/",
+        ):
+            self.assertFalse(pattern.match(path), path)
+        middleware = self.config["http"]["middlewares"]["courses-accounts-settings-to-apex"]
+        redirect = middleware["redirectRegex"]
+        self.assertTrue(redirect["permanent"])
+        for url, expected in {
+            "https://courses.datatalks.club/accounts/settings/": (
+                "https://datatalks.club/accounts/settings/"
+            ),
+            "https://courses.datatalks.club/accounts/settings": (
+                "https://datatalks.club/accounts/settings"
+            ),
+            "https://courses.datatalks.club/accounts/settings/toggle/?next=/": (
+                "https://datatalks.club/accounts/settings/toggle/?next=/"
+            ),
+        }.items():
+            match = re.match(redirect["regex"], url)
+            assert match is not None, url
+            self.assertEqual(
+                redirect["replacement"]
+                .replace("${1}", match.group(1) or "")
+                .replace("${2}", match.group(2) or ""),
+                expected,
+            )
+        self.assertIsNone(re.match(redirect["regex"], "https://courses.datatalks.club/accounts/"))
+
     def test_a_d25_slug_can_never_be_routed_to_the_site(self) -> None:
         for kind in ("cohort_slugs", "family_slugs"):
             with self.subTest(kind=kind), self.assertRaises(CoursesHostRoutingError):

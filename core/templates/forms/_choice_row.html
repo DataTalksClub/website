@@ -12,7 +12,9 @@
     checked       truthy to pre-select (initial, invalid re-render or edit value)
     disabled      truthy for a read-only form
     row_class     extra classes on the row (homework's correct/incorrect marks)
+    info_path     optional site path for details about this answer
 {% endcomment %}
+{% if info_path %}<div class="form-check-linked">{% endif %}
 <label class="form-check{% if row_class %} {{ row_class }}{% endif %}">
   <input
     class="form-check-input"
@@ -25,3 +27,7 @@
   />
   <span class="form-check-label" id="{{ label_prefix }}{{ group }}-{{ index }}">{{ label }}</span>
 </label>
+{% if info_path %}
+  <a class="band-link form-check-link" href="{{ info_path }}" target="_blank" rel="noopener" aria-label="Details for {{ label }} (opens in a new tab)">Details</a>
+</div>
+{% endif %}

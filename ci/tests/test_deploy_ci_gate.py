@@ -248,11 +248,32 @@ def test_a_superseded_staging_run_builds_and_deploys_nothing() -> None:
         for name in (
             "Require image booted on dev unless superseded by a newer main commit",
             "Write certified green release record",
-            "Upload certified release artifact",
         )
     ]
     for step in writes:
-        assert step["if"] == "needs.deploy.outputs.superseded != 'true'"
+        assert step["if"] == (
+            "needs.deploy.outputs.superseded != 'true' "
+            "&& needs.deploy.outputs.dev_status != 'superseded_on_dev'"
+        )
+    upload = run_step(certify, "Upload certified release artifact")
+    assert upload["if"] == (
+        "needs.deploy.outputs.superseded != 'true' || steps.adopt.outputs.adopted == 'true'"
+    )
+    # A run whose build was skipped but whose image dev already outgrew stays
+    # green without certifying (adopted head or clean skip, never fail-closed).
+    dev_moved_on = run_step(
+        certify, "Report dev already serves a newer commit (nothing to certify)"
+    )
+    assert dev_moved_on["if"] == (
+        "needs.deploy.outputs.superseded != 'true' "
+        "&& needs.deploy.outputs.dev_status == 'superseded_on_dev'"
+    )
+    adopt = run_step(certify, "Adopt newest built head when this run built nothing")
+    assert adopt["id"] == "adopt"
+    assert adopt["if"] == "needs.deploy.outputs.superseded == 'true'"
+    assert "adopt-built" in "\n".join(
+        step["run"] for step in certify["steps"] if isinstance(step, dict) and "run" in step
+    )
     reconcile = run_step(
         certify, "Reconcile dev back to newest green if a parallel core gate failed"
     )
@@ -260,6 +281,77 @@ def test_a_superseded_staging_run_builds_and_deploys_nothing() -> None:
     # A failing core gate still fails the run, superseded or not.
     fail_closed = run_step(certify, "Fail closed if build/deploy or any core gate did not succeed")
     assert "superseded" not in fail_closed["if"]
+
+
+def test_staging_build_and_certify_queue_instead_of_replacing_each_other() -> None:
+    coolify = workflow("deploy-coolify.yml")
+    jobs = coolify["jobs"]
+
+    # One staging mutation at a time, and every waiter keeps its place. With
+    # GitHub's default single pending slot each arrival cancelled the job already
+    # waiting for it, whatever cancel-in-progress said: a new build cancelled the
+    # previous release's queued certification, and a superseded commit's
+    # certification cancelled the newest commit's pending build (12 Dec 2026
+    # 10:28-11:25 UTC, intake 4860a609).
+    #
+    # A re-run keeps the workflow file it was created with, so queue: max alone
+    # still lost the whole waiting line to every re-run of an older run: one
+    # re-run of a run from 08:46 cancelled four jobs at 12:21 and 12:32 UTC,
+    # the head's build among them. The queue therefore lives in a group that
+    # archived workflow versions never name.
+    queued = {"group": "website-coolify-dev-queue", "cancel-in-progress": "false", "queue": "max"}
+    assert jobs["deploy"]["concurrency"] == queued
+    assert jobs["certify-release"]["concurrency"] == queued
+    assert {name for name, job in jobs.items() if "concurrency" in job} == {
+        "deploy",
+        "certify-release",
+    }
+    # Nothing else joins the staging queue: it would wait behind builds or hold
+    # them up. No workflow names the group archived runs rejoin.
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        if path.name != "deploy-coolify.yml":
+            assert "website-coolify-dev-queue" not in text, path.name
+        assert "group: website-coolify-dev-env" not in text, path.name
+    runbook = (ROOT / "_docs/runbooks/coolify-production-deployments.md").read_text(
+        encoding="utf-8"
+    )
+    assert "actions/concurrency_groups/website-coolify-dev-queue" in runbook
+
+    # Queueing changes who waits, not what a certification requires.
+    certify = jobs["certify-release"]
+    gates = ("deploy", "test", "core-django", "core-postgres", "core-playwright")
+    assert set(certify["needs"]) == set(gates)
+    names = [
+        step.get("name") for step in certify["steps"] if isinstance(step, dict) and step.get("name")
+    ]
+    chain = [
+        "Reconcile dev back to newest green if a parallel core gate failed",
+        "Fail closed if build/deploy or any core gate did not succeed",
+        "Require image booted on dev unless superseded by a newer main commit",
+        "Write certified green release record",
+        "Upload certified release artifact",
+    ]
+    positions = [names.index(name) for name in chain]
+    assert positions == sorted(positions)
+
+    fail_closed = run_step(certify, chain[1])
+    for gate in gates:
+        assert f"needs.{gate}.result != 'success'" in fail_closed["if"]
+    booted = run_step(certify, chain[2])
+    assert '"$DEV_STATUS" != "deployed" && "$DEV_STATUS" != "already_serving"' in booted["run"]
+    assert "exit 1" in booted["run"]
+    record = run_step(certify, chain[3])
+    assert record["env"] == {
+        "IMAGE_TAG": "${{ needs.deploy.outputs.image_tag }}",
+        "IMAGE_DIGEST": "${{ needs.deploy.outputs.image_digest }}",
+    }
+    assert "deploy.coolify_promote certify" in record["run"]
+    for flag in ('--version "$IMAGE_TAG"', '--sha "$GITHUB_SHA"', '--digest "$IMAGE_DIGEST"'):
+        assert flag in record["run"]
+    upload = run_step(certify, chain[4])
+    assert upload["with"]["name"] == "certified-release"
+    assert upload["with"]["if-no-files-found"] == "error"
 
 
 def test_staging_web_is_cpu_capped_and_never_warms_or_refreshes_the_page_cache() -> None:

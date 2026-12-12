@@ -30,6 +30,19 @@
   .survey-scale .form-check { min-width: 2.75rem; }
   .survey-preview-notice { margin-bottom: var(--space-6); }
   {% include "surveys/_certificate_styles.html" %}
+  .form-check-linked {
+    align-items: center;
+    display: grid;
+    column-gap: var(--space-2);
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .form-check-link {
+    align-items: center;
+    display: inline-flex;
+    min-height: 2.75rem;
+    padding-inline: var(--space-2);
+  }
   .survey-certificate-sample { margin: 0 0 var(--space-6); }
   .survey-certificate-sample figcaption { margin-top: var(--space-2); }
   .cmp-form .survey-specify { margin: var(--space-1) 0 var(--space-2) calc(var(--space-6) + var(--space-1)); width: calc(100% - var(--space-6) - var(--space-1)); }
@@ -55,9 +68,9 @@
     </div>
   {% endif %}
   {% if certificate_sample and not editing and not preview_state %}
-    <figure class="survey-certificate-sample">
+    <figure class="survey-certificate-sample" aria-label="Certificate preview">
       {% include "surveys/_certificate.html" with certificate=certificate_sample %}
-      <figcaption class="fineprint">A sample with a made-up name. {% if respondent_user %}You can request your own at the end.{% else %}Members who sign in can request their own.{% endif %}</figcaption>
+      <figcaption class="fineprint">{% if respondent_user %}You can request your own at the end.{% else %}Members who sign in can request their own.{% endif %}</figcaption>
     </figure>
   {% endif %}
   {% if show_account_choice and not preview_state %}
@@ -104,7 +117,7 @@
         {% with name=q.field id_prefix="" label_prefix="label-" group=q.field row_class="" %}
         {% if q.type == "single" %}{% firstof "radio" as type %}{% else %}{% firstof "checkbox" as type %}{% endif %}
         {% for o in q.options %}
-          {% with value=o.value label=o.label index=forloop.counter %}
+          {% with value=o.value label=o.label index=forloop.counter info_path=o.info_path %}
             {% if o.value in q.selected %}{% include "forms/_choice_row.html" with checked=True %}{% else %}{% include "forms/_choice_row.html" with checked=False %}{% endif %}
             {% if o.specify %}
               <input class="field-input survey-specify" name="{{ q.field }}_specify" type="text" maxlength="300" value="{{ q.specify_value }}"{% if q.type == "multiple" %} placeholder="Separate entries with commas" aria-label="{{ o.label }}: separate entries with commas (optional)"{% else %} placeholder="Please specify (optional)" aria-label="{{ o.label }}: please specify"{% endif %} data-specify-for="{{ q.field }}" data-specify-value="{{ o.value }}">

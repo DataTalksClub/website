@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>I planted one tree together with DataTalks.Club</title>
+{% block art_title %}<title>I planted one tree together with DataTalks.Club</title>{% endblock %}
 <style>
 {{ design_system_css }}
 {% comment %}
@@ -11,15 +11,17 @@
   core/css/design-system.css) and its Quicksand face are inlined here.
 {% endcomment %}
 @font-face { font-family: "Quicksand"; font-style: normal; font-weight: 300 700; src: url("{{ font_data_url }}") format("woff2"); }
+{% block art_styles %}
 {% include "surveys/_tree_card_styles.html" %}
 .tree-document { box-sizing: border-box; display: grid; height: 100vh; padding: var(--space-6); }
 .tree-document .tree-card { grid-template-rows: minmax(0, 1fr) auto; }
 .tree-document .tree-card-art { min-height: 0; }
 .tree-document .tree-card-drawing { height: 100%; width: 100%; }
 @media (min-width: 40rem) { .tree-document .tree-card { grid-template-rows: none; } }
+{% endblock %}
 </style>
 </head>
-<body class="band-lavender tree-document">
-{% include "surveys/_tree_card.html" %}
+<body class="{% block art_body_class %}band-lavender tree-document{% endblock %}">
+{% block art_body %}{% include "surveys/_tree_card.html" %}{% endblock %}
 </body>
 </html>

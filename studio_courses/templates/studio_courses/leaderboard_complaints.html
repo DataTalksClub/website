@@ -38,9 +38,8 @@
     <h1>Flags for {{ course.title }}</h1>
     <p class="admin-lede">Student records are sorted by open flag count, then total flag count.</p>
     <div class="admin-toolbar">
-      <a href="{% url 'cohort_leaderboard' course.course.slug course.identifier %}" class="cta cta-secondary cta-compact">
-        View Leaderboard
-      </a>
+      {% url 'cohort_leaderboard' course.course.slug course.identifier as leaderboard_url %}
+      {% include "core/_button.html" with href=leaderboard_url label="View Leaderboard" variant="secondary" compact=True %}
     </div>
     <div class="stat-tiles flag-tiles">
       <div class="stat-tile">
@@ -76,12 +75,10 @@
         <div class="admin-toolbar">
           <span class="status-pill status-pill-wait">{{ enrollment.open_complaints }} open</span>
           <span class="status-pill">{{ enrollment.total_complaints }} total</span>
-          <a href="{% url 'cohort_leaderboard_score_breakdown' course.course.slug course.identifier enrollment.id %}" class="cta cta-secondary cta-compact">
-            Scores
-          </a>
-          <a href="{% url 'studio_courses_enrollment_edit' course.slug enrollment.id %}" class="cta cta-secondary cta-compact">
-            Manage
-          </a>
+          {% url 'cohort_leaderboard_score_breakdown' course.course.slug course.identifier enrollment.id as breakdown_url %}
+          {% include "core/_button.html" with href=breakdown_url label="Scores" variant="secondary" compact=True %}
+          {% url 'studio_courses_enrollment_edit' course.slug enrollment.id as manage_enrollment_url %}
+          {% include "core/_button.html" with href=manage_enrollment_url label="Manage" variant="secondary" compact=True %}
         </div>
         <div class="row-list">
           {% for complaint in row.complaints %}
@@ -111,7 +108,7 @@
                   <span class="status-pill status-pill-wait">Open</span>
                   <form method="post" action="{% url 'studio_courses_leaderboard_complaint_resolve' course.slug complaint.id %}">
                     {% csrf_token %}
-                    <button type="submit" class="cta cta-secondary cta-compact">Mark resolved</button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Mark resolved" variant="secondary" compact=True %}
                   </form>
                 {% endif %}
               </div>

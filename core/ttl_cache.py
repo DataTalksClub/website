@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import uuid
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Sequence
 from time import monotonic as _monotonic
 from time import time as _wall_clock
 from typing import Any, Protocol
@@ -79,6 +79,13 @@ class MonotonicTTLCache[K: Hashable, V]:
         with self._lock:
             self._entries[key] = (expires_at, value)
         return value
+
+    def holds(self, key: K) -> bool:
+        """Whether ``key`` has an unexpired value here (``get_or_compute`` would not compute)."""
+
+        with self._lock:
+            entry = self._entries.get(key)
+        return entry is not None and _monotonic() < entry[0]
 
     def clear(self) -> None:
         with self._lock:
@@ -151,7 +158,9 @@ class SharedTTLCache[K: Hashable, V]:
         backend = self._backend()
         generation_key = self._generation_key()
         entry_key = self._entry_key(key)
-        found = backend.get_many([generation_key, entry_key])
+        found = _take_prefetched(generation_key, entry_key)
+        if found is None:
+            found = backend.get_many([generation_key, entry_key])
         generation = found.get(generation_key) or ""
         entry = found.get(entry_key)
         if isinstance(entry, tuple) and len(entry) == 3 and entry[0] == generation:
@@ -180,6 +189,51 @@ class SharedTTLCache[K: Hashable, V]:
 
     def invalidate_for_write(self) -> None:
         self.clear()
+
+
+_PREFETCH_MEMO_KEY = "core.ttl_cache:prefetched"
+
+
+def prefetch_shared_entries(entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]]) -> None:
+    """Read several shared entries for this request in one round trip.
+
+    Every HTML render reads the site announcement and the masthead
+    navigation, each a ``SharedTTLCache`` behind a 5 s process-local copy.
+    When both copies have lapsed (most renders on a quiet worker) the two
+    reads were two Redis round trips; read together they are one (intake
+    fa3ac061).  Each ``get_or_compute`` of a listed entry later in the same
+    request takes its prefetched answer once; outside a request this does
+    nothing.
+    """
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None or not entries:
+        return
+    keys: list[str] = []
+    for cache, key in entries:
+        keys.extend((cache._generation_key(), cache._entry_key(key)))
+    try:
+        found = SharedTTLCache._backend().get_many(keys)
+    except Exception:  # The backend fails open; anything else reads one by one.
+        return
+    held = memo.setdefault(_PREFETCH_MEMO_KEY, {})
+    for index in range(0, len(keys), 2):
+        pair = (keys[index], keys[index + 1])
+        held[pair] = {name: found[name] for name in pair if name in found}
+
+
+def _take_prefetched(generation_key: str, entry_key: str) -> dict[str, Any] | None:
+    """The prefetched ``get_many`` answer for this entry, handed out once, else ``None``."""
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    held = memo.get(_PREFETCH_MEMO_KEY) if memo is not None else None
+    if not held:
+        return None
+    return held.pop((generation_key, entry_key), None)  # type: ignore[no-any-return]
 
 
 #: How long one worker's computation serves every worker when no listed

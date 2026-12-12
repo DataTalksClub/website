@@ -107,7 +107,7 @@
         </div>
       </div>
       <div class="admin-form-actions">
-        <button class="cta cta-secondary" type="submit">Filter</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Filter" variant="secondary" %}
       </div>
     </form>
     {% if sponsors %}
@@ -282,7 +282,7 @@
           <span>Enable this placement</span>
         </label>
         <div class="admin-form-actions">
-          <button class="cta cta-primary" type="submit">Create sponsor</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Create sponsor" variant="primary" %}
         </div>
       </form>
     </section>
@@ -312,7 +312,7 @@
           <span>Confirm a public-safe CSV export of the sponsor directory</span>
         </label>
         <div class="admin-form-actions">
-          <button class="cta cta-secondary" type="submit">Export CSV</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Export CSV" variant="secondary" %}
         </div>
       </form>
     </section>

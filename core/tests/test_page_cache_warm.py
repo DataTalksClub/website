@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
 from django.test import override_settings
@@ -21,6 +21,7 @@ from django.test import override_settings
 from content import catalogue
 from content.tests.test_public_page_query_budgets import _drop_process_caches
 from core import page_cache, page_cache_warm
+from core.cache_backends import FailOpenRedisCache
 from core.page_cache import reset_page_cache_state
 from courses.tests.test_shared_course_routes import SharedWorldTestCase
 
@@ -108,6 +109,42 @@ class PageCacheWarmTests(SharedWorldTestCase):
         self.assertTrue(books)
         self.assertFalse(candidates.intersection(books))
 
+    def test_recent_paths_include_current_scope_and_take_turns_with_podcasts(self) -> None:
+        episode = self._episode_path()
+        lesson = self.lesson_url()
+        backend = Mock(spec=FailOpenRedisCache)
+        backend.recent_paths.return_value = ["/", lesson, episode, "/accounts/login/"]
+        with (
+            patch.object(page_cache, "_backend", return_value=backend),
+            patch.object(page_cache_warm, "previous_release_paths", return_value=[lesson]),
+            patch.object(page_cache_warm.time, "time", return_value=100_000),
+        ):
+            candidates = page_cache_warm.warm_candidates("current")
+
+        backend.recent_paths.assert_called_once_with(page_cache.RECENT_PATHS_KEY, 13_600)
+        self.assertEqual(candidates[:2], [episode, "/"])
+        self.assertEqual(candidates.count(lesson), 1)
+        self.assertNotIn("/accounts/login/", candidates)
+
+    def test_real_podcast_miss_and_cued_hit_record_only_the_public_path(self) -> None:
+        path = self._episode_path()
+        backend_type = type(page_cache._backend())
+        with (
+            patch("core.cache_backends.FailOpenRedisCache", backend_type),
+            patch.object(backend_type, "record_recent_path", create=True) as record,
+        ):
+            miss = self.client.get(path, SERVER_SOFTWARE="gunicorn/25")
+            hit = self.client.get(f"{path}?t=90&utm_source=test", SERVER_SOFTWARE="gunicorn/25")
+            edge_hit = self.client.get(
+                path, SERVER_SOFTWARE="gunicorn/25", HTTP_USER_AGENT="dtc-edge-warm/1.0"
+            )
+            internal_hit = self.client.get(path)
+
+        self.assertEqual(miss.status_code, 200)
+        for response in (hit, edge_hit, internal_hit):
+            self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual([call.args[1] for call in record.call_args_list], [path, path])
+
     def test_a_release_with_the_same_render_inputs_finds_every_page_stored(self) -> None:
         with patch("core.render_fingerprint.render_fingerprint", return_value="f1"):
             with override_settings(SOURCE_SHA="a" * 40):
@@ -159,6 +196,18 @@ class PageCacheWarmTests(SharedWorldTestCase):
         self.assertIsNone(page_cache._backend().get(page_cache_warm.RUNNING_KEY))
         self.assertTrue(any("cpu_seconds=" in line for line in logs.output), logs.output)
         self.assertGreaterEqual(result.cpu_seconds, 0.0)
+
+    def test_refused_store_does_not_count_an_old_entry_as_warmed(self) -> None:
+        path = self._episode_path()
+        self.client.get(path)
+        page_cache.invalidate_anonymous_page_cache()
+
+        with patch.object(page_cache, "_storable_response", return_value=False):
+            response = self.client.get(path)
+
+        key = page_cache.lookup_key(response.wsgi_request)
+        self.assertIsNotNone(page_cache._backend().get(key))
+        self.assertEqual(page_cache_warm._outcome(response), "skipped")
 
     def test_signed_in_reader_is_never_served_the_warmed_entry(self) -> None:
         page_cache_warm.warm_release()

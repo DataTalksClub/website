@@ -83,8 +83,9 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule'
     runs-on: [self-hosted, contabo]
-    # The migrating replica rolls and turns ready before the other one starts.
-    timeout-minutes: 15
+    # The migrating replica rolls and turns ready before the other one starts;
+    # each stage may wait up to 900 s on a loaded contabo-a.
+    timeout-minutes: 35
     concurrency:
       group: website-coolify-prod-env
       cancel-in-progress: false

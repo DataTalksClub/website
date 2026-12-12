@@ -29,6 +29,10 @@ An option of a single or multiple question may carry ``"specify": true`` (an
 "Other"): choosing it reveals a short text box, stored as ``"<id>.specify"``
 next to the answer (optional, at most ``MAX_TEXT`` characters, never shown).
 
+An option displayed as a radio button or checkbox may carry a site-relative
+``"info_path"`` such as ``"/courses/de-zoomcamp"``. The link is a separate
+control and does not change the stored answer.
+
 A question may open a titled part of the form with ``"section": "<title>"``; the
 title shows and hides with the question, so a branch reads as its own section.
 
@@ -52,6 +56,7 @@ CHOICE_TYPES = ("single", "multiple")
 MAX_QUESTIONS = 100
 MAX_OPTIONS = 60
 MAX_TEXT = 300
+_OPTION_INFO_PATH = re.compile(r"/[A-Za-z0-9][A-Za-z0-9/_-]*")
 #: profile field -> the profile's own vocabulary for it, or None for free text
 #: (``courses.models.learner_profile.LearnerProfile``).  The country question
 #: must use the site country list; years of experience the registration's codes.
@@ -97,6 +102,11 @@ def is_country_question(question: Mapping[str, Any]) -> bool:
 
 def is_free_entry_question(question: Mapping[str, Any]) -> bool:
     return question.get("type") == "single" and question.get("free_entry") is True
+
+
+def option_info_path(value: Any) -> str:
+    """Return a local path usable in an option link, including on old versions."""
+    return value if isinstance(value, str) and _OPTION_INFO_PATH.fullmatch(value) else ""
 
 
 def validate_definition(definition: Any) -> list[str]:
@@ -168,6 +178,20 @@ def validate_definition(definition: Any) -> list[str]:
         ):
             problems.append(
                 f"{label}: specify must be true on at most one option of a choice question."
+            )
+        info_paths = [
+            option["info_path"]
+            for option in question.get("options") or []
+            if isinstance(option, dict) and "info_path" in option
+        ]
+        if info_paths and (
+            qtype not in CHOICE_TYPES
+            or source is not None
+            or free_entry is not None
+            or any(not option_info_path(path) for path in info_paths)
+        ):
+            problems.append(
+                f"{label}: info_path must be a site path on a radio or checkbox option."
             )
         exclusive = [o for o in question.get("options") or [] if isinstance(o, dict)]
         if any(o.get("exclusive") is not None for o in exclusive) and (

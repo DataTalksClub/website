@@ -49,6 +49,20 @@ class DefinitionTests(TestCase):
     def test_valid_definition_has_no_problems(self):
         self.assertEqual(validate_definition(DEFINITION), [])
 
+    def test_choice_info_links_are_local_site_paths(self):
+        option = {"value": "course", "label": "Course", "info_path": "/courses/de-zoomcamp"}
+        question = {"id": "course", "type": "multiple", "prompt": "Courses?", "options": [option]}
+        self.assertEqual(validate_definition({"questions": [question]}), [])
+        for path in (
+            "//other.example/course",
+            "https://other.example/course",
+            "javascript:alert(1)",
+        ):
+            with self.subTest(path=path):
+                bad_question = {**question, "options": [{**option, "info_path": path}]}
+                problems = validate_definition({"questions": [bad_question]})
+                self.assertTrue(any("info_path" in problem for problem in problems))
+
     def test_rejects_forward_or_bad_branching_and_duplicates(self):
         bad = {
             "questions": [

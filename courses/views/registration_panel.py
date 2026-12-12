@@ -388,6 +388,10 @@ def _state_sentence(campaign, signup_count, intent: str = "") -> str:
 
     if intent in INTENT_SENTENCES:
         return INTENT_SENTENCES[intent]
+    if not campaign_requires_approval(campaign):
+        # Owner 2026-12-11: no "Starts ... · N registered · Free" line on the
+        # registration card; the hero already says when the cohort starts.
+        return ""
     parts = []
     cohort = campaign.current_course
     if cohort is not None and cohort.start_date:
