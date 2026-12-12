@@ -20,13 +20,26 @@ from urllib.parse import urlsplit, urlunsplit
 from django.core.cache.backends.base import DEFAULT_TIMEOUT
 from django.core.cache.backends.redis import RedisCache
 from django.core.exceptions import ImproperlyConfigured
+from redis.backoff import NoBackoff
+from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import RedisError
+from redis.retry import Retry
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_SOCKET_CONNECT_TIMEOUT = 0.5
 DEFAULT_SOCKET_TIMEOUT = 0.5
 DEFAULT_HEALTH_CHECK_INTERVAL = 30
+#: The fail-open caches send no PING before a command on a connection idle
+#: for a while, and no ``CLIENT SETINFO`` pair when they open one (intake
+#: fa3ac061).  Production serves 2 replicas x 4 workers x 2 threads, each
+#: thread with its own pools, at about one request every 30 s per thread, so
+#: the 30 s health check prefixed most cache reads with a PING: traced live
+#: on 12 Dec 2026, an anonymous lesson miss issuing 3-4 cache commands
+#: logged 5-7 Redis round trips (``cache_n``).  The server never closes an
+#: idle client (``timeout 0``); a connection that did break is retried once
+#: on a fresh one instead (``FailOpenRedisCache``).
+FAIL_OPEN_HEALTH_CHECK_INTERVAL = 0
 _OUTAGE_LOG_INTERVAL_SECONDS = 30.0
 _ALLOWED_REDIS_SCHEMES = frozenset({"redis", "rediss", "unix"})
 MANAGEMENT_RATE_CACHE_ALIAS = "management_rate"
@@ -51,7 +64,16 @@ class FailOpenRedisCache(RedisCache):
         options.setdefault("socket_connect_timeout", DEFAULT_SOCKET_CONNECT_TIMEOUT)
         options.setdefault("socket_timeout", DEFAULT_SOCKET_TIMEOUT)
         options.setdefault("retry_on_timeout", False)
-        options.setdefault("health_check_interval", DEFAULT_HEALTH_CHECK_INTERVAL)
+        options.setdefault("health_check_interval", FAIL_OPEN_HEALTH_CHECK_INTERVAL)
+        if not options["health_check_interval"]:
+            # A dropped connection: reconnect and send the command once more.
+            # Timeouts are not retried (``retry_on_timeout`` stays off).
+            options.setdefault(
+                "retry", Retry(NoBackoff(), 1, supported_errors=(RedisConnectionError,))
+            )
+            options.setdefault("retry_on_error", [RedisConnectionError])
+        options.setdefault("lib_name", None)
+        options.setdefault("lib_version", None)
         normalized["OPTIONS"] = options
         self._last_outage_log_at = 0.0
         super().__init__(server, normalized)
@@ -249,7 +271,7 @@ def _redis_cache_entry(location: str, *, key_prefix: str) -> dict[str, Any]:
             "socket_connect_timeout": DEFAULT_SOCKET_CONNECT_TIMEOUT,
             "socket_timeout": DEFAULT_SOCKET_TIMEOUT,
             "retry_on_timeout": False,
-            "health_check_interval": DEFAULT_HEALTH_CHECK_INTERVAL,
+            "health_check_interval": FAIL_OPEN_HEALTH_CHECK_INTERVAL,
         },
     }
 

@@ -116,6 +116,41 @@ class FailOpenRedisCacheTests(SimpleTestCase):
             self.assertEqual(backend.get("k", default="fallback"), "fallback")
 
 
+class FailOpenRedisConnectionTests(SimpleTestCase):
+    """No PING or CLIENT SETINFO round trips; a dropped connection is retried once.
+
+    Traced live on 12 Dec 2026 (intake fa3ac061): the 30 s health check and
+    the connection handshake turned an anonymous lesson miss's 3-4 cache
+    commands into 5-7 logged Redis round trips.
+    """
+
+    def _connection_kwargs(self, **options: Any) -> dict[str, Any]:
+        backend: Any = FailOpenRedisCache(
+            "redis://127.0.0.1:6399/0", {"KEY_PREFIX": "dtc:test", "OPTIONS": options}
+        )
+        return backend._cache._get_connection_pool(write=False).connection_kwargs
+
+    def test_no_health_check_ping_and_no_client_setinfo(self) -> None:
+        kwargs = self._connection_kwargs()
+        self.assertEqual(kwargs["health_check_interval"], 0)
+        self.assertIsNone(kwargs["lib_name"])
+        self.assertIsNone(kwargs["lib_version"])
+
+    def test_a_dropped_connection_is_retried_once_and_a_timeout_is_not(self) -> None:
+        from redis.connection import Connection
+        from redis.exceptions import TimeoutError as RedisTimeoutError
+
+        connection = Connection(**self._connection_kwargs())
+        self.assertEqual(connection.retry._retries, 1)
+        self.assertIn(RedisConnectionError, connection.retry._supported_errors)
+        self.assertNotIn(RedisTimeoutError, connection.retry._supported_errors)
+
+    def test_an_explicit_health_check_keeps_the_old_behaviour(self) -> None:
+        kwargs = self._connection_kwargs(health_check_interval=30)
+        self.assertEqual(kwargs["health_check_interval"], 30)
+        self.assertNotIn("retry", kwargs)
+
+
 class PageCacheRedisFailOpenTests(TestCase):
     def test_anonymous_page_cache_renders_normally_when_redis_is_unreachable(self) -> None:
         unreachable_caches = cache_configuration(
