@@ -4,6 +4,17 @@
 {% include "surveys/_certificate_styles.html" %}
 @page { size: A4 landscape; margin: 0; }
 body.cert-document { margin: 0; }
+body.cert-document-share {
+  background: var(--lavender);
+  box-sizing: border-box;
+  display: grid;
+  min-height: 100vh;
+  padding: var(--space-3);
+  place-items: center;
+}
+.cert-document-share .cert-frame {
+  width: min(100%, calc((100vh - 2 * var(--space-3)) * 297 / 210));
+}
 {% endblock %}
-{% block art_body_class %}cert-document{% endblock %}
+{% block art_body_class %}cert-document{% if share_canvas %} cert-document-share{% endif %}{% endblock %}
 {% block art_body %}{% include "surveys/_certificate.html" %}{% endblock %}

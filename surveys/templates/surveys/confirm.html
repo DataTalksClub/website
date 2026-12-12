@@ -6,7 +6,7 @@
 {% block document_title %}<title>Confirm your email · DataTalks.Club</title>{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
 {% block page_styles %}
-  {% if tree %}{% include "surveys/_tree_card_styles.html" %}{% endif %}
+  {% if tree %}{% include "surveys/_certificate_styles.html" %}{% endif %}
   .survey-tree-links { margin-top: var(--space-3); }
 {% endblock %}
 {% block title %}{% if invalid %}This link doesn't work{% elif done %}Your email is confirmed{% else %}Confirm your email{% endif %}{% endblock %}

@@ -170,7 +170,7 @@ class SignedOutTests(FlowTestCase):
         self.assertEqual((saved.respondent_name, saved.certificate_name), ("", ""))
         self.assertFalse(saved.certificate_requested)
         self.assertFalse(EmailDelivery.objects.exists())
-        self.assertContains(response, "I planted one tree together with")
+        self.assertContains(response, "Tree Planting Certificate")
         self.assertContains(response, f"/surveys/syn-tree/tree/{saved.share_id}/pdf/")
 
     def test_forged_contact_and_consent_are_ignored(self):
@@ -532,11 +532,17 @@ class TreeTests(FlowTestCase):
 
     def test_tree_page_shows_the_card_and_one_survey_cta(self):
         page = self.client.get(reverse("surveys:tree", args=["syn-tree", self.saved.share_id]))
-        self.assertContains(page, "Ada planted a tree")
-        self.assertContains(page, "Plant one too: fill in the survey")
-        og_image = f'content="{tree.site_url()}/surveys/syn-tree/tree/{self.saved.share_id}/png/"'
-        self.assertContains(page, og_image)
-        self.assertEqual(page.content.decode().count("Plant one too: fill in the survey</a>"), 1)
+        self.assertContains(page, "Tree Planting Certificate")
+        self.assertContains(page, '<p class="cert-name">Ada</p>')
+        self.assertContains(page, self.saved.submitted_at.strftime("%-d %B %Y"))
+        self.assertContains(page, "DataTalks.Club will plant a tree for this survey response.")
+        self.assertNotContains(page, ">+1<")
+        self.assertNotContains(page, "Synthetic Survey")
+        image_url = f"{tree.site_url()}/surveys/syn-tree/tree/{self.saved.share_id}/png/"
+        self.assertContains(page, f'<meta property="og:image" content="{image_url}">', count=1)
+        self.assertContains(page, f'<meta name="twitter:image" content="{image_url}">', count=1)
+        self.assertContains(page, '<meta property="og:image" ', count=1)
+        self.assertEqual(page.content.decode().count("Take the survey</a>"), 1)
         missing = reverse("surveys:tree", args=["syn-tree", uuid.uuid4()])
         self.assertEqual(self.client.get(missing).status_code, 404)
 
@@ -553,6 +559,17 @@ class TreeTests(FlowTestCase):
         self.assertEqual(payload["image"], {"device_scale_factor": 1.5})
         self.assertIn("Ada", payload["html"])
         self.assertNotIn("${", payload["html"])
+
+    def test_the_square_uses_a_square_canvas_and_the_new_art(self):
+        with mock.patch("core.banner_generator._post", return_value=PNG) as post:
+            self.client.get(
+                reverse("surveys:tree-file", args=["syn-tree", self.saved.share_id, "square"])
+            )
+        payload = post.call_args.args[0]
+        self.assertEqual((payload["width"], payload["height"]), (600, 600))
+        self.assertEqual(payload["image"], {"device_scale_factor": 1.8})
+        self.assertIn('src="data:image/svg+xml;base64,', payload["html"])
+        self.assertNotIn(">+1<", payload["html"])
 
     def test_renderer_failure_is_a_503_not_an_error_page(self):
         from core.banner_generator import BannerGeneratorError
@@ -583,10 +600,10 @@ class TreeTests(FlowTestCase):
                     target.startswith(("data:", "#")) or "/surveys/syn-tree/" in target,
                     target[:80],
                 )
-        self.assertNotIn("<img", html)
+        self.assertIn('src="data:image/svg+xml;base64,', html)
 
     def test_card_markup_and_styles_carry_no_raw_colours(self):
-        for name in ("_tree_card.html", "_tree_card_styles.html", "tree_document.html"):
+        for name in ("_certificate.html", "_certificate_styles.html", "tree_document.html"):
             text = (SURVEYS_DIR / "templates" / "surveys" / name).read_text()
             with self.subTest(template=name):
                 self.assertIsNone(re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(", text))

@@ -74,13 +74,14 @@ class CertificateDesignTests(TestCase):
         self.assertNotIn("<b>de la Cruz</b>", html)
         self.assertIn("&lt;b&gt;de la Cruz&lt;/b&gt;", html)
 
-    def test_the_new_certificate_print_is_embedded_and_the_share_card_keeps_its_tree(self):
+    def test_the_certificate_and_share_card_embed_the_same_illustration(self):
         response = _response(self.survey, "Ada Lovelace")
-        drawing = 'class="tree-canopy" d="M118 252c-48 4-74-36-50-70'
         document = tree.certificate_document_html(tree.certificate_context(response))
-        self.assertIn('src="data:image/webp;base64,', document)
+        self.assertIn('src="data:image/svg+xml;base64,', document)
         self.assertNotIn(">+1<", document)
-        self.assertIn(drawing, tree.document_html(tree.tree_context(response)))
+        shared = tree.document_html(tree.tree_context(response))
+        drawing = document.split('src="data:image/svg+xml;base64,', 1)[1].split('"', 1)[0]
+        self.assertIn(f'src="data:image/svg+xml;base64,{drawing}"', shared)
 
     def test_the_cache_key_changes_with_the_certificate_design(self):
         response = _response(self.survey, "Ada Lovelace")

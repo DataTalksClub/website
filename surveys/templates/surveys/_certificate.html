@@ -9,7 +9,7 @@
       {% if certificate.name %}<p class="cert-name{% if certificate.name|length > 75 %} cert-name-extended{% elif certificate.name|length > 34 %} cert-name-long{% elif certificate.name|length > 22 %} cert-name-medium{% endif %}">{{ certificate.name }}</p>{% endif %}
     </div>
     <div class="cert-print">
-      <img alt="" decoding="sync" src="{% if planting_data_url %}{{ planting_data_url }}{% else %}{% static 'surveys/certificate-planting.webp' %}{% endif %}">
+      <img alt="" decoding="sync" src="{% if planting_data_url %}{{ planting_data_url }}{% else %}{% static 'surveys/certificate-planting.svg' %}{% endif %}">
     </div>
     {% if certificate.date_label %}<footer class="cert-date">{{ certificate.date_label }}</footer>{% endif %}
   </article>

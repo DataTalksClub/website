@@ -559,12 +559,21 @@ def _shared_response(slug, share_id) -> SurveyResponse:
     return response
 
 
+@never_cache
 def tree_page(request, slug, share_id):
     """The public "your tree" page: the card, share links, and the survey as the one action."""
     response = _shared_response(slug, share_id)
     survey = response.version.survey
     context = _tree_page_context(response)
     page_url = context["tree_urls"]["page"]
+    is_certificate_owner = (
+        response.certificate_requested
+        and request.user.is_authenticated
+        and response.user_id == request.user.pk
+    )
+    context["display_certificate"] = (
+        tree.certificate_context(response) if is_certificate_owner else context["tree"]
+    )
     page = render(
         request,
         "surveys/tree.html",
@@ -573,8 +582,9 @@ def tree_page(request, slug, share_id):
             "survey": survey,
             "survey_open": survey.status == Survey.Status.OPEN,
             "canonical_url": page_url,
-            "seo_title": "I planted one tree together with DataTalks.Club",
-            "seo_description": f"Plant one too: fill in the {survey.title}.",
+            "og_image_url": context["tree_urls"]["png"],
+            "seo_title": "A tree for the community · DataTalks.Club",
+            "seo_description": "DataTalks.Club will plant a tree for this survey response.",
         },
     )
     page["X-Robots-Tag"] = "noindex"

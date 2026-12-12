@@ -187,10 +187,18 @@ class SignedInTests(CertificateTestCase):
         self.assertEqual(payload["format"] if "format" in payload else "pdf", "pdf")
         self.assertIn("Ada Lovelace", payload["html"])
 
-        # The public tree page and its share pictures stay nameless.
-        public = self.client.get(reverse("surveys:tree", args=["syn-cert", saved.share_id]))
+        page_path = reverse("surveys:tree", args=["syn-cert", saved.share_id])
+        owner_page = self.client.get(page_path)
+        self.assertContains(owner_page, "Ada Lovelace")
+        self.assertIn("no-store", owner_page["Cache-Control"])
+
+        # Public versions still use only the name explicitly opted into for sharing.
+        self.client.logout()
+        public = self.client.get(page_path)
         self.assertNotContains(public, "Lovelace")
-        self.assertContains(public, "A tree was planted")
+        self.assertContains(public, "Tree Planting Certificate")
+        self.assertContains(public, "Community member")
+        self.assertContains(public, "DataTalks.Club will plant a tree for this survey response.")
         with mock.patch("core.banner_generator._post", return_value=PDF) as share:
             self.client.get(reverse("surveys:tree-file", args=["syn-cert", saved.share_id, "pdf"]))
         self.assertNotIn("Lovelace", share.call_args.args[0]["html"])
