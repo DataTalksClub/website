@@ -996,3 +996,39 @@ def test_readiness_arriving_after_the_hard_deadline_is_rejected() -> None:
             monotonic=lambda: clock[0],
         )
     assert clock[0] > 540.0
+
+
+def test_slow_coolify_status_request_cannot_push_probe_past_the_hard_deadline() -> None:
+    """A status request that blocks across the 540s cap must stop before any probe."""
+    clock = [0.0]
+    probe_starts: list[float] = []
+
+    class _SlowStatusCoolify(_TimelineCoolify):
+        def request(self, method: str, path: str, payload: Any = None) -> Any:
+            if clock[0] >= 535.0:
+                clock[0] += 30.0  # the status call blocks past the cap
+            return super().request(method, path, payload)
+
+    def probe(_u: str) -> tuple[int, dict[str, Any] | None]:
+        probe_starts.append(clock[0])
+        return 200, {"source_sha": SHA_B, "image_digest": DIGEST_B}
+
+    coolify = _SlowStatusCoolify(clock, [])  # queued forever: credit reaches the 300s cap
+    with pytest.raises(TimeoutError):
+        wait_for_health_convergence(
+            health_url="https://dev.example/health/ready",
+            expected_sha=SHA_B,
+            expected_digest=DIGEST_B,
+            client=coolify,  # type: ignore[arg-type]
+            deployment_uuid="dep-1",
+            timeout_seconds=240.0,
+            queue_grace_seconds=300.0,
+            probe=lambda u: (
+                (200, {"source_sha": SHA_A, "image_digest": DIGEST_A})
+                if clock[0] < 535.0
+                else probe(u)
+            ),
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            monotonic=lambda: clock[0],
+        )
+    assert probe_starts == []

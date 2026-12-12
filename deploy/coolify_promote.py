@@ -335,6 +335,10 @@ def wait_for_health_convergence(
                     )
                 if dep_status == "finished":
                     finished_uuids.add(watched)
+            if monotonic() >= deadline:
+                # A blocking Coolify status request may itself cross the hard cap;
+                # never start a readiness probe past it.
+                break
 
         all_deployments_done = (
             not require_deployments_finished
