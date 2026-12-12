@@ -834,6 +834,7 @@ class PodcastsParserTests(_CheckoutCase):
             b"title: Another episode\n"
             b"season: 3\n"
             b"episode: 12\n"
+            b"dateadded: 2024-05-01\n"
         )
         tree = {
             "podcasts/s03/e11.yaml": linking,

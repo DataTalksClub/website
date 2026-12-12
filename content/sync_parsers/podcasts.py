@@ -9,6 +9,8 @@ the current seasonal layout with the episode-adjacent
 ``verify_dtc_content`` pinned-corpus gate were deleted in ``1cd976a4``.)
 """
 
+import json
+from datetime import date
 from pathlib import PurePosixPath
 from urllib.parse import urlsplit
 
@@ -16,6 +18,7 @@ from community_base.content_sync.orchestration import UpsertResult
 from community_base.content_sync.parsers import SourceItem, register_parser
 
 from content import projection_helpers as builder
+from content.models import SyncedDocument
 from content.podcast_routes import podcast_canonical_path
 
 from . import base
@@ -25,6 +28,36 @@ CONTENT_KIND = "podcast"
 REPOSITORY = "DataTalksClub/content"
 PODCASTS_ROOT = "podcasts"
 _TRANSCRIPT_SUFFIX = "-transcript.yaml"
+_RELEASE_DATE_EXCEPTIONS_PATH = "migration/podcast-release-date-exceptions.json"
+# Match the editorial source validator's immutable grandfathering contract.
+_RELEASE_DATE_EXCEPTIONS_SHA256 = "84dd2eb925f92eaf05fd088288b86163c899a1d230d1fa24b83f88e8d836abcb"
+
+
+def _release_date_exceptions(checkout, paths: list[PurePosixPath]) -> dict[str, str]:
+    if PurePosixPath(_RELEASE_DATE_EXCEPTIONS_PATH) not in paths:
+        return {}
+    raw = checkout.read_bytes(_RELEASE_DATE_EXCEPTIONS_PATH)
+    if builder._sha256_bytes(raw) != _RELEASE_DATE_EXCEPTIONS_SHA256:
+        base.fail(
+            "podcast release date exceptions differ from the pinned contract",
+            _RELEASE_DATE_EXCEPTIONS_PATH,
+        )
+    return json.loads(raw)
+
+
+def _publication_date(raw: dict, archive_match: bool, relative: str) -> str:
+    value = raw.get("dateadded")
+    if type(value) is date:
+        return value.isoformat()
+    if isinstance(value, str):
+        try:
+            if date.fromisoformat(value).isoformat() == value:
+                return value
+        except ValueError:
+            pass
+    if "dateadded" not in raw and archive_match:
+        return ""
+    base.fail("podcast dateadded must be the verified publication date (YYYY-MM-DD)", relative)
 
 
 def imported_podcast_slug(source_slug: str) -> str:
@@ -38,11 +71,13 @@ class PodcastsParser:
         if source.slug != SOURCE_SLUG:
             return []
         base.activate(checkout)
-        episode_paths = sorted(path for path in checkout.files() if self._is_episode(path))
+        paths = list(checkout.files())
+        episode_paths = sorted(path for path in paths if self._is_episode(path))
+        exceptions = _release_date_exceptions(checkout, paths)
         # Records are built with empty resources first and resolved against the
         # complete catalogue afterwards, mirroring the builder's two-phase rule
         # for root-relative episode links.
-        prepared = [self._prepare(checkout, path) for path in episode_paths]
+        prepared = [self._prepare(checkout, path, exceptions) for path in episode_paths]
         records = [entry[2] for entry in prepared]
         items = []
         for relative, checksum, record, raw_resources, source_name in prepared:
@@ -67,6 +102,18 @@ class PodcastsParser:
 
     def upsert(self, item, source, media):
         record = item.data["record"]
+        if not record["published"]:
+            previous_date = (
+                SyncedDocument.objects.filter(
+                    source=source,
+                    content_kind=CONTENT_KIND,
+                    stable_key=record["provenance"]["source_key"],
+                )
+                .values_list("record__published", flat=True)
+                .first()
+            )
+            if previous_date:
+                base.fail("podcast dateadded cannot be removed after publication", str(item.path))
         image = record["image_source"]
         if image and not image.startswith(("http://", "https://")):
             media.upload(base.active_checkout(), image.lstrip("/"), source)
@@ -101,14 +148,23 @@ class PodcastsParser:
             and not path.name.startswith("_")
         )
 
-    def _prepare(self, checkout, path):
+    def _prepare(self, checkout, path, exceptions: dict[str, str]):
         """Parse one episode into its record with ``resources`` still empty."""
 
         relative = path.as_posix()
         checksum = base.checksum_of(checkout, relative)
-        raw = builder._load_yaml(base.snapshot_path(checkout, relative))
+        try:
+            raw = builder._load_yaml(base.snapshot_path(checkout, relative))
+        except ValueError as exc:
+            # PyYAML's timestamp constructor raises ValueError for invalid civil dates.
+            raise base.ContentParserError(f"invalid podcast YAML date: {relative}") from exc
         if not isinstance(raw, dict):
             base.fail("podcast record rejected", relative)
+        expected = exceptions.get(relative) if "dateadded" not in raw else None
+        archive_match = expected is not None and expected == builder._sha256_bytes(
+            checkout.read_bytes(relative).replace(b"\r\n", b"\n")
+        )
+        publication_date = _publication_date(raw, archive_match, relative)
         slug = builder._safe_key(raw.get("slug"), field="podcast slug")
         legacy_path = builder._string(raw.get("legacy_path"), field="podcast path", maximum=500)
         if legacy_path != f"/podcast/{slug}.html":
@@ -153,9 +209,7 @@ class PodcastsParser:
             ),
             "season": season,
             "episode": episode,
-            "published": builder._string(
-                raw.get("dateadded"), field="podcast date", maximum=50, optional=True
-            ),
+            "published": publication_date,
             "guests": builder._safe_key_list(raw.get("guests"), field="podcast guest"),
             "links": links,
             "resources": [],
