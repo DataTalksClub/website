@@ -2603,8 +2603,7 @@ span.person-chip-name {
   gap: var(--space-5);
 }
 
-.person-about,
-.event-register-row {
+.person-about {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -2903,22 +2902,6 @@ html.js .scroller-controls {
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
   max-width: 100%;
-}
-
-.email-confirm-banner-cta {
-  background: var(--card);
-  border: var(--border-strong);
-  border-radius: var(--radius-control);
-  color: var(--ink);
-  font-size: var(--text-sm);
-  font-weight: 600;
-  padding: var(--space-1) var(--space-3);
-  text-decoration: none;
-}
-
-.email-confirm-banner-cta:hover {
-  border-color: var(--ink);
-  text-decoration: underline;
 }
 
 .email-confirm-banner-help {
