@@ -529,23 +529,18 @@ def cohort_facts_line(
 ) -> str:
     """The live-cohort card's one fact line.
 
-    "Mon 18 Jan 2027 – Mon 12 Apr 2027 · 12 weeks · 19,681 registered".
+    "12 weeks" or "12 weeks · week 3 now".  Neither the dates nor the registered
+    count is said here (owner 2026-12-11); the hero carries the date.
     """
 
     cohort = course_state.cohort
     if not course_state.has_dates or cohort is None or not course_state.published:
         return "Next cohort not announced yet"
     parts: list[str] = []
-    if cohort.start_date and cohort.end_date:
-        parts.append(f"{course_date(cohort.start_date)} – {course_date(cohort.end_date)}")
-    elif cohort.start_date:
-        parts.append(f"Starts {course_date(cohort.start_date)}")
     # The family's length (``Course.duration_weeks``): its curriculum, or -- for
     # a family recorded with ``catalog_duration_from_cohort_dates`` -- this span.
     if duration_weeks:
         parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     if course_state.is_running and course_state.week and course_state.total_weeks:
         parts.append(f"week {course_state.week} now")
-    if registered:
-        parts.append(f"{registered:,} registered")
     return " · ".join(parts)
