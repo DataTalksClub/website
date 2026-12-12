@@ -12,7 +12,10 @@
         {% for error in field.errors %}
           <li>
             <a href="#{{ field.id_for_label }}">
-              {% if field.name != error_only_field %}{{ field.label }}: {% endif %}{{ error }}
+              {% if field.name != error_only_field %}
+                {{ field.label }}:
+              {% endif %}
+              {{ error }}
             </a>
           </li>
         {% endfor %}

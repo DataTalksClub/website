@@ -9,8 +9,8 @@
   .slack-member-actions { column-gap: var(--space-4); }
 
   .slack-member-links .band-link {
-    align-items: center;
-    display: inline-flex;
+    align-content: center;
+    display: inline-grid;
     min-height: 2.75rem;
   }
 

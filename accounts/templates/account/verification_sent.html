@@ -35,7 +35,11 @@
 {% block auth_header %}
   {% if account_recovery %}
     <h1 id="auth-heading">Verify your email</h1>
-    {% if email %}<p class="entrance-lede">Confirm your account email, <strong>{{ email }}</strong>.</p>{% endif %}
+    {% if email %}
+      <p class="entrance-lede">
+        Confirm your account email, <strong>{{ email }}</strong>.
+      </p>
+    {% endif %}
   {% else %}
     <h1 id="auth-heading">One last step</h1>
     <p class="entrance-lede">
@@ -84,7 +88,9 @@
     {% if can_resend and resend_status != "limit" %}
       <form method="post" action="{% url 'account_email_verification_sent' %}" class="verify-actions" data-resend-form>
         {% csrf_token %}
-        {% if account_recovery %}<input type="hidden" name="verify" value="account">{% endif %}
+        {% if account_recovery %}
+          <input type="hidden" name="verify" value="account">
+        {% endif %}
         {% if next_url %}
           <input type="hidden" name="next" value="{{ next_url }}">
         {% endif %}
@@ -112,7 +118,11 @@
         <a href="{{ next_url }}">Back</a>
       {% elif not account_recovery %}
         Already confirmed?
-        <a href="{% url 'login' %}{% if next_url %}?next={{ next_url|urlencode:'' }}{% endif %}">Sign in</a>
+        {% if next_url %}
+          <a href="{% url 'login' %}?next={{ next_url|urlencode:'' }}">Sign in</a>
+        {% else %}
+          <a href="{% url 'login' %}">Sign in</a>
+        {% endif %}
       {% endif %}
     </p>
   </div>
