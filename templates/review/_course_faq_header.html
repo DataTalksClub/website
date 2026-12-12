@@ -5,11 +5,13 @@
   holds, and the search row.  Searching is the pages' one primary action, so
   the row sits in the header of both: a reader on a module page searches from
   there instead of going back.  The course's own drawing fills the header's
-  second track, the way the docs hub's does.
+  second track, the way the docs hub's does.  The course's name in the line
+  on what the page holds links to its family page, which owns the dates,
+  syllabus and registration.
 
   faq_course            the course's FAQ record
   faq_module            the module's rendered section; absent on the FAQ home
-  course_family_slug    the course family, for the drawing
+  course_family_slug    the course family, for the drawing and the course link
   faq_query             the current search query, if any
   breadcrumb_trail      the page's core.breadcrumbs.Trail
 {% endcomment %}
@@ -25,11 +27,13 @@
     </h1>
     {% if faq_module %}
       <p class="prose-lede">
-        {{ faq_module.question_count }} question{{ faq_module.question_count|pluralize }} from the {{ faq_course.name }} FAQ.
+        {{ faq_module.question_count }} question{{ faq_module.question_count|pluralize }} from the
+        <a href="{% url 'course_family' course_slug=course_family_slug %}">{{ faq_course.name }}</a> FAQ.
       </p>
     {% else %}
       <p class="prose-lede">
-        Answers to common questions from {{ faq_course.name }} learners.
+        Answers to common questions from
+        <a href="{% url 'course_family' course_slug=course_family_slug %}">{{ faq_course.name }}</a> learners.
       </p>
       <p class="mono-note course-faq-count">
         {{ faq_course.section_count }} module{{ faq_course.section_count|pluralize }}

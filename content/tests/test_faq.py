@@ -134,6 +134,19 @@ class FaqRoutesTests(TestCase):
         self.assertContains(last, 'rel="prev"')
         self.assertNotContains(last, 'rel="next"')
 
+    def test_course_faq_header_links_the_course_name_to_its_family_page(self) -> None:
+        # A reader who wants dates, syllabus or registration leaves the FAQ
+        # through the course name, which leads to the family page (the page
+        # that owns them, never a noindex cohort page).
+        course = next(course for course in faq_courses() if course["slug"] == "llm-zoomcamp")
+        family_path = course["public_path"].removesuffix("/faq")
+        course_link = f'<a href="{family_path}">{course["name"]}</a>'
+
+        home = self.client.get(course["public_path"])
+        self.assertContains(home, f"{course_link} learners.")
+        module = self.client.get(course["sections"][0]["path"])
+        self.assertContains(module, f"{course_link} FAQ.")
+
     def test_legacy_course_urls_redirect_permanently_to_the_faq_home(self) -> None:
         for course in faq_courses():
             with self.subTest(course=course["slug"]):
