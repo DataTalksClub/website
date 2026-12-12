@@ -22,6 +22,8 @@ Supported shapes (one per patch file, or several under ``changes``):
     Insert one option before another option of a question.
 ``changes`` with ``option_value`` + ``field`` + ``before`` + ``after``
     Change one field (for example the label) of one option.
+``definition_field`` (``intro`` or ``thanks``) + ``before`` + ``after``
+    Change the survey's intro or thank-you text.
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ def apply_patch(definition: Mapping[str, Any], patch: Mapping[str, Any]) -> tupl
     questions = result.get("questions")
     if not isinstance(questions, list):
         raise PatchError("definition_invalid")
-    statuses = [_apply(questions, operation) for operation in _operations(patch)]
+    statuses = [_apply(result, operation) for operation in _operations(patch)]
     return result, statuses
 
 
@@ -71,7 +73,10 @@ def _new_questions(operation: Mapping[str, Any]) -> list[dict]:
     raise PatchError("patch_unsupported")
 
 
-def _apply(questions: list[dict], operation: Mapping[str, Any]) -> str:
+def _apply(definition: dict, operation: Mapping[str, Any]) -> str:
+    if "definition_field" in operation:
+        return _change_definition_field(definition, operation)
+    questions = definition["questions"]
     if "replace_question_id" in operation:
         return _replace(questions, operation)
     if operation.get("operation") == "insert_option_before":
@@ -181,3 +186,18 @@ def _change_option_field(questions: list[dict], operation: Mapping[str, Any]) ->
             option[operation["field"]] = operation["after"]
             return APPLIED
     raise PatchError("patch_conflict")
+
+
+_TEXT_FIELDS = ("intro", "thanks")
+
+
+def _change_definition_field(definition: dict, operation: Mapping[str, Any]) -> str:
+    field = operation["definition_field"]
+    if field not in _TEXT_FIELDS:
+        raise PatchError("patch_unsupported")
+    if definition.get(field) == operation["after"]:
+        return ALREADY_APPLIED
+    if definition.get(field) != operation["before"]:
+        raise PatchError("patch_conflict")
+    definition[field] = operation["after"]
+    return APPLIED

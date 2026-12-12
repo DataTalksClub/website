@@ -84,11 +84,28 @@ CHANGES = {
         },
     ],
 }
+INTRO = {
+    "survey": "syn-patch",
+    "edition": "2030",
+    "definition_field": "intro",
+    "before": "Synthetic intro.",
+    "after": "Shorter intro.",
+}
 
 
 class EngineTests(TestCase):
+    def test_the_intro_text_is_patched_guarded_and_replay_safe(self):
+        patched, _ = apply_patch(BASE, INTRO)
+        self.assertEqual(patched["intro"], "Shorter intro.")
+        with self.assertRaises(PatchError) as raised:
+            apply_patch({**BASE, "intro": "Edited"}, INTRO)
+        self.assertEqual(raised.exception.code, "patch_conflict")
+        with self.assertRaises(PatchError) as raised:
+            apply_patch(BASE, {**INTRO, "definition_field": "questions"})
+        self.assertEqual(raised.exception.code, "patch_unsupported")
+
     def test_each_operation_applies_then_replays_as_a_no_op(self):
-        for patch in (REPLACE, MODIFY, INSERT, CHANGES):
+        for patch in (REPLACE, MODIFY, INSERT, CHANGES, INTRO):
             patched, statuses = apply_patch(BASE, patch)
             self.assertEqual(set(statuses), {APPLIED}, patch)
             again, statuses = apply_patch(patched, patch)
