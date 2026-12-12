@@ -29,7 +29,7 @@ from courses.course_page_content import (
     cohort_module_schedule_rows,
     cohort_project_schedule_rows,
     course_modules,
-    course_state_line,
+    course_state_parts,
     family_course_facts,
     family_course_sections,
     family_edition_rows,
@@ -1829,7 +1829,19 @@ def _family_viewer_context(
         materials_on_platform=public["materials_on_platform"],
         course_state=inputs.course_state,
     )
-    return {"is_authenticated": is_authenticated, "family_action": family_action, **wall}
+    # "Start module 1" is the way in for a reader who registered for the offer
+    # and was not turned away (owner, 2026-12-11: "if I already registered
+    # then I can start with module 1. if I'm not why do I see it?").  The hero
+    # and the self-paced card read this one flag, so they cannot disagree.
+    can_start_module = (offer_registration is not None or enrolled_in_offer) and (
+        offer_application_status != CourseRegistration.Status.REJECTED
+    )
+    return {
+        "is_authenticated": is_authenticated,
+        "family_action": family_action,
+        "family_can_start_module": can_start_module,
+        **wall,
+    }
 
 
 def _family_page_schema(
@@ -2130,22 +2142,17 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         # instead (registered) gets it in the meta line.
         state_line = hero_meta_line(course_state, **meta)
         dated_state_line = hero_meta_line(course_state, dated=True, **meta)
+        state_parts: tuple[str, ...] = ()
     else:
         dated_state_line = ""
-        state_line = course_state_line(
+        state_parts = course_state_parts(
             next_cohort=hero_next_cohort,
             running_cohort=running_front_cohort,
             duration_weeks=family.duration_weeks,
             hours_per_week=family.catalog_hours_per_week,
+            registered=registered if campaign is not None else None,
         )
-    # The family hero draws no pills: the action names the cohort (owner,
-    # 2026-12-11: the edition and application pills were slop).  A
-    # state-driven hero carries its count in the one meta line instead.
-    pills: tuple[str, ...] = ()
-    count_line = ""
-    if campaign is not None and registered and not state_driven:
-        # Said once, the way the state's own meta line says it ("N registered").
-        count_line = f"{registered:,} registered"
+        state_line = " · ".join(state_parts)
     # The program-and-schedule section reads the cohort the reader would join,
     # else the one running now.
     schedule_cohort = hero_next_cohort or running_front_cohort
@@ -2198,10 +2205,9 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             heading_id="family-heading",
             lede=family_lede(family),
             illustration_slug=family.slug,
-            pills=tuple(pills),
-            count_line=count_line,
             state_title=course_state.hero_line if state_driven else "",
             state_line=state_line,
+            state_parts=state_parts,
         ),
         # The intro and the one "Program and schedule" section in the
         # campaign's section shape: the campaign's intro where it has one, the

@@ -4,12 +4,14 @@
   makes: the label says exactly where the button goes.
 
   The upcoming cohort drives it, never a finished one: registered for it, the
-  reader sees that state with the materials one secondary click away; enrolled
-  in a running cohort, they continue; otherwise they register (or apply, behind
+  reader sees that state and the primary way into the course; enrolled in a
+  running cohort, they continue; otherwise they register (or apply, behind
   an approval wall, which stands alone until the reader registers).  A register
   or enroll action keeps a start-now route beside it.
   An application (kind "application": under review or not accepted) is a
-  status sentence like the registered one, never a button or "registered".
+  status sentence like the registered one, never a button or "registered";
+  "Start module 1" is offered only to a reader who registered
+  (``family_can_start_module``), the self-paced card's rule as well.
   An action drawn from the family's course state (courses/course_state.py)
   carries its own one secondary action instead of the generic start-now one.
 {% endcomment %}
@@ -32,15 +34,17 @@
       {% endif %}
     {% endif %}
   {% elif action.kind == "registered" or action.kind == "application" %}
-    <p class="family-action-status" role="status">
-      <span class="status-pill {{ action.pill_variant }}">{{ action.pill }}</span>
-      <span class="family-action-text">{{ action.status }}</span>
-    </p>
-    {% if materials_url %}
+    {% comment %}
+      One status sentence, then the primary way in for a registration that
+      still stands: module 1 on the platform, else the materials.  An
+      application that was not accepted is its sentence alone.
+    {% endcomment %}
+    <p class="family-action-status" role="status">{{ action.status }}</p>
+    {% if family_can_start_module and materials_url %}
       {% if materials_on_platform %}
-        {% include "core/_button.html" with href=materials_url label="Course materials" variant="secondary" %}
+        {% include "core/_button.html" with href=materials_url label="Start module 1" variant="primary" %}
       {% else %}
-        {% include "core/_button.html" with href=materials_url label="Course materials" variant="secondary" target="_blank" rel="noopener noreferrer" %}
+        {% include "core/_button.html" with href=materials_url label="Course materials" variant="primary" target="_blank" rel="noopener noreferrer" %}
       {% endif %}
     {% endif %}
   {% elif action.kind == "approval" %}

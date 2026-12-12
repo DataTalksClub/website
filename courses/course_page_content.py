@@ -569,38 +569,47 @@ def family_outcome_stats(
     return tuple(stats)
 
 
-def course_state_line(
+def course_state_parts(
     *,
     next_cohort=None,
     running_cohort=None,
     duration_weeks: int | None = None,
     hours_per_week: str = "",
-) -> str:
-    """The hero's one state line: "Starts Mon 18 Jan 2027 · 17 weeks · 10–15 h/week · free".
+    registered: int | None = None,
+) -> tuple[str, ...]:
+    """The application course's hero line, its facts one string each: joined
+    with " · " they read "1,843 registered · ends on Fri 5 Feb 2027 · 8 weeks ·
+    8–10 h/week · free".
 
-    It replaces a grid of labelled facts (design review D3): when the next
-    cohort starts (or, while one runs, when it ends), how long a cohort is,
-    the weekly time and the price.  Each part is said only when a record backs
-    it: the length is the family's ``Course.duration_weeks`` (its modules and
-    the projects to pass, or its cohort's confirmed span where it is recorded
-    to state one); the hours the catalogue facet -- never the free-text
-    ``weekly_commitment`` prose.
+    It replaces a grid of labelled facts (design review D3): the campaign's
+    registered count (said here, on the one line: owner, 2026-12-11), when the
+    next cohort starts (or, while one runs, when it ends), how long a cohort
+    is, the weekly time and the price.  Each part is said only when a record
+    backs it: the length is the family's ``Course.duration_weeks`` (its modules
+    and the projects to pass, or its cohort's confirmed span where it is
+    recorded to state one); the hours the catalogue facet -- never the
+    free-text ``weekly_commitment`` prose.
+
+    The hero draws each as one unbreakable fact (``CourseHero.state_parts``),
+    so a phone wraps the line between two facts, never inside one.
     """
 
     parts: list[str] = []
+    if registered:
+        parts.append(f"{registered:,} registered")
     if next_cohort is not None and next_cohort.start_date:
         # The schedule's own date format ("Mon 18 Jan 2027"), so the hero and
         # the program list say a date the same way.
         parts.append(f"Starts {schedule_date(next_cohort.start_date)}")
     elif running_cohort is not None and running_cohort.end_date:
-        parts.append(f"ends {schedule_date(running_cohort.end_date)}")
+        parts.append(f"ends on {schedule_date(running_cohort.end_date)}")
     if duration_weeks:
         parts.append(f"{duration_weeks} week{'' if duration_weeks == 1 else 's'}")
     hours = (hours_per_week or "").strip()
     if hours:
         parts.append(f"{hours} h/week")
     parts.append("free")
-    return " · ".join(parts)
+    return tuple(parts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -617,6 +626,9 @@ class CourseHero:
     state_title: str = ""
     state_note: str = ""
     state_line: str = ""
+    #: The same facts as ``state_line``, one string each, where the hero draws
+    #: them as unbreakable units; empty where the line is drawn as one text.
+    state_parts: tuple[str, ...] = ()
 
 
 def registration_course_hero(

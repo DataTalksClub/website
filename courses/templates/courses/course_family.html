@@ -52,8 +52,7 @@
 {% block page_header %}
         {% comment %}
           The one course hero this page shares with the registration page
-          (courses/_course_hero.html): title, lede and drawing, the edition
-          and application pills, the registered count, one state line
+          (courses/_course_hero.html): title, lede and drawing, one state line
           ("12 weeks · Free · 19,681 registered") and the single primary
           action from courses/_family_primary_action.html.  The trail is the
           view's: its "Courses" level is drawn here and its last level stays in
@@ -121,19 +120,18 @@
                     {% endfor %}
                   </dl>
                 {% endif %}
+                {% comment %}
+                  The status line the hero draws (courses/
+                  _family_primary_action.html), where the register button
+                  would be.
+                {% endcomment %}
                 <div class="featured-actions family-card-actions">
                   {% if family_action.kind == "registered" %}
-                    <p class="family-action-status" role="status">
-                      <span class="status-pill {{ family_action.pill_variant }}">{{ family_action.pill }}</span>
-                      <span class="family-action-text">{{ family_action.status }}</span>
-                    </p>
+                    <p class="family-action-status" role="status">{{ family_action.status }}</p>
                   {% elif registration_wall_blocked %}
                     {% include "courses/_registration_approval.html" with registration_campaign=family_registration.campaign %}
                   {% elif family_action.kind == "application" %}
-                    <p class="family-action-status" role="status">
-                      <span class="status-pill {{ family_action.pill_variant }}">{{ family_action.pill }}</span>
-                      <span class="family-action-text">{{ family_action.status }}</span>
-                    </p>
+                    <p class="family-action-status" role="status">{{ family_action.status }}</p>
                   {% else %}
                     {% include "core/_button.html" with href=family_registration_href label=family_register_label variant="primary" %}
                   {% endif %}
@@ -163,12 +161,20 @@
                   The same action wrapper as the cohort card beside it, so the
                   two buttons share one height and sit at the card foot.
                 {% endcomment %}
+                {% comment %}
+                  "Start module 1" is the way in for a reader who registered;
+                  a visitor is offered the program instead (owner, 2026-12-11:
+                  "if I already registered then I can start with module 1. if
+                  I'm not why do I see it?").
+                {% endcomment %}
                 <div class="featured-actions family-card-actions">
                   {% if self_paced_cohort %}
                     {% url 'cohort' course_family.slug self_paced_cohort.identifier as self_paced_url %}
                     {% include "core/_button.html" with href=self_paced_url label="Start the self-paced course" variant="secondary" %}
-                  {% elif materials_on_platform %}
+                  {% elif materials_on_platform and family_can_start_module %}
                     {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
+                  {% elif materials_on_platform %}
+                    {% include "core/_button.html" with href="#course-program" label="Browse the program" variant="secondary" %}
                   {% else %}
                     {% include "core/_button.html" with href=materials_url label="Open the course on GitHub" variant="secondary" target="_blank" rel="noopener noreferrer" %}
                   {% endif %}
