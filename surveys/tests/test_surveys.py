@@ -141,7 +141,11 @@ class PublicFlowTests(TestCase):
 
         page = self.client.get(self.url())
         self.assertContains(page, "This survey is for DataTalks.Club members.")
-        self.assertContains(page, "Create a free account")
+        self.assertContains(page, "Take part in our survey")
+        self.assertContains(
+            page, f'href="{page.context["sign_in_url"]}">Take part in our survey</a>'
+        )
+        self.assertNotContains(page, 'id="survey-account-heading"')
         self.assertContains(page, 'aria-label="Certificate preview"')
         self.assertNotContains(page, 'id="survey-form"')
         self.assertNotContains(page, "Your answers stay anonymous")

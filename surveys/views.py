@@ -214,7 +214,7 @@ def take(request, slug):
                     "definition": definition,
                     "certificate_sample": tree.sample_certificate_context(),
                     "account_required": True,
-                    **_respondent_context(request, user),
+                    "sign_in_url": login_url_for_path(request.path),
                 },
                 status=403 if request.method == "POST" else 200,
             )

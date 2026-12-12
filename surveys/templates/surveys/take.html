@@ -18,7 +18,7 @@
 {% block document_title %}<title>{% if preview %}Preview · {% endif %}{{ survey.title }} · DataTalks.Club</title>{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
 {% block title %}{{ survey.title }}{% endblock %}
-{% block lede %}{{ definition.intro }}{% endblock %}
+{% block lede %}{{ definition.intro }}{% if account_required %} This survey is for DataTalks.Club members. <a href="{{ sign_in_url }}">Take part in our survey</a>.{% endif %}{% endblock %}
 {% block page_styles %}
   /* Rendered inside the parent's style element: CSS only, no style tags. */
   .cmp-form fieldset.survey-q { border: 0; padding: 0; margin: 0 0 var(--space-6); min-width: 0; }
@@ -70,18 +70,13 @@
   {% if certificate_sample and not editing and not preview_state %}
     <figure class="survey-certificate-sample" aria-label="Certificate preview">
       {% include "surveys/_certificate.html" with certificate=certificate_sample %}
-      <figcaption class="fineprint">{% if respondent_user %}You can request your own at the end.{% else %}Members who sign in can request their own.{% endif %}</figcaption>
+      <figcaption class="fineprint">{% if account_required or respondent_user %}You can request your own at the end.{% else %}Members who sign in can request their own.{% endif %}</figcaption>
     </figure>
   {% endif %}
   {% if show_account_choice and not preview_state %}
     <section class="card auth-panel survey-account" aria-labelledby="survey-account-heading">
-      {% if account_required %}
-        <h2 id="survey-account-heading">Sign in to take the survey</h2>
-        <p class="auth-lede">This survey is for DataTalks.Club members. <a href="{{ sign_in_url }}">Sign in</a> if you already have an account. New here? <a href="{{ sign_up_url }}">Create a free account</a> to take part.</p>
-      {% else %}
-        <h2 id="survey-account-heading">Already a community member?</h2>
-        <p class="auth-lede"><a href="{{ sign_in_url }}">Sign in</a> to keep your answers and get a tree certificate. New here? <a href="{{ sign_up_url }}">Create a free account</a>. You can also take the survey without an account.</p>
-      {% endif %}
+      <h2 id="survey-account-heading">Already a community member?</h2>
+      <p class="auth-lede"><a href="{{ sign_in_url }}">Sign in</a> to keep your answers and get a tree certificate. New here? <a href="{{ sign_up_url }}">Create a free account</a>. You can also take the survey without an account.</p>
       {% include "account/_social_provider_choices.html" with provider_list=providers provider_url_mode="provided" provider_container_class="auth-choices" %}
     </section>
   {% endif %}
