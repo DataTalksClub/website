@@ -416,7 +416,7 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     # families each one reads.
     "content.public_views.collection_hub": (),
     "content.public_views.article_detail": (),
-    "content.public_views.podcast_hub": (EVENTS_FAMILY,),
+    "content.public_views.podcast_hub": (EVENTS_FAMILY, KNOWLEDGE_BASE_FAMILY),
     "content.public_views.podcast_detail": (EVENTS_FAMILY, KNOWLEDGE_BASE_FAMILY),
     "content.review_views.docs_home": (
         COURSE_CATALOGUE_FAMILY,

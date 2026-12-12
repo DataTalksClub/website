@@ -228,6 +228,14 @@ class ScopedViewFamilyTests(_PageFixture):
             self.assertTrue(self.is_hit(path), path)
         self.assertFalse(self.is_hit(docs))
 
+    def test_a_wiki_graph_write_refreshes_the_podcast_listing(self) -> None:
+        from content.models import SyncedDocument
+
+        path = self.pages()["content.public_views.podcast_hub"]
+        self.store(path)
+        self.commit_write("content.synceddocument", SyncedDocument(content_kind="wiki_graph"))
+        self.assertFalse(self.is_hit(path), path)
+
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class PastEventCountTests(TestCase):
