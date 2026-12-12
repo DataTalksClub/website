@@ -177,6 +177,154 @@ def _count(prefix: str, limit: int, window: int, now: float | None) -> int | Non
     return max(1, int((bucket + 1) * window - moment) + 1)
 
 
+#: Count every ``KEYS`` entry once and expire first-seen ones, in one round
+#: trip.  ``add``-then-``incr`` costs two round trips per counter once its key
+#: exists, so the per-client and the route-wide breakdown counters alone cost
+#: four on a warm worker; one ``EVAL`` counts them together.  Fixed-window
+#: semantics are unchanged: a key expires only when its first sighting creates
+#: it.
+_COUNT_MANY_SCRIPT = """
+local counts = {}
+for i, key in ipairs(KEYS) do
+  local count = redis.call('INCR', key)
+  if count == 1 then
+    redis.call('EXPIRE', key, ARGV[i])
+  end
+  counts[i] = count
+end
+return counts
+"""
+
+#: The paired counters in one round trip.  The entry counter moves only when
+#: the per-client budget admits, so one client hammering past its own budget
+#: cannot burn the route-wide budget for every other reader.
+_COUNT_PAIR_SCRIPT = """
+local client_count = redis.call('INCR', KEYS[1])
+if client_count == 1 then
+  redis.call('EXPIRE', KEYS[1], ARGV[1])
+end
+local entry_count = 0
+if client_count <= tonumber(ARGV[3]) then
+  entry_count = redis.call('INCR', KEYS[2])
+  if entry_count == 1 then
+    redis.call('EXPIRE', KEYS[2], ARGV[2])
+  end
+end
+return {client_count, entry_count}
+"""
+
+
+def _raw_client_and_keys(keys: list[str]) -> tuple[Any, list[str]] | None:
+    """The Redis client and namespaced keys, or ``None`` when not Redis-backed.
+
+    LocMemCache (tests, local development) has no client to script against;
+    callers fall back to the sequential public-API counters.
+    """
+
+    from django.core.cache import caches
+
+    backend = caches["default"]
+    get_client = getattr(getattr(backend, "_cache", None), "get_client", None)
+    if get_client is None:
+        return None
+    namespaced = [backend.make_and_validate_key(key) for key in keys]
+    return get_client(namespaced[0], write=True), namespaced
+
+
+def _count_one(key: str, ttl: int) -> int:
+    """Count one ``(key, ttl)`` counter, sharing one round trip on Redis."""
+
+    raw = _raw_client_and_keys([key])
+    if raw is not None:
+        client, (namespaced,) = raw
+        return int(client.eval(_COUNT_MANY_SCRIPT, 1, namespaced, max(1, int(ttl)))[0])
+    from django.core.cache import caches
+
+    backend = caches["default"]
+    if backend.add(key, 1, ttl):
+        return 1
+    return int(backend.incr(key))
+
+
+def _count_pair(
+    client_key: str, client_ttl: int, client_limit: int, entry_key: str, entry_ttl: int
+) -> tuple[int, int]:
+    """Count the paired budgets in one round trip (see ``_COUNT_PAIR_SCRIPT``)."""
+
+    raw = _raw_client_and_keys([client_key, entry_key])
+    if raw is not None:
+        client, namespaced = raw
+        result = client.eval(
+            _COUNT_PAIR_SCRIPT,
+            2,
+            *namespaced,
+            max(1, int(client_ttl)),
+            max(1, int(entry_ttl)),
+            int(client_limit),
+        )
+        return int(result[0]), int(result[1])
+    from django.core.cache import caches
+
+    backend = caches["default"]
+    if backend.add(client_key, 1, client_ttl):
+        client_count = 1
+    else:
+        client_count = int(backend.incr(client_key))
+    entry_count = 0
+    if client_count <= client_limit:
+        if backend.add(entry_key, 1, entry_ttl):
+            entry_count = 1
+        else:
+            entry_count = int(backend.incr(entry_key))
+    return client_count, entry_count
+
+
+def admit_request(*, identity: str, count_entry: bool, now: float | None = None) -> int | None:
+    """Count one anonymous leaderboard request; ``None`` admits.
+
+    ``identity`` is this visitor's hashed address ("" when unknown: the
+    per-client budget is skipped, as the middleware did before).  ``count_entry``
+    also counts the route-wide breakdown budget.  Both counters move in one
+    Redis round trip; over a budget the reply is the seconds until its window
+    resets, preferring the per-client budget, and a cache outage admits.
+    """
+
+    moment = time.time() if now is None else now
+    client_limit, client_window = _limit()
+    entry_limit, entry_window = _entry_limit()
+    # ``(key, ttl, limit, bucket)`` per counted budget.
+    client: tuple[str, int, int, int] | None = None
+    if identity:
+        bucket = int(moment // client_window)
+        client = (f"{_KEY_PREFIX}:{identity}:{bucket}", client_window + 5, client_limit, bucket)
+    entry: tuple[str, int, int] | None = None
+    if count_entry:
+        bucket = int(moment // entry_window)
+        entry = (f"{_ENTRY_KEY}:{bucket}", entry_window + 5, bucket)
+    if client is None and entry is None:
+        return None
+    try:
+        if client is not None and entry is not None:
+            client_count, entry_count = _count_pair(
+                client[0], client[1], client[2], entry[0], entry[1]
+            )
+        elif client is not None:
+            client_count, entry_count = _count_one(client[0], client[1]), 0
+        else:
+            assert entry is not None
+            client_count, entry_count = 0, _count_one(entry[0], entry[1])
+    except Exception:  # A cache outage never refuses a reader.
+        logger.warning("anonymous leaderboard rate check failed", exc_info=True)
+        return None
+    if client is not None and client_count > client[2]:
+        _, _, _, client_bucket = client
+        return max(1, int((client_bucket + 1) * client_window - moment) + 1)
+    if entry is not None and entry_count > entry_limit:
+        _, _, entry_bucket = entry
+        return max(1, int((entry_bucket + 1) * entry_window - moment) + 1)
+    return None
+
+
 def too_many_requests(retry_after: int) -> HttpResponse:
     response = HttpResponse(
         "Too many requests. Please slow down.\n",
@@ -196,10 +344,13 @@ class AnonymousLeaderboardRateLimitMiddleware:
 
     def __call__(self, request: HttpRequest) -> HttpResponse:
         if _is_limited_request(request):
-            identity = client_identity(request)
-            retry_after = admit(identity) if identity else None
-            if retry_after is None and ENTRY_PATH.match(request.path_info):
-                retry_after = admit_entry()
+            # One round trip for both budgets (intake speed-neon): the
+            # per-client and the route-wide entry counters used to cost an
+            # ``add``-then-``incr`` round trip each on a warm key.
+            retry_after = admit_request(
+                identity=client_identity(request),
+                count_entry=bool(ENTRY_PATH.match(request.path_info)),
+            )
             if retry_after is not None:
                 from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 
