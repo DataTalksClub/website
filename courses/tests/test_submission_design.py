@@ -187,12 +187,9 @@ class SubmissionTemplateStructureTests(SimpleTestCase):
     def test_course_catalogue_actions_use_design_tokens_without_the_old_ink_cta(self) -> None:
         source = read_template("courses/templates/courses/course_list.html")
 
-        self.assertIn(
-            'class="cta cta-secondary cta-compact courses-wrapped-action interactive-lift"',
-            source,
-        )
-        self.assertIn('class="cta cta-primary interactive-lift"', source)
-        self.assertIn(">Choose a course</a>", source)
+        self.assertIn('{% include "core/_button.html" with', source)
+        self.assertIn('label="Choose a course" variant="primary"', source)
+        self.assertIn('classes="courses-wrapped-action"', source)
         self.assertNotIn("hero_register_url", source)
         self.assertNotIn("Continue course", source)
         self.assertNotIn("Open course", source)

@@ -44,8 +44,8 @@
         <input type="hidden" name="appeal_id" value="{{ appeal.id }}">
         {% if not appeal.evidence_route %}<p class="fineprint">Approval needs a member vouch or verified LinkedIn evidence.</p>{% endif %}
         <div class="cmp-form-actions">
-          {% if appeal.evidence_route %}<button class="cta cta-primary interactive-lift" name="action" value="approve" type="submit">Approve and reactivate</button>{% endif %}
-          <button class="cta cta-subtle interactive-lift" name="action" value="decline" type="submit">Decline</button>
+          {% if appeal.evidence_route %}{% include "core/_button.html" with tag="button" type="submit" name="action" value="approve" label="Approve and reactivate" variant="primary" %}{% endif %}
+          {% include "core/_button.html" with tag="button" type="submit" name="action" value="decline" label="Decline" variant="subtle" %}
         </div>
       </form>
     {% endif %}

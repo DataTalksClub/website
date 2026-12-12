@@ -1,4 +1,4 @@
-{% load custom_filters %}
+{% load custom_filters design_system %}
 
 {% comment %}
   Adversarial redesign (issue #237, `_docs/design/adversarial-redesign-process.md`),
@@ -314,9 +314,11 @@
               <span>Not saved yet</span>
             {% endif %}
           </div>
-          <button class="cta cta-primary cta-compact" type="submit" form="homework-form">
-            {% if not submission.pk %}Save{% else %}Update{% endif %}
-          </button>
+          {% if not submission.pk %}
+            {% button "Save" variant="primary" compact=True tag="button" type="submit" form="homework-form" %}
+          {% else %}
+            {% button "Update" variant="primary" compact=True tag="button" type="submit" form="homework-form" %}
+          {% endif %}
         </div>
       {% endif %}
     </div>
@@ -357,9 +359,11 @@
           <strong>Not saved yet</strong>
         {% endif %}
       </div>
-      <button class="cta cta-primary cta-compact" type="submit" form="homework-form">
-        {% if not submission.pk %}Save submission{% else %}Update submission{% endif %}
-      </button>
+      {% if not submission.pk %}
+        {% button "Save submission" variant="primary" compact=True tag="button" type="submit" form="homework-form" %}
+      {% else %}
+        {% button "Update submission" variant="primary" compact=True tag="button" type="submit" form="homework-form" %}
+      {% endif %}
     </div>
   </aside>
 {% endif %}

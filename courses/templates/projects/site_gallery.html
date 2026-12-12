@@ -1,5 +1,5 @@
 {% extends 'projects/_base.html' %}
-{% load breadcrumbs project_gallery %}
+{% load breadcrumbs design_system project_gallery %}
 
 {% block document_title %}
   {% if project %}
@@ -565,7 +565,7 @@
     {# Filters apply on change (script below); without JavaScript a submit button does the same. #}
     <noscript>
       <div class="gallery-filter-actions">
-        <button class="cta cta-primary cta-compact interactive-lift" type="submit">Show projects</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Show projects" variant="primary" compact=True %}
       </div>
     </noscript>
     {% if gallery_active_facets or gallery_has_filters %}
@@ -705,38 +705,31 @@
                             <input type="hidden" name="submission_id" value="{{ submission.id }}">
                             {% if submission.id in voted_submission_ids %}
                               <input type="hidden" name="action" value="remove">
-                              <button type="submit" class="cta cta-compact cta-secondary project-vote-button is-voted interactive-lift" aria-label="Remove vote" title="Remove vote">
-                                <span class="project-vote-label">Voted</span>
-                              </button>
+                              {% include "core/_button.html" with tag="button" type="submit" label="Voted" variant="secondary" compact=True classes="project-vote-button is-voted" aria_label="Remove vote" title="Remove vote" %}
                             {% else %}
                               <input type="hidden" name="action" value="vote">
                               {% if submission.vote_limit_reached or submission.own %}
-                                <button type="submit" class="cta cta-compact cta-secondary project-vote-button interactive-lift" aria-label="Vote" disabled>
-                                  <span class="project-vote-label">Vote</span>
-                                </button>
+                                {% include "core/_button.html" with tag="button" type="submit" disabled=True label="Vote" variant="secondary" compact=True classes="project-vote-button" aria_label="Vote" %}
                               {% else %}
-                                <button type="submit" class="cta cta-compact cta-secondary project-vote-button interactive-lift" aria-label="Vote">
-                                  <span class="project-vote-label">Vote</span>
-                                </button>
+                                {% include "core/_button.html" with tag="button" type="submit" label="Vote" variant="secondary" compact=True classes="project-vote-button" aria_label="Vote" %}
                               {% endif %}
                             {% endif %}
                           </form>
                         {% endif %}
                         {% if is_authenticated and project.state == 'PR' %}
                           {% if submission.to_evaluate %}
-                            <a class="cta cta-compact cta-primary interactive-lift" href="{% url 'cohort_projects_eval_submit' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug review_id=submission.review.id %}">
-                              {% if submission.review.state == 'SU' %}
-                                Done
-                              {% else %}
-                                Review
-                              {% endif %}
-                            </a>
+                            {% url 'cohort_projects_eval_submit' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug review_id=submission.review.id as eval_submit_url %}
+                            {% if submission.review.state == 'SU' %}
+                              {% include "core/_button.html" with href=eval_submit_url label="Done" variant="primary" compact=True %}
+                            {% else %}
+                              {% include "core/_button.html" with href=eval_submit_url label="Review" variant="primary" compact=True %}
+                            {% endif %}
                           {% elif submission.own %}
                             <span class="status-pill">Your project</span>
                           {% else %}
                             <form method="post" action="{% url 'cohort_projects_eval_add' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug submission_id=submission.id %}" data-confirm-message="Are you sure you want to add this project to the list of projects you need to evaluate?">
                               {% csrf_token %}
-                              <button type="submit" class="cta cta-compact cta-secondary interactive-lift" aria-label="Add to evaluation">Review</button>
+                              {% include "core/_button.html" with tag="button" type="submit" label="Review" variant="secondary" compact=True aria_label="Add to evaluation" %}
                             </form>
                           {% endif %}
                         {% endif %}
@@ -753,7 +746,7 @@
           {% if gallery_empty_is_filtered %}
             <h3>No submissions match these filters</h3>
             <p>Try another course, cohort or project.</p>
-            <a class="cta cta-secondary cta-compact interactive-lift" href="{{ gallery_url }}">Clear filters</a>
+            {% include "core/_button.html" with href=gallery_url label="Clear filters" variant="secondary" compact=True %}
           {% else %}
             <h3>No project submissions yet</h3>
             <p>Only public submissions that passed appear in this directory. More courses and cohorts appear as eligible work is imported.</p>
@@ -765,7 +758,8 @@
   {% endif %}
   {% if project.state == 'CO' %}
     <div class="project-toolbar">
-      <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_project_statistics' course.course.slug course.identifier project.slug %}">Project statistics</a>
+      {% url 'cohort_project_statistics' course.course.slug course.identifier project.slug as gallery_stats_url %}
+      {% include "core/_button.html" with href=gallery_stats_url label="Project statistics" variant="secondary" compact=True %}
     </div>
   {% endif %}
 {% endblock %}
@@ -826,7 +820,13 @@
         const title = voted ? 'Remove vote' : (limitReached ? 'Limit reached' : (own ? 'Your project' : 'Vote'));
         input.value = voted ? 'remove' : 'vote';
         button.classList.toggle('is-voted', voted);
-        if (label) label.textContent = voted ? 'Voted' : 'Vote';
+        if (label) {
+          label.textContent = voted ? 'Voted' : 'Vote';
+        } else {
+          // The canonical button include draws the label as the button's own
+          // text (no inner span); the AJAX swap then targets the button itself.
+          button.textContent = voted ? 'Voted' : 'Vote';
+        }
         button.disabled = !voted && (limitReached || own);
         button.title = title;
         button.setAttribute('aria-label', title);

@@ -468,8 +468,9 @@
                 to the catalogue on this page.  It never names or links one
                 course's registration: that belongs on the course's own page.
               {% endcomment %}
-              <a class="cta cta-primary interactive-lift" href="#catalog-heading">Choose a course</a>
-              <a class="cta cta-secondary interactive-lift" href="{% url 'slack' %}">Join Slack</a>
+              {% include "core/_button.html" with href="#catalog-heading" label="Choose a course" variant="primary" %}
+              {% url 'slack' as slack_url %}
+              {% include "core/_button.html" with href=slack_url label="Join Slack" variant="secondary" %}
             </div>
           </div>
           {% if hero_collage %}
@@ -503,9 +504,10 @@
                 progress, and your {{ wrapped_year }} leaderboard rank.
               </p>
             </div>
-            <a class="cta cta-secondary cta-compact courses-wrapped-action interactive-lift" href="{% url 'wrapped' wrapped_year %}">
-              View your {{ wrapped_year }} wrapped →
-            </a>
+            {% url 'wrapped' wrapped_year as wrapped_url %}
+            {% with wrapped_year_text=wrapped_year|stringformat:"s" %}
+              {% include "core/_button.html" with href=wrapped_url label="View your "|add:wrapped_year_text|add:" wrapped →" variant="secondary" compact=True classes="courses-wrapped-action" %}
+            {% endwith %}
           </div>
         </section>
       {% endif %}

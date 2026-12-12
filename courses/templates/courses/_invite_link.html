@@ -1,4 +1,4 @@
-{% load static %}
+{% load static design_system %}
 {% comment %}
   A learner's personal invite link for one course (courses/services/invite_links.py).
 
@@ -49,32 +49,16 @@
           aria-label="Your invite link"
           data-invite-url
         >
-        <button
-          type="button"
-          class="cta cta-compact {% if invite_primary %}cta-primary{% else %}cta-secondary{% endif %} interactive-lift"
-          data-invite-copy="{{ invite_link.url }}"
-        >Copy link</button>
+        {% if invite_primary %}
+          {% button "Copy link" variant="primary" compact=True tag="button" type="button" data_invite_copy=invite_link.url %}
+        {% else %}
+          {% button "Copy link" variant="secondary" compact=True tag="button" type="button" data_invite_copy=invite_link.url %}
+        {% endif %}
       </div>
-      <a
-        class="cta cta-compact cta-secondary interactive-lift"
-        href="{{ invite_link.x_share_url }}"
-        target="_blank"
-        rel="noopener noreferrer"
-      >Share on X</a>
+      {% include "core/_button.html" with href=invite_link.x_share_url label="Share on X" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
       {% if invite_bare and invite_link.linkedin_share_url %}
-        <a
-          class="cta cta-compact cta-secondary interactive-lift"
-          href="{{ invite_link.linkedin_share_url }}"
-          target="_blank"
-          rel="noopener noreferrer"
-        >Share on LinkedIn</a>
-        <button
-          type="button"
-          class="cta cta-compact cta-secondary interactive-lift"
-          data-invite-native-share="{{ invite_link.url }}"
-          data-invite-share-text="{{ invite_link.share_text }}"
-          hidden
-        >Share…</button>
+        {% include "core/_button.html" with href=invite_link.linkedin_share_url label="Share on LinkedIn" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
+        {% button "Share…" variant="secondary" compact=True tag="button" type="button" data_invite_native_share=invite_link.url data_invite_share_text=invite_link.share_text hidden=True %}
       {% endif %}
       <span class="sr-only" role="status" aria-live="polite" data-invite-copy-status></span>
     </div>

@@ -90,18 +90,14 @@
     <p class="project-lede">{{ course_family.title }} · {{ course.identifier }}</p>
     <div class="project-toolbar">
       {% if user.is_staff %}
-        <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_project_submissions' course.course.slug course.identifier project.slug %}">
-          All submissions
-        </a>
+        {% url 'cohort_project_submissions' course.course.slug course.identifier project.slug as result_submissions_url %}
+        {% include "core/_button.html" with href=result_submissions_url label="All submissions" variant="secondary" compact=True %}
       {% endif %}
-      <a
-        class="cta cta-compact cta-secondary interactive-lift"
-        href="{% url 'cohort_project_list' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug %}"
-      >See all projects</a>
+      {% url 'cohort_project_list' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug as result_projects_url %}
+      {% include "core/_button.html" with href=result_projects_url label="See all projects" variant="secondary" compact=True %}
       {% if project.state == 'CO' %}
-        <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_project_statistics' course.course.slug course.identifier project.slug %}">
-          Project statistics
-        </a>
+        {% url 'cohort_project_statistics' course.course.slug course.identifier project.slug as result_stats_url %}
+        {% include "core/_button.html" with href=result_stats_url label="Project statistics" variant="secondary" compact=True %}
       {% endif %}
     </div>
   </div>

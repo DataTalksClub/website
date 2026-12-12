@@ -20,7 +20,7 @@
 <p>Share your vouch link with a DataTalks.Club Slack member. If you haven't met, they can check your public profile before deciding. Your application answers stay private.</p>
 <div data-vouch-copy data-vouch-link-field>
   <input class="field-input" type="text" aria-label="Your vouch link" value="{{ vouch_url }}" readonly data-copy-value>
-  <template><button class="cta cta-compact cta-secondary interactive-lift" type="button">Copy vouch link</button></template>
+  <template>{% include "core/_button.html" with tag="button" type="button" label="Copy vouch link" variant="secondary" compact=True %}</template>
   <span class="sr-only" role="status"></span>
 </div>
 <div class="faq-panel panel panel-outlined">
@@ -37,7 +37,7 @@
         <p>If you're already a member and feel comfortable vouching for me, could you use the link below?</p>
         <p>{{ vouch_url }}</p>
       </blockquote>
-      <template><button class="cta cta-compact cta-secondary interactive-lift" type="button">Copy sample post</button></template>
+      <template>{% include "core/_button.html" with tag="button" type="button" label="Copy sample post" variant="secondary" compact=True %}</template>
       <span class="sr-only" role="status"></span>
     </div>
   </details>

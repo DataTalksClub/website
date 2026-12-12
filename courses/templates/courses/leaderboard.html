@@ -288,10 +288,10 @@
                   <input type="hidden" name="next" value="{{ request.get_full_path }}">
                   {% if current_student_enrollment.display_public_profile %}
                     <input type="hidden" name="display_public_profile" value="false">
-                    <button type="submit" class="cta cta-compact cta-secondary interactive-lift">Switch back to anonymous</button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Switch back to anonymous" variant="secondary" compact=True %}
                   {% else %}
                     <input type="hidden" name="display_public_profile" value="true">
-                    <button type="submit" class="cta cta-compact cta-primary interactive-lift">Show my profile on the leaderboard</button>
+                    {% include "core/_button.html" with tag="button" type="submit" label="Show my profile on the leaderboard" variant="primary" compact=True %}
                   {% endif %}
                 </form>
                 <a class="band-link leaderboard-note" href="{% url 'account_settings' %}">Edit profile →</a>

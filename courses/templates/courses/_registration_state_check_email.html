@@ -24,7 +24,7 @@
   <form method="post" action="{{ registration_action }}" class="registration-handoff">
     {% csrf_token %}
     <input type="hidden" name="page" value="{{ registration_page_path }}">
-    <button class="cta cta-secondary interactive-lift" type="submit" name="action" value="resend">Resend the email</button>
-    <button class="cta cta-secondary interactive-lift" type="submit" name="action" value="change_email">Use a different address</button>
+    {% include "core/_button.html" with tag="button" type="submit" label="Resend the email" variant="secondary" name="action" value="resend" %}
+    {% include "core/_button.html" with tag="button" type="submit" label="Use a different address" variant="secondary" name="action" value="change_email" %}
   </form>
 </div>

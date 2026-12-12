@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs custom_filters %}
+{% load breadcrumbs custom_filters design_system %}
 
 {% block document_title %}{{ enrollment.public_display_name }} — {{ enrollment.course.title }} — DataTalks.Club{% endblock %}
 
@@ -287,29 +287,23 @@
                 {% csrf_token %}
                 {% if enrollment.display_public_profile %}
                   <input type="hidden" name="display_public_profile" value="false">
-                  <button type="submit" class="cta cta-compact cta-secondary interactive-lift">Switch back to anonymous</button>
+                  {% include "core/_button.html" with tag="button" type="submit" label="Switch back to anonymous" variant="secondary" compact=True %}
                 {% else %}
                   <input type="hidden" name="display_public_profile" value="true">
-                  <button type="submit" class="cta cta-compact cta-primary interactive-lift">Show my profile on the leaderboard</button>
+                  {% include "core/_button.html" with tag="button" type="submit" label="Show my profile on the leaderboard" variant="primary" compact=True %}
                 {% endif %}
               </form>
               <a class="band-link record-edit-profile" href="{% url 'account_settings' %}">Edit profile →</a>
             {% endif %}
             {% url 'cohort_leaderboard_complaint' course_slug=enrollment.course.course.slug cohort_identifier=enrollment.course.identifier enrollment_id=enrollment.id as flag_url %}
             {% if user.is_authenticated %}
-            <button
-              class="leaderboard-flag-button cta cta-compact cta-secondary interactive-lift"
-              type="button"
-              data-flag-url="{{ flag_url }}"
-              data-flag-name="{{ enrollment.public_display_name }}"
-            >Flag this record</button>
+            {% button "Flag this record" variant="secondary" compact=True tag="button" type="button" classes="leaderboard-flag-button" data_flag_url=flag_url data_flag_name=enrollment.public_display_name %}
             {% else %}
             {# Flagging needs an account; the anonymous page carries no CSRF token, so it stays in the page cache (intake 9da950e8). #}
-            <a
-              class="leaderboard-flag-button cta cta-compact cta-secondary interactive-lift"
-              href="{% url 'login' %}?next={{ flag_url|urlencode }}"
-              rel="nofollow"
-            >Flag this record</a>
+            {% with flag_next=flag_url|urlencode %}
+            {% url 'login' as flag_login_url %}
+            {% include "core/_button.html" with href=flag_login_url|add:"?next="|add:flag_next label="Flag this record" variant="secondary" compact=True classes="leaderboard-flag-button" rel="nofollow" %}
+            {% endwith %}
             {% endif %}
           </div>
         </div>
@@ -471,7 +465,7 @@
         </div>
         <div class="flag-dialog-actions">
           {% include "core/_button.html" with tag="button" type="submit" label="Submit flag" variant="primary" compact=True %}
-          <button type="button" class="cta cta-compact cta-secondary interactive-lift" data-flag-close>Cancel</button>
+          {% button "Cancel" variant="secondary" compact=True tag="button" type="button" data_flag_close=True %}
         </div>
       </form>
     </dialog>

@@ -36,7 +36,7 @@
       <form method="post" class="cmp-form">
         {% csrf_token %}
         <input type="hidden" name="action" value="redeem">
-        <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Join DataTalks.Club Slack</button></div>
+        <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Join DataTalks.Club Slack" variant="primary" %}</div>
       </form>
     {% elif application.can_request_manual_renewal %}
       <h2>Your invitation expired</h2>
@@ -44,7 +44,7 @@
       <form method="post" class="cmp-form">
         {% csrf_token %}
         <input type="hidden" name="action" value="manual_renewal">
-        <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Request manual addition</button></div>
+        <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Request manual addition" variant="primary" %}</div>
       </form>
     {% elif application.approval_source == 'vouch_renewal' or application.approval_source == 'vouch' %}
       <p>Your invitation is no longer available. <a href="mailto:{{ contact_email }}">Contact the community team</a> for help.</p>
@@ -59,7 +59,13 @@
       <form method="post" class="cmp-form">
         {% csrf_token %}
         <input type="hidden" name="action" value="reissue">
-        <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">{% if application.redirect_issued_at %}Get a new invitation{% else %}Get my invitation{% endif %}</button></div>
+        <div class="cmp-form-actions">
+          {% if application.redirect_issued_at %}
+            {% include "core/_button.html" with tag="button" type="submit" label="Get a new invitation" variant="primary" %}
+          {% else %}
+            {% include "core/_button.html" with tag="button" type="submit" label="Get my invitation" variant="primary" %}
+          {% endif %}
+        </div>
       </form>
     {% endif %}
   {% elif application.state == 'joined' %}

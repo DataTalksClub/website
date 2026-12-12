@@ -1,4 +1,4 @@
-{% load static homework_steps_nav custom_filters %}
+{% load static homework_steps_nav custom_filters design_system %}
 <section class="homework-steps{% if shared_homework_module %} homework-steps--with-rail{% endif %}" aria-label="{{ stepper.assignment.title }} homework steps">
   <p class="homework-steps-progress" aria-live="polite">Step {{ stepper.step_number|add:1 }} of {{ stepper.step_count }}</p>
   {% comment %}
@@ -37,7 +37,13 @@
       {% if stepper.assignment.introduction %}<p>{{ stepper.assignment.introduction }}</p>{% endif %}
       {% if stepper_instructions_html %}<div class="prose">{{ stepper_instructions_html }}</div>{% endif %}
       {% if instructions_url %}<p><a class="band-link" href="{{ instructions_url }}" target="_blank" rel="noopener noreferrer">Full instructions</a></p>{% endif %}
-      <div class="homework-step-actions"><a class="cta cta-primary cta-compact" href="{{ stepper.next_url }}">{% if stepper.closed_review %}View questions{% else %}Start questions{% endif %}</a></div>
+      <div class="homework-step-actions">
+        {% if stepper.closed_review %}
+          {% include "core/_button.html" with href=stepper.next_url label="View questions" variant="primary" compact=True %}
+        {% else %}
+          {% include "core/_button.html" with href=stepper.next_url label="Start questions" variant="primary" compact=True %}
+        {% endif %}
+      </div>
     </div>
   {% elif stepper.question %}
     <div class="homework-step-panel">
@@ -82,14 +88,18 @@
           <p data-save-status role="status" aria-live="polite">{{ stepper.draft_status }}</p>
           {% include "homework_steps/_draft_status_help.html" %}
           <div class="homework-step-actions">
-            <button class="cta cta-secondary cta-compact" type="submit" name="next_step" value="{{ stepper.previous }}">Save and back</button>
-            <button class="cta cta-primary cta-compact" type="submit" name="next_step" value="{{ stepper.next }}">Save &amp; continue</button>
+            {% include "core/_button.html" with tag="button" type="submit" name="next_step" value=stepper.previous label="Save and back" variant="secondary" compact=True %}
+            {% include "core/_button.html" with tag="button" type="submit" name="next_step" value=stepper.next label="Save &amp; continue" variant="primary" compact=True %}
           </div>
         {% else %}
           {% comment %}Read-only: plain links move between steps; nothing is saved.{% endcomment %}
           <div class="homework-step-actions">
-            <a class="cta cta-secondary cta-compact" href="{{ stepper.previous_url }}">Back</a>
-            <a class="cta cta-primary cta-compact" href="{{ stepper.next_url }}">{% if stepper.next == 'review' %}Review answers{% else %}Next{% endif %}</a>
+            {% include "core/_button.html" with href=stepper.previous_url label="Back" variant="secondary" compact=True %}
+            {% if stepper.next == 'review' %}
+              {% include "core/_button.html" with href=stepper.next_url label="Review answers" variant="primary" compact=True %}
+            {% else %}
+              {% include "core/_button.html" with href=stepper.next_url label="Next" variant="primary" compact=True %}
+            {% endif %}
           </div>
         {% endif %}
       </form>
@@ -132,7 +142,7 @@
           <p class="homework-review-meta" data-testid="homework-no-accepted-submission">No submission was accepted.</p>
         {% endif %}
         <div class="homework-step-actions">
-          <a class="cta cta-secondary cta-compact" href="{{ stepper.previous_url }}">Back</a>
+          {% include "core/_button.html" with href=stepper.previous_url label="Back" variant="secondary" compact=True %}
         </div>
       {% else %}
         {% include "homework_steps/_dtc_review_list.html" with rows=stepper.review_display_rows %}
@@ -155,8 +165,24 @@
           <p data-save-status role="status" aria-live="polite">{{ stepper.draft_status }}</p>
           {% include "homework_steps/_draft_status_help.html" %}
           <div class="homework-step-actions">
-            <button class="cta cta-secondary cta-compact" type="submit" name="intent" value="save" formnovalidate{% if not stepper.can_write %} disabled{% endif %}>Save draft</button>
-            <button class="cta cta-primary cta-compact" type="submit" name="intent" value="submit"{% if not stepper.can_submit %} disabled{% endif %}>{% if submission.pk %}Update submission{% else %}Submit homework{% endif %}</button>
+            {% if not stepper.can_write %}
+              {% button "Save draft" variant="secondary" compact=True tag="button" type="submit" name="intent" value="save" formnovalidate=True disabled=True %}
+            {% else %}
+              {% button "Save draft" variant="secondary" compact=True tag="button" type="submit" name="intent" value="save" formnovalidate=True %}
+            {% endif %}
+            {% if not stepper.can_submit %}
+              {% if submission.pk %}
+                {% button "Update submission" variant="primary" compact=True tag="button" type="submit" name="intent" value="submit" disabled=True %}
+              {% else %}
+                {% button "Submit homework" variant="primary" compact=True tag="button" type="submit" name="intent" value="submit" disabled=True %}
+              {% endif %}
+            {% else %}
+              {% if submission.pk %}
+                {% button "Update submission" variant="primary" compact=True tag="button" type="submit" name="intent" value="submit" %}
+              {% else %}
+                {% button "Submit homework" variant="primary" compact=True tag="button" type="submit" name="intent" value="submit" %}
+              {% endif %}
+            {% endif %}
           </div>
         </form>
       {% endif %}

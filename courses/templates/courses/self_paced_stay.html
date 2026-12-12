@@ -1,4 +1,5 @@
 {% extends "core/content_page.html" %}
+{% load design_system %}
 {% comment %}
   The rollover email's "Stay self-paced" link (`self_paced_stay_view`).  The
   GET only shows this page: mail scanners follow links, so the learner leaves
@@ -27,7 +28,7 @@
             </p>
             <form method="post">
               {% csrf_token %}
-              <button class="cta cta-primary interactive-lift" type="submit" data-self-paced-stay-button>Stay self-paced</button>
+              {% button "Stay self-paced" variant="primary" tag="button" type="submit" data_self_paced_stay_button=True %}
             </form>
           {% elif outcome == "done" %}
             <p class="registration-note">You're learning {{ course_title }} at your own pace. We won't move you into a live cohort. You can change that on your home page.</p>

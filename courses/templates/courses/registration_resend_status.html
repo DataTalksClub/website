@@ -53,7 +53,7 @@
               <form method="post" action="{% url 'registration_confirmation_resend' %}">
                 {% csrf_token %}
                 <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
-                <button class="cta cta-primary interactive-lift" type="submit">Try resending again</button>
+                {% include "core/_button.html" with tag="button" type="submit" label="Try resending again" variant="primary" %}
               </form>
             {% endif %}
           {% endif %}

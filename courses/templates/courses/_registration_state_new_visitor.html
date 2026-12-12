@@ -16,9 +16,7 @@
     data-registration-login-url="{{ registration_login_url }}"
   >
     <div class="registration-provider-choices">
-      <a class="cta cta-secondary interactive-lift provider-choice" href="{{ registration_login_url }}">
-        Continue with Google, GitHub or Slack
-      </a>
+        {% include "core/_button.html" with href=registration_login_url label="Continue with Google, GitHub or Slack" variant="secondary" classes="provider-choice" %}
     </div>
   </div>
   <details

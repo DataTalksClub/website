@@ -1,3 +1,4 @@
+{% load design_system %}
 {% comment %}
   DTC skin for the shared Learning in Public editor
   (community_base/homework_steps/_public_links.html).  The data-* hooks are the
@@ -21,6 +22,6 @@
     <label class="field-label" for="homework-public-links-fallback" data-public-links-fallback-label>Public links, one per line</label>
     <textarea class="field-input form-control" id="homework-public-links-fallback" name="answer" data-public-links-value rows="3" aria-describedby="learning-in-public-hint">{{ stepper.answer }}</textarea>
     <div class="homework-public-link-slots" data-public-link-slots data-testid="learning-public-link-slots"></div>
-    <div><button class="cta cta-secondary cta-compact homework-public-links-add" type="button" data-add-public-link hidden><span aria-hidden="true">+</span>&nbsp;<span data-add-public-link-label>Add another link</span></button></div>
+    <div>{% button label="" variant="secondary" compact=True tag="button" type="button" classes="homework-public-links-add" icon_template="homework_steps/_add_public_link_content.html" data_add_public_link=True hidden=True %}</div>
   </div>
 {% endwith %}

@@ -1,4 +1,5 @@
 {% extends "public/text_page.html" %}
+{% load design_system %}
 {% comment %}
   A current member of the community Slack (intake 2955fb98). Primary goal:
   open the workspace. No questionnaire, request, invite or email: the trusted
@@ -10,7 +11,7 @@
 {% block lede %}Your account is linked to an active member of the DataTalks.Club Slack workspace, so there is nothing to request.{% endblock %}
 {% block content %}
 <div class="cmp-form-actions" data-slack-already-member>
-  <a class="cta cta-primary interactive-lift" href="{{ workspace_url }}" rel="noopener">Open Slack</a>
+  {% button "Open Slack" variant="primary" href=workspace_url rel="noopener" %}
 </div>
 <p>Want other members to know more about you? Add a short bio and links in <a href="{% url 'account_settings' %}">Account settings</a>.</p>
 <p><a href="{% url 'slack-access:invite' %}">Invite someone you know</a></p>

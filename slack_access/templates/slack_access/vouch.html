@@ -16,10 +16,10 @@
     {% include "accessibility/error_summary.html" with form=form %}
     <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
     <div class="cmp-form-fields">{% include "slack_access/_field.html" with field=form.acknowledge %}</div>
-    <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Confirm my vouch</button></div>
+    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Confirm my vouch" variant="primary" %}</div>
   </form>
 {% else %}
   <p>Sign in with your verified Slack member account to vouch.</p>
-  <p><a class="cta cta-primary interactive-lift" href="{% url 'login' %}?next={{ request.path|urlencode }}">Sign in</a></p>
+  <p>{% url 'login' as login_url %}{% with next_enc=request.path|urlencode %}{% include "core/_button.html" with href=login_url|add:"?next="|add:next_enc label="Sign in" variant="primary" %}{% endwith %}</p>
 {% endif %}
 {% endblock %}

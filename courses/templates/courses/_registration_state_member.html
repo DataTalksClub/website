@@ -1,4 +1,4 @@
-{% load accessibility %}
+{% load accessibility design_system %}
 {% comment %}
   A signed-in member (owner decision 2026-12-06).
 
@@ -100,11 +100,20 @@
     We will email a confirmation link to {{ profile_identity.email }} after you submit.
   </p>
   <div class="registration-actions">
-    <button
-      class="cta cta-primary registration-submit-button interactive-lift"
-      type="submit"
-      data-busy-label="{% if registration_requires_approval %}Sending…{% else %}Registering…{% endif %}"
-      data-registration-submit
-    >{% if profile_review %}{% if registration_requires_approval %}Yes, send my application{% else %}Yes, register me{% endif %}{% elif registration_requires_approval %}Send application{% elif form.intent and form.intent.value == "notify" %}Notify me about the next cohort{% elif form.intent and form.intent.value == "self_paced" %}Start self-paced{% else %}Register{% endif %}</button>
+    {% if profile_review %}
+      {% if registration_requires_approval %}
+        {% button "Yes, send my application" variant="primary" tag="button" type="submit" classes="registration-submit-button" data_busy_label="Sending…" data_registration_submit=True %}
+      {% else %}
+        {% button "Yes, register me" variant="primary" tag="button" type="submit" classes="registration-submit-button" data_busy_label="Registering…" data_registration_submit=True %}
+      {% endif %}
+    {% elif registration_requires_approval %}
+      {% button "Send application" variant="primary" tag="button" type="submit" classes="registration-submit-button" data_busy_label="Sending…" data_registration_submit=True %}
+    {% elif form.intent and form.intent.value == "notify" %}
+      {% button "Notify me about the next cohort" variant="primary" tag="button" type="submit" classes="registration-submit-button" data_busy_label="Registering…" data_registration_submit=True %}
+    {% elif form.intent and form.intent.value == "self_paced" %}
+      {% button "Start self-paced" variant="primary" tag="button" type="submit" classes="registration-submit-button" data_busy_label="Registering…" data_registration_submit=True %}
+    {% else %}
+      {% button "Register" variant="primary" tag="button" type="submit" classes="registration-submit-button" data_busy_label="Registering…" data_registration_submit=True %}
+    {% endif %}
   </div>
 </form>

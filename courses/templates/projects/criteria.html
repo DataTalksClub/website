@@ -68,7 +68,7 @@
     {% endif %}
     {% if open_project %}
       <div class="project-toolbar">
-        <a class="cta cta-compact cta-primary interactive-lift" href="{{ open_project_url }}">Submit {{ open_project.title }}</a>
+        {% include "core/_button.html" with href=open_project_url label="Submit "|add:open_project.title variant="primary" compact=True %}
       </div>
     {% endif %}
   </div>

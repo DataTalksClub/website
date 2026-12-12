@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load accessibility breadcrumbs seo static %}
+{% load accessibility breadcrumbs design_system seo static %}
 
 {% block document_title %}
   Edit enrollment details — {{ course.title }} — DataTalks.Club
@@ -344,12 +344,7 @@
               {% endif %}
             </div>
             <div class="enrollment-actions">
-              <button
-                id="submit-button"
-                class="cta cta-primary interactive-lift"
-                type="submit"
-                data-busy-label="Saving…"
-              >Save changes</button>
+              {% button "Save changes" variant="primary" tag="button" type="submit" id="submit-button" data_busy_label="Saving…" %}
             </div>
           </form>
       </section>

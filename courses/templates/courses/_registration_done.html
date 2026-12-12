@@ -9,7 +9,7 @@
   An unverified member's registration still waits for its confirmation link:
   that is the one state with resend / fix-the-address controls.
 {% endcomment %}
-{% load course_dates %}
+{% load course_dates design_system %}
 <div class="registration-submitted" data-registration-done>
   {% if not registration.email_confirmed %}
     <div data-pending-confirmation>
@@ -29,7 +29,7 @@
       <form method="post" action="{% url 'registration_confirmation_resend' %}">
         {% csrf_token %}
         <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
-        <button class="cta cta-secondary interactive-lift" type="submit" data-resend-confirmation>Didn't get it? Resend the email</button>
+        {% button "Didn't get it? Resend the email" variant="secondary" tag="button" type="submit" data_resend_confirmation=True %}
       </form>
       {% if registration.user_id %}
         <p class="registration-fineprint">Not you? <a href="{{ registration_logout_url }}">Log out</a></p>
@@ -41,7 +41,7 @@
           <label for="fix-email-input" class="registration-field-label">Corrected email address</label>
           <input id="fix-email-input" type="email" name="email" required class="form-control" value="{{ registration.email_normalized }}" data-fix-email-input>
           <p class="registration-note" data-fix-email-hint hidden></p>
-          <button class="cta cta-secondary interactive-lift" type="submit">Send confirmation to this address</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Send confirmation to this address" variant="secondary" %}
         </form>
       {% endif %}
       {% if registration_requires_approval %}
@@ -73,13 +73,13 @@
       You can start now, at your own pace.{% if registration.rollover %} We'll move you into the next live cohort when it's announced.{% endif %}
     </p>
     <div class="registration-actions">
-      <a class="cta cta-primary interactive-lift" href="{{ registration_self_paced_start_url }}">Start module 1</a>
+      {% include "core/_button.html" with href=registration_self_paced_start_url label="Start module 1" variant="primary" %}
     </div>
   {% endif %}
   {% if registration_start_course_url and registration.email_confirmed and registration.status != "rejected" %}
     {% if registration.status == "approved" or not registration_requires_approval %}
       <div class="registration-actions">
-        <a class="cta cta-primary interactive-lift" href="{{ registration_start_course_url }}">Go to the course</a>
+        {% include "core/_button.html" with href=registration_start_course_url label="Go to the course" variant="primary" %}
       </div>
     {% endif %}
   {% elif registration_self_paced_url and not registration_self_paced_start_url and registration.status != "rejected" and not registration_requires_approval %}
@@ -88,7 +88,7 @@
       materials are open, so the next step is the first module.
     {% endcomment %}
     <div class="registration-actions">
-      <a class="cta cta-primary interactive-lift" href="{{ registration_self_paced_url }}">Start module 1</a>
+        {% include "core/_button.html" with href=registration_self_paced_url label="Start module 1" variant="primary" %}
     </div>
   {% endif %}
   {% if registration_invite_url %}

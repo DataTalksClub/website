@@ -61,7 +61,7 @@
             <form method="post" action="{% url 'registration_confirmation_resend' %}">
               {% csrf_token %}
               <input type="hidden" name="token" value="{{ unconfirmed_registration.confirmation_management_token|default:'' }}">
-              <button class="cta cta-primary interactive-lift" type="submit">Resend confirmation email</button>
+              {% include "core/_button.html" with tag="button" type="submit" label="Resend confirmation email" variant="primary" %}
             </form>
           {% elif link_state == "closed" %}
             <p class="referral-note">Invites are closed. Your {{ verified }} verified invite{{ verified|pluralize }} still count{{ verified|pluralize:"s," }}.</p>

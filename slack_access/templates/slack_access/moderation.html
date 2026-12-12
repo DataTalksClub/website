@@ -35,7 +35,7 @@
         <p class="a11y-help" id="slack-ban-confirmation-help">This affects all {{ preview.affected_count }} members listed above.</p>
       </div>
     </div>
-    <div class="cmp-form-actions"><button class="cta cta-primary interactive-lift" type="submit">Suspend website access</button></div>
+    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Suspend website access" variant="primary" %}</div>
   </form>
   {% endif %}
 {% else %}
@@ -48,7 +48,7 @@
         <p class="a11y-help" id="slack-member-id-help">Enter the confirmed incident's Slack member ID, for example U0123ABCD, to preview its branch.</p>
       </div>
     </div>
-    <div class="cmp-form-actions"><button class="cta cta-secondary interactive-lift" type="submit">Preview branch</button></div>
+    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Preview branch" variant="secondary" %}</div>
   </form>
 {% endif %}
 {% endblock %}

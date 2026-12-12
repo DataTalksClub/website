@@ -1,3 +1,4 @@
+{% load design_system %}
 {% comment %}
   "Your first steps": the setup steps a learner in this cohort has left, one
   card styled by `core/_checklist_styles.html`.
@@ -24,9 +25,7 @@
           {% csrf_token %}
           <input type="hidden" name="key" value="{{ cohort_setup.dismiss_key }}">
           <input type="hidden" name="return_to" value="{{ request.path }}">
-          <button class="checklist-dismiss interactive-lift" type="submit" aria-label="Dismiss your first steps">
-            <span aria-hidden="true">×</span>
-          </button>
+          {% include "core/_button.html" with tag="button" type="submit" label="×" variant="text" classes="checklist-dismiss interactive-lift" aria_label="Dismiss your first steps" %}
         </form>
       </div>
       <div class="checklist-progress">
@@ -53,12 +52,16 @@
             {% if not step.complete %}
               <div class="checklist-row-actions">
                 {% comment %}Slack opens the site's own join flow in this tab; it is done once the learner is in Slack or has asked to join, never on the click.{% endcomment %}
-                <a class="cta cta-compact cta-secondary checklist-primary interactive-lift" href="{{ step.action_url }}"{% if step.external %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ step.action_label }}</a>
+                {% if step.external %}
+                  {% button label=step.action_label variant="secondary" compact=True href=step.action_url classes="checklist-primary" target="_blank" rel="noopener noreferrer" %}
+                {% else %}
+                  {% button label=step.action_label variant="secondary" compact=True href=step.action_url classes="checklist-primary" %}
+                {% endif %}
                 <form method="post" action="{% url 'dismiss_home_item' %}">
                   {% csrf_token %}
                   <input type="hidden" name="key" value="{{ step.done_key }}">
                   <input type="hidden" name="return_to" value="{{ request.path }}">
-                  <button class="checklist-skip interactive-lift" type="submit" aria-label="Mark done: {{ step.title }}">Mark done</button>
+                  {% include "core/_button.html" with tag="button" type="submit" label="Mark done" variant="text" classes="checklist-skip interactive-lift" aria_label="Mark done: "|add:step.title %}
                 </form>
               </div>
             {% endif %}

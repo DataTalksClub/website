@@ -324,7 +324,12 @@ class PageTests(ReferralBase):
         self.assertIn('data-referral-link-state="can_invite"', body)
         self.assertIn(f"?ref={invite_code_for(self.learner)}", body)
         self.assertEqual(body.count("cta-primary"), 1)
-        self.assertRegex(body, r'cta-primary interactive-lift"\s+data-invite-copy')
+        # The canonical button include renders `type` before the extra
+        # `data-*` attributes; the seam is the two attributes on one button.
+        self.assertRegex(
+            body,
+            r"<button(?=[^>]*cta-primary)(?=[^>]*data-invite-copy)[^>]*>",
+        )
         self.assertIn("readonly", body)
         self.assertIn("Share on LinkedIn", body)
         self.assertIn("data-invite-native-share", body)

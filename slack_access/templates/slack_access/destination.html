@@ -37,6 +37,6 @@
       <p class="a11y-help" id="slack-invite-url-help">Paste an https://join.slack.com/t/... link. Saving replaces the current value at once, without a deploy. Deactivate the previous link in Slack separately.</p>
     </div>
   </div>
-  <div class="cmp-form-actions"><button class="cta cta-primary interactive-lift" type="submit">Save the new invite</button></div>
+  <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Save the new invite" variant="primary" %}</div>
 </form>
 {% endblock %}

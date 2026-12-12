@@ -36,7 +36,7 @@
     </div>
   </fieldset>
   <div class="cmp-form-actions">
-    <button class="cta cta-secondary interactive-lift" name="outcome" value="verify" type="submit">Verify evidence</button>
+    {% include "core/_button.html" with tag="button" type="submit" label="Verify evidence" variant="secondary" name="outcome" value="verify" %}
   </div>
 </form>
 <p>If any evidence is missing, private or mismatched, or the profile lacks LinkedIn identity verification, mark it here. A work-email verification alone does not count. The request stays pending and the applicant sees what to correct.</p>
@@ -57,6 +57,6 @@
     </div>
   </div>
   <div class="cmp-form-actions">
-    <button class="cta cta-subtle interactive-lift" name="outcome" value="mismatch" type="submit">Mark mismatched</button>
+    {% include "core/_button.html" with tag="button" type="submit" label="Mark mismatched" variant="subtle" name="outcome" value="mismatch" %}
   </div>
 </form>

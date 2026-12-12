@@ -114,7 +114,7 @@
               </article>
               {% if next_step %}
                 <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
-                  <a class="cta cta-primary cta-compact interactive-lift" href="{{ next_step.url }}">Start questions →</a>
+                  {% include "core/_button.html" with href=next_step.url label="Start questions →" variant="primary" compact=True %}
                 </div>
               {% endif %}
 
@@ -130,10 +130,14 @@
                   </article>
                   <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
                     {% if previous_step %}
-                      <button class="cta cta-secondary cta-compact interactive-lift" type="submit" name="next_step" value="{{ previous_step.key }}">← Previous</button>
+                      {% include "core/_button.html" with tag="button" type="submit" name="next_step" value=previous_step.key label="← Previous" variant="secondary" compact=True %}
                     {% endif %}
                     {% if next_step %}
-                      <button class="cta cta-primary cta-compact interactive-lift" type="submit" name="next_step" value="{{ next_step.key }}">{% if next_step.kind == "review" %}Save &amp; review →{% else %}Save &amp; continue →{% endif %}</button>
+                      {% if next_step.kind == "review" %}
+                        {% include "core/_button.html" with tag="button" type="submit" name="next_step" value=next_step.key label="Save &amp; review →" variant="primary" compact=True %}
+                      {% else %}
+                        {% include "core/_button.html" with tag="button" type="submit" name="next_step" value=next_step.key label="Save &amp; continue →" variant="primary" compact=True %}
+                      {% endif %}
                     {% endif %}
                   </div>
                 </form>
@@ -143,10 +147,14 @@
                 </article>
                 <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
                   {% if previous_step %}
-                    <a class="cta cta-secondary cta-compact interactive-lift" href="{{ previous_step.url }}">← Previous</a>
+                    {% include "core/_button.html" with href=previous_step.url label="← Previous" variant="secondary" compact=True %}
                   {% endif %}
                   {% if next_step %}
-                    <a class="cta cta-primary cta-compact interactive-lift" href="{{ next_step.url }}">{% if next_step.kind == "review" %}Review answers →{% else %}Continue →{% endif %}</a>
+                    {% if next_step.kind == "review" %}
+                      {% include "core/_button.html" with href=next_step.url label="Review answers →" variant="primary" compact=True %}
+                    {% else %}
+                      {% include "core/_button.html" with href=next_step.url label="Continue →" variant="primary" compact=True %}
+                    {% endif %}
                   {% endif %}
                 </div>
               {% endif %}
@@ -207,16 +215,20 @@
                     {% endfor %}
                     <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
                       {% if previous_step %}
-                        <a class="cta cta-secondary cta-compact interactive-lift" href="{{ previous_step.url }}">← Back to last question</a>
+                        {% include "core/_button.html" with href=previous_step.url label="← Back to last question" variant="secondary" compact=True %}
                       {% endif %}
-                      <button class="cta cta-secondary cta-compact interactive-lift" type="submit" name="intent" value="save" formnovalidate>Save answers</button>
-                      <button class="cta cta-primary interactive-lift" type="submit" name="intent" value="submit">{% if submission %}Update submission{% else %}Submit homework{% endif %}</button>
+                      {% button "Save answers" variant="secondary" compact=True tag="button" type="submit" name="intent" value="save" formnovalidate=True %}
+                      {% if submission %}
+                        {% include "core/_button.html" with tag="button" type="submit" name="intent" value="submit" label="Update submission" variant="primary" %}
+                      {% else %}
+                        {% include "core/_button.html" with tag="button" type="submit" name="intent" value="submit" label="Submit homework" variant="primary" %}
+                      {% endif %}
                     </div>
                   </form>
                 {% else %}
                   <div class="eh-actions eh-step-actions" data-testid="homework-action-row">
                     {% if previous_step %}
-                      <a class="cta cta-secondary cta-compact interactive-lift" href="{{ previous_step.url }}">← Back to last question</a>
+                      {% include "core/_button.html" with href=previous_step.url label="← Back to last question" variant="secondary" compact=True %}
                     {% endif %}
                   </div>
                 {% endif %}

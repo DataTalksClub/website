@@ -243,9 +243,10 @@
       <span class="mono-note">Updated <span class="local-date" data-timestamp="{{ stats.last_calculated|date:'U' }}">{{ stats.last_calculated|date:"j F Y, H:i" }}</span></span>
     </div>
     <div class="stats-actions">
-      <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_project' course.course.slug course.identifier project.slug %}">Project details</a>
+      {% url 'cohort_project' course.course.slug course.identifier project.slug as stats_project_url %}
+      {% include "core/_button.html" with href=stats_project_url label="Project details" variant="secondary" compact=True %}
       {% cohort_projects_url course as project_submissions_url %}
-      <a class="cta cta-compact cta-subtle interactive-lift" href="{{ project_submissions_url }}">All project submissions</a>
+      {% include "core/_button.html" with href=project_submissions_url label="All project submissions" variant="subtle" compact=True %}
     </div>
   </div>
 {% endblock %}

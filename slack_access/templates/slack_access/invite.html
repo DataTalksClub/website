@@ -11,7 +11,7 @@
     {% include "accessibility/error_summary.html" with form=form %}
     <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
     <div class="cmp-form-fields">{% include "slack_access/_field.html" with field=form.acknowledge %}</div>
-    <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">Create member invitation</button></div>
+    <div class="cmp-form-actions">{% include "core/_button.html" with tag="button" type="submit" label="Create member invitation" variant="primary" %}</div>
   </form>
 {% endif %}
 {% endblock %}

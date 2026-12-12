@@ -1,0 +1,9 @@
+{% comment %}
+  The "add link" button's face for the Learning in Public editor
+  (`homework_steps/_public_links.html`, drawn through `core/_button.html`'s
+  `icon_template` slot because the canonical label is escaped text).  The two
+  spans are `community_base/homework_public_links.js`'s contract: the
+  aria-hidden "+" and the `data-add-public-link-label` span whose words the
+  script swaps between "Add a link" and "Add another link".
+{% endcomment %}
+<span aria-hidden="true">+</span>&nbsp;<span data-add-public-link-label>Add another link</span>

@@ -24,7 +24,7 @@
         {% include "courses/_embedded_questions.html" %}
       </div>
       <div class="eh-actions">
-        <button class="cta cta-secondary interactive-lift" type="submit" name="intent" value="save">Save answers</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Save answers" variant="secondary" name="intent" value="save" %}
         <p class="mono-note" data-autosave-status aria-live="polite">
           {% if embedded_mode == "practice" %}
             Practice: answers save as you go and are never scored.

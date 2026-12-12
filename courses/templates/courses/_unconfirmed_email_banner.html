@@ -16,7 +16,7 @@
         <form method="post" action="{% url 'registration_confirmation_resend' %}">
           {% csrf_token %}
           <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
-          <button type="submit" class="cta cta-compact cta-secondary interactive-lift">Resend the email</button>
+          {% include "core/_button.html" with tag="button" type="submit" label="Resend the email" variant="secondary" compact=True %}
         </form>
       </div>
     {% endfor %}

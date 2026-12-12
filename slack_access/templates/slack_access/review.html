@@ -36,11 +36,11 @@
       </div>
       <div class="cmp-form-actions">
         {% if application.user_id in confirmed_user_ids %}
-          <button class="cta cta-primary interactive-lift" name="action" value="approve" type="submit">Approve or confirm membership</button>
+          {% include "core/_button.html" with tag="button" type="submit" name="action" value="approve" label="Approve or confirm membership" variant="primary" %}
         {% elif application.sponsor_id or application.linkedin.status == 'verified' %}
-          <button class="cta cta-primary interactive-lift" name="action" value="approve" type="submit">Approve</button>
+          {% include "core/_button.html" with tag="button" type="submit" name="action" value="approve" label="Approve" variant="primary" %}
         {% endif %}
-        <button class="cta cta-subtle interactive-lift" name="action" value="reject" type="submit">Decline</button>
+        {% include "core/_button.html" with tag="button" type="submit" name="action" value="reject" label="Decline" variant="subtle" %}
       </div>
     </form>
     </div>

@@ -919,19 +919,14 @@
           <div class="hero-row">
             <div class="dashboard-actions">
               {% if course.first_homework_scored %}
-                <a class="cta cta-compact cta-secondary interactive-lift" href="{% url 'cohort_leaderboard' course.course.slug course.identifier %}">
-                  View Leaderboard
-                </a>
+              {% url 'cohort_leaderboard' course.course.slug course.identifier as dashboard_leaderboard_url %}
+                {% include "core/_button.html" with href=dashboard_leaderboard_url label="View Leaderboard" variant="secondary" compact=True %}
               {% endif %}
               {% if project_total_submissions %}
                 {% cohort_projects_url course as project_submissions_url %}
-                <a class="cta cta-compact cta-subtle interactive-lift" href="{{ project_submissions_url }}">
-                  Project submissions
-                </a>
+                {% include "core/_button.html" with href=project_submissions_url label="Project submissions" variant="subtle" compact=True %}
               {% endif %}
-              <a class="cta cta-compact cta-subtle interactive-lift" href="{{ cohort_url }}">
-                Cohort page
-              </a>
+              {% include "core/_button.html" with href=cohort_url label="Cohort page" variant="subtle" compact=True %}
             </div>
             {% if course.first_homework_scored %}
               <nav class="jump-nav" aria-label="On this page">
