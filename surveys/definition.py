@@ -405,20 +405,3 @@ def tally(
             rows.sort(key=lambda r: -r["count"])
         result.append({"id": qid, "prompt": question["prompt"], "answered": answered, "rows": rows})
     return result
-
-
-def clean_contact(definition: Mapping[str, Any], post: Any) -> tuple[str, str]:
-    """Optional address on the response: ``(email, error)``; blank is fine."""
-    from django.core.exceptions import ValidationError
-    from django.core.validators import validate_email
-
-    if not definition.get("contact"):
-        return "", ""
-    value = (post.get("contact_email") or "").strip()
-    if not value:
-        return "", ""
-    try:
-        validate_email(value)
-    except ValidationError:
-        return "", "Enter a valid email address or leave it blank."
-    return value.lower(), ""

@@ -26,6 +26,7 @@ from django.contrib.staticfiles import finders
 from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.safestring import mark_safe
 
 from core import banner_generator
@@ -133,50 +134,92 @@ def _design_system_css() -> str:
         return handle.read()
 
 
-def document_html(tree: dict[str, str]) -> str:
-    """The self-contained document the renderer receives (no external requests)."""
-
+def _document(template: str, context: dict[str, Any]) -> str:
     return render_to_string(
-        "surveys/tree_document.html",
+        template,
         {
-            "tree": tree,
+            **context,
             "font_data_url": _font_data_url(),
             "design_system_css": mark_safe(_design_system_css()),  # noqa: S308 - our own static file
         },
     )
 
 
+def document_html(tree: dict[str, str]) -> str:
+    """The self-contained document the renderer receives (no external requests)."""
+
+    return _document("surveys/tree_document.html", {"tree": tree})
+
+
 CERTIFICATE_FILENAME = "datatalks-club-tree-certificate.pdf"
+#: Bumped when the certificate artwork changes, so a cached older PDF is not served.
+CERTIFICATE_DESIGN = "2"
+#: The made-up recipient of the public sample: never a real person's name.
+SAMPLE_CERTIFICATE_NAME = "Alex Morgan"
 
 
-def certificate_context(response: SurveyResponse) -> dict[str, str]:
-    """The card as the respondent's private certificate: their certificate name on it."""
+def _edition_label(survey) -> str:
+    """The edition, unless the survey title already carries it (shown once)."""
 
-    return {**tree_context(response), "first_name": response.certificate_name}
+    edition = (survey.edition or "").strip()
+    return "" if not edition or edition.casefold() in survey.title.casefold() else edition
+
+
+def certificate_context(response: SurveyResponse) -> dict[str, Any]:
+    """The certificate made out to the respondent's full certificate name (private link)."""
+
+    survey = response.version.survey
+    return {
+        "name": response.certificate_name,
+        "survey_label": survey.title,
+        "edition": _edition_label(survey),
+        "date_label": f"{response.submitted_at:%-d %B %Y}",
+        "site_label": site_url().split("://", 1)[-1],
+        "sample": False,
+    }
+
+
+def sample_certificate_context(survey) -> dict[str, Any]:
+    """The same certificate for a made-up person: what the survey page previews."""
+
+    return {
+        "name": SAMPLE_CERTIFICATE_NAME,
+        "survey_label": survey.title,
+        "edition": _edition_label(survey),
+        "date_label": f"{timezone.localdate():%-d %B %Y}",
+        "site_label": site_url().split("://", 1)[-1],
+        "sample": True,
+    }
+
+
+def certificate_document_html(certificate: dict[str, Any]) -> str:
+    return _document("surveys/certificate_document.html", {"certificate": certificate})
 
 
 def render_certificate(response: SurveyResponse) -> bytes:
-    """The A4 PDF of the card made out to ``certificate_name`` (the private email link)."""
+    """The A4 PDF of the certificate made out to ``certificate_name`` (the private email link)."""
 
-    tree = certificate_context(response)
-    digest = hashlib.sha256(tree["first_name"].encode()).hexdigest()[:16]
-    return _render(tree, "pdf", f"surveys:certificate:{response.pk}:{digest}:{tree['date_label']}")
+    certificate = certificate_context(response)
+    digest = hashlib.sha256(certificate["name"].encode()).hexdigest()[:16]
+    date_label = certificate["date_label"]
+    key = f"surveys:certificate:{CERTIFICATE_DESIGN}:{response.pk}:{digest}:{date_label}"
+    return _render(certificate_document_html(certificate), "pdf", key)
 
 
 def render(response: SurveyResponse, kind: str) -> bytes:
     tree = tree_context(response)
     key = f"surveys:tree:{response.share_id}:{kind}:{tree['first_name']}:{tree['date_label']}"
-    return _render(tree, kind, key)
+    return _render(document_html(tree), kind, key)
 
 
-def _render(tree: dict[str, str], kind: str, key: str) -> bytes:
+def _render(html: str, kind: str, key: str) -> bytes:
     canvas = CANVASES[kind]
     cached = cache.get(key)
     if cached:
         return cached
     try:
         body = banner_generator.render_document(
-            document_html(tree),
+            html,
             fmt=canvas.fmt,
             width=canvas.width,
             height=canvas.height,

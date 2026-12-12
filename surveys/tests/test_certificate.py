@@ -126,11 +126,7 @@ class SignedInTests(CertificateTestCase):
         self.assertNotIn('name="respondent_name"', body)
         self.assertNotIn("Used only for this purpose", body)
         self.assertNotIn("with a copy of your answers", body)
-        self.assertIn(
-            "For every response we'll plant a tree. We'll email you a certificate "
-            "with your name if you want.",
-            body,
-        )
+        self.assertIn("For every response we plant one tree.", body)
         box = re.search(r'<input[^>]*name="certificate"[^>]*>', body)
         assert box is not None
         self.assertIn('value="yes"', box[0])
@@ -161,7 +157,7 @@ class SignedInTests(CertificateTestCase):
         user = self.member(first_name="Ada", last_name="Lovelace")
         token = str(uuid.uuid4())
         thanks = self.submit(token=token, certificate="yes", certificate_name="Mallory")
-        self.assertContains(thanks, "We emailed you your tree certificate.")
+        self.assertContains(thanks, "We’ll email your tree certificate to your account address.")
         # A double submit stores nothing new and sends nothing new.
         self.submit(token=token, certificate="yes")
         saved = SurveyResponse.objects.get()
@@ -209,10 +205,12 @@ class SignedInTests(CertificateTestCase):
         self.assertNotContains(page, 'name="certificate"')
         self.assertNotRegex(page.content.decode(), r'name="certificate"\s')
         self.assertContains(page, "add an email address in your account settings")
-        thanks = self.submit(certificate="yes")
-        self.assertNotContains(thanks, "We emailed you")
+        self.assertNotContains(page, 'name="newsletter"')
+        thanks = self.submit(certificate="yes", newsletter="yes")
+        self.assertNotContains(thanks, "We’ll email your tree certificate")
         saved = SurveyResponse.objects.get()
         self.assertFalse(saved.certificate_requested)
+        self.assertFalse(saved.newsletter_requested)
         self.assertEqual(saved.certificate_name, "")
         self.assertFalse(_deliveries().exists())
 
@@ -226,36 +224,9 @@ class SignedOutTests(CertificateTestCase):
         self.assertEqual(saved.contact_email, "")
         self.assertFalse(_deliveries().exists())
 
-    def test_a_certificate_needs_an_address(self):
-        response = self.submit(certificate="yes", certificate_name="Ada")
-        self.assertContains(
-            response, "Enter your email so we can send your certificate", status_code=400
-        )
-        self.assertFalse(SurveyResponse.objects.exists())
-
-    def test_guest_certificate_carries_the_typed_name_inertly(self):
-        self.submit(
-            certificate="yes",
-            certificate_name="Ada *Lovelace* [x](https://x.invalid)",
-            contact_email="guest@example.invalid",
-        )
-        saved = SurveyResponse.objects.get()
-        self.assertEqual(saved.respondent_name, "")
-        context = _deliveries().get().context_data
-        self.assertIn("/surveys/syn-cert/confirm/", context["confirm_url"])
-        self.assertEqual(context["certificate_name"], r"Ada \*Lovelace\* \[x\](https://x.invalid)")
-        file, post = self.certificate_pdf()
-        self.assertEqual(file.status_code, 200)
-        self.assertIn("Lovelace", post.call_args.args[0]["html"])
-        # Newsletter consent is neither implied nor required.
-        self.assertFalse(saved.newsletter_requested)
-
-    def test_a_page_loaded_before_the_rename_still_posts_its_name(self):
-        self.submit(certificate="yes", respondent_name="Ada", contact_email="guest@example.invalid")
-        self.assertEqual(SurveyResponse.objects.get().certificate_name, "Ada")
-
     def test_certificate_links_cannot_be_forged_or_reused_elsewhere(self):
-        self.submit(certificate="yes", contact_email="guest@example.invalid")
+        self.member(first_name="Ada")
+        self.submit(certificate="yes")
         path = _path(_deliveries().get().context_data["certificate_url"])
         token = path.rstrip("/").rsplit("/", 1)[1]
         self.assertEqual(self.client.get(path[:-4] + "xyz/").status_code, 404)

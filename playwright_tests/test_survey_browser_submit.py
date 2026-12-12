@@ -8,11 +8,14 @@ dropdown (``country_combobox.js``) the way a respondent would.
 """
 
 import pytest
+from allauth.account.models import EmailAddress
+from community_base.mail.models import EmailDelivery
 from django.conf import settings
 from django.test import Client
 from django.urls import reverse
 from playwright.sync_api import Page, Route, expect
 
+from accounts.models import User
 from accounts.studio_test_support import make_studio_user
 from surveys import services
 from surveys.models import Survey, SurveyResponse, SurveyVersion
@@ -67,6 +70,49 @@ def test_respondent_submits_through_the_browser(page: Page, live_server) -> None
 
     expect(page.get_by_text("Synthetic thanks.")).to_be_visible()
     assert SurveyResponse.objects.get().answers == {"country": "Germany", "role": "ds"}
+
+
+def test_guest_signs_in_and_requests_a_certificate_in_the_same_browser(
+    page: Page, live_server
+) -> None:
+    survey = services.create_survey(slug="browser-attach", title="Browser survey")
+    services.save_draft(survey, DEFINITION)
+    services.publish(survey)
+    password = "a-sufficiently-long-browser-password-1"
+    user = User.objects.create_user(
+        username="survey-browser-member",
+        email="survey-browser@example.invalid",
+        password=password,
+        first_name="Ada",
+        last_name="Lovelace",
+    )
+    EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+
+    page.goto(f"{live_server.url}{reverse('surveys:take', args=[survey.slug])}")
+    _dismiss_consent(page)
+    _choose_country(page, "Germ", "Germany")
+    page.get_by_role("button", name="Submit answers").click()
+    edit_url = page.get_by_label("Private edit link").input_value()
+    page.locator("main").get_by_role("link", name="Sign in", exact=True).click()
+    page.locator("#id_login").fill(user.email)
+    page.locator("#id_password").fill(password)
+    page.get_by_role("button", name="Sign in", exact=True).click()
+
+    certificate = page.get_by_label("Email me my tree certificate")
+    expect(certificate).not_to_be_checked()
+    assert SurveyResponse.objects.get().user_id is None
+    certificate.check()
+    page.get_by_role("button", name="Save to my account").click()
+    expect(
+        page.get_by_text("Your answers are saved to your DataTalks.Club account.")
+    ).to_be_visible()
+    saved = SurveyResponse.objects.get()
+    assert saved.user_id == user.pk
+    delivery = EmailDelivery.objects.get(purpose="survey-tree")
+    assert delivery.context_data["certificate_name"] == "Ada Lovelace"
+
+    page.goto(edit_url)
+    expect(page.get_by_role("button", name="Save changes")).to_be_visible()
 
 
 def test_staff_preview_checks_answers_in_the_browser_and_stores_nothing(

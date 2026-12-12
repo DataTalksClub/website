@@ -5,17 +5,10 @@
   (the Open Graph PNG, the PDF page and the tree page on a desktop), stacked
   below it (the square PNG and phones).
 {% endcomment %}
+{% include "surveys/_tree_drawing_styles.html" %}
 .tree-card { border: var(--border-strong); display: grid; gap: 0; overflow: hidden; padding: 0; }
 .tree-card-art { border-bottom: var(--border-strong); display: flex; justify-content: center; padding: var(--space-4) var(--space-4) 0; position: relative; }
 .tree-card-badge { left: var(--space-4); position: absolute; top: var(--space-4); }
-.tree-card-drawing { color: var(--ink); display: block; max-height: 100%; }
-.tree-card-drawing path { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 5; }
-.tree-card-drawing .tree-canopy, .tree-card-drawing .tree-leaf { fill: var(--green-bright); }
-.tree-card-drawing .tree-glow { fill: var(--card); opacity: 0.3; stroke: none; }
-.tree-card-drawing .tree-curl { stroke: var(--green); }
-.tree-card-drawing .tree-trunk { fill: var(--olive); }
-.tree-card-drawing .tree-bark { stroke: var(--gold); }
-.tree-card-drawing .tree-sun { fill: var(--gold); }
 .tree-card-copy { align-content: center; display: grid; gap: var(--space-stack); justify-items: start; padding: var(--space-card); }
 .tree-card-brand { color: var(--green-text); }
 .tree-card-url { font-weight: 700; overflow-wrap: anywhere; }

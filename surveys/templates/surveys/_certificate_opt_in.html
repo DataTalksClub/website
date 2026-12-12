@@ -1,0 +1,17 @@
+{% if account_email %}
+  <div class="field">
+    {% with type="checkbox" name="certificate" value="yes" label="Email me my tree certificate" id_prefix="" label_prefix="label-" group="certificate" index=1 row_class="" %}
+      {% include "forms/_choice_row.html" with checked=certificate_checked %}
+    {% endwith %}
+    {% if not profile_name %}
+      <p class="field-hint">
+        <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">Add your full name in your account settings</a> to have it on the certificate.
+      </p>
+    {% endif %}
+  </div>
+{% else %}
+  <p class="field-hint">
+    To get a certificate by email,
+    <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">add an email address in your account settings</a> and reload this page.
+  </p>
+{% endif %}

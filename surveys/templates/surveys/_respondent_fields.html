@@ -1,85 +1,15 @@
-{% comment %}
-  The end of a survey: the tree, the optional certificate and the newsletter box.
-
-  For every response we plant a tree; the certificate (that tree, made out to
-  the respondent's name, as a PDF) is emailed only when the box is ticked.  The
-  box is never pre-ticked.
-
-  Signed in: just the sentence and the box.  The certificate carries the
-  profile's full name and goes to the account address, both taken
-  server-side, never from the form, and neither is printed here.  Only when
-  one is missing does a short hint link to the account settings (without a
-  name the certificate goes out unnamed; without an address the box is not
-  offered).
-  Signed out: an optional name (on the certificate only, never on the public
-  tree page) and an optional email address, which a certificate needs; both
-  come before the box, so the address it needs is already above it.  The
-  address also gets the one-click confirmation that creates or links the
-  account and saves the profile answers.  The newsletter box is separate and
-  counts only after a confirmation click; neither box needs the other.
-{% endcomment %}
 <h2 class="survey-section-title">Your tree</h2>
-<p>For every response we'll plant a tree. We'll email you a certificate with your name if you want.</p>
-{% if not respondent_user and not preview %}
-  <div class="field">
-    <label class="field-label" for="certificate_name">Name on the certificate (optional)</label>
-    <input
-      class="field-input{% if name_error %} is-invalid{% endif %}"
-      id="certificate_name"
-      name="certificate_name"
-      type="text"
-      maxlength="150"
-      autocomplete="name"
-      value="{{ name_value }}"
-      {% if name_error %}aria-invalid="true" aria-errormessage="certificate_name-error" aria-describedby="certificate_name-error"{% endif %}
-    >
-    {% if name_error %}
-      {% include "forms/_field_error.html" with error_id="certificate_name-error" message=name_error %}
-    {% endif %}
-  </div>
-  <div class="field">
-    <label class="field-label" for="contact_email">Email (optional)</label>
-    <p class="field-hint" id="contact-hint">
-      Needed for the certificate. One click confirms it and saves your answers to a free account.{% if contact.purpose == "results_testimonial" %} We'd also ask you about a testimonial here before publishing it.{% elif contact.purpose == "results_update" %} We'd also send you the results once.{% elif contact.purpose == "raffle" %} It also enters you in the prize draw.{% endif %}
-      Leave it empty to stay anonymous.
-    </p>
-    <input
-      class="field-input{% if contact_error %} is-invalid{% endif %}"
-      id="contact_email"
-      name="contact_email"
-      type="email"
-      autocomplete="email"
-      value="{{ contact_value }}"
-      aria-describedby="contact-hint{% if contact_error %} contact_email-error{% endif %}"
-      {% if contact_error %}aria-invalid="true" aria-errormessage="contact_email-error"{% endif %}
-    >
-    {% if contact_error %}
-      {% include "forms/_field_error.html" with error_id="contact_email-error" message=contact_error %}
-    {% endif %}
-  </div>
-{% endif %}
-{% if respondent_user and not account_email %}
-  <p class="field-hint" id="certificate-hint">
-    To get a certificate by email,
-    <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">add an email address in your account settings</a> and reload this page.
-  </p>
-{% else %}
-<div class="field">
-  {% with type="checkbox" name="certificate" value="yes" label="Email me my tree certificate" id_prefix="" label_prefix="label-" group="certificate" index=1 row_class="" %}
-    {% include "forms/_choice_row.html" with checked=certificate_checked %}
-  {% endwith %}
-  {% if respondent_user and not profile_name %}
-    <p class="field-hint" id="certificate-hint">
-      <a href="{% url 'account_settings' %}" target="_blank" rel="noopener">Add your full name in your account settings</a> to have it on the certificate.
-    </p>
-  {% endif %}
-</div>
+<p>For every response we plant one tree.</p>
+{% if respondent_user %}
+  {% include "surveys/_certificate_opt_in.html" %}
+{% elif not preview %}
+  <p>You can sign in or create a free account after submitting if you’d like a certificate.</p>
 {% endif %}
 {% if asks_newsletter %}
   <div class="field">
-    {% with type="checkbox" name="newsletter" value="yes" label="Also send me the weekly DataTalks.Club newsletter" id_prefix="" label_prefix="label-" group="newsletter" index=1 row_class="" %}
+    {% with type="checkbox" name="newsletter" value="yes" label="Send me the weekly DataTalks.Club newsletter" id_prefix="" label_prefix="label-" group="newsletter" index=1 row_class="" %}
       {% include "forms/_choice_row.html" with checked=newsletter_checked %}
     {% endwith %}
-    <p class="field-hint">Optional. {% if respondent_user %}We'll ask you to confirm first{% else %}It starts only after you confirm your email{% endif %}, and you can unsubscribe anytime.</p>
+    <p class="field-hint">Optional. We’ll ask you to confirm by email if needed. You can unsubscribe any time.</p>
   </div>
 {% endif %}

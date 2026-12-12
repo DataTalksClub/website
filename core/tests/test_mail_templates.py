@@ -519,6 +519,6 @@ class ButtonTests(SimpleTestCase):
         self.assertIn('href="https://e.x/c?a=1&amp;b=2"', rendered.body_html)
         # The button comes before the explanation and the thank-you.
         self.assertLess(
-            rendered.body_html.index("Confirm your email</a>"),
+            rendered.body_html.index("Confirm newsletter subscription</a>"),
             rendered.body_html.index("We planted a tree"),
         )

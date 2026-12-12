@@ -129,14 +129,11 @@ def find_editable(slug: str, token: str) -> SurveyResponse | None:
     )
 
 
-def update_response(response: SurveyResponse, answers: dict, contact_email: str) -> None:
-    """Edit in place: same row, same version, original submitted_at kept."""
-    contact = response.version.definition.get("contact") or {}
+def update_response(response: SurveyResponse, answers: dict) -> None:
+    """Edit answers in place without touching contact or account ownership."""
     response.answers = answers
-    response.contact_email = contact_email
-    response.contact_purpose = contact.get("purpose", "") if contact_email else ""
     response.updated_at = timezone.now()
-    response.save(update_fields=["answers", "contact_email", "contact_purpose", "updated_at"])
+    response.save(update_fields=["answers", "updated_at"])
 
 
 def aggregate(survey: Survey) -> dict:

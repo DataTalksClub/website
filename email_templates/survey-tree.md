@@ -6,9 +6,7 @@ optional_context: [confirm_url, confirm_note, greeting_name, certificate_url, ce
 
 Hi{% if greeting_name %} {{ greeting_name }}{% elif user_name %} {{ user_name }}{% endif %},
 {% if confirm_url %}
-One click left: please confirm your email.
-
-[Confirm your email]({{ confirm_url }}){: .button}
+[Confirm newsletter subscription]({{ confirm_url }}){: .button}
 
 {{ confirm_note }}
 {% endif %}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tree certificate · DataTalks.Club</title>
+<style>
+{{ design_system_css }}
+{% comment %}
+  The banner generator renders this document with JavaScript off and every
+  non-data: request blocked, so the design system's sheet and its Quicksand
+  face are inlined here (the same recipe as surveys/tree_document.html).
+{% endcomment %}
+@font-face { font-family: "Quicksand"; font-style: normal; font-weight: 300 700; src: url("{{ font_data_url }}") format("woff2"); }
+{% include "surveys/_certificate_styles.html" %}
+body.cert-document { box-sizing: border-box; display: grid; height: 100vh; margin: 0; padding: var(--space-6); }
+.cert-document .cert-frame, .cert-document .cert { height: 100%; }
+.cert-document .cert { aspect-ratio: auto; }
+</style>
+</head>
+<body class="band-lavender cert-document">
+{% include "surveys/_certificate.html" %}
+</body>
+</html>

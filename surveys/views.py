@@ -3,42 +3,46 @@
 A respondent who wants to change an answer later keeps a private link whose token is
 generated server-side and shown once; only its SHA-256 digest is stored.
 
-Signing up to fill in (issue #596): a signed-out visitor may sign in with a
-provider first, or leave an email address at the end; a signed-in respondent is
-not asked what their profile already holds. ``surveys.respondents`` owns what
-happens after the answers are stored; the tree page and its renders are
-``surveys.tree``.
+Signed-in respondents can request a tree certificate. A guest can submit first
+and then use standard account entry to attach their answers from the same
+browser. "Submit answers" is the primary action on the survey. The thank-you
+page confirms receipt and lets the respondent keep their private edit link.
 """
 
 import uuid
+from datetime import timedelta
+from urllib.parse import urlencode
 
 from django.contrib.auth import login
-from django.core.exceptions import ValidationError
-from django.core.validators import validate_email
+from django.db import transaction
 from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
 from django.http.request import QueryDict
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_safe
 
+from accounts.navigation import login_url_for_path
+from accounts.views.login import get_available_providers
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.countries import country_combobox_widget
 
 from . import respondents, services, tree
 from .definition import (
-    clean_contact,
     clean_submission,
     exclusive_values,
     is_country_question,
     is_free_entry_question,
     is_visible,
-    profile_questions,
     tally,
 )
 from .models import COMMUNITY_SERIES, Survey, SurveyResponse
 
 PUBLIC_MIN_COUNT = 5
+CONTINUATION_MAX_AGE = timedelta(days=1)
+CONTINUATION_SESSION_KEY = "survey-continuations"
+MAX_PENDING_CONTINUATIONS = 20
 
 
 def _private(response: HttpResponse) -> HttpResponse:
@@ -93,7 +97,6 @@ def _form_questions(definition, posted, errors, known=None):
     profile holds the answer) to that answer; those rows are marked and skipped.
     """
     known = known or {}
-    profile_ids = profile_questions(definition)
     rows = []
     answers: dict[str, list[str]] = {}
     for question in definition["questions"]:
@@ -119,7 +122,6 @@ def _form_questions(definition, posted, errors, known=None):
                 "country": country,
                 "suggest": suggest,
                 "known": question["id"] in known,
-                "to_profile": question["id"] in profile_ids,
                 "exclusive": exclusive_values(question),
                 "specify_value": "" if posted is None else posted.get(f"{key}_specify", ""),
                 "suggestions": [o["value"] for o in question["options"]] if suggest else [],
@@ -137,15 +139,12 @@ def _form_questions(definition, posted, errors, known=None):
     return rows
 
 
-def _error_items(questions, contact_error):
-    items = [
+def _error_items(questions):
+    return [
         {"field": f"{q['field']}-group", "message": f"{q['prompt']}: {q['error']}"}
         for q in questions
         if q["error"]
     ]
-    if contact_error:
-        items.append({"field": "contact_email", "message": contact_error})
-    return items
 
 
 def _prefill(definition, response) -> QueryDict:
@@ -161,25 +160,20 @@ def _prefill(definition, response) -> QueryDict:
         note = response.answers.get(f"{question['id']}.specify")
         if note:
             posted[f"q_{question['id']}_specify"] = str(note)
-    if response.contact_email:
-        posted["contact_email"] = response.contact_email
     return posted
 
 
-def render_form(request, survey, definition, *, posted, errors, contact_error, known=None, **extra):
+def render_form(request, survey, definition, *, posted, errors, known=None, **extra):
     """The take template, for a respondent (take, edit) or for staff (preview)."""
     questions = _form_questions(definition, posted, errors, known)
     context = {
         "survey": survey,
         "definition": definition,
+        # The made-up certificate the page previews: never a respondent's name.
+        "certificate_sample": tree.sample_certificate_context(survey),
         "questions": questions,
         "errors": errors,
-        "error_items": _error_items(questions, contact_error),
-        "contact": definition.get("contact"),
-        # A signed-in respondent is never shown an address field: their account
-        # address is used server-side. A posted form keeps exactly what was sent.
-        "contact_value": posted.get("contact_email", "") if posted is not None else "",
-        "contact_error": contact_error,
+        "error_items": _error_items(questions),
         # The version's frozen country list: what the dropdown offers is exactly
         # what the server accepts (equal to ordered_countries() when published).
         "country_options": next(
@@ -188,7 +182,7 @@ def render_form(request, survey, definition, *, posted, errors, contact_error, k
         "uses_combobox": any((q["country"] or q["suggest"]) and not q["known"] for q in questions),
         **extra,
     }
-    status = 400 if errors or contact_error else 200
+    status = 400 if errors else 200
     return _private(render(request, "surveys/take.html", context, status=status))
 
 
@@ -211,10 +205,9 @@ def take(request, slug):
             definition,
             posted=None,
             errors={},
-            contact_error="",
             known=known,
             token=uuid.uuid4(),
-            **_respondent_context(user, None, ""),
+            **_respondent_context(request, user),
         )
     posted = request.POST.copy()
     # What the profile already holds is the answer; the page did not ask it.
@@ -236,51 +229,41 @@ def take(request, slug):
         },
         posted,
     )
-    certificate = posted.get("certificate") == "yes"
-    name_error = ""
-    if user is None:
-        email, contact_error = _clean_email(posted)
-        # The name the signed-out respondent typed goes on their private
-        # certificate only; the public tree page stays nameless.  A page
-        # loaded before this field was renamed still posts respondent_name.
-        name = " ".join(
-            (posted.get("certificate_name") or posted.get("respondent_name") or "").split()
-        )
-        if len(name) > respondents.MAX_CERTIFICATE_NAME:
-            name_error = f"Use at most {respondents.MAX_CERTIFICATE_NAME} characters."
-        if certificate and not email and not contact_error:
-            contact_error = "Enter your email so we can send your certificate, or untick the box."
-    else:
-        # Never an address or a name from the form: the account's own.  An
-        # account with no address it can be mailed at is not offered the box.
-        address = respondents.account_address(user)
-        certificate = certificate and bool(address)
-        email = address if definition.get("contact") else ""
-        contact_error = ""
-        name = respondents.profile_full_name(user)
-    if errors or contact_error or name_error:
+    if errors:
         return render_form(
             request,
             survey,
             definition,
             posted=posted,
             errors=errors,
-            contact_error=contact_error,
             known=known,
             token=token,
-            **_respondent_context(user, posted, name_error),
+            **_respondent_context(request, user, posted),
         )
+    address = respondents.account_address(user)
+    certificate = bool(address) and posted.get("certificate") == "yes"
     newsletter = posted.get("newsletter") == "yes" and respondents.asks_newsletter(user)
-    response, edit_token = services.submit_response(
-        version,
-        token,
-        answers,
-        email,
-        newsletter_requested=newsletter,
-        certificate_requested=certificate,
-        certificate_name=name,
-    )
-    emailed = bool(edit_token) and respondents.after_submit(response, user, newsletter=newsletter)
+    with transaction.atomic():
+        response, edit_token = services.submit_response(
+            version,
+            token,
+            answers,
+            address if definition.get("contact") else "",
+            newsletter_requested=newsletter,
+            certificate_requested=certificate,
+            certificate_name=respondents.profile_full_name(user) if certificate else "",
+        )
+        newsletter_confirmation_sent = bool(
+            edit_token and user and respondents.after_submit(response, user)
+        )
+    continuation = {}
+    if edit_token and user is None:
+        pending = request.session.get(CONTINUATION_SESSION_KEY, [])
+        request.session[CONTINUATION_SESSION_KEY] = [
+            *pending[-(MAX_PENDING_CONTINUATIONS - 1) :],
+            str(response.share_id),
+        ]
+        continuation = _continuation_links(slug, response.share_id)
     # Rendered directly (not redirected) so the one-time link never goes through a URL.
     edit_url = (
         request.build_absolute_uri(reverse("surveys:edit", args=[slug, edit_token]))
@@ -296,45 +279,42 @@ def take(request, slug):
                 "message": definition.get("thanks", ""),
                 "edit_url": edit_url,
                 "repeat": edit_token is None,
-                "emailed": emailed,
-                "certificate_sent": emailed and response.certificate_requested,
-                "confirm_pending": emailed and user is None,
-                **_tree_page_context(response),
+                "newsletter_confirmation_sent": newsletter_confirmation_sent,
+                "certificate_sent": bool(edit_token and response.certificate_requested),
+                **continuation,
+                **_tree_page_context(response if edit_token else None),
             },
         )
     )
 
 
-def _respondent_context(user, posted, name_error: str) -> dict:
-    """The account part of the take page: who is answering and what the end asks."""
+def _continuation_links(slug, share_id):
+    path = reverse("surveys:continue", args=[slug, share_id])
+    return _auth_links(path)
+
+
+def _auth_links(path):
     return {
+        "sign_in_url": login_url_for_path(path),
+        "sign_up_url": f"{reverse('account_signup')}?{urlencode({'next': path})}",
+    }
+
+
+def _respondent_context(request, user, posted=None) -> dict:
+    """The account choices and the two independent opt-ins."""
+    context = {
         "respondent_user": user,
         "asks_newsletter": respondents.asks_newsletter(user),
-        # Signed in: the certificate's name and address, shown, not asked.
         "profile_name": respondents.profile_full_name(user),
         "account_email": respondents.account_address(user),
-        "name_value": (
-            posted.get("certificate_name") or posted.get("respondent_name") or ""
-            if posted is not None and user is None
-            else ""
-        ),
-        "name_error": name_error,
         "certificate_checked": posted is not None and posted.get("certificate") == "yes",
         "newsletter_checked": posted is not None and posted.get("newsletter") == "yes",
         "show_account_choice": user is None,
     }
-
-
-def _clean_email(posted) -> tuple[str, str]:
-    """A signed-out respondent's optional address: ``(email, error)``; blank is fine."""
-    value = (posted.get("contact_email") or "").strip()
-    if not value:
-        return "", ""
-    try:
-        validate_email(value)
-    except ValidationError:
-        return "", "Enter a valid email address or leave it blank."
-    return value.lower(), ""
+    if user is None:
+        path = request.path
+        context.update(providers=get_available_providers(path), **_auth_links(path))
+    return context
 
 
 def _tree_page_context(response: SurveyResponse | None) -> dict:
@@ -358,8 +338,48 @@ def thanks(request, slug):
 
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
+def continue_response(request, slug, share_id):
+    """Attach the submitted response after standard auth and an explicit POST."""
+    request.private_response_required = True
+    if str(share_id) not in request.session.get(CONTINUATION_SESSION_KEY, []):
+        raise Http404
+    response = get_object_or_404(
+        SurveyResponse.objects.select_related("version__survey"),
+        share_id=share_id,
+        version__survey__slug=slug,
+        submitted_at__gte=timezone.now() - CONTINUATION_MAX_AGE,
+    )
+    survey = response.version.survey
+    if survey.status == Survey.Status.DRAFT or not survey.live_version:
+        raise Http404
+    user = request.user if request.user.is_authenticated else None
+    if response.user_id is not None and (user is None or response.user_id != user.pk):
+        raise Http404
+
+    if request.method == "POST":
+        if user is None or request.POST.get("account") != str(user.pk):
+            raise Http404
+        if not respondents.attach_guest_response(
+            response.pk, user, request.POST.get("certificate") == "yes"
+        ):
+            raise Http404
+        return _private(redirect("surveys:continue", slug=slug, share_id=share_id))
+
+    context = {"survey": survey, **_tree_page_context(response)}
+    if response.user_id is not None:
+        context.update(attached=True, certificate_sent=response.certificate_requested)
+    elif user is None:
+        context.update(_continuation_links(slug, share_id))
+    else:
+        context.update(offer_attach=True, **_respondent_context(request, user))
+    return _private(render(request, "surveys/thanks.html", context))
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
 def edit(request, slug, token):
     """Respondent edits their own response. Every failure is the same 404."""
+    request.private_response_required = True
     response = services.find_editable(slug, token)
     if response is None:
         raise Http404
@@ -368,9 +388,6 @@ def edit(request, slug, token):
         status = 403 if request.method == "POST" else 200
         return _private(render(request, "surveys/closed.html", {"survey": survey}, status=status))
     definition = response.version.definition
-    # A response linked to an account keeps the account's address: the edit
-    # page neither shows nor accepts one.
-    contact_locked = response.user_id is not None
     if request.method != "POST":
         return render_form(
             request,
@@ -378,27 +395,19 @@ def edit(request, slug, token):
             definition,
             posted=_prefill(definition, response),
             errors={},
-            contact_error="",
             editing=True,
-            contact_locked=contact_locked,
         )
     answers, errors = clean_submission(definition, request.POST)
-    if contact_locked:
-        email, contact_error = response.contact_email, ""
-    else:
-        email, contact_error = clean_contact(definition, request.POST)
-    if errors or contact_error:
+    if errors:
         return render_form(
             request,
             survey,
             definition,
             posted=request.POST,
             errors=errors,
-            contact_error=contact_error,
             editing=True,
-            contact_locked=contact_locked,
         )
-    services.update_response(response, answers, email)
+    services.update_response(response, answers)
     return _private(
         render(
             request,
@@ -496,6 +505,7 @@ def confirm(request, slug, token):
     signed in, as the event "create my account" step does; an existing one is
     never signed in for the visitor.
     """
+    request.private_response_required = True
     response = respondents.response_for_token(slug, token)
     if response is None:
         return _private(render(request, "surveys/confirm.html", {"invalid": True}, status=404))

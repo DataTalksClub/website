@@ -207,6 +207,7 @@ class EditLinkTests(TestCase):
         self.assertIsNone(original.updated_at)
         form = self.client.get(path)
         self.assertContains(form, "Save changes")
+        self.assertNotContains(form, path.rstrip("/").rsplit("/", 1)[1])
         self.assertContains(form, 'value="3" checked')
         saved = self.client.post(path, {"q_role": "other", "q_other_text": "x", "q_mood": "5"})
         self.assertContains(saved, "Your changes were saved.")
@@ -237,7 +238,8 @@ class EditLinkTests(TestCase):
         self.assertEqual(bad.status_code, 400)
         self.assertContains(bad, "This question is required.", status_code=400)
         bad_mail = self.client.post(path, {"q_role": "ds", "contact_email": "nope"})
-        self.assertEqual(bad_mail.status_code, 400)
+        self.assertEqual(bad_mail.status_code, 200)
+        self.assertEqual(SurveyResponse.objects.get().contact_email, "")
         leak = self.client.post(path, {"q_role": "ds", "q_other_text": "hidden"})
         self.assertEqual(leak.status_code, 200)
         self.assertEqual(SurveyResponse.objects.get().answers, {"role": "ds"})
@@ -260,21 +262,21 @@ class EditLinkTests(TestCase):
         self.assertIsNone(row.edit_token_digest)
         self.assertIsNone(services.find_editable("syn-edit", ""))
 
-    def test_optional_address_is_on_the_response_with_its_purpose_and_stays_private(self):
-        page, path = self.submit(contact_email="Ann@Example.test")
-        row = SurveyResponse.objects.get()
+    def test_legacy_address_stays_private_and_unchanged_when_editing(self):
+        row, token = services.submit_response(
+            self.version, uuid.uuid4(), {"role": "ds"}, "ann@example.test"
+        )
+        path = reverse("surveys:edit", args=[self.survey.slug, token])
+        page = self.client.get(path)
+        self.assertNotContains(page, "ann@example.test")
+        self.assertNotContains(page, 'name="contact_email"')
+        self.assertNotIn("ann@example.test", str(services.aggregate(self.survey)))
+        self.assertEqual(services.aggregate(self.survey)["with_results_address"], 1)
+        self.client.post(path, {"q_role": "ds", "contact_email": "replacement@example.invalid"})
+        row.refresh_from_db()
         self.assertEqual(
             (row.contact_email, row.contact_purpose), ("ann@example.test", "results_update")
         )
-        self.assertNotContains(page, "ann@example.test")
-        self.assertNotIn("ann@example.test", str(row.answers))
-        self.assertNotIn("ann@example.test", str(services.aggregate(self.survey)))
-        self.assertEqual(services.aggregate(self.survey)["with_results_address"], 1)
-        # editable, and clearable
-        self.assertContains(self.client.get(path), "ann@example.test")
-        self.client.post(path, {"q_role": "ds", "contact_email": ""})
-        row.refresh_from_db()
-        self.assertEqual((row.contact_email, row.contact_purpose), ("", ""))
 
     def test_invalid_definition_contact_purpose_rejected(self):
         self.assertTrue(validate_definition({**DEFINITION, "contact": {"purpose": "newsletter"}}))

@@ -1,0 +1,36 @@
+{% comment %}
+  The tree planting certificate (one markup for three uses): the private A4 PDF
+  the respondent is emailed (surveys/certificate_document.html through the
+  banner generator), the sample preview on the survey page, and the sample PNG
+  and PDF the owner reviews.  The drawing is the share card's own
+  (surveys/_tree_drawing.html).
+
+  Context: ``certificate`` with ``name`` (the full recipient name), ``survey_label``,
+  ``edition`` (may be empty), ``date_label``, ``site_label`` and ``sample`` (True
+  for the preview: a stamp says so and the name is made up).  Styles:
+  surveys/_certificate_styles.html.
+{% endcomment %}
+<div class="cert-frame">
+  <article class="cert" aria-label="{% if certificate.sample %}Sample tree certificate for {{ certificate.name }}, a made-up name{% elif certificate.name %}Tree certificate for {{ certificate.name }}{% else %}Tree certificate{% endif %}">
+    <div class="cert-art band-mint" aria-hidden="true">
+      <span class="step-number step-number-3 cert-badge">+1</span>
+      {% include "surveys/_tree_drawing.html" %}
+    </div>
+    <div class="cert-body">
+      <p class="brand cert-brand">
+        {% include "core/_brand_mark.html" %}
+        <span class="brand-name">DataTalks.Club</span>
+      </p>
+      {% if certificate.sample %}<p class="chip chip-green chip-plain cert-stamp">Sample</p>{% endif %}
+      <p class="cert-kicker">Tree certificate</p>
+      {% if certificate.name %}
+        <p class="cert-lead">Thank you,</p>
+        <p class="cert-name{% if certificate.name|length > 34 %} cert-name-long{% elif certificate.name|length > 22 %} cert-name-medium{% endif %}">{{ certificate.name }}</p>
+        <p class="cert-text">for taking part in {{ certificate.survey_label }}{% if certificate.edition %} {{ certificate.edition }}{% endif %}. <strong class="cert-brand-text">DataTalks.Club</strong> will plant one tree in your name.</p>
+      {% else %}
+        <p class="cert-text cert-text-lead">Thank you for taking part in {{ certificate.survey_label }}{% if certificate.edition %} {{ certificate.edition }}{% endif %}. <strong class="cert-brand-text">DataTalks.Club</strong> will plant one tree.</p>
+      {% endif %}
+      <p class="cert-foot">{{ certificate.date_label }} · {{ certificate.site_label }}</p>
+    </div>
+  </article>
+</div>

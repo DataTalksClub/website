@@ -4,10 +4,10 @@ A survey keeps an editable draft definition and an append-only list of frozen
 published versions. A response belongs to the version it was answered against
 and never carries an IP address or user agent; guests are never given a
 fabricated identity.  A response is anonymous unless its respondent chose
-otherwise: a signed-in respondent's response is linked to their account, and a
-signed-out respondent who leaves an email address is linked to the account that
-address resolves to once they click the confirmation link we email them
-(issue #596).  Profile answers then go to that account's profile.
+otherwise. A signed-in respondent's answers are linked to their account.
+Guests can attach their answers later from the browser they submitted from.
+Previously issued confirmation links still attach answers via the original
+email address.
 """
 
 import uuid
@@ -84,7 +84,7 @@ class SurveyResponse(models.Model):
     contact_email = models.EmailField(blank=True, default="")
     contact_purpose = models.CharField(max_length=20, blank=True, default="")
     # The respondent's account: set at once for a signed-in respondent, and on
-    # the confirmation click for an address left by a signed-out one.
+    # the continuation or email confirmation for a guest.
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -98,7 +98,7 @@ class SurveyResponse(models.Model):
     respondent_name = models.CharField(max_length=60, blank=True, default="")
     # The newsletter box was ticked; it counts only after the confirmation click.
     newsletter_requested = models.BooleanField(default=False)
-    # When the emailed confirmation link was clicked (signed-out respondents).
+    # When a guest response was attached or its legacy email link confirmed.
     confirmed_at = models.DateTimeField(null=True, blank=True)
     # The respondent ticked "Email me my tree certificate" (never pre-ticked).
     certificate_requested = models.BooleanField(default=False)

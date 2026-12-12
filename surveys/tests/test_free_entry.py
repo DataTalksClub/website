@@ -7,6 +7,7 @@ Synthetic definitions only: the 2026 questionnaire lives outside the repository.
 import json
 import uuid
 
+from django.http import QueryDict
 from django.test import TestCase
 from django.urls import reverse
 
@@ -158,6 +159,61 @@ class SpecifyTests(TestCase):
         box = [i for i in edit.inputs if i.get("name") == "q_status_specify"][0]
         self.assertEqual(box["value"], "Founder")
 
+    def test_checkbox_write_in_asks_for_commas_and_radio_keeps_its_wording(self):
+        multiple = {**SPECIFY_QUESTION, "id": "tools", "type": "multiple", "max_choices": 2}
+        survey = services.create_survey(slug="syn-commas", title="Synthetic")
+        services.save_draft(survey, {"questions": [multiple, SPECIFY_QUESTION]})
+        services.publish(survey)
+        url = reverse("surveys:take", args=["syn-commas"])
+        parser = _parse(self.client.get(url))
+        boxes = {i["name"]: i for i in parser.inputs if i.get("name", "").endswith("_specify")}
+        self.assertEqual(boxes["q_tools_specify"]["placeholder"], "Separate entries with commas")
+        self.assertEqual(
+            boxes["q_tools_specify"]["aria-label"],
+            "Other: separate entries with commas (optional)",
+        )
+        self.assertEqual(boxes["q_status_specify"]["placeholder"], "Please specify (optional)")
+        self.assertEqual(boxes["q_status_specify"]["aria-label"], "Other: please specify")
+
+    def test_comma_separated_write_in_round_trips_and_is_not_an_extra_pick(self):
+        import re
+
+        multiple = {**SPECIFY_QUESTION, "id": "tools", "type": "multiple", "max_choices": 1}
+        definition = {"questions": [multiple]}
+        answers, errors = clean_submission(
+            definition,
+            QueryDict("q_tools=other&q_tools_specify=+dbt,++Airflow+,+Spark+"),
+        )
+        self.assertEqual(errors, {})
+        # Serialization is unchanged: one picked option, the text stored verbatim (trimmed).
+        self.assertEqual(answers, {"tools": ["other"], "tools.specify": "dbt,  Airflow , Spark"})
+        # The up-to-N contract still counts picked options, never the write-in entries.
+        _, errors = clean_submission(definition, QueryDict("q_tools=ft&q_tools=other"))
+        self.assertIn("tools", errors)
+
+        survey = services.create_survey(slug="syn-commas-rt", title="Synthetic")
+        services.save_draft(survey, definition)
+        services.publish(survey)
+        url = reverse("surveys:take", args=["syn-commas-rt"])
+        page = self.client.post(
+            url,
+            {
+                "q_tools": ["other"],
+                "q_tools_specify": "dbt, Airflow",
+                "submission_token": str(uuid.uuid4()),
+            },
+        )
+        self.assertEqual(SurveyResponse.objects.get().answers["tools.specify"], "dbt, Airflow")
+        path = re.search(
+            r">https?://[^/<]+(/surveys/[^<]+/edit/[^<]+/)</textarea>", page.content.decode()
+        ).group(1)
+        box = [
+            i for i in _parse(self.client.get(path)).inputs if i.get("name") == "q_tools_specify"
+        ]
+        self.assertEqual(box[0]["value"], "dbt, Airflow")
+        self.client.post(path, {"q_tools": ["other"], "q_tools_specify": "dbt, Spark"})
+        self.assertEqual(SurveyResponse.objects.get().answers["tools.specify"], "dbt, Spark")
+
 
 SECTIONED = {
     "contact": {"purpose": "results_testimonial"},
@@ -204,11 +260,7 @@ class SectionAndContactTests(TestCase):
         from accounts.models import User
 
         anonymous = _parse(self.client.get(self.url))
-        email = [i for i in anonymous.inputs if i.get("name") == "contact_email"][0]
-        self.assertEqual(email.get("value", ""), "")
-        self.assertContains(
-            self.client.get(self.url), "ask you about a testimonial here before publishing it"
-        )
+        self.assertNotIn("contact_email", {i.get("name") for i in anonymous.inputs})
         member = User.objects.create_user(username="s@example.invalid", email="s@example.invalid")
         self.client.force_login(member)
         page = self.client.get(self.url)

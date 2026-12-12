@@ -28,14 +28,19 @@
   .survey-scale { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .survey-scale .form-check { min-width: 2.75rem; }
   .survey-preview-notice { margin-bottom: var(--space-6); }
+  {% include "surveys/_certificate_styles.html" %}
+  .survey-certificate-sample { margin: 0 0 var(--space-6); }
+  .survey-certificate-sample figcaption { margin-top: var(--space-2); }
   .cmp-form .survey-specify { margin: var(--space-1) 0 var(--space-2) calc(var(--space-6) + var(--space-1)); width: calc(100% - var(--space-6) - var(--space-1)); }
   .survey-specify[hidden] { display: none; }
   .cmp-form .survey-section-title { margin: 0 0 var(--space-4); padding-top: var(--space-5); border-top: var(--seam); }
   .survey-section-title[hidden] { display: none; }
   {% if uses_combobox %}{% include "forms/_country_combobox_styles.html" %}{% endif %}
-  {% if show_account_choice %}{% include "account/_entrance_styles.html" %}{% endif %}
-  .survey-account { margin-bottom: var(--space-6); }
-  .survey-account .provider-choices { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+  {% if show_account_choice %}
+    {% include "account/_entrance_styles.html" %}
+    {% include "account/_auth_card_styles.html" %}
+    .survey-account { margin-bottom: var(--space-6); }
+  {% endif %}
 {% endblock %}
 {% block notice %}
   {% if preview %}
@@ -48,19 +53,17 @@
       {% endif %}
     </div>
   {% endif %}
+  {% if certificate_sample and not editing and not preview_state %}
+    <figure class="survey-certificate-sample">
+      {% include "surveys/_certificate.html" with certificate=certificate_sample %}
+      <figcaption class="fineprint">A sample with a made-up name. {% if respondent_user %}You can request your own at the end.{% else %}Members who sign in can request their own.{% endif %}</figcaption>
+    </figure>
+  {% endif %}
   {% if show_account_choice and not preview_state %}
-    {% comment %}
-      Signing up to fill in (issue #596).  The provider buttons are forms of
-      their own, so they sit above the survey form rather than inside it; each
-      returns here signed in.  The page's one primary action stays Submit.
-    {% endcomment %}
-    <section class="card survey-account" aria-labelledby="survey-account-heading">
-      <h2 id="survey-account-heading">Save your answers to your profile</h2>
-      <p>
-        Sign in and we won't ask what your profile already says. No account? The same
-        buttons create one. You can also stay anonymous.
-      </p>
-      {% include "account/_social_provider_choices.html" with provider_list=account_entry.providers provider_url_mode="provided" %}
+    <section class="card auth-panel survey-account" aria-labelledby="survey-account-heading">
+      <h2 id="survey-account-heading">Already a community member?</h2>
+      <p class="auth-lede"><a href="{{ sign_in_url }}">Sign in</a> to keep your answers and get a tree certificate. New here? <a href="{{ sign_up_url }}">Create a free account</a>. You can also take the survey without an account.</p>
+      {% include "account/_social_provider_choices.html" with provider_list=providers provider_url_mode="provided" provider_container_class="auth-choices" %}
     </section>
   {% endif %}
 {% endblock %}
@@ -76,7 +79,7 @@
   {% if error_items %}
     {% include "forms/_error_summary.html" with heading_id="survey-errors" title="Check the highlighted questions" items=error_items %}
   {% endif %}
-  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% elif respondent_user %}You are signed in, so your answers are linked to your account. We never store your IP address with them.{% else %}Your answers stay anonymous unless you sign in or leave your email at the end. We never store your IP address with them.{% endif %}</p>
+  <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required. {% if editing %}You are editing your own answers. Keep this page's link private.{% elif respondent_user %}You are signed in, so your answers are linked to your account. We never store your IP address with them.{% else %}Your answers stay anonymous unless you save them to your account. We never store your IP address with them.{% endif %}</p>
   {% for q in questions %}
     {% if q.section %}<h2 class="survey-section-title"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>{{ q.section }}</h2>{% endif %}
     {% if q.known %}
@@ -84,7 +87,6 @@
       <div class="survey-q field" id="{{ q.field }}-group"{% if q.show_if %} data-show-if="q_{{ q.show_if.question }}" data-show-values="{{ q.show_if.equals|join:'|' }}"{% endif %}{% if not q.visible %} hidden{% endif %}>
         <label class="field-label" for="{{ q.field }}">{{ q.prompt }}{% if q.required %} {% include "forms/_required_mark.html" %}{% endif %}</label>
         {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}
-        {% if q.to_profile and not preview %}{% include "surveys/_to_profile_hint.html" %}{% endif %}
         {% comment %}The design system's .field is a grid, which would pin the absolute panel to the field's top; the plain wrapper keeps it under the input.{% endcomment %}
         <div class="country-combobox-field">
           {{ q.country_input }}
@@ -97,7 +99,6 @@
       <legend>{{ q.prompt }}{% if q.required %} {% include "forms/_required_mark.html" %}{% endif %}</legend>
       {% if q.limit_hint %}<p class="field-hint">Choose up to {{ q.max_choices }}.</p>{% endif %}
       {% if q.help %}<p class="field-hint">{{ q.help }}</p>{% endif %}
-      {% if q.to_profile and not preview %}{% include "surveys/_to_profile_hint.html" %}{% endif %}
       {% if q.type == "single" or q.type == "multiple" %}
         {% with name=q.field id_prefix="" label_prefix="label-" group=q.field row_class="" %}
         {% if q.type == "single" %}{% firstof "radio" as type %}{% else %}{% firstof "checkbox" as type %}{% endif %}
@@ -105,7 +106,7 @@
           {% with value=o.value label=o.label index=forloop.counter %}
             {% if o.value in q.selected %}{% include "forms/_choice_row.html" with checked=True %}{% else %}{% include "forms/_choice_row.html" with checked=False %}{% endif %}
             {% if o.specify %}
-              <input class="field-input survey-specify" name="{{ q.field }}_specify" type="text" maxlength="300" value="{{ q.specify_value }}" placeholder="Please specify (optional)" aria-label="{{ o.label }}: please specify" data-specify-for="{{ q.field }}" data-specify-value="{{ o.value }}">
+              <input class="field-input survey-specify" name="{{ q.field }}_specify" type="text" maxlength="300" value="{{ q.specify_value }}"{% if q.type == "multiple" %} placeholder="Separate entries with commas" aria-label="{{ o.label }}: separate entries with commas (optional)"{% else %} placeholder="Please specify (optional)" aria-label="{{ o.label }}: please specify"{% endif %} data-specify-for="{{ q.field }}" data-specify-value="{{ o.value }}">
             {% endif %}
           {% endwith %}
         {% endfor %}
@@ -134,14 +135,6 @@
   {% endfor %}
   {% if not editing %}
     {% include "surveys/_respondent_fields.html" %}
-  {% endif %}
-  {% if contact and editing and not contact_locked or contact and preview %}
-    <div class="field">
-      <label class="field-label" for="contact_email">{{ contact.label|default:"Email (optional)" }}</label>
-      <p class="field-hint" id="contact-hint">Optional. Used only for this purpose: {% if contact.purpose == "raffle" %}the prize draw{% elif contact.purpose == "results_testimonial" %}sending you the results once and, if you said yes to a testimonial, asking you about it before anything is published{% else %}sending you the results once{% endif %}. Never shown publicly and never added to a mailing list.</p>
-      <input class="field-input{% if contact_error %} is-invalid{% endif %}" id="contact_email" name="contact_email" type="email" autocomplete="email" aria-describedby="contact-hint{% if contact_error %} contact_email-error{% endif %}" value="{{ contact_value }}"{% if contact_error %} aria-invalid="true" aria-errormessage="contact_email-error"{% endif %}>
-      {% if contact_error %}{% include "forms/_field_error.html" with error_id="contact_email-error" message=contact_error %}{% endif %}
-    </div>
   {% endif %}
   <div class="cmp-form-actions">{% if preview %}{% include "core/_button.html" with tag="button" type="submit" label="Check answers" variant="primary" %}{% elif editing %}{% include "core/_button.html" with tag="button" type="submit" label="Save changes" variant="primary" %}{% else %}{% include "core/_button.html" with tag="button" type="submit" label="Submit answers" variant="primary" %}{% endif %}</div>
 </form>

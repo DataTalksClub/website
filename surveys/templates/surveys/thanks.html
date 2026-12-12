@@ -1,6 +1,6 @@
 {% extends "public/text_page.html" %}
 {% block document_title %}<title>Thank you · {{ survey.title }}</title>{% endblock %}
-{% block robots %}<meta name="robots" content="noindex"><meta name="referrer" content="no-referrer">{% endblock %}
+{% block robots %}<meta name="robots" content="noindex">{% endblock %}
 {% block page_styles %}
   {% if tree %}{% include "surveys/_tree_card_styles.html" %}{% endif %}
   .survey-tree-links { margin-top: var(--space-3); }
@@ -8,16 +8,42 @@
 {% block title %}Thank you{% endblock %}
 {% block content %}
 <p>{{ message|default:"Your answers were recorded." }}</p>
-{% if confirm_pending %}
-  {% if certificate_sent %}
-    {% include "core/_callout.html" with tone="info" role="status" title="Check your inbox" message="We emailed you your tree certificate. Click Confirm in that email to save your answers to your profile." %}
-  {% else %}
-    {% include "core/_callout.html" with tone="info" role="status" title="Check your inbox" message="Click Confirm in the email we sent you to save your answers to your profile." %}
-  {% endif %}
-{% elif certificate_sent %}
-  <p>We emailed you your tree certificate.</p>
-{% elif emailed %}
-  <p>Check your inbox: we emailed you a link to confirm your newsletter subscription.</p>
+{% if attached %}
+  <p>Your answers are saved to your DataTalks.Club account.</p>
+{% endif %}
+{% if certificate_sent %}
+  <p>We’ll email your tree certificate to your account address.</p>
+{% endif %}
+{% if newsletter_confirmation_sent %}
+  <p>Check your inbox for a link to confirm your newsletter subscription.</p>
+{% endif %}
+{% if edit_url %}
+  <section>
+    <h2>Private edit link</h2>
+    <p>Copy this link before you leave. Anyone with it can edit your answers.</p>
+    <p><textarea class="field-input" readonly rows="3" aria-label="Private edit link" onclick="this.select()" style="word-break:break-all">{{ edit_url }}</textarea></p>
+  </section>
+{% elif repeat %}
+  <p class="field-hint">This submission was already recorded. Your private edit link was shown the first time.</p>
+{% endif %}
+{% if sign_in_url %}
+  <section>
+    <h2>Get your tree certificate</h2>
+    <p><a href="{{ sign_in_url }}">Sign in</a> or <a href="{{ sign_up_url }}">create a free account</a> in this browser to request a certificate and save these answers to your account.</p>
+  </section>
+{% elif offer_attach %}
+  <section>
+    <h2>Save your answers to your account</h2>
+    {% if account_email %}<p>You’re signed in as {{ account_email }}.</p>{% endif %}
+    <form method="post" class="cmp-form">
+      {% csrf_token %}
+      <input type="hidden" name="account" value="{{ respondent_user.pk }}">
+      {% include "surveys/_certificate_opt_in.html" %}
+      <div class="cmp-form-actions">
+        {% include "core/_button.html" with tag="button" type="submit" label="Save to my account" variant="primary" %}
+      </div>
+    </form>
+  </section>
 {% endif %}
 {% if tree %}
   <section>
@@ -25,14 +51,5 @@
     <p>For every response we plant one tree. This one is yours: share it so more people plant one too.</p>
     {% include "surveys/_tree_share.html" %}
   </section>
-{% endif %}
-{% if edit_url %}
-  <section>
-    <h2>Want to change an answer later?</h2>
-    <p>Save this private link. Anyone who has it can edit your answers, so do not share it. We show it only once and cannot look it up for you. No email is needed.</p>
-    <p><textarea class="field-input" readonly rows="3" aria-label="Private edit link" onclick="this.select()" style="word-break:break-all">{{ edit_url }}</textarea></p>
-  </section>
-{% elif repeat %}
-  <p class="field-hint">This submission was already recorded. Your private edit link was shown the first time.</p>
 {% endif %}
 {% endblock %}

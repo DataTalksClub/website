@@ -11,7 +11,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from accounts.navigation import course_studio_required
 
 from . import services
-from .definition import clean_contact, clean_submission, resolve_definition
+from .definition import clean_submission, resolve_definition
 from .models import Survey
 from .views import render_form
 
@@ -119,7 +119,6 @@ def survey_preview(request, slug):
             {"questions": []},
             posted=None,
             errors={},
-            contact_error="",
             preview_state="empty",
             **preview,
         )
@@ -131,25 +130,20 @@ def survey_preview(request, slug):
             {"questions": [], "intro": draft.get("intro", "")},
             posted=None,
             errors={},
-            contact_error="",
             preview_state="invalid",
             draft_problems=[{"field": "", "message": p} for p in problems],
             **preview,
         )
     definition = resolve_definition(draft)
     if request.method != "POST":
-        return render_form(
-            request, survey, definition, posted=None, errors={}, contact_error="", **preview
-        )
+        return render_form(request, survey, definition, posted=None, errors={}, **preview)
     _answers, errors = clean_submission(definition, request.POST)
-    _email, contact_error = clean_contact(definition, request.POST)
     return render_form(
         request,
         survey,
         definition,
         posted=request.POST,
         errors=errors,
-        contact_error=contact_error,
-        preview_checked=not errors and not contact_error,
+        preview_checked=not errors,
         **preview,
     )

@@ -38,20 +38,10 @@
          content ground: the heading, then the ways in, then the small print.
          The card owns the whole decision, so nothing floats under it. */
       .auth-shell {
-        max-width: calc(27rem + 2 * var(--shell-gutter));
+        max-width: calc(var(--auth-entry-width) + 2 * var(--shell-gutter));
       }
 
       {% include "account/_auth_card_styles.html" %}
-
-      .auth-panel {
-        padding: var(--space-6);
-      }
-
-      @media (max-width: 47.99rem) {
-        .auth-panel {
-          padding: var(--space-5) var(--space-4);
-        }
-      }
 
       {% block auth_styles %}
       {% endblock %}

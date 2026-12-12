@@ -181,6 +181,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.views.results_slash_redirect": PERMANENT_REDIRECT,
     "surveys.views.take": PRIVATE_DYNAMIC,
     "surveys.views.thanks": PRIVATE_DYNAMIC,
+    "surveys.views.continue_response": PRIVATE_DYNAMIC,
     "surveys.views.edit": PRIVATE_DYNAMIC,
     "surveys.views.results": PRIVATE_DYNAMIC,
     "surveys.views.confirm": PRIVATE_DYNAMIC,

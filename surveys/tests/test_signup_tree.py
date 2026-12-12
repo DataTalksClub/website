@@ -7,13 +7,17 @@ import re
 import uuid
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
 
 from allauth.account.models import EmailAddress
 from community_base.mail.models import EmailDelivery
-from django.test import TestCase, override_settings
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import User
+from accounts.tests.provider_fixtures import ALL_PROVIDERS, configure_site_providers
 from courses.models.learner_profile import ensure_learner_profile
 from surveys import respondents, services, tree
 from surveys.definition import clean_submission, validate_definition
@@ -92,8 +96,22 @@ def _post(**values):
     return data
 
 
+# The "goes to your profile" hint was removed for every question and respondent.
+PROFILE_HINT_COPY = (
+    "Fills in this field",
+    "in your profile",
+    "Goes to your profile",
+    "Can fill in this field",
+)
+
+
 @override_settings(BANNER_GENERATOR_URL="https://renderer.example.invalid/")
 class FlowTestCase(TestCase):
+    def assertNoProfileHint(self, page):
+        text = page.content.decode() if hasattr(page, "content") else page
+        for copy in PROFILE_HINT_COPY:
+            self.assertNotIn(copy, text)
+
     def setUp(self):
         self.survey = services.create_survey(slug="syn-tree", title="Synthetic Survey")
         services.save_draft(self.survey, DEFINITION)
@@ -112,14 +130,35 @@ class FlowTestCase(TestCase):
 
 
 class SignedOutTests(FlowTestCase):
-    def test_page_offers_sign_in_email_and_newsletter(self):
-        body = self.client.get(self.url).content.decode()
-        self.assertIn("Save your answers to your profile", body)
-        self.assertIn('name="contact_email"', body)
-        self.assertIn('name="newsletter"', body)
-        self.assertIn("Goes to your profile too, if you sign in or confirm your email.", body)
-        self.assertIn('data-exclusive="none"', body)
-        self.assertNotIn('name="newsletter" value="yes" checked', body)
+    def test_guest_sees_the_plain_country_question_without_profile_language(self):
+        page = self.client.get(self.url)
+        self.assertContains(page, 'name="q_country"')
+        self.assertContains(page, "country_combobox.js")
+        self.assertNoProfileHint(page)
+
+    def test_page_uses_the_standard_auth_choices_and_asks_no_guest_contact(self):
+        cache.delete("available_providers")
+        self.addCleanup(cache.delete, "available_providers")
+        configure_site_providers(*ALL_PROVIDERS)
+
+        page = self.client.get(self.url)
+        self.assertTemplateUsed(page, "account/_auth_card_styles.html")
+        self.assertTemplateUsed(page, "account/_social_provider_choices.html")
+        self.assertContains(page, 'class="auth-choices"')
+        self.assertContains(page, "Already a community member?")
+        self.assertContains(page, "to keep your answers and get a tree certificate. New here?")
+        for provider, name in ALL_PROVIDERS:
+            self.assertContains(page, f"Continue with {name}")
+            self.assertContains(page, f"/accounts/{provider}/login/?next=%2Fsurveys%2Fsyn-tree%2F")
+        self.assertContains(page, 'data-exclusive="none"')
+        for field in (
+            "contact_email",
+            "respondent_name",
+            "certificate_name",
+            "certificate",
+            "newsletter",
+        ):
+            self.assertNotContains(page, f'name="{field}"')
 
     def test_no_email_stays_anonymous_and_still_gets_a_tree(self):
         response = self.submit(certificate_name="Ada")
@@ -134,36 +173,43 @@ class SignedOutTests(FlowTestCase):
         self.assertContains(response, "I planted one tree together with")
         self.assertContains(response, f"/surveys/syn-tree/tree/{saved.share_id}/pdf/")
 
-    def test_email_sends_one_tree_email_and_creates_nothing_until_confirmed(self):
-        response = self.submit(contact_email="New@Example.com", newsletter="yes")
-        self.assertContains(response, "Check your inbox")
-        saved = SurveyResponse.objects.get()
-        self.assertEqual(saved.contact_email, "new@example.com")
-        self.assertEqual(saved.contact_purpose, "results_testimonial")
-        self.assertTrue(saved.newsletter_requested)
-        self.assertIsNone(saved.user)
-        self.assertFalse(User.objects.filter(email="new@example.com").exists())
-        delivery = _delivery()
-        self.assertEqual(delivery.recipient_email, "new@example.com")
-        context = delivery.context_data
-        self.assertIn("/surveys/syn-tree/confirm/", context["confirm_url"])
-        self.assertIn("newsletter", context["confirm_note"])
-        self.assertIn("your country", context["confirm_note"])
-        self.assertTrue(context["tree_image_url"].endswith(f"/tree/{saved.share_id}/png/"))
-        # No copy of the answers is promised or sent; no certificate was asked for.
-        self.assertNotIn("answers_summary", context)
-        self.assertEqual(context["certificate_url"], "")
-
-    def test_confirm_page_get_changes_nothing_post_creates_the_account(self):
-        self.submit(
-            contact_email="new@example.com",
+    def test_forged_contact_and_consent_are_ignored(self):
+        page = self.submit(
+            contact_email="other@example.invalid",
+            certificate_name="Ada",
             newsletter="yes",
             certificate="yes",
+        )
+        self.assertContains(page, "Get your tree certificate")
+        saved = SurveyResponse.objects.get()
+        self.assertEqual(
+            (saved.contact_email, saved.contact_purpose, saved.certificate_name), ("", "", "")
+        )
+        self.assertFalse(saved.newsletter_requested)
+        self.assertFalse(saved.certificate_requested)
+        self.assertFalse(EmailDelivery.objects.exists())
+
+
+class LegacyConfirmationTests(FlowTestCase):
+    def legacy_confirmation(self, email, **extra):
+        # The response and email link predate the account-only survey.
+        response, _ = services.submit_response(
+            self.survey.live_version, uuid.uuid4(), {"country": "Germany"}, email, **extra
+        )
+        return reverse(
+            "surveys:confirm", args=[self.survey.slug, respondents.confirmation_token(response)]
+        )
+
+    def test_confirm_page_get_changes_nothing_post_creates_the_account(self):
+        path = self.legacy_confirmation(
+            "new@example.com",
+            newsletter_requested=True,
+            certificate_requested=True,
             certificate_name="Ada Lovelace",
         )
-        path = _confirm_path(_delivery().context_data["confirm_url"])
         page = self.client.get(path)
         self.assertContains(page, "Confirm my email")
+        self.assertNotContains(page, path.rstrip("/").rsplit("/", 1)[1])
         self.assertFalse(User.objects.filter(email="new@example.com").exists())
 
         done = self.client.post(path)
@@ -191,8 +237,7 @@ class SignedOutTests(FlowTestCase):
         profile = ensure_learner_profile(member)
         profile.country = "France"
         profile.save()
-        self.submit(contact_email="member@example.com", newsletter="yes")
-        path = _confirm_path(_delivery().context_data["confirm_url"])
+        path = self.legacy_confirmation("member@example.com", newsletter_requested=True)
         done = self.client.post(path)
         self.assertContains(done, "linked to your DataTalks.Club account")
         member.refresh_from_db()
@@ -202,15 +247,157 @@ class SignedOutTests(FlowTestCase):
         self.assertTrue(EmailAddress.objects.get(user=member).verified)
 
     def test_a_forged_or_tampered_link_is_404(self):
-        self.submit(contact_email="new@example.com")
-        path = _confirm_path(_delivery().context_data["confirm_url"])
+        path = self.legacy_confirmation("new@example.com")
         self.assertEqual(self.client.get(path[:-4] + "xyz/").status_code, 404)
         other = reverse("surveys:confirm", args=["syn-tree", "not-a-token"])
         self.assertEqual(self.client.post(other).status_code, 404)
 
 
-def _confirm_path(url):
-    return "/" + url.split("://", 1)[1].split("/", 1)[1]
+class GuestContinuationTests(FlowTestCase):
+    PASSWORD = "a-sufficiently-long-survey-password-1"
+
+    def begin(self):
+        thanks = self.submit()
+        response = SurveyResponse.objects.latest("submitted_at")
+        path = reverse("surveys:continue", args=[self.survey.slug, response.share_id])
+        self.assertContains(thanks, thanks.context["sign_in_url"])
+        self.assertContains(thanks, thanks.context["sign_up_url"])
+        return thanks, response, path
+
+    def test_password_sign_in_and_explicit_certificate_attach_once(self):
+        member = User.objects.create_user(
+            username="survey-member",
+            email="survey-member@example.invalid",
+            password=self.PASSWORD,
+        )
+        profile = ensure_learner_profile(member)
+        profile.certificate_name = "Augusta Ada King"
+        profile.save()
+        EmailAddress.objects.create(user=member, email=member.email, primary=True, verified=True)
+
+        thanks, response, path = self.begin()
+        page = self.client.post(
+            thanks.context["sign_in_url"],
+            {"login": member.email, "password": self.PASSWORD, "next": path},
+            follow=True,
+        )
+        self.assertContains(page, "Save to my account")
+        self.assertContains(page, member.email)
+        certificate = re.search(r'<input[^>]*name="certificate"[^>]*>', page.content.decode())
+        self.assertIsNotNone(certificate)
+        self.assertNotIn("checked", certificate[0])
+        response.refresh_from_db()
+        self.assertIsNone(response.user_id)
+        self.assertFalse(EmailDelivery.objects.exists())
+        self.assertEqual(self.client.post(path, {"account": member.pk + 1}).status_code, 404)
+
+        payload = {
+            "account": member.pk,
+            "certificate": "yes",
+            "contact_email": "bad@example.invalid",
+        }
+        done = self.client.post(path, payload, follow=True)
+        self.assertContains(done, "Your answers are saved to your DataTalks.Club account.")
+        self.assertContains(done, "We’ll email your tree certificate")
+        self.assertEqual(self.client.post(path, payload).status_code, 302)
+        response.refresh_from_db()
+        self.assertEqual(response.user, member)
+        self.assertEqual(response.contact_email, "")
+        self.assertEqual(response.certificate_name, profile.certificate_name)
+        self.assertFalse(response.newsletter_requested)
+        self.assertEqual(SurveyResponse.objects.count(), 1)
+        self.assertEqual(_delivery().recipient_email, member.email)
+        self.assertEqual(_delivery().context_data["certificate_name"], profile.certificate_name)
+        self.assertEqual(_delivery().context_data["confirm_url"], "")
+        profile.refresh_from_db()
+        self.assertEqual(profile.country, "Germany")
+
+        edit_url = urlsplit(thanks.context["edit_url"]).path
+        self.assertContains(self.client.get(edit_url), "Save changes")
+        edited = self.client.post(edit_url, {"q_country": "France", "q_activities": ["courses"]})
+        self.assertContains(edited, "Your changes were saved.")
+        response.refresh_from_db()
+        self.assertEqual(response.answers["country"], "France")
+        self.assertEqual(response.user, member)
+
+    def test_password_signup_returns_to_the_original_response(self):
+        thanks, response, path = self.begin()
+        signup = self.client.post(
+            thanks.context["sign_up_url"],
+            {
+                "email": "survey-new@example.invalid",
+                "password1": self.PASSWORD,
+                "password2": self.PASSWORD,
+                "next": path,
+            },
+        )
+        self.assertEqual(signup.status_code, 302)
+        verify = urlsplit(
+            EmailDelivery.objects.get(purpose="account-verify-email").context_data["verify_url"]
+        )
+        confirmation = self.client.get(verify.path + ("?" + verify.query if verify.query else ""))
+        self.assertContains(confirmation, "Confirm my email")
+        welcome = self.client.post(verify.path, follow=True)
+        self.assertTemplateUsed(welcome, "account/welcome.html")
+        self.assertEqual(welcome.context["next_url"], path)
+        page = self.client.post(
+            reverse("account_welcome"),
+            {
+                "next": welcome.context["next_url"],
+                "onboarding": "1",
+                "certificate_name": "Nia Newcomer",
+                "country": "France",
+                "registration_role": "data_analyst",
+                "newsletter": "on",
+            },
+            follow=True,
+        )
+        self.assertContains(page, "Save to my account")
+        user = User.objects.get(email="survey-new@example.invalid")
+        self.assertEqual(self.client.post(path, {"account": user.pk}).status_code, 302)
+        response.refresh_from_db()
+        self.assertEqual(response.user, user)
+        self.assertFalse(response.certificate_requested)
+        self.assertEqual(SurveyResponse.objects.count(), 1)
+        self.assertFalse(EmailDelivery.objects.filter(purpose=respondents.PURPOSE_TREE).exists())
+
+    def test_scope_and_expiry_and_replay_from_another_account(self):
+        _, response, path = self.begin()
+        _, other_response, other_path = self.begin()
+        user = User.objects.create_user(username="survey-owner", email="owner@example.invalid")
+        outsider = User.objects.create_user(
+            username="survey-outsider", email="other@example.invalid"
+        )
+
+        self.assertEqual(self.client.post(path, {"account": user.pk}).status_code, 404)
+        elsewhere = Client()
+        elsewhere.force_login(outsider)
+        self.assertEqual(elsewhere.get(path).status_code, 404)
+        self.assertEqual(
+            elsewhere.post(path, {"account": outsider.pk, "certificate": "yes"}).status_code, 404
+        )
+        self.client.force_login(user)
+        wrong_token = reverse("surveys:continue", args=[self.survey.slug, uuid.uuid4()])
+        self.assertEqual(self.client.get(wrong_token).status_code, 404)
+        self.assertEqual(self.client.get(path.replace("syn-tree", "wrong-survey")).status_code, 404)
+        self.assertEqual(self.client.post(path, {"account": user.pk}).status_code, 302)
+        response.refresh_from_db()
+        other_response.refresh_from_db()
+        self.assertEqual(response.user, user)
+        self.assertIsNone(other_response.user_id)
+
+        # Even with stale browser capability state, the row can only be attached once.
+        from surveys.views import CONTINUATION_MAX_AGE, CONTINUATION_SESSION_KEY
+
+        session = elsewhere.session
+        session[CONTINUATION_SESSION_KEY] = [str(response.share_id)]
+        session.save()
+        self.assertEqual(elsewhere.post(path, {"account": outsider.pk}).status_code, 404)
+        SurveyResponse.objects.filter(pk=other_response.pk).update(
+            submitted_at=timezone.now() - CONTINUATION_MAX_AGE * 2,
+        )
+        self.assertEqual(self.client.get(other_path).status_code, 404)
+        self.assertFalse(EmailDelivery.objects.exists())
 
 
 class SignedInTests(FlowTestCase):
@@ -225,7 +412,9 @@ class SignedInTests(FlowTestCase):
         profile = ensure_learner_profile(self.member)
         profile.country = "Spain"
         profile.save()
-        page = self.client.get(self.url).content.decode()
+        response = self.client.get(self.url)
+        page = response.content.decode()
+        self.assertNoProfileHint(response)
         self.assertNotIn('name="q_country"', page)
         # Nothing on the page lists what the profile holds.
         self.assertNotIn("From your profile", page)
@@ -253,6 +442,7 @@ class SignedInTests(FlowTestCase):
         self.assertContains(page, "country_combobox.js")
         self.assertContains(page, "data-country-combobox-panel")
         self.assertNotContains(page, "From your profile")
+        self.assertNoProfileHint(page)
         self.submit(q_country="Portugal")
         self.assertEqual(SurveyResponse.objects.get().answers["country"], "Portugal")
         self.member.refresh_from_db()
@@ -314,9 +504,13 @@ class SignedInTests(FlowTestCase):
         self.member.refresh_from_db()
         self.assertFalse(self.member.newsletter_subscribed)
         self.assertIsNotNone(self.member.newsletter_confirmation_sent_at)
-        self.assertIn("/newsletter", _delivery().context_data["confirm_url"])
+        confirm_url = urlsplit(_delivery().context_data["confirm_url"])
+        self.assertIn("/newsletter", confirm_url.path)
         # Only the one tree email: no separate newsletter-confirm message.
         self.assertEqual(EmailDelivery.objects.count(), 1)
+        self.client.get(f"{confirm_url.path}?{confirm_url.query}")
+        self.member.refresh_from_db()
+        self.assertTrue(self.member.newsletter_subscribed)
 
     def test_subscriber_is_not_asked(self):
         self.member.newsletter_subscribed = True
