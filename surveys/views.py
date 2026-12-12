@@ -35,6 +35,7 @@ from .definition import (
     is_country_question,
     is_free_entry_question,
     is_visible,
+    option_info_path,
     tally,
 )
 from .models import COMMUNITY_SERIES, Survey, SurveyResponse
@@ -112,6 +113,12 @@ def _form_questions(definition, posted, errors, known=None):
         rows.append(
             {
                 **question,
+                "options": [
+                    {**option, "info_path": option_info_path(option["info_path"])}
+                    if isinstance(option, dict) and "info_path" in option
+                    else option
+                    for option in question.get("options") or []
+                ],
                 # "Choose up to N." unless the prompt or hint already says so.
                 "limit_hint": bool(question.get("max_choices"))
                 and "up to" not in f"{question['prompt']} {question.get('help', '')}".lower(),
@@ -170,7 +177,7 @@ def render_form(request, survey, definition, *, posted, errors, known=None, **ex
         "survey": survey,
         "definition": definition,
         # The made-up certificate the page previews: never a respondent's name.
-        "certificate_sample": tree.sample_certificate_context(survey),
+        "certificate_sample": tree.sample_certificate_context(),
         "questions": questions,
         "errors": errors,
         "error_items": _error_items(questions),

@@ -37,37 +37,33 @@ class CertificateDesignTests(TestCase):
         services.publish(self.survey)
         self.url = reverse("surveys:take", args=["syn-cert"])
 
-    def test_the_edition_shows_once_when_the_title_already_carries_it(self):
-        sample = tree.sample_certificate_context(self.survey)
-        html = tree.certificate_document_html(sample)
-        self.assertEqual(sample["edition"], "")
-        self.assertEqual(html.count("2026-2027"), 1)
-        self.survey.title = "Synthetic Community Survey"
-        sample = tree.sample_certificate_context(self.survey)
-        self.assertEqual(sample["edition"], "2026-2027")
-        self.assertIn(
-            "Synthetic Community Survey 2026-2027.", tree.certificate_document_html(sample)
-        )
+    def test_preview_has_the_title_recipient_issuer_and_fixed_date(self):
+        html = tree.certificate_document_html(tree.sample_certificate_context())
+        for text in (
+            "Tree Planting Certificate",
+            "Alex Morgan",
+            "DataTalks.Club",
+            "11 December 2026",
+        ):
+            self.assertIn(text, html)
+        self.assertNotIn("Synthetic Community Survey", html)
+        self.assertNotIn("will plant one tree", html)
+        self.assertNotIn("Thank you", html)
 
-    def test_wording_promises_a_planting_and_never_claims_one_happened(self):
+    def test_issued_certificate_uses_the_recipient_and_actual_response_date(self):
         response = _response(self.survey, "Ada Lovelace")
         html = tree.certificate_document_html(tree.certificate_context(response))
         self.assertIn("Ada Lovelace", html)
-        self.assertIn("for taking part in Synthetic Community Survey 2026-2027.", html)
-        self.assertIn("will plant one tree in your name.", html)
-        self.assertNotIn("certifies", html)
-        self.assertNotIn("planted one", html)
-        self.assertNotIn('chip-plain cert-stamp">Sample', html)
+        self.assertIn(f"{response.submitted_at:%-d %B %Y}", html)
+        self.assertNotIn("Alex Morgan", html)
+        self.assertNotIn("Synthetic Community Survey", html)
 
-    def test_a_legacy_blank_name_leaves_no_empty_line_or_broken_sentence(self):
+    def test_a_legacy_blank_name_leaves_no_placeholder(self):
         response = _response(self.survey, "")
         html = tree.certificate_document_html(tree.certificate_context(response))
-        self.assertNotIn("Thank you,", html)
         self.assertNotIn('<p class="cert-name', html)
-        self.assertIn("Thank you for taking part in Synthetic Community Survey 2026-2027.", html)
-        self.assertIn("will plant one tree.", html)
-        self.assertNotIn("in your name", html)
-        self.assertNotIn("None", html)
+        self.assertNotIn("Alex Morgan", html)
+        self.assertNotIn("Thank you", html)
 
     def test_a_long_name_gets_the_smaller_size_and_is_escaped(self):
         long_name = "Dr. Przemysław Wojciechowski-Żółkiewski Fernández <b>de la Cruz</b>"
@@ -78,10 +74,12 @@ class CertificateDesignTests(TestCase):
         self.assertNotIn("<b>de la Cruz</b>", html)
         self.assertIn("&lt;b&gt;de la Cruz&lt;/b&gt;", html)
 
-    def test_the_certificate_and_the_share_card_draw_the_same_tree(self):
+    def test_the_new_certificate_print_is_embedded_and_the_share_card_keeps_its_tree(self):
         response = _response(self.survey, "Ada Lovelace")
         drawing = 'class="tree-canopy" d="M118 252c-48 4-74-36-50-70'
-        self.assertIn(drawing, tree.certificate_document_html(tree.certificate_context(response)))
+        document = tree.certificate_document_html(tree.certificate_context(response))
+        self.assertIn('src="data:image/webp;base64,', document)
+        self.assertNotIn(">+1<", document)
         self.assertIn(drawing, tree.document_html(tree.tree_context(response)))
 
     def test_the_cache_key_changes_with_the_certificate_design(self):
@@ -103,9 +101,13 @@ class SamplePreviewTests(TestCase):
 
     def assertSampleOnly(self, page):
         self.assertContains(page, "Alex Morgan")
-        self.assertContains(page, "cert-stamp")
-        self.assertContains(page, "A sample with a made-up name.")
-        self.assertContains(page, "will plant one tree in your name.")
+        self.assertNotContains(page, "cert-stamp")
+        self.assertNotContains(page, ">+1<")
+        self.assertNotContains(page, ">Sample<")
+        self.assertNotContains(page, "A sample with a made-up name.")
+        self.assertContains(page, 'aria-label="Certificate preview"')
+        self.assertNotContains(page, "We will plant one tree in your name.")
+        self.assertContains(page, "11 December 2026")
 
     def test_guest_sees_the_made_up_sample_before_the_sign_in_and_questions(self):
         page = self.client.get(self.url)
