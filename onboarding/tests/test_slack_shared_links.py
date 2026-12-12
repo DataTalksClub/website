@@ -80,7 +80,7 @@ class PublicProfileJoinTests(_LandingTestCase):
         for label, signed_in in (("forged", False), ("legacy", True)):
             with self.subTest(label=label):
                 user = _person(label, verified=False)
-                answers = {
+                answers: dict[str, object] = {
                     "display_name": NAME,
                     "about_me": BIO,
                     "linkedin_url": LINKEDIN,

@@ -8,7 +8,7 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import close_old_connections, connection, connections, transaction
-from django.test import SimpleTestCase, TestCase, TransactionTestCase
+from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
 
@@ -106,6 +106,8 @@ class ProfileFormTests(SimpleTestCase):
 
 
 class People:
+    client: Client
+
     def person(self, name, *, verified=True):
         user = get_user_model().objects.create_user(
             username=f"vouch-profile-{name}", email=f"dev+vouch-profile-{name}@dtcdev.click"

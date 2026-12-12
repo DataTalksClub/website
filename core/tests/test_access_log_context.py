@@ -181,7 +181,7 @@ class ResponseTimeFieldsTests(TestCase):
     def test_cookie_free_request_checks_a_resolved_user_without_resolving_a_lazy_user(self) -> None:
         request = RequestFactory().get("/sponsors")
         load_user = Mock(return_value=SimpleNamespace(is_authenticated=True))
-        request.user = SimpleLazyObject(load_user)
+        request.__dict__["user"] = SimpleLazyObject(load_user)
         self.assertFalse(is_authenticated(request, "anon"))
         load_user.assert_not_called()
 

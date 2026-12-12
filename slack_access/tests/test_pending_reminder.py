@@ -326,8 +326,8 @@ class PendingReminderTests(TestCase):
         def submit(**payload):
             return unpinned(**payload) | {"template_version": None}
 
-        relay.submit = submit
         with (
+            patch.object(relay, "submit", side_effect=submit),
             relay.installed(),
             self.assertRaisesMessage(RelayCampaignError, "approved template version"),
         ):

@@ -112,7 +112,7 @@ def verification_sent(request: HttpRequest) -> HttpResponse:
 
     if account_recovery:
         kind = "account"
-        email = str(user.email or "").strip()
+        email = str(getattr(user, "email", "") or "").strip()
         next_url = get_next_redirect_url(request) or ""
         if is_account_email_verified(user, email):
             return redirect(next_url or "/")
