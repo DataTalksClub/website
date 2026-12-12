@@ -83,6 +83,7 @@ from core.page_cache import (
     _write_family,
     _write_kind,
     cache_generation,
+    family_generation,
 )
 
 logger = logging.getLogger(__name__)
@@ -227,20 +228,31 @@ def _spec_families(spec: str) -> tuple[str, ...] | None:
     return None if spec == "*" else tuple(part for part in spec.split(",") if part)
 
 
+def _slot_spec(families: tuple[str, ...] | None, own_generation: tuple[str, ...] | None) -> str:
+    if own_generation is not None:
+        return "=" + ",".join(own_generation)
+    return _family_spec(families)
+
+
 def _key_template(
     name: str,
     parts: Iterable[Any],
     bucket: str,
     builder: Callable[..., Any] | None,
     families: tuple[str, ...] | None,
+    own_generation: tuple[str, ...] | None = None,
 ) -> str:
-    """The key with its generation slot naming the families instead of their token."""
+    """The key with its generation slot naming the families instead of their token.
+
+    ``own_generation`` names families whose tokens alone key the value (the
+    global generation is left out), marked ``=`` in the slot.
+    """
 
     raw_parts = "\x1f".join(str(part) for part in parts)
     digest = hashlib.sha256(raw_parts.encode("utf-8")).hexdigest()[:32]
     return (
         f"{_KEY_PREFIX}:v{SHARED_PUBLIC_CACHE_VERSION}:{value_scope(builder)}"
-        f":{_SLOT}{_family_spec(families)}{_SLOT}:{name}:{bucket}:{digest}"
+        f":{_SLOT}{_slot_spec(families, own_generation)}{_SLOT}:{name}:{bucket}:{digest}"
     )
 
 
@@ -248,7 +260,10 @@ def _resolve(template: str) -> str | None:
     """The live key for a template: its families' current generation in the slot."""
 
     head, spec, tail = template.split(_SLOT, 2)
-    generation = cache_generation(_spec_families(spec))
+    if spec.startswith("="):
+        generation = family_generation(_spec_families(spec[1:]) or ())
+    else:
+        generation = cache_generation(_spec_families(spec))
     if generation is None:
         return None
     return f"{head}{generation}{tail}"
@@ -507,6 +522,7 @@ def shared_public_value[T](
     ttl: int = SHARED_PUBLIC_CACHE_TTL_SECONDS,
     prefetch: bool = True,
     families: tuple[str, ...] | None = None,
+    own_generation: tuple[str, ...] | None = None,
 ) -> T:
     """Return the public value for ``name``/``parts``, building it at most once per generation.
 
@@ -516,13 +532,15 @@ def shared_public_value[T](
     query string, so one path's manifest would otherwise fill with values the
     next request (another page) never reads.  ``families`` names the content
     families it reads (``core.page_cache.FAMILIES``; default: its module's
-    ``BUILDER_MODULE_FAMILIES`` entry, else all).
+    ``BUILDER_MODULE_FAMILIES`` entry, else all).  ``own_generation`` keys the
+    value on those families' tokens alone, not the global generation, so an
+    article, settings or other-family write leaves it.
     """
 
     if not _enabled():
         return builder()
     scope = value_families(builder, families)
-    template = _key_template(name, parts, bucket, builder, scope)
+    template = _key_template(name, parts, bucket, builder, scope, own_generation)
     key = _resolve(template)
     if key is None:
         return builder()

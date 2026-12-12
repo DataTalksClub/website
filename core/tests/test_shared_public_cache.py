@@ -80,6 +80,26 @@ class SharedPublicValueTests(TestCase):
         shared_public_value("probe", build, parts=(1,))
         self.assertEqual(len(calls), 4)
 
+    def test_own_generation_value_ignores_the_global_and_other_family_bumps(self) -> None:
+        # Intake d981bebb: the gallery's course index survives an article sync
+        # (global bump) and an events write, and only its own families orphan it.
+        calls: list[int] = []
+
+        def build() -> int:
+            calls.append(1)
+            return 7
+
+        own = ("courses",)
+        shared_public_value("probe-own", build, own_generation=own)
+        invalidate_anonymous_page_cache()
+        invalidate_anonymous_page_cache(family="events")
+        with override_settings(SOURCE_SHA="c" * 40):
+            self.assertEqual(shared_public_value("probe-own", build, own_generation=own), 7)
+        self.assertEqual(len(calls), 1)
+        invalidate_anonymous_page_cache(family="courses")
+        shared_public_value("probe-own", build, own_generation=own)
+        self.assertEqual(len(calls), 2)
+
     def test_a_release_that_keeps_the_value_shape_keeps_the_value(self) -> None:
         # Intake 949f18e6: the release is not part of the key any more.
         calls: list[int] = []

@@ -16,7 +16,12 @@ from django.views.decorators.http import require_http_methods
 from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.breadcrumbs import trail
 from core.middleware import apply_private_no_store
-from core.page_cache import PAGE_DEPENDENCIES_ATTR, PAGE_TTL_CAP_ATTR
+from core.page_cache import (
+    COURSE_CATALOGUE_FAMILY,
+    COURSES_FAMILY,
+    PAGE_DEPENDENCIES_ATTR,
+    PAGE_TTL_CAP_ATTR,
+)
 from core.shared_public_cache import shared_public_value
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
@@ -51,6 +56,12 @@ GALLERY_SHARED_TTL_SECONDS = 60
 #: Rows are hydrated fresh per page; only membership and order may lag (an
 #: anonymous reader's stored page already may, for a day).
 GALLERY_INDEX_TTL_SECONDS = 3600
+#: The ordered primary-key list of one filter set: short, so a new project shows within a minute.
+GALLERY_PKS_TTL_SECONDS = 60
+#: The course index, its meta and selections are keyed on the course families
+#: alone: an article sync, a settings edit or a release no longer re-keys the
+#: 0.8 MB index (intake d981bebb); the TTL bounds enrichment staleness.
+_COURSE_ROWS_GENERATION = (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY)
 #: The gallery's filters, in the order the form and every generated URL use.
 GALLERY_FILTER_KEYS = ("course", "cohort", "project", "repos")
 #: Facet keys a gallery card reads: its chips.
@@ -751,6 +762,7 @@ def _course_rows_index(course_slug: str, memo: dict | None = None) -> _CourseInd
         parts=(course_slug,),
         ttl=GALLERY_INDEX_TTL_SECONDS,
         prefetch=False,
+        own_generation=_COURSE_ROWS_GENERATION,
     )
     if memo is not None:
         memo[course_slug] = index
@@ -787,6 +799,7 @@ def _course_index(course_slug: str, memo: dict | None = None) -> _CourseMeta | N
         parts=(course_slug,),
         ttl=GALLERY_INDEX_TTL_SECONDS,
         prefetch=False,
+        own_generation=_COURSE_ROWS_GENERATION,
     )
 
 
@@ -811,6 +824,7 @@ def _index_selection(
         parts=(course_slug, _gallery_selectors(filters), tuple(sorted(facets.items()))),
         ttl=GALLERY_INDEX_TTL_SECONDS,
         prefetch=False,
+        own_generation=_COURSE_ROWS_GENERATION,
     )
 
 
@@ -1224,7 +1238,7 @@ def _gallery_selectors(filters) -> tuple:
 def _ordered_gallery_pks(
     submissions, filters, *, family, cohort, selectors, facets: dict[str, str] | None = None
 ) -> list[int]:
-    """Every gallery row's primary key in display order, shared for an hour per filter set.
+    """Every gallery row's primary key in display order, shared for a minute per filter set.
 
     Sorting the whole gallery (about 5,400 passed rows site-wide, each with a
     correlated ``repo_gone`` check) and counting it used to run on every page
@@ -1255,7 +1269,7 @@ def _ordered_gallery_pks(
             selectors,
             tuple(sorted(facets.items())),
         ),
-        ttl=GALLERY_INDEX_TTL_SECONDS,
+        ttl=GALLERY_PKS_TTL_SECONDS,
         prefetch=False,
     )
 
