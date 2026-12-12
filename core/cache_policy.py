@@ -183,6 +183,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.views.thanks": PRIVATE_DYNAMIC,
     "surveys.views.continue_response": PRIVATE_DYNAMIC,
     "surveys.views.edit": PRIVATE_DYNAMIC,
+    "surveys.views.edit_account_response": PRIVATE_DYNAMIC,
     "surveys.views.results": PRIVATE_DYNAMIC,
     "surveys.views.confirm": PRIVATE_DYNAMIC,
     # The certificate link in the respondent's own email carries a private token.
