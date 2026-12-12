@@ -49,6 +49,14 @@ def _course_graphs(body: str) -> list[dict]:
     return [node["@graph"] for node in _nodes(body) if "@graph" in node]
 
 
+def _state_text(body: str) -> str:
+    """The hero's state line as read: each fact is its own span (8f9ff0f3)."""
+
+    line = re.search(r'<p class="course-hero-state">(.*?)</p>', body, re.S)
+    assert line, "no hero state line"
+    return " ".join(re.sub(r"<[^>]+>", "", line.group(1)).split())
+
+
 class _FamilyPage(TestCase):
     """One family with a finished edition, an announced one and its campaign."""
 
@@ -84,16 +92,20 @@ class FamilyPageLengthTests(_FamilyPage):
     def test_until_its_cohort_is_confirmed_the_page_states_the_curriculum_length(self):
         body = self.page()
 
-        self.assertIn('<p class="course-hero-state">10 weeks · Free', body)
-        self.assertIn(" · 10 weeks</p>", body)
+        state = _state_text(body)
+        self.assertTrue(state.startswith("10 weeks · Free"), state)
+        # The live-cohort card says the length alone (owner 2026-12-11).
+        self.assertIn('<p class="family-way-facts">10 weeks</p>', body)
 
     def test_a_confirmed_cohort_is_stated_by_its_span_where_the_page_states_a_length(self):
         _record(self.family)
 
         body = self.page()
 
-        self.assertIn('<p class="course-hero-state">12 weeks · Free', body)
-        self.assertIn(" · 12 weeks</p>", body)
+        state = _state_text(body)
+        self.assertTrue(state.startswith("12 weeks · Free"), state)
+        # The live-cohort card says the length alone (owner 2026-12-11).
+        self.assertIn('<p class="family-way-facts">12 weeks</p>', body)
         self.assertNotIn("10 weeks", body)
 
     def test_a_confirmed_cohort_keeps_its_span_while_it_runs(self):
@@ -122,8 +134,8 @@ class FamilyPageLengthTests(_FamilyPage):
 
         body = self.client.get(reverse("course_family", args=[family.slug])).content.decode()
 
-        self.assertIn('<p class="course-hero-state">16 weeks · Free', body)
-        self.assertIn(" · 16 weeks · ", body)
+        state = _state_text(body)
+        self.assertTrue(state.startswith("16 weeks · Free"), state)
         self.assertNotIn("19 weeks", body)
 
 

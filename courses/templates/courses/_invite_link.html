@@ -50,9 +50,9 @@
           data-invite-url
         >
         {% if invite_primary %}
-          {% button "Copy link" variant="primary" tag="button" type="button" data_invite_copy=invite_link.url %}
+          {% button "Copy link" variant="primary" tag="button" type=None data_invite_copy=invite_link.url %}
         {% else %}
-          {% button "Copy link" variant="secondary" compact=True tag="button" type="button" data_invite_copy=invite_link.url %}
+          {% button "Copy link" variant="secondary" compact=True tag="button" type=None data_invite_copy=invite_link.url %}
         {% endif %}
       </div>
       {% include "core/_button.html" with href=invite_link.x_share_url label="Share on X" variant="secondary" compact=True target="_blank" rel="noopener noreferrer" %}
