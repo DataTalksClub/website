@@ -204,6 +204,21 @@ def take(request, slug):
         return render(request, "surveys/closed.html", {"survey": survey})
     definition = version.definition
     user = request.user if request.user.is_authenticated else None
+    if survey.requires_account and user is None:
+        return _private(
+            render(
+                request,
+                "surveys/take.html",
+                {
+                    "survey": survey,
+                    "definition": definition,
+                    "certificate_sample": tree.sample_certificate_context(),
+                    "account_required": True,
+                    **_respondent_context(request, user),
+                },
+                status=403 if request.method == "POST" else 200,
+            )
+        )
     known = respondents.known_profile_answers(definition, user)
     if request.method != "POST":
         return render_form(

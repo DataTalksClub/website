@@ -75,8 +75,13 @@
   {% endif %}
   {% if show_account_choice and not preview_state %}
     <section class="card auth-panel survey-account" aria-labelledby="survey-account-heading">
-      <h2 id="survey-account-heading">Already a community member?</h2>
-      <p class="auth-lede"><a href="{{ sign_in_url }}">Sign in</a> to keep your answers and get a tree certificate. New here? <a href="{{ sign_up_url }}">Create a free account</a>. You can also take the survey without an account.</p>
+      {% if account_required %}
+        <h2 id="survey-account-heading">Sign in to take the survey</h2>
+        <p class="auth-lede">This survey is for DataTalks.Club members. <a href="{{ sign_in_url }}">Sign in</a> if you already have an account. New here? <a href="{{ sign_up_url }}">Create a free account</a> to take part.</p>
+      {% else %}
+        <h2 id="survey-account-heading">Already a community member?</h2>
+        <p class="auth-lede"><a href="{{ sign_in_url }}">Sign in</a> to keep your answers and get a tree certificate. New here? <a href="{{ sign_up_url }}">Create a free account</a>. You can also take the survey without an account.</p>
+      {% endif %}
       {% include "account/_social_provider_choices.html" with provider_list=providers provider_url_mode="provided" provider_container_class="auth-choices" %}
     </section>
   {% endif %}
@@ -86,7 +91,7 @@
   {% include "core/_callout.html" with tone="info" title="This draft has no questions yet" message="Add questions to the draft definition in Studio, then preview it again." %}
 {% elif preview_state == "invalid" %}
   {% include "forms/_error_summary.html" with heading_id="survey-draft-problems" title="Fix the draft before it can be previewed" items=draft_problems %}
-{% else %}
+{% elif not account_required %}
 <form method="post" class="cmp-form" novalidate id="survey-form">
   {% csrf_token %}
   {% if not editing and not preview %}<input type="hidden" name="submission_token" value="{{ token }}">{% endif %}

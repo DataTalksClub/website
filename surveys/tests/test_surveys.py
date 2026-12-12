@@ -1,5 +1,6 @@
 import uuid
 
+from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
@@ -132,6 +133,41 @@ class PublicFlowTests(TestCase):
         response = SurveyResponse.objects.get()
         self.assertEqual(response.answers, {"role": "ds", "tools": ["a", "b"], "mood": 4})
         self.assertEqual(response.contact_email, "")
+
+    def test_members_only_survey_requires_sign_in_before_opening_or_submitting(self):
+        self.survey.requires_account = True
+        self.survey.save(update_fields=["requires_account"])
+        services.publish(self.survey)
+
+        page = self.client.get(self.url())
+        self.assertContains(page, "This survey is for DataTalks.Club members.")
+        self.assertContains(page, "Create a free account")
+        self.assertContains(page, 'aria-label="Certificate preview"')
+        self.assertNotContains(page, 'id="survey-form"')
+        self.assertNotContains(page, "Your answers stay anonymous")
+
+        data = {"q_role": "ds", "submission_token": str(uuid.uuid4())}
+        self.assertEqual(self.client.post(self.url(), data).status_code, 403)
+        self.assertFalse(SurveyResponse.objects.exists())
+
+        user = get_user_model().objects.create_user(username="survey-member")
+        self.client.force_login(user)
+        self.assertContains(self.client.get(self.url()), 'id="survey-form"')
+        self.assertContains(self.client.post(self.url(), data), "Synthetic thanks.")
+        self.assertEqual(SurveyResponse.objects.get().user, user)
+
+    def test_members_only_survey_preserves_existing_guest_edit_links(self):
+        services.publish(self.survey)
+        data = {"q_role": "ds", "submission_token": str(uuid.uuid4())}
+        done = self.client.post(self.url(), data)
+        edit_url = done.context["edit_url"]
+
+        self.survey.requires_account = True
+        self.survey.save(update_fields=["requires_account"])
+
+        self.assertContains(self.client.get(edit_url), "Save changes")
+        self.client.post(edit_url, {"q_role": "other", "q_other_text": "Research"})
+        self.assertEqual(SurveyResponse.objects.get().answers["other_text"], "Research")
 
     def test_invalid_post_rerenders_with_errors_and_stores_nothing(self):
         services.publish(self.survey)
