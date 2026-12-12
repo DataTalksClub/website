@@ -1788,6 +1788,29 @@ def store_response(
     _mark_last_modified(response, stored_at)
 
 
+#: Independent of page TTL, render scope and content generation.
+RECENT_PATHS_KEY = f"{_CACHE_KEY_PREFIX}:zzz-recent-paths"
+RECENT_PATHS_SECONDS = 24 * 3600
+
+
+def _record_recent_path(request: HttpRequest) -> None:
+    """Remember a cacheable public path seen by the production WSGI server."""
+    if not request.META.get("SERVER_SOFTWARE", "").startswith("gunicorn/"):
+        return
+    if request.META.get("HTTP_USER_AGENT", "").startswith("dtc-edge-warm/"):
+        return
+    from core.cache_backends import FailOpenRedisCache
+    from core.middleware import _is_credential_bearing_request
+
+    if _is_credential_bearing_request(request):
+        return
+    backend = _backend()
+    if isinstance(backend, FailOpenRedisCache):
+        backend.record_recent_path(
+            RECENT_PATHS_KEY, request.path_info, time.time(), RECENT_PATHS_SECONDS
+        )
+
+
 #: Response attribute holding when the page's bytes were rendered into the
 #: page cache (epoch seconds).  ``website.cutover`` sends it as
 #: ``Last-Modified`` and answers ``If-Modified-Since`` from it (intake a76a3764).
@@ -1944,6 +1967,7 @@ class AnonymousPageCacheMiddleware:
         )
         if hit is not None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
+            _record_recent_path(request)
             return hit
         request.META[PAGE_CACHE_ENVIRON_KEY] = "miss"
         response = self._render_canonical(request)
@@ -1975,6 +1999,8 @@ class AnonymousPageCacheMiddleware:
                 dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),
                 ttl=ttl,
             )
+            if hasattr(response, STORED_AT_ATTR):
+                _record_recent_path(request)
         return response
 
     def _render_canonical(self, request: HttpRequest) -> HttpResponse:

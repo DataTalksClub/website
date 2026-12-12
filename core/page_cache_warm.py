@@ -14,16 +14,11 @@ per-user response can never be produced here, and a token-bearing URL (such as
 ``/events/registration/verify``) is never addressed: only canonical public
 paths without a query are rendered.
 
-Stored pages are keyed by the render fingerprint (``core.page_cache._key_scope``),
-so a release that changes no template, template tag, setting or static asset
-keeps every stored page and this warm finds them all as hits.  What is warmed,
-in order:
-
-1. the pages stored under another render scope without a query (the pages
-   visitors actually asked for within the last page TTL), read from the shared
-   Redis backend's keys -- only on a backend that can list its keys;
-2. every published shared lesson page;
-3. every published podcast episode page and its transcript page.
+The candidate list includes public paths visited in the last 24 hours, prior
+render scopes' cached paths, and the published podcast and lesson catalogues.
+Recent traffic leads each group, and podcast and other paths alternate so a
+bounded run reaches both. Every request still checks the current fingerprint
+and data generation via the normal page-cache lookup.
 
 The whole sitemap is not rendered at boot any more (intake 949f18e6: with ~6
 releases an hour it stored ~2,400 pages per release, took 8-10 minutes and two
@@ -43,6 +38,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass
+from itertools import zip_longest
 from typing import Any
 
 from django.conf import settings
@@ -82,6 +78,9 @@ class WarmResult:
     failed: int = 0
     seconds: float = 0.0
     cpu_seconds: float = 0.0
+    attempted: int = 0
+    podcast_candidates: int = 0
+    podcast_ready: int = 0
     stopped_early: bool = False
     superseded: bool = False
 
@@ -280,29 +279,50 @@ def _cacheable_path(path: str) -> bool:
 
 
 def warm_candidates(current_scope: str) -> list[str]:
-    """The boot warm's paths: other scopes' stored pages, lessons, episodes.
+    """Interleave podcast and other paths, newest observed visits first.
 
     The full sitemap (``sitemap_paths``) is deliberately not here (intake
     949f18e6); the twice-daily edge warm walks it.
     """
 
-    ordered: list[str] = []
+    from core.cache_backends import FailOpenRedisCache
+
+    backend = page_cache._backend()
+    recent = (
+        [
+            path
+            for path in backend.recent_paths(
+                page_cache.RECENT_PATHS_KEY, time.time() - page_cache.RECENT_PATHS_SECONDS
+            )
+            if _cacheable_path(path)
+        ]
+        if isinstance(backend, FailOpenRedisCache)
+        else []
+    )
+    podcast: list[str] = []
+    other: list[str] = []
     seen: set[str] = set()
     for source in (
-        previous_release_paths,
-        lambda _scope: lesson_paths(),
-        lambda _scope: episode_paths(),
+        lambda: recent,
+        lambda: previous_release_paths(current_scope),
+        episode_paths,
+        lesson_paths,
     ):
         try:
-            found = source(current_scope)
+            found = source()
         except Exception:
             logger.warning("anonymous_page_cache_warm_source_failed", exc_info=True)
             continue
         for path in found:
-            if path not in seen:
-                seen.add(path)
-                ordered.append(path)
-    return ordered
+            if path in seen or not path.startswith("/") or path.startswith("//"):
+                continue
+            seen.add(path)
+            (podcast if _is_podcast(path) else other).append(path)
+    return [path for pair in zip_longest(podcast, other) for path in pair if path is not None]
+
+
+def _is_podcast(path: str) -> bool:
+    return path == "/podcast" or path.startswith("/podcast/")
 
 
 def _canonical_host() -> str:
@@ -343,14 +363,17 @@ def warm_release(
     result.claimed = True
     started = time.monotonic()
     cpu_started = time.process_time()
-    paths = warm_candidates(page_cache.current_key_scope())[:max_pages]
+    scope = page_cache.current_key_scope()
+    paths = warm_candidates(scope)
     result.candidates = len(paths)
+    result.podcast_candidates = sum(_is_podcast(path) for path in paths)
 
     from django.test import Client
+    from django.utils.encoding import escape_uri_path
 
     host = _canonical_host()
     client = Client(HTTP_HOST=host, raise_request_exception=False)
-    for index, path in enumerate(paths):
+    for index, path in enumerate(paths[:max_pages]):
         if time.monotonic() - started > max_seconds:
             result.stopped_early = True
             break
@@ -359,12 +382,15 @@ def warm_release(
             result.superseded = True
             break
         client.cookies.clear()
+        result.attempted += 1
         try:
-            response = client.get(path, secure=True)
+            response = client.get(escape_uri_path(path), secure=True)
         except Exception:
             result.failed += 1
             continue
         outcome = _outcome(response)
+        if _is_podcast(path) and outcome in {"hit", "stored"}:
+            result.podcast_ready += 1
         if outcome == "hit":
             result.already_cached += 1
         elif outcome == "stored":
@@ -373,21 +399,27 @@ def warm_release(
             result.not_stored += 1
         if pause_seconds:
             time.sleep(pause_seconds)
+    result.stopped_early |= result.attempted < result.candidates
     if claim:
         release_running_mark(release)
     result.seconds = round(time.monotonic() - started, 1)
     result.cpu_seconds = round(time.process_time() - cpu_started, 1)
     logger.info(
-        "anonymous_page_cache_warmed release=%s candidates=%d stored=%d refreshed=%d "
-        "already_cached=%d not_stored=%d failed=%d seconds=%s cpu_seconds=%s "
+        "anonymous_page_cache_warmed release=%s scope=%s candidates=%d stored=%d refreshed=%d "
+        "already_cached=%d not_stored=%d failed=%d attempted=%d "
+        "podcast_candidates=%d podcast_ready=%d seconds=%s cpu_seconds=%s "
         "stopped_early=%s superseded=%s",
         release[:12],
+        scope,
         result.candidates,
         result.stored,
         result.refreshed,
         result.already_cached,
         result.not_stored,
         result.failed,
+        result.attempted,
+        result.podcast_candidates,
+        result.podcast_ready,
         result.seconds,
         result.cpu_seconds,
         result.stopped_early,
@@ -412,11 +444,14 @@ def _outcome(response: Any) -> str:
     state = request.META.get(PAGE_CACHE_ENVIRON_KEY)
     if state == "hit":
         return "hit"
-    if state != "miss":
+    stored_at = getattr(response, page_cache.STORED_AT_ATTR, None)
+    if state != "miss" or stored_at is None:
         return "skipped"
     key = page_cache.lookup_key(request)
     try:
-        stored = key is not None and page_cache._backend().get(key) is not None
+        entry = page_cache._backend().get(key) if key is not None else None
     except Exception:
-        stored = False
-    return "stored" if stored else "skipped"
+        return "skipped"
+    return (
+        "stored" if isinstance(entry, dict) and entry.get("stored_at") == stored_at else "skipped"
+    )

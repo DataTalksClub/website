@@ -12,8 +12,8 @@ from core.page_cache_warm import DEFAULT_MAX_PAGES, DEFAULT_MAX_SECONDS, warm_re
 
 class Command(BaseCommand):
     help = (
-        "Warm the anonymous page cache for the running release (previous release's "
-        "pages, shared lessons, podcast episodes and transcripts). A newer release's warm "
+        "Warm the anonymous page cache for the running release (recent public paths, "
+        "shared lessons, podcast episodes and transcripts). A newer release's warm "
         "stops an older one. "
         "One run per release."
     )
@@ -62,6 +62,8 @@ class Command(BaseCommand):
             f"claimed={result.claimed} candidates={result.candidates} stored={result.stored} "
             f"refreshed={result.refreshed} "
             f"already_cached={result.already_cached} not_stored={result.not_stored} "
-            f"failed={result.failed} seconds={result.seconds} cpu_seconds={result.cpu_seconds} "
+            f"failed={result.failed} attempted={result.attempted} "
+            f"podcast_candidates={result.podcast_candidates} podcast_ready={result.podcast_ready} "
+            f"seconds={result.seconds} cpu_seconds={result.cpu_seconds} "
             f"stopped_early={result.stopped_early} superseded={result.superseded}"
         )

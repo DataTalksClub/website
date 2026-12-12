@@ -148,6 +148,30 @@ class FailOpenRedisCache(RedisCache):
         except (RedisError, OSError) as exc:
             self._warn_outage("set_many_pickled", exc)
 
+    def record_recent_path(self, key: str, path: str, now: float, window: int) -> None:
+        """Keep the latest visit time for each public path in a rolling window."""
+        key = self.make_and_validate_key(key)
+        try:
+            client = cast(Any, self)._cache.get_client(key, write=True)
+            with client.pipeline(transaction=False) as pipeline:
+                pipeline.zadd(key, {path: now}, gt=True)
+                pipeline.zremrangebyscore(key, "-inf", now - window)
+                pipeline.expire(key, window)
+                pipeline.execute()
+        except (RedisError, OSError) as exc:
+            self._warn_outage("record_recent_path", exc)
+
+    def recent_paths(self, key: str, since: float) -> list[str]:
+        """Public paths last visited since the cutoff, most recent first."""
+        key = self.make_and_validate_key(key)
+        try:
+            client = cast(Any, self)._cache.get_client(key, write=False)
+            paths = client.zrevrangebyscore(key, "+inf", since)
+        except (RedisError, OSError) as exc:
+            self._warn_outage("recent_paths", exc)
+            return []
+        return [path.decode() for path in paths]
+
     def delete_many(self, keys: Any, version: int | None = None) -> None:
         try:
             super().delete_many(keys, version=version)
