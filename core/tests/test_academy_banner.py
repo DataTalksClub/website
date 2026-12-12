@@ -1,10 +1,11 @@
-"""The Academy AI Engineering 2027 inline link: no top strip, quiet inline sentence on 12 pages.
+"""The Academy AI Engineering 2027 inline link: no top strip, quiet inline sentence on 8 pages.
 
 The top announcement strip (previously ``templates/core/_academy_banner.html``)
 was removed everywhere so the site does not center on the Academy.  Only the
-twelve remaining pages from the 2026-12-06 internal-link expansion (plus the
+eight remaining pages from the 2026-12-06 internal-link expansion (plus the
 slashless ``/docs/general`` alias) carry an ordinary inline sentence with a
 link to ``/academy/ai-engineering/`` and the preserved ``utm_content`` value.
+Podcast pages never carry the note.
 """
 
 from __future__ import annotations
@@ -30,16 +31,6 @@ from core.site_settings import (
 )
 
 EXPANSION_TABLE = {
-    "/podcast/s07/e05-machine-learning-system-design-interview": (
-        "podcast-s07-e05-machine-learning-system-design-interview"
-    ),
-    "/podcast/s20/e02-kaggle-grandmaster-to-production-ml-and-education": (
-        "podcast-s20-e02-kaggle-grandmaster-to-production-ml-and-education"
-    ),
-    "/podcast/s04/e01-from-software-engineer-to-machine-learning": (
-        "podcast-s04-e01-from-software-engineer-to-machine-learning"
-    ),
-    "/podcast/s04/e04-building-mlops-startup": "podcast-s04-e04-building-mlops-startup",
     "/books/a-visual-introduction-to-deep-learning.html": "a-visual-introduction-to-deep-learning",
     "/books/grokking-machine-learning.html": "grokking-machine-learning",
     "/books/interpretable-machine-learning-with-python.html": (
@@ -84,6 +75,8 @@ OFF_PATHS = (
     "/wiki/",
     "/podcast",
     "/podcast/",
+    "/podcast/s07/e05-machine-learning-system-design-interview",
+    "/podcast/s04/e01-from-software-engineer-to-machine-learning",
     "/docs/general/more",
     "/terms",
     "/blog/",
@@ -243,6 +236,14 @@ class AcademyInlineNoteTests(TestCase):
         page = response.content.decode()
         self.assertNotIn("data-academy-banner", page)
         self.assertNotIn("data-academy-guide-note", page)
+        self.assertNotIn("data-academy-inline-note", page)
+        self.assertNotIn("Looking for structured, full-time training?", page)
+
+    def test_podcast_detail_has_no_inline_note(self) -> None:
+        episode = catalogue.podcasts()[0]
+        response = self.client.get(episode["public_path"])
+        self.assertEqual(response.status_code, 200)
+        page = response.content.decode()
         self.assertNotIn("data-academy-inline-note", page)
         self.assertNotIn("Looking for structured, full-time training?", page)
 

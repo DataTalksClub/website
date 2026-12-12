@@ -2,13 +2,14 @@
 
 The top announcement strip (previously ``templates/core/_academy_banner.html``)
 was removed everywhere so the site does not center on the Academy.  Only the
-twelve pages remaining from the 2026-12-06 internal-link expansion (plus the
+eight pages remaining from the 2026-12-06 internal-link expansion (plus the
 slashless ``/docs/general`` alias) carry an ordinary inline sentence with a
 link to ``/academy/ai-engineering/`` and the ``utm_content`` value below.
 
 Paths the link must never touch are refused before the allowlist is read, so
 an entry added to the mapping by mistake cannot switch it on there: the Academy
-itself, the account and Studio surfaces, and the admin and API trees.
+itself, the account and Studio surfaces, and the admin and API trees.  Podcast
+episode pages never carry the note.
 """
 
 from __future__ import annotations
@@ -17,16 +18,6 @@ from __future__ import annotations
 ACADEMY_BANNER_EXCLUDED = ("/academy", "/accounts", "/studio", "/admin", "/api")
 
 ACADEMY_INLINE_LINK_PATHS: dict[str, str] = {
-    "/podcast/s07/e05-machine-learning-system-design-interview": (
-        "podcast-s07-e05-machine-learning-system-design-interview"
-    ),
-    "/podcast/s20/e02-kaggle-grandmaster-to-production-ml-and-education": (
-        "podcast-s20-e02-kaggle-grandmaster-to-production-ml-and-education"
-    ),
-    "/podcast/s04/e01-from-software-engineer-to-machine-learning": (
-        "podcast-s04-e01-from-software-engineer-to-machine-learning"
-    ),
-    "/podcast/s04/e04-building-mlops-startup": "podcast-s04-e04-building-mlops-startup",
     "/books/a-visual-introduction-to-deep-learning.html": "a-visual-introduction-to-deep-learning",
     "/books/grokking-machine-learning.html": "grokking-machine-learning",
     "/books/interpretable-machine-learning-with-python.html": (
