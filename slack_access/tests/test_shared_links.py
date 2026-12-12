@@ -601,7 +601,11 @@ class VouchPageTests(People, TestCase):
         page = self.vouch_page(application)
         body = page.content.decode()
         # Only the shared list: the shell's own links open in new tabs too.
-        list_html = body[body.index('<div class="row-list">') : body.index("<p>Vouching records")]
+        list_html = body[
+            body.index('<div class="row-list slack-vouch-links-list">') : body.index(
+                "<p>Vouching records"
+            )
+        ]
         self.assertContains(page, "Links the applicant shared")
         self.assertContains(page, "A Slack profile may require access to that workspace.")
         for label, url in (
@@ -669,7 +673,7 @@ class VouchPageTests(People, TestCase):
         self.client.force_login(self.applicant)
         page = self.vouch_page(application)
         self.assertContains(page, "Links members see on your vouch page")
-        self.assertContains(page, "Members who open your vouch link see:")
+        self.assertContains(page, "Members who open your vouch link see these links.")
         self.assertContains(page, "Change them on your request page")
         self.assertContains(page, f'href="{REQUEST}"')
         self.assertIn(f'href="{SLACK}"', page.content.decode())

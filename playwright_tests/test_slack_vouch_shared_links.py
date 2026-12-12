@@ -303,3 +303,47 @@ def test_long_links_wrap_on_a_small_phone(page: Page, live_server, width):
     _no_sideways_scroll(page)
     assert_accessible_page(page, "slack.vouch-links.long")
     _shot(page, "vouch-member-long-link", width, page.locator("main"))
+
+
+@pytest.mark.parametrize("width", [390, 768, 820])
+def test_touch_targets_and_each_fold_marker_follow_their_own_state(page: Page, live_server, width):
+    user = _person(f"vouch-links-touch-{width}", about_me="I build synthetic pipelines")
+    application = services.apply(user, sponsor=None)
+    SharedLink.objects.bulk_create(
+        [
+            SharedLink(application=application, kind="linkedin", url=LINKEDIN),
+            SharedLink(application=application, kind="slack", url=SLACK),
+            SharedLink(application=application, kind="post", url=POST_X),
+        ]
+    )
+    Application.objects.filter(pk=application.pk).update(
+        shared_links_saved_at=application.created_at
+    )
+    page.set_viewport_size({"width": width, "height": 900})
+    # No chevron transition to catch half-way (design-system.css drops it here).
+    page.emulate_media(reduced_motion="reduce")
+    _sign_in(page, live_server, user)
+
+    # The owner's preview: complete copy first, the edit link after the list,
+    # and every link a touch target of at least 44px.
+    page.goto(live_server.url + reverse("slack-access:vouch", args=[application.vouch_key]))
+    links = page.locator(".slack-vouch-links-list a, .slack-vouch-links-edit")
+    expect(links).to_have_count(4)
+    for index in range(4):
+        assert links.nth(index).bounding_box()["height"] >= 43.5, (width, index)
+    listing = page.locator(".slack-vouch-links-list").bounding_box()
+    edit = page.locator(".slack-vouch-links-edit").bounding_box()
+    assert edit["y"] > listing["y"] + listing["height"] - 1
+    _no_sideways_scroll(page)
+
+    # An open outer fold does not turn the closed inner one: each marker is its own.
+    fold = _open_request_fold(page, live_server, application)
+    fold.locator("summary").first.click()
+    outer = fold.locator("summary").first.locator(".faq-fold-marker")
+    inner = fold.locator(".slack-vouch-links-more > summary .faq-fold-marker")
+    transform = "e => getComputedStyle(e).transform"
+    open_outer = outer.evaluate(transform)
+    assert inner.evaluate(transform) != open_outer
+    fold.locator(".slack-vouch-links-more > summary").click()
+    expect(fold.locator(".slack-vouch-links-more")).to_have_attribute("open", "")
+    assert inner.evaluate(transform) == outer.evaluate(transform)
