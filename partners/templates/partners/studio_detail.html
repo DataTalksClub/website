@@ -84,7 +84,7 @@
       {% csrf_token %}
       {% include "partners/_fields.html" %}
       <div class="admin-form-actions">
-        <button class="cta cta-primary" type="submit">Save code</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Save code" variant="primary" %}
       </div>
     </form>
   </section>
@@ -98,12 +98,12 @@
       {% if code.is_disabled %}
         <p>Disabled {{ code.disabled_at|date:"Y-m-d H:i" }} UTC. Enabling lets the link attribute signups again while the code is unexpired and under its limit.</p>
         <div class="admin-form-actions">
-          <button class="cta cta-secondary" type="submit" name="action" value="enable">Enable code</button>
+          {% include "core/_button.html" with tag="button" type="submit" name="action" value="enable" label="Enable code" variant="secondary" %}
         </div>
       {% else %}
         <p>Disabling stops new redemptions at once. Existing redemptions stay recorded.</p>
         <div class="admin-form-actions">
-          <button class="cta cta-secondary" type="submit" name="action" value="disable">Disable code</button>
+          {% include "core/_button.html" with tag="button" type="submit" name="action" value="disable" label="Disable code" variant="secondary" %}
         </div>
       {% endif %}
     </form>

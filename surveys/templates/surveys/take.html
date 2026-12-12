@@ -143,7 +143,7 @@
       {% if contact_error %}{% include "forms/_field_error.html" with error_id="contact_email-error" message=contact_error %}{% endif %}
     </div>
   {% endif %}
-  <div class="cmp-form-actions"><button type="submit" class="cta cta-primary interactive-lift">{% if preview %}Check answers{% elif editing %}Save changes{% else %}Submit answers{% endif %}</button></div>
+  <div class="cmp-form-actions">{% if preview %}{% include "core/_button.html" with tag="button" type="submit" label="Check answers" variant="primary" %}{% elif editing %}{% include "core/_button.html" with tag="button" type="submit" label="Save changes" variant="primary" %}{% else %}{% include "core/_button.html" with tag="button" type="submit" label="Submit answers" variant="primary" %}{% endif %}</div>
 </form>
 {% endif %}
 {% endblock %}

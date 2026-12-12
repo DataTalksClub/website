@@ -20,7 +20,7 @@
 <form method="post" class="cmp-form">
   {% csrf_token %}
   <div class="cmp-form-actions">
-    <button type="submit" class="cta cta-secondary interactive-lift">Send the link again</button>
+    {% include "core/_button.html" with tag="button" type="submit" label="Send the link again" variant="secondary" %}
   </div>
 </form>
 <p>Wrong address? <a href="{% if handler.kind == 'slack' %}/slack?join=1#join{% else %}{% url 'onboarding:start' handler.kind %}{% endif %}">Start again</a></p>

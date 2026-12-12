@@ -15,7 +15,7 @@
 {% if already_subscribed %}
   <p>You're already subscribed to the weekly newsletter with this account. You can change it in <a href="{% url 'account_settings' %}">your account settings</a>.</p>
   {# The Slack form lives on /slack (intake 2955fb98). #}
-  <p><a class="cta cta-primary interactive-lift" href="{% url 'slack' %}?join=1#join">Join DataTalks.Club Slack</a></p>
+  <p>{% url 'slack' as onboarding_slack_url %}{% include "core/_button.html" with href=onboarding_slack_url|add:"?join=1#join" label="Join DataTalks.Club Slack" variant="primary" %}</p>
 {% else %}
   <form method="post" class="cmp-form" novalidate data-onboarding-form="{{ handler.kind }}">
     {% csrf_token %}
@@ -39,7 +39,7 @@
       <p class="fineprint">The newsletter is separate{% if handler.kind == "slack" %} from Slack{% endif %} and optional.</p>
     {% endif %}
     <div class="cmp-form-actions">
-      <button type="submit" class="cta cta-primary interactive-lift">{{ copy.submit }}</button>
+      {% include "core/_button.html" with tag="button" type="submit" label=copy.submit variant="primary" %}
     </div>
   </form>
   {% if not user.is_authenticated %}

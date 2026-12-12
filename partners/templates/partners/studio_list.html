@@ -134,7 +134,7 @@
       {% csrf_token %}
       {% include "partners/_fields.html" with creating=True %}
       <div class="admin-form-actions">
-        <button class="cta cta-primary" type="submit">Create code</button>
+        {% include "core/_button.html" with tag="button" type="submit" label="Create code" variant="primary" %}
       </div>
     </form>
   </section>

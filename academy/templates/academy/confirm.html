@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load static %}
+{% load static design_system %}
 {% comment %}
   The double opt-in confirmation (/academy/confirm/?token=...).  academy.js reads
   the token, posts it to the site's /academy/api/confirm endpoint, and writes the
@@ -36,7 +36,7 @@
 {% block page_content %}
   <div class="card academy-confirm" data-academy-confirm data-api="{{ api_base }}" data-root="{{ academy_root }}" data-programs="{{ program_slugs }}" data-missing-title="{{ data.states.missing_title }}" data-missing-message="{{ data.states.missing_message }}" data-confirmed-title="{{ data.states.confirmed_title }}" data-confirmed-message="{{ data.states.confirmed_message }}" data-invalid-title="{{ data.states.invalid_title }}" data-invalid-message="{{ data.states.invalid_message }}" data-failed-title="{{ data.states.failed_title }}" data-failed-message="{{ data.states.failed_message }}">
     <p data-confirm-message>{{ data.message }}</p>
-    <a class="cta cta-secondary interactive-lift" href="{{ academy_root }}" data-confirm-back>{{ data.back }}</a>
+    {% button label=data.back variant="secondary" href=academy_root data_confirm_back=True %}
   </div>
 {% endblock %}
 

@@ -1,4 +1,4 @@
-{% load academy_text %}
+{% load academy_text design_system %}
 {% comment %}
   "Send me the syllabus": the full week-by-week syllabus comes by email only,
   so this form sits beside the weeks, which stay on the page.  It asks for the
@@ -52,7 +52,7 @@
       <input type="text" name="website" tabindex="-1" autocomplete="off">
     </div>
     <div class="academy-form-actions">
-      <button class="cta cta-primary interactive-lift" type="submit" disabled data-needs-js data-pending-label="{{ form.busy }}">{{ form.button }}</button>
+      {% button label=form.button variant="primary" tag="button" type="submit" disabled=True data_needs_js=True data_pending_label=form.busy %}
       <p class="a11y-error" data-error="failed" role="alert" hidden>{{ form.failed|academy_inline }}</p>
       <noscript>
         <p class="a11y-error">{{ form.noscript|academy_inline }}</p>

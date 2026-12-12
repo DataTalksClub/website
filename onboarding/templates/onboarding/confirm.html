@@ -23,13 +23,13 @@
   <form method="post" class="cmp-form">
     {% csrf_token %}
     <div class="cmp-form-actions">
-      <button type="submit" class="cta cta-primary interactive-lift">Confirm my email</button>
+      {% include "core/_button.html" with tag="button" type="submit" label="Confirm my email" variant="primary" %}
     </div>
   </form>
   <form method="post">
     {% csrf_token %}
     <input type="hidden" name="action" value="decline">
-    <p>Not you, or not what you asked for? <button type="submit" class="cta cta-subtle">This wasn't me, discard it</button></p>
+    <p>Not you, or not what you asked for? {% include "core/_button.html" with tag="button" type="submit" label="This wasn't me, discard it" variant="subtle" %}</p>
   </form>
 {% elif outcome == "expired" %}
   <p>Confirmation links work for 7 days. We can send a new one to <strong>{{ intent.email }}</strong>; your profile details are kept.</p>
@@ -37,7 +37,7 @@
     {% csrf_token %}
     <input type="hidden" name="action" value="resend">
     <div class="cmp-form-actions">
-      <button type="submit" class="cta cta-primary interactive-lift">Send a new link</button>
+      {% include "core/_button.html" with tag="button" type="submit" label="Send a new link" variant="primary" %}
     </div>
   </form>
 {% elif outcome == "resent" %}

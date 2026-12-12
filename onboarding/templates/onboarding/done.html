@@ -1,4 +1,5 @@
 {% extends "public/text_page.html" %}
+{% load design_system %}
 {% comment %}
   The result of a completed onboarding request (issue #670), shown on DTC.
   Primary goal: the next step.  A Slack request's owner who is not signed in
@@ -19,14 +20,14 @@
 {% block actions %}
 {% if handler.kind == "slack" %}
   {% if signed_in_owner %}
-    <a class="cta cta-primary interactive-lift" href="{{ intent.result_url }}">Open your Slack request</a>
+    {% include "core/_button.html" with href=intent.result_url label="Open your Slack request" variant="primary" %}
   {% else %}
-    <a class="cta cta-primary interactive-lift" href="{{ login_url }}">Sign in to see your request</a>
+    {% include "core/_button.html" with href=login_url label="Sign in to see your request" variant="primary" %}
   {% endif %}
 {% elif handler.result_label and intent.result_url %}
-  <a class="cta cta-primary interactive-lift" href="{{ intent.result_url }}" data-onboarding-result-link>{{ handler.result_label }}</a>
-  <a class="cta cta-secondary interactive-lift" href="{{ slack_url }}">Join DataTalks.Club Slack</a>
+  {% button label=handler.result_label variant="primary" href=intent.result_url data_onboarding_result_link=True %}
+  {% include "core/_button.html" with href=slack_url label="Join DataTalks.Club Slack" variant="secondary" %}
 {% else %}
-  <a class="cta cta-primary interactive-lift" href="{{ slack_url }}">Join DataTalks.Club Slack</a>
+  {% include "core/_button.html" with href=slack_url label="Join DataTalks.Club Slack" variant="primary" %}
 {% endif %}
 {% endblock %}

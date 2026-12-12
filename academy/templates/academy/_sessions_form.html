@@ -1,4 +1,4 @@
-{% load academy_text %}
+{% load academy_text design_system %}
 {% comment %}
   The recording form the session slides' QR code opens.  academy.js posts it
   to the site's /academy/api/signup endpoint with source "layoff_proof" and the
@@ -49,7 +49,7 @@
         <input type="text" name="website" tabindex="-1" autocomplete="off">
       </div>
       <div class="academy-form-actions">
-        <button class="cta cta-primary interactive-lift" type="submit" disabled data-needs-js data-pending-label="{{ data.busy }}">{{ data.button }}</button>
+        {% button label=data.button variant="primary" tag="button" type="submit" disabled=True data_needs_js=True data_pending_label=data.busy %}
         <p class="a11y-error" data-error="failed" role="alert" hidden>{{ data.failed|academy_inline }}</p>
         <noscript>
           <p class="a11y-error">{{ data.noscript|academy_inline }}</p>
