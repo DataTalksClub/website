@@ -229,7 +229,7 @@ def apply(user, *, sponsor=None):
     return application
 
 
-def apply_in_transaction(user, *, sponsor=None):
+def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
     """Return the application and whether it was created, under the graph lock.
 
     A current Slack member is refused with ``AlreadyInSlack``. Policy errors
@@ -262,6 +262,7 @@ def apply_in_transaction(user, *, sponsor=None):
         application = Application.objects.create(
             user=user,
             sponsor=sponsor,
+            **(vouch_profile_fields or {}),
         )
         Decision.objects.create(application=application, actor=user, action="apply")
         _evidence(application, new=True)

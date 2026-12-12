@@ -112,10 +112,19 @@ def submit(
     # a refusal leaves that transaction usable.
     if not isinstance(values.get("about_me"), str) or not values["about_me"].strip():
         raise ValueError("A short bio is required.")
-    application, created = services.apply_in_transaction(user, sponsor=sponsor)
+    profile_fields = (
+        shared_links.submitted_profile_fields(vouch_answers)
+        if vouch_answers is not None and sponsor is None
+        else {}
+    )
+    application, created = services.apply_in_transaction(
+        user, sponsor=sponsor, vouch_profile_fields=profile_fields
+    )
     save_profile(user, values, fill_only=fill_only)
-    if vouch_answers is not None:
-        shared_links.save_submitted_profile(application, vouch_answers, created=created)
+    if vouch_answers is not None and profile_fields:
+        shared_links.save_submitted_profile(
+            application, vouch_answers, profile_fields, created=created
+        )
     return application
 
 

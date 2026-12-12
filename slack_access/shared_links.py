@@ -203,8 +203,8 @@ def initial(application: Application, user: Any) -> dict[str, str]:
     }
 
 
-def _replace(
-    application: Application, bio: str, values: Mapping[str, Any], *, replace_existing: bool = True
+def _write_links(
+    application: Application, values: Mapping[str, Any], *, replace_existing: bool
 ) -> int:
     links = []
     for field, kind in _LINK_FIELDS.items():
@@ -220,17 +220,30 @@ def _replace(
         _shared_rows(application).delete()
     if links:
         SharedLink.objects.bulk_create(links)
-    now = timezone.now()
+    return len(links)
+
+
+def _profile_fields(bio: str, values: Mapping[str, Any]) -> dict[str, Any]:
     display_name = values.get("display_name", "")
-    Application.objects.filter(pk=application.pk).update(
-        vouch_display_name=(
+    now = timezone.now()
+    return {
+        "vouch_display_name": (
             display_name.strip()[:DISPLAY_NAME_MAX] if isinstance(display_name, str) else ""
         ),
-        vouch_bio=bio,
-        vouch_profile_consented_at=now,
-        shared_links_saved_at=now,
-    )
-    return len(links)
+        "vouch_bio": bio,
+        "vouch_profile_consented_at": now,
+        "shared_links_saved_at": now,
+    }
+
+
+def submitted_profile_fields(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Validate the profile snapshot carried by a signed-in signup."""
+    bio = values.get("about_me")
+    if values.get(CONSENT_FIELD) is not True:
+        return {}
+    if not isinstance(bio, str) or not bio.strip() or len(bio) > BIO_MAX:
+        return {}
+    return _profile_fields(bio.strip(), values)
 
 
 def save(user: Any, values: Mapping[str, Any]) -> int:
@@ -252,18 +265,20 @@ def save(user: Any, values: Mapping[str, Any]) -> int:
         request_details.save_profile(
             user, {field: value for field, value in values.items() if value}
         )
-        return _replace(application, bio, values)
+        Application.objects.filter(pk=application.pk).update(**_profile_fields(bio, values))
+        return _write_links(application, values, replace_existing=True)
 
 
 def save_submitted_profile(
-    application: Application, stored: Mapping[str, Any], *, created: bool
+    application: Application,
+    values: Mapping[str, Any],
+    profile_fields: Mapping[str, Any],
+    *,
+    created: bool,
 ) -> int:
     """Snapshot a signed-in start's consent under the caller's graph lock."""
-    if stored.get(CONSENT_FIELD) is not True:
-        return 0
-    bio = stored.get("about_me")
-    if not isinstance(bio, str) or not bio.strip() or len(bio) > BIO_MAX:
-        return 0
-    if application.vouch_profile_consented_at is not None or not awaiting(application):
-        return 0
-    return _replace(application, bio.strip(), stored, replace_existing=not created)
+    if not created:
+        if application.vouch_profile_consented_at is not None or not awaiting(application):
+            return 0
+        Application.objects.filter(pk=application.pk).update(**profile_fields)
+    return _write_links(application, values, replace_existing=not created)
