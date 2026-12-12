@@ -145,6 +145,23 @@ group it is the single-slot replacement, not a failed build or certification.
 The recorded sequences are in
 `_docs/audits/2026-12-12-staging-deploy-queue.md`.
 
+### Dev convergence budget and the Coolify queue
+
+Coolify runs deployments through one serialized queue, so a dev deploy can sit
+`queued` behind another deployment before it starts. Intake `89e3de43`: two
+deploys reached the exact SHA/digest a few seconds after a fixed 240s deadline
+and failed certification although every application gate was green.
+`deploy_dev` now keeps the 240s **execution** budget but does not charge time in
+which every watched deployment is still `queued`, up to `DEV_QUEUE_GRACE_SECONDS`
+(300s). The hard deadline is therefore at most 240s + 300s = 540s after the
+deploy request, and it never moves past that. Unchanged: readiness still needs
+the exact `source_sha` and `image_digest` from `/health/ready`; a `failed` or
+`cancelled` Coolify deployment still fails at once, queued or not; certification
+stays fail-closed and the `<=1m` dev performance SLO is measured separately and
+is not relaxed. `promote-prod` passes no grace, so production keeps its fixed
+deadline. If a deploy that was never `queued` still misses 240s, the cause is
+boot time, not the queue: do not raise the budget, investigate the boot.
+
 ### Superseded staging runs
 
 `deploy-coolify.yml` deploys every push to staging. A run whose commit is no
