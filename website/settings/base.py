@@ -307,6 +307,13 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # Namespaced: another app's ``start`` or ``confirm`` is unaffected.
         "onboarding:start",
         "onboarding:confirm",
+        # The Join Slack POST on /slack (route ``slack``) reads the session,
+        # the member, the profile and the newsletter checks before its first
+        # write (the onboarding intent). The pre-submit application/membership
+        # pre-checks are rechecked under the graph lock on the primary, so a
+        # lagging read only costs extra work, never a duplicate request or a
+        # missed membership.
+        "slack",
         # The welcome profile POST reads the session, the member, the profile
         # row and the newsletter checks before its first write (the profile
         # upsert); a profile row the standby has not replayed yet collides on

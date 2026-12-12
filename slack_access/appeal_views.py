@@ -44,12 +44,14 @@ def appeals(request):
         result = _invoke(request, "slack.appeals.list", query)
     except SlackManagementError as error:
         return _error(error, request)
-    from .request_details import profile_links, review_profiles
+    from .request_details import review_profiles
 
     suspension = dict(MemberJoinEvent.Suspension.choices)
     with_applications = [row for row in result["appeals"] if row["application"]]
+    # One batched read: the name, company and links share one per-user info,
+    # so the page costs two statements whatever its size.
     infos = review_profiles(row["user_id"] for row in with_applications)
-    links = profile_links(row["user_id"] for row in with_applications)
+    links = {user_id: info.get("links", []) for user_id, info in infos.items()}
     rows = [
         {
             **_dated(row),

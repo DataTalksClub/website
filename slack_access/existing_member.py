@@ -30,13 +30,18 @@ from __future__ import annotations
 from typing import Any
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied
-from django.db.models import Q
+from django.db import transaction
+from django.db.models import Exists, Q, Value
 
 from .models import MemberJoinEvent, Membership, RosterMember
 
 #: The community workspace's normal web address (no invite, no token).
 WORKSPACE_URL = "https://datatalks-club.slack.com/"
+
+#: Per-request memo of ``current_member`` on the user object. The Join Slack
+#: POST asks twice per request (the panel's pre-check, then the application's
+#: own check inside its transaction); the second answer must be free.
+_CACHE_ATTR = "_slack_current_member"
 
 
 def current_member(user: Any) -> Membership | None:
@@ -47,6 +52,24 @@ def current_member(user: Any) -> Membership | None:
     workspace = getattr(settings, "SLACK_WORKSPACE_ID", "")
     if not workspace:
         return None
+    # Inside a transaction (the application's own check) always read fresh: a
+    # membership committed after the request's earlier pre-check must be seen.
+    # Outside one, the request's own checks share one answer.
+    if not transaction.get_connection().in_atomic_block and hasattr(user, _CACHE_ATTR):
+        return getattr(user, _CACHE_ATTR)
+    from allauth.account.models import EmailAddress
+
+    from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES
+    from accounts.identity_values import normalize_account_email
+    from accounts_ext.models import IdentityState
+
+    # The verified-account tail of the predicate rides the membership lookup
+    # as two EXISTS subqueries, so one statement replaces the membership
+    # read plus the identity and address reads ``_verified`` did after it.
+    # A missing identity row reads as eligible (the legacy default), exactly
+    # like ``identity_state_of``; only a row outside the eligible states
+    # disqualifies.
+    email = normalize_account_email(getattr(user, "email", None))
     member = (
         Membership.objects.filter(
             user=user,
@@ -57,20 +80,39 @@ def current_member(user: Any) -> Membership | None:
             roster_account__slack_state=RosterMember.SlackState.ACTIVE,
             roster_account__baseline_validated=True,
         )
+        .annotate(
+            _email_ok=(
+                Exists(
+                    EmailAddress.objects.filter(user_id=user.pk, email__iexact=email, verified=True)
+                )
+                if email is not None
+                else Value(False)
+            ),
+            _bad_state=Exists(
+                IdentityState.objects.filter(user_id=user.pk).exclude(
+                    identity_state__in=IDENTITY_ELIGIBLE_STATES
+                )
+            ),
+        )
         .select_related("roster_account")
         .first()
     )
-    if member is None or member.roster_account.slack_user_id != member.slack_user_id:
-        return None
-    conflicting = MemberJoinEvent.objects.filter(
-        workspace_id=workspace, slack_user_id=member.slack_user_id
-    ).filter(Q(identity_ambiguous=True) | (Q(matched_user__isnull=False) & ~Q(matched_user=user)))
-    if conflicting.exists():
-        return None
-    from .services import _verified
-
-    try:
-        _verified(user)
-    except PermissionDenied:
-        return None
+    if (
+        member is None
+        or not user.is_active
+        or not member._email_ok
+        or member._bad_state
+        or member.roster_account.slack_user_id != member.slack_user_id
+    ):
+        member = None
+    else:
+        conflicting = MemberJoinEvent.objects.filter(
+            workspace_id=workspace, slack_user_id=member.slack_user_id
+        ).filter(
+            Q(identity_ambiguous=True) | (Q(matched_user__isnull=False) & ~Q(matched_user=user))
+        )
+        if conflicting.exists():
+            member = None
+    if not transaction.get_connection().in_atomic_block:
+        setattr(user, _CACHE_ATTR, member)
     return member

@@ -22,20 +22,23 @@ def confirmed_memberships():
 
 
 def review_queue_context(result):
-    from .request_details import profile_links, review_profiles
+    from .request_details import review_profiles
 
     rows = result["applications"]
-    profiles = review_profiles([row["user_id"] for row in rows])
-    links = profile_links([row["user_id"] for row in rows])
+    # One batched read for the whole queue: the name, company, bio and links
+    # all come from the same per-user info, so a 50-row page costs two
+    # statements, not two per row batch (profile_links re-reads the same
+    # rows when called separately).
+    info = review_profiles([row["user_id"] for row in rows])
     # The profile step's bio, name, company and links (intake 2955fb98) beside
     # the LinkedIn evidence the queue shows; the removed columns are never read.
     applications = [
         {
             **row,
-            "bio": profiles.get(row["user_id"], {}).get("bio", ""),
-            "name": profiles.get(row["user_id"], {}).get("name", ""),
-            "company": profiles.get(row["user_id"], {}).get("company", ""),
-            "profile_links": links.get(row["user_id"], []),
+            "bio": info.get(row["user_id"], {}).get("bio", ""),
+            "name": info.get(row["user_id"], {}).get("name", ""),
+            "company": info.get(row["user_id"], {}).get("company", ""),
+            "profile_links": info.get(row["user_id"], {}).get("links", []),
         }
         for row in rows
     ]

@@ -80,20 +80,18 @@ def _uuid(value):
 
 
 def _bio(application) -> str:
-    """The applicant's profile bio for staff review; empty when the profile has none."""
+    """The applicant's profile bio for staff review; empty when the profile has none.
 
-    from courses.models.learner_profile import LearnerProfile
+    The list query joins the user and its profile, so this is a cached
+    attribute read, never a statement per row. A row read without that join
+    (a review command's reread) reports no bio rather than querying per row;
+    the review path uses the lean summary and never calls this.
+    """
 
     user = getattr(application, "user", None)
-    profile = None
-    if user is not None:
-        try:
-            profile = user.learner_profile
-        except LearnerProfile.DoesNotExist:
-            profile = None
-    if profile is None and getattr(application, "user_id", None) is not None:
-        # A row read without the user joined (a review command's reread).
-        profile = LearnerProfile.objects.filter(user_id=application.user_id).first()
+    # RelatedObjectDoesNotExist subclasses AttributeError, so a profile the
+    # join found missing reads as empty without another round trip.
+    profile = getattr(user, "learner_profile", None) if user is not None else None
     return str(getattr(profile, "about_me", "") or "").strip()
 
 

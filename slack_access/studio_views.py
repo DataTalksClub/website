@@ -10,6 +10,7 @@ from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
 from core.capabilities import ServiceKind
+from core.db_router import caught_up_replica_reads
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial, capability_required
@@ -92,13 +93,20 @@ def _integer(value):
 @capability_required("slack.applications.list")
 @require_http_methods(["GET", "HEAD"])
 def review(request):
+    # The capability check and the list audit both write (the staff session
+    # touch and the audit row), which pins the rest of a GET to the primary.
+    # Neither write changes what this page reads, so the service reads ride
+    # the standby again once it has replayed the session touch, and the queue
+    # context and render ride it again once it has replayed the audit row.
     try:
-        result = _invoke(
-            request, "slack.applications.list", {"state": "pending", **request.GET.dict()}
-        )
+        with caught_up_replica_reads():
+            result = _invoke(
+                request, "slack.applications.list", {"state": "pending", **request.GET.dict()}
+            )
     except SlackManagementError as error:
         return _error(error, request)
-    return render(request, "slack_access/review.html", review_queue_context(result))
+    with caught_up_replica_reads():
+        return render(request, "slack_access/review.html", review_queue_context(result))
 
 
 @private
