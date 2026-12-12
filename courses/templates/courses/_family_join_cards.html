@@ -23,7 +23,7 @@
     {% if not state.is_self_paced_only %}
       <article class="card family-materials-card family-way-card">
         <h3>Live cohort</h3>
-        <p class="family-way-facts">{{ family_cohort_facts }}</p>
+        {% if family_cohort_facts %}<p class="family-way-facts">{{ family_cohort_facts }}</p>{% endif %}
         <ul class="family-option-list">
           <li>Weekly deadlines and graded homework</li>
           {% if family_certificate_line %}
