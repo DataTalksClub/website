@@ -70,9 +70,9 @@ class _Recorder:
             self.built.append(name)
             return real_build(name, builder, families)
 
-        def template(name: str, parts: Any, bucket: str, builder: Any, families: Any) -> str:
+        def template(name: str, parts: Any, bucket: str, *args: Any, **kwargs: Any) -> str:
             self.keys.append((name, bucket))
-            return real_template(name, parts, bucket, builder, families)
+            return real_template(name, parts, bucket, *args, **kwargs)
 
         def store(key: str, response: Any, **kwargs: Any) -> None:
             self.page_ttls.append(kwargs.get("ttl"))
