@@ -30,9 +30,9 @@ GUNICORN_ACCESS_LOG_FORMAT = (
     # Which header gave the rate limiter the client address (intake 9da950e8).
     "vip=%({dtc.vip}e)s onboarding=%({dtc.onboarding}e)s"
 )
-# The format keeps the request path, and Relay's recipient links carry an opaque
-# per-recipient token in the path.  The logger class below redacts that segment,
-# so the entrypoint must keep using it for the format above to stay safe.
+# The format names the request path, which can carry personal data or Relay's
+# per-recipient token.  The logger class below prints the route template in its
+# place, so the entrypoint must keep using it for the format above to stay safe.
 GUNICORN_LOGGER_CLASS = "core.gunicorn_logging.RecipientTokenSafeLogger"
 GUNICORN_WEB_TIMEOUT_SECONDS = 90
 ANALYTICS_HOSTS = ("googletagmanager.com", "google-analytics.com")
