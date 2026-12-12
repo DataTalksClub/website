@@ -537,6 +537,18 @@ class AboutYouForm(forms.ModelForm):
         self.instance.region = region_for_country(self.instance.country or "")
         # Saving the whole profile is a confirmation that it is current.
         mark_profile_confirmed(self.instance)
+        if commit and self.instance.pk is not None:
+            # Update only what the form changed (plus the derived region and
+            # the confirmation stamp): the leaderboard's post_save rescan of
+            # the member's public courses runs only when the certificate name
+            # may have changed, so an edit that leaves the name alone skips
+            # that read.
+            update_fields = set(self.changed_data) & set(self.Meta.fields)
+            if "country" in update_fields:
+                update_fields.add("region")
+            update_fields.add("profile_confirmed_at")
+            self.instance.save(update_fields=sorted(update_fields))
+            return self.instance
         return super().save(commit=commit)
 
 

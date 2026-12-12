@@ -292,6 +292,12 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # Namespaced: another app's ``start`` or ``confirm`` is unaffected.
         "onboarding:start",
         "onboarding:confirm",
+        # The welcome profile POST reads the session, the member, the profile
+        # row and the newsletter checks before its first write (the profile
+        # upsert); a profile row the standby has not replayed yet collides on
+        # the ``user_id`` unique constraint and is re-read on the primary in
+        # ``accounts.views.welcome._save_welcome_form``.
+        "account_welcome",
     }
 )
 

@@ -77,9 +77,13 @@ def email_signup_already_confirmed(user) -> bool:
 
     from allauth.account.utils import has_verified_email
 
+    if not user.has_usable_password():
+        # A social-only account confirms through the newsletter link instead;
+        # the cheapest check (no query) decides that first.
+        return False
     if SocialAccount.objects.filter(user=user).exists():
         return False
-    return bool(user.has_usable_password() and has_verified_email(user, user.email))
+    return bool(has_verified_email(user, user.email))
 
 
 ACCOUNT_SETTINGS_SOURCE = "account settings"
@@ -149,12 +153,22 @@ def resend_signup_confirmation(user, *, now=None) -> bool:
 
 
 def record_signup_email_choice(
-    user, *, subscribe: bool, now=None, source: str = SIGNUP_ONBOARDING_SOURCE
+    user,
+    *,
+    subscribe: bool,
+    now=None,
+    source: str = SIGNUP_ONBOARDING_SOURCE,
+    already_confirmed: bool | None = None,
 ) -> str:
     """Apply the onboarding (or settings) box; return the resulting state.
 
     The pending state remembers its source so the confirmation records where
     the consent was asked.
+
+    ``already_confirmed`` reuses a caller's pre-write
+    :func:`email_signup_already_confirmed` read, so a form that must ask can
+    check before its first write (standby) instead of after it (primary);
+    ``None`` computes it here, as before.
     """
 
     now = now or timezone.now()
@@ -164,15 +178,18 @@ def record_signup_email_choice(
         user.newsletter_consent_version = ""
         user.newsletter_consent_source = ""
         user.newsletter_consented_at = None
-    elif email_signup_already_confirmed(user):
-        _activate(user, now, source)
     else:
-        user.newsletter_subscribed = False
-        user.newsletter_confirmation_sent_at = now
-        user.newsletter_consent_source = source
-        user.newsletter_consent_version = ""
-        user.newsletter_consented_at = None
-        _send_confirmation(user)
+        if already_confirmed is None:
+            already_confirmed = email_signup_already_confirmed(user)
+        if already_confirmed:
+            _activate(user, now, source)
+        else:
+            user.newsletter_subscribed = False
+            user.newsletter_confirmation_sent_at = now
+            user.newsletter_consent_source = source
+            user.newsletter_consent_version = ""
+            user.newsletter_consented_at = None
+            _send_confirmation(user)
     user.save(update_fields=list(_FIELDS))
     # Only an active (confirmed) consent reaches Relay; pending never does.
     _push_if_active(user)

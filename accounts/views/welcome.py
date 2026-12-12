@@ -23,6 +23,7 @@ from urllib.parse import urlencode
 
 from allauth.socialaccount.models import SocialAccount
 from django.contrib.auth.decorators import login_required
+from django.db import DEFAULT_DB_ALIAS, IntegrityError
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
@@ -30,6 +31,7 @@ from accounts.forms import AboutYouForm, about_you_country_options
 from accounts.services.newsletter_consent import (
     STATE_ACTIVE,
     STATE_PENDING,
+    email_signup_already_confirmed,
     newsletter_state,
     record_signup_email_choice,
 )
@@ -38,7 +40,6 @@ from courses.models.learner_profile import (
     YEARS_EXPERIENCE_CHOICES,
     LearnerProfile,
     learner_profile_for,
-    profile_field_default,
 )
 from courses.services.learner_profile_gate import (
     mark_profile_confirmed,
@@ -48,26 +49,25 @@ from courses.services.learner_profile_gate import (
 )
 
 
-def _social_prefill_initial(user) -> dict:
+def _social_prefill_initial(user, profile) -> dict:
     """Prefill-only, blank-fields-only signals from a linked provider (§7.4).
 
     Because social *signup* stays closed (`ConsolidatingSocialAccountAdapter
     .is_open_for_signup`), this only ever fires for someone who linked a
     provider after creating an email account -- a small population today,
     honestly scoped in the spec rather than worked around.
+
+    ``profile`` is the already-loaded row (or unsaved instance) so the
+    targets are read without another lookup; when both already have values
+    no provider row could contribute anything, so the lookup is skipped.
     """
 
     initial: dict = {}
+    github_url = profile.github_url if profile is not None else ""
+    certificate_name = profile.certificate_name if profile is not None else ""
+    if github_url and certificate_name:
+        return initial
     accounts = SocialAccount.objects.filter(user=user)
-    profile = learner_profile_for(user)
-    github_url = (
-        profile.github_url if profile is not None else profile_field_default("github_url")
-    )
-    certificate_name = (
-        profile.certificate_name
-        if profile is not None
-        else profile_field_default("certificate_name")
-    )
     for account in accounts:
         extra_data = account.extra_data if isinstance(account.extra_data, dict) else {}
         if account.provider == "github" and not github_url:
@@ -96,10 +96,19 @@ def welcome(request):
             ask_newsletter=ask_newsletter,
         )
         if form.is_valid():
-            form.save()
+            # Pure reads, before the first write: the welcome POST reads the
+            # standby until it writes (DB_REPLICA_UNTIL_WRITE_URL_NAMES), so a
+            # check done here rides the standby while the same check inside
+            # record_signup_email_choice would ride the primary.
+            email_already_confirmed = (
+                email_signup_already_confirmed(request.user) if ask_newsletter else None
+            )
+            _save_welcome_form(form, request.user)
             if ask_newsletter:
                 state = record_signup_email_choice(
-                    request.user, subscribe=form.cleaned_data["newsletter"]
+                    request.user,
+                    subscribe=form.cleaned_data["newsletter"],
+                    already_confirmed=email_already_confirmed,
                 )
                 if state == STATE_PENDING:
                     remember_verification_sent(
@@ -114,9 +123,10 @@ def welcome(request):
                     return redirect(confirm_url)
             return redirect(next_url or "home")
     else:
+        profile = _unbound_or_existing_profile(request.user)
         form = AboutYouForm(
-            instance=_unbound_or_existing_profile(request.user),
-            initial=_social_prefill_initial(request.user),
+            instance=profile,
+            initial=_social_prefill_initial(request.user, profile),
             ask_newsletter=ask_newsletter,
         )
 
@@ -166,6 +176,31 @@ def profile_review(request):
         "update_url": profile_form_url(next_url),
     }
     return render(request, "account/profile_review.html", context)
+
+
+def _save_welcome_form(form: AboutYouForm, user) -> None:
+    """Save the profile, surviving a standby read that missed a fresh row.
+
+    The POST reads the profile from the standby until its first write
+    (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``): a row committed on the primary
+    moments ago may not have replayed yet, so the bound instance can be
+    unsaved while the row exists.  The ``INSERT`` then loses on the
+    ``user_id`` unique constraint; re-read the row on the primary and save
+    again as an update.  Costs nothing unless the race hits.
+    """
+
+    try:
+        form.save()
+    except IntegrityError:
+        existing = LearnerProfile.objects.using(DEFAULT_DB_ALIAS).filter(user=user).first()
+        if existing is None:
+            raise
+        LearnerProfile.user.field.remote_field.set_cached_value(user, existing)
+        form.instance = existing
+        for name, value in form.cleaned_data.items():
+            if name in AboutYouForm.Meta.fields:
+                setattr(existing, name, value)
+        form.save()
 
 
 def _unbound_or_existing_profile(user):
