@@ -195,3 +195,33 @@ class CreationServiceTests(TestCase):
                 self._create(**overrides)
             self.assertEqual(str(caught.exception), code)
         self.assertEqual(Event.objects.count(), before)
+
+
+class PublishOpensDraftRoomTests(_WithSpeaker):
+    """A room left in draft before rooms opened with their event opens on publish."""
+
+    def test_publishing_opens_the_events_own_draft_room(self) -> None:
+        from event_qna.models import EventQnaSession
+
+        created = create_event(_payload(publish=False))["event"]
+        event = (
+            Event.objects.get(public_id=created["public_id"])
+            if created.get("public_id")
+            else Event.objects.get(content_id=created["id"])
+        )
+        EventQnaSession.objects.filter(event=event).update(state=EventQnaSession.State.DRAFT)
+
+        publish_event_action(event_id=created["id"])
+
+        self.assertEqual(EventQnaSession.objects.get(event=event).state, EventQnaSession.State.OPEN)
+
+    def test_publishing_without_a_room_creates_none(self) -> None:
+        from event_qna.models import EventQnaSession
+
+        created = create_event(_payload(publish=False))["event"]
+        event = Event.objects.get(content_id=created["id"])
+        EventQnaSession.objects.filter(event=event).delete()
+
+        publish_event_action(event_id=created["id"])
+
+        self.assertFalse(EventQnaSession.objects.filter(event=event).exists())
