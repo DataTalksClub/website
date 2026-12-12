@@ -27,7 +27,10 @@ jobs:
     name: Build & Deploy Dev (<=1m)
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, contabo]
-    timeout-minutes: 10
+    # The dev convergence wait alone may take up to 600 s (measured ~6 min
+    # end to end on 2026-12-12: pull + Coolify recreate + boot on a loaded
+    # host), plus build/push overhead.
+    timeout-minutes: 15
     concurrency:
       group: website-coolify-dev-env
       cancel-in-progress: false

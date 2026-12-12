@@ -27,6 +27,12 @@ services:
     environment:
       PAGE_CACHE_WARM_ON_BOOT: "false"
       PAGE_CACHE_REFRESH: "false"
+      # Staging serves almost no traffic: let workers answer as soon as
+      # Django boots and warm their process-local caches in the background,
+      # instead of blocking readiness on the full sync warmup (minutes on a
+      # loaded host; measured ~3 min container-start -> serving 2026-12-12).
+      # Production keeps the default sync warmup for steady p95.
+      GUNICORN_ASYNC_WARMUP: "true"
     # Capped, and the lowest CPU weight on the host when production is busy.
     cpus: "1.5"
     cpu_shares: 256
