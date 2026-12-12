@@ -104,7 +104,9 @@ class SlackLandingJoinTests(TestCase):
         self.assertNotIn("no-store", response.get("Cache-Control", ""))
         self.assertNotContains(response, "csrfmiddlewaretoken")
         self.assertNotContains(response, 'data-slack-join="')
-        self.assertContains(response, f'href="{SIGN_IN}">Sign in</a>')
+        # Intake beac9f0a: one primary action in the banner; existing users
+        # sign in from the site header or the login page, not beside it.
+        self.assertNotContains(response, f'href="{SIGN_IN}">Sign in</a>')
         self.assertContains(response, f'href="{SIGN_UP}">Create a free account</a>')
         self.assertNotContains(response, ">Join Slack<")
         self.assertContains(response, 'id="member-vouch"')

@@ -1,15 +1,13 @@
 {% comment %}
-  The landing's Join Slack action (intake 2955fb98, ac_revision 4). Signed out:
-  one primary "Create a free account" and a secondary "Sign in" for existing
-  users, both returning to the join section. The shared anonymous page carries only
-  these fixed links: no account data and no CSRF token.  A caller that passes
-  ``hide_signin=True`` (the landing's closing panel) draws the primary action alone.
+  The landing's Join Slack action (intake 2955fb98, ac_revision 4; simplified
+  by beac9f0a: one primary "Create a free account", no secondary "Sign in").
+  Both the hero and the closing panel draw the same primary action returning
+  to the join section.  The shared anonymous page carries only this fixed
+  link: no account data and no CSRF token.  ``hide_signin`` is accepted for
+  backwards compatibility with older includes and ignored.
 {% endcomment %}
 {% if user.is_authenticated %}
   {% include "core/_button.html" with href="/slack?join=1#join" label="Join Slack" variant="primary" %}
 {% else %}
   {% include "core/_button.html" with href="/accounts/signup/?next=%2Fslack%3Fjoin%3D1%23join" label="Create a free account" variant="primary" %}
-  {% if not hide_signin %}
-    <a class="band-link slack-join-signin" href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>
-  {% endif %}
 {% endif %}

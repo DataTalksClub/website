@@ -102,18 +102,19 @@ class SlackPageTests(TestCase):
         """One goal: the same primary button, same label and destination, twice."""
 
         # Signed out (the shared page): create an account to join, returning to
-        # the join section (intake 2955fb98, ac_revision 4).  The hero pairs it
-        # with sign in for existing users; the closing panel draws it alone, and
-        # nothing repeats the action under "How to join" (owner, 2026-12-11).
+        # the join section (intake 2955fb98, ac_revision 4; intake beac9f0a
+        # removed the hero's secondary sign-in: one primary action in both
+        # the hero and the closing panel, and nothing repeats the action
+        # under "How to join" (owner, 2026-12-11).
         joins = re.findall(
             r'<a class="cta cta-primary interactive-lift" '
             r'href="/accounts/signup/\?next=%2Fslack%3Fjoin%3D1%23join">Create a free account</a>',
             self.body,
         )
         sign_in = 'href="/accounts/login/?next=%2Fslack%3Fjoin%3D1%23join">Sign in</a>'
-        # Hero and closing panel; sign in only beside the hero's button.
+        # Hero and closing panel; no secondary sign in beside either button.
         self.assertEqual(len(joins), 2)
-        self.assertEqual(self.body.count(sign_in), 1)
+        self.assertNotIn(sign_in, self.body)
         main = self.body[self.body.index("<main") : self.body.index("</main>")]
         self.assertEqual(main.count("cta-primary"), len(joins))
         self.assertNotIn("slack-steps-actions", main)
