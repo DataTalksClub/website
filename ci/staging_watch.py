@@ -190,6 +190,7 @@ def evaluate(
     streak = 0
     first_red: dict[str, Any] | None = None
     last_green: dict[str, Any] | None = None
+    newest_verdict = "unknown"
     examined = 0
     for run in runs:
         if examined >= 10:
@@ -198,6 +199,8 @@ def evaluate(
         if status == "neutral":
             continue
         examined += 1
+        if newest_verdict == "unknown":
+            newest_verdict = status
         if status == "red":
             streak += 1
             if first_red is None:
@@ -206,11 +209,6 @@ def evaluate(
             if last_green is None:
                 last_green = run
             break
-    newest_verdict = "unknown"
-    if last_green is not None:
-        newest_verdict = "green"
-    elif streak > 0:
-        newest_verdict = "red"
 
     verdict: dict[str, Any] = {
         "newest": newest_verdict,

@@ -137,6 +137,7 @@ def test_two_consecutive_failures_create_issue_and_mail(monkeypatch) -> None:
         repository="o/r", run_id="3", run_url="http://x/3", sha="c" * 40, gh_runner=gh
     )
     assert out["status"] == "alerted"
+    assert out["verdict"]["newest"] == "red"
     assert len(gh.created_issue_bodies) == 1
     assert sw.MAIL_PENDING_MARKER in gh.created_issue_bodies[0]
     assert len(sent) == 1
