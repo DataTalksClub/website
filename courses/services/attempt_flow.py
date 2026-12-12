@@ -84,16 +84,28 @@ _COHORT_PROJECTS_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], list] = Shar
 )
 
 
+def read_cohort_projects(cohort) -> list:
+    """The cohort's attempts learners can see, read now: closed projects are hidden.
+
+    For a caller that caches the list itself (the rail's shared public value,
+    ``courses.templatetags.attempt_rail``): going through
+    ``cohort_projects`` there added a default-cache round trip to every
+    page that built it (intake fa3ac061).
+    """
+
+    return list(
+        Project.objects.filter(course=cohort)
+        .exclude(state=ProjectState.CLOSED.value)
+        .select_related("course__course", "criteria_set")
+        .order_by("submission_due_date", "pk")
+    )
+
+
 def cohort_projects(cohort):
     """The cohort's attempts learners can see: closed projects are hidden."""
 
     def compute() -> list:
-        return list(
-            Project.objects.filter(course=cohort)
-            .exclude(state=ProjectState.CLOSED.value)
-            .select_related("course__course", "criteria_set")
-            .order_by("submission_due_date", "pk")
-        )
+        return read_cohort_projects(cohort)
 
     savepoints = getattr(connection, "savepoint_ids", None)
     scope = tuple(savepoints) if savepoints else ()

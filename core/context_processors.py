@@ -6,12 +6,17 @@ from django.db import DatabaseError
 from django.http import HttpRequest
 
 from core.configuration import InvalidOperationalSetting
-from core.navigation import group_primary_navigation, public_primary_navigation
+from core.navigation import (
+    group_primary_navigation,
+    navigation_shared_read,
+    public_primary_navigation,
+)
 from core.robots import is_cohort_route, request_is_cohort_page
 from core.sensitive_query import has_sensitive_query_key
-from core.site_settings import public_announcement
+from core.site_settings import announcement_shared_read, public_announcement
 from core.site_stats import SITE_STATS
 from core.source_policy import UMAMI_HOSTS, UMAMI_ORIGIN, UMAMI_WEBSITE_ID, umami_public_path
+from core.ttl_cache import prefetch_shared_entries
 from courses.models import Cohort, Course, RegistrationCampaign
 from courses.services.registration_campaigns import campaign_family
 
@@ -111,7 +116,20 @@ def _show_email_confirm_banner(request: HttpRequest, resolver_match) -> bool:
 def site_context(request: HttpRequest) -> dict[str, Any]:
     announcement = None
     resolver_match = request.resolver_match
-    if resolver_match is None or resolver_match.namespace != "studio":
+    shows_announcement = resolver_match is None or resolver_match.namespace != "studio"
+    # Both shared entries in one Redis round trip when neither is held by this
+    # process any more (intake fa3ac061).
+    shared_reads = [
+        entry
+        for entry in (
+            announcement_shared_read() if shows_announcement else None,
+            navigation_shared_read(),
+        )
+        if entry is not None
+    ]
+    if len(shared_reads) > 1:
+        prefetch_shared_entries(shared_reads)
+    if shows_announcement:
         try:
             announcement = public_announcement()
         except (DatabaseError, InvalidOperationalSetting) as error:

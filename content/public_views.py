@@ -41,7 +41,7 @@ from core.middleware import mark_cookie_independent
 from core.runtime_config import get_str_setting
 from core.schema_ids import ALEXEY_PATH, alexey_person_fields
 from core.sensitive_query import has_sensitive_query_key
-from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+from core.shared_public_cache import shared_public_value
 from core.sponsors import public_events_hub_sponsors
 from course_management.observability import record_event
 from courses.models import (
@@ -74,8 +74,7 @@ from events.queries import (
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
-from .article_content import article_view, render_body_markdown
-from .article_faq import article_faq
+from .article_content import render_body_markdown, shared_article_view
 from .book_content import book_threads, question_count
 from .docs_reader import docs_pages
 from .event_content import (
@@ -88,6 +87,7 @@ from .event_page_values import (
     ended_event_page,
     ended_event_qna_link,
     event_page_parts,
+    host_titles,
 )
 from .faq_data import faq_courses
 from .media_store import (
@@ -866,7 +866,12 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         qna_link = ended_event_qna_link(identity)
     else:
         event, event_state = _event_page_record(identity)
-        parts = event_page_parts(identity, event, event_state, event_id)
+        # Host titles from the site-wide value and the speakers' profiles held
+        # per events/catalogue generation, as an ended event's builder reads
+        # them: no title statement or catalogue stamp checks per render.
+        parts = event_page_parts(
+            identity, event, event_state, event_id, titles=host_titles(), held=True
+        )
         # A minute bucket keeps a standalone room from holding its upcoming
         # link after the event ends (a new key also stays off the prefetch list).
         qna_link = shared_public_value(
@@ -971,6 +976,26 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         from core.page_cache import PAGE_CACHE_TTL_SECONDS, PAGE_TTL_CAP_ATTR
 
         setattr(request, PAGE_TTL_CAP_ATTR, PAGE_CACHE_TTL_SECONDS)
+    if event_registration_count_url:
+        # Ahead: the page's script replaces the registered count with a fresh
+        # one from ``event_registration_count`` on every view, so the stored
+        # copy need not re-render on each registration anywhere (production
+        # 12 Dec: 145 of 253 event-detail misses in 4 h were the ~25 upcoming
+        # pages re-rendered once a registration was 5 minutes old, at 4-6
+        # statements each; intake fa3ac061).  It is kept no longer than
+        # before, and never past the start, when the page changes its state.
+        from core.page_cache import (
+            COUNT_FREE_RESPONSE_ATTR,
+            PAGE_CACHE_TTL_SECONDS,
+            PAGE_TTL_CAP_ATTR,
+        )
+
+        ttl = PAGE_CACHE_TTL_SECONDS
+        if identity.start_datetime is not None:
+            until_start = int((identity.start_datetime - timezone.now()).total_seconds())
+            ttl = max(0, min(ttl, until_start))
+        setattr(request, PAGE_TTL_CAP_ATTR, ttl)
+        setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
     if ended:
         # No registration card on a past event: the edge may keep it for the
         # long quiet window (website.cutover).  Its count no longer moves, so
@@ -2135,25 +2160,8 @@ def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
         return _retired_address_redirect(
             request, legacy_redirects.article_target(slug, _article_path)
         )
-    # The article's FAQ section, if it publishes one, comes from its own
-    # document row alongside the body.  An article without one gets `None`, and
-    # the page then draws no FAQ region.  The composed reading view is identical
-    # for every viewer, so signed-in readers (who bypass the anonymous page
-    # cache) take it from the shared cache instead of re-reading the FAQ row and
-    # rebuilding the prose sections on every request.
-    composed_article = shared_public_value(
-        "article-view",
-        # The byline needs portraits only: the chip index reads no events, so
-        # an event edit leaves stored articles alone (intake 78b03d11).  The
-        # article, its FAQ and the people are synced documents, which move
-        # only the global generation: no family is read, so an event, course
-        # or knowledge-base write keeps the rendered body (Markdown plus the
-        # sanitizer, intake fa3ac061), and it lives a day.
-        lambda: article_view(article, catalogue.chip_people_by_slug(), article_faq(slug)),
-        parts=(slug,),
-        families=(),
-        ttl=CONTENT_VALUE_TTL_SECONDS,
-    )
+    # The composed reading view is shared by every viewer (``shared_article_view``).
+    composed_article = shared_article_view(article, slug)
     article_trail = trail(("Blog", "/blog"), (article["title"], article["public_path"]))
     if social_subjects.article_uses_in_app_social_card(article):
         og_image = social_subjects.og_image_url(

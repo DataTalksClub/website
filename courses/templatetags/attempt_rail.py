@@ -8,8 +8,8 @@ from courses.services.attempt_flow import (
     LearnerAttempts,
     attempt_rows,
     attempt_steps,
-    cohort_projects,
     learner_attempts,
+    read_cohort_projects,
 )
 
 register = template.Library()
@@ -39,7 +39,7 @@ def cohort_attempts_for_request(request, user, cohort) -> LearnerAttempts:
     # submissions and reviews are read per request (``learner_attempts``).
     projects = shared_public_value(
         "cohort-projects",
-        lambda: cohort_projects(cohort),
+        lambda: read_cohort_projects(cohort),
         parts=(cohort.pk,),
         ttl=CONTENT_VALUE_TTL_SECONDS,
     )
