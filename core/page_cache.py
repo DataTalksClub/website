@@ -250,6 +250,11 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     "surveys.views.tree_file": "respondent's picture or PDF file",
     "content.public_views.book_dated_redirect": "permanent redirect, never a 200 page",
     "content.public_views.podcast_transcript_text": "plain-text transcript file",
+    # Catalog links are built from the request host, which the page-cache key
+    # does not carry. Registration availability also changes at event start.
+    "community_base.catalog.views.guide": "host-specific links and current availability",
+    "community_base.catalog.views.llms": "host-specific links; no database read",
+    "community_base.catalog.views.view": "host-specific public and registration URLs",
     # Feeds and machine documents with their own short edge cache.
     "academy.views.sitemap": "XML sitemap, edge-cached (public partition)",
     "core.views.sitemap": "sitemap index, edge-cached (public partition)",

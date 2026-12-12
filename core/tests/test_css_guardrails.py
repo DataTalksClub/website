@@ -196,6 +196,7 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "graph-explorer.css": (2800, 800),
     "graph.css": (2800, 850),
     "podcast-player.css": (6600, 1800),
+    "public-catalog.css": (420, 230),
     "wiki-finder.css": (2800, 950),
 }
 

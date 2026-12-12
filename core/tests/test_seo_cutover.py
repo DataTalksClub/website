@@ -11,7 +11,7 @@ from core.configuration import set_operational_setting
 from core.models import AuditEvent, OperationalSetting
 from core.runtime_config import get_setting, reset_runtime_settings_cache
 from core.seo_cutover import noindex_for_apex_cutover
-from core.views import DEVELOPMENT_ROBOTS_BODY, PRODUCTION_ROBOTS_BODY
+from core.views import PRIVATE_ROBOTS_BODY, PRODUCTION_ROBOTS_BODY
 
 
 class SeoCutoverTests(TestCase):
@@ -28,8 +28,9 @@ class SeoCutoverTests(TestCase):
             with self.assertRaises(BootstrapConfigurationError):
                 noindex_for_apex_cutover(value)
 
+    @override_settings(ENVIRONMENT="production")
     def test_flag_selects_robots_body_and_public_response_header_together(self):
-        for value, expected in ((None, DEVELOPMENT_ROBOTS_BODY), ("true", PRODUCTION_ROBOTS_BODY)):
+        for value, expected in ((None, PRIVATE_ROBOTS_BODY), ("true", PRODUCTION_ROBOTS_BODY)):
             with (
                 self.subTest(value=value),
                 override_settings(NOINDEX=noindex_for_apex_cutover(value)),

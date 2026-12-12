@@ -18,6 +18,7 @@ from content import public_views, review_views
 from content.feeds import site_feed
 from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content_sync import ci_trigger as content_sync_ci_trigger
+from core import public_catalog
 from core import views as core_views
 from courses import urls as course_urls
 from courses.views import course_aliases, course_list, site_project_gallery
@@ -69,6 +70,7 @@ namespaced_course_patterns.append(
 )
 
 urlpatterns = [
+    *public_catalog.urlpatterns,
     path(
         "community/slack",
         public_views.permanent_public_redirect,

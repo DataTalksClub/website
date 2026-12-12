@@ -291,6 +291,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "courses.views.registration.registration_providers_fragment_view": PUBLIC_CATALOG_DETAIL,
     # -- Public: hubs, feeds, sitemaps (registered selectors only, via
     # QUERY_ALLOWLISTS).
+    "community_base.catalog.views.guide": PUBLIC_HUB_FEED,
+    "community_base.catalog.views.llms": PUBLIC_HUB_FEED,
+    "community_base.catalog.views.view": PUBLIC_HUB_FEED,
     "content.feeds.site_feed": PUBLIC_HUB_FEED,
     "content.public_views.collection_hub": PUBLIC_HUB_FEED,
     "content.public_views.event_banner": PUBLIC_HUB_FEED,

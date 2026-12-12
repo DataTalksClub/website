@@ -1,0 +1,22 @@
+.catalog-guide-intro,
+.catalog-guide-copy {
+  width: min(100%, var(--measure));
+  margin-inline: auto;
+}
+
+.catalog-guide-intro .cta-primary {
+  margin-block-start: var(--space-stack);
+}
+
+.catalog-guide-copy section {
+  margin-block-end: var(--space-head);
+}
+
+.catalog-guide-copy h2 {
+  margin-block-end: var(--space-tight);
+}
+
+.catalog-guide-copy p + p,
+.catalog-guide-copy section section {
+  margin-block-start: var(--space-3);
+}

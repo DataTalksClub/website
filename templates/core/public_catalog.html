@@ -1,0 +1,40 @@
+{% extends "core/content_page.html" %}
+{% load design_system %}
+
+{% block document_title %}Courses and events guide · DataTalks.Club{% endblock %}
+
+{% block design_system_css %}
+  {% design_system_css "public-catalog" %}
+{% endblock %}
+
+{% block page_header %}
+  <div class="catalog-guide-intro">
+    <h1>Courses and events at DataTalks.Club</h1>
+    <p>Learn data engineering, machine learning and AI by building projects with other learners.</p>
+    {% include "core/_button.html" with href="#catalog-courses" label="Choose a course" variant="primary" %}
+  </div>
+{% endblock %}
+
+{% block page_content %}
+  <div class="prose prose-reading catalog-guide-copy">
+    <section>
+      <h2>How Zoomcamps work</h2>
+      <p>Zoomcamps are free, project-based courses. During a live cohort, learners work through recorded modules and weekly assignments together. Learners who meet the course's final project and peer-review requirements during a live cohort can earn a certificate. Between cohorts, use the public materials to study at your own pace.</p>
+      <p>Data Engineering and Machine Learning Zoomcamps are starting points for people moving into data. MLOps and LLM Zoomcamps suit learners who already have some experience building software or models. Each course page lists the prerequisites, syllabus and expected time commitment.</p>
+      <p>Open the course page and use its registration form when registration is available. If the next start has no announced date, the course page may offer a signup for the next cohort. The <a href="/academy/">DataTalks.Club Academy</a> has separate full-time programs. Join the waitlist on the program page and check its funding guidance.</p>
+    </section>
+    <section id="catalog-courses">
+      <h2>Courses in the catalog</h2>
+      {% include "community_base/catalog/entries.html" with items=catalog_courses schedule_format="j F Y" empty_message="There are no published courses in the catalog." %}
+    </section>
+    <section>
+      <h2>Live events and recordings</h2>
+      <p>Community talks, workshops and course Q&amp;As are listed under <a href="/events">Events</a>. Check the event page for the schedule, location or online format, and any participation requirements. Use Register on the event page when available and follow the confirmation instructions. Past event pages may link to recordings.</p>
+      {% include "community_base/catalog/entries.html" with items=catalog_events schedule_format="j F Y, H:i T" empty_message="There are no upcoming events in the catalog." %}
+    </section>
+    <section>
+      <h2>Machine-readable catalog</h2>
+      {% include "community_base/catalog/links.html" %}
+    </section>
+  </div>
+{% endblock %}
