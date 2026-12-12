@@ -29,9 +29,10 @@ latency into logged-in vs anonymous:
     answered by WhiteNoise before Django; the logger labels them
     ``/static/*`` (``core.gunicorn_logging``).
 ``authenticated``:
-    ``true`` when the request resolved to an authenticated user, else ``false``.
-    For requests that never reach this middleware (static files) the logger
-    falls back to the presence of a session cookie, as no user is resolved.
+    ``true`` when the request carried the Django session cookie or resolved to
+    an authenticated user, else ``false``.  Only the cookie's presence counts,
+    never its value.  For requests that never reach this middleware (static
+    files) the logger applies the same cookie test, as no user is resolved.
 
 Three more make crawler traffic measurable (intake a76a3764):
 
@@ -65,6 +66,7 @@ from urllib.parse import unquote_plus
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 from django.urls import Resolver404, resolve
+from django.utils.functional import LazyObject
 
 AUTH_ENVIRON_KEY = "dtc.auth"
 PAGE_CACHE_ENVIRON_KEY = "dtc.pcache"
@@ -107,6 +109,19 @@ def viewer_class(request: HttpRequest) -> str:
     if has_session_cookie and user is not None and user.is_authenticated:
         return "user"
     return "session" if has_session_cookie else "anon"
+
+
+def is_authenticated(request: HttpRequest, viewer: str) -> bool:
+    """The ``authenticated`` label: a session cookie is present or a user resolved."""
+
+    session_cookie = getattr(settings, "SESSION_COOKIE_NAME", "sessionid")
+    if viewer == "user" or session_cookie in request.COOKIES:
+        return True
+    user = getattr(request, "user", None)
+    if isinstance(user, LazyObject):
+        # Django caches session users when resolved. Logging must not resolve them.
+        user = getattr(request, "_cached_user", None)
+    return bool(user is not None and user.is_authenticated)
 
 
 def edge_partition(request: HttpRequest) -> str:
@@ -176,7 +191,11 @@ class AccessLogContextMiddleware:
         except Exception:  # Logging context must never fail a response.
             viewer = "unknown"
         request.META[AUTH_ENVIRON_KEY] = viewer
-        request.META[AUTHENTICATED_ENVIRON_KEY] = "true" if viewer == "user" else "false"
+        try:
+            authenticated = is_authenticated(request, viewer)
+        except Exception:
+            authenticated = viewer == "user"
+        request.META[AUTHENTICATED_ENVIRON_KEY] = "true" if authenticated else "false"
         try:
             request.META[ROUTE_ENVIRON_KEY] = route_template(request)
         except Exception:
