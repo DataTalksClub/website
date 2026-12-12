@@ -107,13 +107,29 @@ def test_screenshot_server_serves_staticfiles_with_debug_disabled(
     )
 
 
-def test_run_capture_keeps_one_owner_across_migration_server_and_capture(
+def test_screenshot_database_setup_loads_reference_data_after_migrating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def spawn(command: list[str], **_kwargs: object) -> FakeProcess:
+        assert command[-3:-1] == ["shell", "-c"]
+        setup = command[-1]
+        assert "from test_support.reference_data import load_reviewed_reference_data" in setup
+        assert setup.index("call_command('migrate'") < setup.index("load_reviewed_reference_data()")
+        return FakeProcess()
+
+    monkeypatch.setattr(screenshot_runtime.subprocess, "Popen", spawn)
+    screenshot_runtime._run_database_setup(
+        tmp_path, environment={"DJANGO_SETTINGS_MODULE": "website.settings.test"}
+    )
+
+
+def test_run_capture_keeps_one_owner_across_database_setup_server_and_capture(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     inputs = _inputs(tmp_path)
     runtime = FakeRuntime()
-    migration = FakeProcess()
+    database_setup = FakeProcess()
     server = FakeProcess()
     capture = FakeProcess()
     calls: list[str] = []
@@ -126,8 +142,8 @@ def test_run_capture_keeps_one_owner_across_migration_server_and_capture(
     )
     monkeypatch.setattr(
         screenshot_runtime,
-        "_run_migration",
-        _record(calls, "migration", migration),
+        "_run_database_setup",
+        _record(calls, "database_setup", database_setup),
     )
     monkeypatch.setattr(
         screenshot_runtime,
@@ -153,7 +169,7 @@ def test_run_capture_keeps_one_owner_across_migration_server_and_capture(
     result = screenshot_runtime.run_capture(**inputs)
 
     assert result == 0
-    assert calls == ["migration", "server", "health", "capture", "stop"]
+    assert calls == ["database_setup", "server", "health", "capture", "stop"]
     assert runtime.cleanup_calls == 1
 
 
@@ -164,7 +180,7 @@ def test_run_capture_pins_test_settings_for_every_child_when_unset(
 ) -> None:
     inputs = _inputs(tmp_path)
     runtime = FakeRuntime()
-    migration = FakeProcess()
+    database_setup = FakeProcess()
     server = FakeProcess()
     capture = FakeProcess()
     environments: list[dict[str, str]] = []
@@ -176,9 +192,9 @@ def test_run_capture_pins_test_settings_for_every_child_when_unset(
         lambda _repository: runtime,
     )
 
-    def run_migration(_repository: Path, *, environment: dict[str, str]) -> FakeProcess:
+    def run_database_setup(_repository: Path, *, environment: dict[str, str]) -> FakeProcess:
         environments.append(dict(environment))
-        return migration
+        return database_setup
 
     def run_server(
         _repository: Path,
@@ -204,7 +220,7 @@ def test_run_capture_pins_test_settings_for_every_child_when_unset(
         environments.append(dict(environment))
         return capture
 
-    monkeypatch.setattr(screenshot_runtime, "_run_migration", run_migration)
+    monkeypatch.setattr(screenshot_runtime, "_run_database_setup", run_database_setup)
     monkeypatch.setattr(screenshot_runtime, "_run_server", run_server)
     monkeypatch.setattr(screenshot_runtime, "_run_capture", run_capture)
     monkeypatch.setattr(screenshot_runtime, "_wait_for_server", lambda **_kwargs: None)
@@ -227,7 +243,7 @@ def test_run_capture_inherits_acquired_runtime_identity_for_every_child(
 ) -> None:
     inputs = _inputs(tmp_path)
     runtime = FakeRuntime()
-    migration = FakeProcess()
+    database_setup = FakeProcess()
     server = FakeProcess()
     capture = FakeProcess()
     environments: dict[str, dict[str, str]] = {}
@@ -247,13 +263,13 @@ def test_run_capture_inherits_acquired_runtime_identity_for_every_child(
 
     monkeypatch.setattr(screenshot_runtime.TestRuntime, "acquire", acquire)
 
-    def run_migration(
+    def run_database_setup(
         _repository: Path,
         *,
         environment: dict[str, str],
     ) -> FakeProcess:
-        environments["migration"] = dict(environment)
-        return migration
+        environments["database_setup"] = dict(environment)
+        return database_setup
 
     def run_server(
         _repository: Path,
@@ -279,7 +295,7 @@ def test_run_capture_inherits_acquired_runtime_identity_for_every_child(
         environments["capture"] = dict(environment)
         return capture
 
-    monkeypatch.setattr(screenshot_runtime, "_run_migration", run_migration)
+    monkeypatch.setattr(screenshot_runtime, "_run_database_setup", run_database_setup)
     monkeypatch.setattr(screenshot_runtime, "_run_server", run_server)
     monkeypatch.setattr(screenshot_runtime, "_run_capture", run_capture)
     monkeypatch.setattr(screenshot_runtime, "_wait_for_server", lambda **_kwargs: None)
@@ -287,7 +303,7 @@ def test_run_capture_inherits_acquired_runtime_identity_for_every_child(
 
     assert screenshot_runtime.run_capture(**inputs) == 0
 
-    assert set(environments) == {"migration", "server", "capture"}
+    assert set(environments) == {"database_setup", "server", "capture"}
     for environment in environments.values():
         assert environment["DTC_TEST_OWNER_TOKEN"] == runtime._owner_token
         assert environment["DTC_TEST_RUN_ID"] == run_id
@@ -312,8 +328,8 @@ def test_run_capture_rejects_wrong_settings_before_any_child_or_capture(
     )
     monkeypatch.setattr(
         screenshot_runtime,
-        "_run_migration",
-        lambda *_args, **_kwargs: child_calls.append("migration"),
+        "_run_database_setup",
+        lambda *_args, **_kwargs: child_calls.append("database_setup"),
     )
     monkeypatch.setattr(
         screenshot_runtime,
@@ -336,13 +352,13 @@ def test_run_capture_rejects_wrong_settings_before_any_child_or_capture(
     assert not inputs["output"].exists()
 
 
-def test_run_capture_returns_migration_failure_and_never_starts_server(
+def test_run_capture_returns_database_setup_failure_and_never_starts_server(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     inputs = _inputs(tmp_path)
     runtime = FakeRuntime()
-    migration = FakeProcess(returncode=17)
+    database_setup = FakeProcess(returncode=17)
     calls: list[str] = []
 
     monkeypatch.delenv("DJANGO_SETTINGS_MODULE", raising=False)
@@ -353,8 +369,8 @@ def test_run_capture_returns_migration_failure_and_never_starts_server(
     )
     monkeypatch.setattr(
         screenshot_runtime,
-        "_run_migration",
-        _record(calls, "migration", migration),
+        "_run_database_setup",
+        _record(calls, "database_setup", database_setup),
     )
     monkeypatch.setattr(
         screenshot_runtime,
@@ -370,7 +386,7 @@ def test_run_capture_returns_migration_failure_and_never_starts_server(
     result = screenshot_runtime.run_capture(**inputs)
 
     assert result == 17
-    assert calls == ["migration", "stop"]
+    assert calls == ["database_setup", "stop"]
     assert runtime.cleanup_calls == 1
 
 

@@ -1,7 +1,7 @@
 """Keep the owned SQLite runtime alive while CI captures screenshots.
 
 The release application's test settings deliberately own an ephemeral SQLite
-runtime per Python process.  CI needs migration, the local server, and the
+runtime per Python process.  CI needs database setup, the local server, and the
 controller-side browser capture to share that runtime, so this module is the
 long-lived owner and supervises each child process.  The coordinator accepts
 only the authorized ``website.settings.test`` settings module, pins it into an
@@ -139,9 +139,19 @@ def _build_child_environment() -> dict[str, str]:
     return environment
 
 
-def _run_migration(repository: Path, *, environment: Mapping[str, str]) -> subprocess.Popen[str]:
+def _run_database_setup(
+    repository: Path, *, environment: Mapping[str, str]
+) -> subprocess.Popen[str]:
+    # The screenshot plans include pages backed by synced rows. Use the same
+    # synthetic reference data as the Django and browser suites.
+    setup = (
+        "from django.core.management import call_command\n"
+        "from test_support.reference_data import load_reviewed_reference_data\n"
+        "call_command('migrate', interactive=False)\n"
+        "load_reviewed_reference_data()\n"
+    )
     return subprocess.Popen(
-        ["uv", "run", "--frozen", "python", "manage.py", "migrate", "--noinput"],
+        ["uv", "run", "--frozen", "python", "manage.py", "shell", "-c", setup],
         cwd=repository,
         env=dict(environment),
         text=True,
@@ -238,7 +248,7 @@ def run_capture(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
 ) -> int:
-    """Run migration, server, and capture under one owned test-runtime lease."""
+    """Set up the database, serve, and capture under one owned test-runtime lease."""
 
     repository = Path(repository).resolve(strict=True)
     controller_repository = Path(controller_repository).resolve(strict=True)
@@ -268,7 +278,7 @@ def run_capture(
     if not runtime.is_owner:
         raise ScreenshotRuntimeError("screenshot coordinator must own its test runtime")
 
-    migration: subprocess.Popen[str] | None = None
+    database_setup: subprocess.Popen[str] | None = None
     server: subprocess.Popen[str] | None = None
     capture: subprocess.Popen[str] | None = None
     interrupted_signal: int | None = None
@@ -279,7 +289,7 @@ def run_capture(
         # A signal can interrupt Popen.wait while it holds that Popen's internal
         # wait lock.  Calling wait() again from this handler would deadlock, so
         # terminate each process group directly and let the coordinator exit.
-        _kill_process_groups(capture, server, migration)
+        _kill_process_groups(capture, server, database_setup)
         runtime.cleanup()
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)
@@ -292,10 +302,10 @@ def run_capture(
         # the coordinator environment. Snapshot the child environment only after
         # that boundary so every child shares the owned runtime.
         environment = _build_child_environment()
-        migration = _run_migration(repository, environment=environment)
-        migration_result = migration.wait()
-        if migration_result != 0:
-            return migration_result
+        database_setup = _run_database_setup(repository, environment=environment)
+        setup_result = database_setup.wait()
+        if setup_result != 0:
+            return setup_result
 
         server = _run_server(
             repository,
@@ -320,7 +330,7 @@ def run_capture(
         )
         return capture.wait()
     finally:
-        _terminate_processes(capture, server, migration)
+        _terminate_processes(capture, server, database_setup)
         runtime.cleanup()
         test_runtime._unregister_termination_cleanup(runtime)
         signal.signal(signal.SIGTERM, previous_sigterm)
