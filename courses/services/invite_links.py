@@ -163,20 +163,41 @@ def create_missing_invite_codes(limit: int = INVITE_CODE_SWEEP_LIMIT) -> int:
     their code without a page view writing it.  A code collision or a row a
     concurrent run created is skipped by ``ignore_conflicts`` and retried on
     the next run.  Returns how many members were missing one.
+
+    Two capped probes, no per-user correlated subquery over a sliced window:
+    the old ``Exists(linked) | Exists(by_email)`` evaluated two subplans per
+    user (1.8 s on prod: 35k users, 196k registrations), while slicing users
+    *before* matching starved every confirmed member past the window (prod
+    copy: the first 500 code-less members by pk have no confirmed registration
+    at all, so the sweep returned 0 forever).  Instead each side of the exact
+    same ``Exists(linked) | Exists(by_email)`` match is capped on its own --
+    distinct confirmed ``user_id``s without a code, and code-less members
+    matching a confirmed registration by normalized email -- and the union is
+    ordered by pk and capped at ``limit`` in Python.  Capping each side (not
+    the users up front) keeps the first-``limit`` eligible members exact: any
+    member of the first ``limit`` eligible is in the first ``limit`` of at
+    least one side.
     """
 
     confirmed = CourseRegistration.objects.filter(email_confirmed=True)
-    linked = confirmed.filter(user_id=OuterRef("pk"))
-    # The cohort page also recognizes a registration by normalized email.
+    linked_ids = list(
+        confirmed.filter(user_id__isnull=False)
+        .exclude(user_id__in=InviteCode.objects.values("user_id"))
+        .values_list("user_id", flat=True)
+        .distinct()
+        .order_by("user_id")[:limit]
+    )
     by_email = confirmed.exclude(email_normalized="").filter(
         email_normalized=Lower(Trim(OuterRef("email")))
     )
-    user_ids = list(
+    email_ids = list(
         get_user_model()
-        .objects.filter(Exists(linked) | Exists(by_email), invite_code__isnull=True)
+        .objects.filter(invite_code__isnull=True)
+        .filter(Exists(by_email))
         .order_by("pk")
         .values_list("pk", flat=True)[:limit]
     )
+    user_ids = sorted(set(linked_ids) | set(email_ids))[:limit]
     InviteCode.objects.bulk_create(
         [InviteCode(user_id=user_id, code=_new_code()) for user_id in user_ids],
         batch_size=500,

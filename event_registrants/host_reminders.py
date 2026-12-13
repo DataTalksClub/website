@@ -123,13 +123,15 @@ def _create_seat(event: Event, default: DefaultEventHost, now) -> EventRegistrat
     return seat
 
 
-def assign_default_hosts(*, event_id: int | None = None) -> int:
+def assign_default_hosts(
+    *, event_id: int | None = None, hosts: list[DefaultEventHost] | None = None
+) -> int:
     """Host link and seat on every published upcoming event; return seats created.
 
     A created seat gets the normal confirmation (once per seat version).
     """
 
-    hosts = default_hosts()
+    hosts = default_hosts() if hosts is None else hosts
     if not hosts:
         return 0
     now = timezone.now()
@@ -141,24 +143,40 @@ def assign_default_hosts(*, event_id: int | None = None) -> int:
     ids = set(upcoming.values_list("pk", flat=True))
     if not ids:
         return 0
+    # One statement per relation for all hosts, not one per host: the
+    # per-minute planner runs inside POST /internal/jobs/run.  Per-host seat
+    # sets are rebuilt in Python from those two reads, preserving the
+    # per-host "every eligible host holds a seat" rule below.
+    linked_by_event: dict[int, set[int]] = {}
+    for event_pk, host_pk in EventHost.objects.filter(event_id__in=ids, role="host").values_list(
+        "event_id", "host_id"
+    ):
+        linked_by_event.setdefault(event_pk, set()).add(host_pk)
+    seated_by_user: dict[int, set[int]] = {}
+    seated_by_email: dict[str, set[int]] = {}
+    eligible = [default for default in hosts if _can_hold_seat(default)]
+    if eligible:
+        wanted_users = {default.email_address.user_id for default in eligible}
+        wanted_emails = {default.email_address.email.strip().lower() for default in eligible}
+        for event_pk, user_id, email in EventRegistration.objects.filter(
+            event_id__in=ids
+        ).values_list("event_id", "user_id", "normalized_email"):
+            if user_id in wanted_users:
+                seated_by_user.setdefault(user_id, set()).add(event_pk)
+            normalized = (email or "").lower()
+            if normalized in wanted_emails:
+                seated_by_email.setdefault(normalized, set()).add(event_pk)
+    host_ids = {default.host_id for default in hosts}
     todo: set[int] = set()
-    for default in hosts:
-        linked = set(
-            EventHost.objects.filter(
-                event_id__in=ids, host_id=default.host_id, role="host"
-            ).values_list("event_id", flat=True)
+    for event_pk in ids:
+        if not host_ids <= linked_by_event.get(event_pk, set()):
+            todo.add(event_pk)
+    for default in eligible:
+        address = default.email_address
+        seated = seated_by_user.get(address.user_id, set()) | seated_by_email.get(
+            address.email.strip().lower(), set()
         )
-        todo |= ids - linked
-        if _can_hold_seat(default):
-            address = default.email_address
-            seated = set(
-                EventRegistration.objects.filter(event_id__in=ids)
-                .filter(
-                    Q(user_id=address.user_id) | Q(normalized_email=address.email.strip().lower())
-                )
-                .values_list("event_id", flat=True)
-            )
-            todo |= ids - seated
+        todo |= ids - seated
     created = 0
     for pk in sorted(todo):
         with transaction.atomic():
@@ -179,8 +197,9 @@ def assign_default_hosts(*, event_id: int | None = None) -> int:
 def plan_host_reminders(*, now=None) -> int:
     """Assign hosts, then plan, claim and queue the hosts' due reminders."""
 
-    assign_default_hosts()
-    seats = host_seats()
+    hosts = default_hosts()
+    assign_default_hosts(hosts=hosts)
+    seats = host_seats(hosts)
     if seats is None:
         return 0
     with transaction.atomic():

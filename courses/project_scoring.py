@@ -126,7 +126,7 @@ def _score_project_with_reviews(project, peer_reviews):
         f"'COMPLETED'. {calculation.passed_count} passed "
         f"({passed_ratio:.2f})."
     )
-    return success_message
+    return success_message, calculation
 
 
 def score_project(
@@ -139,7 +139,7 @@ def score_project(
 
         # Serialize against the review-submit path, which rechecks the state
         # under the same row lock before saving a review.
-        project = Project.objects.select_for_update().get(pk=project.pk)
+        project = Project.objects.select_for_update().select_related("course").get(pk=project.pk)
 
         peer_reviews, error = _project_scoreable_peer_reviews(project)
         if error is not None:
@@ -155,7 +155,7 @@ def score_project(
             return (project_assignment.ProjectActionStatus.FAIL, error)
 
         try:
-            success_message = _score_project_with_reviews(project, peer_reviews)
+            success_message, calculation = _score_project_with_reviews(project, peer_reviews)
         except InvalidCriteriaAnswerError as error:
             record_event(
                 "project.scoring_failed",
@@ -173,10 +173,11 @@ def score_project(
         t_end = time()
 
         logger.info(f"Project {project.id} scored in {t_end - t0:.2f} seconds.")
-        submissions_count = project.projectsubmission_set.count()
-        passed_count = project.projectsubmission_set.filter(
-            passed=True,
-        ).count()
+        # The calculation already counted every submission it updated; two
+        # extra COUNTs here cost two primary round trips on the largest
+        # cohorts for numbers the run already holds.
+        submissions_count = len(calculation.submissions)
+        passed_count = calculation.passed_count
         record_event(
             "project.scored",
             properties={

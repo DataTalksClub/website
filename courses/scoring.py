@@ -43,19 +43,10 @@ class HomeworkScoringBatch:
 
 def _homework_scoring_error(homework, homework_id, force=False):
     if effective_deadline(homework.due_date) > timezone.now():
-        return (
-            "The due date for "
-            f"{homework_id} is in the future. Update the due date to score."
-        )
+        return f"The due date for {homework_id} is in the future. Update the due date to score."
     if homework.state == HomeworkState.CLOSED.value:
-        return (
-            f"Homework {homework_id} is closed. "
-            "Update the state to OPEN to score."
-        )
-    if (
-        homework.state == HomeworkState.SCORED.value
-        and not force
-    ):
+        return f"Homework {homework_id} is closed. Update the state to OPEN to score."
+    if homework.state == HomeworkState.SCORED.value and not force:
         return f"Homework {homework_id} is already scored."
     if missing := _questions_missing_correct_answer(homework):
         question_list = "; ".join(question.text for question in missing)
@@ -111,12 +102,10 @@ def _persist_scored_homework_submissions(homework_id, submissions, answers):
 
 
 def _homework_scoring_batch(homework_id):
-    submissions = Submission.objects.filter(
-        homework__id=homework_id
-    ).select_related("enrollment")
-    answers = Answer.objects.filter(
-        submission__in=submissions
-    ).select_related("question", "submission")
+    submissions = Submission.objects.filter(homework__id=homework_id).select_related("enrollment")
+    answers = Answer.objects.filter(submission__in=submissions).select_related(
+        "question", "submission"
+    )
     answers_by_submission_id = _answers_by_submission(answers)
     return HomeworkScoringBatch(
         submissions=submissions,
@@ -127,13 +116,13 @@ def _homework_scoring_batch(homework_id):
 
 def _mark_homework_scored(homework):
     homework.state = HomeworkState.SCORED.value
-    homework.save()
+    homework.save(update_fields=["state"])
 
     course = homework.course
     leaderboard.update_leaderboard(course)
 
     course.first_homework_scored = True
-    course.save()
+    course.save(update_fields=["first_homework_scored"])
 
     assignment_statistics.calculate_homework_statistics(homework, force=True)
 
@@ -164,9 +153,7 @@ def _score_and_persist_homework_submissions(homework_id):
         batch.answers,
     )
 
-    logger.info(
-        f"Scored {len(batch.submissions)} submissions for homework {homework_id}"
-    )
+    logger.info(f"Scored {len(batch.submissions)} submissions for homework {homework_id}")
 
 
 def score_homework_submissions(
@@ -179,7 +166,7 @@ def score_homework_submissions(
         t0 = time()
         logger.info(f"Scoring submissions for homework {homework_id}")
 
-        rows = Homework.objects.filter(pk=homework_id)
+        rows = Homework.objects.filter(pk=homework_id).select_related("course")
         serialize_rows(rows)
         homework = rows.get()
         record_event(

@@ -216,6 +216,16 @@ class HostReminderTests(RegistrantMailTestCase):
         self.assertEqual(self.event.event_host_links.filter(role="host").count(), 1)
         self.assertEqual(len(serialize_admin_event(self.event)["speakers"]), 1)
 
+    def test_steady_state_reconciliation_cost_is_constant(self) -> None:
+        """A settled minute costs four reads, not per-host statements.
+
+        The planner runs every minute inside ``POST /internal/jobs/run``.
+        """
+
+        host_reminders.assign_default_hosts()
+        with self.assertNumQueries(4):
+            self.assertEqual(host_reminders.assign_default_hosts(), 0)
+
     def test_a_host_already_registered_keeps_one_seat_and_gets_no_second_email(self) -> None:
         own = self.seat("host@example.invalid")
         cancelled_event = create_event_identity(

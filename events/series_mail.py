@@ -264,6 +264,7 @@ def _queue_batch(event: Event, audience: str, purpose: str, recipients: list[_Re
 
     sender = mail_sender_kwargs(event).get("sender")
     delivery_ids = []
+    bindings: list[tuple[int, EmailDelivery]] = []
     for item in recipients:
         delivery = send(
             purpose,
@@ -278,8 +279,10 @@ def _queue_batch(event: Event, audience: str, purpose: str, recipients: list[_Re
         )
         delivery_ids.append(delivery.pk)
         if item.invitation is not None:
-            _bind_invitation(item.invitation, delivery)
+            bindings.append((item.invitation.pk, delivery))
     EmailDelivery.objects.filter(pk__in=delivery_ids).update(job=intent)
+    if bindings:
+        _bind_invitations_bulk(bindings)
 
 
 def _skip_invitations(ids: list, *, reason: str) -> None:
@@ -287,6 +290,34 @@ def _skip_invitations(ids: list, *, reason: str) -> None:
         EventAudienceInvitation.objects.filter(pk__in=ids).update(
             status=EventAudienceInvitation.Status.SKIPPED, reason=reason, updated_at=timezone.now()
         )
+
+
+def _bind_invitations_bulk(bindings: list[tuple[int, EmailDelivery]]) -> None:
+    """Bind queued invitations to their deliveries in two bulk statements.
+
+    ``_queue_batch`` freezes audiences of hundreds of recipients; one UPDATE
+    per invitation (the old ``_bind_invitation``) was N primary round trips
+    inside ``POST /internal/jobs/run``.  The delivery state decided at send
+    time is preserved per row.
+    """
+
+    by_invitation = {invitation_pk: delivery for invitation_pk, delivery in bindings}
+    invitations = list(EventAudienceInvitation.objects.filter(pk__in=list(by_invitation)))
+    now = timezone.now()
+    for invitation in invitations:
+        delivery = by_invitation[invitation.pk]
+        suppressed = delivery.state == EmailDelivery.State.SUPPRESSED
+        invitation.status = (
+            EventAudienceInvitation.Status.SUPPRESSED
+            if suppressed
+            else EventAudienceInvitation.Status.QUEUED
+        )
+        invitation.reason = delivery.reason_code if suppressed else ""
+        invitation.delivery = delivery
+        invitation.updated_at = now
+    EventAudienceInvitation.objects.bulk_update(
+        invitations, ["status", "reason", "delivery", "updated_at"]
+    )
 
 
 def _bind_invitation(invitation: EventAudienceInvitation, delivery: EmailDelivery) -> None:

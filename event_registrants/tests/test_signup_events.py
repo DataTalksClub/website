@@ -137,6 +137,19 @@ class ConfirmedSignupTests(SignupEventsBase):
         self.assertEqual(self.seats(account).count(), 2)
         self.assertEqual(self.event_mails("member@example.com").count(), 1)
 
+    def test_rerun_cost_is_constant_in_event_count(self):
+        """A settled rerun reads once per relation, not per event.
+
+        Before, every rerun paid an EXISTS and (for capped events) a COUNT
+        per linked event inside ``POST /internal/jobs/run``.
+        """
+
+        account, registration = self.confirmed_member_registration()
+        with self.assertNumQueries(6):
+            result = signup_events.register_signup_events(registration.pk)
+        self.assertEqual(result.registered, [])
+        self.assertEqual(set(result.existing), {self.kickoff.pk, self.session.pk})
+
     def test_new_visitor_completion_registers_events(self):
         client = Client()
         path = self.visitor_signup(client)

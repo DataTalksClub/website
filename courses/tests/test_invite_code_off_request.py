@@ -20,7 +20,11 @@ from django.urls import reverse
 from accounts.models import User
 from courses.invite_code_jobs import INVITE_CODES_SCHEDULE
 from courses.models import CourseRegistration, InviteCode
-from courses.services.invite_links import create_missing_invite_codes, stored_invite_code
+from courses.services.invite_links import (
+    create_missing_invite_codes,
+    invite_code_for,
+    stored_invite_code,
+)
 from courses.services.registration_flow import run_registration_created
 from courses.tests.test_homework_project_page_reads import _app_queries, primary_routing
 from courses.tests.test_invite_links import InviteLinkTestBase, _confirmed_registration
@@ -100,6 +104,49 @@ class CohortPageInviteCodeTests(InviteLinkTestBase):
         self.assertEqual((inserts, primary), ([], []))
         self.assertTrue(response.context["invite_link"].url.endswith(f"?ref={code}"))
 
+    def test_the_sweep_reaches_confirmed_members_past_unconfirmed_ones(self) -> None:
+        # Regression: the sweep must cap *after* matching confirmed
+        # registrations.  Slicing the first `limit` code-less members up front
+        # starved every confirmed member past the window (prod copy: the first
+        # 500 code-less members by pk have no confirmed registration at all,
+        # so the sweep returned 0 forever while newer confirmed members with
+        # higher pks never got a code).
+        invite_code_for(self.learner)
+        unconfirmed = [
+            User.objects.create_user(
+                username=f"early-{index}",
+                email=f"early-{index}@example.com",
+                password="test",
+            )
+            for index in range(5)
+        ]
+        linked_member = User.objects.create_user(
+            username="late-linked", email="late-linked@example.com", password="test"
+        )
+        _confirmed_registration(self.campaign, linked_member)
+        email_member = User.objects.create_user(
+            username="late-email", email="late-email@example.com", password="test"
+        )
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.campaign.current_course,
+            user=None,
+            email=email_member.email,
+            name="Late Email",
+            country="Germany",
+            region="Europe",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+        )
+
+        self.assertEqual(create_missing_invite_codes(limit=2), 2)
+
+        self.assertIsNotNone(stored_invite_code(linked_member))
+        self.assertIsNotNone(stored_invite_code(email_member))
+        for member in unconfirmed:
+            self.assertIsNone(stored_invite_code(member))
+        self.assertEqual(create_missing_invite_codes(limit=2), 0)
+
     def test_the_sweep_runs_on_the_worker(self) -> None:
         from community_base.jobs.registry import registered_schedules
 
@@ -123,6 +170,31 @@ class CohortPageInviteCodeTests(InviteLinkTestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertIsNotNone(stored_invite_code(self.learner))
+
+
+class InviteSweepQueryBudgetTests(InviteLinkTestBase):
+    """The 10-minute invite-code sweep stays at three statements, not per-user subplans.
+
+    Prod 2026-12-13: the ``Exists(linked) | Exists(by_email)`` sweep evaluated
+    two correlated subplans per user (1.8 s on 35k users / 196k registrations)
+    on every worker tick inside ``POST /internal/jobs/run``.  The sweep now
+    runs two capped probes -- distinct confirmed ``user_id``s without a code,
+    and code-less members matching a confirmed registration by email -- plus
+    one bulk insert (none when nobody is missing a code).
+    """
+
+    def test_sweep_cost_is_constant_in_member_count(self) -> None:
+        for index in range(5):
+            member = User.objects.create_user(
+                username=f"sweep-{index}", email=f"sweep-{index}@example.com", password="test"
+            )
+            _confirmed_registration(self.campaign, member)
+
+        with self.assertNumQueries(3):
+            self.assertEqual(create_missing_invite_codes(), 5)
+
+        with self.assertNumQueries(2):
+            self.assertEqual(create_missing_invite_codes(), 0)
 
 
 class RegistrationJobInviteCodeTests(InviteLinkTestBase):

@@ -287,7 +287,62 @@ def register_signup_events(
             and (event.published_at is None or event.published_at <= signup_cutoff)
         ]
     new_seats = []
-    for event in sorted(events, key=lambda item: (item.start_datetime, item.pk)):
+    # Pure-Python filters first (status, clock, access): a series with past,
+    # draft or cancelled occurrences settles those without touching the
+    # database.  The gated rule rides one prefetched relation instead of one
+    # query per event.  Then one query for the seats this account already
+    # holds and one grouped count for the capped events, instead of an EXISTS
+    # and a COUNT per event inside POST /internal/jobs/run.  The locked path
+    # in ``_create_seat`` still rechecks everything before writing, so a
+    # concurrent run stays idempotent; this only skips work already decided.
+    from django.db.models.query import prefetch_related_objects
+
+    from events.lifecycle import is_published
+    from events.registration_rules import is_gated
+
+    live = []
+    for event in events:
+        if not is_published(event) or event.start_datetime <= now:
+            result.skipped.append(event.pk)
+        else:
+            live.append(event)
+    if live:
+        prefetch_related_objects(live, "operator_config")
+    candidates = []
+    for event in live:
+        if is_gated(event) or not can_access(user, event):
+            result.skipped.append(event.pk)
+        else:
+            candidates.append(event)
+    email = (user.email or "").strip().lower()
+    event_ids = [event.pk for event in candidates]
+    held_ids: set[int] = set()
+    if event_ids and email:
+        held_ids = set(
+            EventRegistration.objects.filter(event_id__in=event_ids)
+            .filter(Q(user=user) | Q(normalized_email=email))
+            .values_list("event_id", flat=True)
+        )
+    taken: dict[int, int] = {}
+    capped_ids = [event.pk for event in candidates if event.max_participants]
+    if capped_ids:
+        from django.db.models import Count
+
+        taken = dict(
+            EventRegistration.objects.filter(
+                event_id__in=capped_ids, status__in=ACTIVE_SEAT_STATUSES
+            )
+            .values("event_id")
+            .annotate(seats=Count("pk"))
+            .values_list("event_id", "seats")
+        )
+    for event in sorted(candidates, key=lambda item: (item.start_datetime, item.pk)):
+        if event.pk in held_ids:
+            result.existing.append(event.pk)
+            continue
+        if event.max_participants and taken.get(event.pk, 0) >= event.max_participants:
+            result.skipped.append(event.pk)
+            continue
         try:
             outcome, seat = _create_seat(event, user, registration.pk, now)
         except Exception:

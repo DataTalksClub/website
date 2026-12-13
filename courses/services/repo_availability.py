@@ -219,9 +219,18 @@ def repo_groups(submissions: Iterable[ProjectSubmission] | None = None) -> list[
     """Group submissions by repository (case-insensitive); non-GitHub links are skipped."""
 
     if submissions is None:
-        submissions = ProjectSubmission.objects.only(
-            "id", "github_link", "repo_status", "repo_status_checked_at", "repo_status_failed_at"
-        ).order_by("id")
+        submissions = (
+            ProjectSubmission.objects.exclude(github_link="")
+            .exclude(github_link__isnull=True)
+            .only(
+                "id",
+                "github_link",
+                "repo_status",
+                "repo_status_checked_at",
+                "repo_status_failed_at",
+            )
+            .order_by("id")
+        )
     groups: dict[str, RepoGroup] = {}
     for submission in submissions:
         slug = repo_slug(submission.github_link)

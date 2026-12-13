@@ -423,3 +423,45 @@ class SeriesMailTests(TestCase):
         self.assertEqual(
             event.audience_invitations.get().status, EventAudienceInvitation.Status.SKIPPED
         )
+
+
+class SeriesBatchBindingBudgetTests(TestCase):
+    """Freezing a batch binds every invitation in two statements, not N saves.
+
+    ``_queue_batch`` used to save each invitation in its own UPDATE inside
+    ``POST /internal/jobs/run``; audiences of hundreds of recipients paid
+    hundreds of primary round trips.
+    """
+
+    def test_binding_a_batch_costs_two_statements(self):
+        from events.series_mail import _bind_invitations_bulk
+
+        event = make_event("Binding budget session")
+        pairs = []
+        for index in range(6):
+            delivery = send(
+                COHORT_SESSION_INVITATION,
+                f"bind-{index}@example.invalid",
+                {"event_title": event.title},
+                f"bind-budget:{index}",
+                category="course-updates",
+                enqueue=False,
+            )
+            invitation = EventAudienceInvitation.objects.create(
+                event=event,
+                audience_key="cohort:1",
+                audience_label="Budget cohort",
+                recipient_email=f"bind-{index}@example.invalid",
+                status=EventAudienceInvitation.Status.PENDING,
+            )
+            pairs.append((invitation.pk, delivery))
+
+        with self.assertNumQueries(2):
+            _bind_invitations_bulk(pairs)
+
+        self.assertEqual(
+            EventAudienceInvitation.objects.filter(
+                status=EventAudienceInvitation.Status.QUEUED
+            ).count(),
+            6,
+        )

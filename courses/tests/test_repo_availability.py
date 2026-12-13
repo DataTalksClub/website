@@ -289,6 +289,24 @@ class CheckRepositoriesTests(RepoStatusDataMixin, TestCase):
         self.assertEqual(report.checked, 0)
         self.assertIsNone(row.repo_status_checked_at)
 
+    def test_hourly_check_cost_is_per_due_repo_not_per_submission(self) -> None:
+        """One load plus one UPDATE per due repo: no per-submission statements.
+
+        The worker runs this hourly inside ``POST /internal/jobs/run``; rows
+        without a GitHub link never reach the database.
+        """
+
+        self.submission("https://github.com/org/one")
+        self.submission("https://github.com/org/one")
+        self.submission("https://github.com/org/two")
+        self.submission("")
+        results = {"org/one": RepoStatus.AVAILABLE, "org/two": RepoStatus.AVAILABLE}
+
+        with self.assertNumQueries(3):
+            report = self.run_check(results, check_all=True)
+
+        self.assertEqual(report.checked, 2)
+
     def test_command_prints_counts_and_csv(self) -> None:
         self.submission("https://github.com/learner/gone")
         self.submission("https://github.com/learner/live")
