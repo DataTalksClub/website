@@ -220,3 +220,21 @@ class ContentEventsPublicBudgetTests(TestCase):
             ):
                 second = self.client.get("/events/series/budget-series")
             self.assertEqual(second.status_code, 200)
+
+    def test_events_past_cold_worker_reuses_shared_event_episodes_without_ordered_podcasts(
+        self,
+    ) -> None:
+        from content import podcast_hub
+
+        _drop_process_caches()
+        podcast_hub._cached_event_episodes.cache_clear()
+        podcast_hub._EVENT_EPISODES_SHARED_CACHE.clear()
+        self.assertEqual(self.client.get("/events/past").status_code, 200)
+
+        _drop_process_caches()
+        podcast_hub._cached_event_episodes.cache_clear()
+        with mock.patch(
+            "content.podcast_hub.ordered_podcasts",
+            side_effect=AssertionError("warm SharedTTLCache must skip ordered_podcasts()"),
+        ):
+            self.assertEqual(self.client.get("/events/past").status_code, 200)

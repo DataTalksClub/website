@@ -613,12 +613,15 @@ def _with_episodes(events: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     cards; an event still to come never links an episode.
     """
 
+    event_list = list(events)
+    if not event_list or not any(event.get("has_started") for event in event_list):
+        return event_list
     episodes = event_episodes()
     return [
         {**event, "episode": episodes.get(str(event.get("identity_id", "")))}
         if event.get("has_started")
         else event
-        for event in events
+        for event in event_list
     ]
 
 

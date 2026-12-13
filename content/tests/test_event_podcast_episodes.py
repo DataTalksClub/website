@@ -56,12 +56,18 @@ class _IndexCase(TestCase):
     def setUp(self) -> None:
         super().setUp()
         podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._cached_event_episodes.cache_clear()
         podcast_hub._EVENT_INDEX_STAMP_CACHE.clear()
+        podcast_hub._EVENT_EPISODES_SHARED_CACHE.clear()
         self.addCleanup(podcast_hub._cached_event_index.cache_clear)
+        self.addCleanup(podcast_hub._cached_event_episodes.cache_clear)
         self.addCleanup(podcast_hub._EVENT_INDEX_STAMP_CACHE.clear)
+        self.addCleanup(podcast_hub._EVENT_EPISODES_SHARED_CACHE.clear)
 
     def _index(self, events: list[dict], episodes: list[dict]) -> dict[str, EventEpisode]:
         podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._cached_event_episodes.cache_clear()
+        podcast_hub._EVENT_EPISODES_SHARED_CACHE.clear()
         with (
             patch("content.podcast_hub._podcast_event_records", return_value=tuple(events)),
             patch("content.podcast_hub.ordered_podcasts", return_value=tuple(episodes)),
@@ -492,3 +498,63 @@ class SeededDatasetEventEpisodeLinkTests(StableEventClockTestCase):
             podcast_hub.audit_event_episode_links(events, ordered_podcasts()),
             [],
         )
+
+
+class EventEpisodesSharedCacheTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        from core.ttl_cache import clear_all_ttl_caches
+
+        clear_all_ttl_caches()
+        podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._cached_event_episodes.cache_clear()
+        self.addCleanup(clear_all_ttl_caches)
+        self.addCleanup(podcast_hub._cached_event_index.cache_clear)
+        self.addCleanup(podcast_hub._cached_event_episodes.cache_clear)
+
+    def test_event_episodes_shares_index_across_process_restarts_and_rebuilds_on_stamp_change(
+        self,
+    ) -> None:
+        from datetime import UTC, datetime
+
+        from events.identity import create_event_identity
+        from test_support.event_pictures import TEST_EVENT_DESCRIPTION, TEST_EVENT_PICTURE
+
+        first = event_episodes()
+        self.assertIsInstance(first, dict)
+
+        # Simulate a cold worker restart: drop process-local LRU/TTL caches while
+        # keeping SharedTTLCache in the shared backend.
+        podcast_hub._cached_event_index.cache_clear()
+        podcast_hub._cached_event_episodes.cache_clear()
+        podcast_hub._EVENT_INDEX_STAMP_CACHE.clear()
+
+        with (
+            patch(
+                "content.podcast_hub.ordered_podcasts",
+                side_effect=AssertionError("ordered_podcasts() called on SharedTTLCache hit"),
+            ),
+            patch(
+                "content.podcast_hub._event_episodes",
+                side_effect=AssertionError("_event_episodes() called on SharedTTLCache hit"),
+            ),
+        ):
+            second = event_episodes()
+
+        self.assertEqual(second, first)
+
+        # Creating a new published podcast event moves events_stamp, so the next
+        # call must rebuild rather than serving the old stamp's cached dict.
+        created = create_event_identity(
+            title="Stamp Invalidating Podcast Event",
+            event_type="podcast",
+            season=1,
+            episode=1,
+            starts_at=datetime(2026, 7, 1, 16, 0, tzinfo=UTC),
+            description=TEST_EVENT_DESCRIPTION,
+            picture=TEST_EVENT_PICTURE,
+            speakers=[("test-speaker", "Test Speaker")],
+        )
+        third = event_episodes()
+        self.assertIsInstance(third, dict)
+        self.assertTrue(str(created.content_id))

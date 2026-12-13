@@ -30,6 +30,7 @@ import mistune
 from django.utils.html import strip_tags
 
 from core.markdown_fences import normalize_fences, unwrap_markdown_fence
+from core.ttl_cache import SharedTTLCache
 
 from .models import SyncedDocument
 from .services import sanitize_rendered_html
@@ -259,6 +260,28 @@ def faq_sync_stamp() -> tuple[int, str]:
     return synced_stamp(FAQ_ENGINE_SOURCE_SLUG)
 
 
+_FAQ_CATALOGUE_SHARED_CACHE: SharedTTLCache[tuple[int, str], dict[str, Any]] = SharedTTLCache(
+    "faq-synced-catalogue",
+    ttl_seconds=3600,
+)
+
+
+def _build_faq_synced_catalogue() -> dict[str, Any]:
+    rows = list(
+        SyncedDocument.objects.filter(
+            source__slug=FAQ_ENGINE_SOURCE_SLUG,
+            content_kind=FAQ_CONTENT_KIND,
+            is_published=True,
+        )
+    )
+    by_slug = {str(row.stable_key): _synced_course_record(row) for row in rows}
+    ordered = [by_slug[slug] for slug in FAQ_COURSE_ORDER if slug in by_slug]
+    ordered.extend(
+        course for slug, course in sorted(by_slug.items()) if slug not in FAQ_COURSE_ORDER
+    )
+    return {"schema_version": 1, "courses": ordered}
+
+
 @lru_cache(maxsize=2)
 def _faq_synced_catalogue(stamp: tuple[int, str]) -> dict[str, Any]:
     """The published FAQ courses of exactly one synced state.
@@ -279,19 +302,7 @@ def _faq_synced_catalogue(stamp: tuple[int, str]) -> dict[str, Any]:
 
     if not stamp[0]:
         return {"schema_version": 1, "courses": []}
-    rows = list(
-        SyncedDocument.objects.filter(
-            source__slug=FAQ_ENGINE_SOURCE_SLUG,
-            content_kind=FAQ_CONTENT_KIND,
-            is_published=True,
-        )
-    )
-    by_slug = {str(row.stable_key): _synced_course_record(row) for row in rows}
-    ordered = [by_slug[slug] for slug in FAQ_COURSE_ORDER if slug in by_slug]
-    ordered.extend(
-        course for slug, course in sorted(by_slug.items()) if slug not in FAQ_COURSE_ORDER
-    )
-    return {"schema_version": 1, "courses": ordered}
+    return _FAQ_CATALOGUE_SHARED_CACHE.get_or_compute(stamp, _build_faq_synced_catalogue)
 
 
 def _synced_course_record(row: SyncedDocument) -> dict[str, Any]:
@@ -763,19 +774,19 @@ def rendered_faq_sections(course_slug: str) -> tuple[dict[str, Any], ...]:
     return _rendered_faq_sections(faq_sync_stamp(), course_slug)
 
 
-@lru_cache(maxsize=64)
-def _rendered_faq_module(
+_FAQ_MODULE_SHARED_CACHE: SharedTTLCache[
+    tuple[tuple[int, str], str, str], dict[str, Any] | None
+] = SharedTTLCache(
+    "faq-rendered-module",
+    ttl_seconds=3600,
+)
+
+
+def _build_rendered_faq_module(
     stamp: tuple[int, str],
     course_slug: str,
     section_id: str,
 ) -> dict[str, Any] | None:
-    """Return one pre-rendered FAQ section, bound to one synced state.
-
-    A module page draws a single section, so only that section's answers are
-    rendered here -- not the rest of the course's. ``None`` when the course or
-    the section id is unknown at that state.
-    """
-
     courses = _faq_synced_catalogue(stamp)["courses"]
     course = next((held for held in courses if held["slug"] == course_slug), None)
     if course is None:
@@ -795,6 +806,27 @@ def _rendered_faq_module(
             }
         )
     return {**section, "questions": tuple(rendered_questions)}
+
+
+@lru_cache(maxsize=256)
+def _rendered_faq_module(
+    stamp: tuple[int, str],
+    course_slug: str,
+    section_id: str,
+) -> dict[str, Any] | None:
+    """Return one pre-rendered FAQ section, bound to one synced state.
+
+    A module page draws a single section, so only that section's answers are
+    rendered here -- not the rest of the course's. ``None`` when the course or
+    the section id is unknown at that state.
+    """
+
+    if not stamp[0]:
+        return None
+    return _FAQ_MODULE_SHARED_CACHE.get_or_compute(
+        (stamp, course_slug, section_id),
+        lambda: _build_rendered_faq_module(stamp, course_slug, section_id),
+    )
 
 
 def rendered_faq_module(course_slug: str, section_id: str) -> dict[str, Any] | None:

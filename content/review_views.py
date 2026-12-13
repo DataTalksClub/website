@@ -426,6 +426,9 @@ def course_faq_module(request: HttpRequest, course_slug: str, section_id: str) -
     breaks.
     """
 
+    from content.public_prefetch import prefetch_public_stamps
+
+    prefetch_public_stamps()
     course = faq_course_for_family_slug(course_slug)
     if course is None:
         raise Http404("Course FAQ is unavailable.")

@@ -28,7 +28,7 @@ from typing import Any
 from community_base.events.models import Event, EventHost
 from django.db.models import Count, Max
 
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 from events.identity import decode_event_tags
 from events.lifecycle import PUBLISHED_STATUSES
 from events.queries import speaker_titles_by_short
@@ -363,6 +363,26 @@ class EventEpisode:
     episode: int
 
 
+_EVENT_EPISODES_SHARED_CACHE: SharedTTLCache[
+    tuple[tuple[int, str], tuple[int, str]],
+    dict[str, EventEpisode],
+] = SharedTTLCache(
+    "podcast-event-episodes",
+    ttl_seconds=3600,
+)
+
+
+@lru_cache(maxsize=8)
+def _cached_event_episodes(
+    events_stamp: tuple[int, str],
+    podcast_stamp: tuple[int, str],
+) -> dict[str, EventEpisode]:
+    return _EVENT_EPISODES_SHARED_CACHE.get_or_compute(
+        (events_stamp, podcast_stamp),
+        _event_episodes,
+    )
+
+
 def event_episodes() -> dict[str, EventEpisode]:
     """Each published podcast event's episode, keyed by the event's ``identity_id``.
 
@@ -371,12 +391,19 @@ def event_episodes() -> dict[str, EventEpisode]:
     resolves all of its cards from one index (the event records are the request's
     memoized read; the catalogue is the stamp-cached one).  When two episodes
     land on one event, the one whose season/episode the event is tagged with
-    wins over a title match.  Memoized for the request.
+    wins over a title match.  Cached across requests in process LRU and
+    ``SharedTTLCache`` keyed on ``(events_stamp, podcast_stamp)``.
     """
 
     from core.request_cache import memoized
 
-    return memoized("content.podcast_hub.event_episodes", _event_episodes)
+    return memoized(
+        "content.podcast_hub.event_episodes",
+        lambda: _cached_event_episodes(
+            _event_index_stamp(),
+            catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG),
+        ),
+    )
 
 
 def _event_episodes() -> dict[str, EventEpisode]:

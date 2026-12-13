@@ -708,3 +708,39 @@ class FaqPreRenderCacheTests(TestCase):
             4,
             f"Warm FAQ render ran {len(queries)} SQL queries: {[q['sql'] for q in queries]}",
         )
+
+    def test_module_page_shares_prerendered_html_across_process_restarts_and_prefetches_stamps(
+        self,
+    ) -> None:
+        from core.ttl_cache import prefetch_shared_entries
+
+        self.assertEqual(_rendered_faq_module.cache_info().maxsize, 256)
+        slug = "data-engineering-zoomcamp"
+        path = faq_module_path(slug, "templating")
+
+        with patch("core.ttl_cache.prefetch_shared_entries", wraps=prefetch_shared_entries) as spy:
+            first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(spy.called)
+
+        # Simulate a cold worker restart: drop process-local LRU/TTL caches,
+        # leaving SharedTTLCache in the shared cache backend.
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+
+        _drop_process_caches()
+        _faq_synced_catalogue.cache_clear()
+        _rendered_faq_sections.cache_clear()
+        _rendered_faq_module.cache_clear()
+        _faq_course_markdown.cache_clear()
+
+        with (
+            patch(
+                "content.faq_data._build_rendered_faq_module",
+                side_effect=AssertionError("rebuilt module on SharedTTLCache hit"),
+            ),
+            patch("content.faq_data.render_faq_answer", side_effect=AssertionError("re-parsed")),
+        ):
+            second = self.client.get(path)
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.content, first.content)
