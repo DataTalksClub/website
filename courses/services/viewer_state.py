@@ -47,7 +47,10 @@ def viewer_registrations(user) -> list[CourseRegistration]:
         owner = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
         rows = list(
             CourseRegistration.objects.filter(owner)
-            .select_related("campaign", "course")
+            # ``course__course`` rides along: family-landing and invite flows
+            # read ``registration.course.course`` (the family) for every row,
+            # and a lazy load there costs a round trip per render.
+            .select_related("campaign", "course", "course__course")
             .order_by("-updated_at", "-pk")
         )
         for row in rows:

@@ -10,7 +10,7 @@ the closing panel are gone; instructors are the events' people block.
 from datetime import date, timedelta
 from types import SimpleNamespace
 
-from django.test import SimpleTestCase, TestCase
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -272,3 +272,73 @@ class FamilyPageStructureTests(TestCase):
         self.assertIn('<span class="person-chip-name">Alan Turing</span>', section)
         self.assertIn('person-chip-initials" aria-hidden="true">AT</span>', section)
         self.assertNotIn("https://example.com/ada", section)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class CourseFamilyViewerQueryBudgetTests(TestCase):
+    """The logged-in family landing reads no per-viewer query twice (speed intake).
+
+    The public half is shared-cached (built by the background refresher), so a
+    warm render is the session, the user, the two viewer snapshots and the
+    panel state derived from them.  The invite check used to re-read the
+    member's registrations, and the invite URL lazily loaded the registration's
+    family: one extra round trip each on every done-state render.
+    """
+
+    #: Warm render budget: session + user + the shared-cache reads and the two
+    #: viewer snapshots, with headroom for the process-local count TTLs.
+    FAMILY_BUDGET = 10
+
+    def test_done_state_renders_within_budget_and_without_repeated_reads(self):
+        from django.contrib.auth import get_user_model
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from courses.models import CourseRegistration, Enrollment
+        from test_support.cache_calls import count_cache_calls
+        from test_support.course_catalog import make_family
+
+        family = make_family("budget-zoomcamp", "Budget Zoomcamp")
+        cohort = make_cohort(family, 2026, start_date=date(2026, 1, 6), homework_count=1)
+        campaign = RegistrationCampaign.objects.create(
+            slug="budget-zoomcamp",
+            title="Budget Zoomcamp",
+            current_course=cohort,
+            is_active=True,
+        )
+        member = get_user_model().objects.create_user(
+            username="budget-member@example.invalid", email="budget-member@example.invalid"
+        )
+        Enrollment.objects.create(student=member, course=cohort)
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=cohort,
+            user=member,
+            email=member.email,
+            email_normalized=member.email.lower(),
+            name="Budget Member",
+            country="Germany",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+            email_confirmation_confirmed_at=timezone.now(),
+        )
+        self.client.force_login(member)
+        url = reverse("course_family", kwargs={"course_slug": family.slug})
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            self.assertEqual(self.client.get(url).status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        registration_reads = [s for s in sql if 'FROM "courses_courseregistration"' in s]
+        # The two snapshots load every registration once; the invite check and
+        # the invite URL read them in memory instead of querying again.
+        self.assertEqual(len(registration_reads), 1, sql)
+        self.assertFalse(any('"courses_invitecode"' in s for s in sql), sql)
+        # A signed-in family GET never writes: any data-changing statement
+        # would route the rest of the render to the primary and pin the
+        # member's next requests there (``core.db_router``).
+        from core.db_router import _is_write_sql
+
+        self.assertEqual([s for s in sql if _is_write_sql(s)], [], sql)
+        self.assertLessEqual(len(captured), self.FAMILY_BUDGET, sql)
+        self.assertLessEqual(calls.total, 6, calls)

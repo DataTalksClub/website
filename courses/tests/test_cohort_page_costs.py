@@ -492,3 +492,90 @@ class CohortPageCacheCallTests(CohortWorld):
             "cohort", kwargs={"course_slug": self.family.slug, "cohort_identifier": "1999"}
         )
         self.assertEqual(self.client.get(missing).status_code, 404)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SignedInCohortPageCostTests(CohortWorld):
+    """A signed-in learner's cohort page reads each viewer row once (speed intake).
+
+    The cohort's public half is shared-cached; the learner's half is the two
+    viewer snapshots, the homework submissions, the invite link and the setup
+    steps.  A second registration read (the invite check) and a lazy family
+    load (the invite URL) each cost a round trip per render.
+    """
+
+    #: Warm render budget, app statements only (the two page-cache table reads
+    #: are production Redis round trips, not statements there).
+    COHORT_BUDGET = 10
+
+    def setUp(self) -> None:
+        super().setUp()
+        from courses.models import CourseRegistration, RegistrationCampaign
+        from courses.services.invite_links import invite_code_for
+
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="cost-camp",
+            title="Cost Camp",
+            current_course=self.cohort,
+            is_active=True,
+        )
+        self.learner = self.enrollments[0].student
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=self.learner,
+            email=self.learner.email,
+            email_normalized=self.learner.email.lower(),
+            name="Cost Learner",
+            country="Germany",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+            email_confirmation_confirmed_at=timezone.now(),
+        )
+        invite_code_for(self.learner)
+        self.client.force_login(self.learner)
+
+    def cohort_url(self) -> str:
+        return reverse(
+            "cohort",
+            kwargs={"course_slug": self.family.slug, "cohort_identifier": self.cohort.identifier},
+        )
+
+    def test_done_state_cohort_page_reads_viewer_rows_once(self) -> None:
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        with (
+            CaptureQueriesContext(connection) as captured,
+            count_cache_calls() as calls,
+        ):
+            response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        sql = _sql(captured)
+        viewer_reads = [
+            s
+            for s in sql
+            if 'FROM "courses_courseregistration"' in s
+            and 'ORDER BY "courses_courseregistration"."updated_at"' in s
+        ]
+        enrollment_reads = [s for s in sql if 'FROM "courses_enrollment"' in s]
+        code_reads = [s for s in sql if 'FROM "courses_invitecode"' in s]
+        count_reads = [
+            s for s in sql if 'FROM "courses_courseregistration"' in s and "COUNT(DISTINCT" in s
+        ]
+        # The two viewer snapshots load every registration and enrollment once;
+        # the invite check and the invite URL read them in memory.  The invite
+        # code and its confirmed-invitee count are the inviter's own reads.
+        self.assertEqual(len(viewer_reads), 1, sql)
+        self.assertEqual(len(enrollment_reads), 1, sql)
+        self.assertEqual(len(code_reads), 1, sql)
+        self.assertLessEqual(len(count_reads), 1, sql)
+        # No standalone family load: the snapshots already join the family.
+        self.assertFalse([s for s in sql if 'FROM "courses_course_family"' in s], sql)
+        # A signed-in cohort GET never writes: any data-changing statement
+        # would route the rest of the render to the primary and pin the
+        # learner's next requests there (``core.db_router``).
+        from core.db_router import _is_write_sql
+
+        self.assertEqual([s for s in sql if _is_write_sql(s)], [], sql)
+        self.assertLessEqual(len(_app_queries(captured)), self.COHORT_BUDGET, sql)
+        self.assertLessEqual(calls.total, 6, calls)

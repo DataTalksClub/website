@@ -12,16 +12,25 @@ member, in the default cache, and is dropped:
   dismissals) -- now and again after the write
   commits.  The registration confirm paths flip rows with a queryset
   ``UPDATE`` (no ``post_save``) and call ``forget_member_home`` themselves;
-* when a course write commits (cohorts, homework, projects, units, campaigns:
-  the page cache's course families, ``core.page_cache.family_generation``),
-  and on a release that changes the context's shape --
-  ``MEMBER_HOME_CACHE_VERSION``, a migration or the source of the module that
-  builds it (``courses.services.member_home``) -- because both are part of the
-  key check.  Any other release keeps the entry: with ~6 releases an hour and
-  the release in the stamp, the cache almost never hit (intake 949f18e6: 0
-  hits / 15 misses in one hour).  Writes the context never reads (articles,
-  events, settings) keep it too: keyed on the whole page-cache generation,
-  only ~19% of renders hit on 9 Dec 2026 (intake 3d5da444);
+* when a course-structure write commits -- an edition, homework, project,
+  unit, module, campaign or curriculum row (``_STRUCTURE_MODELS``): a shared
+  structure token re-stamps, so the next render rebuilds (while the shared
+  cache is enabled; with it off, entries retire at most at the next hour or
+  TTL, as before).  Another member's rows (a submission, an enrolment, a
+  registration) never touch it: they drop only that member's own entry
+  (``forget_member_home``), so one learner's homework save no longer retires
+  everyone's entry.  Writes the context never reads (articles, events,
+  settings, counts, other members' activity) keep it too.  Before the
+  structure token the stamp carried the page cache's course families
+  (``core.page_cache.family_generation``), which any course write turned over,
+  and keyed on the whole page-cache generation only ~19% of renders hit on
+  9 Dec 2026 (intake 3d5da444);
+* on a release that changes the context's shape -- ``MEMBER_HOME_CACHE_VERSION``,
+  a migration or the source of the module that builds it
+  (``courses.services.member_home``) -- because both are part of the key
+  check.  Any other release keeps the entry: with ~6 releases an hour and the
+  release in the stamp, the cache almost never hit (intake 949f18e6: 0
+  hits / 15 misses in one hour);
 * at the top of every UTC hour (the hour is in the stamp): "due soon",
   open-homework and cohort-state items are computed from the clock, so a
   deadline that passes stops showing within the hour;
@@ -57,6 +66,34 @@ MEMBER_HOME_CACHE_VERSION = 1
 #: 15 min, meant a repeat visit mostly missed (intakes 949f18e6, 3d5da444).
 MEMBER_HOME_CONTEXT_TTL = 60 * 60
 _KEY_PREFIX = "member-home"
+#: The shared entry holding the course-structure generation the cached member
+#: context is stamped with (see ``_stamp``).
+_STRUCTURE_GENERATION_KEY = f"{_KEY_PREFIX}:structure-generation"
+_STRUCTURE_GENERATION_TTL_SECONDS = 7 * 24 * 3600
+#: ``label_lower`` of the models whose rows the member context embeds beyond
+#: the member's own rows: families, editions, coursework, curriculum units and
+#: the campaigns that promote them.  A write to one of these re-stamps every
+#: member's entry (the next render rebuilds); a write to anything else either
+#: drops the affected member's entry at once (``_MEMBER_ROWS`` + the account
+#: row) or cannot change the entry's bytes (counts, events, settings, other
+#: members' rows).  ``SharedLessonReadState`` is a member row, not structure:
+#: it rides ``_MEMBER_ROWS`` so a read lesson retires the reader's entry.
+_STRUCTURE_MODELS = frozenset(
+    {
+        "courses.course",
+        "courses.cohort",
+        "courses.homework",
+        "courses.project",
+        "courses.unit",
+        "courses.module",
+        "courses.registrationcampaign",
+        "courses.sharedcurriculum",
+        "courses.sharedmodule",
+        "courses.sharedlesson",
+        "courses.cohortsharedmodule",
+        "courses.cohortbuilditem",
+    }
+)
 #: Request-memo key holding the ids of accounts created by this request.  An
 #: account created milliseconds ago can hold no cached member-home entry (the
 #: entry is keyed by member id and only ever built for an existing account),
@@ -94,6 +131,19 @@ def _backend() -> Any:
     return caches["default"]
 
 
+def _enabled() -> bool:
+    """Whether the shared-cache invalidation machinery runs (mirrors the page cache).
+
+    The member entry itself is kept whenever it can be (even with the flag
+    off, so tests exercise the real path); only the cross-request structure
+    broadcast is gated, exactly like ``core.page_cache._handle_model_write``.
+    With the flag off a structure write retires entries at most at the next
+    hour or TTL, as before.
+    """
+
+    return bool(getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False))
+
+
 def member_home_key(user_id: Any) -> str:
     return f"{_KEY_PREFIX}:v{MEMBER_HOME_CACHE_VERSION}:{user_id}"
 
@@ -108,19 +158,76 @@ def _fingerprint(user: Any) -> str:
 
 
 def _families() -> tuple[str, ...]:
-    """The page-cache families whose rows the context reads."""
+    """The page-cache families the rows the context reads (fallback stamp only)."""
 
     from core.page_cache import COURSE_CATALOGUE_FAMILY, COURSES_FAMILY
 
     return (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY)
 
 
+def _structure_generation() -> str | None:
+    """The course-structure generation: ``None`` when never bumped or unreadable.
+
+    Every write the cached member context embeds beyond the member's own rows
+    (a cohort, homework, project, unit, campaign, ...) replaces this token, so
+    a stamp carrying it retires exactly when the embedded rows may have
+    changed.  The member's own writes never touch it -- they drop that one
+    member's entry at once (``forget_member_home``) -- so another learner's
+    submission no longer retires everyone's entry.  Stored in the default
+    cache beside the entries themselves; a backend outage fails open to the
+    coarser page-cache families (``_stamp``).
+    """
+
+    try:
+        return _backend().get(_STRUCTURE_GENERATION_KEY)
+    except Exception:
+        logger.warning("member home structure generation read failed", exc_info=True)
+        return None
+
+
+def _bump_structure_generation() -> None:
+    """Replace the structure token after a structure write committed."""
+
+    import uuid
+
+    if not _enabled():
+        return
+    try:
+        _backend().set(
+            _STRUCTURE_GENERATION_KEY, uuid.uuid4().hex, _STRUCTURE_GENERATION_TTL_SECONDS
+        )
+    except Exception:
+        logger.warning("member home structure generation write failed", exc_info=True)
+
+
+def note_member_home_structure_write(model: Any = None) -> None:
+    """Retire cached member contexts after a structure write that sent no signal.
+
+    The queryset-``update()`` counterpart of the ``_STRUCTURE_MODELS`` signals
+    below (mirrors ``core.page_cache.note_model_write``): imports and editors
+    save rows, but a bulk retire that flips rows in place (the curriculum
+    import's stale lesson/module retire) must call this, or members keep the
+    previous structure until the entry's TTL or the next hour.  A model outside
+    ``_STRUCTURE_MODELS`` is a no-op.
+    """
+
+    label = getattr(getattr(model, "_meta", None), "label_lower", "")
+    if label and label not in _STRUCTURE_MODELS:
+        return
+    _bump_structure_generation()
+
+
 def _stamp() -> tuple[str, str, str] | None:
-    """The context's shape, the course generation and the UTC hour it was built in."""
+    """The context's shape, the course-structure generation and the UTC hour."""
 
-    from core.page_cache import family_generation
+    generation = _structure_generation()
+    if generation is None:
+        # Never bumped in this backend's lifetime (a fresh boot) or a cache
+        # outage: the coarser page-cache families are still correct, they only
+        # retire entries more often.
+        from core.page_cache import family_generation
 
-    generation = family_generation(_families())
+        generation = family_generation(_families())
     if generation is None:
         return None
     return (_shape_scope(), generation, timezone.now().strftime("%Y-%m-%dT%H"))
@@ -224,6 +331,9 @@ _MEMBER_ROWS = (
     ("courses", "ProjectSubmission", "student_id"),
     ("courses", "CourseRegistration", "user_id"),
     ("courses", "UnitReadState", "user_id"),
+    # A self-paced card counts the reader's read lessons; a read lesson is
+    # the reader's own row, so it retires the reader's entry like a unit read.
+    ("courses", "SharedLessonReadState", "user_id"),
     ("courses", "LearnerProfile", "user_id"),
     # The checklist's Slack item reads the join flow's rows.
     ("slack_access", "Application", "user_id"),
@@ -265,3 +375,21 @@ def connect_member_home_invalidation() -> None:
             sender=user_model,
             dispatch_uid=f"member-home:{signal is post_save}:user",
         )
+    for label in sorted(_STRUCTURE_MODELS):
+        try:
+            model = apps.get_model(label)
+        except LookupError:
+            continue
+        for signal in (post_save, post_delete):
+            signal.connect(
+                _on_structure_write,
+                sender=model,
+                dispatch_uid=f"member-home-structure:{signal is post_save}:{label}",
+            )
+
+
+def _on_structure_write(sender: Any, instance: Any, **kwargs: Any) -> None:
+    """Retire every cached member context after a course-structure write."""
+
+    del sender, instance, kwargs
+    _bump_structure_generation()

@@ -542,9 +542,21 @@ def _invite_page_url(user, campaign, state: str, registration) -> str:
         return ""
     if not user.is_authenticated or campaign.current_course_id is None:
         return ""
-    from courses.services.invite_links import inviter_registration
+    from courses.services.invite_links import _can_invite
+    from courses.services.viewer_state import viewer_registrations
 
-    if inviter_registration(user, campaign) is None:
+    # The rows are already loaded for this request (``viewer_registrations``);
+    # the service's own query would re-read the same row (intake: one primary
+    # round trip on every done-state course render).
+    inviter = next(
+        (
+            row
+            for row in sorted(viewer_registrations(user), key=lambda row: row.pk)
+            if row.campaign_id == campaign.pk and _can_invite(row, campaign)
+        ),
+        None,
+    )
+    if inviter is None:
         return ""
     cohort = registration.course if registration.course_id else campaign.current_course
     return reverse("cohort_referrals", args=[cohort.course.slug, cohort.identifier])

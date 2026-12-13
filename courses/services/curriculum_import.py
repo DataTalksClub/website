@@ -489,12 +489,16 @@ def _note_update(model: type[Any], count: int) -> None:
 
     Lesson and module values live 24 h in the shared cache (intake fa3ac061),
     so a sync that only retires a lesson must still refresh them at once.
+    The same retire changes what cached member homes embed (self-paced
+    progress, resume targets), so the member structure token turns over too.
     """
 
     if count:
         from core.page_cache import note_model_write
+        from courses.services.member_home_cache import note_member_home_structure_write
 
         note_model_write(model)
+        note_member_home_structure_write(model)
 
 
 class _CurriculumImporter:

@@ -36,6 +36,7 @@ from django.db.models.signals import post_save
 from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve
+from django.utils import timezone
 
 from content import catalogue
 from content.tests.test_public_page_query_budgets import _drop_process_caches
@@ -460,11 +461,21 @@ class SharedValueFamilyTests(TestCase):
             )
         self.assertIsNone(shared_public_cache.value_families(lambda: None))
 
-    def test_member_home_survives_an_event_bump_and_refreshes_on_a_course_bump(self) -> None:
+    def test_member_home_survives_unrelated_bumps_and_refreshes_on_structure_writes(
+        self,
+    ) -> None:
+        from courses.models import Cohort, Course, Homework
         from courses.services.member_home_cache import cached_member_home_context
 
         user = get_user_model().objects.create_user(
             username="family-member", email="family-member@example.invalid"
+        )
+        family = Course.objects.create(slug="family-member-home", title="Family")
+        cohort = Cohort.objects.create(
+            course=family, slug="family-member-home-2026", title="Cohort", identifier="2026"
+        )
+        homework = Homework.objects.create(
+            course=cohort, slug="hw1", title="Homework 1", due_date=timezone.now()
         )
         builds: mock.Mock = mock.Mock()
         builds.side_effect = lambda: {"n": builds.call_count}
@@ -472,7 +483,22 @@ class SharedValueFamilyTests(TestCase):
         invalidate_anonymous_page_cache(family=EVENTS_FAMILY)
         invalidate_anonymous_page_cache(family=KNOWLEDGE_BASE_FAMILY)
         self.assertEqual(cached_member_home_context(user, builds), {"n": 1})
+        # The page cache's course generation no longer re-stamps member entries.
         invalidate_anonymous_page_cache(family=COURSES_FAMILY)
+        self.assertEqual(cached_member_home_context(user, builds), {"n": 1})
+        # Another member's submission is that member's own row: nobody else's
+        # entry retires.
+        from courses.models import Enrollment, Submission
+
+        stranger = get_user_model().objects.create_user(
+            username="family-stranger", email="family-stranger@example.invalid"
+        )
+        enrollment = Enrollment.objects.create(student=stranger, course=cohort)
+        Submission.objects.create(homework=homework, student=stranger, enrollment=enrollment)
+        self.assertEqual(cached_member_home_context(user, builds), {"n": 1})
+        # A structure write (the homework the entry embeds) retires it.
+        homework.title = "Homework 1, renamed"
+        homework.save(update_fields=["title"])
         self.assertEqual(cached_member_home_context(user, builds), {"n": 2})
 
 

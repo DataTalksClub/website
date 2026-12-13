@@ -206,35 +206,53 @@ def classify_cohort(cohort: Cohort, today) -> str:
 def my_cohorts(user) -> list[Cohort]:
     """The union of enrolled and registered cohorts (§4): neither alone is enough."""
 
-    from core.request_cache import current_memo
+    from core.request_cache import current_memo, memoized
 
-    if current_memo() is not None:
-        enrollments_list = viewer_enrollments(user)
-        by_id: dict[int, Cohort] = {e.course_id: e.course for e in enrollments_list}
-        missing_ids = {
-            r.course_id
-            for r in viewer_registrations(user)
-            if r.course_id and r.course_id not in by_id and not is_open_application(r)
-        }
-        if missing_ids:
-            # Cohort and family rows are public; only which ids to ask for is
-            # the viewer's, and the key carries nothing but those ids.
-            wanted = tuple(sorted(missing_ids))
-            for cohort in shared_public_value(
-                "member-home-cohorts",
-                lambda: list(Cohort.objects.filter(id__in=wanted).select_related("course")),
-                parts=wanted,
-            ):
+    def _load() -> list[Cohort]:
+        if current_memo() is not None:
+            return _my_cohorts_from_viewer(user)
+        return _my_cohorts_live(user)
+
+    memo = current_memo()
+    if memo is None:
+        return _load()
+    # The member home reads its cohorts for the cards, the checklist and the
+    # applications; one memo entry serves the whole request instead of
+    # re-deriving the union (and re-reading its shared cohorts value).
+    return memoized(f"courses.member_home.cohorts:{user.pk}", _load)
+
+
+def _my_cohorts_from_viewer(user) -> list[Cohort]:
+    """The union from the request's viewer snapshots (no new queries)."""
+
+    enrollments_list = viewer_enrollments(user)
+    by_id: dict[int, Cohort] = {e.course_id: e.course for e in enrollments_list}
+    missing_ids = {
+        r.course_id
+        for r in viewer_registrations(user)
+        if r.course_id and r.course_id not in by_id and not is_open_application(r)
+    }
+    if missing_ids:
+        # Cohort and family rows are public; only which ids to ask for is
+        # the viewer's, and the key carries nothing but those ids.
+        wanted = tuple(sorted(missing_ids))
+        for cohort in shared_public_value(
+            "member-home-cohorts",
+            lambda: list(Cohort.objects.filter(id__in=wanted).select_related("course")),
+            parts=wanted,
+        ):
+            by_id[cohort.id] = cohort
+    else:
+        # Ensure ``cohort.course`` is available without lazy queries.
+        missing_family_ids = [c.id for c in by_id.values() if not c.course_id]
+        if missing_family_ids:
+            for cohort in Cohort.objects.filter(id__in=missing_family_ids).select_related("course"):
                 by_id[cohort.id] = cohort
-        else:
-            # Ensure ``cohort.course`` is available without lazy queries.
-            missing_family_ids = [c.id for c in by_id.values() if not c.course_id]
-            if missing_family_ids:
-                for cohort in Cohort.objects.filter(id__in=missing_family_ids).select_related(
-                    "course"
-                ):
-                    by_id[cohort.id] = cohort
-        return list(by_id.values())
+    return list(by_id.values())
+
+
+def _my_cohorts_live(user) -> list[Cohort]:
+    """The union from live queries (outside a request)."""
 
     email_normalized = normalized_user_email(user)
     enrolled_ids = Enrollment.objects.filter(student=user).values("course_id")

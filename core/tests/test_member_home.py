@@ -591,6 +591,12 @@ class MemberHomeContextCacheTests(TestCase):
             for q in captured.captured_queries
             if "django_anonymous_page_cache" not in q["sql"]
         ]
+        # A member-home GET never writes: any data-changing statement would
+        # route the rest of the render to the primary and pin the member's
+        # next requests there (``core.db_router``).
+        from core.db_router import _is_write_sql
+
+        self.assertEqual([s for s in statements if _is_write_sql(s)], [], statements)
         return response.content.decode(), statements
 
     def test_ttl_is_an_hour(self):
@@ -769,6 +775,47 @@ class MemberHomeContextCacheTests(TestCase):
         )
         body, _ = self._get()
         self.assertIn("1 of 2 modules submitted", body)
+
+    def test_another_members_submission_keeps_the_entry(self):
+        # One learner's homework save must not retire everyone's entry: member
+        # rows drop only their own member's entry.
+        self._get()
+        stranger = _member("stranger@example.invalid")
+        enrollment = Enrollment.objects.create(student=stranger, course=self.cohort)
+        Submission.objects.create(
+            homework=Homework.objects.filter(course=self.cohort).earliest("id"),
+            student=stranger,
+            enrollment=enrollment,
+        )
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            _, statements = self._get()
+        self.assertEqual(self._outcomes(logs), ["hit"])
+        self.assertLessEqual(len(statements), self.ACCEPTANCE_STATEMENT_BUDGET, statements)
+
+    def test_a_read_shared_lesson_retires_the_readers_entry(self):
+        # The self-paced card counts the reader's read lessons: a read lesson
+        # is the reader's own row and retires the reader's entry at once.
+        from courses.models import (
+            SharedCurriculum,
+            SharedLesson,
+            SharedLessonReadState,
+            SharedModule,
+        )
+
+        curriculum = SharedCurriculum.objects.create(
+            course=self.cohort.course, parser_version="test"
+        )
+        module = SharedModule.objects.create(
+            curriculum=curriculum, position=0, slug="01-module", title="Module 1"
+        )
+        lesson = SharedLesson.objects.create(
+            module=module, position=0, slug="01-lesson", title="Lesson 1"
+        )
+        self._get()
+        SharedLessonReadState.objects.create(user=self.member, shared_lesson=lesson)
+        with self.assertLogs("courses.services.member_home_cache", "INFO") as logs:
+            self._get()
+        self.assertEqual(self._outcomes(logs), ["miss"])
 
     def test_the_entry_is_retired_at_the_next_hour(self):
         # Deadlines, open homework and cohort states are computed from the
