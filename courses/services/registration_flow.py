@@ -46,6 +46,7 @@ from django.utils import timezone
 from core.countries import region_for_country
 from core.page_cache import count_mark_deferred
 from core.request_cache import current_memo
+from core.ttl_cache import MonotonicTTLCache
 from course_management.observability import record_event
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
@@ -553,6 +554,42 @@ def run_registration_created(registration_id: int, kind: str, generation: str = 
 # -- members ----------------------------------------------------------------
 
 
+_COHORT_SIGNUP_EVENTS_CACHE: MonotonicTTLCache[tuple[object, ...], bool] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset({"event_registrants.cohortsignupevents"}),
+)
+
+
+def _savepoint_scope() -> tuple[str, ...]:
+    from django.db import connection
+
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
+
+
+def _warm_cohort_signup_events(cohort_id: Any) -> bool:
+    """Seed ``cohort_has_signup_events``'s per-request memo from a TTL cache."""
+
+    if cohort_id is None:
+        return False
+    memo = current_memo()
+    memo_key = ("event_registrants.cohort_has_signup_events", cohort_id)
+    if memo is not None and memo_key in memo:
+        return bool(memo[memo_key])
+
+    def _compute() -> bool:
+        from event_registrants.models import CohortSignupEvents
+
+        return CohortSignupEvents.objects.filter(cohort_id=cohort_id).exists()
+
+    has_events = _COHORT_SIGNUP_EVENTS_CACHE.get_or_compute(
+        (cohort_id, _savepoint_scope()), _compute
+    )
+    if memo is not None:
+        memo[memo_key] = has_events
+    return has_events
+
+
 def save_member_registration(form, request=None, *, source: str = ""):
     """Save a signed-in member's valid form; return ``(registration, created)``.
 
@@ -573,49 +610,51 @@ def save_member_registration(form, request=None, *, source: str = ""):
     if previous is not None and not stale:
         return previous, False
     intent = form.cleaned_data.get("intent") or ""
-    if current_memo() is not None and _address_already_confirmed(user):
-        # The confirmed-signup seat check runs inside the transaction below,
-        # where the router always sends it to the primary.  Warm the
-        # per-request memo here instead: still outside any transaction and
-        # before the first write, it reads from the local standby (intake
-        # 28d500c6).  The transaction's own check then reuses the memo, so
-        # the statement count is unchanged and one primary round trip moves
-        # to the standby.  Only a confirmed address can take the
-        # confirmed-signup branch, so unconfirmed members warm nothing.
-        from event_registrants.signup_events import cohort_has_signup_events
-
-        cohort_has_signup_events(form.campaign.current_course_id)
+    already_confirmed = _address_already_confirmed(user)
+    if current_memo() is not None and already_confirmed:
+        # Warm the per-request memo from the process TTL cache (or standby on
+        # miss) before entering the transaction so the confirmed-signup check
+        # inside the transaction never hits the primary.
+        _warm_cohort_signup_events(form.campaign.current_course_id)
     try:
         with transaction.atomic():
-            now = timezone.now()
-            generation = ""
-            _address, decision = email_verification.claim(user.email or "", now)
-            if stale:
-                # Registering again for the next cohort: the past cohort's row
-                # is reopened, never a unique-pair failure (owner 2026-12-09).
-                form.instance = _reopened_instance(form, previous)
-                generation = str(int(now.timestamp()))
-            # The token rides in the INSERT: one primary round trip fewer
-            # than a separate UPDATE (intake 488a5ac3); a confirmed address
-            # rides along the same way instead of a follow-up UPDATE.
-            confirmed = decision == email_verification.CONFIRMED
-            registration = form.save(
-                before_insert=partial(
-                    _before_member_insert, source=source, confirmed=confirmed, now=now
+            with batch_job_intents():
+                now = timezone.now()
+                generation = ""
+                if already_confirmed:
+                    # ``EmailVerification.confirmed_at`` is monotonic (never
+                    # cleared once set): skip the no-op primary upsert and row
+                    # lock when ``member_state`` already proved the address
+                    # confirmed.
+                    decision = email_verification.CONFIRMED
+                else:
+                    _address, decision = email_verification.claim(user.email or "", now)
+                if stale:
+                    # Registering again for the next cohort: the past cohort's row
+                    # is reopened, never a unique-pair failure (owner 2026-12-09).
+                    form.instance = _reopened_instance(form, previous)
+                    generation = str(int(now.timestamp()))
+                # The token rides in the INSERT: one primary round trip fewer
+                # than a separate UPDATE (intake 488a5ac3); a confirmed address
+                # rides along the same way instead of a follow-up UPDATE.
+                confirmed = decision == email_verification.CONFIRMED
+                registration = form.save(
+                    before_insert=partial(
+                        _before_member_insert, source=source, confirmed=confirmed, now=now
+                    )
                 )
-            )
-            self_paced.apply_intent(registration, intent)
-            if decision == email_verification.CONFIRMED:
-                after_registration_created(registration, confirmed=True, generation=generation)
-                confirm_at_once(registration, now)
-            else:
-                after_registration_created(
-                    registration,
-                    confirmed=False,
-                    token_issued=True,
-                    awaiting=decision == email_verification.AWAITING,
-                    generation=generation,
-                )
+                self_paced.apply_intent(registration, intent)
+                if decision == email_verification.CONFIRMED:
+                    after_registration_created(registration, confirmed=True, generation=generation)
+                    confirm_at_once(registration, now)
+                else:
+                    after_registration_created(
+                        registration,
+                        confirmed=False,
+                        token_issued=True,
+                        awaiting=decision == email_verification.AWAITING,
+                        generation=generation,
+                    )
     except IntegrityError:
         return existing_registration(form.campaign, user=user), False
     record_submitted(registration, request=request, user=user)

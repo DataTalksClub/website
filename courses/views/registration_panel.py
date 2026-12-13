@@ -63,6 +63,11 @@ SESSION_COMPLETED = "registration_completed"
 #: The legacy anonymous path's own key (gate off): the saved registration.
 SESSION_LEGACY_PENDING = "registration_pending"
 
+#: Short-lived cookie carrying ``FLASH_REGISTERED`` from a member POST to its
+#: redirect GET without writing ``django_session`` on either request.
+FLASH_COOKIE = "_dtc_reg_flash"
+FLASH_COOKIE_MAX_AGE = 30
+
 FLASH_REGISTERED = "registered"
 FLASH_CONFIRMED = "confirmed"
 FLASH_RESENT = "resent"
@@ -102,12 +107,35 @@ def _session_get(request, name, campaign):
 
 def _session_set(request, name, campaign, value) -> None:
     store = request.session.get(name) or {}
-    store[_key(campaign)] = value
-    request.session[name] = store
+    key = _key(campaign)
+    if store.get(key) == value:
+        return
+    updated = dict(store)
+    updated[key] = value
+    request.session[name] = updated
 
 
 def set_flash(request, campaign, value: str) -> None:
     _session_set(request, SESSION_FLASH, campaign, value)
+
+
+def _set_flash_cookie(response: HttpResponse, request: HttpRequest, campaign, value: str) -> None:
+    response.set_cookie(
+        FLASH_COOKIE,
+        f"{_key(campaign)}:{value}",
+        max_age=FLASH_COOKIE_MAX_AGE,
+        httponly=True,
+        samesite="Lax",
+        path="/",
+        secure=request.is_secure(),
+    )
+
+
+def _read_flash_cookie(request: HttpRequest, campaign) -> str:
+    raw = request.COOKIES.get(FLASH_COOKIE, "")
+    if raw == f"{_key(campaign)}:{FLASH_REGISTERED}":
+        return FLASH_REGISTERED
+    return ""
 
 
 def remember_completed(request, campaign, registration) -> None:
@@ -412,6 +440,8 @@ def _panel_state_unpreset(request, campaign) -> PanelState:
         if hasattr(request, "session")
         else ""
     )
+    if not flash and hasattr(request, "COOKIES"):
+        flash = _read_flash_cookie(request, campaign)
     if user.is_authenticated:
         registration = _signed_in_registration(campaign, user)
         if registration is not None:
@@ -746,15 +776,36 @@ def handle_registration_post(
         )
 
     if request.user.is_authenticated:
+        from core.request_cache import current_memo
+        from onboarding import entry as onboarding_entry
+        from onboarding.services import member_state
+
+        state = member_state(request.user)
+        memo = current_memo()
+        if (
+            memo is not None
+            and not state.has_user_registrations
+            and not state.has_email_registrations
+        ):
+            email_norm = flow.normalized(request.user.email or "")
+            memo.setdefault(f"courses.viewer_registrations:{request.user.pk}:{email_norm}", [])
         if flow.existing_registration(campaign, user=request.user) is not None:
             return _redirect(page_path)
         from accounts.signin_phases import timed
 
         with timed("form"):
-            form = _member_form(request, campaign, request.POST)
-            form_valid = form.is_valid()
+            fast_form = _fast_one_click_member_form(request.user, campaign)
+            member_form: CourseRegistrationForm | _FastOneClickMemberForm
+            if fast_form is None:
+                member_form = _member_form(request, campaign, request.POST)
+                form_valid = member_form.is_valid()
+            else:
+                member_form = fast_form
+                form_valid = True
         if not form_valid:
-            if "email" in form.errors and flow.existing_registration(campaign, user=request.user):
+            if "email" in member_form.errors and flow.existing_registration(
+                campaign, user=request.user
+            ):
                 return _redirect(page_path)
             _session_set(
                 request,
@@ -763,24 +814,26 @@ def handle_registration_post(
                 {"kind": "member", "data": _form_data_for_session(request)},
             )
             return _redirect(page_path)
-        from onboarding import entry as onboarding_entry
 
         if onboarding_entry.needs_questionnaire(request.user):
             # A member without saved questionnaire answers (or a verified
             # address) answers it once; one with both registers below.
-            return _begin_onboarding(request, campaign, form, email=request.user.email)
-        from accounts.signin_phases import timed
+            return _begin_onboarding(request, campaign, member_form, email=request.user.email)
 
         flush_invalidations = _batch_learner_invalidation()
         with timed("save"):
             registration, created = flow.save_member_registration(
-                form, request=request, source=cross_sell.peek_link_source(request, campaign)
+                member_form, request=request, source=cross_sell.peek_link_source(request, campaign)
             )
+        response = _redirect(page_path)
         if created:
             _apply_link_source(request, campaign, registration)
-            set_flash(request, campaign, FLASH_REGISTERED)
+            if registration.email_confirmed and not _registration_is_application(
+                campaign, registration
+            ):
+                _set_flash_cookie(response, request, campaign, FLASH_REGISTERED)
         flush_invalidations()
-        return _redirect(page_path)
+        return response
 
     # The revert lever is off: the old anonymous form.
     form = CourseRegistrationForm(request.POST, campaign=campaign, user=None)
@@ -806,6 +859,74 @@ def handle_registration_post(
     _session_set(request, SESSION_LEGACY_PENDING, campaign, registration.pk)
     set_flash(request, campaign, FLASH_REGISTERED)
     return _redirect(page_path)
+
+
+class _FastOneClickMemberForm:
+    """Lightweight stand-in for a zero-input one-click ``CourseRegistrationForm``.
+
+    Skips building and deep-copying the 19-field Django ``ModelForm`` when a
+    signed-in member submits a one-click registration with no review fields,
+    no per-course questions, no next-cohort choice, and an existing newsletter
+    decision.
+    """
+
+    profile_review = False
+
+    def __init__(self, campaign: RegistrationCampaign, user: Any) -> None:
+        self.campaign = campaign
+        self.user = user
+        self.fields: dict[str, Any] = {}
+        self.cleaned_data: dict[str, Any] = {"email": flow.normalized(user.email or "")}
+        self.errors: dict[str, Any] = {}
+        self.instance: CourseRegistration | None = None
+
+    def is_valid(self) -> bool:
+        return True
+
+    def save(self, commit: bool = True, *, before_insert=None) -> CourseRegistration:
+        from core.countries import region_for_country
+
+        from .registration_form import apply_profile_to_registration, save_registration_user_profile
+
+        registration = self.instance if self.instance is not None else CourseRegistration()
+        registration.campaign = self.campaign
+        registration.course = self.campaign.current_course
+        apply_profile_to_registration(registration, self.user)
+        registration.region = region_for_country(registration.country)
+        registration.ukraine_region = ""
+        registration.status = CourseRegistration.Status.APPROVED
+        registration.user = self.user
+        registration.email = self.user.email
+        if commit:
+            if before_insert is not None:
+                before_insert(registration)
+            registration.save()
+            save_registration_user_profile(self.user, registration, confirmed=False)
+        return registration
+
+
+def _fast_one_click_member_form(
+    user: Any, campaign: RegistrationCampaign
+) -> _FastOneClickMemberForm | None:
+    """Return a lightweight form when the member POST carries no editable fields."""
+
+    from accounts.services.newsletter_consent import STATE_OFF, newsletter_state
+    from courses.genmedia_policy import CAMPAIGN_SLUG
+    from courses.registration_questions import campaign_registration_questions
+
+    if campaign.current_course_id is None:
+        return None
+    if campaign.slug == CAMPAIGN_SLUG or campaign_requires_approval(campaign):
+        return None
+    if not (user.email or "").strip():
+        return None
+    if _member_profile_review(user):
+        return None
+    if newsletter_state(user) == STATE_OFF and user.newsletter_preference_changed_at is None:
+        return None
+    if campaign_registration_questions(campaign):
+        return None
+    return _FastOneClickMemberForm(campaign, user)
 
 
 def _batch_learner_invalidation():

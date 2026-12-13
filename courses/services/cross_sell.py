@@ -255,9 +255,12 @@ def remember_click(request, campaign) -> None:
     if source is None:
         return
     from_slug = request.GET.get("from", "")[:64]
-    pending = request.session.get(SESSION_SOURCE_KEY, {})
-    pending[str(campaign.pk)] = source
-    request.session[SESSION_SOURCE_KEY] = pending
+    key = str(campaign.pk)
+    pending = request.session.get(SESSION_SOURCE_KEY) or {}
+    if pending.get(key) != source:
+        updated = dict(pending)
+        updated[key] = source
+        request.session[SESSION_SOURCE_KEY] = updated
     record_event(
         "cross_sell.click",
         request=request,
@@ -269,14 +272,18 @@ def remember_click(request, campaign) -> None:
 def peek_link_source(request, campaign) -> str:
     """The remembered suggestion-link source, left in the session."""
 
-    return request.session.get(SESSION_SOURCE_KEY, {}).get(str(campaign.pk), "")
+    return (request.session.get(SESSION_SOURCE_KEY) or {}).get(str(campaign.pk), "")
 
 
 def pop_link_source(request, campaign) -> str:
-    pending = request.session.get(SESSION_SOURCE_KEY, {})
-    source = pending.pop(str(campaign.pk), "")
+    pending = request.session.get(SESSION_SOURCE_KEY) or {}
+    key = str(campaign.pk)
+    if key not in pending:
+        return ""
+    updated = dict(pending)
+    source = updated.pop(key, "")
     if source:
-        request.session[SESSION_SOURCE_KEY] = pending
+        request.session[SESSION_SOURCE_KEY] = updated
     return source
 
 

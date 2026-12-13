@@ -36,7 +36,7 @@ from django.views.decorators.http import require_GET
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.countries import ordered_countries
 from core.db_router import replica_reads
-from core.ttl_cache import SharedTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 from courses.course_page_content import registration_course_hero
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.homework import Homework
@@ -55,6 +55,7 @@ from courses.views.registration_marketing import (
 )
 from courses.views.registration_panel import (
     FLASH_CONFIRMED,
+    FLASH_COOKIE,
     handle_registration_post,
     registration_is_gated,
     registration_panel_context,
@@ -88,6 +89,19 @@ def campaign_course_starts_on(campaign: RegistrationCampaign):
     return course.start_date
 
 
+_COHORT_HAS_MATERIALS_CACHE: MonotonicTTLCache[tuple[object, ...], bool] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset({"courses.homework", "courses.project", "courses.cohort"}),
+)
+
+
+def _savepoint_scope() -> tuple[str, ...]:
+    from django.db import connection
+
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
+
+
 def campaign_course_is_open(campaign: RegistrationCampaign) -> bool:
     """Whether the promoted cohort is running now, so a visitor can start today.
 
@@ -101,9 +115,12 @@ def campaign_course_is_open(campaign: RegistrationCampaign) -> bool:
     if course is None or campaign_course_starts_on(campaign) is not None:
         return False
 
-    return (
-        Homework.objects.filter(course=course).exists()
-        or Project.objects.filter(course=course).exists()
+    return _COHORT_HAS_MATERIALS_CACHE.get_or_compute(
+        (course.pk, _savepoint_scope()),
+        lambda: (
+            Homework.objects.filter(course=course).exists()
+            or Project.objects.filter(course=course).exists()
+        ),
     )
 
 
@@ -261,7 +278,10 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
         return redirect_response
     cross_sell.remember_click(request, campaign)
     remember_invite_visit(request, campaign)
-    return render(request, "courses/register.html", _standalone_context(request, campaign))
+    response = render(request, "courses/register.html", _standalone_context(request, campaign))
+    if request.COOKIES.get(FLASH_COOKIE, "").startswith(f"{campaign.pk}:"):
+        response.delete_cookie(FLASH_COOKIE, path="/")
+    return response
 
 
 def _family_page_redirect(request: HttpRequest, campaign_slug: str) -> HttpResponse | None:

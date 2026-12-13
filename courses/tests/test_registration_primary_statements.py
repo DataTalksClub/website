@@ -237,12 +237,13 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         response, routed = self._post(client, self._data())
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), PRIMARY_BUDGET, routed.describe())
+        self.assertLessEqual(len(primary), 3, routed.describe())
         self.assertFalse([sql for sql in primary if sql.upper().startswith("SELECT")])
         self.assertFalse([sql for sql in primary if "SAVEPOINT" in sql.upper()])
+        self.assertFalse([sql for sql in primary if '"django_session"' in sql], routed.describe())
         self.assertEqual(
             [sql.split('"')[1] for sql in primary if sql.startswith("INSERT")],
-            ["courses_emailverification", "courses_courseregistration", "cb_jobs_jobintent"],
+            ["courses_courseregistration", "cb_jobs_jobintent"],
             routed.describe(),
         )
         self.assertEqual(
@@ -603,7 +604,10 @@ class RegistrationGetPostCostTests(TransactionTestCase):
         # The invalidations still happen: nothing stale survives the POST.
         self.assertIsNone(cache.get(home_key))
         self.assertNotEqual(cache.get(stamp_key), "old stamp")
-        self.assertLessEqual(len(_real(routed.primary)), 4, routed.describe())
+        primary = _real(routed.primary)
+        self.assertLessEqual(len(primary), 3, routed.describe())
+        self.assertFalse([sql for sql in primary if '"django_session"' in sql], routed.describe())
+        self.assertLessEqual(len(primary) + len(self._standby(routed)), 6, routed.describe())
 
     def test_member_post_flushes_its_invalidations_when_the_save_fails(self) -> None:
         account = self._member("fail-cost@example.com")
@@ -696,3 +700,144 @@ class RegistrationGetPostCostTests(TransactionTestCase):
         second = Client().get(self.solo_action).content.decode()
         self.assertIn(f'value="{self_paced.INTENT_NOTIFY}"', second)
         self.assertIn(self_paced.ROLLOVER_LABEL_SELF_PACED_ONLY, second)
+
+    def test_confirmed_one_click_member_post_stays_within_deep_sql_budget(self) -> None:
+        from courses.views.registration_panel import FLASH_COOKIE
+
+        warm_account = self._member("warm-deep@example.com")
+        EmailVerification.objects.create(
+            email_normalized=warm_account.email,
+            confirmed_at=timezone.now(),
+            confirmed_by=EmailVerification.Method.BACKFILL,
+        )
+        warm = Client()
+        warm.force_login(warm_account)
+        self._measure(lambda: warm.post(self.action, {"page": self.page}))
+        event_schema_version()
+
+        account = self._member("confirmed-deep@example.com")
+        EmailVerification.objects.create(
+            email_normalized=account.email,
+            confirmed_at=timezone.now(),
+            confirmed_by=EmailVerification.Method.BACKFILL,
+        )
+        client = Client()
+        client.force_login(account)
+        response, routed, calls = self._measure(
+            lambda: client.post(self.action, {"page": self.page})
+        )
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        standby = self._standby(routed)
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertLessEqual(len(primary) + len(standby), 5, routed.describe())
+        self.assertEqual(
+            [sql.split('"')[1] for sql in primary if sql.startswith("INSERT")],
+            ["courses_courseregistration", "cb_jobs_jobintent"],
+            routed.describe(),
+        )
+        self.assertFalse([sql for sql in primary if '"django_session"' in sql], routed.describe())
+        self.assertIn(FLASH_COOKIE, response.cookies)
+        self.assertEqual(
+            calls.calls,
+            ["default.get_many", "default.delete_many", "default.set_many"],
+            calls,
+        )
+        registration = CourseRegistration.objects.get(user=account)
+        self.assertTrue(registration.email_confirmed)
+        self.assertEqual(registration.status, CourseRegistration.Status.APPROVED)
+
+    def test_confirmed_member_post_with_signup_events_coalesces_job_intents(self) -> None:
+        import uuid
+
+        from community_base.events.models import Event
+
+        from event_registrants.models import CohortSignupEvents
+
+        cohort = Cohort.objects.get(slug="cost-zoomcamp-2027")
+        event = Event.objects.create(
+            content_id=uuid.uuid4(),
+            public_id=9510,
+            slug="cost-kickoff-2027",
+            title="Cost Kickoff",
+            start_datetime=timezone.now() + timedelta(days=30),
+            status="upcoming",
+            description="Kickoff session.",
+        )
+        CohortSignupEvents.objects.create(cohort=cohort, kickoff_event=event)
+
+        warm_account = self._member("warm-events@example.com")
+        EmailVerification.objects.create(
+            email_normalized=warm_account.email,
+            confirmed_at=timezone.now(),
+            confirmed_by=EmailVerification.Method.BACKFILL,
+        )
+        warm = Client()
+        warm.force_login(warm_account)
+        self._measure(lambda: warm.post(self.action, {"page": self.page}))
+        event_schema_version()
+
+        account = self._member("events-deep@example.com")
+        EmailVerification.objects.create(
+            email_normalized=account.email,
+            confirmed_at=timezone.now(),
+            confirmed_by=EmailVerification.Method.BACKFILL,
+        )
+        client = Client()
+        client.force_login(account)
+        response, routed, _calls = self._measure(
+            lambda: client.post(self.action, {"page": self.page})
+        )
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        standby = self._standby(routed)
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertLessEqual(len(primary) + len(standby), 5, routed.describe())
+        self.assertEqual(
+            len([sql for sql in primary if '"cb_jobs_jobintent"' in sql]),
+            1,
+            routed.describe(),
+        )
+
+    def test_post_then_standalone_get_writes_no_session_and_shows_registered_heading(self) -> None:
+        from courses.views.registration_panel import FLASH_COOKIE
+
+        Client().get(self.solo_action)
+        account = self._member("solo-flash-deep@example.com")
+        EmailVerification.objects.create(
+            email_normalized=account.email,
+            confirmed_at=timezone.now(),
+            confirmed_by=EmailVerification.Method.BACKFILL,
+        )
+        client = Client()
+        client.force_login(account)
+        post_resp, post_routed, _ = self._measure(
+            lambda: client.post(
+                self.solo_action, {"page": self.solo_action, "rollover": "on", "intent": "notify"}
+            )
+        )
+        self.assertEqual(post_resp.status_code, 302)
+        self.assertFalse(
+            [sql for sql in _real(post_routed.primary) if '"django_session"' in sql],
+            post_routed.describe(),
+        )
+        # Simulate the standby having replayed the POST's commit.
+        client.cookies.pop("_dtc_rw", None)
+        get_resp, get_routed, _ = self._measure(lambda: client.get(self.solo_action))
+        self.assertEqual(get_resp.status_code, 200)
+        self.assertEqual(_real(get_routed.primary), [], get_routed.describe())
+        self.assertContains(get_resp, "You&#x27;re registered for Solo Cost")
+        self.assertEqual(get_resp.cookies[FLASH_COOKIE].value, "")
+
+    def test_repeat_cross_sell_click_get_writes_no_session(self) -> None:
+        account = self._member("xsell-repeat@example.com")
+        client = Client()
+        client.force_login(account)
+        url = f"{self.action}?src=xsell&from=other"
+        first = client.get(url)
+        self.assertEqual(first.status_code, 301)
+        event_schema_version()
+        client.cookies.pop("_dtc_rw", None)
+        second, routed, _ = self._measure(lambda: client.get(url))
+        self.assertEqual(second.status_code, 301)
+        self.assertEqual(_real(routed.primary), [], routed.describe())
