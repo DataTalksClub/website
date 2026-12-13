@@ -38,6 +38,7 @@ from core.templatetags.public import public_text
 from core.ttl_cache import SharedTTLCache
 
 from . import catalogue
+from .wiki_reader import WIKI_DERIVED_SOURCE_LABELS
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,9 @@ logger = logging.getLogger(__name__)
 _WIKI_PEOPLE_CACHE: SharedTTLCache[Any, Any] = SharedTTLCache(
     "wiki-person-links",
     ttl_seconds=600.0,
-    invalidated_by_apps=frozenset({"content", "cb_content_sync", "cb_events", "events"}),
+    # Only the rows the index reads (``WIKI_DERIVED_SOURCE_LABELS``): a
+    # registration, reminder or webhook log row used to drop it for every worker.
+    invalidated_by_labels=WIKI_DERIVED_SOURCE_LABELS,
 )
 
 NEW_TAB_SUFFIX = '<span class="sr-only"> (opens in a new tab)</span>'
@@ -166,13 +169,11 @@ def _credited_stamps() -> tuple[Any, Any, Any]:
         people = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
     except Exception:
         people = (0, "")
-    try:
-        from events.queries import _published_records_stamp
+    # The index reads speaker credits, never a registration count, so a signup
+    # does not rebuild it (``wiki_event_stamp`` drops the registration tables).
+    from .wiki_reader import wiki_event_stamp
 
-        events_stamp = _published_records_stamp()
-    except Exception:
-        events_stamp = ((0, ""),)
-    return (editorial, people, events_stamp)
+    return (editorial, people, wiki_event_stamp())
 
 
 def _build_credited() -> dict[str, str]:

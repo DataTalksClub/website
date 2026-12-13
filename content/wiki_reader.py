@@ -38,11 +38,79 @@ WIKI_SOURCE_SLUG = "dtc-podwiki"
 Record = dict[str, Any]
 
 
+#: The rows a derived wiki entry (pre-rendered page fragments, the credited
+#: people index) is read from: synced documents and their sources, the wiki
+#: pages and people, and the event rows an event card or a speaker credit
+#: draws.  A write to one of these replaces the shared generation of those
+#: caches at once; the stamps in their keys stay the authority.
+#:
+#: Deliberately *not* listed: the write-heavy rows a wiki page never reads --
+#: registrations and their bookkeeping, reminders, feedback, integration
+#: attempts, sync/webhook logs, social card images.  As whole apps they
+#: replaced every wiki page's fragments on each signup, reminder run or
+#: webhook, so the next readers of every page paid a full cold rebuild
+#: (~260-300 ms, 13-14 statements on the prod copy) for an unchanged page.
+WIKI_DERIVED_SOURCE_LABELS = frozenset(
+    {
+        # Synced documents (the editorial catalogue, people, the wiki graph).
+        "cb_content_sync.contentsource",
+        "content.activecontentpath",
+        "content.contentasset",
+        "content.contentdocument",
+        "content.contentrelation",
+        "content.contentrelease",
+        "content.contentsource",
+        "content.eventmergedidentity",
+        "content.eventsource",
+        "content.podcastepisodepicture",
+        "content.resourcepagesettings",
+        "content.synceddocument",
+        # The wiki pages themselves and the people they link.
+        "cb_knowledge_base.knowledgebasepage",
+        "cb_knowledge_base.person",
+        # What an event card or a speaker credit draws.
+        "events.event",
+        "events.eventhost",
+        "events.eventseries",
+        "events.host",
+        "event_registrants.cohortsignupevents",
+        "event_registrants.defaulteventhost",
+        "event_registrants.eventcohort",
+        "event_registrants.eventoperatorconfig",
+        "event_registrants.eventsponsor",
+    }
+)
+
+
+def wiki_event_stamp() -> tuple[Any, ...]:
+    """The published-events stamp without its registration-count tables.
+
+    A wiki page reads events for their speakers (person links) and, in its
+    reading list, as timeline cards; ``wiki_detail`` is a count-free view to
+    the anonymous page cache (``core.page_cache.COUNT_FREE_VIEWS``), so a
+    registration must not rebuild every wiki page.  A card's count refreshes
+    with the fragment entry's shared TTL instead.  Any other event, host,
+    sponsor, cohort, series or provenance write still moves this stamp.
+    """
+
+    try:
+        from events.queries import _REGISTRATION_STAMP_POSITIONS, _published_records_stamp
+
+        stamp = _published_records_stamp()
+    except Exception:
+        return ((0, ""),)
+    return tuple(
+        part for index, part in enumerate(stamp) if index not in _REGISTRATION_STAMP_POSITIONS
+    )
+
+
 # Shared across workers (intake 3d5da444): on its own five-second clock each
-# worker re-ran the aggregate on most /wiki/search requests.
+# worker re-ran the aggregate on most /wiki/search requests.  Only the page and
+# source rows the aggregate reads replace it: a sync or webhook log row does not.
 _WIKI_STAMP_CACHE: TieredTTLCache[str, tuple[int, str]] = TieredTTLCache(
     "wiki-sync-stamp",
-    invalidated_by_apps=frozenset({"cb_knowledge_base", "cb_content_sync"}),
+    invalidated_by_labels=frozenset({"cb_content_sync.contentsource"}),
+    invalidated_by_apps=frozenset({"cb_knowledge_base"}),
 )
 
 
