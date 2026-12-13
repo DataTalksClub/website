@@ -431,6 +431,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "api.views.project_gallery_admin.project_submission_status_view": PRIVATE_DYNAMIC,
     "management_api.project_repo_views.project_repo_list": PRIVATE_DYNAMIC,
     "management_api.project_repo_views.project_repo_update": PRIVATE_DYNAMIC,
+    "management_api.privacy_views.erasure_inspect": PRIVATE_DYNAMIC,
+    "management_api.privacy_views.erasure_apply": PRIVATE_DYNAMIC,
     "api.views.course_package_mail.course_package_mail_preview_view": PRIVATE_DYNAMIC,
     "api.views.course_package_mail.course_package_mail_test_send_view": PRIVATE_DYNAMIC,
     # Staff-token reset of an allowlisted test account (POST).

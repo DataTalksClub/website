@@ -206,7 +206,7 @@ class BreakdownSingleRoundTripTests(TestCase):
         # itself holds no other shared reads.
         self.client.get("/sponsors", HTTP_X_FORWARDED_FOR="203.0.113.7, 198.51.100.20")
 
-    def test_breakdown_costs_one_eval_and_three_statements(self) -> None:
+    def test_breakdown_costs_one_eval_and_two_statements(self) -> None:
         # Typed as Any so mypy accepts it as **extra on Client.get.
         viewer: dict[str, Any] = {"HTTP_X_FORWARDED_FOR": "203.0.113.7, 198.51.100.20"}
         with stub_redis_client() as fake:
@@ -221,7 +221,7 @@ class BreakdownSingleRoundTripTests(TestCase):
         self.assertEqual(len(fake.evals), 2)
         for script, _numkeys, _args in fake.evals:
             self.assertEqual(script, _COUNT_PAIR_SCRIPT)
-        # The cold render is the enrollment plus its homework and project
-        # submissions, all by indexed id lookups; nothing else reads.
-        self.assertEqual(len(cold), 3, [q["sql"][:120] for q in cold])
-        self.assertEqual(len(warm), 3)
+        # The cold render is the enrollment plus one combined homework and
+        # project submissions read, all by indexed id lookups; nothing else reads.
+        self.assertEqual(len(cold), 2, [q["sql"][:120] for q in cold])
+        self.assertEqual(len(warm), 2)
