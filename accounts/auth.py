@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import requests
 from allauth.account.adapter import DefaultAccountAdapter
 from allauth.account.models import EmailAddress
+from allauth.account.stages import EmailVerificationStage as _AllauthEmailVerificationStage
 from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount import app_settings as socialaccount_app_settings
 from allauth.socialaccount import signals as socialaccount_signals
@@ -275,6 +276,97 @@ def _any_address_claimed_by_any_account(emails: tuple[str, ...]) -> bool:
         .order_by()[:1]
         .exists()
     )
+
+
+def _email_claimed_for_signup(normalized: str) -> bool:
+    """Whether any account, address, or identity row already claims ``normalized``.
+
+    One round trip with three uncorrelated indexed ``EXISTS`` branches
+    (``accounts_user_email_upper_idx``, ``account_emailaddr_upper_idx``,
+    ``accounts_ext_identitystate_normalized_email_770e4dd9``), matching both
+    allauth's ``email_already_exists`` and ``_account_for_email``.
+    """
+
+    upper_email = normalized.upper()
+    user_model = get_user_model()
+    account_columns = user_model.objects.annotate(email_upper=Upper("email")).filter(
+        email_upper=upper_email
+    )
+    address_rows = EmailAddress.objects.annotate(email_upper=Upper("email")).filter(
+        email_upper=upper_email
+    )
+    identity_rows = IdentityState.objects.filter(normalized_email=normalized)
+    return (
+        user_model.objects.filter(
+            Q(Exists(account_columns)) | Q(Exists(address_rows)) | Q(Exists(identity_rows))
+        )
+        .order_by()[:1]
+        .exists()
+    )
+
+
+def _find_active_users_for_password_reset(email: str) -> list[Any]:
+    """Active accounts eligible for a password reset on ``email``.
+
+    Replaces allauth's two-query ``filter_users_by_email`` (including its
+    unindexed ``email__iexact`` ILIKE scan) plus ``_account_for_email``'s
+    two-query fallback with one indexed ``UNION ALL`` and one ``User`` fetch.
+    Verified ``EmailAddress`` matches take precedence (``prefer_verified=True``),
+    matching allauth's contract; mixed-case imported accounts without an
+    ``EmailAddress`` row still match via ``IdentityState`` / ``UPPER(email)``.
+    """
+
+    from django.db.models import BooleanField
+
+    normalized = normalize_account_email(email)
+    if normalized is None:
+        return []
+    upper_email = normalized.upper()
+    false_val = Value(False, output_field=BooleanField())
+
+    address_rows = (
+        EmailAddress.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper=upper_email, user__is_active=True)
+        .values_list("user_id", "verified")
+    )
+    identity_rows = (
+        IdentityState.objects.filter(
+            normalized_email=normalized,
+            user__is_active=True,
+            identity_state__in=(
+                IdentityState.States.LEGACY,
+                IdentityState.States.ACTIVE,
+            ),
+        )
+        .annotate(is_verified=false_val)
+        .values_list("user_id", "is_verified")
+    )
+    account_rows = (
+        User.objects.annotate(email_upper=Upper("email"), is_verified=false_val)
+        .filter(email_upper=upper_email, is_active=True)
+        .filter(
+            Q(
+                identity__identity_state__in=(
+                    IdentityState.States.LEGACY,
+                    IdentityState.States.ACTIVE,
+                )
+            )
+            | Q(identity__isnull=True)
+        )
+        .values_list("pk", "is_verified")
+    )
+
+    verified_pks: set[int] = set()
+    all_pks: set[int] = set()
+    for user_id, is_verified in address_rows.union(identity_rows, account_rows, all=True):
+        all_pks.add(user_id)
+        if is_verified:
+            verified_pks.add(user_id)
+
+    target_pks = verified_pks if verified_pks else all_pks
+    if not target_pks:
+        return []
+    return list(User.objects.select_related("identity").filter(pk__in=target_pks).order_by("pk"))
 
 
 def _address_claimed_by_any_account(email: str) -> bool:
@@ -770,6 +862,275 @@ _PASSWORD_ACTIONS = {
 }
 
 
+def _resolve_account_mail_meta(
+    purpose: str, *, category: str = "account", to: str = "", user: Any = None
+) -> tuple[int, bool, str]:
+    """Resolve template version and mail preference once (standby-safe before writes)."""
+
+    from community_base.kernel.conf import get as cb_get
+    from community_base.kernel.hooks import resolve as cb_resolve
+    from community_base.mail.service import _preference_decision, _template_version
+
+    from core.db_router import replica_reads
+
+    with replica_reads():
+        template_version = _template_version(purpose)
+        resolver = cb_get("MAIL_PREFERENCE_RESOLVER")
+        resolver = cb_resolve(resolver) if isinstance(resolver, str) else resolver
+        decision = resolver(
+            purpose=purpose,
+            category=category or None,
+            to=to,
+            user=user,
+        )
+    allowed, reason = _preference_decision(decision)
+    return template_version, allowed, reason
+
+
+def _send_account_package_mail(
+    *,
+    purpose: str,
+    to: str,
+    context: dict[str, Any],
+    idempotency_key: str,
+    category: str = "account",
+    user: Any = None,
+    extra: dict[str, Any] | None = None,
+) -> Any:
+    """Durable account mail enqueue in one PostgreSQL CTE statement.
+
+    ``AccountAdapter.send_mail`` always generates a fresh UUID idempotency key,
+    so the pre-existence SELECTs on ``EmailDelivery`` and ``JobIntent`` and the
+    nested savepoint inside ``community_base.mail.send`` are pure overhead.
+    On PostgreSQL this writes both ``JobIntent`` and ``EmailDelivery`` in one
+    data-modifying ``WITH`` statement (autocommitted outside a transaction),
+    then submits the job via ``_best_effort_submit`` with the exact same
+    semantics as ``dispatch_after_commit``.  On SQLite it runs the two direct
+    INSERTs without pre-check SELECTs or savepoints.
+    """
+
+    import json
+    import uuid
+
+    from community_base.jobs.backends import is_parallel_handler
+    from community_base.jobs.dispatch import (
+        _best_effort_submit,
+        hash_key,
+        hash_payload,
+    )
+    from community_base.jobs.models import JobIntent
+    from community_base.jobs.registry import get_handler
+    from community_base.kernel.conf import get as cb_get
+    from community_base.kernel.context import current_context
+    from community_base.mail.models import EmailDelivery
+    from community_base.mail.service import (
+        _context_hash,
+        _transport_options,
+    )
+    from django.db import DEFAULT_DB_ALIAS, connections
+
+    handler = "cb_mail.deliver"
+    get_handler(handler)
+
+    pre_resolved = getattr(user, "_dtc_mail_meta", None) if user is not None else None
+    if isinstance(pre_resolved, tuple) and len(pre_resolved) == 4 and pre_resolved[0] == purpose:
+        delattr(user, "_dtc_mail_meta")
+        _, template_version, allowed, reason = pre_resolved
+    else:
+        template_version, allowed, reason = _resolve_account_mail_meta(
+            purpose, category=category, to=to, user=user
+        )
+    transport_options = _transport_options(extra)
+    context_hash = _context_hash(context)
+    recipient_user_id = getattr(user, "pk", None)
+    delivery_id = uuid.uuid4()
+    using = DEFAULT_DB_ALIAS
+    connection = connections[using]
+
+    if not allowed:
+        return EmailDelivery.objects.using(using).create(
+            id=delivery_id,
+            idempotency_key=idempotency_key,
+            purpose=purpose,
+            category=category,
+            template_key=purpose,
+            template_version=template_version,
+            recipient_email=to,
+            recipient_user_id=recipient_user_id,
+            context_hash=context_hash,
+            context_data=dict(context),
+            transport_options=transport_options,
+            sender_id="",
+            state=EmailDelivery.State.SUPPRESSED,
+            reason_code=reason,
+            job=None,
+            related_object_type="",
+            related_object_id="",
+        )
+
+    now = timezone.now()
+    job_id = uuid.uuid4()
+    job_payload = {"delivery_id": str(delivery_id)}
+    key_hash = hash_key(f"mail:{idempotency_key}")
+    payload_hash = hash_payload(job_payload)
+    correlation_id = current_context().correlation_id or ""
+    deferred = handler in cb_get("JOBS_DEFERRED_HANDLERS") or is_parallel_handler(handler)
+
+    from accounts.session_store import combined_cycle_write
+
+    if combined_cycle_write(using):
+        ops = connection.ops
+        jobs_table = ops.quote_name(JobIntent._meta.db_table)
+        delivery_table = ops.quote_name(EmailDelivery._meta.db_table)
+        now_db = ops.adapt_datetimefield_value(now)
+        sql = (
+            f"WITH job AS ("
+            f"INSERT INTO {jobs_table} ("
+            '"id", "handler", "key_hash", "payload", "payload_hash", '
+            '"status", "attempts", "max_attempts", "available_at", '
+            '"lease_token", "lease_expires_at", "correlation_id", '
+            '"external_id", "last_error", "created_at", "updated_at"'
+            ") VALUES ("
+            "%s::uuid, %s, %s, %s::jsonb, %s, "
+            "%s, %s, %s, %s, "
+            "NULL, NULL, %s, "
+            "%s, %s, %s, %s"
+            ') RETURNING "id") '
+            f"INSERT INTO {delivery_table} ("
+            '"id", "idempotency_key", "purpose", "category", "template_key", '
+            '"template_version", "recipient_email", "recipient_user_id", '
+            '"context_hash", "context_data", "transport_options", "sender_id", '
+            '"state", "external_message_id", "reason_code", "job_id", '
+            '"related_object_type", "related_object_id", "created_at", "updated_at"'
+            ") SELECT "
+            "%s::uuid, %s, %s, %s, %s, "
+            "%s, %s, %s, "
+            "%s, %s::jsonb, %s::jsonb, %s, "
+            '%s, %s, %s, job."id", '
+            "%s, %s, %s, %s FROM job"
+        )
+        params = [
+            str(job_id),
+            handler,
+            key_hash,
+            json.dumps(job_payload, sort_keys=True, separators=(",", ":")),
+            payload_hash,
+            JobIntent.Status.PENDING,
+            0,
+            5,
+            now_db,
+            correlation_id,
+            "",
+            "",
+            now_db,
+            now_db,
+            str(delivery_id),
+            idempotency_key,
+            purpose,
+            category,
+            purpose,
+            template_version,
+            to,
+            recipient_user_id,
+            context_hash,
+            json.dumps(dict(context)),
+            json.dumps(transport_options),
+            "",
+            EmailDelivery.State.PENDING,
+            "",
+            "",
+            "",
+            "",
+            now_db,
+            now_db,
+        ]
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+    else:
+        job = JobIntent.objects.using(using).create(
+            id=job_id,
+            handler=handler,
+            key_hash=key_hash,
+            payload=job_payload,
+            payload_hash=payload_hash,
+            status=JobIntent.Status.PENDING,
+            attempts=0,
+            max_attempts=5,
+            available_at=now,
+            correlation_id=correlation_id,
+        )
+        EmailDelivery.objects.using(using).create(
+            id=delivery_id,
+            idempotency_key=idempotency_key,
+            purpose=purpose,
+            category=category,
+            template_key=purpose,
+            template_version=template_version,
+            recipient_email=to,
+            recipient_user_id=recipient_user_id,
+            context_hash=context_hash,
+            context_data=dict(context),
+            transport_options=transport_options,
+            sender_id="",
+            state=EmailDelivery.State.PENDING,
+            reason_code="",
+            job=job,
+            related_object_type="",
+            related_object_id="",
+        )
+
+    if not deferred:
+        if connection.in_atomic_block:
+            transaction.on_commit(
+                lambda: _best_effort_submit(job_id),
+                using=using,
+                robust=True,
+            )
+        else:
+            _best_effort_submit(job_id)
+    return delivery_id
+
+
+class FastEmailVerificationStage(_AllauthEmailVerificationStage):
+    """Skip redundant ``EmailAddress`` / ``User`` SELECTs for a fresh password signup."""
+
+    def handle(self):
+        from allauth.account import app_settings as account_app_settings
+        from allauth.account.adapter import get_adapter as get_account_adapter
+        from allauth.account.app_settings import EmailVerificationMethod
+        from allauth.account.internal.flows.email_verification import (
+            handle_verification_email_rate_limit,
+        )
+        from allauth.account.models import get_emailconfirmation_model
+
+        login = self.login
+        address = (
+            getattr(login.user, "_dtc_signup_email_address", None)
+            if login.user is not None
+            else None
+        )
+        if address is None or address.verified or address.user_id != login.user.pk:
+            return super().handle()
+        delattr(login.user, "_dtc_signup_email_address")
+        email_verification = login.email_verification
+        if email_verification == EmailVerificationMethod.NONE:
+            return None, True
+        if (
+            email_verification == EmailVerificationMethod.OPTIONAL and not login.signup
+        ) or account_app_settings.EMAIL_VERIFICATION_BY_CODE_ENABLED:
+            return super().handle()
+        if handle_verification_email_rate_limit(self.request, address.email):
+            address.user = login.user
+            confirmation = get_emailconfirmation_model().create(address)
+            confirmation.send(self.request, signup=login.signup)
+        response = None
+        if email_verification == EmailVerificationMethod.MANDATORY:
+            response = get_account_adapter().respond_email_verification_sent(
+                self.request, login.user
+            )
+        return response, True
+
+
 class AccountAdapter(DefaultAccountAdapter):
     """Email + password accounts, open to everyone, mailed through Relay.
 
@@ -810,12 +1171,24 @@ class AccountAdapter(DefaultAccountAdapter):
             return
         from django.utils.crypto import get_random_string
 
+        from core.db_router import replica_reads
+
         alphabet = "abcdefghijklmnopqrstuvwxyz0123456789"
-        while True:
-            candidate = get_random_string(8, alphabet)
-            if not User.objects.filter(username=candidate).exists():
-                user.username = candidate
-                return
+        with replica_reads():
+            while True:
+                candidate = get_random_string(8, alphabet)
+                if not User.objects.filter(username=candidate).exists():
+                    user.username = candidate
+                    return
+
+    def get_login_stages(self):
+        stages = list(super().get_login_stages())
+        return [
+            "accounts.auth.FastEmailVerificationStage"
+            if stage == "allauth.account.stages.EmailVerificationStage"
+            else stage
+            for stage in stages
+        ]
 
     # allauth queues a flash message on every sign-in and sign-out.  Almost no
     # page here renders queued messages, so they wait in the session until one
@@ -913,7 +1286,8 @@ class AccountAdapter(DefaultAccountAdapter):
     def send_mail(self, template_prefix: str, email: str, context: dict) -> None:
         import uuid
 
-        from course_management.package_mail import mail_idempotency_key, send_package_mail
+        from core.db_router import replica_reads
+        from course_management.package_mail import mail_idempotency_key
 
         purpose = ACCOUNT_MAIL_PURPOSES.get(template_prefix)
         if purpose is None:
@@ -925,8 +1299,9 @@ class AccountAdapter(DefaultAccountAdapter):
         if user is None:
             from accounts.forms import _account_for_email
 
-            user = _account_for_email(email)
-        send_package_mail(
+            with replica_reads():
+                user = _account_for_email(email)
+        _send_account_package_mail(
             purpose=purpose,
             to=email,
             context=self._mail_context(template_prefix, context),

@@ -636,3 +636,279 @@ class CombinedWriteOnPostgresTests(_SignInCase):
 
     def test_the_session_write_is_one_statement(self) -> None:
         self.assertTrue(combined_cycle_write("default"))
+
+
+class PasswordFlowPrimaryBudgetTests(TransactionTestCase):
+    """Primary SQL round-trip budgets for password signup, confirm-email, and password reset.
+
+    Production runs with an async/deferred job backend (``JOBS_BACKEND = "relay"``)
+    and warm per-process operational-setting caches.  Patching
+    ``community_base.jobs.dispatch._best_effort_submit`` isolates the request
+    thread's own SQL from the test suite's synchronous job runner while still
+    verifying that both ``JobIntent`` and ``EmailDelivery`` are durably written.
+    """
+
+    def setUp(self) -> None:
+        cache.clear()
+        caches["management_rate"].clear()
+        event_schema_version()
+
+    @staticmethod
+    def _warm_runtime_settings() -> None:
+        from core.mail_templates import published_version
+        from core.runtime_config import get_bool_setting
+
+        for purpose in (
+            "account-verify-email",
+            "account-already-exists",
+            "account-password-reset",
+        ):
+            published_version(purpose)
+        get_bool_setting("relay.transactional_dry_run")
+        event_schema_version()
+        Client().get("/accounts/signup/")
+
+    def test_password_signup_within_primary_budget(self) -> None:
+        from community_base.jobs.models import JobIntent
+        from community_base.mail.models import EmailDelivery
+
+        client = Client()
+        client.get("/accounts/signup/")
+        with (
+            patch("community_base.jobs.dispatch._best_effort_submit", return_value=True) as submit,
+            _caught_up_routing() as routed,
+            count_round_trips() as trips,
+        ):
+            self._warm_runtime_settings()
+            routed.statements.clear()
+            trips.statements.clear()
+            trips.commits = 0
+            response = client.post(
+                "/accounts/signup/",
+                {
+                    "email": "pw-signup-budget@example.invalid",
+                    "password1": PASSWORD,
+                    "password2": PASSWORD,
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/accounts/confirm-email/")
+        self.assertEqual(submit.call_count, 1)
+
+        user = User.objects.get(email="pw-signup-budget@example.invalid")
+        address = EmailAddress.objects.get(user=user)
+        self.assertFalse(address.verified)
+        self.assertTrue(address.primary)
+        delivery = EmailDelivery.objects.get(
+            recipient_email="pw-signup-budget@example.invalid",
+            purpose="account-verify-email",
+        )
+        self.assertIsNotNone(delivery.job_id)
+        self.assertTrue(
+            JobIntent.objects.filter(pk=delivery.job_id, handler="cb_mail.deliver").exists()
+        )
+
+        primary = _primary(routed)
+        # PG: User INSERT + IdentityState INSERT + EmailAddress INSERT +
+        #     CTE(JobIntent + EmailDelivery) + Session INSERT = 5 (budget <= 6).
+        # SQLite: separate JobIntent + EmailDelivery INSERTs = 6.
+        budget = 5 if combined_cycle_write("default") else 6
+        self.assertLessEqual(len(primary), budget, routed.describe())
+        self.assertEqual(trips.commits, 0, routed.describe())
+        self.assertFalse(
+            [
+                sql
+                for sql in primary
+                if sql.startswith("SELECT")
+                and any(
+                    table in sql
+                    for table in (
+                        '"accounts_user"',
+                        '"account_emailaddress"',
+                        '"cb_mail_emaildelivery"',
+                        '"cb_jobs_jobintent"',
+                    )
+                )
+            ],
+            routed.describe(),
+        )
+
+    def test_password_signup_existing_email_stays_lean(self) -> None:
+        from community_base.mail.models import EmailDelivery
+
+        existing = User.objects.create_user(
+            username="existing-budget",
+            email="existing-budget@example.invalid",
+            password=PASSWORD,
+        )
+        EmailAddress.objects.create(
+            user=existing, email=existing.email, verified=True, primary=True
+        )
+        client = Client()
+        with (
+            patch("community_base.jobs.dispatch._best_effort_submit", return_value=True),
+            _caught_up_routing() as routed,
+        ):
+            self._warm_runtime_settings()
+            routed.statements.clear()
+            response = client.post(
+                "/accounts/signup/",
+                {
+                    "email": "existing-budget@example.invalid",
+                    "password1": PASSWORD,
+                    "password2": PASSWORD,
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/accounts/confirm-email/")
+        self.assertEqual(User.objects.filter(email="existing-budget@example.invalid").count(), 1)
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                recipient_email="existing-budget@example.invalid",
+                purpose="account-already-exists",
+            ).exists()
+        )
+        primary = _primary(routed)
+        budget = 2 if combined_cycle_write("default") else 3
+        self.assertLessEqual(len(primary), budget, routed.describe())
+
+    def test_confirm_email_same_and_other_browser_within_primary_budget(self) -> None:
+        from urllib.parse import urlsplit
+
+        from community_base.mail.models import EmailDelivery
+
+        client = Client()
+        client.post(
+            "/accounts/signup/",
+            {
+                "email": "confirm-same@example.invalid",
+                "password1": PASSWORD,
+                "password2": PASSWORD,
+            },
+        )
+        pre_login_key = client.session.session_key
+        delivery = EmailDelivery.objects.get(
+            recipient_email="confirm-same@example.invalid",
+            purpose="account-verify-email",
+        )
+        verify_path = urlsplit(delivery.context_data["verify_url"]).path
+
+        with _caught_up_routing() as routed:
+            self._warm_runtime_settings()
+            routed.statements.clear()
+            response = client.post(verify_path)
+
+        self.assertEqual(response.status_code, 302)
+        user = User.objects.get(email="confirm-same@example.invalid")
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        self.assertNotEqual(client.session.session_key, pre_login_key)
+        self.assertFalse(Session.objects.filter(session_key=pre_login_key).exists())
+        self.assertTrue(EmailAddress.objects.get(user=user).verified)
+        user.refresh_from_db()
+        self.assertIsNotNone(user.last_login)
+
+        primary = _primary(routed)
+        # PG: session SELECT + EmailAddress UPDATE + 3 signal statements +
+        #     1 combined session/UserSession/last_login CTE = 6 (budget <= 7).
+        # SQLite splits the session cycle into 4 statements (+3).
+        budget = 7 if combined_cycle_write("default") else 10
+        self.assertLessEqual(len(primary), budget, routed.describe())
+        self.assertFalse(
+            [
+                sql
+                for sql in primary
+                if sql.startswith(('SELECT "account_emailaddress"', 'SELECT "accounts_user"'))
+            ],
+            routed.describe(),
+        )
+
+        # Replay of the same link fails cleanly with 404.
+        self.assertEqual(Client().post(verify_path).status_code, 404)
+
+        # Other browser confirm (no session login) spends <= 4 primary statements.
+        signup_client = Client()
+        signup_client.post(
+            "/accounts/signup/",
+            {
+                "email": "confirm-other@example.invalid",
+                "password1": PASSWORD,
+                "password2": PASSWORD,
+            },
+        )
+        other_delivery = EmailDelivery.objects.get(
+            recipient_email="confirm-other@example.invalid",
+            purpose="account-verify-email",
+        )
+        other_path = urlsplit(other_delivery.context_data["verify_url"]).path
+        other_browser = Client()
+        with _caught_up_routing() as routed:
+            self._warm_runtime_settings()
+            routed.statements.clear()
+            other_resp = other_browser.post(other_path)
+        self.assertEqual(other_resp.status_code, 302)
+        self.assertNotIn("_auth_user_id", other_browser.session)
+        self.assertTrue(EmailAddress.objects.get(email="confirm-other@example.invalid").verified)
+        self.assertLessEqual(len(_primary(routed)), 4, routed.describe())
+
+    def test_password_reset_within_primary_budget(self) -> None:
+        from community_base.jobs.models import JobIntent
+        from community_base.mail.models import EmailDelivery
+
+        user = User.objects.create_user(
+            username="reset-budget",
+            email="reset-budget@example.invalid",
+            password=PASSWORD,
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+
+        client = Client()
+        client.get("/accounts/password/reset/")
+        with (
+            patch("community_base.jobs.dispatch._best_effort_submit", return_value=True) as submit,
+            _caught_up_routing() as routed,
+            count_round_trips() as trips,
+        ):
+            self._warm_runtime_settings()
+            routed.statements.clear()
+            trips.statements.clear()
+            trips.commits = 0
+            response = client.post(
+                "/accounts/password/reset/",
+                {"email": "reset-budget@example.invalid"},
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/accounts/password/reset/done/")
+        self.assertEqual(submit.call_count, 1)
+        delivery = EmailDelivery.objects.get(
+            recipient_email="reset-budget@example.invalid",
+            purpose="account-password-reset",
+        )
+        self.assertTrue(
+            JobIntent.objects.filter(pk=delivery.job_id, handler="cb_mail.deliver").exists()
+        )
+
+        primary = _primary(routed)
+        # PG: 1 CTE (JobIntent + EmailDelivery). SQLite: 2 INSERTs. Target <= 6.
+        budget = 1 if combined_cycle_write("default") else 2
+        self.assertLessEqual(len(primary), budget, routed.describe())
+        self.assertEqual(trips.commits, 0, routed.describe())
+        self.assertFalse(
+            [
+                sql
+                for sql in primary
+                if sql.startswith(('SELECT "account_emailaddress"', 'SELECT "accounts_user"'))
+            ],
+            routed.describe(),
+        )
+
+        # Unknown email spends 0 primary statements.
+        unknown_client = Client()
+        with _caught_up_routing() as routed:
+            self._warm_runtime_settings()
+            routed.statements.clear()
+            unknown_resp = unknown_client.post(
+                "/accounts/password/reset/",
+                {"email": "unknown-reset-budget@example.invalid"},
+            )
+        self.assertEqual(unknown_resp.status_code, 302)
+        self.assertEqual(_primary(routed), [], routed.describe())

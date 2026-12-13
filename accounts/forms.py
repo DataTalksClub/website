@@ -124,7 +124,43 @@ class SiteSignupForm(_QuietPasswordFieldsMixin, allauth_forms.SignupForm):
         self.order_fields(["survey_certificate_name"])
 
     def save(self, request):
-        user = super().save(request)
+        from allauth.account.adapter import get_adapter
+        from allauth.account.models import EmailAddress
+
+        from accounts.auth import _resolve_account_mail_meta
+        from accounts.services.timezones import browser_timezone_name
+
+        email = self.cleaned_data.get("email")
+        if self.account_already_exists:
+            raise ValueError(email)
+        adapter = get_adapter()
+        user = adapter.new_user(request)
+        mail_meta = (
+            "account-verify-email",
+            *_resolve_account_mail_meta("account-verify-email", category="account", to=email or ""),
+        )
+        adapter.save_user(request, user, self, commit=False)
+        if not user.preferred_timezone and request is not None:
+            user.preferred_timezone = browser_timezone_name(request)
+        user.save()
+        self.custom_signup(request, user)
+        if email:
+            stashed = adapter.unstash_verified_email(request)
+            normalized_email = email.lower()
+            is_verified = bool(
+                (stashed and stashed.lower() == normalized_email)
+                or adapter.is_email_verified(request, normalized_email)
+            )
+            address = EmailAddress.objects.create(
+                user=user,
+                email=normalized_email,
+                verified=is_verified,
+                primary=True,
+            )
+            EmailAddress.objects.fill_cache_for_user(user, [address])
+            if not is_verified:
+                user._dtc_signup_email_address = address  # type: ignore[attr-defined]
+                user._dtc_mail_meta = mail_meta  # type: ignore[attr-defined]
         name = " ".join(self.cleaned_data.get("survey_certificate_name", "").split())
         if name:
             profile = ensure_learner_profile(user)
@@ -134,10 +170,26 @@ class SiteSignupForm(_QuietPasswordFieldsMixin, allauth_forms.SignupForm):
         return user
 
     def validate_unique_email(self, value):
-        email = super().validate_unique_email(value)
-        if not self.account_already_exists and _account_for_email(email) is not None:
+        from allauth.account import app_settings as account_settings
+        from allauth.account.adapter import get_adapter
+
+        from accounts.auth import _email_claimed_for_signup
+        from accounts.identity_values import normalize_account_email
+        from core.db_router import replica_reads
+
+        adapter = get_adapter()
+        normalized = normalize_account_email(value)
+        if normalized is None:
+            return super().validate_unique_email(value)
+        with replica_reads():
+            exists = _email_claimed_for_signup(normalized)
+        if exists:
+            if not account_settings.PREVENT_ENUMERATION:
+                raise adapter.validation_error("email_taken")
             self.account_already_exists = True
-        return email
+        else:
+            self.account_already_exists = False
+        return adapter.validate_unique_email(value)
 
 
 class SiteResetPasswordForm(allauth_forms.ResetPasswordForm):
@@ -149,10 +201,61 @@ class SiteResetPasswordForm(allauth_forms.ResetPasswordForm):
     """
 
     def clean_email(self):
-        email = super().clean_email()
+        from allauth.account import app_settings as account_settings
+        from allauth.account.adapter import get_adapter
+
+        from accounts.auth import _find_active_users_for_password_reset
+        from core.db_router import replica_reads
+
+        email = self.cleaned_data["email"].lower()
+        email = get_adapter().clean_email(email)
+        with replica_reads():
+            self.users = _find_active_users_for_password_reset(email)
+        if not self.users and not account_settings.PREVENT_ENUMERATION:
+            raise get_adapter().validation_error("unknown_email")
+        return self.cleaned_data["email"]
+
+    def save(self, request, **kwargs):
+        from allauth.account import app_settings as account_settings
+        from allauth.account.adapter import get_adapter
+        from allauth.account.app_settings import LoginMethod
+        from allauth.account.internal.flows.signup import send_unknown_account_mail
+        from allauth.account.utils import user_pk_to_url_str, user_username
+
+        from core.db_router import replica_reads
+
+        if account_settings.PASSWORD_RESET_BY_CODE_ENABLED:
+            return super().save(request, **kwargs)
+        email = self.cleaned_data["email"]
         if not self.users:
-            account = _account_for_email(email)
-            self.users = [account] if account is not None else []
+            send_unknown_account_mail(request, email)
+            return email
+        adapter = get_adapter()
+        token_generator = kwargs.get("token_generator", allauth_forms.default_token_generator)
+        with replica_reads():
+            prepared = [
+                (
+                    user,
+                    (
+                        token_generator or account_settings.PASSWORD_RESET_TOKEN_GENERATOR()
+                    ).make_token(user),
+                )
+                for user in self.users
+            ]
+        for user, temp_key in prepared:
+            uid = user_pk_to_url_str(user)
+            key = f"{uid}-{temp_key}"
+            url = adapter.get_reset_password_from_key_url(key)
+            context = {
+                "user": user,
+                "password_reset_url": url,
+                "uid": uid,
+                "key": temp_key,
+                "request": request,
+            }
+            if LoginMethod.USERNAME in account_settings.LOGIN_METHODS:
+                context["username"] = user_username(user)
+            adapter.send_password_reset_mail(user, email, context)
         return email
 
 
