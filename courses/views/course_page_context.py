@@ -822,8 +822,23 @@ def cohort_public_or_none(course_slug: str, cohort_identifier: str | int | None)
     )
 
 
-def course_family_page_data(course_slug: str):
+def course_family_page_data(
+    course_slug: str,
+    *,
+    user: Any = None,
+    batch_default_reads: bool = False,
+):
     """The visible family with its cohorts, shared across workers (``_FAMILY_ROW_CACHE``)."""
+
+    scope = _savepoint_scope()
+    if batch_default_reads:
+        from courses.views.homework_context import batch_homework_default_reads
+
+        batch_homework_default_reads(
+            [(_FAMILY_ROW_CACHE, (course_slug, scope))],
+            user=user,
+            include_synced_stamps=True,
+        )
 
     def load() -> Course | None:
         family = (
@@ -837,7 +852,7 @@ def course_family_page_data(course_slug: str):
             Course.prime_duration_weeks([(family, family.cohorts.all())])
         return family
 
-    family = _FAMILY_ROW_CACHE.get_or_compute((course_slug, _savepoint_scope()), load)
+    family = _FAMILY_ROW_CACHE.get_or_compute((course_slug, scope), load)
     if family is None:
         raise Http404("No Course matches the given query.")
     return family
@@ -2082,6 +2097,33 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         for cohort in visible_cohorts
     ]
     registration: FamilyRegistration = family_registration(family, editions=visible_cohorts)
+    if registration.campaign is not None:
+        from courses.services.self_paced import (
+            ROLLOVER_LABEL,
+            ROLLOVER_LABEL_SELF_PACED_ONLY,
+        )
+        from courses.views.registration_form import NEXT_COHORT_DEFAULTS_ATTR
+
+        if registration.campaign.current_course_id is not None:
+            next_defaults = None
+        else:
+            ordered_visible = sorted(
+                (cohort for cohort in visible_cohorts if cohort.visible),
+                key=lambda cohort: (cohort.year, cohort.id),
+                reverse=True,
+            )
+            is_self_paced_only = bool(
+                ordered_visible and ordered_visible[0].delivery_mode == DeliveryMode.SELF_PACED
+            )
+            has_open_self_paced = any(
+                cohort.delivery_mode == DeliveryMode.SELF_PACED and not cohort.finished
+                for cohort in ordered_visible
+            )
+            next_defaults = (
+                ROLLOVER_LABEL_SELF_PACED_ONLY if is_self_paced_only else ROLLOVER_LABEL,
+                INTENT_SELF_PACED if has_open_self_paced else INTENT_NOTIFY,
+            )
+        setattr(registration.campaign, NEXT_COHORT_DEFAULTS_ATTR, next_defaults)
     registration_cohort = registration.cohort
     front_cohort = registration_cohort or (editions[0].cohort if editions else None)
     cohort_ids = [cohort.pk for cohort in visible_cohorts]

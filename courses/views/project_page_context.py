@@ -3,12 +3,13 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from community_base.coursework.deadlines import effective_deadline
+from django.contrib.auth.models import AnonymousUser
 from django.utils import timezone
 from django.utils.safestring import mark_safe
 
 from accounts.services.timezones import format_user_datetime
 from core.ttl_cache import SharedTTLCache
-from courses.models.cohort import Cohort, Enrollment, User
+from courses.models.cohort import Cohort, Enrollment, RegistrationCampaign, User
 from courses.models.project import (
     Project,
     ProjectState,
@@ -64,6 +65,8 @@ def project_build_context(
     *,
     practice: bool = False,
     description_html: str | None = None,
+    registration_campaign: RegistrationCampaign | None = None,
+    registration_campaign_loaded: bool = False,
 ) -> dict:
     """``practice``: a self-paced reader (``self_paced.practice_notice``) is never enrolled."""
 
@@ -72,8 +75,8 @@ def project_build_context(
     accepting_submissions = project_accepting_submissions(project) and not practice
     wall_context = registration_wall_context(course, user)
     wall_blocked = bool(wall_context["registration_wall_blocked"])
-    viewer_rows_loaded = is_authenticated and not wall_blocked and not practice
-    if viewer_rows_loaded:
+    load_viewer_rows = is_authenticated and not wall_blocked and not practice
+    if load_viewer_rows:
         user_details = project_context_user_details(user, course, project)
     else:
         user_details = ProjectContextUserDetails(None, None, None)
@@ -83,16 +86,19 @@ def project_build_context(
         description_html = cached_project_description_html(project)
 
     wall_status = wall_context.get("registration_wall_status")
-    registration_campaign = (
-        active_campaign_for_cohort(course)
-        if wall_blocked and wall_status not in {"pending", "rejected"}
-        else None
-    )
+    if wall_blocked and wall_status not in {"pending", "rejected"}:
+        resolved_campaign = (
+            registration_campaign
+            if registration_campaign_loaded
+            else active_campaign_for_cohort(course)
+        )
+    else:
+        resolved_campaign = None
 
     return {
         "course": course,
         **wall_context,
-        "registration_campaign": registration_campaign,
+        "registration_campaign": resolved_campaign,
         "course_family": course.course,
         "project": project,
         "submission": user_details.submission,
@@ -111,9 +117,9 @@ def project_build_context(
         "disable_learning_in_public": disable_learning_in_public,
         "project_form": build_project_submission_form(
             project,
-            user=user,
+            user=user if load_viewer_rows else AnonymousUser(),
             enrollment=user_details.enrollment,
-            viewer_rows_loaded=viewer_rows_loaded,
+            viewer_rows_loaded=True,
             submission=user_details.submission,
         ),
     }
@@ -194,22 +200,55 @@ def project_context_user_details(
     course: Cohort,
     project: Project,
 ) -> ProjectContextUserDetails:
-    project_submission = (
-        ProjectSubmission.objects.filter(
-            project=project,
-            student=user,
-            volunteer_review_only=False,
-        )
-        .select_related("enrollment")
-        .first()
+    from courses.services.learner_state import (
+        learner_enrollments,
+        learner_project_submissions,
+        learner_value_active,
     )
-    # A page view never enrolls (and so never writes to the primary): the
-    # submit POST creates the enrollment inside its save transaction
-    # (``ProjectSubmissionForm._save_enrollment``), like a homework submit.
-    if project_submission is not None and project_submission.enrollment_id is not None:
-        enrollment = project_submission.enrollment
+
+    if learner_value_active():
+        snap = learner_project_submissions(user).get(project.pk)
+        if snap is not None and not snap.volunteer_review_only:
+            project_submission = (
+                ProjectSubmission.objects.filter(
+                    pk=snap.pk,
+                    student=user,
+                    volunteer_review_only=False,
+                )
+                .select_related("enrollment")
+                .first()
+            )
+        else:
+            project_submission = None
+        if project_submission is not None and project_submission.enrollment_id is not None:
+            enrollment = project_submission.enrollment
+        else:
+            enr_snap = next(
+                (row for row in learner_enrollments(user) if row.course_id == course.pk),
+                None,
+            )
+            enrollment = (
+                Enrollment.objects.filter(pk=enr_snap.pk, student=user).first()
+                if enr_snap is not None
+                else None
+            )
     else:
-        enrollment = Enrollment.objects.filter(student=user, course=course).first()
+        project_submission = (
+            ProjectSubmission.objects.filter(
+                project=project,
+                student=user,
+                volunteer_review_only=False,
+            )
+            .select_related("enrollment")
+            .first()
+        )
+        # A page view never enrolls (and so never writes to the primary): the
+        # submit POST creates the enrollment inside its save transaction
+        # (``ProjectSubmissionForm._save_enrollment``), like a homework submit.
+        if project_submission is not None and project_submission.enrollment_id is not None:
+            enrollment = project_submission.enrollment
+        else:
+            enrollment = Enrollment.objects.filter(student=user, course=course).first()
     if enrollment is not None:
         # Attach the already-loaded request.user so form initial construction
         # (``learner_profile_certificate_name(enrollment)``) reuses ``user`` and

@@ -426,6 +426,76 @@ class SharedCacheRoundTripTests(SharedWorldTestCase):
         self.assertGreater(int(warm.wsgi_request.META[SPC_HIT_KEY]), 0)
         self.assertGreaterEqual(int(warm.wsgi_request.META[VIEW_MS_KEY]), 0)
 
+    def test_running_cohort_lesson_without_module_project_skips_peer_review_and_batches_default(
+        self,
+    ) -> None:
+        from datetime import timedelta
+
+        from django.core.cache import caches
+        from django.utils import timezone
+
+        from core import ttl_cache
+        from courses.models import Project, ProjectState
+
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.end_date = timezone.localdate() + timedelta(days=30)
+        self.cohort_2026.finished = False
+        self.cohort_2026.save()
+        Project.objects.create(
+            course=self.cohort_2026,
+            slug="unplaced-capstone",
+            title="Capstone",
+            submission_due_date=timezone.now() + timedelta(days=14),
+            peer_review_due_date=timezone.now() + timedelta(days=21),
+            state=ProjectState.COLLECTING_SUBMISSIONS.value,
+        )
+
+        path = self.lesson_url()
+        self.assertEqual(self.client.get(path).status_code, 200)
+        for registered in list(ttl_cache._registered_caches):
+            if isinstance(
+                registered,
+                (ttl_cache.MonotonicTTLCache, ttl_cache.TieredTTLCache),
+            ):
+                registered.clear()
+
+        default_backend = caches["default"]
+        original_get_many = default_backend.get_many
+        default_calls: list[list[str]] = []
+
+        def spy_get_many(keys, *args, **kwargs):
+            default_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch.object(default_backend, "get_many", spy_get_many),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(path)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(default_calls), 1, default_calls)
+        peer_review_sql = [
+            query["sql"] for query in captured if "courses_peerreview" in query["sql"]
+        ]
+        self.assertEqual(peer_review_sql, [])
+
+    def test_past_deadline_live_cohort_lesson_avoids_duplicate_deadline_get(self) -> None:
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=90)
+        self.cohort_2026.end_date = timezone.localdate() - timedelta(days=10)
+        self.cohort_2026.finished = False
+        self.cohort_2026.save()
+
+        path = self.lesson_url()
+        self._round_trips(path)
+        self._round_trips(path)
+        warm_calls, _ = self._round_trips(path)
+        self.assertEqual(warm_calls, ["get_many", "get_many"])
+
 
 class SeedTokensRaceTests(SimpleTestCase):
     """A cold cache seeds each generation token with one write and no read-back.

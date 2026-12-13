@@ -204,17 +204,21 @@ def batch_homework_default_reads(
     entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]],
     *,
     user: Any = None,
+    versioned_entries: Sequence[tuple[Any, int, Hashable]] = (),
+    include_synced_stamps: bool = False,
 ) -> None:
-    """Batch homework shared entries, ``LearnerState``, and lapsed chrome in one ``get_many``.
+    """Batch shared entries, ``LearnerState``, and lapsed chrome in one ``get_many``.
 
     On a worker whose 5 s process-local chrome caches have lapsed, a render
     would otherwise issue separate ``default.get_many`` round trips for the
-    homework entry, ``LearnerState``, and ``site_context`` (announcement +
-    primary navigation).  Piggybacking all of them onto one ``default.get_many``
-    collapses warm and worker-cold Redis reads into a single round trip.
+    page's shared entry, ``LearnerState``, ``catalogue-synced-stamps``, and
+    ``site_context`` (announcement + primary navigation).  Piggybacking all of
+    them onto one ``default.get_many`` collapses warm and worker-cold Redis
+    reads into a single round trip.
     """
 
     from core.request_cache import current_memo
+    from courses.versioned_cache import _PREFETCH_VERSIONED_MEMO_KEY
 
     memo = current_memo()
     if memo is None:
@@ -222,10 +226,13 @@ def batch_homework_default_reads(
 
     prefetched = memo.get(ttl_cache._PREFETCH_MEMO_KEY)
     already_held = prefetched if isinstance(prefetched, dict) else {}
+    prefetched_versioned = memo.get(_PREFETCH_VERSIONED_MEMO_KEY)
+    already_held_versioned = prefetched_versioned if isinstance(prefetched_versioned, dict) else {}
 
     ordered_keys: list[str] = []
     seen_keys: set[str] = set()
     pairs: list[tuple[str, str]] = []
+    triples: list[tuple[str, str, str]] = []
     asked_announcement = False
     asked_navigation = False
 
@@ -247,6 +254,30 @@ def batch_homework_default_reads(
 
     for cache_obj, cache_key in entries:
         _enqueue_pair(cache_obj, cache_key)
+
+    for v_cache, owner_id, cache_key in versioned_entries:
+        gen_key = v_cache._generation_key()
+        ver_key = v_cache._version_key(owner_id)
+        entry_key = v_cache._entry_key(cache_key)
+        triple = (gen_key, ver_key, entry_key)
+        if triple in already_held_versioned:
+            continue
+        _add_key(gen_key)
+        _add_key(ver_key)
+        _add_key(entry_key)
+        triples.append(triple)
+
+    if include_synced_stamps:
+        try:
+            from content import catalogue as _catalogue
+
+            stamps_cache = _catalogue._SYNCED_STAMPS_CACHE
+            with stamps_cache._lock:
+                local_stamps = stamps_cache._entries.get("all")
+            if local_stamps is None or ttl_cache._monotonic() >= local_stamps[0]:
+                _enqueue_pair(stamps_cache._shared, "all")
+        except Exception:
+            pass
 
     try:
         from core.navigation import navigation_shared_read
@@ -299,6 +330,13 @@ def batch_homework_default_reads(
         for gen_key, entry_key in pairs:
             held[(gen_key, entry_key)] = {
                 name: found[name] for name in (gen_key, entry_key) if name in found
+            }
+
+    if triples:
+        held_versioned = memo.setdefault(_PREFETCH_VERSIONED_MEMO_KEY, {})
+        for gen_key, ver_key, entry_key in triples:
+            held_versioned[(gen_key, ver_key, entry_key)] = {
+                name: found[name] for name in (gen_key, ver_key, entry_key) if name in found
             }
 
     def _pair_hit(cache_obj: Any, cache_key: Any) -> bool:

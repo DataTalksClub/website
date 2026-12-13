@@ -152,10 +152,21 @@ def _also_open(campaign, registration, request_user=None):
     the ``xsell-link`` source so attribution still works.
     """
 
+    from course_management.mail_payloads import normalized_user_email
     from courses.services.learner_state import RegistrationSnapshot
 
     if isinstance(registration, RegistrationSnapshot):
-        if request_user is not None and getattr(request_user, "pk", None) == registration.user_id:
+        if (
+            request_user is not None
+            and getattr(request_user, "is_authenticated", False)
+            and (
+                getattr(request_user, "pk", None) == registration.user_id
+                or (
+                    registration.user_id is None
+                    and registration.email_normalized == normalized_user_email(request_user)
+                )
+            )
+        ):
             account = request_user
         else:
             account = None
@@ -177,7 +188,14 @@ def _start_course_url(campaign) -> str:
     return reverse("cohort", kwargs=canonical_cohort_url_kwargs(campaign.current_course))
 
 
-def _self_paced_start_url(registration, campaign=None, user=None) -> str:
+def _self_paced_start_url(
+    registration,
+    campaign=None,
+    user=None,
+    *,
+    family=None,
+    family_first_module_url: str | None = None,
+) -> str:
     if registration is None or registration.course_id is not None:
         return ""
     from courses.services import self_paced
@@ -188,8 +206,8 @@ def _self_paced_start_url(registration, campaign=None, user=None) -> str:
         # ``self_paced_enrollment``, with no statement.
         if campaign is None or user is None or not user.is_authenticated:
             return ""
-        family = self_paced.campaign_family(campaign)
-        if family is None:
+        resolved_family = family if family is not None else self_paced.campaign_family(campaign)
+        if resolved_family is None:
             return ""
         from courses.services.learner_state import learner_enrollments
 
@@ -197,14 +215,20 @@ def _self_paced_start_url(registration, campaign=None, user=None) -> str:
             (
                 row
                 for row in learner_enrollments(user)
-                if row.family_id == family.pk
+                if row.family_id == resolved_family.pk
                 and row.delivery_mode == self_paced.DeliveryMode.SELF_PACED.value
             ),
             None,
         )
         if enrollment is None:
             return ""
-        return self_paced.first_module_url(family, enrollment.course)
+        if family_first_module_url is not None:
+            if family_first_module_url:
+                return family_first_module_url
+            if enrollment.identifier:
+                return reverse("cohort", args=[resolved_family.slug, enrollment.identifier])
+            return ""
+        return self_paced.first_module_url(resolved_family, enrollment.course)
     model_enrollment = self_paced.self_paced_enrollment(registration)
     if model_enrollment is None:
         return ""
@@ -511,6 +535,8 @@ def registration_panel_context(
     page_path: str,
     form_heading: str = "",
     self_paced_start_url: str = "",
+    family=None,
+    family_first_module_url: str | None = None,
 ) -> dict:
     """Everything ``courses/_registration_panel.html`` and its states read.
 
@@ -591,7 +617,11 @@ def registration_panel_context(
         "registration_start_course_url": _start_course_url(campaign),
         # A "next cohort" registration that started self-paced: "Start module 1".
         "registration_self_paced_start_url": _self_paced_start_url(
-            registration, campaign, request.user
+            registration,
+            campaign,
+            request.user,
+            family=family,
+            family_first_module_url=family_first_module_url,
         ),
         "registration_self_paced_url": self_paced_start_url
         if not campaign.current_course_id

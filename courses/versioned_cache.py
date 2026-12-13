@@ -32,6 +32,24 @@ from django.db.models.signals import post_delete, post_save
 
 from core.ttl_cache import _SHARED_GENERATION_TIMEOUT, SharedTTLCache
 
+_PREFETCH_VERSIONED_MEMO_KEY = "courses.versioned_cache:prefetched"
+
+
+def _take_prefetched_versioned(
+    generation_key: str,
+    version_key: str,
+    entry_key: str,
+) -> dict[str, Any] | None:
+    """The prefetched ``get_many`` answer for one versioned entry, handed out once."""
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    held = memo.get(_PREFETCH_VERSIONED_MEMO_KEY) if memo is not None else None
+    if not isinstance(held, dict) or not held:
+        return None
+    return held.pop((generation_key, version_key, entry_key), None)
+
 
 class VersionedSharedCache[V](SharedTTLCache[Hashable, V]):
     """A :class:`SharedTTLCache` whose entries go stale per owner, not site-wide."""
@@ -53,7 +71,9 @@ class VersionedSharedCache[V](SharedTTLCache[Hashable, V]):
         generation_key = self._generation_key()
         version_key = self._version_key(owner_id)
         entry_key = self._entry_key(key)
-        found = backend.get_many([generation_key, version_key, entry_key])
+        found = _take_prefetched_versioned(generation_key, version_key, entry_key)
+        if found is None:
+            found = backend.get_many([generation_key, version_key, entry_key])
         dependency = {
             generation_key: found.get(generation_key),
             version_key: found.get(version_key),
