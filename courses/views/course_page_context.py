@@ -1993,23 +1993,32 @@ def _family_page_schema(
     ``Course`` node both say.  The trail is drawn by the template and published
     as the ``BreadcrumbList``.  The ``Course`` node carries the live cohort the
     state-driven hero advertises, as a ``CourseInstance`` with its canonical
-    dates (``courses/course_structured_data.py``); a family with no published
-    dated cohort to advertise publishes none and keeps its page as it was.
+    dates (``courses/course_structured_data.py``). LLM Zoomcamp also publishes
+    its course when learners can only start self-paced.
     """
 
     from content.public_views import _json_ld
     from courses.course_structured_data import course_entity, family_page_trail
 
     canonical_path = reverse("course_family", kwargs={"course_slug": family.slug})
+    description = strip_tags(family_lede(family))
+    is_llm_zoomcamp = family.slug == "llm-zoomcamp"
+    if is_llm_zoomcamp and state_driven:
+        duration = family.duration_weeks
+        length = f" {duration}-week" if duration else ""
+        description = f"{family.title} is a free{length} course. {description}".strip()
     values = {
-        "family_description": Truncator(strip_tags(family_lede(family))).chars(180) or family.title,
+        "family_description": Truncator(description).chars(180) or family.title,
         "breadcrumb_trail": family_page_trail(reverse("course_list"), heading, canonical_path),
     }
-    if state_driven and course_state.has_dates and course_state.published:
+    advertised_cohort = (
+        course_state.cohort if course_state.has_dates and course_state.published else None
+    )
+    if state_driven and (advertised_cohort is not None or is_llm_zoomcamp):
         values["structured_data"] = _json_ld(
             course_entity(
                 family,
-                course_state.cohort,
+                advertised_cohort,
                 url=f"{get_str_setting('site.origin.canonical')}{canonical_path}",
                 description=values["family_description"],
             ),
@@ -2386,6 +2395,11 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             ),
         ),
         "family_instructors": _family_instructors(family),
+        "family_journey_landscape_sizes": (
+            "(min-width: 36rem) and (max-width: 47.99rem) 192px, 281px"
+            if family.slug == "llm-zoomcamp"
+            else ""
+        ),
         # The family's directory sponsors (courses.CourseSponsor), drawn with
         # the event page's sponsor block, and what each provides.
         "family_sponsors": _family_sponsors(family),

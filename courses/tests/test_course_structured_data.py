@@ -227,6 +227,41 @@ class FamilyPageSchemaTests(_FamilyPage):
         self.assertNotIn('"@type": "Course"', body)
 
 
+class LLMZoomcampSchemaTests(TestCase):
+    def test_self_paced_page_publishes_the_course_without_an_advertised_cohort(self):
+        family = make_family("llm-zoomcamp", "LLM Zoomcamp")
+        family.outcome = "Build, evaluate, and monitor production LLM applications."
+        family.save(update_fields=["outcome"])
+        make_shared_modules(family, 7)
+        past = make_cohort(family, 2024, start_date=date(2024, 1, 15))
+        Cohort.objects.filter(pk=past.pk).update(end_date=date(2024, 4, 1), finished=True)
+
+        body = self.client.get(reverse("course_family", args=[family.slug])).content.decode()
+
+        url = _first_group(_CANONICAL, body)
+        description = _first_group(_DESCRIPTION, body)
+        self.assertEqual(
+            description,
+            "LLM Zoomcamp is a free 11-week course. "
+            "Build, evaluate, and monitor production LLM applications.",
+        )
+        (graph,) = _course_graphs(body)
+        course, trail = graph
+        organization = next(node for node in _nodes(body) if node.get("@type") == "Organization")
+        self.assertEqual(
+            course,
+            {
+                "@id": url,
+                "@type": "Course",
+                "name": "LLM Zoomcamp",
+                "description": description,
+                "url": url,
+                "provider": {"@id": organization["@id"]},
+            },
+        )
+        self.assertEqual(trail["itemListElement"][-1]["item"], url)
+
+
 class ApplicationCourseSchemaTests(TestCase):
     def test_an_application_course_keeps_its_curated_page(self):
         """An approval course keeps its curated hero; it publishes no cohort either."""

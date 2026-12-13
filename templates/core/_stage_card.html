@@ -20,6 +20,7 @@
     illustration_variant  -- passed through to the illustration include as
                              `variant` (core/_home_illustration.html's
                              "stuck" / "learning" / "shipping" / "hero").
+    illustration_sizes    -- optional responsive source size hint.
 {% endcomment %}
 <article class="card stage-card">
   <div class="stage-card-media">
@@ -32,7 +33,7 @@
     {% endif %}
     <div class="stage-card-figure" aria-hidden="true">
       {% if illustration_variant %}
-        {% include illustration_template with variant=illustration_variant %}
+        {% include illustration_template with variant=illustration_variant sizes=illustration_sizes %}
       {% else %}
         {% include illustration_template %}
       {% endif %}

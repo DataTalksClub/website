@@ -17,6 +17,7 @@
     start_variant -- optional `core/_home_illustration.html` variant for
                      stage 1 (e.g. "stuck" on the homepage). Omit to draw the
                      neutral `core/_course_journey_start.html` illustration.
+    landscape_sizes -- source size hint for the two landscape illustrations.
 {% endcomment %}
 <div class="card-grid card-grid-3 stage-cards{% if breakout %} shell-breakout{% endif %}">
   {% for step in stages %}
@@ -27,9 +28,9 @@
         {% include "core/_stage_card.html" with step_index=1 heading=step.heading description=step.description illustration_template="core/_course_journey_start.html" %}
       {% endif %}
     {% elif forloop.counter == 2 %}
-      {% include "core/_stage_card.html" with step_index=2 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="learning" %}
+      {% include "core/_stage_card.html" with step_index=2 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="learning" illustration_sizes=landscape_sizes %}
     {% else %}
-      {% include "core/_stage_card.html" with step_index=3 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="shipping" %}
+      {% include "core/_stage_card.html" with step_index=3 heading=step.heading description=step.description illustration_template="core/_home_illustration.html" illustration_variant="shipping" illustration_sizes=landscape_sizes %}
     {% endif %}
   {% endfor %}
 </div>
