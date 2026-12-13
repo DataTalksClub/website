@@ -123,7 +123,8 @@ class SlackHandler(HandlerBase):
                     sponsor=sponsor,
                     fill_only=not signed_in,
                     vouch_answers=intent.answers if signed_in else None,
-                    new_only=signed_in and intent.pk is None,
+                    new_only=signed_in
+                    and (intent.pk is None or not getattr(intent, "_ob_has_slack_app", True)),
                 )
             else:
                 if current_member(user) is not None:

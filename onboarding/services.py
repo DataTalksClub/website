@@ -57,9 +57,10 @@ from accounts.services.email_verification import is_account_email_verified
 from core.ttl_cache import MonotonicTTLCache
 from course_management.package_mail import mail_idempotency_key
 
+from . import pg_writes
 from .jobs import queue_mail
 from .models import PendingIntent
-from .partners import PARTNER_CODE_KEY, run_partner_hooks
+from .partners import PARTNER_CODE_KEY, clean_partner_code, run_partner_hooks
 from .registry import ActionHandler, CompletionResult, get_handler
 
 if TYPE_CHECKING:
@@ -878,10 +879,12 @@ def start_intent(
     from core.mail_templates import published_version
     from core.runtime_config import get_bool_setting
 
-    # Prime the package's mail resolvers while these configuration reads
+    # Prime the package's mail resolvers and action title while these reads
     # can still use the standby. The enqueue uses the same cached policy.
     published_version(VERIFY_PURPOSE)
     get_bool_setting("relay.transactional_dry_run")
+    preview_intent = PendingIntent(action=action, context=cleaned_context)
+    verify_title = action_title(preview_intent)
     with transaction.atomic():
         existing, recent = _existing_and_recent(
             action, email_normalized, user, cleaned_context, now
@@ -908,8 +911,18 @@ def start_intent(
             intent.save()
             return StartResult(intent)
         token = _issue_token(intent, now)
-        intent.save()
-        confirmation_queued = _send_verify_mail(intent, token)
+        pg_queued = pg_writes.pg_save_intent_and_queue_verify_mail(
+            intent,
+            token_hash_prefix=intent.token_hash[:24],
+            action_title=verify_title,
+            confirm_url=_confirm_url(token),
+            purpose=VERIFY_PURPOSE,
+        )
+        if pg_queued is not None:
+            confirmation_queued = pg_queued
+        else:
+            intent.save()
+            confirmation_queued = _send_verify_mail(intent, token)
     return StartResult(intent, confirmation_queued=confirmation_queued)
 
 
@@ -1003,7 +1016,7 @@ def resend(intent: PendingIntent, now: datetime | None = None, *, from_link: boo
     # transaction so these configuration/catalog reads can still use the standby.
     published_version(VERIFY_PURPOSE)
     get_bool_setting("relay.transactional_dry_run")
-    action_title(intent)
+    verify_title = action_title(intent)
     since = now - timedelta(days=1)
     with transaction.atomic():
         target_filter = (
@@ -1042,8 +1055,16 @@ def resend(intent: PendingIntent, now: datetime | None = None, *, from_link: boo
         if recent_other >= DAILY_ADDRESS_INTENTS:
             return LIMIT
         token = _issue_token(current, now)
-        current.save(update_fields=["token_hash", "expires_at", "send_count", "last_sent_at"])
-        _send_verify_mail(current, token)
+        pg_queued = pg_writes.pg_save_intent_and_queue_verify_mail(
+            current,
+            token_hash_prefix=current.token_hash[:24],
+            action_title=verify_title,
+            confirm_url=_confirm_url(token),
+            purpose=VERIFY_PURPOSE,
+        )
+        if pg_queued is None:
+            current.save(update_fields=["token_hash", "expires_at", "send_count", "last_sent_at"])
+            _send_verify_mail(current, token)
     # Keep caller's token_hash untouched so stale-token snapshots cannot bypass token checks.
     intent.expires_at = current.expires_at
     intent.send_count = current.send_count
@@ -1523,12 +1544,37 @@ def complete_intent(
     _warm_confirm_reads(intent)
     handler.prepare(intent)
     with transaction.atomic():
-        intent = _locked_link_intent(intent)
-        if intent.completed_at is not None:
-            return Completion(intent, intent.user, False, True)
-        if intent.expires_at <= now:
-            raise IntentError("expired")
-        completion = _complete(intent, handler, proven=proven, now=now, will_login=will_login)
+        if proven and pg_writes.is_postgres():
+            prep = pg_writes.pg_lock_and_prepare_confirm(
+                intent,
+                handler=handler,
+                now=now,
+                newsletter_source=NEWSLETTER_SOURCE,
+            )
+            assert prep is not None
+            if prep.already_done:
+                return Completion(prep.intent, prep.intent.user, False, True)
+            if prep.expired:
+                raise IntentError("expired")
+            if prep.changed:
+                raise IntentError("changed")
+            if prep.ambiguous:
+                raise IntentError("ambiguous")
+            completion = _complete(
+                prep.intent,
+                handler,
+                proven=proven,
+                now=now,
+                will_login=will_login,
+                pg_prep=prep,
+            )
+        else:
+            intent = _locked_link_intent(intent)
+            if intent.completed_at is not None:
+                return Completion(intent, intent.user, False, True)
+            if intent.expires_at <= now:
+                raise IntentError("expired")
+            completion = _complete(intent, handler, proven=proven, now=now, will_login=will_login)
     if not completion.created_account:
         _flush_cache_batch()
     return completion
@@ -1541,9 +1587,14 @@ def _complete(
     proven: bool,
     now: datetime,
     will_login: bool = False,
+    pg_prep: pg_writes.PgConfirmPrep | None = None,
 ) -> Completion:
     """Complete an intent this transaction holds (locked, or created in it)."""
 
+    import re
+
+    from accounts.services.confirmed_accounts import unique_username
+    from accounts.services.newsletter_relay import queue_account_consent_checked
     from courses.services.registration_flow import batch_job_intents
 
     if intent.user_id is not None:
@@ -1554,36 +1605,251 @@ def _complete(
     cascaded_registrations = False
     try:
         with batch_job_intents():
-            if proven:
-                cascaded = _confirm_address(intent, now)
-                cascaded_registrations = bool(
-                    cascaded.get("registrations") or cascaded.get("pendings")
-                )
-                # The address row is locked by this transaction now; the handler
-                # does not lock it again.
+            if pg_prep is not None:
+                # Phase 1 PostgreSQL CTE already locked PendingIntent, confirmed
+                # EmailVerification, checked cascades, resolved account, and
+                # conditionally updated EmailAddress + newsletter consent.
+                if pg_prep.has_wait_reg or pg_prep.has_wait_pcr or pg_prep.has_wait_seat:
+                    cascaded = _confirm_address(intent, now)
+                    cascaded_registrations = bool(
+                        cascaded.get("registrations") or cascaded.get("pendings")
+                    )
                 intent.verified_at = now
+                intent._ob_has_slack_app = pg_prep.has_slack_application  # type: ignore[attr-defined]
+                if pg_prep.user is not None:
+                    user = pg_prep.user
+                    created = False
+                    if not pg_prep.ea_already_verified and not pg_prep.ea_verified_in_cte:
+                        if intent.user_id is not None:
+                            _mark_member_address_verified(user, intent.email_normalized)
+                        elif pg_prep.ea_id is None:
+                            EmailAddress.objects.create(
+                                user=user,
+                                email=intent.email_normalized,
+                                verified=True,
+                                primary=not pg_prep.ea_has_primary,
+                            )
+                        else:
+                            address = EmailAddress.objects.filter(pk=pg_prep.ea_id).first()
+                            if address is not None and not address.verified:
+                                address.verified = True
+                                address.save(update_fields=["verified"])
+                    known_zero_regs = bool(
+                        not pg_prep.has_email_registrations
+                        and not pg_prep.has_user_registrations
+                        and not cascaded_registrations
+                        and normalized(getattr(user, "email", "") or "") == intent.email_normalized
+                    )
+                    if handler.kind == "course":
+                        cte_done = pg_writes.try_pg_complete_course_cte(
+                            intent=intent,
+                            user=user,
+                            create_user=False,
+                            username="",
+                            proven=True,
+                            now=now,
+                            will_login=will_login,
+                            newsletter_source=NEWSLETTER_SOURCE,
+                            activate_newsletter_in_cte=False,
+                            queue_newsletter_job=pg_prep.newsletter_activated_in_cte,
+                            lock_address_in_cte=False,
+                            known_zero_regs=known_zero_regs,
+                            has_enrollments=pg_prep.has_enrollments,
+                        )
+                        if cte_done is not None:
+                            user, _result = cte_done
+                            transaction.on_commit(
+                                lambda: logger.info(
+                                    "onboarding_intent_completed",
+                                    extra={
+                                        "intent_id": intent.pk,
+                                        "action": intent.action,
+                                        "user_id": user.pk,
+                                    },
+                                ),
+                                robust=True,
+                            )
+                            return Completion(intent, user, False, False)
+                    if pg_prep.newsletter_activated_in_cte:
+                        queue_account_consent_checked(user)
+                    resolved = _ResolvedAccount(
+                        user=user,
+                        created=False,
+                        newsletter_folded=pg_prep.newsletter_activated_in_cte,
+                        has_enrollments=pg_prep.has_enrollments,
+                        has_user_registrations=pg_prep.has_user_registrations,
+                    )
+                else:
+                    # Brand-new account on PostgreSQL confirm
+                    norm = intent.email_normalized
+                    base = (
+                        re.sub(r"[^a-z0-9._-]", "", norm.split("@", 1)[0].lower())[:120] or "member"
+                    )
+                    username = (
+                        unique_username(f"{base}-{secrets.token_hex(3)}")
+                        if pg_prep.username_taken
+                        else base
+                    )
+                    fold_newsletter = bool(
+                        intent.newsletter_consent and not handler.owns_newsletter_consent
+                    )
+                    known_zero_regs = bool(
+                        not pg_prep.has_email_registrations and not cascaded_registrations
+                    )
+                    if handler.kind == "course":
+                        cte_done = pg_writes.try_pg_complete_course_cte(
+                            intent=intent,
+                            user=None,
+                            create_user=True,
+                            username=username,
+                            proven=True,
+                            now=now,
+                            will_login=will_login,
+                            newsletter_source=NEWSLETTER_SOURCE,
+                            activate_newsletter_in_cte=fold_newsletter,
+                            queue_newsletter_job=fold_newsletter,
+                            lock_address_in_cte=False,
+                            known_zero_regs=known_zero_regs,
+                            has_enrollments=False,
+                        )
+                        if cte_done is not None:
+                            user, _result = cte_done
+                            _mark_new_user_skip(user.pk)
+                            transaction.on_commit(
+                                lambda: logger.info(
+                                    "onboarding_intent_completed",
+                                    extra={
+                                        "intent_id": intent.pk,
+                                        "action": intent.action,
+                                        "user_id": user.pk,
+                                    },
+                                ),
+                                robust=True,
+                            )
+                            return Completion(intent, user, True, False)
+                    # Non-course handler or course fallback: create User +
+                    # IdentityState + EmailAddress in 1 PostgreSQL CTE.
+                    suppress_token = _suppress_all_cache.set(True)
+                    try:
+                        new_user = pg_writes.pg_create_confirmed_account(
+                            email_normalized=norm,
+                            username=username,
+                            fold_newsletter=fold_newsletter,
+                            now=now,
+                            will_login=will_login,
+                            newsletter_source=NEWSLETTER_SOURCE,
+                        )
+                    finally:
+                        _suppress_all_cache.reset(suppress_token)
+                    resolved = _ResolvedAccount(
+                        user=new_user,
+                        created=True,
+                        newsletter_folded=fold_newsletter,
+                        has_enrollments=False,
+                        has_user_registrations=False,
+                    )
+                    user = resolved.user
+                    created = True
+                    _mark_new_user_skip(user.pk)
+                    _note_new_account(user)
+                    _apply_newsletter(
+                        user,
+                        intent,
+                        handler,
+                        proven=proven,
+                        now=now,
+                        newsletter_folded=resolved.newsletter_folded,
+                    )
             else:
-                intent.verified_at = None
-            suppress_token = _suppress_all_cache.set(True)
-            try:
-                resolved = _resolve_account(
-                    intent, handler=handler, proven=proven, now=now, will_login=will_login
+                if (
+                    not proven
+                    and handler.kind == "course"
+                    and intent.user_id is not None
+                    and pg_writes.is_postgres()
+                ):
+                    at_once_user = intent.user
+                    at_once_member = getattr(at_once_user, _MEMBER_STATE_ATTR, None)
+                    at_once_zero = bool(
+                        at_once_user is not None
+                        and isinstance(at_once_member, MemberState)
+                        and not at_once_member.has_email_registrations
+                        and not at_once_member.has_user_registrations
+                        and normalized(getattr(at_once_user, "email", "") or "")
+                        == intent.email_normalized
+                    )
+                    wants_nl = bool(
+                        at_once_user is not None
+                        and intent.newsletter_consent
+                        and not handler.owns_newsletter_consent
+                        and not at_once_user.newsletter_subscribed
+                    )
+                    can_fold_nl = not wants_nl or (
+                        isinstance(at_once_member, MemberState)
+                        and at_once_member.email_signup_confirmed(at_once_user)
+                    )
+                    if at_once_zero and can_fold_nl:
+                        cte_done = pg_writes.try_pg_complete_course_cte(
+                            intent=intent,
+                            user=at_once_user,
+                            create_user=False,
+                            username="",
+                            proven=False,
+                            now=now,
+                            will_login=False,
+                            newsletter_source=NEWSLETTER_SOURCE,
+                            activate_newsletter_in_cte=wants_nl,
+                            queue_newsletter_job=wants_nl,
+                            lock_address_in_cte=True,
+                            known_zero_regs=True,
+                            has_enrollments=bool(
+                                isinstance(at_once_member, MemberState)
+                                and at_once_member.has_enrollments
+                            ),
+                        )
+                        if cte_done is not None:
+                            user, _result = cte_done
+                            transaction.on_commit(
+                                lambda: logger.info(
+                                    "onboarding_intent_completed",
+                                    extra={
+                                        "intent_id": intent.pk,
+                                        "action": intent.action,
+                                        "user_id": user.pk,
+                                    },
+                                ),
+                                robust=True,
+                            )
+                            return Completion(intent, user, False, False)
+                if proven:
+                    cascaded = _confirm_address(intent, now)
+                    cascaded_registrations = bool(
+                        cascaded.get("registrations") or cascaded.get("pendings")
+                    )
+                    # The address row is locked by this transaction now; the handler
+                    # does not lock it again.
+                    intent.verified_at = now
+                else:
+                    intent.verified_at = None
+                suppress_token = _suppress_all_cache.set(True)
+                try:
+                    resolved = _resolve_account(
+                        intent, handler=handler, proven=proven, now=now, will_login=will_login
+                    )
+                finally:
+                    _suppress_all_cache.reset(suppress_token)
+                user = resolved.user
+                created = resolved.created
+                if created:
+                    _mark_new_user_skip(user.pk)
+                    _note_new_account(user)
+                _apply_newsletter(
+                    user,
+                    intent,
+                    handler,
+                    proven=proven,
+                    now=now,
+                    newsletter_folded=resolved.newsletter_folded,
                 )
-            finally:
-                _suppress_all_cache.reset(suppress_token)
-            user = resolved.user
-            created = resolved.created
-            if created:
-                _mark_new_user_skip(user.pk)
-                _note_new_account(user)
-            _apply_newsletter(
-                user,
-                intent,
-                handler,
-                proven=proven,
-                now=now,
-                newsletter_folded=resolved.newsletter_folded,
-            )
             member = getattr(user, _MEMBER_STATE_ATTR, None)
             no_email_regs = (
                 (hasattr(intent, "_ob_email_reg") and not getattr(intent, "_ob_email_reg", True))
@@ -1610,23 +1876,29 @@ def _complete(
             intent.result_message = result.message[:500]
             intent.entrance = {}
             intent.answers = {}
-            if intent.pk is None:
-                intent.save()
+            has_partner = bool(clean_partner_code((intent.context or {}).get(PARTNER_CODE_KEY)))
+            if not has_partner and pg_writes.pg_finish_intent_and_jobs(
+                intent, followup=result.followup
+            ):
+                pass
             else:
-                intent.save(
-                    update_fields=[
-                        "user",
-                        "completed_at",
-                        "verified_at",
-                        "result_url",
-                        "result_message",
-                        "entrance",
-                        "answers",
-                    ]
-                )
-            run_partner_hooks(user, intent)
-            if result.followup:
-                _send_followup(intent)
+                if intent.pk is None:
+                    intent.save()
+                else:
+                    intent.save(
+                        update_fields=[
+                            "user",
+                            "completed_at",
+                            "verified_at",
+                            "result_url",
+                            "result_message",
+                            "entrance",
+                            "answers",
+                        ]
+                    )
+                run_partner_hooks(user, intent)
+                if result.followup:
+                    _send_followup(intent)
     except Exception:
         _discard_cache_batch()
         raise

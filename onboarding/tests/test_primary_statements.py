@@ -70,13 +70,18 @@ SLACK_PROFILE = {"about_me": "Synthetic data", "public_profile_consent": "on"}
 SLACK_JOIN = "/slack?join=1"
 CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 
-#: AC1: a confirming course request at most 24 on the primary; Slack 20.
-CONFIRM_COURSE_BUDGET = 24
+#: Confirming course & Slack-member requests at most 5 primary statements on PostgreSQL
+#: (Phase 1 lock+confirm+account CTE, Phase 2 write+intent+jobs CTE, session, WAL LSN).
+CONFIRM_COURSE_BUDGET = 5
+CONFIRM_SLACK_MEMBER_BUDGET = 5
 CONFIRM_SLACK_BUDGET = 20
-#: AC2: a submit that mails the link at most 9.
-SUBMIT_MAILS_LINK_BUDGET = 9
-#: Wave 21: graph lock, Slack writes, intent, follow-up, and WAL position.
-SUBMIT_SLACK_AT_ONCE_BUDGET = 5
+#: Submit that mails the link: locked lookup, single intent+delivery+job CTE,
+#: session, WAL LSN (+ 2 cold operational-setting reads from override_settings).
+SUBMIT_MAILS_LINK_BUDGET = 6
+#: Verified+confirmed course member completing at once: single CTE + session + WAL LSN.
+SUBMIT_COURSE_AT_ONCE_BUDGET = 4
+#: Wave 21+: graph lock, Slack writes, intent+follow-up CTE, and WAL position.
+SUBMIT_SLACK_AT_ONCE_BUDGET = 4
 SUBMIT_SLACK_TOTAL_BUDGET = 8
 FOLLOWUP_HANDLER = jobs.FOLLOWUP_HANDLER
 
@@ -231,6 +236,24 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         primary = _real(routed.primary)
         self.assertLessEqual(len(primary), SUBMIT_MAILS_LINK_BUDGET, routed.describe())
         self.assert_no_purge(primary)
+
+    def test_course_member_submit_completes_at_once(self) -> None:
+        CohortSignupEvents.objects.create(cohort=self.cohort)
+        email = _address("member-at-once")
+        user = self.member(email, verified=True)
+        EmailVerification.objects.create(
+            email_normalized=email,
+            confirmed_at=timezone.now(),
+            confirmed_by="account_link",
+        )
+        client = Client()
+        client.force_login(user)
+        response, routed = self.course_submit(client, email, member=True)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
+        primary = _real(routed.primary)
+        self.assertLessEqual(len(primary), SUBMIT_COURSE_AT_ONCE_BUDGET, routed.describe())
+        self.assert_course_confirmed(email)
 
     def test_slack_member_submit_completes_at_once(self) -> None:
         sponsor = Membership.objects.create(
@@ -439,9 +462,23 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertTrue([sql for sql in standby if "django_session" in sql])
         self.assertTrue([sql for sql in standby if '"onboarding_pendingintent"' in sql])
         # No second lock of the address after the click's own upsert.
-        self.assertFalse(
-            [sql for sql in primary if '"courses_emailverification"' in sql and "FOR UPDATE" in sql]
+        self.assertLessEqual(
+            len([sql for sql in primary if '"courses_emailverification"' in sql]),
+            1,
+            routed.describe(),
         )
+
+    def test_course_signed_out_existing_account_confirm(self) -> None:
+        CohortSignupEvents.objects.create(cohort=self.cohort)
+        email = _address("existing-visitor-confirm")
+        self.member(email, verified=False)
+        client = Client()
+        self.course_submit(client, email, member=False)
+        response, routed = self.click(client, email)
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET, routed.describe())
+        self.assert_course_confirmed(email)
 
     def test_course_visitor_confirm(self) -> None:
         CohortSignupEvents.objects.create(cohort=self.cohort)
@@ -496,7 +533,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
         primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), CONFIRM_SLACK_BUDGET, routed.describe())
+        self.assertLessEqual(len(primary), CONFIRM_SLACK_MEMBER_BUDGET, routed.describe())
         intent = PendingIntent.objects.get(email_normalized=email)
         self.assertIsNotNone(intent.completed_at)
         self.assertEqual(Application.objects.filter(user__email=email).count(), 1)
