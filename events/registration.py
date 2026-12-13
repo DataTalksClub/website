@@ -16,6 +16,7 @@ one is left as it is.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -121,6 +122,30 @@ def _can_precheck_email_on_replica() -> bool:
     return router.db_for_read(EmailVerification) == "replica"
 
 
+def _insert_event_registration_once(registration: Any) -> bool:
+    """Insert a new ``EventRegistration`` in one statement without a savepoint."""
+
+    from community_base.events.models import EventRegistration
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    query = InsertQuery(
+        EventRegistration,
+        on_conflict=OnConflict.IGNORE,
+        unique_fields=[
+            EventRegistration._meta.get_field("event"),
+            EventRegistration._meta.get_field("normalized_email"),
+        ],
+    )
+    query.insert_values(EventRegistration._meta.concrete_fields, [registration])
+    connection = connections[DEFAULT_DB_ALIAS]
+    ((sql, params),) = query.get_compiler(using=DEFAULT_DB_ALIAS).as_sql()
+    sql = f"{sql} RETURNING {connection.ops.quote_name(EventRegistration._meta.pk.column)}"
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        return cursor.fetchone() is not None
+
+
 def register_seat(
     identity,
     *,
@@ -147,15 +172,22 @@ def register_seat(
     from community_base.events.models import EventRegistration
     from community_base.events.registration import clear_series_seat_source
 
-    from accounts.services.newsletter_consent import record_signup_email_choice
+    from accounts.services.newsletter_consent import (
+        email_signup_already_confirmed,
+        record_signup_email_choice,
+    )
+    from core.page_cache import count_mark_deferred, note_model_write
     from courses.services import email_verification
+    from courses.services.registration_flow import batch_job_intents
     from event_registrants.models import EventOperatorConfig, EventRegistrationMeta
     from event_registrants.newsletter_contacts import queue_event_newsletter_consent
     from event_registrants.registrant_mail import (
         queue_registration_confirmed,
+        queue_seat_verification,
         send_registration_confirmed,
     )
     from events.identity import canonical_detail_path
+    from events.queries import invalidate_event_record_caches_on_commit
 
     now = now or timezone.now()
     normalized_email = email.strip().lower()
@@ -177,7 +209,17 @@ def register_seat(
             email_normalized=normalized_email,
             confirmed_at__isnull=False,
         ).exists()
-    with transaction.atomic():
+    signup_email_confirmed: bool | None = None
+    if consent_required and member_newsletter_opt_in and account is not None:
+        signup_email_confirmed = email_signup_already_confirmed(account)
+    use_deferred_jobs = (
+        defer_confirmed_mail and settings.COMMUNITY_BASE.get("JOBS_BACKEND") == "relay"
+    )
+    with ExitStack() as stack:
+        if use_deferred_jobs:
+            stack.enter_context(count_mark_deferred())
+            stack.enter_context(batch_job_intents())
+        stack.enter_context(transaction.atomic())
         if not address_confirmed:
             _address, decision = email_verification.claim(normalized_email, now)
             address_confirmed = decision == email_verification.CONFIRMED
@@ -189,26 +231,37 @@ def register_seat(
         initial_status = Status.CONFIRMED if address_confirmed else Status.PENDING_VERIFICATION
         verified_at = now if address_confirmed else None
         expires_at = None if address_confirmed else now + EVENT_VERIFICATION_TTL
-        registration, created = EventRegistration.objects.select_for_update().get_or_create(
+        registration = EventRegistration(
             event=identity,
             normalized_email=normalized_email,
-            defaults={
-                "user": account,
-                "original_email": email.strip(),
-                "display_name": display_name,
-                "status": initial_status,
-                "verified_at": verified_at,
-                "verification_expires_at": expires_at,
-                "newsletter_consent": consent,
-                "newsletter_consent_version": consent_version,
-                "newsletter_consent_source": NEWSLETTER_SOURCE if consent else "",
-                "newsletter_consented_at": now if consent else None,
-                "abuse_metadata": {} if address_confirmed else {"verification_sends": 1},
-            },
+            user=account,
+            original_email=email.strip(),
+            display_name=display_name,
+            status=initial_status,
+            verified_at=verified_at,
+            verification_expires_at=expires_at,
+            newsletter_consent=consent,
+            newsletter_consent_version=consent_version,
+            newsletter_consent_source=NEWSLETTER_SOURCE if consent else "",
+            newsletter_consented_at=now if consent else None,
+            abuse_metadata={} if address_confirmed else {"verification_sends": 1},
+            created_at=now,
+            updated_at=now,
         )
+        created = _insert_event_registration_once(registration)
+        if created:
+            invalidate_event_record_caches_on_commit()
+            if not use_deferred_jobs:
+                note_model_write(EventRegistration)
+        else:
+            registration = EventRegistration.objects.select_for_update().get(
+                event=identity,
+                normalized_email=normalized_email,
+            )
         registration.event = identity
         confirmed_before = not created and registration.status == Status.CONFIRMED
         changed = False
+        verification_send_number: int | None = 1 if created and not address_confirmed else None
         if not created and registration.status in {Status.CANCELLED, Status.EXPIRED}:
             clear_series_seat_source(registration)
             registration.version += 1
@@ -241,6 +294,15 @@ def register_seat(
         if registration.user_id is None and account is not None:
             registration.user = account
             changed = True
+        if not created and use_deferred_jobs and registration.status == Status.PENDING_VERIFICATION:
+            sends = int((registration.abuse_metadata or {}).get("verification_sends", 0))
+            if sends < EVENT_VERIFICATION_MAX_SENDS:
+                verification_send_number = sends + 1
+                registration.abuse_metadata = {
+                    **(registration.abuse_metadata or {}),
+                    "verification_sends": verification_send_number,
+                }
+                changed = True
         if changed:
             registration.save()
 
@@ -274,7 +336,11 @@ def register_seat(
                     meta.save(update_fields=[*changed_fields, "updated_at"])
         if registration.status == Status.PENDING_VERIFICATION:
             # The only email before the click: the confirmation link.
-            send_seat_verification(registration, identity, canonical, already_counted=created)
+            if use_deferred_jobs:
+                if verification_send_number is not None:
+                    queue_seat_verification(registration, send_number=verification_send_number)
+            else:
+                send_seat_verification(registration, identity, canonical, already_counted=created)
         elif confirmed_before is not True and registration.status == Status.CONFIRMED:
             if consent_required and member_newsletter_opt_in:
                 # An already confirmed member continues as before (owner rule
@@ -282,8 +348,14 @@ def register_seat(
                 # click must confirm -- the account gets the newsletter-confirm
                 # email (an email + password account already clicked its
                 # verification link and is active at once).
-                record_signup_email_choice(account, subscribe=True, source="event registration")
-            if defer_confirmed_mail and settings.COMMUNITY_BASE.get("JOBS_BACKEND") == "relay":
+                record_signup_email_choice(
+                    account,
+                    subscribe=True,
+                    source="event registration",
+                    already_confirmed=signup_email_confirmed,
+                    defer_confirmation_mail=use_deferred_jobs,
+                )
+            if use_deferred_jobs:
                 queue_registration_confirmed(registration)
             else:
                 send_registration_confirmed(registration)

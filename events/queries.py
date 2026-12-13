@@ -835,6 +835,28 @@ def invalidate_event_record_caches(*_args: Any, **kwargs: Any) -> None:
         _UPCOMING_RECORDS_CACHE.invalidate_for_write()
 
 
+def invalidate_event_record_caches_on_commit() -> None:
+    """Clear local event record caches and bump shared generations in one batch on commit."""
+
+    from django.db import transaction
+
+    with _short_cache_lock:
+        _by_path_cache.clear()
+    _PUBLISHED_RECORDS_STAMP_CACHE.clear()
+    _UPCOMING_RECORDS_CACHE.clear()
+
+    def _bump_shared() -> None:
+        from core.ttl_cache import _SHARED_GENERATION_TIMEOUT, SharedTTLCache
+
+        keys = {
+            _PUBLISHED_RECORDS_STAMP_CACHE._shared._generation_key(): uuid.uuid4().hex,
+            _UPCOMING_RECORDS_CACHE._shared._generation_key(): uuid.uuid4().hex,
+        }
+        SharedTTLCache._backend().set_many(keys, _SHARED_GENERATION_TIMEOUT)
+
+    transaction.on_commit(_bump_shared)
+
+
 def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
     """The published events that have not started at ``now``, read on their own.
 

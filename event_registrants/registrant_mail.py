@@ -71,6 +71,7 @@ DEFAULT_REMINDER_INTERVALS: tuple[str, ...] = ("24h", "20m")
 PLAN_HANDLER = "event_registrants.plan_reminders"
 SEND_HANDLER = "event_registrants.send_reminder"
 CONFIRMED_HANDLER = "event_registrants.registration_confirmed"
+VERIFICATION_HANDLER = "event_registrants.seat_verification"
 #: The package's own reminder schedule.  It plans fixed 24h/20m reminders for
 #: every event and sends a purpose this site has no template for; the site's
 #: planner above replaces it, so the site drops it from the registry.
@@ -299,22 +300,43 @@ def queue_registration_confirmed(registration: Any) -> None:
     The emailed confirmation link runs on the primary, a network hop away, and
     every statement shows in its latency (intake 2a3f03c4).  Writing the
     "you're registered" outbox rows and, after commit, the newsletter-consent
-    job in the request costs about ten round trips; this one intent costs the
-    package's ``get_or_create``.  The worker then queues both exactly as the
-    request did (:func:`send_registration_confirmed_followups`).  The intent
-    commits or rolls back with the seat, and its key makes a replay a no-op.
+    job in the request costs about ten round trips; this one intent uses
+    ``INSERT ... ON CONFLICT DO NOTHING`` (one primary SQL statement).  The
+    worker then queues both exactly as the request did
+    (:func:`send_registration_confirmed_followups`).  The intent commits or
+    rolls back with the seat, and its key makes a replay a no-op.
     """
 
     from community_base.events.models import EventRegistration
-    from community_base.jobs.dispatch import dispatch_after_commit
+
+    from courses.services.registration_flow import insert_job_intent_once
 
     if registration.status != EventRegistration.Status.CONFIRMED:
         return
     registration_id = str(registration.pk)
-    dispatch_after_commit(
+    insert_job_intent_once(
         CONFIRMED_HANDLER,
         f"{CONFIRMED_HANDLER}:{registration_id}:{registration.version}",
         {"registration_id": registration_id, "registration_version": registration.version},
+        max_attempts=5,
+    )
+
+
+def queue_seat_verification(registration: Any, *, send_number: int = 1) -> None:
+    """Inside the seat's transaction: one durable job sends the verification email."""
+
+    from community_base.events.models import EventRegistration
+
+    from courses.services.registration_flow import insert_job_intent_once
+
+    if registration.status != EventRegistration.Status.PENDING_VERIFICATION:
+        return
+    registration_id = str(registration.pk)
+    insert_job_intent_once(
+        VERIFICATION_HANDLER,
+        f"{VERIFICATION_HANDLER}:{registration_id}:{registration.version}:{send_number}",
+        {"registration_id": registration_id, "registration_version": registration.version},
+        max_attempts=5,
     )
 
 
@@ -330,10 +352,12 @@ def send_registration_confirmed_followups(registration_id: str, version: int) ->
 
     from community_base.events.models import EventRegistration
 
+    from core.page_cache import note_model_write
     from courses.services import email_verification
     from event_registrants.newsletter_contacts import queue_event_newsletter_consent
 
     with transaction.atomic():
+        note_model_write(EventRegistration)
         registration = (
             EventRegistration.objects.select_related("event", "event__event_series", "user")
             .filter(pk=registration_id)
@@ -352,6 +376,60 @@ def send_registration_confirmed_followups(registration_id: str, version: int) ->
         send_registration_confirmed(registration)
         queue_event_newsletter_consent(registration)
     return "queued"
+
+
+def send_seat_verification_followups(registration_id: str, version: int) -> str:
+    """Send the queued seat verification email when the seat is still pending."""
+
+    from community_base.events.models import EventRegistration
+
+    from core.page_cache import note_model_write
+    from events.identity import canonical_detail_path
+    from events.registration import send_seat_verification
+
+    with transaction.atomic():
+        note_model_write(EventRegistration)
+        registration = (
+            EventRegistration.objects.select_related("event", "event__event_series", "user")
+            .filter(pk=registration_id)
+            .first()
+        )
+        if registration is None:
+            return "not_found"
+        if (
+            registration.version != version
+            or registration.status != EventRegistration.Status.PENDING_VERIFICATION
+        ):
+            return "registration_changed"
+        send_seat_verification(
+            registration,
+            registration.event,
+            canonical_detail_path(registration.event),
+            already_counted=True,
+        )
+    return "queued"
+
+
+def seat_verification_job(context: Any, payload: dict) -> None:
+    from community_base.jobs.runner import PermanentJobError, RetryableJobError
+
+    del context
+    registration_id = payload.get("registration_id")
+    version = payload.get("registration_version")
+    try:
+        registration_id = str(UUID(str(registration_id)))
+    except ValueError:
+        raise PermanentJobError("invalid_seat_verification_payload") from None
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise PermanentJobError("invalid_seat_verification_payload")
+    try:
+        send_seat_verification_followups(registration_id, version)
+    except Exception as error:
+        logger.warning(
+            "seat_verification_followups_failed",
+            extra={"event_registration_id": registration_id},
+        )
+        raise RetryableJobError("seat_verification_followups_failed") from error
 
 
 def registration_confirmed_job(context: Any, payload: dict) -> None:
@@ -838,6 +916,7 @@ def register_jobs() -> None:
     registry.register_handler(PLAN_HANDLER)(plan_reminders_job)
     registry.register_handler(SEND_HANDLER)(send_reminder_job)
     registry.register_handler(CONFIRMED_HANDLER)(registration_confirmed_job)
+    registry.register_handler(VERIFICATION_HANDLER)(seat_verification_job)
     registry.schedule(
         PLAN_HANDLER, "*/5 * * * *", {}, name="event_registrants.plan_reminders.every_5_minutes"
     )

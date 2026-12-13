@@ -254,18 +254,20 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             EmailVerification.objects.create(email_normalized=address, confirmed_at=timezone.now())
 
         default_cache = caches["default"]
+        anon_cache = caches["anonymous_pages"]
         cache_writes: list[str] = []
 
-        def _wrap(name, orig):
+        def _wrap(label, orig):
             def _wrapped(*args, **kwargs):
-                cache_writes.append(name)
+                cache_writes.append(label)
                 return orig(*args, **kwargs)
 
             return _wrapped
 
         with (
-            override_settings(COMMUNITY_BASE=relay_cfg),
+            override_settings(COMMUNITY_BASE=relay_cfg, ANONYMOUS_PAGE_CACHE_ENABLED=True),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("events.registration._can_precheck_email_on_replica", return_value=True),
         ):
             warm_client = Client()
             warm_client.force_login(answered_member(warm_user))
@@ -274,18 +276,31 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             client = Client()
             client.force_login(answered_member(user))
             with (
-                patch.object(default_cache, "set", side_effect=_wrap("set", default_cache.set)),
                 patch.object(
-                    default_cache, "set_many", side_effect=_wrap("set_many", default_cache.set_many)
+                    default_cache, "set", side_effect=_wrap("default.set", default_cache.set)
                 ),
                 patch.object(
-                    default_cache, "delete", side_effect=_wrap("delete", default_cache.delete)
+                    default_cache,
+                    "set_many",
+                    side_effect=_wrap("default.set_many", default_cache.set_many),
+                ),
+                patch.object(
+                    default_cache,
+                    "delete",
+                    side_effect=_wrap("default.delete", default_cache.delete),
                 ),
                 patch.object(
                     default_cache,
                     "delete_many",
-                    side_effect=_wrap("delete_many", default_cache.delete_many),
+                    side_effect=_wrap("default.delete_many", default_cache.delete_many),
                 ),
+                patch.object(anon_cache, "set", side_effect=_wrap("anon.set", anon_cache.set)),
+                patch.object(
+                    anon_cache,
+                    "set_many",
+                    side_effect=_wrap("anon.set_many", anon_cache.set_many),
+                ),
+                self.captureOnCommitCallbacks(execute=True),
                 CaptureQueriesContext(connection) as ctx,
             ):
                 response = client.post(self.url, {})
@@ -298,13 +313,22 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             response["Location"], f"/events/{self.event.public_id}/{self.event.slug}?registered=ok"
         )
         self.assertEqual(replay.status_code, 302)
-        non_savepoint = [
-            q for q in ctx if not q["sql"].startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+        # Count every non-pre-write SQL statement including SAVEPOINT/RELEASE SAVEPOINT.
+        # The 4 pre-write reads (session, user, event, EmailVerification) route to
+        # replica in prod, leaving 3 primary writes + 1 WAL LSN.
+        primary_sql = [
+            q["sql"]
+            for q in ctx
+            if q["sql"].startswith(("INSERT", "UPDATE", "DELETE", "SAVEPOINT", "RELEASE SAVEPOINT"))
+            or "FOR UPDATE" in q["sql"]
         ]
-        # 4 pre-write reads (routed to replica in prod) + 5 primary writes/locks
-        # + 1 EmailVerification claim (skipped on replica when confirmed).
         self.assertLessEqual(
-            len(non_savepoint), 10, msg=f"Expected <= 10 SQL, got {len(non_savepoint)}"
+            len(primary_sql) + 1,  # +1 for ReadReplicaMiddleware primary_wal_lsn()
+            5,
+            msg=(
+                f"Expected <= 5 primary SQL (incl WAL LSN), got {len(primary_sql) + 1}: "
+                f"{primary_sql}"
+            ),
         )
         self.assertLessEqual(
             len(cache_writes), 3, msg=f"Expected <= 3 cache ops, got {cache_writes}"
@@ -419,6 +443,84 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         pub.version = 4
         pub.save(update_fields=["version"])
         self.assertEqual(published_version("event-registration-verify"), 4)
+
+    def test_undecided_member_and_unconfirmed_member_use_deferred_jobs(self) -> None:
+        from unittest.mock import patch
+
+        from community_base.events.models import EventRegistration
+        from community_base.jobs.models import JobIntent
+        from community_base.mail.models import EmailDelivery
+        from django.conf import settings
+        from django.test import Client, override_settings
+        from django.utils import timezone
+
+        from accounts.models import User
+        from courses.models.email_verification import EmailVerification
+        from event_registrants.registrant_mail import (
+            CONFIRMED_HANDLER,
+            VERIFICATION_HANDLER,
+            seat_verification_job,
+        )
+
+        relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+        undecided = User.objects.create_user(
+            username="undecided_u",
+            email="undecided_u@example.com",
+            password="pw",
+            newsletter_subscribed=False,
+        )
+        EmailVerification.objects.create(
+            email_normalized="undecided_u@example.com", confirmed_at=timezone.now()
+        )
+        unconfirmed = User.objects.create_user(
+            username="unconf_u",
+            email="unconf_u@example.com",
+            password="pw",
+            newsletter_subscribed=True,
+        )
+
+        with (
+            override_settings(COMMUNITY_BASE=relay_cfg),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            c1 = Client()
+            c1.force_login(answered_member(undecided))
+            r1 = c1.post(self.url, {"newsletter_consent": "on"})
+            self.assertEqual(r1.status_code, 302)
+            self.assertIn("registered=ok", r1["Location"])
+            undecided.refresh_from_db()
+            self.assertTrue(undecided.newsletter_subscribed)
+
+            c2 = Client()
+            c2.force_login(answered_member(unconfirmed))
+            r2 = c2.post(self.url, {})
+            self.assertEqual(r2.status_code, 302)
+
+        reg_unconf = EventRegistration.objects.get(
+            event=self.event, normalized_email="unconf_u@example.com"
+        )
+        self.assertEqual(reg_unconf.status, EventRegistration.Status.PENDING_VERIFICATION)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=CONFIRMED_HANDLER,
+                payload__registration_id=str(
+                    EventRegistration.objects.get(
+                        event=self.event, normalized_email="undecided_u@example.com"
+                    ).pk
+                ),
+            ).count(),
+            1,
+        )
+        verif_intent = JobIntent.objects.get(
+            handler=VERIFICATION_HANDLER, payload__registration_id=str(reg_unconf.pk)
+        )
+        seat_verification_job(None, verif_intent.payload)
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                purpose="event-registration-verify", recipient_email="unconf_u@example.com"
+            ).count(),
+            1,
+        )
 
 
 class EventRegistrationCardAndSidebarGatingTests(TestCase):
