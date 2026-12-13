@@ -170,6 +170,11 @@ def reset_test_user(*, email: object) -> dict[str, Any]:
                 user=None
             )
             if unlinked_memberships:
+                # The queryset ``update()`` sends no signal: the unlinked
+                # learners' shared values drop their Slack flag now.
+                from courses.services.learner_state import bump_learner_state
+
+                bump_learner_state(user_ids=user_ids)
                 unlinked_counts["slack_access.Membership"] = unlinked_memberships
 
             _delete_queryset(

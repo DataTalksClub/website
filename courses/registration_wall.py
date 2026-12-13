@@ -11,13 +11,25 @@ from courses.models.cohort import CourseRegistration
 from courses.services.viewer_state import viewer_registrations
 
 
+def _viewer_registrations_for(user):
+    """The reader's registrations: the shared learner value inside a request, live outside it."""
+
+    from courses.services.learner_state import learner_value_active
+
+    if not learner_value_active():
+        return viewer_registrations(user)
+    from courses.services.learner_state import learner_registrations
+
+    return learner_registrations(user)
+
+
 def registration_wall_status_for_user(cohort, user):
     if not user.is_authenticated:
         return None
     email = normalized_user_email(user)
     if not email:
         return None
-    for registration in viewer_registrations(user):
+    for registration in _viewer_registrations_for(user):
         if registration.course_id == cohort.pk and registration.email_normalized == email:
             return registration.status
     return None
@@ -35,7 +47,7 @@ def registration_wall_blocks_user(cohort, user):
         registration.course_id == cohort.pk
         and registration.email_normalized == email
         and registration.status == CourseRegistration.Status.APPROVED
-        for registration in viewer_registrations(user)
+        for registration in _viewer_registrations_for(user)
     )
 
 

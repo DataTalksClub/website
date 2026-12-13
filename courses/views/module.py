@@ -34,16 +34,27 @@ def module_rail_context(
 ) -> dict[str, object]:
     """Build the shared module-rail context for overview and unit pages."""
 
-    if request.user.is_authenticated:
-        read_state = Exists(
-            UnitReadState.objects.filter(
-                user=request.user,
-                unit_id=OuterRef("pk"),
-            )
-        )
+    from courses.services.learner_state import learner_value_active
+
+    use_value = learner_value_active() and request.user.is_authenticated
+    if use_value:
+        from courses.services.learner_state import learner_read_units
+
+        read_ids = learner_read_units(request.user)
+        rail_units = list(module.units.all())
+        for rail_unit in rail_units:
+            rail_unit.is_read = rail_unit.pk in read_ids
     else:
-        read_state = Value(False, output_field=BooleanField())
-    rail_units = list(module.units.annotate(is_read=read_state))
+        if request.user.is_authenticated:
+            read_state = Exists(
+                UnitReadState.objects.filter(
+                    user=request.user,
+                    unit_id=OuterRef("pk"),
+                )
+            )
+        else:
+            read_state = Value(False, output_field=BooleanField())
+        rail_units = list(module.units.annotate(is_read=read_state))
     current_unit_is_read = False
     for rail_unit in rail_units:
         # The rail renders "you are here" three ways (tint, filled disc,
@@ -55,7 +66,7 @@ def module_rail_context(
     terminal_homework = module.terminal_homework
     return {
         "module_rail_homework_state": (
-            learner_homework_state(request.user, terminal_homework)
+            _rail_homework_state(request.user, terminal_homework)
             if terminal_homework is not None and request.user.is_authenticated
             else None
         ),
@@ -66,6 +77,44 @@ def module_rail_context(
         "module_rail_current_unit_is_read": current_unit_is_read,
         "module_url": module_url(module),
     }
+
+
+def _rail_homework_state(user, homework):
+    """The rail's homework state: preloaded from the shared value inside a request."""
+
+    from courses.services.learner_state import learner_value_active
+
+    if not learner_value_active():
+        return learner_homework_state(user, homework)
+    from courses.models.homework import Question
+    from courses.services.learner_state import (
+        learner_answers,
+        learner_drafts,
+        learner_enrollments,
+        learner_submissions,
+    )
+    from courses.views.homework_steps import assignment_key
+
+    submissions = learner_submissions(user)
+    submission = submissions.get(homework.pk)
+    answers = learner_answers(user).get(submission.pk, ()) if submission is not None else ()
+    enrollment = next(
+        (row for row in learner_enrollments(user) if row.course_id == homework.course_id),
+        None,
+    )
+    return learner_homework_state(
+        user,
+        homework,
+        course=homework.course,
+        enrollment=enrollment,
+        enrollment_loaded=True,
+        questions=list(Question.objects.filter(homework=homework).order_by("id")),
+        submission=submission,
+        submission_loaded=True,
+        answers=list(answers),
+        draft=learner_drafts(user).get(assignment_key(homework)),
+        draft_loaded=True,
+    )
 
 
 def module_view(

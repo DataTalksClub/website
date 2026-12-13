@@ -396,8 +396,9 @@ class SharedCacheRoundTripTests(SharedWorldTestCase):
                 self._round_trips(path)  # the manifest learnt on the cold render
                 warm, body = self._round_trips(path)
                 # The generation tokens with the page's manifest, then one
-                # get_many for every listed value.
-                self.assertLessEqual(len(warm), 2, (path, warm, cold))
+                # get_many for every listed value -- the signed-in learner's
+                # own rows ride one more get_many, instead of 5-7 statements.
+                self.assertLessEqual(len(warm), 3, (path, warm, cold))
                 self.assertGreater(len(cold), len(warm))
                 self.assertNotIn("set", warm)
                 self.assertTrue(body)

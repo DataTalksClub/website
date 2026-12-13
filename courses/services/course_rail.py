@@ -145,15 +145,31 @@ def course_rail(user, module: SharedModule) -> CourseRail:
     read_ids: frozenset[int] = frozenset()
     read_by_module: dict[int, int] = {}
     if signed_in:
-        rows = SharedLessonReadState.objects.filter(
-            user=user,
-            shared_lesson__module__curriculum_id=module.curriculum_id,
-            shared_lesson__published=True,
-            shared_lesson__retired_at__isnull=True,
-        ).values_list("shared_lesson_id", "shared_lesson__module_id")
-        read_ids = frozenset(lesson_id for lesson_id, _ in rows)
-        for _, module_id in rows:
-            read_by_module[module_id] = read_by_module.get(module_id, 0) + 1
+        from courses.services.learner_state import learner_read_lessons, learner_value_active
+
+        if learner_value_active():
+            # The value maps every read lesson to its module, filtered to
+            # published lessons when built; keep this curriculum's own.
+            module_ids = {item.pk for item in modules}
+            held = learner_read_lessons(user)
+            pairs = [
+                (lesson_id, module_id)
+                for lesson_id, module_id in held.items()
+                if module_id in module_ids
+            ]
+            read_ids = frozenset(lesson_id for lesson_id, _ in pairs)
+            for _, module_id in pairs:
+                read_by_module[module_id] = read_by_module.get(module_id, 0) + 1
+        else:
+            rows = SharedLessonReadState.objects.filter(
+                user=user,
+                shared_lesson__module__curriculum_id=module.curriculum_id,
+                shared_lesson__published=True,
+                shared_lesson__retired_at__isnull=True,
+            ).values_list("shared_lesson_id", "shared_lesson__module_id")
+            read_ids = frozenset(lesson_id for lesson_id, _ in rows)
+            for _, module_id in rows:
+                read_by_module[module_id] = read_by_module.get(module_id, 0) + 1
     items = [
         RailModule(
             module=item,
@@ -181,6 +197,12 @@ def read_lesson_ids(user, lessons) -> frozenset[int]:
 
     if not getattr(user, "is_authenticated", False) or not lessons:
         return frozenset()
+    from courses.services.learner_state import learner_read_lessons, learner_value_active
+
+    if learner_value_active():
+        wanted = {lesson.pk for lesson in lessons}
+        held = learner_read_lessons(user)
+        return frozenset(lid for lid in held if lid in wanted)
     return frozenset(
         SharedLessonReadState.objects.filter(
             user=user, shared_lesson__in=[lesson.pk for lesson in lessons]

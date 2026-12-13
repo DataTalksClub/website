@@ -603,6 +603,11 @@ def _import_homework(
                 )
                 for column, (question, points) in questions.items()
             )
+            # Neither the queryset ``delete()`` nor the ``bulk_create`` sends
+            # a signal: bump the imported learner explicitly.
+            from courses.services.learner_state import bump_learner_state
+
+            bump_learner_state(user_ids=[submission.student_id])
             # A replay can change answers without changing the submission count.
             # Drop the old snapshot inside the same transaction as the replacement.
             HomeworkStatistics.objects.filter(

@@ -168,6 +168,12 @@ def import_roster(export: RosterExport, captured_at=None) -> tuple[RosterSnapsho
         ],
         batch_size=500,
     )
+    # A ``bulk_create`` sends no signal: bump the newly bound learners so
+    # their next render sees the Slack step done.
+    if plan.bindings:
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(user_ids=[user_id for user_id in plan.bindings.values() if user_id])
     memberships = dict(Membership.objects.values_list("slack_user_id", "pk"))
     rows = {row.slack_user_id: row for row in RosterMember.objects.filter(workspace_id=workspace)}
     created, updated = [], []

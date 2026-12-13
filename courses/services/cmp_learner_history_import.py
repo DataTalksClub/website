@@ -1292,6 +1292,40 @@ def _reconcile_attached_enrollment_certificates(
             changed.append(target)
     if changed:
         Enrollment.objects.bulk_update(changed, ("certificate_url",))
+        # A ``bulk_update`` sends no signal: bump the reconciled learners.
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(user_ids=[target.student_id for target in changed])
+
+
+def _bump_imported_learners(model: Any, created: list[Any]) -> None:
+    """Bump the learners a history-import batch just wrote (no signals on bulk paths)."""
+
+    if not created:
+        return
+    from courses.models.cohort import CourseRegistration, Enrollment
+    from courses.models.homework import Answer, Submission
+    from courses.models.project import ProjectSubmission
+    from courses.services.learner_state import bump_learner_state
+
+    if model is Enrollment:
+        bump_learner_state(user_ids=[row.student_id for row in created])
+    elif model is CourseRegistration:
+        bump_learner_state(
+            user_ids=[row.user_id for row in created],
+            emails=[row.email_normalized for row in created],
+        )
+    elif model is Submission:
+        bump_learner_state(user_ids=[row.student_id for row in created])
+    elif model is ProjectSubmission:
+        bump_learner_state(user_ids=[row.student_id for row in created])
+    elif model is Answer:
+        student_ids = set(
+            Submission.objects.filter(pk__in=[row.submission_id for row in created]).values_list(
+                "student_id", flat=True
+            )
+        )
+        bump_learner_state(user_ids=student_ids)
 
 
 def _restore_stamps(plan: TablePlan, created: Iterable[Any], stamps: list[dict[str, Any]]) -> None:
@@ -1395,6 +1429,7 @@ def _import_table(
                 pending.append((source_id, instance))
             created = plan.model.objects.bulk_create([instance for _, instance in pending])
             _restore_stamps(plan, created, stamps)
+            _bump_imported_learners(plan.model, created)
             _reconcile_attached_enrollment_certificates(plan, attached_to_row)
             progress.last_source_id = int(rows[-1]["id"])
             progress.rows_created += len(created)

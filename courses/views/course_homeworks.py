@@ -25,7 +25,7 @@ def get_homeworks_for_course(
     submissions: dict[int, list[Submission]] = {}
     if user.is_authenticated and homeworks:
         by_id = {homework.pk: homework for homework in homeworks}
-        for submission in Submission.objects.filter(student=user, homework_id__in=list(by_id)):
+        for submission in _viewer_submissions(user, by_id):
             # As the former prefetch did: the submission points at this row.
             submission.homework = by_id[submission.homework_id]
             submissions.setdefault(submission.homework_id, []).append(submission)
@@ -34,6 +34,23 @@ def get_homeworks_for_course(
         update_homework_with_additional_info(homework)
 
     return homeworks
+
+
+def _viewer_submissions(user, by_id: dict[int, Homework]):
+    """The viewer's submissions for these homeworks, oldest first.
+
+    Inside a request the shared learner value holds them (no statement);
+    outside one they are read live, as before.
+    """
+
+    from courses.services.learner_state import learner_value_active
+
+    if learner_value_active():
+        from courses.services.learner_state import learner_submissions
+
+        held = learner_submissions(user)
+        return [held[homework_id] for homework_id in by_id if homework_id in held]
+    return list(Submission.objects.filter(student=user, homework_id__in=list(by_id)).order_by("id"))
 
 
 def update_homework_with_additional_info(homework: Homework) -> None:

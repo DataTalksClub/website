@@ -12,7 +12,6 @@ from courses.models.project import (
     ProjectSubmission,
 )
 
-
 logger = logging.getLogger(__name__)
 
 
@@ -87,6 +86,11 @@ def _update_enrollment_totals(course):
         enrollments,
         ["total_score", "position_on_leaderboard"],
     )
+    # A ``bulk_update`` sends no signal: the leaderboard just rescored these
+    # learners, so their next render rebuilds instead of serving old totals.
+    from courses.services.learner_state import bump_learner_state
+
+    bump_learner_state(user_ids=[enrollment.student_id for enrollment in enrollments])
 
 
 def _invalidate_leaderboard_caches(course):

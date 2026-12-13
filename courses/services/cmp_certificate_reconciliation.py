@@ -208,6 +208,10 @@ def _reconcile_targets(
     already_current = len(targets) - len(changed)
     if apply and changed:
         Enrollment.objects.bulk_update(changed, ("certificate_url",))
+        # A ``bulk_update`` sends no signal: bump the changed learners.
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(user_ids=[enrollment.student_id for enrollment in changed])
     return len(targets), already_current, len(changed)
 
 

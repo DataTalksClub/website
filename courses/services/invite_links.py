@@ -40,6 +40,7 @@ import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 from urllib.parse import urlencode
 from uuid import UUID
 
@@ -52,6 +53,7 @@ from django.urls import reverse
 
 from courses.models.cohort import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.invite import InviteCode
+from courses.services.learner_state import RegistrationSnapshot
 from courses.services.registration_campaigns import (
     active_campaigns_for_cohorts,
     family_registration,
@@ -130,6 +132,15 @@ def stored_invite_code(user) -> str | None:
     -- and until then the page simply has no invite link.
     """
 
+    from courses.services.learner_state import built_learner_state, learner_value_active
+
+    if learner_value_active():
+        built = built_learner_state(user)
+        if built is not None:
+            return built.invite_code
+        from courses.services.learner_state import learner_invite_code
+
+        return learner_invite_code(user)
     return InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
 
 
@@ -203,6 +214,11 @@ def create_missing_invite_codes(limit: int = INVITE_CODE_SWEEP_LIMIT) -> int:
         batch_size=500,
         ignore_conflicts=True,
     )
+    if user_ids:
+        # A bulk_create sends no post_save: bump the minted learners explicitly.
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(user_ids=user_ids)
     return len(user_ids)
 
 
@@ -253,7 +269,9 @@ def invite_link_for_family(
     ).get(family.pk)
 
 
-def _can_invite(registration: CourseRegistration, campaign: RegistrationCampaign) -> bool:
+def _can_invite(
+    registration: CourseRegistration | RegistrationSnapshot, campaign: RegistrationCampaign
+) -> bool:
     """:func:`_eligible_registrations` for a row already in memory."""
 
     if not registration.email_confirmed:
@@ -299,14 +317,16 @@ def invite_links_for_families(
     if not campaign_by_family:
         return {}
 
-    from core.request_cache import current_memo
-    from courses.services.viewer_state import viewer_registrations
+    from courses.services.learner_state import learner_value_active
 
-    inviter_by_campaign: dict[int, CourseRegistration] = {}
+    inviter_by_campaign: dict[int, Any] = {}
     campaign_ids = {campaign.pk: campaign for campaign in campaign_by_family.values()}
-    if current_memo() is not None:
+    matching_regs: list[Any] = []
+    if learner_value_active():
+        from courses.services.learner_state import learner_registrations
+
         matching_regs = sorted(
-            (r for r in viewer_registrations(user) if r.campaign_id in campaign_ids),
+            (r for r in learner_registrations(user) if r.campaign_id in campaign_ids),
             key=lambda r: r.pk,
         )
     else:
@@ -431,7 +451,7 @@ def attribute_remembered_invite(registration: CourseRegistration, entry: object)
 
 
 def confirmed_invite_counts(
-    inviters: Iterable[CourseRegistration], *, cohort: Cohort | int | None = None
+    inviters: Iterable[Any], *, cohort: Cohort | int | None = None
 ) -> dict[int, int]:
     """Confirmed invitees per inviter registration id: the one count of an invite.
 

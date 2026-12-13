@@ -284,6 +284,11 @@ def issue_certificates(
                 published.append(key)
             url = spec["certificate_url"]
             Enrollment.objects.filter(pk=enrollment.pk).update(certificate_url=url)
+            # The queryset ``update()`` sends no signal: the certificate URL
+            # rides the learner's enrollment snapshot.
+            from courses.services.learner_state import bump_learner_state
+
+            bump_learner_state(user_ids=[enrollment.student_id])
             if automatic_project is not None:
                 AutomatedCertificateIssue.objects.update_or_create(
                     enrollment=enrollment,

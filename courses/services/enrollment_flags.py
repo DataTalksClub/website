@@ -1,8 +1,8 @@
 from django.db import transaction
 
+from courses.leaderboard import update_leaderboard
 from courses.models.homework import Submission
 from courses.models.project import ProjectSubmission
-from courses.leaderboard import update_leaderboard
 
 
 def learning_in_public_disabled(enrollment) -> bool:
@@ -40,6 +40,10 @@ def _zero_homework_learning_in_public_scores(enrollment):
             submissions_to_update,
             ["learning_in_public_score", "total_score"],
         )
+        # A ``bulk_update`` sends no signal: bump the opted-out learners.
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(user_ids=[s.student_id for s in submissions_to_update])
 
 
 def _zero_project_learning_in_public_scores(enrollment):
@@ -64,6 +68,10 @@ def _zero_project_learning_in_public_scores(enrollment):
                 "total_score",
             ],
         )
+        # A ``bulk_update`` sends no signal: bump the opted-out learners.
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(user_ids=[s.student_id for s in submissions_to_update])
 
 
 def _homework_total_without_learning_in_public(submission):

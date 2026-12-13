@@ -52,12 +52,37 @@ def projects_by_cohort_for_viewer(
     submissions_by_project: dict[int, list[ProjectSubmission]] = {}
     if user.is_authenticated and projects:
         by_id = {project.pk: project for project in projects}
-        # The reviewers join only decides the peer-review badge, so a cohort
-        # with no project in peer review skips the join entirely: the common
-        # render is one plain filter on the submissions table.
-        needs_review_counts = any(
-            project.state == ProjectState.PEER_REVIEWING.value for project in projects
-        )
+        for submission in _viewer_submissions(user, by_id):
+            submission.project = by_id[submission.project_id]
+            submissions_by_project.setdefault(submission.project_id, []).append(submission)
+
+    by_cohort: dict[int, list[Project]] = {cohort_id: [] for cohort_id in cohort_ids}
+    for project in projects:
+        project.submissions = submissions_by_project.get(project.pk, [])
+        update_project_with_additional_info(project)
+        by_cohort[project.course_id].append(project)
+    return by_cohort
+
+
+def _viewer_submissions(user: User, by_id: dict[int, Project]):
+    """The viewer's submissions for these projects, with live review counts.
+
+    The rows come from the shared learner value (no statement); the
+    peer-review counts move on other learners' writes, so they stay a live
+    aggregate — one statement for the whole page, as before.  The reviewers
+    join only decides the peer-review badge, so a cohort with no project in
+    peer review skips it entirely on either path.
+    """
+
+    from courses.services.learner_state import learner_value_active
+
+    # The reviewers join only decides the peer-review badge, so a cohort
+    # with no project in peer review skips the join entirely: the common
+    # render is one plain filter on the submissions table.
+    needs_review_counts = any(
+        project.state == ProjectState.PEER_REVIEWING.value for project in by_id.values()
+    )
+    if not learner_value_active():
         submission_qs = ProjectSubmission.objects.filter(
             student=user,
             project_id__in=list(by_id),
@@ -72,16 +97,37 @@ def projects_by_cohort_for_viewer(
                     ),
                 )
             )
-        for submission in submission_qs:
-            submission.project = by_id[submission.project_id]
-            submissions_by_project.setdefault(submission.project_id, []).append(submission)
+        return list(submission_qs)
+    import dataclasses
 
-    by_cohort: dict[int, list[Project]] = {cohort_id: [] for cohort_id in cohort_ids}
-    for project in projects:
-        project.submissions = submissions_by_project.get(project.pk, [])
-        update_project_with_additional_info(project)
-        by_cohort[project.course_id].append(project)
-    return by_cohort
+    from courses.services.learner_state import learner_project_submissions
+
+    held = learner_project_submissions(user)
+    wanted = [held[project_id] for project_id in by_id if project_id in held]
+    if not (wanted and needs_review_counts):
+        return wanted
+    counts = dict(
+        ProjectSubmission.objects.filter(
+            student=user,
+            project_id__in=[submission.project_id for submission in wanted],
+        )
+        .annotate(
+            completed_reviews_count=Count(
+                "reviewers",
+                filter=Q(
+                    reviewers__optional=False,
+                    reviewers__state=PeerReviewState.SUBMITTED.value,
+                ),
+            )
+        )
+        .values_list("project_id", "completed_reviews_count")
+    )
+    return [
+        dataclasses.replace(
+            submission, completed_reviews_count=counts.get(submission.project_id, 0)
+        )
+        for submission in wanted
+    ]
 
 
 def get_projects_for_courses(

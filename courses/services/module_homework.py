@@ -43,6 +43,7 @@ import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from community_base.homework_steps.types import (
@@ -61,7 +62,6 @@ from courses.models import (
     CohortSharedModule,
     Course,
     DeliveryMode,
-    Enrollment,
     SharedModule,
 )
 from courses.models.homework import (
@@ -70,7 +70,6 @@ from courses.models.homework import (
     HomeworkState,
     Question,
     QuestionTypes,
-    Submission,
 )
 from courses.services.course_rail import rail_placement
 from courses.views.homework_steps import option_key, question_key
@@ -202,7 +201,7 @@ def module_homework_step_path(course: Course, module: SharedModule, step: str) -
 class ReaderEnrollments:
     """The signed-in reader's enrollments in one course family."""
 
-    by_cohort: dict[int, Enrollment] = field(default_factory=dict)
+    by_cohort: dict[int, Any] = field(default_factory=dict)
 
     @property
     def self_paced(self) -> bool:
@@ -218,9 +217,15 @@ def reader_enrollments(user, course: Course) -> ReaderEnrollments:
     # The request-memoized snapshot of every enrollment the reader holds: the
     # self-paced practice notice reads the same rows, so a practice page pays
     # for them once (intake 2a615bbd).
-    from courses.services.viewer_state import viewer_enrollments
+    from courses.services.learner_state import learner_enrollments, learner_value_active
 
-    rows = [row for row in viewer_enrollments(user) if row.course.course_id == course.pk]
+    rows: list[Any] = []
+    if learner_value_active():
+        rows = [row for row in learner_enrollments(user) if row.family_id == course.pk]
+    else:
+        from courses.services.viewer_state import viewer_enrollments
+
+        rows = [row for row in viewer_enrollments(user) if row.course.course_id == course.pk]
     return ReaderEnrollments(by_cohort={row.course_id: row for row in rows})
 
 
@@ -258,7 +263,7 @@ def answer_mode(
     homework: Homework,
     enrollments: ReaderEnrollments,
     *,
-    submission: Submission | None,
+    submission: Any | None,
     wall_blocked: bool,
 ) -> str:
     """What this reader may do with ``homework`` (see the module docstring)."""

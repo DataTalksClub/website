@@ -61,12 +61,15 @@ SLACK_JOIN = "/slack?join=1"
 SUBMIT_BUDGET = 9
 SUBMIT_CACHE_BUDGET = 0
 #: POST /onboarding/confirm/<token>/ (SQLite; prod primary is 2 lower).
+#: The cache budgets count the member-home retirement plus the shared
+#: learner-state retirement (its stamps move now and again on commit, so a
+#: concurrent render never keeps pre-commit rows).
 CONFIRM_COURSE_BUDGET = 24
-CONFIRM_COURSE_CACHE_BUDGET = 2
+CONFIRM_COURSE_CACHE_BUDGET = 6
 CONFIRM_MEMBER_BUDGET = 19
-CONFIRM_MEMBER_CACHE_BUDGET = 8
+CONFIRM_MEMBER_CACHE_BUDGET = 10
 CONFIRM_SLACK_BUDGET = 25
-CONFIRM_SLACK_CACHE_BUDGET = 2
+CONFIRM_SLACK_CACHE_BUDGET = 6
 
 
 def _address(name: str) -> str:

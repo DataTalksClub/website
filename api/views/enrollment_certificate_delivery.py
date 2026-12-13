@@ -12,6 +12,15 @@ def persist_certificate_updates(enrollments_to_update):
             enrollments,
             ["certificate_url"],
         )
+        # A ``bulk_update`` sends no signal: the certificate URL rides the
+        # learner's enrollment snapshot.
+        from courses.services.learner_state import bump_learner_state
+
+        bump_learner_state(
+            user_ids=[
+                enrollment.student_id for enrollment in enrollments_to_update.values()
+            ]
+        )
 
 
 def queue_certificate_notifications(

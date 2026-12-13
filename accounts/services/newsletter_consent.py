@@ -21,6 +21,7 @@ The design note is ``_docs/design/specs/signed-in-home.md`` §7.3a.
 
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import urlencode
 
 from allauth.socialaccount.models import SocialAccount
@@ -348,10 +349,24 @@ def has_newsletter_decision(user) -> bool:
         # The course page already loaded the reader's registrations (same
         # owner filter) once for this request; reuse them instead of a second
         # round trip (intake 8b1768de).
-        from courses.services.viewer_state import viewer_registrations
+        from courses.services.learner_state import built_learner_state, learner_value_active
 
-        if any(row.accepted_newsletter for row in viewer_registrations(user)):
-            return True
+        if learner_value_active():
+            from courses.services import viewer_state as _viewer_state
+
+            built = built_learner_state(user)
+            rows: Any = (
+                built.registrations
+                if built is not None
+                else _viewer_state.viewer_registrations(user)
+            )
+            if any(row.accepted_newsletter for row in rows):
+                return True
+        else:
+            from courses.services.viewer_state import viewer_registrations
+
+            if any(row.accepted_newsletter for row in viewer_registrations(user)):
+                return True
     else:
         identity = Q(user=user)
         if email:

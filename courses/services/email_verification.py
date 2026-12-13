@@ -196,6 +196,7 @@ def confirm_address(
         EMAIL_CONFIRMATION_TOKEN_TTL_DAYS,
         queue_confirmed_followups,
     )
+    from courses.services.learner_state import bump_learner_state
     from courses.services.member_home_cache import forget_member_home
 
     now = now or timezone.now()
@@ -242,6 +243,10 @@ def confirm_address(
                 registration.email_confirmation_confirmed_at = now
                 # No post_save on a queryset UPDATE.
                 forget_member_home(registration.user_id)
+                bump_learner_state(
+                    user_ids=[registration.user_id],
+                    emails=[registration.email_normalized],
+                )
                 queue_confirmed_followups(registration)
                 done["registrations"].append(registration.pk)
         if has_pendings:

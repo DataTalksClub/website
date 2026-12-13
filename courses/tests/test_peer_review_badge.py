@@ -171,6 +171,9 @@ class PeerReviewBadgeTests(TestCase):
 
         for index in range(4):
             self._add_peer_review_project(f"pr-extra-{index}")
+        # The new rows retire the shared learner value; rebuild it before
+        # measuring, so the count proves no per-project query, not a cold miss.
+        self._course_page_query_count()
         grown = self._course_page_query_count()
 
         self.assertEqual(baseline, grown)

@@ -85,6 +85,10 @@ def save_homework_answers(submission, questions, answers_dict):
         unique_fields=["submission", "question"],
         update_fields=["answer_text"],
     )
+    # A ``bulk_create`` sends no signal: bump the submitting learner explicitly.
+    from courses.services.learner_state import bump_learner_state
+
+    bump_learner_state(user_ids=[submission.student_id])
 
 
 def register_homework_submission_callbacks(data, submission):

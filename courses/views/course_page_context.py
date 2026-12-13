@@ -83,7 +83,6 @@ from courses.services.registration_counts import (
     public_course_registration_count,
 )
 from courses.services.self_paced import INTENT_NOTIFY, INTENT_SELF_PACED
-from courses.services.viewer_state import viewer_enrollments, viewer_registrations
 from courses.views.cohort_setup import cohort_setup_context
 from courses.views.course_homepage import add_course_homepage_info, get_course_outcome
 from courses.views.course_homeworks import get_homeworks_for_course, homework_rows_for_cohort
@@ -156,11 +155,12 @@ def _authenticated_course_progress(
 
 
 def _course_enrollment_progress(user, course: Cohort) -> dict:
-    from core.request_cache import current_memo
-    from courses.services.viewer_state import viewer_enrollments
+    from courses.services.learner_state import learner_value_active
 
-    if current_memo() is not None:
-        enrollment = next((e for e in viewer_enrollments(user) if e.course_id == course.pk), None)
+    if learner_value_active():
+        from courses.services.learner_state import learner_enrollments
+
+        enrollment = next((e for e in learner_enrollments(user) if e.course_id == course.pk), None)
         if enrollment is None:
             return {
                 "has_enrollment": False,
@@ -197,13 +197,14 @@ def _has_course_registration(
     email = user.email or ""
     stripped_email = email.strip()
     email_normalized = stripped_email.lower()
-    from core.request_cache import current_memo
-    from courses.services.viewer_state import viewer_registrations
+    from courses.services.learner_state import learner_value_active
 
-    if current_memo() is not None:
+    if learner_value_active():
+        from courses.services.learner_state import learner_registrations
+
         return any(
             r.campaign_id == registration_campaign.pk and r.email_normalized == email_normalized
-            for r in viewer_registrations(user)
+            for r in learner_registrations(user)
         )
     return CourseRegistration.objects.filter(
         campaign=registration_campaign,
@@ -380,8 +381,18 @@ def _cohort_application_status(
         return wall_context["registration_wall_status"]
     if registration_campaign is None or not getattr(user, "is_authenticated", False):
         return None
+    from courses.services.learner_state import learner_value_active
+
+    if learner_value_active():
+        from courses.services.learner_state import learner_registrations
+
+        rows = learner_registrations(user)
+    else:
+        from courses.services.viewer_state import viewer_registrations
+
+        rows = viewer_registrations(user)
     row = next(
-        (r for r in viewer_registrations(user) if r.campaign_id == registration_campaign.pk),
+        (r for r in rows if r.campaign_id == registration_campaign.pk),
         None,
     )
     return application_status(row, campaign=registration_campaign, cohort=course)
@@ -1234,19 +1245,52 @@ def faq_question_without_section_label(question: str, section: str) -> str:
     return remainder[:1].upper() + remainder[1:]
 
 
-def _running_enrollment_cohort(user, family: Course, today) -> Cohort | None:
-    """The reader's newest published cohort of this family that is running now."""
+def _running_enrollment_cohort(user, family: Course, today, *, cohorts=()) -> Cohort | None:
+    """The reader's newest published cohort of this family that is running now.
 
-    return next(
-        (
-            enrollment.course
-            for enrollment in viewer_enrollments(user)
-            if enrollment.course.course_id == family.pk
-            and enrollment.course.visible
-            and cohort_is_running(enrollment.course, today)
-        ),
-        None,
-    )
+    ``cohorts`` are the family's public rows to resolve the learner's
+    enrollment against; the returned row is always public, never a snapshot.
+    """
+
+    from courses.services.learner_state import learner_value_active
+
+    if not learner_value_active():
+        from courses.services.viewer_state import viewer_enrollments
+
+        return next(
+            (
+                enrollment.course
+                for enrollment in viewer_enrollments(user)
+                if enrollment.course.course_id == family.pk
+                and enrollment.course.visible
+                and cohort_is_running(enrollment.course, today)
+            ),
+            None,
+        )
+    from courses.services.learner_state import learner_enrollments
+
+    enrolled_ids = {
+        enrollment.course_id
+        for enrollment in learner_enrollments(user)
+        if enrollment.family_id == family.pk
+        and enrollment.visible
+        and _snapshot_is_running(enrollment, today)
+    }
+    if not enrolled_ids:
+        return None
+    return next((cohort for cohort in cohorts if cohort.pk in enrolled_ids), None)
+
+
+def _snapshot_is_running(enrollment, today) -> bool:
+    """``cohort_is_running`` over a snapshot's own fields (same rule, no row)."""
+
+    if enrollment.finished:
+        return False
+    if enrollment.delivery_mode == DeliveryMode.SELF_PACED.value:
+        return True
+    if enrollment.start_date is None or enrollment.start_date > today:
+        return False
+    return enrollment.end_date is None or enrollment.end_date >= today
 
 
 def _family_offer_registration(
@@ -1268,7 +1312,17 @@ def _family_offer_registration(
 
     if campaign is None:
         return None
-    campaign_rows = [row for row in viewer_registrations(user) if row.campaign_id == campaign.pk]
+    from courses.services.learner_state import learner_value_active
+
+    if learner_value_active():
+        from courses.services.learner_state import learner_registrations
+
+        rows = learner_registrations(user)
+    else:
+        from courses.services.viewer_state import viewer_registrations
+
+        rows = viewer_registrations(user)
+    campaign_rows = [row for row in rows if row.campaign_id == campaign.pk]
     if not campaign_rows:
         return None
     bound_ids = {
@@ -1300,9 +1354,17 @@ def _family_offer_registration(
 
 
 def _enrolled_in(user, cohort: Cohort | None) -> bool:
-    return cohort is not None and any(
-        enrollment.course_id == cohort.pk for enrollment in viewer_enrollments(user)
-    )
+    if cohort is None:
+        return False
+    from courses.services.learner_state import learner_value_active
+
+    if not learner_value_active():
+        from courses.services.viewer_state import viewer_enrollments
+
+        return any(enrollment.course_id == cohort.pk for enrollment in viewer_enrollments(user))
+    from courses.services.learner_state import learner_enrollments
+
+    return any(enrollment.course_id == cohort.pk for enrollment in learner_enrollments(user))
 
 
 def repository_name(name: str) -> str:
@@ -1894,7 +1956,9 @@ def _family_viewer_context(
         application_status=offer_application_status,
         enrolled_in_offer=enrolled_in_offer,
         running_cohort=(
-            _running_enrollment_cohort(user, family, today) if is_authenticated else None
+            _running_enrollment_cohort(user, family, today, cohorts=inputs.cohorts)
+            if is_authenticated
+            else None
         ),
         registration_wall_blocked=wall["registration_wall_blocked"],
         enroll_cohort=public["enroll_cohort"],

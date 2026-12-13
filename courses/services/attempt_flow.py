@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import Any
 
 from community_base.coursework.attempt_flow import (
     attempt_nav_items,
@@ -114,14 +115,26 @@ def cohort_projects(cohort):
 
 def learner_attempts(user, cohort, projects=None) -> LearnerAttempts:
     projects = cohort_projects(cohort) if projects is None else list(projects)
-    submissions: dict = {}
+    submissions: dict[int, Any] = {}
     assigned: dict = defaultdict(list)
     received: dict = defaultdict(list)
     if getattr(user, "is_authenticated", False) and projects:
-        for submission in ProjectSubmission.objects.filter(
-            student=user, project__in=projects, volunteer_review_only=False
-        ):
-            submissions[submission.project_id] = submission
+        from courses.services.learner_state import (
+            learner_project_submissions,
+            learner_value_active,
+        )
+
+        if learner_value_active():
+            held = learner_project_submissions(user)
+            for project in projects:
+                snap = held.get(project.pk)
+                if snap is not None and not snap.volunteer_review_only:
+                    submissions[project.pk] = snap
+        else:
+            for submission in ProjectSubmission.objects.filter(
+                student=user, project__in=projects, volunteer_review_only=False
+            ):
+                submissions[submission.project_id] = submission
         for review in (
             PeerReview.objects.filter(reviewer__student=user, reviewer__project__in=projects)
             .select_related("submission_under_evaluation__project__course__course")
@@ -129,7 +142,7 @@ def learner_attempts(user, cohort, projects=None) -> LearnerAttempts:
         ):
             assigned[review.submission_under_evaluation.project_id].append(review)
         for review in PeerReview.objects.filter(
-            submission_under_evaluation__in=list(submissions.values()),
+            submission_under_evaluation_id__in=[s.pk for s in submissions.values()],
             state=PeerReviewState.SUBMITTED.value,
         ):
             received[review.submission_under_evaluation_id].append(review)

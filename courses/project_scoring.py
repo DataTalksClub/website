@@ -69,6 +69,10 @@ def _bulk_update_project_submissions(submissions_to_update):
             "passed",
         ],
     )
+    # A ``bulk_update`` sends no signal: bump every scored learner explicitly.
+    from courses.services.learner_state import bump_learner_state
+
+    bump_learner_state(user_ids=[s.student_id for s in submissions_to_update])
 
 
 def _replace_project_evaluation_scores(submission_ids, all_scores):

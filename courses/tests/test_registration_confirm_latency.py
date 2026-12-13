@@ -343,6 +343,7 @@ class ConfirmLinkLatencyTests(SignupEventsBase):
             [
                 "core.apps.CoreConfig.ready.<locals>._handle_ttl_cache_write",
                 "core.page_cache._handle_model_write",
+                "courses.services.learner_state._on_learner_row_write",
                 "courses.services.member_home_cache._on_member_row_write",
             ],
         )

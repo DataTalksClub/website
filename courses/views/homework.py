@@ -91,6 +91,17 @@ def authenticated_homework_response(data: HomeworkRequestData):
 
     # Everything the state needs was read above: one Submission, one
     # Enrollment, one answers list, one draft and the cached questions.
+    draft = data.draft
+    draft_loaded = data.draft_loaded
+    if not draft_loaded:
+        from courses.services.learner_state import learner_value_active
+
+        if learner_value_active():
+            from courses.services.learner_state import learner_drafts
+            from courses.views.homework_steps import assignment_key
+
+            draft = learner_drafts(data.request.user).get(assignment_key(data.homework))
+            draft_loaded = True
     authenticated_context.context["homework_state"] = learner_homework_state(
         data.request.user,
         data.homework,
@@ -101,8 +112,8 @@ def authenticated_homework_response(data: HomeworkRequestData):
         submission=authenticated_context.submission,
         submission_loaded=True,
         answers=authenticated_context.answers,
-        draft=data.draft,
-        draft_loaded=data.draft_loaded,
+        draft=draft,
+        draft_loaded=draft_loaded,
     )
     authenticated_context.context["rail"] = _homework_rail(
         data.request, data.course, data.detail.placement if data.detail else None
@@ -148,6 +159,10 @@ def authenticated_homework_post_result(
     if not isinstance(post_result, dict):
         if post_result.status_code in (301, 302, 303):
             clear_draft(data.request.user, assignment_key(data.homework))
+            from courses.services.learner_state import bump_learner_for_user
+
+            # ``clear_draft`` is a queryset ``delete()``: no ``post_delete``.
+            bump_learner_for_user(data.request.user)
         return post_result
 
     response = render(data.request, "homework/homework.html", post_result)

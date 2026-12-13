@@ -40,6 +40,7 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
+from typing import Any
 
 from django.conf import settings
 from django.core import signing
@@ -184,7 +185,7 @@ def first_module_url(family: Course | None, cohort: Cohort | None = None) -> str
 # -- registering -------------------------------------------------------------
 
 
-def is_stale_registration(registration: CourseRegistration | None, campaign=None) -> bool:
+def is_stale_registration(registration: Any | None, campaign=None) -> bool:
     """A row for a past cohort on a campaign that now promotes none.
 
     Registering again resets it to "the next cohort" instead of failing on
@@ -521,6 +522,14 @@ def run_rollover(campaign_id: int, cohort_id: int) -> int:
                     CourseRegistration.objects.filter(pk=registration.pk).update(
                         status=CourseRegistration.Status.PENDING
                     )
+                    # The queryset ``update()`` sends no signal: bump the
+                    # rolled-over learner explicitly.
+                    from courses.services.learner_state import bump_learner_state
+
+                    bump_learner_state(
+                        user_ids=[registration.user_id],
+                        emails=[registration.email_normalized],
+                    )
             else:
                 user = _account_for(registration)
                 if user is not None:
@@ -590,6 +599,13 @@ def set_rollover(registration: CourseRegistration, value: bool) -> None:
 
     CourseRegistration.objects.filter(pk=registration.pk, course__isnull=True).update(
         rollover=bool(value), updated_at=timezone.now()
+    )
+    # The queryset ``update()`` sends no signal: bump the learner explicitly.
+    from courses.services.learner_state import bump_learner_state
+
+    bump_learner_state(
+        user_ids=[registration.user_id],
+        emails=[registration.email_normalized],
     )
 
 
@@ -664,7 +680,17 @@ def practice_notice(user, cohort: Cohort) -> str:
         # The common case: a family with no self-paced edition has no
         # self-paced learners, and this costs no per-viewer query.
         return ""
-    enrollments, registrations = _viewer_rows(user)
+    from courses.services.learner_state import (
+        learner_enrollments,
+        learner_registrations,
+        learner_value_active,
+    )
+
+    if learner_value_active():
+        enrollments = learner_enrollments(user)
+        registrations = learner_registrations(user)
+    else:
+        enrollments, registrations = _viewer_rows(user)
     if cohort.delivery_mode != DeliveryMode.SELF_PACED:
         if any(e.course_id == cohort.pk for e in enrollments):
             return ""

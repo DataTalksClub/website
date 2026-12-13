@@ -208,7 +208,11 @@ class HomeworkDetailViewTests(HomeworkDetailViewTestBase):
         self.assertTemplateUsed(response, "homework/homework.html")
 
         context = self.assert_homework_context(response, is_authenticated=True)
-        self.assertEqual(context["submission"], self.submission)
+        # The render reads the learner's submission from the shared value, so
+        # the context carries its snapshot: same row, same answers.
+        self.assertEqual(context["submission"].pk, self.submission.pk)
+        self.assertEqual(context["submission"].homework_id, self.submission.homework_id)
+        self.assertEqual(context["submission"].total_score, self.submission.total_score)
 
         self.assert_saved_question_answers(context["question_answers"])
         self.assertContains(response, "Status: Last saved at")

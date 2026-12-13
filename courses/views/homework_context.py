@@ -427,16 +427,31 @@ def authenticated_homework_context(
     answers: list[Answer] | None = None,
     detail: HomeworkDetailObjects | None = None,
 ):
+    from courses.services.learner_state import learner_value_active
+
+    use_value = learner_value_active() and not create_enrollment
     if not submission_loaded:
-        submission = Submission.objects.filter(
-            homework=homework,
-            student=user,
-        ).first()
+        if use_value:
+            from courses.services.learner_state import learner_submissions
+
+            submission = learner_submissions(user).get(homework.pk)
+        else:
+            submission = Submission.objects.filter(
+                homework=homework,
+                student=user,
+            ).first()
     if create_enrollment:
         # Only the authorized mutation path (an actual POST submission) may
         # create the enrollment it submits against.  A GET/HEAD render, a
         # copied URL, or a context preference never enrolls the reader.
         enrollment, _ = enroll_learner(user, course)
+    elif use_value:
+        from courses.services.learner_state import learner_enrollments
+
+        enrollment = next(
+            (row for row in learner_enrollments(user) if row.course_id == course.pk),
+            None,
+        )
     else:
         hit, enrollment = _request_enrollment(user, course)
         if not hit:
@@ -445,9 +460,14 @@ def authenticated_homework_context(
                 course=course,
             ).first()
     if answers is None and submission is not None:
-        # One read shared by the page render and the learner state below;
-        # the questions are already in hand, so no select_related is needed.
-        answers = list(Answer.objects.filter(submission=submission))
+        if use_value:
+            from courses.services.learner_state import learner_answers
+
+            answers = list(learner_answers(user).get(submission.pk, ()))
+        else:
+            # One read shared by the page render and the learner state below;
+            # the questions are already in hand, so no select_related is needed.
+            answers = list(Answer.objects.filter(submission=submission))
     context_data = HomeworkDetailContextData(
         course=course,
         homework=homework,

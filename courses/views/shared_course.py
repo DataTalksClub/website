@@ -352,6 +352,28 @@ def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery):
     # homework's questions are course content: only the reader's submission
     # and draft are read here (intake fa3ac061).
     loaded = context.authenticated and cohort is not None
+    submission = None
+    submission_loaded = False
+    answers = None
+    draft = None
+    draft_loaded = False
+    if loaded:
+        from courses.services.learner_state import learner_value_active
+
+        if learner_value_active():
+            from courses.services.learner_state import (
+                learner_answers,
+                learner_drafts,
+                learner_submissions,
+            )
+            from courses.views.homework_steps import assignment_key
+
+            submission = learner_submissions(request.user).get(homework.pk)
+            submission_loaded = True
+            if submission is not None:
+                answers = list(learner_answers(request.user).get(submission.pk, ()))
+            draft = learner_drafts(request.user).get(assignment_key(homework))
+            draft_loaded = True
     return learner_homework_state(
         request.user,
         homework,
@@ -359,6 +381,11 @@ def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery):
         enrollment=context.enrollments.get(cohort.pk) if loaded else None,
         enrollment_loaded=loaded,
         questions=_homework_questions(homework),
+        submission=submission,
+        submission_loaded=submission_loaded,
+        answers=answers,
+        draft=draft,
+        draft_loaded=draft_loaded,
     )
 
 

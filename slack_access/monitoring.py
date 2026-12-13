@@ -75,6 +75,12 @@ def poll_joins(client=None) -> dict[str, int]:
                 membership.present = present
                 presence_changes.append(membership)
         Membership.objects.bulk_update(presence_changes, ["present"], batch_size=500)
+        if presence_changes:
+            # A ``bulk_update`` sends no signal: bump the affected learners so
+            # their next render sees the current Slack step.
+            from courses.services.learner_state import bump_learner_state
+
+            bump_learner_state(user_ids=[membership.user_id for membership in presence_changes])
         state.last_success_at = timezone.now()
         state.save(update_fields=["last_success_at"])
     return counts

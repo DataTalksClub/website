@@ -1,0 +1,857 @@
+"""One shared read of a learner's own rows (intake 4f405218).
+
+A signed-in render of the course (family) page, a cohort page, a lesson page
+or a homework page used to read the learner's own rows in 5-7 separate
+statements (enrollments, registrations, invite code, Slack flag, homework and
+project submissions, read lessons).  This module serves them all from one
+value in the default cache (Redis in production), built once per learner and
+keyed by version stamps, so a warm render costs no per-learner statement.
+
+The value holds plain snapshots (small dataclasses), never model instances:
+a snapshot has no ``save`` or ``delete``, so a missed mutation site fails
+loudly instead of writing stale rows.  See
+``_docs/architecture/learner-state-value.md`` for the full design note: every
+row held, every writer that must bump a stamp, and how each is covered.
+"""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+from django.core.cache import caches
+from django.db import transaction
+from django.db.models import Q
+
+logger = logging.getLogger(__name__)
+
+#: Bump when the shape of the value changes.
+LEARNER_STATE_VERSION = 1
+#: Seconds a built value is served; the backstop for writes that send no
+#: signal and get no explicit bump.  Every covered write bumps the reader's
+#: stamps at once (and again on commit), so the TTL is only a safety net.
+LEARNER_STATE_TTL_SECONDS = 60
+#: Stamp keys outlive any entry; a lost stamp only costs one miss.
+_LEARNER_STAMP_TIMEOUT = 7 * 24 * 3600
+_KEY_PREFIX = "learner-state"
+_NOEMAIL = "noemail"
+
+
+# -- snapshots -----------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class EnrollmentSnapshot:
+    """One enrollment, with the cohort fields the pages read off it."""
+
+    id: int
+    course_id: int
+    family_id: int | None
+    delivery_mode: str
+    visible: bool
+    year: int | None
+    identifier: str
+    start_date: Any
+    end_date: Any
+    finished: bool
+    total_score: int
+    certificate_url: str | None
+    disable_learning_in_public: bool
+    course_slug: str = ""
+    family_slug: str = ""
+
+    @property
+    def pk(self) -> int:
+        return self.id
+
+    @property
+    def course(self) -> Any:
+        """The cohort namespace, shaped like the ``enrollment.course`` rows readers use."""
+
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            pk=self.course_id,
+            slug=self.course_slug,
+            identifier=self.identifier,
+            visible=self.visible,
+            delivery_mode=self.delivery_mode,
+            finished=self.finished,
+            start_date=self.start_date,
+            end_date=self.end_date,
+            year=self.year,
+            course_id=self.family_id,
+            course=SimpleNamespace(slug=self.family_slug),
+        )
+
+
+@dataclass(slots=True)
+class RegistrationSnapshot:
+    """One registration, with the campaign/cohort fields the pages read off it."""
+
+    id: int
+    user_id: int | None
+    campaign_id: int
+    course_id: int | None
+    course_slug: str
+    course_title: str
+    course_identifier: str
+    course_requires_approval: bool
+    family_slug: str
+    campaign_slug: str
+    campaign_title: str
+    campaign_current_course_id: int | None
+    campaign_requires_approval: bool
+    status: str
+    email_confirmed: bool
+    email: str
+    email_normalized: str
+    accepted_newsletter: bool
+    referred_by_id: int | None
+    created_at: Any
+    rollover: bool = False
+
+    @property
+    def pk(self) -> int:
+        return self.id
+
+    @property
+    def confirmation_management_token(self) -> str:
+        from courses.registration_confirmation import management_token
+
+        return management_token(self)
+
+    @property
+    def course(self) -> Any:
+        """The cohort namespace, shaped like the ``registration.course`` rows readers use.
+
+        ``None`` when the registration names no cohort, exactly like the model
+        (so ``registration.course or campaign.current_course`` keeps working).
+        """
+
+        from types import SimpleNamespace
+
+        if self.course_id is None:
+            return None
+        return SimpleNamespace(
+            pk=self.course_id,
+            slug=self.course_slug,
+            title=self.course_title,
+            identifier=self.course_identifier,
+            requires_registration_approval=self.course_requires_approval,
+            course=SimpleNamespace(slug=self.family_slug),
+        )
+
+    @property
+    def campaign(self) -> Any:
+        """The campaign namespace, shaped like the ``registration.campaign`` rows readers use."""
+
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            pk=self.campaign_id,
+            slug=self.campaign_slug,
+            title=self.campaign_title,
+            current_course_id=self.campaign_current_course_id,
+            requires_approval=self.campaign_requires_approval,
+        )
+
+
+@dataclass(slots=True)
+class SubmissionSnapshot:
+    """One homework submission: the summary the rows and the rail read."""
+
+    id: int
+    homework_id: int
+    student_id: int | None
+    submitted_at: Any
+    total_score: int
+    questions_score: int
+    faq_score: int
+    learning_in_public_score: int
+    homework_link: str | None
+    time_spent_lectures: float | None
+    time_spent_homework: float | None
+    problems_comments: str
+    faq_contribution_url: str | None
+    learning_in_public_links: Any
+    #: The decorated row, set by the row decorators (never stored).
+    homework: Any = None
+
+    @property
+    def pk(self) -> int:
+        return self.id
+
+
+@dataclass(slots=True)
+class ProjectSubmissionSnapshot:
+    """One project submission: the summary the rows and the rail read."""
+
+    id: int
+    project_id: int
+    submitted_at: Any
+    total_score: Any
+    passed: bool
+    #: The peer-review count, merged live at render (other learners' rows).
+    completed_reviews_count: int = 0
+    #: The decorated row, set by the row decorators (never stored).
+    project: Any = None
+    volunteer_review_only: bool = False
+
+    @property
+    def pk(self) -> int:
+        return self.id
+
+
+@dataclass(slots=True)
+class AnswerSnapshot:
+    question_id: int
+    answer_text: str | None
+    is_correct: bool
+
+
+@dataclass(slots=True)
+class DraftSnapshot:
+    id: int | None
+    assignment_key: str
+    answers: Any
+    final_fields: Any
+    revision: int
+    token: Any
+
+    @property
+    def pk(self) -> int | None:
+        return self.id
+
+
+@dataclass(slots=True)
+class LearnerState:
+    """One learner's own rows, as the course/cohort/lesson/homework pages read them."""
+
+    user_id: int
+    email: str
+    enrollments: tuple[EnrollmentSnapshot, ...] = ()
+    registrations: tuple[RegistrationSnapshot, ...] = ()
+    invite_code: str | None = None
+    slack_joined: bool = False
+    submissions: dict[int, SubmissionSnapshot] = field(default_factory=dict)
+    project_submissions: dict[int, ProjectSubmissionSnapshot] = field(default_factory=dict)
+    answers: dict[int, tuple[AnswerSnapshot, ...]] = field(default_factory=dict)
+    drafts: dict[str, DraftSnapshot] = field(default_factory=dict)
+    read_units: tuple[int, ...] = ()
+    #: The learner's read shared lessons as ``{lesson id: module id}``.
+    read_lessons: dict[int, int] = field(default_factory=dict)
+
+
+# -- keys ----------------------------------------------------------------------
+
+
+def _user_stamp_key(user_id: Any) -> str:
+    return f"{_KEY_PREFIX}:user:{user_id}"
+
+
+def _email_stamp_key(email: str) -> str:
+    return f"{_KEY_PREFIX}:email:{email or _NOEMAIL}"
+
+
+def _entry_key(user_id: Any) -> str:
+    return f"{_KEY_PREFIX}:v{LEARNER_STATE_VERSION}:{user_id}"
+
+
+def _normalized_email(user: Any) -> str:
+    return str(getattr(user, "email", "") or "").strip().lower()
+
+
+# -- invalidation ---------------------------------------------------------------
+
+
+def _backend() -> Any:
+    return caches["default"]
+
+
+def bump_learner_state(
+    *,
+    user_ids: Any = (),
+    emails: Any = (),
+) -> None:
+    """Replace the version stamps of these learners (and emails), now and on commit.
+
+    Fail-open: a cache outage must never fail the writer.  Every covered
+    signal-less write (bulk scoring, imports, queryset updates, draft saves)
+    calls this with the affected ids; instance writes are covered by the
+    receivers connected in :func:`connect_learner_state_invalidation`.
+    """
+
+    ids = {int(item) for item in user_ids or () if item is not None}
+    mails = {str(item).strip().lower() for item in emails or () if str(item).strip()}
+    if not ids and not mails:
+        return
+
+    def _bump() -> None:
+        try:
+            backend = _backend()
+            mapping = {
+                **{_user_stamp_key(uid): uuid.uuid4().hex for uid in ids},
+                **{_email_stamp_key(mail): uuid.uuid4().hex for mail in mails},
+            }
+            backend.set_many(mapping, _LEARNER_STAMP_TIMEOUT)
+        except Exception:
+            logger.warning("learner state stamp bump failed", exc_info=True)
+
+    _bump()
+    try:
+        if transaction.get_connection().in_atomic_block:
+            transaction.on_commit(_bump)
+    except Exception:
+        logger.warning("learner state stamp on-commit bump failed", exc_info=True)
+
+
+def bump_learner_for_user(user: Any) -> None:
+    """Bump the stamps of one account (a draft save, a read toggle, a test helper)."""
+
+    if user is None or getattr(user, "pk", None) is None:
+        return
+    bump_learner_state(user_ids=[user.pk], emails=[_normalized_email(user)])
+
+
+# -- build ----------------------------------------------------------------------
+
+
+def _build_state(user: Any, email: str) -> LearnerState:
+    """Read every row the value holds for ``user`` (a cold miss costs ~10 statements)."""
+
+    from courses.models.cohort import CourseRegistration, Enrollment
+    from courses.models.homework import Answer, Submission
+    from courses.models.invite import InviteCode
+    from courses.models.project import ProjectSubmission
+
+    enrollments = tuple(
+        EnrollmentSnapshot(
+            id=row.pk,
+            course_id=row.course_id,
+            family_id=row.course.course_id if row.course_id else None,
+            delivery_mode=row.course.delivery_mode,
+            visible=row.course.visible,
+            year=row.course.year,
+            identifier=row.course.identifier,
+            start_date=row.course.start_date,
+            end_date=row.course.end_date,
+            finished=row.course.finished,
+            total_score=row.total_score,
+            certificate_url=row.certificate_url,
+            disable_learning_in_public=row.disable_learning_in_public,
+            course_slug=row.course.slug,
+            family_slug=row.course.course.slug if row.course_id and row.course.course_id else "",
+        )
+        for row in Enrollment.objects.filter(student=user)
+        .select_related("course", "course__course")
+        .order_by("-course__year", "-course_id")
+    )
+    registrations = tuple(
+        RegistrationSnapshot(
+            id=row.pk,
+            user_id=row.user_id,
+            campaign_id=row.campaign_id,
+            course_id=row.course_id,
+            course_slug=row.course.slug if row.course_id else "",
+            course_title=row.course.title if row.course_id else "",
+            course_identifier=row.course.identifier if row.course_id else "",
+            course_requires_approval=bool(
+                row.course_id and row.course.requires_registration_approval
+            ),
+            family_slug=row.course.course.slug if row.course_id and row.course.course_id else "",
+            campaign_slug=row.campaign.slug,
+            campaign_title=row.campaign.title,
+            campaign_current_course_id=row.campaign.current_course_id,
+            campaign_requires_approval=row.campaign.requires_approval,
+            status=row.status,
+            email_confirmed=row.email_confirmed,
+            email=row.email,
+            email_normalized=row.email_normalized,
+            accepted_newsletter=row.accepted_newsletter,
+            referred_by_id=row.referred_by_id,
+            created_at=row.created_at,
+            rollover=row.rollover,
+        )
+        for row in CourseRegistration.objects.filter(
+            Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
+        )
+        .select_related("campaign", "course", "course__course")
+        .order_by("-updated_at", "-pk")
+    )
+    invite_code = InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
+    slack_joined = _read_slack_flag(user)
+    submissions: dict[int, SubmissionSnapshot] = {}
+    answers: dict[int, tuple[AnswerSnapshot, ...]] = {}
+    submission_rows = list(Submission.objects.filter(student=user).order_by("id"))
+    for row in submission_rows:
+        submissions.setdefault(
+            row.homework_id,
+            SubmissionSnapshot(
+                id=row.pk,
+                homework_id=row.homework_id,
+                student_id=row.student_id,
+                submitted_at=row.submitted_at,
+                total_score=row.total_score,
+                questions_score=row.questions_score,
+                faq_score=row.faq_score,
+                learning_in_public_score=row.learning_in_public_score,
+                homework_link=row.homework_link,
+                time_spent_lectures=row.time_spent_lectures,
+                time_spent_homework=row.time_spent_homework,
+                problems_comments=row.problems_comments or "",
+                faq_contribution_url=row.faq_contribution_url,
+                learning_in_public_links=row.learning_in_public_links,
+            ),
+        )
+    if submission_rows:
+        by_submission: dict[int, list[AnswerSnapshot]] = {}
+        for answer in Answer.objects.filter(
+            submission__in=[row.pk for row in submission_rows]
+        ).order_by("id"):
+            by_submission.setdefault(answer.submission_id, []).append(
+                AnswerSnapshot(
+                    question_id=answer.question_id,
+                    answer_text=answer.answer_text,
+                    is_correct=answer.is_correct,
+                )
+            )
+        answers = {sid: tuple(rows) for sid, rows in by_submission.items()}
+    project_submissions = {
+        row.project_id: ProjectSubmissionSnapshot(
+            id=row.pk,
+            project_id=row.project_id,
+            submitted_at=row.submitted_at,
+            total_score=row.total_score,
+            passed=row.passed,
+            volunteer_review_only=row.volunteer_review_only,
+        )
+        for row in ProjectSubmission.objects.filter(student=user).order_by("id")
+    }
+    drafts = {
+        row.assignment_key: DraftSnapshot(
+            id=row.pk,
+            assignment_key=row.assignment_key,
+            answers=row.answers,
+            final_fields=row.final_fields,
+            revision=row.revision,
+            token=row.token,
+        )
+        for row in _draft_rows(user)
+    }
+    read_units = tuple(_unit_read_ids(user))
+    read_lessons = _lesson_read_ids(user)
+    return LearnerState(
+        user_id=user.pk,
+        email=email,
+        enrollments=enrollments,
+        registrations=registrations,
+        invite_code=invite_code,
+        slack_joined=slack_joined,
+        submissions=submissions,
+        project_submissions=project_submissions,
+        answers=answers,
+        drafts=drafts,
+        read_units=read_units,
+        read_lessons=read_lessons,
+    )
+
+
+def _read_slack_flag(user: Any) -> bool:
+    """Whether the account is in Slack or has a live request to join it.
+
+    The same rows ``courses.views.cohort_setup.has_joined_or_requested_slack``
+    reads, as the value's one bool.
+    """
+
+    from django.contrib.auth import get_user_model
+    from django.db.models import Q
+
+    return (
+        get_user_model()
+        ._default_manager.filter(pk=user.pk)
+        .filter(
+            Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
+            | Q(application__state__in=("pending", "approved", "joined"))
+        )
+        .exists()
+    )
+
+
+def _draft_rows(user: Any) -> list[Any]:
+    from community_base.homework_steps.models import HomeworkDraft
+
+    return list(HomeworkDraft.objects.filter(user=user))
+
+
+def _unit_read_ids(user: Any) -> list[int]:
+    from courses.models.curriculum import UnitReadState
+
+    return list(UnitReadState.objects.filter(user=user).values_list("unit_id", flat=True))
+
+
+def _lesson_read_ids(user: Any) -> dict[int, int]:
+    from courses.models.shared_curriculum import SharedLessonReadState
+
+    return dict(
+        SharedLessonReadState.objects.filter(
+            user=user,
+            shared_lesson__published=True,
+            shared_lesson__retired_at__isnull=True,
+        ).values_list("shared_lesson_id", "shared_lesson__module_id")
+    )
+
+
+# -- read ------------------------------------------------------------------------
+
+
+_MEMO_KEY = ("courses.learner_state", "state")
+
+
+def learner_value_active() -> bool:
+    """Whether this request serves the shared learner value.
+
+    Only ``GET``/``HEAD`` (which bind a read path in ``core.request_cache``)
+    read the shared value: ``POST`` and friends keep the live reads their
+    write paths — and their query budgets — were built on, and a request that
+    wrote reads live through :func:`get_learner_state` as well.
+    """
+
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+
+    memo = current_memo()
+    return memo is not None and memo.get(READ_PATH_MEMO_KEY) is not None
+
+
+def built_learner_state(user: Any) -> LearnerState | None:
+    """The request's learner value, if it was already built, else ``None``.
+
+    Single-bit readers (the member home's Slack checklist item) take the
+    value when a previous read in the same request built it, and keep their
+    one live query otherwise, instead of building the whole value for one
+    flag.
+    """
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None:
+        return None
+    held = memo.get(_MEMO_KEY)
+    if held is not None and (
+        not getattr(user, "is_authenticated", False) or held.user_id != user.pk
+    ):
+        return None
+    return held
+
+
+def get_learner_state(user: Any) -> LearnerState | None:
+    """One learner's own rows, shared across the request and across workers.
+
+    ``None`` for anonymous readers.  Outside a request (or once the request
+    has written) the rows are read live and nothing is stored, so a request
+    that wrote never serves — and never stores — a stale value.
+    """
+
+    if not getattr(user, "is_authenticated", False) or getattr(user, "pk", None) is None:
+        return None
+    from core.db_router import request_has_written
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+
+    memo = current_memo()
+    if memo is None or memo.get(READ_PATH_MEMO_KEY) is None:
+        # Outside a request, or on a request that may write (only ``GET`` and
+        # ``HEAD`` bind a read path): read live and store nothing, so a
+        # request that wrote never serves — or stores — a stale value.
+        return _build_state(user, _normalized_email(user))
+    held = memo.get(_MEMO_KEY)
+    if held is not None:
+        if request_has_written():
+            fresh = _build_state(user, _normalized_email(user))
+            memo[_MEMO_KEY] = fresh
+            return fresh
+        return held
+    if request_has_written():
+        return _build_state(user, _normalized_email(user))
+    state = _read_or_build(user)
+    memo[_MEMO_KEY] = state
+    return state
+
+
+def _read_or_build(user: Any) -> LearnerState:
+    email = _normalized_email(user)
+    user_key = _user_stamp_key(user.pk)
+    email_key = _email_stamp_key(email)
+    backend = _backend()
+    try:
+        found = backend.get_many([user_key, email_key, _entry_key(user.pk)])
+    except Exception:
+        logger.warning("learner state read failed", exc_info=True)
+        found = {}
+    user_stamp, email_stamp = found.get(user_key), found.get(email_key)
+    entry = found.get(_entry_key(user.pk))
+    if (
+        isinstance(entry, dict)
+        and entry.get("user_id") == user.pk
+        and entry.get("user_stamp") == user_stamp
+        and entry.get("email_stamp") == email_stamp
+        and isinstance(entry.get("state"), LearnerState)
+    ):
+        return entry["state"]
+    state = _build_state(user, email)
+    from core.db_router import request_has_written
+
+    if request_has_written():
+        return state
+    try:
+        current = backend.get_many([user_key, email_key])
+    except Exception:
+        logger.warning("learner state stamp re-read failed", exc_info=True)
+        return state
+    if current.get(user_key) != user_stamp or current.get(email_key) != email_stamp:
+        # A write committed while the rows were read: they may predate it,
+        # so they are served once and never stored under the new stamps.
+        return state
+    try:
+        backend.set(
+            _entry_key(user.pk),
+            {
+                "user_id": user.pk,
+                "user_stamp": user_stamp,
+                "email_stamp": email_stamp,
+                "state": state,
+            },
+            LEARNER_STATE_TTL_SECONDS,
+        )
+    except Exception:
+        logger.warning("learner state store failed", exc_info=True)
+    return state
+
+
+# -- narrow accessors -------------------------------------------------------------
+#
+# One accessor per consumer group, so the pages below read the value without
+# knowing its shape.  Each returns plain snapshots (never model instances).
+
+
+def learner_enrollments(user: Any) -> tuple[EnrollmentSnapshot, ...]:
+    state = get_learner_state(user)
+    return state.enrollments if state is not None else ()
+
+
+def learner_registrations(user: Any) -> tuple[RegistrationSnapshot, ...]:
+    state = get_learner_state(user)
+    return state.registrations if state is not None else ()
+
+
+def learner_invite_code(user: Any) -> str | None:
+    state = get_learner_state(user)
+    return state.invite_code if state is not None else None
+
+
+def learner_slack_joined(user: Any) -> bool:
+    state = get_learner_state(user)
+    return state.slack_joined if state is not None else False
+
+
+def learner_submissions(user: Any) -> dict[int, SubmissionSnapshot]:
+    state = get_learner_state(user)
+    return dict(state.submissions) if state is not None else {}
+
+
+def learner_project_submissions(user: Any) -> dict[int, ProjectSubmissionSnapshot]:
+    state = get_learner_state(user)
+    return dict(state.project_submissions) if state is not None else {}
+
+
+def learner_answers(user: Any) -> dict[int, tuple[AnswerSnapshot, ...]]:
+    state = get_learner_state(user)
+    return dict(state.answers) if state is not None else {}
+
+
+def learner_drafts(user: Any) -> dict[str, DraftSnapshot]:
+    state = get_learner_state(user)
+    return dict(state.drafts) if state is not None else {}
+
+
+def learner_read_units(user: Any) -> frozenset[int]:
+    state = get_learner_state(user)
+    return frozenset(state.read_units) if state is not None else frozenset()
+
+
+def learner_read_lessons(user: Any) -> dict[int, int]:
+    """The learner's read shared lessons as ``{lesson id: module id}``."""
+
+    state = get_learner_state(user)
+    return dict(state.read_lessons) if state is not None else {}
+
+
+# -- write receivers ---------------------------------------------------------------
+
+
+def _bump_for_registration(instance: Any) -> None:
+    user_ids = [getattr(instance, "user_id", None)]
+    referred_by_id = getattr(instance, "referred_by_id", None)
+    if referred_by_id is not None:
+        inviter_user_id = _inviter_user_id(referred_by_id)
+        if inviter_user_id is not None:
+            user_ids.append(inviter_user_id)
+    bump_learner_state(
+        user_ids=user_ids,
+        emails=[getattr(instance, "email_normalized", "") or ""],
+    )
+
+
+def _inviter_user_id(referred_by_id: Any) -> int | None:
+    try:
+        from courses.models.cohort import CourseRegistration
+
+        return (
+            CourseRegistration.objects.filter(pk=referred_by_id)
+            .values_list("user_id", flat=True)
+            .first()
+        )
+    except Exception:
+        logger.warning("learner state inviter lookup failed", exc_info=True)
+        return None
+
+
+def _bump_for_answer(instance: Any) -> None:
+    student_id = _submission_student_id(getattr(instance, "submission_id", None))
+    bump_learner_state(user_ids=[student_id])
+
+
+def _submission_student_id(submission_id: Any) -> int | None:
+    try:
+        from courses.models.homework import Submission
+
+        return (
+            Submission.objects.filter(pk=submission_id).values_list("student_id", flat=True).first()
+        )
+    except Exception:
+        logger.warning("learner state submission lookup failed", exc_info=True)
+        return None
+
+
+def _bump_for_user(instance: Any, **kwargs: Any) -> None:
+    # ``update_last_login`` (and any other single-field save that touches
+    # nothing the value holds) must not retire the learner's entry: only an
+    # email change -- or a full save, or a delete -- moves the stamps.
+    update_fields = kwargs.get("update_fields") or ()
+    if update_fields and "email" not in update_fields:
+        return
+    bump_learner_state(user_ids=[getattr(instance, "pk", None)])
+
+
+#: Campaign columns embedded in the learner value.  A campaign save that
+#: names none of these (``update_fields``) moves no learner stamp.
+_CAMPAIGN_WATCHED_FIELDS = frozenset(
+    {
+        "current_course",
+        "current_course_id",
+        "requires_approval",
+    }
+)
+
+
+def _bump_for_campaign(instance: Any, **kwargs: Any) -> None:
+    """A campaign write moves every registration on it: bump those learners."""
+
+    update_fields = kwargs.get("update_fields") or ()
+    if update_fields and not (_CAMPAIGN_WATCHED_FIELDS & set(update_fields)):
+        # A title/marketing save: the shared value holds none of it.
+        return
+    try:
+        from courses.models.cohort import CourseRegistration
+
+        rows = list(
+            CourseRegistration.objects.filter(campaign_id=instance.pk).values_list(
+                "user_id", "email_normalized"
+            )
+        )
+    except Exception:
+        logger.warning("learner state campaign lookup failed", exc_info=True)
+        return
+    bump_learner_state(
+        user_ids=[user_id for user_id, _ in rows],
+        emails=[email for _, email in rows],
+    )
+
+
+_RECEIVERS: tuple[tuple[str, str, str | None], ...] = (
+    # (app label, model name, field holding the learner's id, or None when
+    # the row needs its own handler below).
+    ("courses", "Enrollment", "student_id"),
+    ("courses", "CourseRegistration", None),
+    ("courses", "InviteCode", "user_id"),
+    ("courses", "Submission", "student_id"),
+    ("courses", "Answer", None),
+    ("courses", "ProjectSubmission", "student_id"),
+    ("courses", "UnitReadState", "user_id"),
+    ("courses", "SharedLessonReadState", "user_id"),
+    ("cb_homework_steps", "HomeworkDraft", "user_id"),
+    ("slack_access", "Membership", "user_id"),
+    ("slack_access", "Application", "user_id"),
+)
+
+#: Rows needing more than their own user id to find the affected learners.
+_SPECIAL_HANDLERS: dict[str, Any] = {
+    "CourseRegistration": _bump_for_registration,
+    "Answer": _bump_for_answer,
+}
+
+#: Every model the receivers watch, with its learner-id field and its special
+#: handler (``None`` when the field suffices).  Keyed by the model itself so
+#: the module-level receiver below — which the signals hold weakly, like
+#: ``member_home_cache`` — never depends on a loop-local closure.
+_MODEL_HANDLERS: dict[Any, tuple[str | None, Any]] = {}
+
+
+def _on_learner_row_write(sender: Any, instance: Any, **kwargs: Any) -> None:
+    del kwargs
+    entry = _MODEL_HANDLERS.get(sender)
+    if entry is None:
+        return
+    user_field, special = entry
+    if special is not None:
+        special(instance)
+    elif user_field is not None:
+        bump_learner_state(user_ids=[getattr(instance, user_field, None)])
+
+
+def connect_learner_state_invalidation() -> None:
+    """Bump learner stamps on every instance write to a row the value holds."""
+
+    from django.apps import apps
+    from django.contrib.auth import get_user_model
+    from django.db.models.signals import post_delete, post_save
+
+    for app_label, model_name, user_field in _RECEIVERS:
+        try:
+            model = apps.get_model(app_label, model_name)
+        except LookupError:
+            continue
+        _MODEL_HANDLERS[model] = (user_field, _SPECIAL_HANDLERS.get(model_name))
+        for signal in (post_save, post_delete):
+            signal.connect(
+                _on_learner_row_write,
+                sender=model,
+                dispatch_uid=f"learner-state:{signal is post_save}:{app_label}.{model_name}",
+            )
+    user_model = get_user_model()
+    for signal in (post_save, post_delete):
+        signal.connect(
+            _bump_for_user,
+            sender=user_model,
+            dispatch_uid=f"learner-state:{signal is post_save}:user",
+        )
+    from courses.models.cohort import RegistrationCampaign
+
+    for signal in (post_save, post_delete):
+        signal.connect(
+            _bump_for_campaign,
+            sender=RegistrationCampaign,
+            dispatch_uid=f"learner-state:{signal is post_save}:campaign",
+        )

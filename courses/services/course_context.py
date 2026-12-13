@@ -68,11 +68,31 @@ def resolve_delivery_context(request: HttpRequest, course: Course) -> DeliveryCo
     enrolled_cohorts: list[Cohort] = []
     enrollment_by_cohort: dict[int, Enrollment] = {}
     if authenticated:
-        for enrollment in Enrollment.objects.filter(
-            student=request.user, course__course=course
-        ).select_related("course"):
-            enrolled_cohorts.append(enrollment.course)
-            enrollment_by_cohort[enrollment.course_id] = enrollment
+        from courses.services.learner_state import learner_enrollments, learner_value_active
+
+        if learner_value_active():
+            # The learner's rows come from the shared value; only the enrolled
+            # cohort rows (public) are read here.
+            snapshots = [
+                row for row in learner_enrollments(request.user) if row.family_id == course.pk
+            ]
+            if snapshots:
+                by_id = {
+                    cohort.pk: cohort
+                    for cohort in Cohort.objects.filter(pk__in=[row.course_id for row in snapshots])
+                }
+                for row in snapshots:
+                    cohort = by_id.get(row.course_id)
+                    if cohort is None:
+                        continue
+                    enrolled_cohorts.append(cohort)
+                    enrollment_by_cohort[row.course_id] = row
+        else:
+            for enrollment in Enrollment.objects.filter(
+                student=request.user, course__course=course
+            ).select_related("course"):
+                enrolled_cohorts.append(enrollment.course)
+                enrollment_by_cohort[enrollment.course_id] = enrollment
     has_multiple_enrollments = len(enrolled_cohorts) > 1
 
     def resolved(cohort: Cohort | None, source: ContextSource) -> DeliveryContext:

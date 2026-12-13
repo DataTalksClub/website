@@ -370,22 +370,45 @@ class SignedInHomeworkLandingReadsTests(HomeworkDetailViewTestBase):
         self.assertEqual(response.status_code, 200)
         return response, _app_queries(captured)
 
+    def _cold_landing(self) -> tuple[Any, list[str]]:
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.homework_url())
+        self.assertEqual(response.status_code, 200)
+        return response, _app_queries(captured)
+
+    def assert_builds_each_learner_row_once(self, queries: list[str]) -> None:
+        """The cold render behind the shared value reads every learner table once."""
+
+        self.assertLessEqual(_reads_of(queries, "courses_submission"), 1)
+        self.assertLessEqual(_reads_of(queries, "courses_enrollment"), 1)
+        self.assertLessEqual(_reads_of(queries, "cb_homework_steps_homeworkdraft"), 1)
+        self.assertLessEqual(_reads_of(queries, "courses_projectsubmission"), 1)
+        self.assertLessEqual(_reads_of(queries, "courses_courseregistration"), 1)
+
     def assert_reads_each_learner_row_once(self, queries: list[str]) -> None:
-        self.assertEqual(_reads_of(queries, "courses_submission"), 1)
-        self.assertEqual(_reads_of(queries, "courses_enrollment"), 1)
-        self.assertEqual(_reads_of(queries, "cb_homework_steps_homeworkdraft"), 1)
+        """The warm render serves every learner row from the shared value: no learner SQL."""
+
+        self.assertEqual(_reads_of(queries, "courses_submission"), 0)
+        self.assertEqual(_reads_of(queries, "courses_enrollment"), 0)
+        self.assertEqual(_reads_of(queries, "cb_homework_steps_homeworkdraft"), 0)
+        self.assertEqual(_reads_of(queries, "courses_projectsubmission"), 0)
+        self.assertEqual(_reads_of(queries, "courses_courseregistration"), 0)
+        self.assertEqual(_reads_of(queries, "courses_invitecode"), 0)
+        self.assertEqual(_reads_of(queries, "courses_answer"), 0)
         self.assertEqual(_reads_of(queries, "courses_question"), 0)
 
     def test_closed_landing_reads_each_row_once(self) -> None:
         self.homework.state = HomeworkState.CLOSED.value
         self.homework.save()
 
+        _, cold = self._cold_landing()
+        self.assert_builds_each_learner_row_once(cold)
         response, queries = self._warm_landing()
 
         self.assert_reads_each_learner_row_once(queries)
-        # 12 before intake a3e1ee17: Submission x3, Enrollment x2, Question,
-        # draft x2, on top of session, user, registration and campaign.
-        self.assertLessEqual(len(queries), 7, queries)
+        # 12 before intake a3e1ee17, 7 with per-row reads (intake 8885c3d4):
+        # the warm render keeps session, user and the questions row.
+        self.assertLessEqual(len(queries), 4, queries)
         self.assertTemplateUsed(response, "homework/homework.html")
         self.assertEqual(response.context["homework_state"].value, "closed_not_submitted")
         self.assertContains(response, 'data-homework-state="closed_not_submitted"')
@@ -394,10 +417,12 @@ class SignedInHomeworkLandingReadsTests(HomeworkDetailViewTestBase):
         self.homework.state = HomeworkState.SCORED.value
         self.homework.save()
 
+        _, cold = self._cold_landing()
+        self.assert_builds_each_learner_row_once(cold)
         response, queries = self._warm_landing()
 
         self.assert_reads_each_learner_row_once(queries)
-        self.assertLessEqual(len(queries), 7, queries)
+        self.assertLessEqual(len(queries), 4, queries)
         self.assertEqual(response.context["homework_state"].value, "closed_not_submitted")
 
     def test_preloaded_state_matches_a_fresh_read(self) -> None:
@@ -425,8 +450,7 @@ class SignedInHomeworkLandingReadsTests(HomeworkDetailViewTestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assert_reads_each_learner_row_once(queries)
-        self.assertEqual(_reads_of(queries, "courses_answer"), 1)
-        self.assertLessEqual(len(queries), 8, queries)
+        self.assertLessEqual(len(queries), 4, queries)
 
 
 class ProjectPageViewDoesNotEnrollTests(ProjectViewTestBase):
@@ -845,9 +869,12 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
 
         self.assertEqual(response.status_code, 200)
         queries = _app_queries(captured)
-        self.assertEqual(_reads_of(queries, "courses_enrollment"), 1, queries)
-        self.assertEqual(_reads_of(queries, "courses_submission"), 1, queries)
-        self.assertEqual(_reads_of(queries, "cb_homework_steps_homeworkdraft"), 1, queries)
+        # The learner's rows come from the shared value: no per-learner
+        # statement on a warm render (the value subsumes the viewer snapshot
+        # this test pinned before, intake 4f405218).
+        self.assertEqual(_reads_of(queries, "courses_enrollment"), 0, queries)
+        self.assertEqual(_reads_of(queries, "courses_submission"), 0, queries)
+        self.assertEqual(_reads_of(queries, "cb_homework_steps_homeworkdraft"), 0, queries)
         self.assertEqual(_reads_of(queries, "courses_question"), 0, queries)
         rail = response.context["rail"]
         self.assertIsNotNone(rail)

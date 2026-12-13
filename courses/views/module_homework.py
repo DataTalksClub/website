@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field, replace
+from typing import Any
 
 from community_base.homework_steps.models import HomeworkDraft
 from community_base.homework_steps.services import (
@@ -46,6 +47,11 @@ from courses.models import CohortSharedModule, Course, Enrollment, SharedLesson,
 from courses.models.homework import Answer, Homework, Question, Submission
 from courses.registration_wall import registration_wall_blocks_user
 from courses.services.enrollment_flags import learning_in_public_disabled
+from courses.services.learner_state import (
+    DraftSnapshot,
+    EnrollmentSnapshot,
+    SubmissionSnapshot,
+)
 from courses.services.module_homework import (
     BLOCKED,
     CLOSEST_MATCH_NOTE,
@@ -125,18 +131,18 @@ class EmbeddedHomework:
     placement: CohortSharedModule
     mode: str
     rows: list[QuestionRow]
-    draft: HomeworkDraft | None = None
+    draft: HomeworkDraft | DraftSnapshot | None = None
     assignment: Assignment | None = None
     final_fields: list[dict[str, object]] = field(default_factory=list)
     learning_in_public: dict[str, object] | None = None
-    submission: Submission | None = None
+    submission: Submission | SubmissionSnapshot | None = None
     sections: HomeworkSections = field(default_factory=HomeworkSections)
     #: Rows already read for a signed-in reader, handed to the rail's
     #: ``learner_homework_state`` so it reads none of them again (intake
     #: 2a615bbd).  ``None`` means "not read".
-    enrollment: Enrollment | None = None
+    enrollment: Enrollment | EnrollmentSnapshot | None = None
     full_questions: list[Question] | None = None
-    answers: list[Answer] | None = None
+    answers: list[Any] | None = None
 
     @property
     def cohort(self):
@@ -289,6 +295,14 @@ def _reader_draft(request: HttpRequest, assignment: Assignment) -> HomeworkDraft
 
     token = _posted_token(request) if request.method == "POST" else None
     if token is None:
+        from courses.services.learner_state import learner_value_active
+
+        if learner_value_active():
+            from courses.services.learner_state import learner_drafts
+
+            held = learner_drafts(request.user).get(assignment.key)
+            if held is not None:
+                return held
         return draft_for_read(request.user, assignment)
     return draft_for_first_write(request.user, assignment, token)
 
@@ -362,7 +376,15 @@ def _embedded_homework(
             mode=PUBLIC,
             rows=[QuestionRow(question=question) for question in questions],
         )
-    submission = Submission.objects.filter(homework=homework, student=user).first()
+    from courses.services.learner_state import learner_value_active
+
+    submission: Any = None
+    if learner_value_active():
+        from courses.services.learner_state import learner_submissions
+
+        submission = learner_submissions(user).get(homework.pk)
+    else:
+        submission = Submission.objects.filter(homework=homework, student=user).first()
     mode = answer_mode(
         user,
         placement.cohort,
@@ -390,9 +412,15 @@ def _embedded_homework(
         )
     elif mode in {LIVE, SUBMITTED}:
         full = _full_questions(homework)
-        submission_answers = (
-            list(Answer.objects.filter(submission=submission)) if submission else []
-        )
+        submission_answers: list[Any] = []
+        if learner_value_active() and submission is not None:
+            from courses.services.learner_state import learner_answers
+
+            submission_answers = list(learner_answers(user).get(submission.pk, ()))
+        else:
+            submission_answers = (
+                list(Answer.objects.filter(submission=submission)) if submission else []
+            )
         assignment = _live_assignment(
             placement, homework, full, submission, found.enrollment, submission_answers
         )
@@ -764,6 +792,11 @@ def _save_posted(request: HttpRequest, found: EmbeddedHomework, draft: HomeworkD
             token=draft.token,
             draft=draft,
         )
+        # ``save_answer`` persists with a revision-guarded queryset ``update()``
+        # (no ``post_save``): bump the learner explicitly.
+        from courses.services.learner_state import bump_learner_for_user
+
+        bump_learner_for_user(request.user)
     if found.mode == LIVE and found.learning_in_public is not None:
         if LEARNING_IN_PUBLIC_KEY in request.POST:
             draft = save_answer(
@@ -775,6 +808,10 @@ def _save_posted(request: HttpRequest, found: EmbeddedHomework, draft: HomeworkD
                 token=draft.token,
                 draft=draft,
             )
+            # Revision-guarded ``update()``, no signal: bump explicitly.
+            from courses.services.learner_state import bump_learner_for_user
+
+            bump_learner_for_user(request.user)
     final_fields: tuple[FinalField, ...] = found.assignment.final_fields
     if (
         found.mode == LIVE
@@ -789,6 +826,9 @@ def _save_posted(request: HttpRequest, found: EmbeddedHomework, draft: HomeworkD
             token=draft.token,
             draft=draft,
         )
+        from courses.services.learner_state import bump_learner_for_user
+
+        bump_learner_for_user(request.user)
     return draft
 
 
@@ -943,6 +983,11 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     except ValidationError as error:
         return JsonResponse({"error": " ".join(error.messages)}, status=400)
+    from courses.services.learner_state import bump_learner_for_user
+
+    # ``save_answer`` persists with a revision-guarded queryset ``update()``
+    # (no ``post_save``): bump the learner explicitly.
+    bump_learner_for_user(request.user)
     return JsonResponse({"revision": draft.revision, "saved": True})
 
 

@@ -29,4 +29,8 @@ def set_unit_read_state(
         return True
 
     UnitReadState.objects.filter(user=user, unit=unit).delete()
+    # A queryset ``delete()`` sends no signal: the reader's entry drops now.
+    from courses.services.learner_state import bump_learner_for_user
+
+    bump_learner_for_user(user)
     return False

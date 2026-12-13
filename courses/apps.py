@@ -20,6 +20,7 @@ class CoursesConfig(AppConfig):
             scoring_jobs,
         )
         from courses.services.email_verification import on_account_email_confirmed
+        from courses.services.learner_state import connect_learner_state_invalidation
         from courses.services.member_home_cache import connect_member_home_invalidation
         from courses.versioned_cache import connect_versioned_cache_invalidation
 
@@ -27,4 +28,5 @@ class CoursesConfig(AppConfig):
             on_account_email_confirmed, dispatch_uid="courses.email_verification.account_link"
         )
         connect_member_home_invalidation()
+        connect_learner_state_invalidation()
         connect_versioned_cache_invalidation()

@@ -373,13 +373,16 @@ class SignedInLessonStatementTests(SharedWorldTestCase):
 
     def test_an_open_homework_reads_only_the_readers_own_rows(self) -> None:
         # A running cohort's homework adds the learner's submission and draft
-        # only: the questions are shared and the enrollment was already read.
+        # only: the questions are shared and the enrollment comes from the
+        # shared learner value, not a statement.
         path = self.lesson_url()
         self._statements(path)
         statements = self._statements(path)
         tables = [re.findall(r'FROM "([a-z0-9_]+)"', sql)[0] for sql in statements]
         self.assertNotIn("courses_question", tables, statements)
-        self.assertEqual(tables.count("courses_enrollment"), 1, statements)
+        self.assertNotIn("courses_enrollment", tables, statements)
+        self.assertNotIn("courses_submission", tables, statements)
+        self.assertNotIn("cb_homework_steps_homeworkdraft", tables, statements)
         self.assertLessEqual(len(statements), 6, statements)
 
     def test_a_lesson_edit_is_visible_on_the_next_request(self) -> None:

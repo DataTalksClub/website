@@ -100,6 +100,11 @@ def _persist_scored_homework_submissions(homework_id, submissions, answers):
     logger.info(f"Updating answers for homework {homework_id}")
     Answer.objects.bulk_update(answers, ["is_correct"])
 
+    # A ``bulk_update`` sends no signal: bump every scored learner explicitly.
+    from courses.services.learner_state import bump_learner_state
+
+    bump_learner_state(user_ids=[s.student_id for s in submissions])
+
 
 def _homework_scoring_batch(homework_id):
     submissions = Submission.objects.filter(homework__id=homework_id).select_related("enrollment")

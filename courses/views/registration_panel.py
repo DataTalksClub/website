@@ -145,16 +145,25 @@ def _form_data_for_session(request) -> dict:
     return data
 
 
-def _also_open(campaign, registration):
+def _also_open(campaign, registration, request_user=None):
     """Other courses open for registration, with a real start date.
 
     No application courses, no undated "next cohort" rows; the links keep
     the ``xsell-link`` source so attribution still works.
     """
 
+    from courses.services.learner_state import RegistrationSnapshot
+
+    if isinstance(registration, RegistrationSnapshot):
+        if request_user is not None and getattr(request_user, "pk", None) == registration.user_id:
+            account = request_user
+        else:
+            account = None
+    else:
+        account = registration.user
     items = cross_sell.suggestions(
         campaign,
-        user=registration.user,
+        user=account,
         email=registration.email_normalized,
     )
     return [item for item in items if item.start_date and item.one_click]
@@ -168,15 +177,38 @@ def _start_course_url(campaign) -> str:
     return reverse("cohort", kwargs=canonical_cohort_url_kwargs(campaign.current_course))
 
 
-def _self_paced_start_url(registration) -> str:
+def _self_paced_start_url(registration, campaign=None, user=None) -> str:
     if registration is None or registration.course_id is not None:
         return ""
     from courses.services import self_paced
+    from courses.services.learner_state import RegistrationSnapshot
 
-    enrollment = self_paced.self_paced_enrollment(registration)
-    if enrollment is None:
+    if isinstance(registration, RegistrationSnapshot):
+        # The shared value holds the enrollment: the same lookup as
+        # ``self_paced_enrollment``, with no statement.
+        if campaign is None or user is None or not user.is_authenticated:
+            return ""
+        family = self_paced.campaign_family(campaign)
+        if family is None:
+            return ""
+        from courses.services.learner_state import learner_enrollments
+
+        enrollment = next(
+            (
+                row
+                for row in learner_enrollments(user)
+                if row.family_id == family.pk
+                and row.delivery_mode == self_paced.DeliveryMode.SELF_PACED.value
+            ),
+            None,
+        )
+        if enrollment is None:
+            return ""
+        return self_paced.first_module_url(family, enrollment.course)
+    model_enrollment = self_paced.self_paced_enrollment(registration)
+    if model_enrollment is None:
         return ""
-    return self_paced.first_module_url(enrollment.course.course, enrollment.course)
+    return self_paced.first_module_url(model_enrollment.course.course, model_enrollment.course)
 
 
 def _cohort_label(campaign) -> str:
@@ -325,6 +357,30 @@ def _preset_intent(request, form, form_heading: str = "") -> str:
     return initial if initial in INTENTS else ""
 
 
+def _signed_in_registration(campaign, user):
+    """The reader's registration on ``campaign``, if it still counts.
+
+    Inside a request the shared learner value holds it (no statement); the
+    stale-row rule is the flow's own (``existing_registration``).  Read-only:
+    registration POSTs keep asking the flow, whose rows they save.
+    """
+
+    from core.request_cache import current_memo
+
+    if current_memo() is None:
+        return flow.existing_registration(campaign, user=user)
+    from courses.services.learner_state import learner_registrations
+    from courses.services.self_paced import is_stale_registration
+
+    found = next(
+        (row for row in learner_registrations(user) if row.campaign_id == campaign.pk),
+        None,
+    )
+    if found is not None and is_stale_registration(found, campaign):
+        return None
+    return found
+
+
 def _panel_state_unpreset(request, campaign) -> PanelState:
     user = request.user
     flash = (
@@ -333,7 +389,7 @@ def _panel_state_unpreset(request, campaign) -> PanelState:
         else ""
     )
     if user.is_authenticated:
-        registration = flow.existing_registration(campaign, user=user)
+        registration = _signed_in_registration(campaign, user)
         if registration is not None:
             return PanelState(
                 "done",
@@ -456,7 +512,7 @@ def registration_panel_context(
     public_count = public_course_registration_count(campaign)
     signup_count = public_count.count if public_count is not None else None
     registration = panel.registration
-    also_open = _also_open(campaign, registration) if registration else []
+    also_open = _also_open(campaign, registration, user) if registration else []
     cross_sell.record_impression(request, campaign, also_open)
     review = isinstance(form, CourseRegistrationForm) and getattr(form, "profile_review", False)
     identity = authenticated_registration_identity(user) if user.is_authenticated else {}
@@ -513,7 +569,9 @@ def registration_panel_context(
         ),
         "registration_start_course_url": _start_course_url(campaign),
         # A "next cohort" registration that started self-paced: "Start module 1".
-        "registration_self_paced_start_url": _self_paced_start_url(registration),
+        "registration_self_paced_start_url": _self_paced_start_url(
+            registration, campaign, request.user
+        ),
         "registration_self_paced_url": self_paced_start_url
         if not campaign.current_course_id
         else "",
@@ -543,15 +601,25 @@ def _invite_page_url(user, campaign, state: str, registration) -> str:
     if not user.is_authenticated or campaign.current_course_id is None:
         return ""
     from courses.services.invite_links import _can_invite
-    from courses.services.viewer_state import viewer_registrations
+    from courses.services.learner_state import learner_value_active
 
-    # The rows are already loaded for this request (``viewer_registrations``);
-    # the service's own query would re-read the same row (intake: one primary
-    # round trip on every done-state course render).
+    rows: Any = []
+    if learner_value_active():
+        from courses.services.learner_state import learner_registrations
+
+        rows = learner_registrations(user)
+    else:
+        from courses.services.viewer_state import viewer_registrations
+
+        rows = viewer_registrations(user)
+
+    # The rows are already loaded for this request; the service's own query
+    # would re-read the same row (intake: one primary round trip on every
+    # done-state course render).
     inviter = next(
         (
             row
-            for row in sorted(viewer_registrations(user), key=lambda row: row.pk)
+            for row in sorted(rows, key=lambda row: row.pk)
             if row.campaign_id == campaign.pk and _can_invite(row, campaign)
         ),
         None,

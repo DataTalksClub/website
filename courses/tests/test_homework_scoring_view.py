@@ -12,7 +12,13 @@ class HomeworkScoringViewTests(HomeworkScoringViewBase):
         self.assertTemplateUsed(response, "homework/homework.html")
 
         context = self.assert_homework_context(response)
-        self.assertEqual(context["submission"], self.submission)
+        # The render reads the learner's submission from the shared value, so
+        # the context carries its snapshot: same row, same score.  (The
+        # bulk rescore writes the database without refreshing the
+        # in-memory reference, so it is re-read here.)
+        self.submission.refresh_from_db()
+        self.assertEqual(context["submission"].pk, self.submission.pk)
+        self.assertEqual(context["submission"].total_score, self.submission.total_score)
         self.assertTrue(context["homework"].is_scored)
 
         self.assert_scored_question_answers(context["question_answers"])

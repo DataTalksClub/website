@@ -527,18 +527,21 @@ class CohortPageCacheCallTests(CohortWorld):
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class SignedInCohortPageCostTests(CohortWorld):
-    """A signed-in learner's cohort page reads each viewer row once (speed intake).
+    """A signed-in learner's cohort page reads the learner's rows from the shared value.
 
-    The cohort's public half is shared-cached; the learner's half is the two
-    viewer snapshots, the homework submissions, the invite link and the setup
-    steps.  The invite link is only read while "Your first steps" shows, and
-    the registration count only beside the registration button, so a learner
-    who is already in pays for neither.
+    The cohort's public half is shared-cached; the learner's half is one
+    shared per-learner value (``courses.services.learner_state``), built once
+    and read with no per-learner statement on a warm render.  The invite link
+    is only read while "Your first steps" shows, the registration count only
+    beside the registration button (a learner who is already in pays for
+    neither), and the peer-review counts only for cohorts with a project in
+    peer review -- the invitee count moves on other learners' writes, so it
+    stays a live aggregate while the setup shows.
     """
 
     #: Warm render budget, app statements only (the two page-cache table reads
     #: are production Redis round trips, not statements there).
-    COHORT_BUDGET = 10
+    COHORT_BUDGET = 5
 
     def setUp(self) -> None:
         super().setUp()
@@ -594,12 +597,12 @@ class SignedInCohortPageCostTests(CohortWorld):
         count_reads = [
             s for s in sql if 'FROM "courses_courseregistration"' in s and "COUNT(DISTINCT" in s
         ]
-        # The two viewer snapshots load every registration and enrollment once;
-        # the invite check and the invite URL read them in memory.  The invite
-        # code and its confirmed-invitee count are the inviter's own reads.
-        self.assertEqual(len(viewer_reads), 1, sql)
-        self.assertEqual(len(enrollment_reads), 1, sql)
-        self.assertEqual(len(code_reads), 1, sql)
+        # The learner's own rows come from the shared value: no per-learner
+        # table is read on a warm render.  The invite count and the review
+        # counts move on other learners' writes, so they stay live queries.
+        self.assertEqual(viewer_reads, [], sql)
+        self.assertEqual(enrollment_reads, [], sql)
+        self.assertEqual(code_reads, [], sql)
         self.assertLessEqual(len(count_reads), 1, sql)
         # No standalone family load: the snapshots already join the family.
         self.assertFalse([s for s in sql if 'FROM "courses_course_family"' in s], sql)
@@ -671,8 +674,9 @@ class SignedInCohortPageCostTests(CohortWorld):
         self.assertEqual(response.status_code, 200)
         sql = _sql(captured)
         submission_reads = [s for s in sql if 'FROM "courses_projectsubmission"' in s]
-        self.assertEqual(len(submission_reads), 1, sql)
-        self.assertNotIn("peerreview", submission_reads[0])
+        # The learner's submissions come from the shared value (no statement),
+        # and with no project in peer review no reviewers join runs either.
+        self.assertEqual(submission_reads, [], sql)
         # Badges still resolve without the annotation.
         projects = response.context["projects"]
         self.assertTrue(projects)

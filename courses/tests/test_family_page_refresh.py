@@ -41,6 +41,7 @@ def _family_build_queries(queries) -> list[str]:
         query["sql"]
         for query in queries
         if PAGE_CACHE_TABLE not in query["sql"]
+        and "student_id" not in query["sql"]
         and any(table in query["sql"] for table in _FAMILY_BUILD_TABLES)
     ]
 
@@ -87,6 +88,10 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
         for user in (self.learner, self.visitor):
             with self.subTest(user=user.username):
                 self.client.force_login(user)
+                # The first visit builds the learner's own shared value (the
+                # refresher only warms the public half); the repeat builds no
+                # public half of its own.
+                self.assertEqual(self.client.get(self.path).status_code, 200)
                 with CaptureQueriesContext(connection) as queries:
                     response = self.client.get(self.path)
                 self.assertEqual(response.status_code, 200)
@@ -181,7 +186,9 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
             for query in queries
             if 'FROM "courses_courseregistration"' in query["sql"] and "COUNT(" not in query["sql"]
         ]
-        self.assertEqual(len(reads), 1, reads)
+        # The learner's registrations come from the shared value: no
+        # registration row is read on a warm render.
+        self.assertEqual(reads, [], reads)
 
     def _writes_on_warm_get(self, user, before=None) -> list[str]:
         self.client.force_login(user)

@@ -776,6 +776,13 @@ def ban(user, member_id):
     Membership.objects.filter(pk__in=affected, banned_at__isnull=True).update(banned_at=now)
     # A moderation ban supersedes a join-flow suspension: its appeal route closes.
     Membership.objects.filter(pk__in=affected).update(suspension=Suspension.ABUSE)
+    # The queryset ``update()`` calls send no signal (the application saves
+    # below do): bump the banned learners explicitly.
+    from courses.services.learner_state import bump_learner_state
+
+    bump_learner_state(
+        user_ids=Membership.objects.filter(pk__in=affected).values_list("user_id", flat=True)
+    )
     for application in graph.branch_applications(affected).distinct():
         application.state = Application.State.BANNED
         application.suspension = Suspension.ABUSE

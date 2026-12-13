@@ -202,6 +202,7 @@ def _confirmed(model_class, registration, now):
     """
 
     from core.ttl_cache import invalidate_ttl_caches_for_model
+    from courses.services.learner_state import bump_learner_state
     from courses.services.member_home_cache import forget_member_home
 
     registration.email_confirmed = True
@@ -210,6 +211,11 @@ def _confirmed(model_class, registration, now):
     # The member's cached home (intake 7e1c92f6): now and after commit.  The
     # cross-sell cascade below flips rows of the same address and account.
     forget_member_home(registration.user_id)
+    # The learner's shared value holds the same rows: same retirement.
+    bump_learner_state(
+        user_ids=[registration.user_id],
+        emails=[registration.email_normalized],
+    )
     _after_confirm(registration, now)
 
 
@@ -371,18 +377,19 @@ def user_unconfirmed_registrations(user, course=None):
 
     if user is None or not getattr(user, "is_authenticated", False):
         return []
-    from core.request_cache import current_memo
-    from courses.services.viewer_state import viewer_registrations
+    from courses.services.learner_state import learner_value_active
 
-    if current_memo() is not None:
+    if learner_value_active():
+        from courses.services.learner_state import learner_registrations
+
         unconfirmed = [
             reg
-            for reg in viewer_registrations(user)
+            for reg in learner_registrations(user)
             if not reg.email_confirmed
             and (
                 course is None
                 or reg.course_id == course.pk
-                or (reg.campaign is not None and reg.campaign.current_course_id == course.pk)
+                or reg.campaign_current_course_id == course.pk
             )
         ]
         unconfirmed.sort(key=lambda reg: reg.created_at, reverse=True)

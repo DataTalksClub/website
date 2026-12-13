@@ -105,17 +105,28 @@ def attach_unlinked_registrations(
     with transaction.atomic(using=using):
         ids = list(unlinked.select_for_update().order_by("pk").values_list("pk", flat=True))
         attached = 0
+        owners: list[tuple[int | None, str]] = []
         for start in range(0, len(ids), DB_UPDATE_BATCH_SIZE):
             batch = ids[start : start + DB_UPDATE_BATCH_SIZE]
             rows = CourseRegistration.objects.using(using).filter(pk__in=batch, course__isnull=True)
             # A confirmed row is rolled over: the self-paced rollover job
             # enrolls it and sends "the cohort is announced" (only these).
+            owners.extend(rows.values_list("user_id", "email_normalized"))
             attached += rows.update(
                 course_id=cohort.pk,
                 rolled_over_at=Case(
                     When(email_confirmed=True, then=Value(now)),
                     default=F("rolled_over_at"),
                 ),
+            )
+        if owners:
+            # A queryset ``update()`` sends no signal: bump the attached
+            # learners (the same transaction also retires the member home).
+            from courses.services.learner_state import bump_learner_state
+
+            bump_learner_state(
+                user_ids=[user_id for user_id, _ in owners],
+                emails=[email for _, email in owners],
             )
         cohort_count_after = campaign_rows.filter(course_id=cohort.pk).count()
 

@@ -162,6 +162,20 @@ def import_cmp_registration_referrals(
             ]
             # bulk_update writes only referred_by, so updated_at keeps CMP's time.
             CourseRegistration.objects.bulk_update(rows, ["referred_by"], batch_size=500)
+            if updates:
+                # No signal: bump the referred learners, their emails and the
+                # inviters whose invite pages name them.
+                from courses.services.learner_state import bump_learner_state
+
+                touched = list(
+                    CourseRegistration.objects.filter(pk__in=list(updates)).values_list(
+                        "user_id", "email_normalized", "referred_by__user_id"
+                    )
+                )
+                bump_learner_state(
+                    user_ids=[uid for uid, _, inviter in touched for uid in (uid, inviter)],
+                    emails=[email for _, email, _ in touched],
+                )
         else:
             transaction.set_rollback(True)
     return result

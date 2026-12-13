@@ -50,6 +50,24 @@ def has_joined_or_requested_slack(user) -> bool:
 
     if getattr(user, "pk", None) is None:
         return False
+    from courses.services.learner_state import built_learner_state, learner_value_active
+
+    if learner_value_active():
+        built = built_learner_state(user)
+        if built is not None:
+            return built.slack_joined
+        # The member home's checklist only needs this flag: keep its one
+        # live query instead of building the whole value for it.  Pages that
+        # read the learner's rows first (course, cohort) reuse their value.
+    return (
+        get_user_model()
+        ._default_manager.filter(pk=user.pk)
+        .filter(
+            Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
+            | Q(application__state__in=_SLACK_REQUEST_STATES)
+        )
+        .exists()
+    )
     return (
         get_user_model()
         ._default_manager.filter(pk=user.pk)

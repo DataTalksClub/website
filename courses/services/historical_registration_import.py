@@ -414,6 +414,11 @@ def import_historical_course_registrations(
                     batch_size=_BULK_BATCH_SIZE,
                     ignore_conflicts=True,
                 )
+                # A ``bulk_create`` sends no signal: the imported addresses'
+                # email stamps move (most rows are email-keyed).
+                from courses.services.learner_state import bump_learner_state
+
+                bump_learner_state(emails=[rec.email_normalized for rec in to_create_records])
                 # ``CourseRegistration.created_at`` has ``auto_now_add=True``,
                 # which stamps ``now()`` during ``bulk_create``. Restore each
                 # row's original timestamp right after creation.

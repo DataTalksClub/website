@@ -578,11 +578,30 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         with CaptureQueriesContext(connection) as auth_ctx:
             auth_resp = self.auth_client.get(url)
         self.assertEqual(auth_resp.status_code, 200)
-        self.assertLessEqual(len(auth_ctx), 19)
+        # Cold: the first signed-in render builds the learner's shared value
+        # once (one read per learner table it holds).
+        self.assertLessEqual(len(auth_ctx), 22)
         self.assertEqual(self._count_table_queries(auth_ctx, "courses_course_family"), 0)
         # Warm from the anonymous visit: the cohort's projects are shared.
         self.assertEqual(self._count_table_queries(auth_ctx, "courses_project"), 0)
         self.assertLessEqual(self._count_table_queries(auth_ctx, "courses_sharedmodule"), 1)
+        with CaptureQueriesContext(connection) as warm_ctx:
+            warm_resp = self.auth_client.get(url)
+        self.assertEqual(warm_resp.status_code, 200)
+        # Warm: the learner's own rows come from the shared value, so no
+        # per-learner table is read at all.
+        for table in (
+            "courses_enrollment",
+            "courses_courseregistration",
+            "courses_submission",
+            "courses_projectsubmission",
+            "courses_answer",
+            "cb_homework_steps_homeworkdraft",
+            "courses_unitreadstate",
+            "courses_sharedlessonreadstate",
+        ):
+            self.assertEqual(self._count_table_queries(warm_ctx, table), 0, table)
+        self.assertLessEqual(len(warm_ctx), 13)
 
     def test_shared_lesson_query_budget(self):
         url = reverse(
@@ -604,8 +623,27 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         with CaptureQueriesContext(connection) as auth_ctx:
             auth_resp = self.auth_client.get(url)
         self.assertEqual(auth_resp.status_code, 200)
-        self.assertLessEqual(len(auth_ctx), 18)
+        # Cold: the first signed-in render builds the learner's shared value
+        # once (one read per learner table it holds).
+        self.assertLessEqual(len(auth_ctx), 21)
         self.assertEqual(self._count_table_queries(auth_ctx, "courses_course_family"), 0)
         # Warm from the anonymous visit: the cohort's projects are shared.
         self.assertEqual(self._count_table_queries(auth_ctx, "courses_project"), 0)
         self.assertLessEqual(self._count_table_queries(auth_ctx, "courses_sharedmodule"), 1)
+        with CaptureQueriesContext(connection) as warm_ctx:
+            warm_resp = self.auth_client.get(url)
+        self.assertEqual(warm_resp.status_code, 200)
+        # Warm: the learner's own rows come from the shared value, so no
+        # per-learner table is read at all.
+        for table in (
+            "courses_enrollment",
+            "courses_courseregistration",
+            "courses_submission",
+            "courses_projectsubmission",
+            "courses_answer",
+            "cb_homework_steps_homeworkdraft",
+            "courses_unitreadstate",
+            "courses_sharedlessonreadstate",
+        ):
+            self.assertEqual(self._count_table_queries(warm_ctx, table), 0, table)
+        self.assertLessEqual(len(warm_ctx), 12)

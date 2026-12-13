@@ -98,13 +98,27 @@ def _taken_campaign_ids(user, email: str) -> tuple[set[int], set[int]]:
 
     email_normalized = normalized_email(email)
     if user is not None and user.is_authenticated:
-        from courses.services.viewer_state import viewer_enrollments, viewer_registrations
+        from courses.services.learner_state import learner_value_active
 
-        user_email = normalized_user_email(user)
-        if not email_normalized or email_normalized == user_email:
-            registered = {reg.campaign_id for reg in viewer_registrations(user)}
-            enrolled = {enr.course_id for enr in viewer_enrollments(user)}
-            return registered, enrolled
+        if learner_value_active():
+            from courses.services.learner_state import (
+                learner_enrollments,
+                learner_registrations,
+            )
+
+            user_email = normalized_user_email(user)
+            if not email_normalized or email_normalized == user_email:
+                registered = {reg.campaign_id for reg in learner_registrations(user)}
+                enrolled = {enr.course_id for enr in learner_enrollments(user)}
+                return registered, enrolled
+        else:
+            from courses.services.viewer_state import viewer_enrollments, viewer_registrations
+
+            user_email = normalized_user_email(user)
+            if not email_normalized or email_normalized == user_email:
+                registered = {reg.campaign_id for reg in viewer_registrations(user)}
+                enrolled = {enr.course_id for enr in viewer_enrollments(user)}
+                return registered, enrolled
 
     identity = Q(pk__in=[])
     if email_normalized:
@@ -268,12 +282,27 @@ def pop_link_source(request, campaign) -> str:
 def cascade_confirmation(registration, now=None) -> int:
     """Confirm the one-click registrations a just-confirmed source made."""
 
+    from courses.services.learner_state import bump_learner_state
+
     now = now or timezone.now()
-    return CourseRegistration.objects.filter(
+    updated = CourseRegistration.objects.filter(
         referred_by=registration,
         email_normalized=registration.email_normalized,
         email_confirmed=False,
     ).update(email_confirmed=True, email_confirmation_confirmed_at=now)
+    if updated:
+        # A queryset UPDATE sends no post_save: bump the confirmed rows'
+        # learners (and the shared email stamp) explicitly.  Only on a real
+        # flip, so the empty cascade costs no extra read.
+        affected = list(
+            CourseRegistration.objects.filter(
+                referred_by=registration,
+                email_normalized=registration.email_normalized,
+                email_confirmation_confirmed_at=now,
+            ).values_list("user_id", flat=True)
+        )
+        bump_learner_state(user_ids=affected, emails=[registration.email_normalized])
+    return updated
 
 
 def email_suggestions_markdown(registration) -> str:

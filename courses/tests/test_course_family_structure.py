@@ -276,18 +276,18 @@ class FamilyPageStructureTests(TestCase):
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class CourseFamilyViewerQueryBudgetTests(TestCase):
-    """The logged-in family landing reads no per-viewer query twice (speed intake).
+    """The logged-in family landing reads the learner's rows from the shared value.
 
     The public half is shared-cached (built by the background refresher), so a
-    warm render is the session, the user, the two viewer snapshots and the
-    panel state derived from them.  The invite check used to re-read the
-    member's registrations, and the invite URL lazily loaded the registration's
-    family: one extra round trip each on every done-state render.
+    warm render is the session, the user and the shared-cache reads.  The
+    learner's own rows -- enrollments, registrations, the invite code -- come
+    from the per-learner value with no per-learner statement; the invitee
+    count stays a live aggregate and runs only once the code exists.
     """
 
-    #: Warm render budget: session + user + the shared-cache reads and the two
-    #: viewer snapshots, with headroom for the process-local count TTLs.
-    FAMILY_BUDGET = 10
+    #: Warm render budget: session + user + the shared-cache reads, with
+    #: headroom for the process-local count TTLs.
+    FAMILY_BUDGET = 4
 
     def test_done_state_renders_within_budget_and_without_repeated_reads(self):
         from django.contrib.auth import get_user_model
@@ -330,9 +330,11 @@ class CourseFamilyViewerQueryBudgetTests(TestCase):
             self.assertEqual(self.client.get(url).status_code, 200)
         sql = [query["sql"] for query in captured.captured_queries]
         registration_reads = [s for s in sql if 'FROM "courses_courseregistration"' in s]
-        # The two snapshots load every registration once; the invite check and
-        # the invite URL read them in memory instead of querying again.
-        self.assertEqual(len(registration_reads), 1, sql)
+        # The learner's own rows come from the shared value: no registration,
+        # enrollment or invite-code statement on a warm render.  (The
+        # confirmed-invitee count runs only once the invite code exists, which
+        # this fixture never mints.)
+        self.assertEqual(registration_reads, [], sql)
         self.assertFalse(any('"courses_invitecode"' in s for s in sql), sql)
         # A signed-in family GET never writes: any data-changing statement
         # would route the rest of the render to the primary and pin the
