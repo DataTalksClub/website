@@ -2,7 +2,7 @@ from typing import cast
 
 from django.contrib.auth import get_user_model
 from django.core.paginator import Page, Paginator
-from django.db.models import Count, IntegerField, OuterRef, Subquery
+from django.db.models import Case, Count, IntegerField, OuterRef, Subquery, Value, When
 from django.db.models.functions import Coalesce
 
 from courses.models.cohort import resolve_leaderboard_display_name
@@ -14,6 +14,7 @@ from courses.models.project import (
     ProjectSubmission,
     ProjectVote,
 )
+from courses.services.deadline_availability import project_accepting_reviews
 from courses.views.project_submission_display import (
     ProjectSubmissionsDecorationData,
     apply_project_group_headings,
@@ -36,6 +37,10 @@ class _CountOnlySequence:
 
     def __len__(self) -> int:
         return self._count
+
+    def __getitem__(self, item: slice) -> list:
+        del item
+        return []
 
 
 class _PublicEnrollmentRef:
@@ -113,7 +118,51 @@ def project_submissions_page(
         return submissions_page
 
     if submissions_list is None:
-        submissions_list = project_submission_rows(project)
+        # Paginate directly in SQL for authenticated (and uncached) requests so
+        # only the requested page's 25 rows run the vote/review subqueries and
+        # hydrate lightweight row objects instead of loading every submission
+        # in the assignment (400+ rows).
+        total = ProjectSubmission.objects.filter(
+            project=project,
+            volunteer_review_only=False,
+        ).count()
+        paginator = Paginator(
+            cast(list, _CountOnlySequence(total)),
+            PROJECT_SUBMISSIONS_PAGE_SIZE,
+        )
+        page_number = paginator.get_page(request.GET.get("page")).number
+        start = (page_number - 1) * PROJECT_SUBMISSIONS_PAGE_SIZE
+        end = start + PROJECT_SUBMISSIONS_PAGE_SIZE
+        assigned_ids: list[int] = []
+        if (
+            viewer_state.is_authenticated
+            and project_accepting_reviews(project)
+            and viewer_state.has_assigned_reviews
+        ):
+            assigned_ids = [
+                sub_id for sub_id, review in viewer_state.review_ids.items() if not review.optional
+            ]
+        page_tuples = (
+            project_submission_row_tuples(
+                project,
+                offset=start,
+                limit=end - start,
+                prioritize_ids=assigned_ids,
+            )
+            if total
+            else []
+        )
+        page_rows = [_PublicProjectSubmissionRow(row) for row in page_tuples]
+        decoration_data = ProjectSubmissionsDecorationData(
+            submissions_list=page_rows,
+            project=project,
+            viewer_state=viewer_state,
+        )
+        decorate_project_submissions(decoration_data)
+        submissions_page = Page(page_rows, page_number, paginator)
+        apply_project_group_headings(submissions_page)
+        return submissions_page
+
     decoration_data = ProjectSubmissionsDecorationData(
         submissions_list=submissions_list,
         project=project,
@@ -157,17 +206,26 @@ def paginate_project_submissions(request, submissions):
     return paginator.get_page(page_number)
 
 
-def project_submission_row_tuples(project) -> list[tuple]:
+def project_submission_row_tuples(
+    project,
+    *,
+    offset: int | None = None,
+    limit: int | None = None,
+    prioritize_ids: list[int] | None = None,
+) -> list[tuple]:
     """Ordered public submission value tuples for an assignment, without ORM hydration."""
     profile_name_subquery = Subquery(
         LearnerProfile.objects.filter(user_id=OuterRef("enrollment__student_id")).values(
             "certificate_name"
         )[:1]
     )
+    queryset = _project_submissions_queryset(project, prioritize_ids=prioritize_ids).annotate(
+        enrollment_profile_name=profile_name_subquery
+    )
+    if offset is not None and limit is not None:
+        queryset = queryset[offset : offset + limit]
     raw_rows = list(
-        _project_submissions_queryset(project)
-        .annotate(enrollment_profile_name=profile_name_subquery)
-        .values_list(
+        queryset.values_list(
             "pk",
             "github_link",
             "passed",
@@ -270,7 +328,7 @@ def _count_subquery(model, link_field: str, **conditions):
     return Coalesce(Subquery(counted, output_field=IntegerField()), 0)
 
 
-def _project_submissions_queryset(project):
+def _project_submissions_queryset(project, *, prioritize_ids: list[int] | None = None):
     submissions = ProjectSubmission.objects.filter(
         project=project,
         volunteer_review_only=False,
@@ -289,7 +347,17 @@ def _project_submissions_queryset(project):
         ),
     )
 
-    if project.state == ProjectState.COMPLETED.value:
-        return submissions.order_by("-project_score")
+    order_field = (
+        "-project_score" if project.state == ProjectState.COMPLETED.value else "-submitted_at"
+    )
+    if prioritize_ids:
+        submissions = submissions.annotate(
+            _review_priority=Case(
+                When(pk__in=prioritize_ids, then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            )
+        )
+        return submissions.order_by("_review_priority", order_field)
 
-    return submissions.order_by("-submitted_at")
+    return submissions.order_by(order_field)

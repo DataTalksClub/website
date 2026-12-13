@@ -217,3 +217,36 @@ class ProjectDetailSpeedBudgetTests(ProjectViewTestBase):
         response = self.client.get(self.project_url())
         self.assertEqual(response.status_code, 200)
         self.assertIn("Changed brief", response.content.decode())
+
+    def test_authenticated_project_detail_avoids_duplicate_user_profile_and_campaign_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from courses.models import Enrollment, ProjectSubmission
+
+        enrollment, _ = Enrollment.objects.get_or_create(student=self.user, course=self.course)
+        ProjectSubmission.objects.create(
+            project=self.project,
+            student=self.user,
+            enrollment=enrollment,
+            github_link="https://github.com/student/project-detail-budget",
+            commit_id="abc1234",
+        )
+        self.client.force_login(self.user)
+        # Warm shared caches first.
+        self.assertEqual(self.client.get(self.project_url()).status_code, 200)
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        self.assertFalse(any('"courses_registrationcampaign"' in s for s in sql), sql)
+        profile_reads = [s for s in sql if '"courses_learnerprofile"' in s]
+        self.assertLessEqual(len(profile_reads), 1, sql)
+        enrollment_reads = [
+            s
+            for s in sql
+            if 'FROM "courses_enrollment"' in s and "courses_projectsubmission" not in s
+        ]
+        self.assertEqual(len(enrollment_reads), 0, sql)

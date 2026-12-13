@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.safestring import mark_safe
 
 from core.ttl_cache import SharedTTLCache
 from course_management.observability import record_event
@@ -18,6 +19,7 @@ from courses.services.attempt_flow import criteria_url, project_rail_context
 from courses.services.deadline_availability import project_accepting_submissions
 from courses.services.launch_validation import serialize_rows
 from courses.services.self_paced import practice_notice
+from courses.views import project_page_context
 from courses.views.homework_context import _savepoint_scope
 from courses.views.project_page_context import (
     project_build_context,
@@ -204,14 +206,16 @@ def _handle_locked_project_post(request: HttpRequest, course: Cohort, project_id
 class ProjectPageObjects:
     course: Cohort
     project: Project
+    description_html: str = ""
 
 
 #: The project page's viewer-independent rows (cohort, project, its criteria
-#: set and module) live in the shared cache like the homework page's
-#: (``homework_detail_objects``); any write to them replaces the generation.
+#: set, module, and rendered brief) live in one shared cache entry like the
+#: homework page's (``homework_detail_objects``); any write replaces the
+#: generation.
 _PROJECT_OBJECTS_CACHE: SharedTTLCache[tuple[str, str, str, tuple[str, ...]], ProjectPageObjects] = (
     SharedTTLCache(
-        "courses.project_page_objects",
+        "courses.project_page_objects.v2",
         ttl_seconds=300.0,
         invalidated_by_labels=frozenset(
             {
@@ -235,7 +239,11 @@ def project_page_objects(course_slug, project_slug, cohort_identifier=None) -> P
             slug=project_slug,
         )
         project.course = course
-        return ProjectPageObjects(course=course, project=project)
+        return ProjectPageObjects(
+            course=course,
+            project=project,
+            description_html=str(project_page_context.project_description_html(project)),
+        )
 
     # A 404 raises out of ``compute`` and is never cached.
     return _PROJECT_OBJECTS_CACHE.get_or_compute(
@@ -278,7 +286,13 @@ def project_view(request, course_slug, project_slug, cohort_identifier=None):
             project,
         )
 
-    context = project_build_context(request, course, project, practice=bool(notice))
+    context = project_build_context(
+        request,
+        course,
+        project,
+        practice=bool(notice),
+        description_html=mark_safe(objects.description_html),
+    )
     if notice:
         context["practice_notice"] = notice
     if project_yaml_criteria(project):

@@ -112,3 +112,23 @@ class ProjectListSpeedBudgetTests(ProjectListViewTestBase):
         self.assertEqual(len(vote_reads), 1, sql)
         self.assertLessEqual(len(captured), 20, sql)
         self.assertLessEqual(calls.total, 8, calls)
+
+    def test_authenticated_list_skips_peer_reviews_without_submission_and_limits_page_sql(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.submission.delete()
+        self.get_project_list_response(login=True)
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.project_list_url())
+
+        self.assert_project_list_response(response)
+        sql = [query["sql"] for query in captured.captured_queries]
+        # No own submission -> no top-level PeerReview viewer lookup query.
+        peer_review_reads = [s for s in sql if s.startswith('SELECT "courses_peerreview"')]
+        self.assertEqual(len(peer_review_reads), 0, sql)
+        # Paginated in SQL with LIMIT 25.
+        row_reads = [s for s in sql if 'AS "vote_count"' in s]
+        self.assertEqual(len(row_reads), 1, sql)
+        self.assertIn("LIMIT 25", row_reads[0], row_reads[0])

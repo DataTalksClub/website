@@ -14,7 +14,7 @@ from courses.models.project import (
     ProjectState,
     ProjectSubmission,
 )
-from courses.registration_wall import registration_wall_blocks_user, registration_wall_context
+from courses.registration_wall import registration_wall_context
 from courses.services.deadline_availability import project_accepting_submissions
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.project_description import project_description_html
@@ -58,14 +58,20 @@ class ProjectContextUserDetails:
 
 
 def project_build_context(
-    request, course: Cohort, project: Project, *, practice: bool = False
+    request,
+    course: Cohort,
+    project: Project,
+    *,
+    practice: bool = False,
+    description_html: str | None = None,
 ) -> dict:
     """``practice``: a self-paced reader (``self_paced.practice_notice``) is never enrolled."""
 
     user = request.user
     is_authenticated = user.is_authenticated
     accepting_submissions = project_accepting_submissions(project) and not practice
-    wall_blocked = registration_wall_blocks_user(course, user)
+    wall_context = registration_wall_context(course, user)
+    wall_blocked = bool(wall_context["registration_wall_blocked"])
     viewer_rows_loaded = is_authenticated and not wall_blocked and not practice
     if viewer_rows_loaded:
         user_details = project_context_user_details(user, course, project)
@@ -73,12 +79,20 @@ def project_build_context(
         user_details = ProjectContextUserDetails(None, None, None)
     disable_learning_in_public = learning_in_public_disabled(user_details.enrollment)
 
-    description_html = cached_project_description_html(project)
+    if description_html is None:
+        description_html = cached_project_description_html(project)
+
+    wall_status = wall_context.get("registration_wall_status")
+    registration_campaign = (
+        active_campaign_for_cohort(course)
+        if wall_blocked and wall_status not in {"pending", "rejected"}
+        else None
+    )
 
     return {
         "course": course,
-        **registration_wall_context(course, user),
-        "registration_campaign": active_campaign_for_cohort(course),
+        **wall_context,
+        "registration_campaign": registration_campaign,
         "course_family": course.course,
         "project": project,
         "submission": user_details.submission,
@@ -180,11 +194,27 @@ def project_context_user_details(
     course: Cohort,
     project: Project,
 ) -> ProjectContextUserDetails:
-    project_submission = project_context_submission(user, project)
+    project_submission = (
+        ProjectSubmission.objects.filter(
+            project=project,
+            student=user,
+            volunteer_review_only=False,
+        )
+        .select_related("enrollment")
+        .first()
+    )
     # A page view never enrolls (and so never writes to the primary): the
     # submit POST creates the enrollment inside its save transaction
     # (``ProjectSubmissionForm._save_enrollment``), like a homework submit.
-    enrollment = Enrollment.objects.filter(student=user, course=course).first()
+    if project_submission is not None and project_submission.enrollment_id is not None:
+        enrollment = project_submission.enrollment
+    else:
+        enrollment = Enrollment.objects.filter(student=user, course=course).first()
+    if enrollment is not None:
+        # Attach the already-loaded request.user so form initial construction
+        # (``learner_profile_certificate_name(enrollment)``) reuses ``user`` and
+        # its cached ``learner_profile`` instead of re-querying both tables.
+        enrollment.student = user
     certificate_name = project_context_certificate_name(user, enrollment)
     return ProjectContextUserDetails(
         submission=project_submission,
