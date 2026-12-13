@@ -36,7 +36,9 @@ authority: `_docs/ci-cd-release-design.md`. The legacy AWS ECS workflows
    runs at minutes 07 and 37 of every hour and promotes the newest certified
    `ghcr.io/datatalksclub/website:<version>` digest in one rollout, so **a fix
    reaches production within 30 minutes of its certification** (plus the
-   rollout, a few minutes). Certified commits that landed in between ship
+   rollout, a few minutes). Inside the peak UTC hours (default 18:00-19:59
+   and 01:00-03:59) the scheduled tick holds and the first off-peak tick ships
+   the batch; see "Peak-hour hold for scheduled promotions" below. Certified commits that landed in between ship
    together. To release at once, dispatch it (see "Release immediately" below).
    The rollout first rolls the migrating application `nax9srpks6z7w1jgpebiuwuo`
    (`web-migrate`: `web_bootstrap` and migrations) and waits until its Coolify
@@ -70,6 +72,42 @@ Check it on the operator host with
 `systemctl --user list-timers dtc-website-promote.timer` and
 `journalctl --user -u dtc-website-promote.service`.
 
+### Peak-hour hold for scheduled promotions
+
+Production traffic peaks at 18:00-19:59 UTC (18.5k-19.9k requests an hour) and
+01:00-03:59 UTC (11.6k-12.3k). A rollout during a peak pushed contabo-a's load
+average to 11.9-14.5 and PgBouncer's `avg_qry` to 31-58 ms. A **scheduled**
+promotion (GitHub's cron, or the timer's `scheduled=true`) that starts inside
+a peak hour therefore promotes nothing: `promote-prod --scheduled` ends with
+`status: deferred_peak_hours` and `next_off_peak_at`, before it reads any
+release or calls Coolify, and no edge refresh runs. The first off-peak tick
+(20:07 or 04:07 UTC with the default hours) ships everything certified
+meanwhile in one rollout.
+
+- **Manual releases never hold.** `gh workflow run deploy-coolify-prod.yml --ref main`
+  (with or without `target_version`) runs with `scheduled=false` and promotes
+  at once at any hour; it does not even read the peak-hour variable, so a
+  malformed value cannot block a hotfix or rollback.
+- **Tune or disable** with the repository variable
+  `PROD_PROMOTE_PEAK_UTC_HOURS` (UTC hours, list and/or ranges; a range may
+  wrap past midnight, e.g. `22-1`). Unset means the default `18-19,1-3`
+  (the same as `18,19,1,2,3`); `none` turns the hold off:
+  ```bash
+  gh variable set PROD_PROMOTE_PEAK_UTC_HOURS --body "18-19,1-3" -R DataTalksClub/website
+  gh variable set PROD_PROMOTE_PEAK_UTC_HOURS --body "none" -R DataTalksClub/website
+  gh variable delete PROD_PROMOTE_PEAK_UTC_HOURS -R DataTalksClub/website   # back to the default
+  ```
+  A value that is not a list of hours 0-23, or that covers all 24 hours,
+  fails the scheduled promotion (and so alerts) instead of silently never
+  promoting.
+- **Lag guard.** Minutes inside the peak hours do not count towards the
+  45-minute lag (`check-lag` reports `lag_minutes`, `effective_lag_minutes`,
+  `peak_deferred_minutes` and `reason: peak_hour_deferral` when only the hold
+  explains the lag). A release certified at 17:40 is not reported at 19:37
+  (20 minutes outside the peak); if the 20:07 and 20:37 ticks both fail to
+  bring production up to it, the 20:37 guard alerts (57 minutes). Production
+  already lagging more than 45 minutes before a peak keeps alerting during it.
+
 ### Release immediately
 
 Release at once only for an urgent fix, a rollback or an owner request. To
@@ -87,8 +125,8 @@ gh workflow run deploy-coolify-prod.yml --ref main
 ```
 
 For an exact release or a rollback, add `-f target_version=<YYYYMMDD-HHMMSS-sha7>`
-(see "Pinning and instant rollback"). A dispatch never waits for the schedule;
-it queues only behind a promotion already in progress.
+(see "Pinning and instant rollback"). A dispatch never waits for the schedule
+or the peak-hour hold; it queues only behind a promotion already in progress.
 
 ### The staging queue
 
@@ -289,7 +327,8 @@ reverse this migration. Keep the expanded schema throughout the rollback.
 - Every scheduled promotion is followed by `python3 -m deploy.coolify_promote check-lag --max-lag-minutes 45`,
   which emails `dev@dtcdev.click` if unpinned production still lags the newest
   certified green release by more than 45 minutes (a release waits up to 30
-  minutes for its tick, plus the rollout).
+  minutes for its tick, plus the rollout). Minutes inside the peak UTC hours,
+  in which scheduled promotion holds on purpose, do not count.
 
 ## Zero downtime and one-off jobs
 
