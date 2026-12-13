@@ -40,11 +40,9 @@ from core.cache_backends import MANAGEMENT_RATE_CACHE_ALIAS
 
 logger = logging.getLogger(__name__)
 
-#: How long one successful secret digest check is trusted (seconds).  Aligned
-#: with ``LAST_USED_WRITE_INTERVAL`` (15 minutes) so automated 3-15 minute admin
-#: polling skips 1.2M-iteration PBKDF2 while re-reading the credential row on
-#: every call.
-VERIFIED_TTL_SECONDS = 900
+#: Idle lifetime of a verified secret marker. Hits renew it so automated
+#: polling skips PBKDF2 while re-reading the credential row on every call.
+VERIFIED_TTL_SECONDS = 3600
 #: Concurrent ``last_used_at`` primary write coalescing window (seconds).
 LAST_USED_CLAIM_TTL_SECONDS = 60
 
@@ -91,6 +89,7 @@ _AUTH_CHECK_SCRIPT = (
     _RESERVE_COUNTER_FUNCTION
     + """
 if redis.call('GET', KEYS[1]) == '1' then
+  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[6]))
   if tonumber(ARGV[3]) == 1 then
     local total, allowed = reserve(KEYS[3], tonumber(ARGV[4]), tonumber(ARGV[1]), tonumber(ARGV[5]))
     if allowed == 0 then
@@ -408,6 +407,7 @@ def check_auth_and_admit(
                 1 if do_admit else 0,
                 int(admit_cost),
                 int(admit_limit),
+                VERIFIED_TTL_SECONDS,
             )
             return AuthCheckResult(
                 status=AuthCheckStatus(int(result[0])),
@@ -416,6 +416,7 @@ def check_auth_and_admit(
                 bucket=bucket,
             )
         if backend.get(verified_k) == 1:
+            backend.touch(verified_k, VERIFIED_TTL_SECONDS)
             if do_admit:
                 total, admitted = _locmem_reserve(
                     backend,

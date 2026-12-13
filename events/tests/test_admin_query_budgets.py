@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from community_base.events.models import Event
+from community_base.events.models import Event, EventHost, Host
 from django.contrib.auth import get_user_model
 from django.db import connection, router
 from django.test import TestCase
@@ -19,9 +19,12 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
+from content import catalogue
+from content.models import SyncedDocument
 from core.models import Sponsor
 from event_qna.models import EventQnaSession
 from event_registrants.models import EventOperatorConfig
+from events import admin_services
 from events import queries as event_queries
 from events.queries import admin_qna_links
 from events.sponsors import set_event_sponsors
@@ -149,6 +152,55 @@ class AdminEventListBudgetTests(TestCase):
                 for q in queries.captured_queries
             )
         )
+
+    def test_filtered_list_resolves_speaker_paths_once_with_no_warm_people_query(self) -> None:
+        event = make_event("Filtered Speaker Path Budget")
+        profile = (
+            SyncedDocument.objects.filter(
+                source__slug=catalogue.PEOPLE_SOURCE_SLUG,
+                content_kind=catalogue.PEOPLE_KIND,
+                is_published=True,
+            )
+            .exclude(slug="")
+            .first()
+        )
+        assert profile is not None
+        speaker = event.event_host_links.exclude(role="host").get().host
+        speaker.external_ref = profile.slug
+        speaker.save(update_fields=["external_ref"])
+        guest = Host.objects.create(
+            name="Unlisted Guest",
+            slug="unlisted-guest",
+            external_ref="unlisted-guest",
+            kind="speaker",
+        )
+        EventHost.objects.create(event=event, host=guest, position=1, role="speaker")
+
+        url = "/api/v1/admin/events"
+        params = {"public_id": event.public_id}
+        self.assertEqual(self.client.get(url, params, headers=self.auth).status_code, 200)
+
+        with (
+            patch.object(
+                admin_services, "person_paths_by_slug", wraps=catalogue.person_paths_by_slug
+            ) as paths,
+            patch.object(catalogue, "synced_stamp", wraps=catalogue.synced_stamp) as stamp,
+            CaptureQueriesContext(connection) as queries,
+        ):
+            response = self.client.get(url, params, headers=self.auth)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [speaker["public_path"] for speaker in response.json()["items"][0]["speakers"]],
+            [profile.public_path, ""],
+        )
+        paths.assert_called_once_with()
+        self.assertEqual(
+            [call.args for call in stamp.call_args_list].count((catalogue.PEOPLE_SOURCE_SLUG,)),
+            1,
+        )
+        self.assertLessEqual(len(queries), 6)
+        self.assertFalse(any("content_synceddocument" in query["sql"] for query in queries))
 
     def test_detail_uses_fixed_statement_budget(self) -> None:
         event = make_event("Standalone Detail Budget Event", days=4)

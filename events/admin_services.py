@@ -23,7 +23,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
 
-from content.catalogue import people_by_slug
+from content.catalogue import people_by_slug, person_paths_by_slug
 from content.models import EventMergedIdentity
 from core.audit import AuditWriteContext, record_audit_event
 from core.cyrillic import CYRILLIC_PATTERN
@@ -286,6 +286,7 @@ def serialize_admin_event(
     qna_link: QnaLink | None | object = _UNRESOLVED,
     origin: str | None = None,
     sponsors: list[dict[str, Any]] | None = None,
+    person_paths: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     # ``origin`` is the ``site.origin.canonical`` setting the caller already
     # read: the list passes one value for every row instead of resolving the
@@ -309,7 +310,7 @@ def serialize_admin_event(
             "short": item["host"].external_ref or item["host"].slug,
             "name": item["host"].name,
             "role": item["host"].kind,
-            "public_path": host_profile_url(item["host"]) or "",
+            "public_path": host_profile_url(item["host"], person_paths=person_paths),
         }
         for item in links
     ]
@@ -710,12 +711,18 @@ def list_events(
     # most one Q&A statement through the read router (0 for standalone pages).
     origin = get_str_setting("site.origin.canonical")
     qna_links = admin_qna_links(events)
+    person_paths = (
+        person_paths_by_slug()
+        if any(link.host.external_ref for event in events for link in _speaker_links(event))
+        else {}
+    )
     items = [
         serialize_admin_event(
             event,
             qna_link=qna_links[event.pk],
             origin=origin,
             sponsors=sponsors_by_event.get(event.pk, []),
+            person_paths=person_paths,
         )
         for event in events
     ]

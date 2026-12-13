@@ -63,6 +63,7 @@ class FakeManagementRedisClient:
     def __init__(self) -> None:
         self.data: dict[str, str] = {}
         self.commands: list[str] = []
+        self.verified_expirations: dict[str, int] = {}
 
     def reset_commands(self) -> None:
         self.commands.clear()
@@ -101,6 +102,7 @@ class FakeManagementRedisClient:
 
     def flushdb(self) -> None:
         self.data.clear()
+        self.verified_expirations.clear()
 
     def eval(self, script: str, numkeys: int, *keys_and_args: Any) -> Any:
         self.commands.append("EVAL")
@@ -108,9 +110,10 @@ class FakeManagementRedisClient:
         argv = [int(a) for a in keys_and_args[numkeys:]]
 
         if script == _AUTH_CHECK_SCRIPT:
-            assert numkeys == 3 and len(argv) == 5
-            _ttl, adapt_limit, do_admit, admit_cost, admit_limit = argv
+            assert numkeys == 3 and len(argv) == 6
+            _ttl, adapt_limit, do_admit, admit_cost, admit_limit, verified_ttl = argv
             if self.data.get(keys[0]) == "1":
+                self.verified_expirations[keys[0]] = verified_ttl
                 if do_admit == 1:
                     raw = self.data.get(keys[2])
                     cur = int(raw) if raw is not None else 0
@@ -130,12 +133,13 @@ class FakeManagementRedisClient:
 
         if script == _AUTH_FINISH_SCRIPT:
             assert numkeys == 3 and len(argv) == 5
-            _verified_ttl, do_admit, admit_cost, _admit_ttl, admit_limit = argv
+            verified_ttl, do_admit, admit_cost, _admit_ttl, admit_limit = argv
             if keys[0] in self.data:
                 cur = int(self.data[keys[0]])
                 if cur > 0:
                     self.data[keys[0]] = str(cur - 1)
             self.data[keys[1]] = "1"
+            self.verified_expirations[keys[1]] = verified_ttl
             if do_admit == 1:
                 raw = self.data.get(keys[2])
                 cur = int(raw) if raw is not None else 0
@@ -293,8 +297,52 @@ class ManagementAuthSpeedBudgetTests(TestCase):
     def get(self, path: str = HEALTH, *, token: str | None = None):
         return self.client.get(path, HTTP_AUTHORIZATION=f"Bearer {token or self.token}")
 
-    def test_verified_ttl_covers_automated_polling_interval(self) -> None:
-        self.assertGreaterEqual(VERIFIED_TTL_SECONDS, 900)
+    def test_locmem_verified_marker_slides_and_expires_after_idle_hour(self) -> None:
+        credential_id = self.credential.pk
+        digest = self.credential.secret_digest
+        secret = "test-secret"
+        rate_counters.clear_all()
+        with mock.patch("time.time") as clock:
+            clock.return_value = 10_000
+            rate_counters.remember_verified(
+                credential_id=credential_id, secret_digest=digest, secret=secret
+            )
+            for elapsed in (900, 1800, 2700, 3600, 4500):
+                clock.return_value = 10_000 + elapsed
+                result = rate_counters.check_auth_and_admit(
+                    credential_id=credential_id,
+                    secret_digest=digest,
+                    secret=secret,
+                    adaptive_name="poller",
+                    adaptive_limit=10,
+                    now=elapsed,
+                )
+                self.assertEqual(result.status, rate_counters.AuthCheckStatus.VERIFIED)
+            clock.return_value += 3600
+            self.assertFalse(
+                rate_counters.recently_verified(
+                    credential_id=credential_id, secret_digest=digest, secret=secret
+                )
+            )
+        self.assertEqual(VERIFIED_TTL_SECONDS, 3600)
+
+    def test_last_used_is_fresh_at_the_fifteen_minute_poll(self) -> None:
+        now = timezone.now()
+        last_used = now - timedelta(minutes=15)
+        APICredential.objects.filter(pk=self.credential.pk).update(last_used_at=last_used)
+
+        with stub_management_redis() as redis_client:
+            self.assertEqual(self.get().status_code, 200)
+            redis_client.reset_commands()
+            with simulated_replica_routing() as sql:
+                response = self.get()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(sql["default"]), 1, sql["default"])
+        self.assertEqual(redis_client.commands, ["EVAL"])
+        self.credential.refresh_from_db()
+        self.assertEqual(self.credential.last_used_at, last_used)
+        self.assertEqual(LAST_USED_WRITE_INTERVAL, timedelta(hours=1))
 
     def test_warm_admin_get_runs_one_primary_sql_zero_standby_auth_sql_and_one_redis_eval(
         self,
@@ -305,10 +353,14 @@ class ManagementAuthSpeedBudgetTests(TestCase):
             self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, self.client.cookies)
 
             redis_client.reset_commands()
+            (verified_key,) = redis_client.verified_expirations
+            self.assertEqual(redis_client.verified_expirations[verified_key], 3600)
+            redis_client.verified_expirations[verified_key] = 2700
             with simulated_replica_routing() as sql:
                 response = self.get()
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(redis_client.verified_expirations[verified_key], 3600)
         self.assertEqual(len(sql["default"]), 1, sql["default"])
         # The direct and group checks reuse the same permission ID.
         self.assertEqual(sql["default"][0].count('JOIN "django_content_type"'), 1)

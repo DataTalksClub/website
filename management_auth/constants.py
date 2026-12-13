@@ -13,7 +13,7 @@ DEFAULT_CREDENTIAL_LIFETIME = timedelta(days=30)
 MAX_CREDENTIAL_LIFETIME = timedelta(days=90)
 DEFAULT_ROTATION_OVERLAP = timedelta(0)
 MAX_ROTATION_OVERLAP = timedelta(hours=1)
-LAST_USED_WRITE_INTERVAL = timedelta(minutes=15)
+LAST_USED_WRITE_INTERVAL = timedelta(hours=1)
 IDEMPOTENCY_RETENTION = timedelta(hours=24)
 RATE_WINDOW = timedelta(seconds=60)
 

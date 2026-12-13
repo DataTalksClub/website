@@ -650,7 +650,7 @@ def get_event_identity(event_id: uuid.UUID | str) -> dict[str, Any]:
     return serialize_event_identity(resolve_uuid(event_id))
 
 
-def host_profile_url(host: Any) -> str:
+def host_profile_url(host: Any, *, person_paths: Mapping[str, str] | None = None) -> str:
     """The ``HOST_PROFILE_RESOLVER`` callback: a package host's site profile path.
 
     The package stores speakers as ``Host(kind="speaker", external_ref=<key>)``
@@ -660,9 +660,11 @@ def host_profile_url(host: Any) -> str:
     path rather than an invented one.
     """
 
-    from content.catalogue import person_paths_by_slug
-
     key = getattr(host, "external_ref", "")
     if not key:
         return ""
-    return person_paths_by_slug().get(key, "")
+    if person_paths is None:
+        from content.catalogue import person_paths_by_slug
+
+        person_paths = person_paths_by_slug()
+    return person_paths.get(key, "")

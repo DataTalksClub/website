@@ -40,7 +40,7 @@ from uuid import UUID
 from django.conf import settings
 from django.db.models import Count, Max, Q
 
-from core.ttl_cache import TieredTTLCache
+from core.ttl_cache import SharedTTLCache, TieredTTLCache
 
 from . import wiki_reader
 from .catalogue_metadata import METADATA_SPLIT_KINDS
@@ -721,23 +721,41 @@ def people_by_slug() -> dict[str, Record]:
     return index
 
 
-def person_paths_by_slug() -> dict[str, str]:
-    """Profile pages indexed by the source key a speaker credit names them with.
+_PERSON_PATHS_CACHE: SharedTTLCache[tuple[int, str], dict[str, str]] = SharedTTLCache(
+    "catalogue-person-paths",
+    ttl_seconds=3600,
+)
 
-    This reads the raw synced people records only: no work credits are derived,
-    so it stays independent of the event records. A page that resolves a
-    speaker's profile link must not recurse through the catalogue that credits
-    people from those same events (#412).
+
+def person_paths_by_slug() -> dict[str, str]:
+    """Profile paths indexed by the source key used in speaker credits.
+
+    The people source stamp invalidates both cache tiers after a sync. Reading
+    only route columns keeps this lookup independent of work credit derivation.
     """
 
-    stamp = synced_stamp(PEOPLE_SOURCE_SLUG)
+    return _person_paths_by_slug(synced_stamp(PEOPLE_SOURCE_SLUG))
+
+
+@lru_cache(maxsize=2)
+def _person_paths_by_slug(stamp: tuple[int, str]) -> dict[str, str]:
     if not stamp[0]:
         return {}
-    return {
-        str(record["slug"]): str(record["public_path"])
-        for record in _synced_records(stamp, PEOPLE_SOURCE_SLUG, PEOPLE_KIND)
-        if record.get("slug") and record.get("public_path")
-    }
+
+    def read() -> dict[str, str]:
+        rows = (
+            SyncedDocument.objects.filter(
+                source__slug=PEOPLE_SOURCE_SLUG,
+                source__is_enabled=True,
+                content_kind=PEOPLE_KIND,
+                is_published=True,
+            )
+            .order_by()
+            .values_list("slug", "public_path")
+        )
+        return {slug: path for slug, path in rows if slug and path}
+
+    return _PERSON_PATHS_CACHE.get_or_compute(stamp, read)
 
 
 @lru_cache(maxsize=2)

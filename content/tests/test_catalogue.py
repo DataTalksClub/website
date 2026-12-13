@@ -88,6 +88,43 @@ class CatalogueReadTests(TestCase):
         # stamp lookups); the TTL only removes those two.
         self.assertEqual(len(repeated), 0)
 
+    def test_person_paths_select_route_columns_and_cache_by_source_stamp(self) -> None:
+        people = SyncedDocument.objects.filter(
+            source__slug=catalogue.PEOPLE_SOURCE_SLUG,
+            content_kind=catalogue.PEOPLE_KIND,
+            is_published=True,
+        ).exclude(slug="")
+        profile = people.first()
+        assert profile is not None
+        new_path = "/people/catalogue-path-cache-test.html"
+        profile.public_path = new_path
+        profile.save(update_fields=["public_path", "updated_at"])
+        catalogue._PERSON_PATHS_CACHE.clear()
+        catalogue._person_paths_by_slug.cache_clear()
+        self.addCleanup(catalogue._person_paths_by_slug.cache_clear)
+
+        catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+        with CaptureQueriesContext(connection) as cold:
+            paths = catalogue.person_paths_by_slug()
+        self.assertEqual(paths[profile.slug], new_path)
+        self.assertEqual(len(cold), 1)
+        projection = cold[0]["sql"].split(" FROM ", 1)[0]
+        self.assertEqual(
+            projection,
+            'SELECT "content_synceddocument"."slug" AS "slug", '
+            '"content_synceddocument"."public_path" AS "public_path"',
+        )
+
+        with self.assertNumQueries(0):
+            self.assertIs(catalogue.person_paths_by_slug(), paths)
+        catalogue._person_paths_by_slug.cache_clear()
+        with self.assertNumQueries(0):
+            self.assertEqual(catalogue.person_paths_by_slug(), paths)
+
+        profile.is_published = False
+        profile.save(update_fields=["is_published", "updated_at"])
+        self.assertNotIn(profile.slug, catalogue.person_paths_by_slug())
+
 
 class EmptyCatalogueTests(TestCase):
     """An un-ingested database publishes nothing, and that is a normal state."""
