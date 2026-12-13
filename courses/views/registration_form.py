@@ -327,15 +327,52 @@ def configure_next_cohort_fields(form, campaign=None):
     (the family page's "Notify me") overrides the hidden default.
     """
 
-    from courses.services import self_paced
-
-    if not self_paced.offers_next_cohort_choice(campaign):
+    defaults = getattr(campaign, NEXT_COHORT_DEFAULTS_ATTR, _UNRESOLVED)
+    if defaults is _UNRESOLVED:
+        defaults = next_cohort_defaults(campaign)
+    if defaults is None:
         form.fields.pop("rollover", None)
         form.fields.pop("intent", None)
         return
-    form.fields["rollover"].label = self_paced.rollover_label(campaign)
+    label, intent = defaults
+    form.fields["rollover"].label = label
     form.fields["rollover"].initial = True
-    form.fields["intent"].initial = self_paced.default_intent(campaign)
+    form.fields["intent"].initial = intent
+
+
+#: Attribute a cached campaign row carries with its :func:`next_cohort_defaults`
+#: (``courses.views.registration``'s shared campaign cache sets it on a miss).
+NEXT_COHORT_DEFAULTS_ATTR = "_registration_next_cohort_defaults"
+_UNRESOLVED = object()
+
+
+def next_cohort_defaults(campaign) -> tuple[str, str] | None:
+    """The "next cohort" box's label and the hidden intent, or ``None`` without the box.
+
+    ``self_paced.rollover_label`` and ``self_paced.default_intent`` each
+    resolve the campaign's family (a ``LIKE`` scan plus a same-slug read for a
+    campaign promoting no cohort): six reads on every form built for such a
+    campaign, four of the six active campaigns in production.  One family
+    resolution here makes it four, and the shared campaign cache makes it
+    none on a warm registration GET or POST.
+    """
+
+    from courses.services import self_paced
+
+    if not self_paced.offers_next_cohort_choice(campaign):
+        return None
+    family = self_paced.campaign_family(campaign)
+    label = (
+        self_paced.ROLLOVER_LABEL_SELF_PACED_ONLY
+        if self_paced.family_is_self_paced_only(family)
+        else self_paced.ROLLOVER_LABEL
+    )
+    intent = (
+        self_paced.INTENT_SELF_PACED
+        if self_paced.family_self_paced_cohort(family) is not None
+        else self_paced.INTENT_NOTIFY
+    )
+    return label, intent
 
 
 def save_registration_user_profile(user, registration, *, confirmed=False):
@@ -503,9 +540,8 @@ class CourseRegistrationForm(forms.ModelForm):
             # owned by the account or its address (``viewer_registrations``,
             # memoized), so no second primary round trip (intake 86f46b12).
             # The (campaign, email_normalized) constraint still catches races.
-            from courses.services.viewer_state import viewer_registrations
-
             from courses.services.self_paced import is_stale_registration
+            from courses.services.viewer_state import viewer_registrations
 
             taken = any(
                 row.campaign_id == self.campaign.pk

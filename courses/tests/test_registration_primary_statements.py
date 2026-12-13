@@ -53,12 +53,16 @@ from courses.models import (
     RegistrationCampaign,
 )
 from courses.models.email_verification import EmailVerification
-from courses.services import email_verification
+from courses.services import email_verification, registration_flow, self_paced
+from courses.services.learner_state import _user_stamp_key
+from courses.services.member_home_cache import member_home_key
 from courses.services.registration_flow import (
     REGISTRATION_CREATED_HANDLER,
     insert_job_intent_once,
 )
+from courses.views.registration_form import next_cohort_defaults
 from onboarding.tests.helpers import answered_member
+from test_support.cache_calls import count_cache_calls
 
 #: AC2 of intake 921b7eb3 is 8 primary statements in production, which adds
 #: ``SELECT pg_current_wal_lsn()`` for the read-your-own-writes cookie; this
@@ -475,3 +479,220 @@ class SimultaneousClaimTests(TransactionTestCase):
                     decisions,
                 )
                 self.assertEqual(EmailVerification.objects.count(), 1)
+
+
+@override_settings(REGISTRATION_REQUIRES_ACCOUNT=True)
+class RegistrationGetPostCostTests(TransactionTestCase):
+    """GET and POST ``/courses/register/<campaign>/``: SQL and Redis budgets (intake c875baa7).
+
+    Measured before the change in this module's harness (autocommit as
+    production, the read-replica router recording where each statement goes,
+    ``test_support.cache_calls`` counting Redis round trips), warm caches:
+
+    * a member's POST made 5 cache calls: the campaign cache read, then the
+      registration row's signals dropped the member's Home cache and bumped
+      their learner-state stamps twice each (now, and again on commit).  Now one
+      ``delete_many`` and one ``set_many`` right after the commit: 3.
+    * a campaign promoting no cohort (four of the six active campaigns in
+      production) built its form's "next cohort" box from six family reads
+      (``campaign_family`` twice, each a ``LIKE`` scan plus a same-slug read,
+      then the newest edition and the open self-paced edition).  The shared
+      campaign cache now carries the box's answer: its standalone GET went from
+      11 standby statements to 4 (the campaign is no longer re-read either; the
+      remaining reads are the base template's), its new-visitor POST from 7 to 1
+      and its member POST from 10 standby statements to 4.
+    """
+
+    def setUp(self) -> None:
+        cache.clear()
+        clear_mx_cache()
+        self.addCleanup(clear_mx_cache)
+        mx = patch(
+            "courses.email_validation._mx_records_for_domain",
+            return_value=[SimpleNamespace(exchange="mx.example.net.", preference=10)],
+        )
+        mx.start()
+        self.addCleanup(mx.stop)
+        family = Course.objects.create(slug="cost-zoomcamp", title="Cost Zoomcamp")
+        cohort = Cohort.objects.create(
+            course=family,
+            slug="cost-zoomcamp-2027",
+            title="Cost Zoomcamp 2027",
+            description="x",
+            year=2027,
+            start_date=timezone.localdate() + timedelta(days=40),
+        )
+        campaign = RegistrationCampaign.objects.create(
+            slug="cost-zoomcamp", title="Cost Zoomcamp", current_course=cohort, is_active=True
+        )
+        self.page = reverse("course_family", args=[family.slug])
+        self.action = reverse("registration_campaign", args=[campaign.slug])
+        # A campaign promoting no cohort, with no family page of its own: the
+        # standalone page and the "next cohort" box.  Its same-slug family has
+        # an open self-paced edition.
+        solo_family = Course.objects.create(slug="solo-cost", title="Solo Cost")
+        self.self_paced = Cohort.objects.create(
+            course=solo_family,
+            slug="solo-cost-self-paced",
+            title="Solo Cost self-paced",
+            description="x",
+            year=2026,
+            delivery_mode="self_paced",
+            visible=True,
+        )
+        self.solo = RegistrationCampaign.objects.create(
+            slug="solo-cost", title="Solo Cost", is_active=True
+        )
+        self.solo_action = reverse("registration_campaign", args=[self.solo.slug])
+
+    def _member(self, email: str) -> User:
+        account = User.objects.create_user(
+            username=email, email=email, password="pw", newsletter_subscribed=True
+        )
+        EmailAddress.objects.create(user=account, email=email, verified=True, primary=True)
+        LearnerProfile.objects.create(
+            user=account,
+            certificate_name="Cost Member",
+            country="Canada",
+            region="North America",
+            registration_role=CourseRegistration.Role.DATA_SCIENTIST,
+            profile_confirmed_at=timezone.now() - timedelta(days=1),
+        )
+        return answered_member(account)
+
+    def _measure(self, call):
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            patch("core.db_router.primary_wal_lsn", return_value=None),
+            count_cache_calls() as calls,
+            routed_statements() as routed,
+        ):
+            response = call()
+        return response, routed, calls
+
+    @staticmethod
+    def _standby(routed) -> list[str]:
+        return [sql for alias, sql in routed.statements if alias == "standby"]
+
+    @staticmethod
+    def _family_scans(statements: list[str]) -> list[str]:
+        return [sql for sql in statements if '."registration_url" LIKE' in sql]
+
+    def test_member_post_sends_its_invalidations_once_after_commit(self) -> None:
+        warm = Client()
+        warm.force_login(self._member("warm-cost@example.com"))
+        self._measure(lambda: warm.post(self.action, {"page": self.page}))
+        account = self._member("member-cost@example.com")
+        home_key = member_home_key(account.pk)
+        cache.set(home_key, "stale home", 600)
+        stamp_key = _user_stamp_key(account.pk)
+        cache.set(stamp_key, "old stamp", 600)
+        client = Client()
+        client.force_login(account)
+        response, routed, calls = self._measure(
+            lambda: client.post(self.action, {"page": self.page})
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(CourseRegistration.objects.filter(user=account).count(), 1)
+        self.assertEqual(
+            calls.calls,
+            ["default.get_many", "default.delete_many", "default.set_many"],
+            calls,
+        )
+        # The invalidations still happen: nothing stale survives the POST.
+        self.assertIsNone(cache.get(home_key))
+        self.assertNotEqual(cache.get(stamp_key), "old stamp")
+        self.assertLessEqual(len(_real(routed.primary)), 4, routed.describe())
+
+    def test_member_post_flushes_its_invalidations_when_the_save_fails(self) -> None:
+        account = self._member("fail-cost@example.com")
+        home_key = member_home_key(account.pk)
+        client = Client(raise_request_exception=True)
+        client.force_login(account)
+        real_save = registration_flow.save_member_registration
+
+        def save_then_fail(*args, **kwargs):
+            real_save(*args, **kwargs)
+            cache.set(home_key, "rebuilt from the pre-registration state", 600)
+            raise RuntimeError("after the commit")
+
+        with (
+            patch(
+                "courses.services.registration_flow.save_member_registration",
+                side_effect=save_then_fail,
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            self._measure(lambda: client.post(self.action, {"page": self.page}))
+        self.assertIsNone(cache.get(home_key))
+
+    def test_standalone_get_reads_neither_the_campaign_nor_its_family_again(self) -> None:
+        Client().get(self.solo_action)
+        response, routed, calls = self._measure(lambda: Client().get(self.solo_action))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(_real(routed.primary), [], routed.describe())
+        standby = self._standby(routed)
+        # Before: 11.  The rest is the base template's (the social app list
+        # and the canonical link's campaign and family lookup).
+        self.assertLessEqual(len(standby), 4, routed.describe())
+        self.assertLessEqual(len(self._family_scans(standby)), 1, routed.describe())
+        self.assertFalse(
+            [sql for sql in standby if 'WHERE ("courses_registrationcampaign"."is_active"' in sql],
+            routed.describe(),
+        )
+        self.assertLessEqual(calls.total, 2, calls)
+        body = response.content.decode()
+        self.assertIn(self_paced.ROLLOVER_LABEL_SELF_PACED_ONLY, body)
+        self.assertIn(f'value="{self_paced.INTENT_SELF_PACED}"', body)
+
+    def test_new_visitor_post_for_a_campaign_without_a_cohort_reads_no_family(self) -> None:
+        Client().get(self.solo_action)
+        data = {
+            "page": self.solo_action,
+            "email": "solo-new-cost@example.com",
+            "name": "Solo New",
+            "country": "Germany",
+            "role": CourseRegistration.Role.DATA_ENGINEER,
+            "accepted_newsletter": "on",
+            "rollover": "on",
+        }
+        response, routed, calls = self._measure(lambda: Client().post(self.solo_action, data))
+        self.assertEqual(response.status_code, 302)
+        standby = self._standby(routed)
+        # Before: 7 (six of them the "next cohort" box's family reads).
+        self.assertLessEqual(len(standby), 1, routed.describe())
+        self.assertFalse(self._family_scans(standby), routed.describe())
+        self.assertEqual(calls.total, 1, calls)
+
+    def test_member_post_for_a_campaign_without_a_cohort_builds_the_box_from_cache(self) -> None:
+        Client().get(self.solo_action)
+        client = Client()
+        client.force_login(self._member("solo-member-cost@example.com"))
+        response, routed, _calls = self._measure(
+            lambda: client.post(
+                self.solo_action, {"page": self.solo_action, "rollover": "on", "intent": "notify"}
+            )
+        )
+        self.assertEqual(response.status_code, 302)
+        standby = self._standby(routed)
+        # Before: 10.  Session, user, registrations, questionnaire check.
+        self.assertLessEqual(len(standby), 4, routed.describe())
+        self.assertFalse(self._family_scans(standby), routed.describe())
+
+    def test_cached_box_matches_the_service_and_follows_a_cohort_write(self) -> None:
+        self.assertEqual(
+            next_cohort_defaults(self.solo),
+            (self_paced.rollover_label(self.solo), self_paced.default_intent(self.solo)),
+        )
+        self.assertIsNone(
+            next_cohort_defaults(RegistrationCampaign.objects.get(slug="cost-zoomcamp"))
+        )
+        first = Client().get(self.solo_action).content.decode()
+        self.assertIn(f'value="{self_paced.INTENT_SELF_PACED}"', first)
+        # The self-paced edition closes: the next render offers "notify".
+        self.self_paced.finished = True
+        self.self_paced.save(update_fields=["finished"])
+        second = Client().get(self.solo_action).content.decode()
+        self.assertIn(f'value="{self_paced.INTENT_NOTIFY}"', second)
+        self.assertIn(self_paced.ROLLOVER_LABEL_SELF_PACED_ONLY, second)

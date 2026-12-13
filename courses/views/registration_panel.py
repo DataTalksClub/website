@@ -741,6 +741,7 @@ def handle_registration_post(
             return _begin_onboarding(request, campaign, form, email=request.user.email)
         from accounts.signin_phases import timed
 
+        flush_invalidations = _batch_learner_invalidation()
         with timed("save"):
             registration, created = flow.save_member_registration(
                 form, request=request, source=cross_sell.peek_link_source(request, campaign)
@@ -748,6 +749,7 @@ def handle_registration_post(
         if created:
             _apply_link_source(request, campaign, registration)
             set_flash(request, campaign, FLASH_REGISTERED)
+        flush_invalidations()
         return _redirect(page_path)
 
     # The revert lever is off: the old anonymous form.
@@ -774,6 +776,28 @@ def handle_registration_post(
     _session_set(request, SESSION_LEGACY_PENDING, campaign, registration.pk)
     set_flash(request, campaign, FLASH_REGISTERED)
     return _redirect(page_path)
+
+
+def _batch_learner_invalidation():
+    """Collect the member's cache invalidations; the returned call sends them once.
+
+    The registration row's signals drop the member's Home cache and bump
+    their learner-state stamps twice each (now and again on commit): four
+    Redis round trips per member POST.  The onboarding confirm path's batch
+    (``onboarding.services``) collects them instead and sends one
+    ``delete_many`` and one ``set_many``, called here after the registration
+    commits.  Flushed after the commit, a reader that cached the
+    pre-registration state is still invalidated, so nothing stale survives
+    the POST.  If the save raises, the request's end flushes the batch (a
+    write may have committed before the error); a flush is idempotent.
+    """
+
+    from core.request_cache import on_request_end
+    from onboarding.services import _begin_cache_batch, _flush_cache_batch
+
+    _begin_cache_batch()
+    on_request_end("courses.registration_post.learner_invalidation", _flush_cache_batch)
+    return _flush_cache_batch
 
 
 def _begin_onboarding(request, campaign, form, *, email: str) -> HttpResponse:
