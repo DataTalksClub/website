@@ -285,7 +285,6 @@ def home(request: HttpRequest):
         bundle = shared_public_value(
             "home-anon-bundle",
             _build_anon_home_bundle,
-            bucket=timezone.localtime().strftime("%Y-%m-%d-%H"),
             ttl=SHARED_PUBLIC_CACHE_TTL_SECONDS,
         )
     except OperationalError:
