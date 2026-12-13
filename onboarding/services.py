@@ -145,6 +145,11 @@ class MemberState:
     email_verified: bool
     address_confirmed: bool
     profile: LearnerProfile | None = None
+    #: Whether any provider account is linked: the newsletter opt-in's
+    #: ``already_confirmed`` read, answered by the same SELECT (intake
+    #: 28d500c6) instead of a second primary round trip inside the
+    #: registration transaction.
+    has_social: bool = False
 
     @property
     def has_bio(self) -> bool:
@@ -166,7 +171,9 @@ def member_state(user: Any) -> MemberState:
 
     One read for the questionnaire's ``member_can_reuse`` and
     ``member_email_verified`` and the first-touch ``is_confirmed`` (they were
-    four round trips on every submit, intake 3ce11420).  Kept on the user
+    four round trips on every submit, intake 3ce11420), plus whether a
+    provider account is linked (the registration POST's newsletter
+    ``already_confirmed`` read, intake 28d500c6).  Kept on the user
     object for the rest of the request; ``_save_profile_step`` drops it.
     """
 
@@ -175,6 +182,7 @@ def member_state(user: Any) -> MemberState:
     cached = getattr(user, _MEMBER_STATE_ATTR, None)
     if isinstance(cached, MemberState):
         return cached
+    from allauth.socialaccount.models import SocialAccount
     from django.contrib.auth import get_user_model
 
     from courses.models.email_verification import EmailVerification
@@ -196,6 +204,9 @@ def member_state(user: Any) -> MemberState:
                     email_normalized=normalized(email), confirmed_at__isnull=False
                 )
             ),
+            _ob_social=Exists(
+                SocialAccount.objects.filter(user_id=OuterRef("pk")),
+            ),
         )
         .first()
     )
@@ -209,6 +220,7 @@ def member_state(user: Any) -> MemberState:
         email_verified=bool(row._ob_verified),
         address_confirmed=bool(row._ob_confirmed),
         profile=profile,
+        has_social=bool(row._ob_social),
     )
     setattr(user, _MEMBER_STATE_ATTR, state)
     return state

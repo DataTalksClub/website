@@ -629,8 +629,12 @@ def handle_registration_post(
     if request.user.is_authenticated:
         if flow.existing_registration(campaign, user=request.user) is not None:
             return _redirect(page_path)
-        form = _member_form(request, campaign, request.POST)
-        if not form.is_valid():
+        from accounts.signin_phases import timed
+
+        with timed("form"):
+            form = _member_form(request, campaign, request.POST)
+            form_valid = form.is_valid()
+        if not form_valid:
             if "email" in form.errors and flow.existing_registration(campaign, user=request.user):
                 return _redirect(page_path)
             _session_set(
@@ -646,9 +650,12 @@ def handle_registration_post(
             # A member without saved questionnaire answers (or a verified
             # address) answers it once; one with both registers below.
             return _begin_onboarding(request, campaign, form, email=request.user.email)
-        registration, created = flow.save_member_registration(
-            form, request=request, source=cross_sell.peek_link_source(request, campaign)
-        )
+        from accounts.signin_phases import timed
+
+        with timed("save"):
+            registration, created = flow.save_member_registration(
+                form, request=request, source=cross_sell.peek_link_source(request, campaign)
+            )
         if created:
             _apply_link_source(request, campaign, registration)
             set_flash(request, campaign, FLASH_REGISTERED)

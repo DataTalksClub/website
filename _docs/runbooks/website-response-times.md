@@ -72,3 +72,15 @@ Watch `db_n - replica_n` (primary statements), `db_ms`, `commit_ms` and
 printf '%s' '_time:2h label.coolify.projectName:"dtc-prod" "registration_phases route=" | extract "total_ms=<total> " | extract " db_ms=<db> db_n=<dbn> replica_ms=<rms> replica_n=<rn> commit_ms=<cms> commit_n=<cn> " | extract "other_ms=<other>\"" | stats count() n, quantile(0.5,total) total_p50, quantile(0.95,total) total_p95, quantile(0.5,db) db_p50, quantile(0.95,db) db_p95, quantile(0.5,dbn) db_n_p50, quantile(0.5,rn) replica_n_p50, quantile(0.5,cms) commit_p50, quantile(0.95,cms) commit_p95, quantile(0.5,other) other_p50, quantile(0.95,other) other_p95' |
   ssh contabo-a 'curl -s http://127.0.0.1:9428/select/logsql/query --data-urlencode query@-'
 ```
+
+`form_ms`/`save_ms` split `other_ms` into the member form's validation and
+the registration write (both exclude their SQL, intake 28d500c6); `slow_ms`
+and `slow_fp` name the three slowest statements per request as
+`operation.table` fingerprints (no parameters or literals), so the p95 tail
+attributes to a statement, a COMMIT (`commit_ms`) or the app. Top
+fingerprints over the window:
+
+```sh
+printf '%s' '_time:2h label.coolify.projectName:"dtc-prod" "registration_phases route=" | extract "slow_fp=<fps>" | stats count() n by (fps)' |
+  ssh contabo-a 'curl -s http://127.0.0.1:9428/select/logsql/query --data-urlencode query@-'
+```

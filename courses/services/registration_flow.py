@@ -41,6 +41,7 @@ from django.utils import timezone
 
 from core.countries import region_for_country
 from core.page_cache import count_mark_deferred
+from core.request_cache import current_memo
 from course_management.observability import record_event
 from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.models.pending_registration import PendingCourseRegistration
@@ -438,6 +439,18 @@ def save_member_registration(form, request=None, *, source: str = ""):
     if previous is not None and not stale:
         return previous, False
     intent = form.cleaned_data.get("intent") or ""
+    if current_memo() is not None and _address_already_confirmed(user):
+        # The confirmed-signup seat check runs inside the transaction below,
+        # where the router always sends it to the primary.  Warm the
+        # per-request memo here instead: still outside any transaction and
+        # before the first write, it reads from the local standby (intake
+        # 28d500c6).  The transaction's own check then reuses the memo, so
+        # the statement count is unchanged and one primary round trip moves
+        # to the standby.  Only a confirmed address can take the
+        # confirmed-signup branch, so unconfirmed members warm nothing.
+        from event_registrants.signup_events import cohort_has_signup_events
+
+        cohort_has_signup_events(form.campaign.current_course_id)
     try:
         with transaction.atomic():
             now = timezone.now()
@@ -590,6 +603,24 @@ def _member_newsletter_opt_in(user) -> None:
     )
 
 
+def _address_already_confirmed(user) -> bool:
+    """Whether the member's address is already proven, before the transaction.
+
+    The panel's questionnaire check (``member_state``) already ran before the
+    save, so this is usually its cached verdict with no new query; otherwise
+    one read, still outside any transaction and before the first write (the
+    local standby in production).  ``False`` on any doubt: the transaction's
+    own claim still decides, so a concurrent confirmation only skips the warm.
+    """
+
+    try:
+        from onboarding.services import member_state
+
+        return bool(member_state(user).address_confirmed)
+    except Exception:
+        return False
+
+
 def _verified_address_prewrite(user) -> bool | None:
     """The newsletter ``already_confirmed`` read, free when the panel ran first.
 
@@ -608,14 +639,16 @@ def _verified_address_prewrite(user) -> bool | None:
     if email != email.strip():
         return None
     try:
-        verified = member_state(user).email_verified
+        state = member_state(user)
     except Exception:
         return None
-    if not verified or not user.has_usable_password():
+    if not state.email_verified or not user.has_usable_password():
         return False
-    from allauth.socialaccount.models import SocialAccount
-
-    return not SocialAccount.objects.filter(user=user).exists()
+    # The questionnaire check (``member_state``, memoized on the user for the
+    # rest of the request) already read whether a provider account is linked;
+    # reuse it instead of a second primary round trip inside the registration
+    # transaction (intake 28d500c6).
+    return not state.has_social
 
 
 def confirm_registration_newsletter(registration, now=None) -> bool:

@@ -239,9 +239,16 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
             1,
             msg=[q for q in sqls if '"account_emailaddress"' in q],
         )
-        # The social-account rule still runs: a social-only account is not
-        # activated by a ticked box.
-        self.assertEqual(len([q for q in sqls if '"socialaccount_socialaccount"' in q]), 1)
+        # The social-account rule still runs -- a social-only account is not
+        # activated by a ticked box -- on the questionnaire check's
+        # already-joined read, not a second round trip (intake 28d500c6):
+        # one mention (member_state's EXISTS subquery), no standalone read.
+        social = [q for q in sqls if '"socialaccount_socialaccount"' in q]
+        self.assertEqual(len(social), 1, msg=social)
+        self.assertFalse(
+            [q for q in social if q.startswith('SELECT 1 AS "a"')],
+            msg=social,
+        )
         registration = CourseRegistration.objects.get()
         self.assertEqual(registration.user, account)
         self.assertTrue(registration.email_confirmed)
@@ -525,10 +532,20 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
         )
         for name in ("total_ms=", "db_ms=", "db_n=", "replica_n=", "commit_ms=", "other_ms="):
             self.assertIn(name, message)
+        # Intake 28d500c6: the tail attributes to app phases and statements.
+        for name in ("form_ms=", "save_ms=", "slow_ms=", "slow_fp="):
+            self.assertIn(name, message)
         for secret in ("latfix-phases", "example.com", self.campaign.slug, "user"):
             self.assertNotIn(secret, message.replace("<slug:campaign_slug>", ""))
-        # Only the named counters carry numbers: no user id anywhere.
+        # Only the named counters carry numbers, plus the fingerprint list
+        # (operation.table shapes, never literals): no user id anywhere.
         for field in message.split()[3:]:
+            if field.startswith("slow_fp="):
+                self.assertRegex(field, r"^[a-z_]+=[a-z0-9_.|]*$")
+                continue
+            if field.startswith("slow_ms="):
+                self.assertRegex(field, r"^[a-z_]+=[\d.,]*$")
+                continue
             self.assertRegex(field, r"^[a-z_]+=\d+(\.\d+)?$")
 
 
@@ -640,6 +657,30 @@ class RegistrationPostSharedConfigTests(_RegistrationPostCase):
         self.assertNotIn(
             str(self.campaign.pk), client.session.get(cross_sell.SESSION_SOURCE_KEY, {})
         )
+
+
+class MemberStateSocialTests(TestCase):
+    """Intake 28d500c6: the linked-provider flag rides in the member-state read."""
+
+    def test_social_flag_comes_from_the_same_single_read(self):
+        from allauth.socialaccount.models import SocialAccount
+
+        from onboarding.services import forget_member_state, member_state
+
+        account = User.objects.create_user(
+            username="mstate@example.com", email="mstate@example.com", password="pw"
+        )
+        with self.assertNumQueries(1):
+            state = member_state(account)
+        self.assertFalse(state.has_social)
+        # A cached state answers without touching the database again.
+        with self.assertNumQueries(0):
+            self.assertFalse(member_state(account).has_social)
+        SocialAccount.objects.create(user=account, provider="github", uid="mstate-1")
+        forget_member_state(account)
+        with self.assertNumQueries(1):
+            state = member_state(account)
+        self.assertTrue(state.has_social)
 
 
 class DurableBackendJoinedUserTests(TestCase):

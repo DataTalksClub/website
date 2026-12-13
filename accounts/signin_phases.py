@@ -27,7 +27,14 @@ The course registration POST (``/courses/register/<slug>/``, intake
 488a5ac3) is measured the same way and logged as ``registration_phases``:
 its time is almost all sequential round trips to the primary database over
 WireGuard, and ``replica_ms``/``replica_n`` (the share of ``db_*`` served by
-the local standby) shows which reads no longer make that trip.
+the local standby) shows which reads no longer make that trip.  Two
+app-phase splits narrow ``other_ms`` (intake 28d500c6): ``form_ms`` is the
+member form's construction and validation, ``save_ms`` the registration
+write itself.  Both exclude the SQL they trigger (like ``hash_ms``), so
+they are a breakdown of ``other_ms``, not an addition to it.  ``slow_ms``
+and ``slow_fp`` name the three slowest statements and their fingerprints
+(``operation.table``, fingerprint only, never a parameter or literal), so
+the p95 tail attributes to a statement, a COMMIT or the app.
 
 Only the URL template, method, status and timings are logged -- never a
 path, query string, code, token, address or user id.
@@ -55,12 +62,49 @@ _REGISTRATION_POST_PATH = re.compile(r"/courses/register/[-a-zA-Z0-9_]{1,100}/")
 _SESSION_TABLES = ("django_session", "accounts_usersession")
 _RATELIMIT_TABLES = ("management_auth_apirate",)
 
+#: Statements worth tracking individually in the tail attribution.  Anything
+#: else (SAVEPOINT/RELEASE chatter, ``BEGIN``) still counts into ``db_ms``
+#: but is fingerprinted as its operation alone.
+_SLOW_OPERATIONS = frozenset({"select", "insert", "update", "delete", "with", "explain", "commit"})
+
+_OPERATION_RE = re.compile(r"^\W*([A-Za-z]+)")
+_TABLE_RE = re.compile(
+    r'\b(?:from|into|update)\s+"?([A-Za-z_][\w]*)"?(?:\."?([A-Za-z_][\w]*)"?)?',
+    re.IGNORECASE,
+)
+_UNSAFE_FINGERPRINT_RE = re.compile(r"[^a-z0-9_.]")
+
+
+def _fingerprint(sql: str | None) -> str:
+    """The statement's shape, never its data: ``operation.table``.
+
+    Only the leading keyword and the first table after ``FROM``/``INTO``/
+    ``UPDATE`` are kept, lowercased to ``[a-z0-9_.]``.  Parameters, literals,
+    email addresses and ``WHERE`` clauses never reach the log line.
+    """
+
+    if not isinstance(sql, str) or not sql:
+        return "other"
+    operation_match = _OPERATION_RE.match(sql)
+    operation = operation_match.group(1).lower() if operation_match is not None else "other"
+    if operation not in _SLOW_OPERATIONS:
+        operation = "other"
+    table = ""
+    match = _TABLE_RE.search(sql)
+    if match is not None:
+        table = (match.group(2) or match.group(1) or "").lower()[:40]
+    fingerprint = f"{operation}.{table}" if table else operation
+    return _UNSAFE_FINGERPRINT_RE.sub("", fingerprint) or "other"
+
 
 @dataclass
 class SignInPhases:
     started: float
     totals: dict[str, float] = field(default_factory=dict)
     counts: dict[str, int] = field(default_factory=dict)
+    #: Every measured statement's ``(elapsed_ms, fingerprint)``; the log line
+    #: keeps only the three slowest (intake 28d500c6).
+    slow: list[tuple[float, str]] = field(default_factory=list)
 
     def add(self, phase: str, elapsed_ms: float) -> None:
         self.totals[phase] = self.totals.get(phase, 0.0) + elapsed_ms
@@ -134,6 +178,8 @@ def _db_wrapper(
     finally:
         elapsed = (time.perf_counter() - start) * 1000
         phases.add("db", elapsed)
+        if len(phases.slow) < 64:
+            phases.slow.append((elapsed, _fingerprint(sql)))
         connection = context.get("connection")
         if connection is not None and connection.alias != "default":
             phases.add("replica", elapsed)
@@ -184,11 +230,16 @@ def _format(phases: SignInPhases, total_ms: float) -> str:
         "commit",
         "session_db",
         "ratelimit_db",
+        "form",
+        "save",
     ):
         parts.append(f"{phase}_ms={totals.get(phase, 0.0):.1f}")
         parts.append(f"{phase}_n={counts.get(phase, 0)}")
     parts.append(f"signal_ms={totals.get('signal', 0.0):.1f}")
     parts.append(f"other_ms={max(total_ms - accounted, 0.0):.1f}")
+    slowest = sorted(phases.slow, key=lambda item: item[0], reverse=True)[:3]
+    parts.append(f"slow_ms={','.join(f'{elapsed:.1f}' for elapsed, _ in slowest)}")
+    parts.append(f"slow_fp={'|'.join(fingerprint for _, fingerprint in slowest)}")
     return " ".join(parts)
 
 

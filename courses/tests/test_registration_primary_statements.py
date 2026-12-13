@@ -211,6 +211,52 @@ class RegistrationPostPrimaryStatementTests(TransactionTestCase):
         address = EmailVerification.objects.get(email_normalized="bare-921b@example.com")
         self.assertIsNotNone(address.requested_at)
 
+    def test_confirmed_member_registers_within_the_primary_budget(self) -> None:
+        """AC for intake 28d500c6: the confirmed path costs no in-transaction reads.
+
+        A verified address registers confirmed at once.  Its newsletter
+        ``already_confirmed`` reuses the questionnaire check's joined read
+        (no ``socialaccount_socialaccount`` round trip) and the seat check
+        reuses the pre-transaction warm read (no primary SELECT): the
+        primary sees the same writes as the unconfirmed path and no reads.
+        """
+
+        self._warm()
+        account = self._named_member("confirmed-921b@example.com")
+        EmailVerification.objects.create(
+            email_normalized="confirmed-921b@example.com",
+            confirmed_at=timezone.now(),
+            confirmed_by=EmailVerification.Method.BACKFILL,
+        )
+        client = Client()
+        client.force_login(account)
+        response, routed = self._post(client, self._data())
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        self.assertLessEqual(len(primary), PRIMARY_BUDGET, routed.describe())
+        self.assertFalse([sql for sql in primary if sql.upper().startswith("SELECT")])
+        self.assertFalse([sql for sql in primary if "SAVEPOINT" in sql.upper()])
+        self.assertEqual(
+            [sql.split('"')[1] for sql in primary if sql.startswith("INSERT")],
+            ["courses_emailverification", "courses_courseregistration", "cb_jobs_jobintent"],
+            routed.describe(),
+        )
+        self.assertEqual(
+            [
+                sql.split('"')[1]
+                for sql in primary
+                if sql.startswith("UPDATE") and "learnerprofile" in sql
+            ],
+            ["courses_learnerprofile"],
+            routed.describe(),
+        )
+        registration = CourseRegistration.objects.get(user=account)
+        self.assertTrue(registration.email_confirmed)
+        intent = JobIntent.objects.get(
+            handler=REGISTRATION_CREATED_HANDLER, payload__registration_id=registration.pk
+        )
+        self.assertEqual(intent.payload, {"registration_id": registration.pk, "kind": "registered"})
+
     def test_a_registration_that_renames_the_member_drops_their_public_pages(self) -> None:
         """The reads a rename costs are the leaderboard's own, and they stay in the budget.
 

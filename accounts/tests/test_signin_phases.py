@@ -552,6 +552,67 @@ class SignInPhaseLogTests(TestCase):
             _current.reset(token)
         self.assertEqual(phases.totals["hash"], 0.0)
 
+    def test_fingerprints_keep_shape_not_data(self) -> None:
+        from accounts.signin_phases import _fingerprint
+
+        self.assertEqual(
+            _fingerprint('SELECT "x"."id" FROM "courses_courseregistration" WHERE "email" = %s'),
+            "select.courses_courseregistration",
+        )
+        self.assertEqual(
+            _fingerprint(
+                'UPDATE "django_session" SET "session_data" = %s WHERE "session_key" = %s'
+            ),
+            "update.django_session",
+        )
+        self.assertEqual(
+            _fingerprint('INSERT INTO "cb_jobs_jobintent" ("handler") VALUES (%s) RETURNING "id"'),
+            "insert.cb_jobs_jobintent",
+        )
+        # Schema-qualified tables keep the table, literals never leak.
+        self.assertEqual(
+            _fingerprint('SELECT 1 FROM "courses"."c" WHERE "e" = \'a@b.c\''),
+            "select.c",
+        )
+        self.assertEqual(_fingerprint("BEGIN"), "other")
+        self.assertEqual(_fingerprint(""), "other")
+        self.assertEqual(_fingerprint(None), "other")
+
+    def test_log_line_keeps_the_three_slowest_shapes(self) -> None:
+        from accounts.signin_phases import _format
+
+        phases = SignInPhases(started=0.0)
+        phases.slow = [
+            (1.0, "select.django_session"),
+            (30.0, "insert.courses_courseregistration"),
+            (5.0, "select.accounts_user"),
+            (12.0, "update.django_session"),
+        ]
+        message = _format(phases, 100.0)
+        self.assertIn("slow_ms=30.0,12.0,5.0", message)
+        self.assertIn(
+            "slow_fp=insert.courses_courseregistration|update.django_session|select.accounts_user",
+            message,
+        )
+        self.assertIn("form_ms=0.0", message)
+        self.assertIn("save_ms=0.0", message)
+
+    def test_db_wrapper_records_slow_shapes(self) -> None:
+        from accounts.signin_phases import _db_wrapper
+
+        phases = SignInPhases(started=0.0)
+        token = _current.set(phases)
+        try:
+            with connection.execute_wrapper(_db_wrapper):
+                with connection.cursor() as cursor:
+                    cursor.execute('SELECT 1 AS "a"')
+        finally:
+            _current.reset(token)
+        self.assertEqual(phases.counts["db"], 1)
+        self.assertEqual(len(phases.slow), 1)
+        self.assertEqual(phases.slow[0][1], "select")
+        self.assertGreaterEqual(phases.slow[0][0], 0.0)
+
 
 class ProviderSessionTests(TestCase):
     def test_threads_share_one_pool_but_not_session_state(self) -> None:
