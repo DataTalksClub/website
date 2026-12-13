@@ -12,15 +12,15 @@ from django.views.decorators.csrf import csrf_exempt
 
 from content.picture_services import EpisodePictureError, download_episode_picture
 from events.picture_services import download_draft_episode_picture
-from management_api.authentication import authenticate, authorize, mark_used
+from management_api.authentication import (
+    authenticate_for_capability,
+    authorize,
+    complete_capability_admission,
+    mark_used,
+)
 from management_api.dispatch import _classify_unhandled_error
 from management_api.errors import APIError, error_response, strip_cors
 from management_auth.models import APIRateAdmission
-from management_auth.rate_limits import (
-    RateLimitExceeded,
-    RateLimitUnavailable,
-    admit_management,
-)
 from management_registry import CAPABILITY_REGISTRY
 
 logger = logging.getLogger(__name__)
@@ -40,8 +40,15 @@ def _read_only_picture(
     """Authorize, admit and answer one read-only episode picture download."""
 
     try:
-        identity = authenticate(request)
-        authorize(identity, CAPABILITY_REGISTRY.require(EPISODE_PICTURE_CAPABILITY))
+        capability = CAPABILITY_REGISTRY.require(EPISODE_PICTURE_CAPABILITY)
+        identity, admission = authenticate_for_capability(
+            request,
+            capability,
+            method_allowed=(request.method == "GET"),
+            admit_cost_class=APIRateAdmission.CostClass.WRITE,
+            admit_cost=1,
+        )
+        authorize(identity, capability)
         if request.method != "GET":
             raise APIError(
                 405,
@@ -51,20 +58,12 @@ def _read_only_picture(
             )
         # A download renders a picture, so it is admitted like the event picture
         # downloads (one unit of the write budget).
-        try:
-            admit_management(
-                cost_class=APIRateAdmission.CostClass.WRITE,
-                cost=1,
-                principal=identity.principal,
-            )
-        except (RateLimitExceeded, RateLimitUnavailable) as error:
-            retry_after = error.retry_after if isinstance(error, RateLimitExceeded) else 60
-            raise APIError(
-                429,
-                "rate_limited",
-                "The management API rate limit was reached.",
-                headers={"Retry-After": str(retry_after)},
-            ) from error
+        complete_capability_admission(
+            identity,
+            admission,
+            cost_class=APIRateAdmission.CostClass.WRITE,
+            cost=1,
+        )
         context = ServiceContext.from_current(
             actor_ref=f"api_principal:{identity.principal.pk}",
         )

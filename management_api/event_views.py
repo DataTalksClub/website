@@ -14,12 +14,16 @@ from events.admin_services import DataOpsCardKey, EventAdminError
 from events.picture_services import download_event_picture
 from events.pictures import EventPictureRequired
 from events.registration_totals_admin import EventRegistrationTotalsError
-from management_api.authentication import authenticate, authorize, mark_used
+from management_api.authentication import (
+    authenticate_for_capability,
+    authorize,
+    complete_capability_admission,
+    mark_used,
+)
 from management_api.dispatch import _classify_unhandled_error, admin_capability
 from management_api.errors import APIError, error_response, permission_denied, strip_cors
 from management_api.json_input import parse_json_object
 from management_auth.models import APIPrincipal, APIRateAdmission
-from management_auth.rate_limits import RateLimitExceeded, RateLimitUnavailable, admit_management
 from management_registry import CAPABILITY_REGISTRY
 
 logger = logging.getLogger(__name__)
@@ -166,8 +170,15 @@ def event_pictures(request: Any, event_id: str) -> JsonResponse:
 def event_picture_download(request: Any, event_id: str) -> HttpResponse:
     """Read-only published artwork download authorized by ``events.manage.detail``."""
     try:
-        identity = authenticate(request)
-        authorize(identity, CAPABILITY_REGISTRY.require("events.manage.detail"))
+        capability = CAPABILITY_REGISTRY.require("events.manage.detail")
+        identity, admission = authenticate_for_capability(
+            request,
+            capability,
+            method_allowed=(request.method == "GET"),
+            admit_cost_class=APIRateAdmission.CostClass.WRITE,
+            admit_cost=1,
+        )
+        authorize(identity, capability)
         if request.method != "GET":
             raise APIError(
                 405,
@@ -175,20 +186,12 @@ def event_picture_download(request: Any, event_id: str) -> HttpResponse:
                 "The request method is not allowed.",
                 headers={"Allow": "GET"},
             )
-        try:
-            admit_management(
-                cost_class=APIRateAdmission.CostClass.WRITE,
-                cost=1,
-                principal=identity.principal,
-            )
-        except (RateLimitExceeded, RateLimitUnavailable) as error:
-            retry_after = error.retry_after if isinstance(error, RateLimitExceeded) else 60
-            raise APIError(
-                429,
-                "rate_limited",
-                "The management API rate limit was reached.",
-                headers={"Retry-After": str(retry_after)},
-            ) from error
+        complete_capability_admission(
+            identity,
+            admission,
+            cost_class=APIRateAdmission.CostClass.WRITE,
+            cost=1,
+        )
         context = ServiceContext.from_current(
             actor_ref=f"api_principal:{identity.principal.pk}",
         )

@@ -49,6 +49,22 @@ def _subject_hash(kind: str, subject: str) -> str:
     return digest.hexdigest()
 
 
+def principal_counter_name(cost_class: str, principal_id: object) -> str:
+    return f"{cost_class}:{_subject_hash('principal', str(principal_id))}"
+
+
+def adaptive_counter_name(prefix: str) -> str:
+    return f"adaptive:{_subject_hash('invalid-prefix', prefix)}"
+
+
+def limit_for_cost_class(cost_class: str) -> int:
+    return _limit_for(cost_class)
+
+
+def rate_window_seconds() -> int:
+    return _window_seconds()
+
+
 def admit(
     *,
     cost_class: str,
@@ -149,25 +165,29 @@ def admit_management(
 ) -> None:
     """Admit one management API call against its principal's budget.
 
-    Counts in the shared ``management_rate`` cache (no database statement);
-    while that cache is unavailable the durable :func:`admit` takes over, so
-    the limit never silently disappears.
+    Counts in the shared ``management_rate`` cache (one Redis ``EVAL``, no
+    database statement); while that cache is unavailable the durable
+    :func:`admit` takes over, so the limit never silently disappears.
     """
 
     if not MIN_RATE_COST <= cost <= MAX_RATE_COST:
         raise ValueError("rate cost must be between 1 and 10")
     limit = _limit_for(cost_class)
-    name = f"{cost_class}:{_subject_hash('principal', str(principal.id))}"
+    name = principal_counter_name(cost_class, principal.id)
     moment = now.timestamp() if now is not None else None
     seconds = _window_seconds()
     try:
-        total = rate_counters.add(name, cost, window_seconds=seconds, now=moment)
+        _, admitted = rate_counters.reserve(
+            name,
+            cost,
+            limit=limit,
+            window_seconds=seconds,
+            now=moment,
+        )
     except rate_counters.CounterUnavailable:
         admit(cost_class=cost_class, cost=cost, principal=principal, now=now)
         return
-    if total > limit:
-        # A refused call does not consume budget, like the durable limiter.
-        rate_counters.subtract(name, cost, window_seconds=seconds, now=moment)
+    if not admitted:
         raise RateLimitExceeded(rate_counters.window(seconds, moment)[1])
 
 
@@ -186,17 +206,22 @@ def verify_with_adaptive_limit(
     the shared cache is unavailable the durable database limiter is used.
     """
 
-    name = f"adaptive:{_subject_hash('invalid-prefix', prefix)}"
+    name = adaptive_counter_name(prefix)
     moment = now.timestamp() if now is not None else None
     seconds = _window_seconds()
     try:
-        failures = rate_counters.add(name, 1, window_seconds=seconds, now=moment)
+        _, allowed = rate_counters.reserve(
+            name,
+            1,
+            limit=ADAPTIVE_RATE_LIMIT,
+            window_seconds=seconds,
+            now=moment,
+        )
     except rate_counters.CounterUnavailable:
         return _verify_with_durable_adaptive_limit(
             prefix=prefix, verifier=verifier, now=now, using=using
         )
-    if failures > ADAPTIVE_RATE_LIMIT:
-        rate_counters.subtract(name, 1, window_seconds=seconds, now=moment)
+    if not allowed:
         raise RateLimitExceeded(rate_counters.window(seconds, moment)[1])
     verified = verifier()
     if verified:

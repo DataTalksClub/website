@@ -19,14 +19,14 @@ from management_auth.idempotency import (
     hash_management_idempotency_key,
 )
 from management_auth.models import APIRateAdmission
-from management_auth.rate_limits import (
-    RateLimitExceeded,
-    RateLimitUnavailable,
-    admit_management,
-)
 from management_registry import CAPABILITY_REGISTRY
 
-from .authentication import authenticate, authorize, mark_used
+from .authentication import (
+    authenticate_for_capability,
+    authorize,
+    complete_capability_admission,
+    mark_used,
+)
 from .errors import APIError, error_response, permission_denied, strip_cors
 
 logger = logging.getLogger(__name__)
@@ -88,18 +88,9 @@ def admin_capability(
                 capability = CAPABILITY_REGISTRY.get(capability_key)
                 if capability is None or capability.admin_api.test_only is not test_only:
                     raise permission_denied()
-                identity = authenticate(request)
-                authorize(identity, capability)
                 allowed_methods = {capability.admin_api.method}
                 if capability.admin_api.method == "GET":
                     allowed_methods.add("HEAD")
-                if request.method not in allowed_methods:
-                    raise APIError(
-                        405,
-                        "method_not_allowed",
-                        "The request method is not allowed.",
-                        headers={"Allow": ", ".join(sorted(allowed_methods))},
-                    )
                 # Chunks after the first of one picture upload (a banner, or the
                 # picture staged for ``events.manage.create``) ride on the
                 # admission of chunk 0; the service refuses one without it.
@@ -107,28 +98,33 @@ def admin_capability(
                     capability.key in {"events.manage.banner", "events.manage.create"}
                     and request.headers.get("X-Banner-Upload-Chunk") == "1"
                 )
-                if not is_banner_continuation:
-                    rate_class = (
-                        APIRateAdmission.CostClass.READ
-                        if capability.admin_api.rate_class == "read"
-                        else APIRateAdmission.CostClass.WRITE
+                rate_class = (
+                    APIRateAdmission.CostClass.READ
+                    if capability.admin_api.rate_class == "read"
+                    else APIRateAdmission.CostClass.WRITE
+                )
+                identity, admission = authenticate_for_capability(
+                    request,
+                    capability,
+                    method_allowed=(request.method in allowed_methods),
+                    admit_cost_class=(None if is_banner_continuation else rate_class),
+                    admit_cost=(0 if is_banner_continuation else capability.admin_api.rate_cost),
+                )
+                authorize(identity, capability)
+                if request.method not in allowed_methods:
+                    raise APIError(
+                        405,
+                        "method_not_allowed",
+                        "The request method is not allowed.",
+                        headers={"Allow": ", ".join(sorted(allowed_methods))},
                     )
-                    try:
-                        admit_management(
-                            cost_class=rate_class,
-                            cost=capability.admin_api.rate_cost,
-                            principal=identity.principal,
-                        )
-                    except (RateLimitExceeded, RateLimitUnavailable) as error:
-                        retry_after = (
-                            error.retry_after if isinstance(error, RateLimitExceeded) else 60
-                        )
-                        raise APIError(
-                            429,
-                            "rate_limited",
-                            "The management API rate limit was reached.",
-                            headers={"Retry-After": str(retry_after)},
-                        ) from error
+                if not is_banner_continuation:
+                    complete_capability_admission(
+                        identity,
+                        admission,
+                        cost_class=rate_class,
+                        cost=capability.admin_api.rate_cost,
+                    )
                 request.api_identity = identity  # type: ignore[attr-defined]
                 request.management_capability = capability  # type: ignore[attr-defined]
                 response = view(request, *args, **kwargs)

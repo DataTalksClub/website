@@ -5,11 +5,12 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import MD5PasswordHasher
-from django.contrib.auth.models import Permission
+from django.contrib.auth.models import Group, Permission
 from django.core.checks import Tags, run_checks
-from django.db import IntegrityError
+from django.db import IntegrityError, connection
 from django.db.models.deletion import ProtectedError
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from core.models import RevisionConflict
@@ -34,6 +35,7 @@ from management_auth.services import (
     create_principal,
     issue_credential_once,
     normalize_scopes,
+    principal_has_permission,
     replace_principal_permissions,
     revoke_credential,
     rotate_credential_once,
@@ -302,6 +304,42 @@ class CredentialServiceTests(TestCase):
             ],
             [],
         )
+
+    def test_principal_has_permission_uses_at_most_one_query_and_skips_disabled_user(self) -> None:
+        user = (
+            get_user_model()
+            .objects.select_related("identity")
+            .get(pk=get_user_model().objects.create_user(username="group-perm-human").pk)
+        )
+        group = Group.objects.create(name="studio-access-group")
+        group.permissions.add(self.permission)
+        user.groups.add(group)
+        human = create_principal(
+            kind=APIPrincipal.Kind.HUMAN,
+            name="group human",
+            identity_snapshot="human:group",
+            user=user,
+            permissions=(self.permission,),
+        )
+        human = APIPrincipal.objects.select_related("user", "user__identity").get(pk=human.pk)
+
+        with CaptureQueriesContext(connection) as queries:
+            self.assertTrue(principal_has_permission(human, "core.access_studio"))
+        self.assertEqual(len(queries), 1, [q["sql"] for q in queries.captured_queries])
+
+        with CaptureQueriesContext(connection) as service_queries:
+            self.assertTrue(principal_has_permission(self.principal, "core.access_studio"))
+        self.assertEqual(
+            len(service_queries),
+            1,
+            [q["sql"] for q in service_queries.captured_queries],
+        )
+
+        assert human.user is not None
+        human.user.is_active = False
+        with CaptureQueriesContext(connection) as inactive_queries:
+            self.assertFalse(principal_has_permission(human, "core.access_studio"))
+        self.assertEqual(len(inactive_queries), 0)
 
 
 class RateLimitTests(TestCase):

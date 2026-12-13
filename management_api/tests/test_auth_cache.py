@@ -206,7 +206,7 @@ class ManagementAuthCacheTests(TestCase):
             with self.subTest(attempt), CaptureQueriesContext(connections["default"]) as queries:
                 identity = authenticate(request)
                 admit_management(cost_class="read", cost=1, principal=identity.principal)
-            self.assertLessEqual(len(queries), 2, [q["sql"] for q in queries.captured_queries])
+            self.assertLessEqual(len(queries), 1, [q["sql"] for q in queries.captured_queries])
         self.assertFalse(APIRateAdmission.objects.exists())
 
     def test_admission_limit_holds_in_the_shared_counter(self) -> None:

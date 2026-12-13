@@ -7,20 +7,21 @@ from datetime import timedelta
 
 from community_base.kernel.redaction import is_sensitive_text
 from django.contrib.auth import get_user_model
-from django.contrib.auth.models import Permission
-from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.contrib.auth.models import Group, Permission
+from django.db import IntegrityError, router, transaction
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
 from accounts.navigation import can_access_course_studio
-from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
+from core import db_router
 from core.audit import AuditWriteContext, record_audit_event
 from core.capabilities import Capability
 from core.idempotency import JsonObject, JsonValue
 from core.models import AuditEvent, RevisionConflict
 
+from . import rate_counters
 from .constants import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DEFAULT_ROTATION_OVERLAP,
@@ -258,7 +259,8 @@ def set_principal_active(
         principal.is_active = is_active
         principal.revision += 1
         principal.save(using=using, update_fields=("is_active", "revision", "updated_at"))
-        return principal
+    rate_counters.fence_principal(principal_id=principal.id)
+    return principal
 
 
 def replace_principal_permissions(
@@ -275,7 +277,61 @@ def replace_principal_permissions(
         principal.revision += 1
         principal.save(using=using, update_fields=("revision", "updated_at"))
         principal.permissions.set(tuple(permissions))
-        return principal
+    rate_counters.fence_principal(principal_id=principal.id)
+    return principal
+
+
+def credential_permission_expression(
+    permission: str,
+    *,
+    using: str = "default",
+) -> ExpressionWrapper | None:
+    """Boolean ``Exists`` expression checking principal + linked-user grant in one SELECT."""
+
+    try:
+        app_label, codename = permission.split(".", 1)
+    except ValueError:
+        return None
+    user_model = get_user_model()
+    principal_perm_through = APIPrincipal.permissions.through
+    user_perm_through = user_model.user_permissions.through
+    user_group_through = user_model.groups.through
+    user_fk_name = user_model._meta.get_field("user_permissions").m2m_field_name()
+    group_user_fk_name = user_model._meta.get_field("groups").m2m_field_name()
+
+    perm_id = Subquery(
+        Permission.objects.using(using)
+        .filter(content_type__app_label=app_label, codename=codename)
+        .order_by()
+        .values("pk")[:1]
+    )
+    principal_grant = Exists(
+        principal_perm_through.objects.using(using).filter(
+            apiprincipal_id=OuterRef("principal_id"),
+            permission_id=perm_id,
+        )
+    )
+    user_direct_grant = Exists(
+        user_perm_through.objects.using(using).filter(
+            **{
+                f"{user_fk_name}_id": OuterRef("principal__user_id"),
+                "permission_id": perm_id,
+            }
+        )
+    )
+    user_group_grant = Exists(
+        user_group_through.objects.using(using).filter(
+            **{
+                f"{group_user_fk_name}_id": OuterRef("principal__user_id"),
+                "group__permissions": perm_id,
+            }
+        )
+    )
+    return ExpressionWrapper(
+        principal_grant
+        & (Q(principal__kind=APIPrincipal.Kind.SERVICE) | user_direct_grant | user_group_grant),
+        output_field=BooleanField(),
+    )
 
 
 def principal_has_permission(principal: APIPrincipal, permission: str) -> bool:
@@ -283,22 +339,64 @@ def principal_has_permission(principal: APIPrincipal, permission: str) -> bool:
         app_label, codename = permission.split(".", 1)
     except ValueError:
         return False
-    if not principal.permissions.filter(
-        content_type__app_label=app_label,
-        codename=codename,
-    ).exists():
-        return False
     if principal.kind == APIPrincipal.Kind.SERVICE:
-        return principal.user_id is None
-    user = principal.user
-    return bool(
-        user is not None
-        and user.is_active
-        # Quarantined linked users fail the capability policy like disabled
-        # ones (audit BE-08).
-        and identity_state_eligible(user)
-        and has_explicit_permission(user, permission)
+        if principal.user_id is not None:
+            return False
+        user = None
+    else:
+        user = principal.user
+        if (
+            user is None
+            or not user.is_active
+            # Quarantined linked users fail the capability policy like disabled
+            # ones (audit BE-08).
+            or not identity_state_eligible(user)
+        ):
+            return False
+
+    state_db = principal._state.db
+    if state_db and state_db not in {"default", "replica"}:
+        using = state_db
+    else:
+        using = router.db_for_read(APIPrincipal, instance=principal)
+
+    perm_id = Subquery(
+        Permission.objects.using(using)
+        .filter(content_type__app_label=app_label, codename=codename)
+        .order_by()
+        .values("pk")[:1]
     )
+    principal_perm_through = APIPrincipal.permissions.through
+    queryset = principal_perm_through.objects.using(using).filter(
+        apiprincipal_id=principal.pk,
+        permission_id=perm_id,
+    )
+    if principal.kind != APIPrincipal.Kind.SERVICE:
+        assert user is not None
+        user_model = get_user_model()
+        user_perm_through = user_model.user_permissions.through
+        user_group_through = user_model.groups.through
+        group_perm_through = Group.permissions.through
+        user_fk_name = user_model._meta.get_field("user_permissions").m2m_field_name()
+        group_user_fk_name = user_model._meta.get_field("groups").m2m_field_name()
+        user_direct = Exists(
+            user_perm_through.objects.using(using).filter(
+                **{
+                    f"{user_fk_name}_id": user.pk,
+                    "permission_id": OuterRef("permission_id"),
+                }
+            )
+        )
+        user_group = Exists(
+            group_perm_through.objects.using(using).filter(
+                permission_id=OuterRef("permission_id"),
+                group_id__in=user_group_through.objects.using(using)
+                .filter(**{f"{group_user_fk_name}_id": user.pk})
+                .values("group_id"),
+            )
+        )
+        queryset = queryset.filter(user_direct | user_group)
+    return queryset.exists()
 
 
 def _reload_linked_user(principal: APIPrincipal, *, using: str) -> None:
@@ -462,6 +560,7 @@ def _insert_generated_credential(
                     predecessor=predecessor,
                     created_by=created_by,
                 )
+            rate_counters.note_credential_created(prefix=credential.prefix)
             return IssuedCredential(credential=credential, raw_token=generated.raw)
         except IntegrityError:
             if APICredential.objects.using(using).filter(prefix=generated.prefix).exists():
@@ -610,6 +709,7 @@ def rotate_credential_once(
             using=using,
             update_fields=("rotated_at", "overlap_expires_at", "revision", "updated_at"),
         )
+        rate_counters.fence_credential_prefix(prefix=credential.prefix)
         _audit_credential(
             actor_principal=actor,
             credential=successor.credential,
@@ -664,6 +764,7 @@ def revoke_credential(
             using=using,
             update_fields=("revoked_at", "revision", "updated_at"),
         )
+        rate_counters.fence_credential_prefix(prefix=credential.prefix)
         _audit_credential(
             actor_principal=actor,
             credential=credential,
@@ -728,15 +829,25 @@ def note_credential_used(
 ) -> bool:
     observed_at = now or timezone.now()
     cutoff = observed_at - LAST_USED_WRITE_INTERVAL
-    updated = (
-        APICredential.objects.using(using)
-        .filter(
-            pk=credential.pk,
-            revoked_at__isnull=True,
+    prior_wrote = db_router._wrote_in_request.get()
+    prior_lsn = db_router._committed_lsn.get()
+    try:
+        updated = (
+            APICredential.objects.using(using)
+            .filter(
+                pk=credential.pk,
+                revoked_at__isnull=True,
+            )
+            .filter(Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff))
+            .update(last_used_at=observed_at)
         )
-        .filter(Q(last_used_at__isnull=True) | Q(last_used_at__lte=cutoff))
-        .update(last_used_at=observed_at)
-    )
+    finally:
+        # Telemetry ``last_used_at`` updates at the end of a read-only Bearer
+        # request must not trigger ``ReadReplicaMiddleware``'s browser
+        # ``_dtc_rw`` cookie or ``SELECT pg_current_wal_lsn()`` round trip.
+        if not prior_wrote:
+            db_router._wrote_in_request.set(False)
+            db_router._committed_lsn.set(prior_lsn)
     return updated == 1
 
 
