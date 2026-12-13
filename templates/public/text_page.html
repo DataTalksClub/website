@@ -61,7 +61,9 @@
       <meta name="twitter:description" content="{{ seo_description }}">
     {% endblock %}
     {% include "core/_favicons.html" %}
-    {% design_system_css %}
+    {% block design_system_css %}
+      {% design_system_css %}
+    {% endblock %}
     <style>
       /* ------------------------------------------------------------------ *
        * Text pages, design system (issue #179).  These pages are prose, so almost

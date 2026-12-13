@@ -1,0 +1,27 @@
+/* -------------------------------------------------------------------------- *
+ * Post-submit survey certificate claim page (surveys/submit_first_thanks.html).
+ * Loaded through {% design_system_css "survey-claim" %}.
+ * -------------------------------------------------------------------------- */
+
+.survey-claim-form {
+  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.survey-claim-form .survey-sign-in {
+  color: var(--indigo);
+  font: inherit;
+  min-height: 2.75rem;
+  padding: 0;
+  text-decoration: underline;
+}
+
+.prose .survey-claim-form p {
+  margin: 0;
+}
+
+.survey-tree-links {
+  margin-top: var(--space-3);
+}

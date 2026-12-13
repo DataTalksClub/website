@@ -257,7 +257,7 @@ HISTORICAL_WORKFLOW_SHA256 = "d6730d36c41866adcfd933ef733132e26ea67d292ddd0334ca
 # no dependency change). The seal also covers what reached main after
 # 02b7e517f without one: the zerosearch runtime dependency and the strict-mypy
 # opt-ins of 5c1e97768, 0a0691e51, 50a39843a and 0f4c56d7c.
-STUDIO_COURSES_PYPROJECT_SHA256 = "4479828e6cda6f2ab58abea30f077d906243f7acb534bfa11d69b1d765dd86ce"
+STUDIO_COURSES_PYPROJECT_SHA256 = "16eed038cbc55bcf2d9b5b122a51de1accb524279769e6350bd1754ba7e30e7a"
 # Issue #456's cb v0.5.28 pin bump moved the lock one advisory step
 # (urllib3 2.7.0 -> 2.8.0). Issue #462's v0.5.29 pin bump changes only the
 # community-base entry (tag and commit 22d5fcd0); the reviewed remediation

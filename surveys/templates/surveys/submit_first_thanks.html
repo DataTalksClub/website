@@ -1,25 +1,13 @@
 {% extends "public/text_page.html" %}
+{% load design_system %}
 {% block document_title %}<title>Your answers are saved · {{ survey.title }}</title>{% endblock %}
 {% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% block design_system_css %}
+  {% design_system_css "survey-claim" %}
+{% endblock %}
 {% block page_styles %}
-  .survey-claim-form {
-    display: grid;
-    gap: var(--space-3);
-    justify-items: start;
-  }
-
-  .survey-claim-form .survey-sign-in {
-    color: var(--indigo);
-    font: inherit;
-    min-height: 2.75rem;
-    padding: 0;
-    text-decoration: underline;
-  }
-
-  .prose .survey-claim-form p { margin: 0; }
   {% if state == "requested" and tree %}
     {% include "surveys/_certificate_styles.html" %}
-    .survey-tree-links { margin-top: var(--space-3); }
   {% endif %}
 {% endblock %}
 {% block title %}Your answers are saved.{% endblock %}
