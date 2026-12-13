@@ -22,9 +22,12 @@ from courses.services.enrollment import enroll_learner
 from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.services.self_paced import practice_notice
 from courses.views.homework_context import (
+    _HOMEWORK_OBJECTS_CACHE,
     HomeworkDetailObjects,
+    _savepoint_scope,
     authenticated_homework_context,
     build_rail_from_modules,
+    has_prefetched_shared_hit,
     homework_detail_build_context_not_authenticated,
     homework_detail_objects,
     homework_shared_module_placement,
@@ -99,33 +102,13 @@ def _homework_practice_notice(
     course: Cohort,
     detail: HomeworkDetailObjects | None = None,
 ) -> str:
-    """Fast-exit ``practice_notice`` from cached ``HomeworkDetailObjects`` + ``LearnerState``."""
+    """Use the cohort family flag already read with the homework."""
 
-    if not getattr(user, "is_authenticated", False) or getattr(user, "is_staff", False):
-        return ""
-    if course.delivery_mode != DeliveryMode.SELF_PACED:
-        if detail is not None and not detail.family_runs_self_paced:
-            return ""
-        from courses.services.learner_state import (
-            learner_enrollments,
-            learner_registrations,
-            learner_value_active,
-        )
-
-        if learner_value_active():
-            enrollments = learner_enrollments(user)
-            registrations = learner_registrations(user)
-            if (
-                any(row.course_id == course.pk for row in enrollments)
-                or any(row.course_id == course.pk for row in registrations)
-                or not any(
-                    row.course.course_id == course.course_id
-                    and row.course.delivery_mode == DeliveryMode.SELF_PACED
-                    for row in enrollments
-                )
-            ):
-                return ""
-    return practice_notice(user, course)
+    return practice_notice(
+        user,
+        course,
+        family_runs_self_paced=detail.family_runs_self_paced if detail is not None else None,
+    )
 
 
 def _try_dispatched_module_step_page_cache(request: HttpRequest):
@@ -367,6 +350,8 @@ def homework_view(
 
     may_dispatch_module_step = cohort_identifier is not None and homework_step is None
     checked_dispatched_page_cache = False
+    dispatched_step = None
+    checked_module = False
     if (
         may_dispatch_module_step
         and request.method == "GET"
@@ -393,20 +378,39 @@ def homework_view(
             )
         elif may_dispatch_module_step:
             from courses.views.module_homework import (
+                dispatch_module_homework_step,
                 has_prefetched_module_homework_bundle,
                 module_homework_bundle_cache_entry,
             )
 
             segment = str(cohort_identifier)
+
+            def dispatch_if_module() -> bool:
+                nonlocal checked_module, dispatched_step
+                if has_prefetched_module_homework_bundle(course_slug, segment):
+                    return True
+                detail_key = (course_slug, segment, homework_slug, _savepoint_scope())
+                if (
+                    request.method == "GET"
+                    and not segment.isdigit()
+                    and not has_prefetched_shared_hit(_HOMEWORK_OBJECTS_CACHE, detail_key)
+                ):
+                    # The family cannot reuse one identifier for a cohort and
+                    # module. Let the module bundle resolve the usual slug-shaped
+                    # step on a cold miss before querying cohort homework.
+                    checked_module = True
+                    dispatched_step = dispatch_module_homework_step(
+                        request, course_slug, segment, homework_slug
+                    )
+                return dispatched_step is not None
+
             detail_objects = homework_detail_objects(
                 course_slug,
                 homework_slug,
                 cohort_identifier,
                 user=request.user,
                 extra_entries=(module_homework_bundle_cache_entry(course_slug, segment),),
-                short_circuit_if_hit=lambda: has_prefetched_module_homework_bundle(
-                    course_slug, segment
-                ),
+                short_circuit_if_hit=dispatch_if_module,
             )
         else:
             detail_objects = homework_detail_objects(
@@ -421,7 +425,9 @@ def homework_view(
         # stepped homework subpart (``<module>/homework/<step>``).  A module
         # slug can never collide with a cohort identifier in the same family,
         # so the module answers only when it owns the segment.
-        if may_dispatch_module_step:
+        if dispatched_step is not None:
+            return dispatched_step
+        if may_dispatch_module_step and not checked_module:
             if not checked_dispatched_page_cache:
                 cached_step = _try_dispatched_module_step_page_cache(request)
                 if cached_step is not None:
@@ -487,13 +493,13 @@ def homework_view(
         context["rail"] = _homework_rail(request, course, placement, detail=detail_objects)
         return render(request, "homework/homework.html", context)
 
+    if request.method == "GET" and homework_step is not None:
+        return redirect(canonical_hw_url)
     is_step_post = request.method == "POST" and "assignment_key" in request.POST
     if course.legacy_workspace and not is_step_post:
         # A closed shared-curriculum cohort is a legacy workspace: the
         # classic one-page form only, never the stepper (a bookmarked step
         # URL lands on the homework page itself).
-        if homework_step is not None and request.method == "GET":
-            return redirect(canonical_hw_url)
         return authenticated_homework_response(
             HomeworkRequestData(
                 request=request,
@@ -507,8 +513,6 @@ def homework_view(
     # pills, no "Step N of M", no toggle to an all-in-one form).  A bookmarked
     # step URL lands on the page itself; a step POST from a tab opened before
     # this change is still accepted by the stepper handler below.
-    if request.method == "GET" and homework_step is not None:
-        return redirect(canonical_hw_url)
     submission = None
     submission_loaded = False
     draft = None

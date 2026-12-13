@@ -39,13 +39,17 @@ cached public page built from it -- can carry an answer key.
 
 from __future__ import annotations
 
+import logging
 import posixpath
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
+from uuid import uuid4
 
+from community_base.homework_steps.models import HomeworkDraft
+from community_base.homework_steps.services import DraftConflict
 from community_base.homework_steps.types import (
     Assignment,
     Option,
@@ -53,10 +57,22 @@ from community_base.homework_steps.types import (
 from community_base.homework_steps.types import (
     Question as StepQuestion,
 )
+from community_base.jobs.dispatch import _best_effort_submit, hash_key, hash_payload
+from community_base.jobs.models import JobIntent
+from community_base.jobs.registry import get_handler, validate_payload
+from community_base.kernel.context import current_context
+from django.contrib.postgres.expressions import ArraySubquery
+from django.core.cache import cache
+from django.db import connections, transaction
+from django.db.models import BigIntegerField, Case, Exists, Func, Subquery, Value, When
+from django.db.models.constants import OnConflict
+from django.db.models.functions import Coalesce, JSONObject
+from django.db.models.sql import InsertQuery
 from django.urls import reverse
 from django.utils import timezone
 
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+from course_management.mail_payloads import normalized_user_email
 from courses.models import (
     Cohort,
     CohortSharedModule,
@@ -64,15 +80,27 @@ from courses.models import (
     DeliveryMode,
     SharedModule,
 )
+from courses.models.cohort import CourseRegistration, Enrollment
 from courses.models.homework import (
+    Answer,
     AnswerTypes,
     Homework,
     HomeworkState,
     Question,
     QuestionTypes,
+    Submission,
 )
+from courses.models.project import ProjectSubmission
 from courses.services.course_rail import rail_placement
-from courses.views.homework_steps import option_key, question_key
+from courses.services.learner_state import _LEARNER_STAMP_TIMEOUT, _user_stamp_key
+from courses.services.member_home_cache import forget_member_home
+from courses.views.course_leaderboard_breakdown import invalidate_enrollment_breakdown_cache
+from courses.views.homework_confirmation import (
+    HOMEWORK_CONFIRMATION_HANDLER,
+    HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
+    homework_confirmation_idempotency_key,
+)
+from courses.views.homework_steps import assignment_key, option_key, question_key
 
 PUBLIC = "public"
 LIVE = "live"
@@ -264,6 +292,40 @@ def module_homework_placement(
     if placement is None or placement.terminal_homework_id is None:
         return None
     return placement
+
+
+def module_homework_write_placement(
+    module: SharedModule, enrollments: ReaderEnrollments
+) -> CohortSharedModule | None:
+    # Prefer the same open, enrolled live cohort as the GET, with the newest
+    # published placement as the fallback, in one query.
+    live_ids = [
+        cohort_id
+        for cohort_id, enrollment in enrollments.by_cohort.items()
+        if enrollment.course.delivery_mode == DeliveryMode.LIVE
+    ]
+    return (
+        CohortSharedModule.objects.filter(
+            shared_module=module,
+            cohort__visible=True,
+            terminal_homework__isnull=False,
+        )
+        .select_related("cohort", "terminal_homework")
+        .order_by(
+            Case(
+                When(
+                    cohort_id__in=live_ids,
+                    cohort__delivery_mode=DeliveryMode.LIVE,
+                    terminal_homework__state=HomeworkState.OPEN.value,
+                    then=Value(0),
+                ),
+                default=Value(1),
+            ),
+            "-cohort__year",
+            "-cohort__identifier",
+        )
+        .first()
+    )
 
 
 def answer_mode(
@@ -683,3 +745,335 @@ def homework_sections(
         )
 
     return shared_public_value("embedded-homework-sections-v2", build, parts=(homework_id,))
+
+
+ENROLLMENT_CONFIRMATION_HANDLER = "courses.homework-enrollment-confirmation"
+
+
+def _register_enrollment_confirmation() -> None:
+    from community_base.jobs.registry import JobContext, JobPayload, register_handler
+
+    @register_handler(ENROLLMENT_CONFIRMATION_HANDLER)
+    def confirm_enrollment(context: JobContext, payload: JobPayload) -> None:
+        from course_management.package_mail import send_enrollment_confirmation_mail
+        from courses.models.cohort import Enrollment
+
+        enrollment_id = payload.get("enrollment_id")
+        if type(enrollment_id) is not int:
+            raise ValueError("invalid_enrollment_id")
+        enrollment = (
+            Enrollment.objects.select_related("student", "course__course")
+            .filter(pk=enrollment_id)
+            .first()
+        )
+        if enrollment is not None:
+            send_enrollment_confirmation_mail(enrollment)
+
+
+_register_enrollment_confirmation()
+
+
+logger = logging.getLogger(__name__)
+
+
+class EnrollmentRace(Exception):
+    """Another action enrolled this learner while the submission was being validated."""
+
+
+@dataclass(frozen=True)
+class SubmissionInputs:
+    submission: Submission
+    is_update: bool
+    enrollment: Enrollment
+    new_enrollment: bool
+    draft: HomeworkDraft | None
+    wall_clear: bool
+    used_links: set[str]
+
+
+# Only form-owned columns are replaced on a re-submit. Scoring and the
+# enrollment association belong to their respective writers.
+_FORM_COLUMNS = (
+    "submitted_at",
+    "homework_link",
+    "learning_in_public_links",
+    "time_spent_lectures",
+    "time_spent_homework",
+    "problems_comments",
+    "faq_contribution_url",
+)
+
+
+def _next_id(model):
+    sequence = Func(Value(model._meta.db_table), Value("id"), function="pg_get_serial_sequence")
+    return Func(sequence, function="nextval", output_field=BigIntegerField())
+
+
+def lock_module_homework(homework_id: int) -> Homework | None:
+    # The classic writer and deadline transitions lock this same row. Read
+    # learner inputs in the next statement so its snapshot follows the lock,
+    # even when this statement had to wait for another submission to commit.
+    return (
+        Homework.objects.select_related("course__course")
+        .only(
+            "slug",
+            "title",
+            "state",
+            "due_date",
+            "homework_url_field",
+            "time_spent_lectures_field",
+            "time_spent_homework_field",
+            "learning_in_public_cap",
+            "faq_contribution_field",
+            "course__slug",
+            "course__identifier",
+            "course__delivery_mode",
+            "course__requires_registration_approval",
+            "course__homework_problems_comments_field",
+            "course__course__slug",
+        )
+        .select_for_update(no_key=True, of=("self",))
+        .filter(pk=homework_id)
+        .first()
+    )
+
+
+def load_module_submission_inputs(homework: Homework, user: Any) -> SubmissionInputs:
+    submissions = Submission.objects.filter(homework=homework, student=user).order_by("pk")
+    enrollments = Enrollment.objects.filter(course=homework.course, student=user).order_by("pk")
+    drafts = HomeworkDraft.objects.filter(user=user, assignment_key=assignment_key(homework))
+    annotations: dict[str, Any] = {
+        "_submission": Subquery(
+            submissions.annotate(
+                payload=JSONObject(
+                    id="pk",
+                    enrollment_id="enrollment_id",
+                    **{name: name for name in _FORM_COLUMNS if name != "submitted_at"},
+                )
+            ).values("payload")[:1]
+        ),
+        "_submission_id": Coalesce(
+            Subquery(submissions.values("pk")[:1]),
+            _next_id(Submission),
+            output_field=BigIntegerField(),
+        ),
+        "_enrollment_id": Coalesce(
+            Subquery(enrollments.values("pk")[:1]),
+            _next_id(Enrollment),
+            output_field=BigIntegerField(),
+        ),
+        "_lip_disabled": Subquery(enrollments.values("disable_learning_in_public")[:1]),
+        "_draft": Subquery(
+            drafts.annotate(
+                payload=JSONObject(
+                    id="pk",
+                    token="token",
+                    revision="revision",
+                    answers="answers",
+                    final_fields="final_fields",
+                )
+            ).values("payload")[:1]
+        ),
+    }
+    needs_approval = homework.course.requires_registration_approval and not user.is_staff
+    if needs_approval:
+        annotations["_approved"] = Exists(
+            CourseRegistration.objects.filter(
+                email_normalized=normalized_user_email(user),
+                course_id=homework.course_id,
+                status=CourseRegistration.Status.APPROVED,
+            ).exclude(email_normalized="")
+        )
+    if homework.learning_in_public_cap:
+        other_homeworks = (
+            Submission.objects.filter(
+                student=user,
+                homework__course_id=homework.course_id,
+                learning_in_public_links__isnull=False,
+            )
+            .exclude(pk__in=submissions.values("pk")[:1])
+            .order_by()
+        )
+        other_projects = ProjectSubmission.objects.filter(
+            student=user,
+            project__course_id=homework.course_id,
+            volunteer_review_only=False,
+            learning_in_public_links__isnull=False,
+        ).order_by()
+        annotations["_used_links"] = ArraySubquery(
+            other_homeworks.values("learning_in_public_links").union(
+                other_projects.values("learning_in_public_links"), all=True
+            )
+        )
+    row = Homework.objects.filter(pk=homework.pk).annotate(**annotations).values(*annotations).get()
+    draft_data = row["_draft"]
+    if draft_data is not None:
+        from uuid import UUID
+
+        draft_data["token"] = UUID(draft_data["token"])
+    draft = (
+        HomeworkDraft(user_id=user.pk, assignment_key=assignment_key(homework), **draft_data)
+        if draft_data is not None
+        else None
+    )
+    enrollment = Enrollment(
+        id=row["_enrollment_id"],
+        student=user,
+        course=homework.course,
+        disable_learning_in_public=bool(row["_lip_disabled"]),
+    )
+    previous = row["_submission"]
+    submission = Submission(
+        student=user,
+        homework=homework,
+        **(
+            previous
+            if previous is not None
+            else {
+                "id": row["_submission_id"],
+                "enrollment_id": enrollment.pk,
+            }
+        ),
+    )
+    return SubmissionInputs(
+        submission=submission,
+        is_update=previous is not None,
+        enrollment=enrollment,
+        new_enrollment=previous is None and row["_lip_disabled"] is None,
+        draft=draft,
+        wall_clear=not needs_approval or row["_approved"],
+        used_links={link for links in row.get("_used_links", ()) for link in (links or ())},
+    )
+
+
+def _insert(model, rows, using, *, conflict=None, update_fields=(), unique_fields=()):
+    query = InsertQuery(
+        model,
+        on_conflict=conflict,
+        update_fields=[model._meta.get_field(name) for name in update_fields],
+        unique_fields=[model._meta.get_field(name) for name in unique_fields],
+    )
+    fields = model._meta.concrete_fields
+    if rows[0].pk is None:
+        fields = [field for field in fields if not field.primary_key]
+    query.insert_values(fields, rows)
+    ((sql, params),) = query.get_compiler(using=using).as_sql()
+    return sql, params
+
+
+def _intent(handler, key, payload, max_attempts=HOMEWORK_CONFIRMATION_MAX_ATTEMPTS):
+    get_handler(handler)
+    payload = validate_payload(payload)
+    return JobIntent(
+        handler=handler,
+        key_hash=hash_key(key),
+        payload=payload,
+        payload_hash=hash_payload(payload),
+        max_attempts=max_attempts,
+        available_at=timezone.now(),
+        correlation_id=current_context().correlation_id or "",
+    )
+
+
+def persist_module_submission(
+    inputs: SubmissionInputs,
+    answers: list[Answer],
+    submitted_draft: tuple[int, int, Any] | None,
+    update_url: str,
+) -> None:
+    """Persist the submission, answers, and mail intents with the draft revision check.
+
+    The caller holds the homework lock and owns the transaction. A lost
+    draft revision or an enrollment race rolls back every CTE.
+    """
+    submission = inputs.submission
+    connection = connections[submission._state.db or "default"]
+    using = connection.alias
+    clauses: list[str] = []
+    params: list[Any] = []
+    checks = ["(SELECT id FROM saved)"]
+    if submitted_draft is not None:
+        draft_table = connection.ops.quote_name(HomeworkDraft._meta.db_table)
+        clauses.append(
+            f"consumed AS (DELETE FROM {draft_table} WHERE id = %s AND revision = %s "
+            "AND token = %s RETURNING id)"
+        )
+        params.extend(submitted_draft)
+        checks.append("EXISTS (SELECT 1 FROM consumed)")
+    if inputs.new_enrollment:
+        sql, values = _insert(Enrollment, [inputs.enrollment], using, conflict=OnConflict.IGNORE)
+        clauses.append(f"enrolled AS ({sql} RETURNING id)")
+        params.extend(values)
+        checks.append("EXISTS (SELECT 1 FROM enrolled)")
+
+    sql, values = _insert(
+        Submission,
+        [submission],
+        using,
+        conflict=OnConflict.UPDATE,
+        update_fields=_FORM_COLUMNS,
+        unique_fields=("id",),
+    )
+    clauses.append(f"saved AS ({sql} RETURNING id)")
+    params.extend(values)
+    if answers:
+        sql, values = _insert(
+            Answer,
+            answers,
+            using,
+            conflict=OnConflict.UPDATE,
+            update_fields=("answer_text",),
+            unique_fields=("submission", "question"),
+        )
+        clauses.append(f"answered AS ({sql})")
+        params.extend(values)
+
+    if update_url:
+        split_url = urlsplit(update_url)
+        intents = [
+            _intent(
+                HOMEWORK_CONFIRMATION_HANDLER,
+                homework_confirmation_idempotency_key(submission),
+                {
+                    "submission_id": submission.pk,
+                    "update_scheme": split_url.scheme,
+                    "update_netloc": split_url.netloc,
+                    "update_path": split_url.path,
+                },
+            )
+        ]
+        if inputs.new_enrollment:
+            intents.append(
+                _intent(
+                    ENROLLMENT_CONFIRMATION_HANDLER,
+                    f"homework-enrollment:{inputs.enrollment.pk}",
+                    {"enrollment_id": inputs.enrollment.pk},
+                )
+            )
+        sql, values = _insert(JobIntent, intents, using, conflict=OnConflict.IGNORE)
+        clauses.append(f"queued AS ({sql} RETURNING id)")
+        params.extend(values)
+        checks.append("ARRAY(SELECT id FROM queued)")
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"WITH {', '.join(clauses)} SELECT {', '.join(checks)}", params)
+        _, *results = cursor.fetchone()
+    if submitted_draft is not None and not results.pop(0):
+        raise DraftConflict
+    if inputs.new_enrollment and not results.pop(0):
+        raise EnrollmentRace
+    job_ids = results[0] if results else []
+
+    def after_commit() -> None:
+        # These bulk writes bypass model signals. Invalidate once after
+        # commit, so readers cannot refill the caches from pre-commit rows.
+        try:
+            cache.set(_user_stamp_key(submission.student_id), uuid4().hex, _LEARNER_STAMP_TIMEOUT)
+            forget_member_home(submission.student_id)
+            invalidate_enrollment_breakdown_cache(submission.enrollment_id)
+        except Exception:
+            logger.warning("homework submission cache invalidation failed", exc_info=True)
+        for job_id in job_ids:
+            _best_effort_submit(job_id)
+
+    transaction.on_commit(after_commit, using=using, robust=True)

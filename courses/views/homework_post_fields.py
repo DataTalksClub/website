@@ -30,9 +30,7 @@ def apply_post_preview_learning_links(
     submission: Submission,
 ) -> None:
     if homework.learning_in_public_cap > 0:
-        submission.learning_in_public_links = (
-            post_preview_learning_links(request)
-        )
+        submission.learning_in_public_links = post_preview_learning_links(request)
 
 
 def apply_post_preview_time_spent(
@@ -80,3 +78,48 @@ def apply_homework_post_preview_fields(
     apply_post_preview_time_spent(request, homework, submission)
     apply_post_preview_comments(request, course, submission)
     apply_post_preview_faq_contribution(request, homework, submission)
+
+
+def apply_module_submission_fields(
+    homework: Homework,
+    submission: Submission,
+    final_fields: dict[str, str],
+    links: list[str] | None,
+    used_links: set[str],
+) -> None:
+    """Apply the shared field parsers with links already read under the submit lock."""
+    from django.core.exceptions import ValidationError
+
+    from courses.validators.url_status_transport import clean_faq_contribution_url
+    from courses.views.homework_learning_links import clean_learning_in_public_links
+    from courses.views.submission_formatting import parse_time_spent_hours
+    from courses.views.submission_urls import canonical_github_repository_url
+
+    if homework.homework_url_field:
+        submission.homework_link = canonical_github_repository_url(final_fields.get("homework_url"))
+    if links is not None:
+        cleaned_links = clean_learning_in_public_links(links, homework.learning_in_public_cap)
+        duplicates = sorted(used_links.intersection(cleaned_links))
+        if duplicates:
+            raise ValidationError(
+                "Learning in public links were already used in another "
+                f"submission: {', '.join(duplicates)}"
+            )
+        submission.learning_in_public_links = cleaned_links
+    for name, enabled, label in (
+        ("time_spent_lectures", homework.time_spent_lectures_field, "time spent on lectures"),
+        ("time_spent_homework", homework.time_spent_homework_field, "time spent on homework"),
+    ):
+        if enabled:
+            hours = parse_time_spent_hours(final_fields.get(name), label)
+            if hours is not None:
+                setattr(submission, name, hours)
+    if homework.course.homework_problems_comments_field:
+        submission.problems_comments = final_fields.get("problems_comments", "").strip()
+    if homework.faq_contribution_field:
+        submission.faq_contribution_url = clean_faq_contribution_url(
+            final_fields.get("faq_contribution_url", "")
+        ).strip()
+    submission.full_clean(
+        exclude=["id", "homework", "student", "enrollment"], validate_unique=False
+    )
