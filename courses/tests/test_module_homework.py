@@ -413,6 +413,32 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         public = self.client.get(self.homework_page())
         self.assertNotContains(public, FREE_FORM_KEY)
 
+    def test_graded_callout_links_to_the_classic_cohort_page(self) -> None:
+        """The "Full results" link must reach the classic page, not loop back here.
+
+        A live cohort's homework URL redirects to this module page, so a bare
+        cohort URL as the link target lands back on this same page.
+        """
+
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=Enrollment.objects.get(student=self.learner),
+        )
+        Answer.objects.create(submission=submission, question=self.choice, answer_text="2")
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+
+        review = self.client.get(self.homework_step_page("review"))
+        self.assertContains(review, "Your submission has been graded.")
+        self.assertContains(review, "Full results on the cohort page")
+        classic_url = self.cohort_homework_page() + "?homework_view=classic"
+        self.assertIn(f'href="{classic_url}"', review.content.decode())
+
+        classic = self.client.get(classic_url)
+        self.assertEqual(classic.status_code, 200)
+        self.assertContains(classic, "Your submission has been graded.")
+
 
 class PracticeModeTests(EmbeddedHomeworkTestCase):
     def setUp(self) -> None:

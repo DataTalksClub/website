@@ -702,8 +702,15 @@ def module_homework_view(
                 if previous_lesson
                 else ""
             ),
-            "cohort_homework_url": reverse(
-                "cohort_homework", args=[course.slug, found.cohort.identifier, homework.slug]
+            "cohort_homework_url": (
+                reverse(
+                    "cohort_homework",
+                    args=[course.slug, found.cohort.identifier, homework.slug],
+                )
+                # A live cohort's homework URL redirects back to this module
+                # page, so the "Full results" link must use the classic-view
+                # escape hatch or it loops onto itself.
+                + "?homework_view=classic"
             ),
             "canonical_url": canonical_url,
             "final_fields": found.final_fields,
