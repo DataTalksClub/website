@@ -506,7 +506,15 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         self.assertContains(resp_cold, '<meta name="robots" content="noindex">')
         self.assertIn("no-store", resp_cold.headers.get("Cache-Control", ""))
         self.assertIn("private", resp_cold.headers.get("Cache-Control", ""))
-        self.assertLessEqual(len(cold), 4)
+        self.assertLessEqual(len(cold), 3)
+        coursework = [
+            query["sql"]
+            for query in cold
+            if 'FROM "courses_submission"' in query["sql"]
+            or 'FROM "courses_projectsubmission"' in query["sql"]
+        ]
+        self.assertEqual(len(coursework), 1)
+        self.assertIn("UNION ALL", coursework[0])
         self.assertEqual(self._count_table_queries(cold, "courses_course_family"), 0)
 
         # An anonymous breakdown never reads or writes the shared breakdown

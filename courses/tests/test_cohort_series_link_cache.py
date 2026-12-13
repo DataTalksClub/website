@@ -81,7 +81,7 @@ class CohortSeriesLinkSharedValueTests(TestCase):
     def test_a_warm_anonymous_render_runs_no_series_statement(self) -> None:
         first, cold = self._render()
         self.assertIn(self.link, first)
-        self.assertEqual(len(cold), 2, cold)
+        self.assertEqual(len(cold), 1, cold)
 
         second, warm = self._render()
 

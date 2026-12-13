@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.paginator import Paginator
-from django.db.models import OuterRef, Subquery
+from django.db.models import Case, OuterRef, Subquery, When
 
 from courses.leaderboard_ranking import competition_ranks, rank_among
 from courses.models.cohort import Enrollment, resolve_leaderboard_display_name
@@ -14,6 +14,7 @@ from courses.models.project import Project, ProjectState, ProjectSubmission
 logger = logging.getLogger(__name__)
 
 LEADERBOARD_PAGE_SIZE = 100
+RANKED_ROWS_VERSION = 1
 
 # The number of distinct star colors the leaderboard cycles through before a
 # project's position repeats a color. Kept small and real (the same palette
@@ -51,37 +52,20 @@ def leaderboard_context(course, user, page_number):
     enrollments_page = page_obj.object_list
     page_range = paginator.get_elided_page_range(page_obj.number)
 
-    # One pass over the rows for what were three full scans (started flag
-    # and the viewer's row index for their page number and position):
-    # thousands of rows on a Zoomcamp made the per-request Python triple.
-    leaderboard_started = False
-    current_student_index = None
-    want_index = current_student.enrollment_id is not None
-    for index, row in enumerate(enrollments_data):
-        if not leaderboard_started and row["position_on_leaderboard"] is not None:
-            leaderboard_started = True
-        if (
-            want_index
-            and current_student_index is None
-            and row["id"] == current_student.enrollment_id
-        ):
-            current_student_index = index
-        if leaderboard_started and (not want_index or current_student_index is not None):
-            break
-
-    if current_student_index is not None:
-        current_student_page_number = (current_student_index // LEADERBOARD_PAGE_SIZE) + 1
-        current_student_pos = enrollments_data[current_student_index]["position_on_leaderboard"]
-    else:
-        current_student_page_number = current_student_page_number_for_leaderboard(
-            enrollments_data,
-            current_student,
-        )
-        current_student_pos = current_student_position(
-            enrollments_data,
-            current_student,
-        )
-
+    # Either every row has a competition rank or none does.
+    leaderboard_started = bool(
+        enrollments_data and enrollments_data[0]["position_on_leaderboard"] is not None
+    )
+    current_student_page_number = None
+    current_student_pos = None
+    if current_student.enrollment_id is not None:
+        for index, row in enumerate(enrollments_data):
+            if row["id"] == current_student.enrollment_id:
+                current_student_page_number = (index // LEADERBOARD_PAGE_SIZE) + 1
+                current_student_pos = row["position_on_leaderboard"]
+                break
+        else:
+            current_student_pos = current_student_position(enrollments_data, current_student)
     return {
         "leaderboard_started": leaderboard_started,
         "current_student_position": current_student_pos,
@@ -263,7 +247,7 @@ def leaderboard_enrollment_rows(course):
             course=course,
             display_on_leaderboard=True,
         )
-        .annotate(profile_name=profile_name_subquery)
+        .annotate(profile_name=Case(When(display_public_profile=True, then=profile_name_subquery)))
         .order_by("-total_score", "id")
     )
     return enrollments.values_list(
@@ -373,6 +357,10 @@ def build_leaderboard_data(course, cache_key):
             "breakdown_url": f"{url_base}{enrollment_id}/" if url_base else "",
         }
         enrollments_data.append(enrollment_data)
+    if enrollments_data and url_base:
+        # Keep the existing key and list shape so the same invalidators and
+        # readers from an earlier release can still use the entry.
+        enrollments_data[0]["ranked_rows_version"] = RANKED_ROWS_VERSION
     cache.set(cache_key, enrollments_data, LEADERBOARD_CACHE_TTL_SECONDS)
     return enrollments_data
 
@@ -422,12 +410,9 @@ def get_leaderboard_data(
         return build_leaderboard_data(course, cache_key)
 
     logger.info(f"Cache hit for leaderboard of course {course.slug}")
-    if leaderboard_cache_missing_current_student(
-        enrollments_data,
-        current_student,
+    if not leaderboard_rows_ranked(enrollments_data) or leaderboard_cache_missing_current_student(
+        enrollments_data, current_student
     ):
-        return build_leaderboard_data(course, cache_key)
-    if not leaderboard_rows_ranked(enrollments_data):
         # An entry stored before positions were numbered over the visible
         # rows (or in another order) carries the old numbering for up to its
         # whole TTL; rebuild it rather than draw gaps.
@@ -441,6 +426,13 @@ def leaderboard_rows_ranked(enrollments_data) -> bool:
 
     if not isinstance(enrollments_data, list):
         return False
+    if (
+        enrollments_data
+        and isinstance(enrollments_data[0], dict)
+        and enrollments_data[0].get("breakdown_url")
+        and enrollments_data[0].get("ranked_rows_version") == RANKED_ROWS_VERSION
+    ):
+        return True
     try:
         scores = [row["total_score"] for row in enrollments_data]
         positions = [row["position_on_leaderboard"] for row in enrollments_data]

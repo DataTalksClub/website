@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.http import Http404
 from django.template.loader import render_to_string
 from django.urls import NoReverseMatch, reverse
@@ -436,11 +436,9 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
         CurriculumFormat.MODULES,
         CurriculumFormat.SHARED,
     )
-    curriculum_flow = build_curriculum_flow(
-        data.course,
-        data.homeworks,
-        data.projects,
-    )
+    curriculum_flow = data.public.get("curriculum_flow") if data.public is not None else None
+    if curriculum_flow is None:
+        curriculum_flow = build_curriculum_flow(data.course, data.homeworks, data.projects)
     section_projects = unplaced_projects(
         data.projects,
         is_module_curriculum,
@@ -726,10 +724,17 @@ def _cohort_public_values(cohort: Cohort) -> dict:
     """Everything public on a cohort page besides the row itself (no reader, no cache)."""
 
     editions = visible_course_editions(cohort)
+    homeworks = homework_rows_for_cohort(cohort)
+    projects = project_rows_for_cohorts([cohort.pk])
     return {
         "cohort": cohort,
-        "homework_rows": homework_rows_for_cohort(cohort),
-        "project_rows": project_rows_for_cohorts([cohort.pk]),
+        "homework_rows": homeworks,
+        "project_rows": projects,
+        # Flow entries point at the same assignment objects within this
+        # snapshot. Each render decorates its own copy of those objects in
+        # place, so the timeline gets current viewer badges without rebuilding
+        # the public placements and their URLs.
+        "curriculum_flow": build_curriculum_flow(cohort, homeworks, projects),
         "materials": cohort_materials_link(cohort),
         "editions": editions,
         "last_deadlines": cohort_last_deadlines(
@@ -750,36 +755,31 @@ def _cohort_public_values(cohort: Cohort) -> dict:
     }
 
 
-def cohort_series_path(cohort) -> str:
-    """The public path of the cohort's course event series, or ``""``.
-
-    The authoritative binding is ``CohortSignupEvents.event_series`` (written by
-    cohort assignment and the backfill). Only a series whose public page
-    answers is linked: active, publicly listed, with a published event.
-    Part of the cohort's shared public values: an event or series write bumps
-    the events family and a binding write (``CohortSignupEvents``) the courses
-    family, and the value reads both.
-    """
-
+def _public_cohort_series_slugs(cohort_id):
     from community_base.events.models import Event
 
     from event_registrants.models import CohortSignupEvents
     from events.lifecycle import PUBLISHED_STATUSES
 
-    slug = (
-        CohortSignupEvents.objects.filter(
-            cohort=cohort,
-            event_series__is_active=True,
-            event_series__visibility="public",
-        )
-        .values_list("event_series__slug", "event_series_id")
-        .first()
+    published_events = Event.objects.filter(
+        event_series_id=OuterRef("event_series_id"), status__in=PUBLISHED_STATUSES
     )
-    if slug is None or not slug[0]:
-        return ""
-    if not Event.objects.filter(event_series_id=slug[1], status__in=PUBLISHED_STATUSES).exists():
-        return ""
-    return f"/events/series/{slug[0]}"
+    return CohortSignupEvents.objects.filter(
+        Exists(published_events),
+        cohort_id=cohort_id,
+        event_series__is_active=True,
+        event_series__visibility="public",
+    ).values_list("event_series__slug", flat=True)
+
+
+def cohort_series_path(cohort) -> str:
+    """The linked public series with a published event, if one exists."""
+
+    if hasattr(cohort, "page_series_slug"):
+        slug = cohort.page_series_slug
+    else:
+        slug = _public_cohort_series_slugs(cohort.pk).first()
+    return f"/events/series/{slug}" if slug else ""
 
 
 def _cohort_public(course_slug: str, cohort_identifier: str | int | None) -> dict:
@@ -804,7 +804,9 @@ def cohort_public_or_none(course_slug: str, cohort_identifier: str | int | None)
     identifier = "" if cohort_identifier is None else str(cohort_identifier)
 
     def build() -> dict | None:
-        rows = Cohort.objects.select_related("course")
+        rows = Cohort.objects.select_related("course").annotate(
+            page_series_slug=Subquery(_public_cohort_series_slugs(OuterRef("pk")).order_by()[:1]),
+        )
         cohort = (
             rows.filter(course__slug=course_slug, identifier=identifier).first()
             if identifier
