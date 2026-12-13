@@ -2,10 +2,11 @@ import logging
 from typing import Any
 
 from django.conf import settings
-from django.db import DatabaseError
+from django.db import DatabaseError, router
 from django.http import HttpRequest
 
 from core.configuration import InvalidOperationalSetting
+from core.models import SiteNavigationMenu
 from core.navigation import (
     group_primary_navigation,
     navigation_shared_read,
@@ -129,15 +130,19 @@ def site_context(request: HttpRequest) -> dict[str, Any]:
     ]
     if len(shared_reads) > 1:
         prefetch_shared_entries(shared_reads)
+    # A cold header cache refills from the alias this request reads from: the
+    # standby on a safe request that has not written, else the primary.  The
+    # cache key stays the shared "default" entry every other caller fills.
+    read_using = router.db_for_read(SiteNavigationMenu)
     if shows_announcement:
         try:
-            announcement = public_announcement()
+            announcement = public_announcement(read_using=read_using)
         except (DatabaseError, InvalidOperationalSetting) as error:
             logger.warning(
                 "Public site announcement is unavailable (%s).",
                 type(error).__name__,
             )
-    primary_navigation = public_primary_navigation()
+    primary_navigation = public_primary_navigation(read_using=read_using)
     primary_navigation_current = _primary_navigation_current(request.path)
     primary_navigation_groups, primary_navigation_loose = group_primary_navigation(
         primary_navigation, primary_navigation_current

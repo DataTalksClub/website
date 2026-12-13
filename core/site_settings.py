@@ -20,6 +20,7 @@ from core.configuration import (
     OperationalSettingDefinition,
     register_operational_setting,
 )
+from core.db_router import wait_for_replica_replay
 from core.idempotency import JsonObject, JsonValue
 from core.models import OperationalSetting
 from core.settings_batch import (
@@ -180,10 +181,19 @@ _ANNOUNCEMENT_CACHE: MonotonicTTLCache[str, JsonObject | None] = MonotonicTTLCac
 
 
 def reset_public_announcement_cache() -> None:
-    """Drop the public announcement cache, the process-local and the shared tier."""
+    """Drop the public announcement cache, the process-local and the shared tier.
+
+    Page renders may load the banner from the standby (``read_using``), so
+    after a committed write the reset runs again once the standby replays it:
+    a render that refilled the entry from not-yet-replayed rows in between
+    cannot keep the old banner for the shared TTL.
+    """
 
     _ANNOUNCEMENT_CACHE.clear()
     _ANNOUNCEMENT_SHARED_CACHE.clear()
+    if wait_for_replica_replay():
+        _ANNOUNCEMENT_CACHE.clear()
+        _ANNOUNCEMENT_SHARED_CACHE.clear()
 
 
 def _load_public_announcement(*, using: str) -> JsonObject | None:
@@ -217,14 +227,22 @@ def announcement_shared_read(*, using: str = "default") -> tuple[SharedTTLCache,
     return None if _ANNOUNCEMENT_CACHE.holds(using) else (_ANNOUNCEMENT_SHARED_CACHE, using)
 
 
-def public_announcement(*, using: str = "default") -> JsonObject | None:
-    """Return the cached public banner model, or fail closed to no banner."""
+def public_announcement(
+    *, using: str = "default", read_using: str | None = None
+) -> JsonObject | None:
+    """Return the cached public banner model, or fail closed to no banner.
 
+    ``using`` keys the cache; a miss loads from ``read_using`` (default: the
+    same alias), so a safe page render can refill it from the standby while
+    sharing one entry with every other caller.
+    """
+
+    load_alias = read_using or using
     return _ANNOUNCEMENT_CACHE.get_or_compute(
         using,
         lambda: _ANNOUNCEMENT_SHARED_CACHE.get_or_compute(
             using,
-            lambda: _load_public_announcement(using=using),
+            lambda: _load_public_announcement(using=load_alias),
         ),
     )
 

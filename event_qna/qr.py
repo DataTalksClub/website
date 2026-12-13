@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import struct
 import zlib
+from functools import lru_cache
 from xml.sax.saxutils import escape as xml_escape
 
 
@@ -150,6 +151,7 @@ def _alignment_positions(version: int, size: int) -> list[int]:
     return [6, *reversed([size - 7 - step * index for index in range(count - 1)])]
 
 
+@lru_cache(maxsize=128)
 def _matrix(url: str) -> list[list[bool]]:
     for version in range(1, 41):
         try:
@@ -240,6 +242,7 @@ def _make_matrix(codewords: list[int], version: int) -> list[list[bool]]:
     return [[bool(cell) for cell in row] for row in matrix]
 
 
+@lru_cache(maxsize=128)
 def svg(url: str) -> bytes:
     matrix = _matrix(url)
     size = len(matrix) + 8
@@ -263,6 +266,7 @@ def _png_chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + kind + data + checksum
 
 
+@lru_cache(maxsize=128)
 def png(url: str, *, size: int = 512) -> bytes:
     size = max(64, min(2048, int(size)))
     matrix = _matrix(url)

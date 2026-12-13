@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -240,6 +241,28 @@ def replica_has_replayed(lsn: str) -> bool:
         logger.warning("read-your-own-writes: standby replay position unavailable", exc_info=True)
         return False
     return bool(row and row[0])
+
+
+#: How long a header write waits for the standby before giving up on it.
+REPLICA_REPLAY_WAIT_SECONDS = 2.0
+
+
+def wait_for_replica_replay(max_seconds: float = REPLICA_REPLAY_WAIT_SECONDS) -> bool:
+    """Wait (bounded) until the standby shows every write committed so far.
+
+    Returns ``True`` when a standby position was compared at all (PostgreSQL
+    primary and standby, outside a transaction), whether or not it caught up
+    in time, so a caller knows a second cache reset is worth doing.  Without
+    a standby, or inside a transaction, it returns ``False`` at once.
+    """
+
+    lsn = primary_wal_lsn()
+    if lsn is None:
+        return False
+    deadline = time.monotonic() + max_seconds
+    while not replica_has_replayed(lsn) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return True
 
 
 def _cookie_value(lsn: str | None) -> str:

@@ -23,6 +23,7 @@ from core.capabilities import (
     IdempotencyPolicy,
     ServiceKind,
 )
+from core.db_router import wait_for_replica_replay
 from core.idempotency import (
     IdempotencyResult,
     JsonObject,
@@ -493,10 +494,17 @@ _NAVIGATION_CACHE: MonotonicTTLCache[str, tuple[JsonObject, ...]] = MonotonicTTL
 
 
 def reset_public_navigation_cache() -> None:
-    """Drop the public navigation cache, the process-local and the shared tier."""
+    """Drop the public navigation cache, the process-local and the shared tier.
+
+    As with the site announcement, a committed write resets it again once the
+    standby has replayed it, since page renders may refill it from there.
+    """
 
     _NAVIGATION_CACHE.clear()
     _NAVIGATION_SHARED_CACHE.clear()
+    if wait_for_replica_replay():
+        _NAVIGATION_CACHE.clear()
+        _NAVIGATION_SHARED_CACHE.clear()
 
 
 def _load_public_primary_navigation(*, using: str) -> tuple[JsonObject, ...]:
@@ -513,15 +521,22 @@ def navigation_shared_read(*, using: str = "default") -> tuple[SharedTTLCache, s
     return None if _NAVIGATION_CACHE.holds(using) else (_NAVIGATION_SHARED_CACHE, using)
 
 
-def public_primary_navigation(*, using: str = "default") -> tuple[JsonObject, ...]:
-    """Return visible public masthead entries, or fail closed to the code-owned default."""
+def public_primary_navigation(
+    *, using: str = "default", read_using: str | None = None
+) -> tuple[JsonObject, ...]:
+    """Return visible public masthead entries, or fail closed to the code-owned default.
 
+    ``using`` keys the cache; a miss loads from ``read_using`` (default: the
+    same alias), as in ``core.site_settings.public_announcement``.
+    """
+
+    load_alias = read_using or using
     try:
         public_entries = _NAVIGATION_CACHE.get_or_compute(
             using,
             lambda: _NAVIGATION_SHARED_CACHE.get_or_compute(
                 using,
-                lambda: _load_public_primary_navigation(using=using),
+                lambda: _load_public_primary_navigation(using=load_alias),
             ),
         )
     except (DatabaseError, InvalidSiteNavigation) as error:
