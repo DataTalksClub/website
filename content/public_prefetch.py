@@ -1,88 +1,82 @@
-"""Batched cache reads for public content & event pages.
-
-Prod (live ``28170dd``) showed ``GET /people/<slug>.html`` at ``p95=2924 ms``
-with ``cache_n=9.3`` Redis round trips and ``GET /events/<id>/<slug>`` at
-``p95=1342 ms``.  Each stamp aggregate (catalogue, event-credit, wiki,
-event-published) is its own ``TieredTTLCache`` with its own shared entry, so a
-cold render paid one ``get_many`` per stamp plus one for the site chrome
-(announcement + navigation).  The helpers just shipped to ``main``
-(``prefetch_shared_public_many``, ``SharedTTLCache.get_many_or_compute``,
-``add_many_nx``, batched ``store_response``) collapse sequential shared-cache
-``GET``/``get_many`` calls into one round trip per backend.
-
-This module is the content-side batching point (``core/`` is out of scope for
-this workstream).  Views call :func:`prefetch_public_stamps` at the top, before
-any catalogue / event / wiki read, so the subsequent ``TieredTTLCache``
-lookups hit the request-memo prefetched entries.  The page's own
-shared-public values need no explicit batch here: ``prefetch=True`` values
-ride the page manifest's own batching (``core.shared_public_cache``), which
-consults the explicit batch memo solely for ``prefetch=False`` values -- and
-the one such value in scope (the minute-bucketed upcoming Q&A link) is a
-single key per request.  Multi-key ``SharedTTLCache`` batching lives where the
-keys actually fan out together: ``content.wiki_person_links`` fetches its
-structured + fallback indexes with ``get_many_or_compute``.
-"""
+"""Batch public content stamps and site chrome from the default cache."""
 
 from __future__ import annotations
 
+from collections.abc import Hashable
 from typing import Any
 
+from core.ttl_cache import SharedTTLCache
 
-def prefetch_public_stamps() -> None:
-    """Prefetch every stamp aggregate public pages fan out to, in one round trip.
+SharedRead = tuple[SharedTTLCache[Any, Any], Hashable]
 
-    Covers the catalogue stamps (``content.catalogue``), the wiki stamp
-    (``content.wiki_reader``), the event-published stamp (``events.queries``)
-    and the site chrome (announcement + navigation) so the render that follows
-    pays one ``get_many`` on ``CACHES["default"]`` instead of one per cache.
-    Outside a request this does nothing.  Idempotent per request.
-    """
 
-    try:
-        from core.request_cache import current_memo
-    except Exception:
-        current_memo = None  # type: ignore[assignment]
-    try:
-        memo = current_memo() if current_memo is not None else None
-    except Exception:
-        memo = None
-    if memo is not None:
-        if memo.get(("content.public_prefetch", "stamps")):
-            return
-        memo[("content.public_prefetch", "stamps")] = True
-    try:
-        from core.ttl_cache import prefetch_shared_entries
-    except Exception:
-        return
-    entries: list[tuple[Any, Any]] = []
-    try:
-        from content import catalogue, wiki_reader
+def _stamp_entries(path: str, *, editorial_only: bool) -> list[SharedRead]:
+    from content import catalogue
 
-        entries.append((catalogue._SYNCED_STAMPS_CACHE._shared, "all"))
-        entries.append((catalogue._EVENT_CREDIT_STAMP_CACHE._shared, "event_credit"))
+    entries: list[SharedRead] = [(catalogue._SYNCED_STAMPS_CACHE._shared, "all")]
+    if editorial_only:
+        return entries
+    if path.startswith("/docs/"):
+        from content.docs_reader import docs_stamp_shared_read
+
+        entries.append(docs_stamp_shared_read())
+        return entries
+
+    from events.queries import _PUBLISHED_RECORDS_STAMP_CACHE
+
+    entries.extend(
+        (
+            (catalogue._EVENT_CREDIT_STAMP_CACHE._shared, "event_credit"),
+            (_PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"),
+        )
+    )
+    if not path.startswith("/people/"):
+        from content import wiki_reader
+
         entries.append((wiki_reader._WIKI_STAMP_CACHE._shared, "wiki"))
-    except Exception:
-        pass
-    try:
-        from events.queries import _PUBLISHED_RECORDS_STAMP_CACHE
+    return entries
 
-        entries.append((_PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"))
-    except Exception:
-        pass
-    # Site chrome every render reads (``core.context_processors.site_context``):
-    # prefetch it here so the template render adds no round trip of its own.
-    try:
-        from core.navigation import navigation_shared_read
-        from core.site_settings import announcement_shared_read
 
-        for entry in (announcement_shared_read(), navigation_shared_read()):
-            if entry is not None:
-                entries.append(entry)
-    except Exception:
-        pass
-    if not entries:
+def warm_prefetched_docs_chrome() -> None:
+    from django.db import DatabaseError
+
+    from core.configuration import InvalidOperationalSetting
+    from core.navigation import navigation_shared_read, public_primary_navigation
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+    from core.site_settings import announcement_shared_read, public_announcement
+
+    memo = current_memo()
+    if not memo or not memo.get("core.ttl_cache:prefetched"):
         return
-    try:
-        prefetch_shared_entries(entries)
-    except Exception:
-        pass
+    if not str(memo.get(READ_PATH_MEMO_KEY, "")).startswith("/docs/"):
+        return
+
+    # Docs render through review_views, so they bypass the chrome warm-up in
+    # public_views. Consume the batch before site_context decides to fetch it.
+    if announcement_shared_read() is not None:
+        try:
+            public_announcement()
+        except (DatabaseError, InvalidOperationalSetting):
+            pass  # The site context processor handles and reports this.
+    if navigation_shared_read() is not None:
+        public_primary_navigation()
+
+
+def prefetch_public_stamps(*, editorial_only: bool = False) -> None:
+    """Batch the shared reads needed before a public page renders."""
+
+    from core.navigation import navigation_shared_read
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+    from core.site_settings import announcement_shared_read
+    from core.ttl_cache import prefetch_shared_entries
+
+    memo = current_memo()
+    if memo is None or memo.get(("content.public_prefetch", "stamps")):
+        return
+    memo[("content.public_prefetch", "stamps")] = True
+    path = str(memo.get(READ_PATH_MEMO_KEY, ""))
+    entries = _stamp_entries(path, editorial_only=editorial_only)
+    announcement = announcement_shared_read()
+    navigation = navigation_shared_read()
+    entries.extend(entry for entry in (announcement, navigation) if entry is not None)
+    prefetch_shared_entries(entries)

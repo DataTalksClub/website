@@ -134,7 +134,7 @@ from .podcast_hub import (
 )
 from .podcast_routes import podcast_season_canonical_path
 from .public_prefetch import prefetch_public_stamps
-from .public_query import selector_query
+from .public_query import article_page_record, selector_query
 from .review_views import SLACK_PUBLIC_PATH
 from .sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
 from .social_images import subjects as social_subjects
@@ -2174,8 +2174,8 @@ def _hub_platform_links() -> tuple[PlatformLink, ...]:
 
 @require_safe
 def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
-    prefetch_public_stamps()
-    article = catalogue.article(slug)
+    prefetch_public_stamps(editorial_only=True)
+    article = article_page_record(slug)
     if article is None:
         return _retired_address_redirect(
             request, legacy_redirects.article_target(slug, _article_path)
@@ -2767,14 +2767,14 @@ def _person_portrait_bytes(person: dict[str, Any]) -> bytes | None:
 @require_safe
 def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
     prefetch_public_stamps()
-    person = catalogue.person(slug)
-    if person is None:
+    from content.person_content import shared_person_view
+
+    found = shared_person_view(slug)
+    if found is None:
         return _retired_address_redirect(
             request, legacy_redirects.person_target(slug, _person_path)
         )
-    from content.person_content import shared_person_view
-
-    profile = shared_person_view(person, slug)
+    person, profile = found
     person_trail = trail(("People", "/people"), (person["title"], person["public_path"]))
     if person.get("seo_title"):
         seo_title = person["seo_title"]

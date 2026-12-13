@@ -1,4 +1,4 @@
-"""What a public catalogue reads out of a raw query string, and what it ignores.
+"""Reads used by public catalogue routes.
 
 Three public catalogues parse a raw query against a strict grammar: the shared
 paginator's ``?page=``, the podcast's ``?season=`` and the events index's
@@ -28,6 +28,8 @@ than parsed.
 
 from __future__ import annotations
 
+from typing import Any
+
 MAX_RAW_QUERY_LENGTH = 512
 
 
@@ -49,3 +51,37 @@ def selector_query(raw_query: object, *, selectors: frozenset[str]) -> str | Non
     return "&".join(
         segment for segment in raw_query.split("&") if _parameter_name(segment) in selectors
     )
+
+
+class _ArticleNotPublished(Exception):
+    """Keep unknown slugs out of the shared cache."""
+
+
+def article_page_record(slug: str) -> dict[str, Any] | None:
+    """Share the checked article row across workers and both kinds of viewer."""
+
+    from content import catalogue
+    from core.page_cache import CONTENT_FAMILY
+    from core.shared_public_cache import shared_public_value
+
+    def load() -> dict[str, Any]:
+        record = catalogue.article(slug)
+        if record is None:
+            raise _ArticleNotPublished
+        return record
+
+    try:
+        # Match the detail reader's editorial and byline stamps. During a
+        # sync, a worker holding older stamps cannot seed the new stamp's key.
+        return shared_public_value(
+            "article-detail-record",
+            load,
+            parts=(
+                slug,
+                catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG),
+                catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG),
+            ),
+            families=(CONTENT_FAMILY,),
+        )
+    except _ArticleNotPublished:
+        return None

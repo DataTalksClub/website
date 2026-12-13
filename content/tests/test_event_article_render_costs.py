@@ -306,6 +306,23 @@ class ArticleViewValueTests(_ArticlePages):
                 invalidate_anonymous_page_cache(family=family)
                 self.assertNotIn("article-view", self._built())
 
+    def test_member_reuses_anonymous_article_composition_and_keeps_member_chrome(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        member = get_user_model().objects.create_user(
+            username="article-cache-member@example.invalid",
+            email="article-cache-member@example.invalid",
+        )
+        anonymous = self.client.get(self.path)
+        self.assertContains(anonymous, 'data-authenticated="false"')
+        self.client.force_login(member)
+        _drop_process_caches()
+        with mock.patch.object(catalogue, "article", wraps=catalogue.article) as article_read:
+            response = self.client.get(self.path)
+        self.assertContains(response, 'data-authenticated="true"')
+        self.assertContains(response, f'data-account-id="{member.pk}"')
+        article_read.assert_not_called()
+
     def test_an_article_change_rebuilds_the_body(self) -> None:
         from content.models import SyncedDocument
 

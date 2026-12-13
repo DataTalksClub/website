@@ -99,6 +99,43 @@ class DocsReadModelTests(TestCase):
         self.assertNotContains(detail, "3f23e006ffdaa498bbc69697408853b6f5eb37dc")
         self.assertNotContains(detail, "Search documentation on GitHub")
 
+    def test_docs_stamp_and_chrome_share_one_cache_read(self) -> None:
+        from unittest.mock import patch
+
+        from django.core.cache import caches
+
+        from content.docs_reader import _DOCS_STAMP_CACHE
+        from core.navigation import _NAVIGATION_CACHE
+        from core.site_settings import _ANNOUNCEMENT_CACHE
+
+        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
+        self.assertEqual(self.client.get(path).status_code, 200)
+        for cache in (_DOCS_STAMP_CACHE, _NAVIGATION_CACHE, _ANNOUNCEMENT_CACHE):
+            cache.clear()
+        backend = caches["default"]
+        with patch.object(backend, "get_many", wraps=backend.get_many) as cache_read:
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        cache_read.assert_called_once()
+        keys = cache_read.call_args.args[0]
+        self.assertIn("sttl:docs-sync-stamp:generation", keys)
+        self.assertIn("sttl:site-announcement:generation", keys)
+        self.assertIn("sttl:site-primary-navigation:generation", keys)
+
+    def test_docs_shared_stamp_changes_after_a_page_write(self) -> None:
+        from content.docs_reader import _DOCS_STAMP_CACHE, docs_sync_stamp
+
+        stamp = docs_sync_stamp()
+        _DOCS_STAMP_CACHE.clear()
+        with self.assertNumQueries(0):
+            self.assertEqual(docs_sync_stamp(), stamp)
+
+        page = KnowledgeBasePage.objects.filter(section=SECTION_DOCS, source__is_enabled=True)
+        page = page.latest("updated_at")
+        with self.captureOnCommitCallbacks(execute=True):
+            page.save()
+        self.assertNotEqual(docs_sync_stamp(), stamp)
+
     def test_docs_titles_disambiguate_same_named_pages_across_course_families(self) -> None:
         # F3: every course family publishes its own "Getting Started" page, so the
         # plain page title alone is not a unique <title> -- the immediate parent

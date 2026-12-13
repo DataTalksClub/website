@@ -23,7 +23,7 @@ says plainly when there is no linked work rather than padding the space.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -41,7 +41,7 @@ from .event_content import (
     resolve_event_by_path,
 )
 from .podcast_content import ordered_podcasts
-from .podcast_hub import hub_episodes
+from .podcast_hub import HubEpisode, hub_episode
 
 # Events are shown in the same timezone the events hub and the event pages use.
 SITE_TIMEZONE = ZoneInfo("Europe/Berlin")
@@ -501,10 +501,8 @@ def _cards(
     if key == "podcast":
         # The podcast's own order, newest first: an episode with no published
         # date still sits where its season and number put it.
-        wanted = set(paths)
-        return hub_episodes(
-            [record for record in ordered_podcasts() if record.get("public_path") in wanted]
-        )
+        records = tuple(index[path] for path in dict.fromkeys(paths))
+        return tuple(hub_episode(record) for record in ordered_podcasts(records))
     return tuple(index[path] for path in paths)
 
 
@@ -577,27 +575,68 @@ def person_view(record: dict[str, Any], *, now: datetime | None = None) -> Perso
     )
 
 
-def shared_person_view(record: dict[str, Any], slug: str) -> Person:
-    """One profile's composed view from the shared public cache, for every viewer.
+def _podcast_card_data(card: HubEpisode) -> dict[str, Any]:
+    # The timeline tag's process cache recognizes live HubEpisode identities.
+    # Shared values unpickle to new objects, for which consulting the whole
+    # published episode map cannot hit that cache. The partial accepts the same
+    # attributes as a mapping and renders it without consulting the catalogue.
+    return {
+        "episode": card.episode,
+        "date": card.date,
+        "guests": card.guests,
+        "listen_links": card.listen_links,
+        "topics": card.topics,
+        "people": card.people,
+    }
 
-    The view is identical for every viewer (signed-in readers bypass the
-    anonymous page cache), so it is built once per events / course-catalogue /
-    global generation and hour bucket instead of recomposed from the event,
-    podcast, article and book collections on every request.  The hour bucket
-    bounds the upcoming/past state staleness the same way the page cache does:
-    an event starting within the hour flips on the next hour, not on the next
-    deploy.  The builder lives here, next to :func:`person_view` that shapes
-    the value, because a shared value is keyed by its builder's source file.
-    """
 
-    from core.page_cache import COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
+def _profile_for_render(record: dict[str, Any]) -> Person:
+    from core.templatetags.public import prose_html
+
+    profile = person_view(record)
+    blocks = []
+    for block in profile.blocks:
+        if block.get("kind") != "heading":
+            block = {**block, "html": prose_html(block)}
+        blocks.append(block)
+    groups = []
+    for group in profile.groups:
+        if group.key == "podcast":
+            group = replace(group, cards=tuple(_podcast_card_data(card) for card in group.cards))
+        groups.append(group)
+    return replace(profile, blocks=tuple(blocks), groups=tuple(groups))
+
+
+class _PersonNotPublished(Exception):
+    """Keep unknown slugs out of the shared cache."""
+
+
+def shared_person_view(slug: str) -> tuple[dict[str, Any], Person] | None:
+    """Share the record and composed biography and contributions across viewers."""
+
+    from core.page_cache import CONTENT_FAMILY, COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
     from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 
-    return shared_public_value(
-        "person-view",
-        lambda: person_view(record),
-        parts=(slug,),
-        bucket=timezone.now().strftime("%Y-%m-%dT%H"),
-        families=(EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-        ttl=CONTENT_VALUE_TTL_SECONDS,
-    )
+    def build() -> tuple[dict[str, Any], Person]:
+        record = catalogue.person(slug)
+        if record is None:
+            raise _PersonNotPublished
+        return record, _profile_for_render(record)
+
+    try:
+        return shared_public_value(
+            "person-view",
+            build,
+            parts=(
+                slug,
+                catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG),
+                catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG),
+                catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG),
+                catalogue._event_credit_stamp(),
+            ),
+            bucket=timezone.now().strftime("%Y-%m-%dT%H"),
+            families=(EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
+            ttl=CONTENT_VALUE_TTL_SECONDS,
+        )
+    except _PersonNotPublished:
+        return None

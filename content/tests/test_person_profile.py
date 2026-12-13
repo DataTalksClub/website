@@ -362,6 +362,32 @@ class PersonCompositionTests(TestCase):
 
 
 class PersonPageTests(TestCase):
+    def test_member_reuses_public_episode_cards_without_loading_the_episode_catalogue(self) -> None:
+        from unittest.mock import patch
+
+        from django.contrib.auth import get_user_model
+        from django.test import override_settings
+
+        from content import podcast_hub
+
+        path = f"/people/{RICH_SLUG}.html"
+        member = get_user_model().objects.create_user(
+            username="profile-cache-member@example.invalid",
+            email="profile-cache-member@example.invalid",
+        )
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True, SHARED_PUBLIC_FAMILY_AUDIT=True):
+            self.assertContains(self.client.get(path), 'data-authenticated="false"')
+            self.client.force_login(member)
+            with patch.object(
+                podcast_hub,
+                "published_hub_episodes_by_slug",
+                wraps=podcast_hub.published_hub_episodes_by_slug,
+            ) as episode_map:
+                response = self.client.get(path)
+            self.assertContains(response, 'data-authenticated="true"')
+            self.assertContains(response, "data-podcast-episode")
+            episode_map.assert_not_called()
+
     def rendered(self, slug: str) -> str:
         response = self.client.get(profile(slug)["public_path"])
         self.assertEqual(response.status_code, 200)

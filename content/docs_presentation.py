@@ -87,6 +87,7 @@ class DocsCurriculum:
     remainder_html: str
 
 
+@lru_cache(maxsize=128)
 def docs_body_without_primary_heading(rendered: str) -> tuple[str, str]:
     """Move the source H1 into the shared cream page header.
 
@@ -115,6 +116,11 @@ def docs_meta_description(document: Mapping[str, Any], rendered_body: str) -> st
     existing = str(document.get("description") or "").strip()
     if existing:
         return existing
+    return _body_description(rendered_body)
+
+
+@lru_cache(maxsize=128)
+def _body_description(rendered_body: str) -> str:
     match = _FIRST_PARAGRAPH.search(rendered_body)
     if match is None:
         return _DEFAULT_META_DESCRIPTION
@@ -147,6 +153,7 @@ def docs_meta_title(document: Mapping[str, Any]) -> str:
     return f"{title} · {parent_title} — DataTalks.Club Docs"
 
 
+@lru_cache(maxsize=128)
 def docs_curriculum(rendered_body: str) -> DocsCurriculum | None:
     """Derive an ordered learning flow from the source's Modules section.
 
@@ -666,6 +673,7 @@ _START_CARD = re.compile(
 )
 
 
+@lru_cache(maxsize=128)
 def docs_home_intro(rendered_body: str) -> DocsHomeIntro:
     """Split the home page body into the hero standfirst and the "Start here" cards.
 

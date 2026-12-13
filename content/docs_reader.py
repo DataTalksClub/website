@@ -36,7 +36,7 @@ from community_base.knowledge_base.models import SECTION_DOCS, KnowledgeBasePage
 from django.core.exceptions import ImproperlyConfigured
 from django.db.models import Count, Max
 
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import SharedTTLCache, TieredTTLCache
 
 from .docs_rendering import DOCS_ROOT_PATH
 
@@ -130,9 +130,14 @@ def _page_record(page: KnowledgeBasePage, by_pk: Mapping[int, KnowledgeBasePage]
     }
 
 
-_DOCS_STAMP_CACHE: MonotonicTTLCache[str, tuple[int, str]] = MonotonicTTLCache(
+_DOCS_STAMP_CACHE: TieredTTLCache[str, tuple[int, str]] = TieredTTLCache(
+    "docs-sync-stamp",
     invalidated_by_apps=frozenset({"cb_knowledge_base", "cb_content_sync"}),
 )
+
+
+def docs_stamp_shared_read() -> tuple[SharedTTLCache[str, tuple[float, tuple[int, str]]], str]:
+    return _DOCS_STAMP_CACHE._shared, "docs"
 
 
 def docs_sync_stamp() -> tuple[int, str]:
@@ -442,7 +447,13 @@ def docs_page(public_path: str) -> dict[str, Any] | None:
     if tree is None:
         return None
     item = tree.by_path.get(normalized)
-    return dict(item.page) if item is not None else None
+    if item is None:
+        return None
+
+    from .public_prefetch import warm_prefetched_docs_chrome
+
+    warm_prefetched_docs_chrome()
+    return dict(item.page)
 
 
 def docs_navigation_tree() -> DocsNavigationTree:
