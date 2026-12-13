@@ -1,6 +1,9 @@
+from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from courses.models.cohort import RegistrationCampaign
+from courses.models.cohort import CourseRegistration, RegistrationCampaign
 from courses.tests.course_list_base import CourseListViewTestBase
 
 
@@ -44,3 +47,94 @@ class CourseListRegistrationTest(CourseListViewTestBase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, self.course.registration_url)
+
+    def test_signed_in_list_skips_enrolled_snapshot_but_keeps_unconfirmed_banner(self):
+        """The cards draw no enrolled/registered marks: skip those snapshots.
+
+        ``GET /courses`` as a member used to load both the enrollment rows
+        and the registration snapshot per request; the template renders
+        neither (cards show title/outcome/facts, plus the unconfirmed-email
+        banner).  Only the banner's snapshot may query.
+        """
+
+        user = get_user_model().objects.create_user(
+            username="catalog-member", email="catalog-member@example.com", password="x"
+        )
+        self.client.force_login(user)
+        campaign = RegistrationCampaign.objects.create(
+            slug="catalog-banner",
+            title="Catalog Banner",
+            current_course=self.course,
+            is_active=True,
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.course,
+            user=user,
+            email=user.email,
+            email_normalized=user.email.lower(),
+            name="Catalog Member",
+            country="Germany",
+            region="Europe",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=False,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            response = self.course_list_response()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("unconfirmed_registrations", response.context)
+        self.assertEqual(len(response.context["unconfirmed_registrations"]), 1)
+        # The per-request viewer snapshot filters by the member; the
+        # catalogue builder's learner-count subquery does not mention one.
+        enrollment_reads = [
+            query
+            for query in queries
+            if 'FROM "courses_enrollment"' in query["sql"] and "student" in query["sql"]
+        ]
+        self.assertEqual(enrollment_reads, [])
+
+    def test_open_registration_counts_batch_into_one_grouped_query(self):
+        """Two open cohorts share one grouped COUNT, not one COUNT each."""
+
+        from courses.views.course_list import batch_registered_learner_counts
+
+        self._open_course()
+        other = self.create_archived_course_fixture()
+        other.finished = False
+        other.start_date = timezone.localdate() + timezone.timedelta(days=7)
+        other.end_date = timezone.localdate() + timezone.timedelta(days=77)
+        other.save()
+        for cohort in (self.course, other):
+            campaign = RegistrationCampaign.objects.create(
+                slug=f"batch-{cohort.slug}",
+                title=f"Batch {cohort.slug}",
+                current_course=cohort,
+                is_active=True,
+            )
+            cohort.registration_campaign = campaign
+        user = get_user_model().objects.create_user(
+            username="batch-counter", email="batch-counter@example.com", password="x"
+        )
+        campaign = self.course.registration_campaign
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.course,
+            user=user,
+            email=user.email,
+            email_normalized=user.email.lower(),
+            name="Batch Counter",
+            country="Germany",
+            region="Europe",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            batch_registered_learner_counts([self.course, other])
+
+        count_queries = [query for query in queries if "COUNT" in query["sql"].upper()]
+        self.assertLessEqual(len(count_queries), 1)
+        self.assertEqual(self.course.index_registered, 1)
+        self.assertEqual(other.index_registered, 0)

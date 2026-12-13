@@ -712,3 +712,34 @@ class HandlerContractTests(TestCase):
         # No loop back to the join form: the request page explains.
         self.assertNotIn("join=1", response.get("Location", ""))
         self.assertNotEqual(response.get("Location"), "/onboarding/slack/")
+
+
+class MemberQuestionnaireInitialTests(TestCase):
+    """The start view's prefills and verification flag share one member read.
+
+    ``GET /onboarding/<action>/`` rendered both from separate round trips
+    (the profile row for the bio/links prefills, the verified-address row
+    for the "we'll send a link" note).  Both ride ``member_state``'s single
+    SELECT, so a signed-in GET costs one standby read instead of two.
+    """
+
+    def test_prefills_and_flag_match_the_separate_reads_in_one_query(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from slack_access.request_details import profile_initial
+
+        member = _member("questionnaire", verified=False, bio=True)
+        with CaptureQueriesContext(connection) as queries:
+            initial, needs_verification = services.member_questionnaire_initial(member)
+        self.assertEqual(initial, profile_initial(member))
+        self.assertTrue(needs_verification)
+        # The member row, profile join and verified/confirmed/social EXISTS.
+        self.assertLessEqual(len(queries), 1)
+
+    def test_verified_member_needs_no_link_and_anonymous_gets_nothing(self):
+        member = _member("verified-questionnaire", verified=True, bio=True)
+        initial, needs_verification = services.member_questionnaire_initial(member)
+        self.assertIn("about_me", initial)
+        self.assertFalse(needs_verification)
+        self.assertEqual(services.member_questionnaire_initial(None), ({}, False))

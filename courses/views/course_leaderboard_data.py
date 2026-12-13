@@ -51,20 +51,40 @@ def leaderboard_context(course, user, page_number):
     enrollments_page = page_obj.object_list
     page_range = paginator.get_elided_page_range(page_obj.number)
 
-    current_student_page_number = current_student_page_number_for_leaderboard(
-        enrollments_data,
-        current_student,
-    )
-    leaderboard_started = any(
-        row["position_on_leaderboard"] is not None for row in enrollments_data
-    )
+    # One pass over the rows for what were three full scans (started flag
+    # and the viewer's row index for their page number and position):
+    # thousands of rows on a Zoomcamp made the per-request Python triple.
+    leaderboard_started = False
+    current_student_index = None
+    want_index = current_student.enrollment_id is not None
+    for index, row in enumerate(enrollments_data):
+        if not leaderboard_started and row["position_on_leaderboard"] is not None:
+            leaderboard_started = True
+        if (
+            want_index
+            and current_student_index is None
+            and row["id"] == current_student.enrollment_id
+        ):
+            current_student_index = index
+        if leaderboard_started and (not want_index or current_student_index is not None):
+            break
+
+    if current_student_index is not None:
+        current_student_page_number = (current_student_index // LEADERBOARD_PAGE_SIZE) + 1
+        current_student_pos = enrollments_data[current_student_index]["position_on_leaderboard"]
+    else:
+        current_student_page_number = current_student_page_number_for_leaderboard(
+            enrollments_data,
+            current_student,
+        )
+        current_student_pos = current_student_position(
+            enrollments_data,
+            current_student,
+        )
 
     return {
         "leaderboard_started": leaderboard_started,
-        "current_student_position": current_student_position(
-            enrollments_data,
-            current_student,
-        ),
+        "current_student_position": current_student_pos,
         "enrollments": enrollments_page,
         "page_obj": page_obj,
         "page_range": page_range,
@@ -236,9 +256,7 @@ def leaderboard_enrollment_rows(course):
     by ``student_id`` without joining ``accounts_user``.
     """
     profile_name_subquery = Subquery(
-        LearnerProfile.objects.filter(user_id=OuterRef("student_id")).values(
-            "certificate_name"
-        )[:1]
+        LearnerProfile.objects.filter(user_id=OuterRef("student_id")).values("certificate_name")[:1]
     )
     enrollments = (
         Enrollment.objects.filter(
@@ -263,13 +281,48 @@ def _fallback_user_full_names(user_ids: set[int]) -> dict[int, str]:
         return {}
     user_model = get_user_model()
     names: dict[int, str] = {}
-    for user_id, first_name, last_name in user_model.objects.filter(
-        id__in=user_ids
-    ).values_list("id", "first_name", "last_name"):
+    for user_id, first_name, last_name in user_model.objects.filter(id__in=user_ids).values_list(
+        "id", "first_name", "last_name"
+    ):
         full_name = f"{first_name or ''} {last_name or ''}".strip()
         if full_name:
             names[user_id] = full_name
     return names
+
+
+def _breakdown_url_base(course) -> str:
+    """The per-row breakdown path prefix, reversed once per build, not per row.
+
+    The template used to reverse ``cohort_leaderboard_score_breakdown`` for
+    every one of the hundred rows it draws (a hundred resolver passes per
+    render).  The rows only differ by their trailing enrollment id, so one
+    reverse for id ``0`` plus string concatenation draws them all.  Empty
+    when the cohort has no family (tests, legacy rows): the template then
+    falls back to its ``{% url %}`` tag.
+    """
+
+    try:
+        family = getattr(course, "course", None)
+        if family is None or not getattr(family, "slug", None):
+            return ""
+        identifier = getattr(course, "identifier", None)
+        if not identifier:
+            return ""
+        from django.urls import reverse
+
+        sample = reverse(
+            "cohort_leaderboard_score_breakdown",
+            kwargs={
+                "course_slug": family.slug,
+                "cohort_identifier": identifier,
+                "enrollment_id": 0,
+            },
+        )
+        if sample.endswith("0/"):
+            return sample[: -len("0/")]
+        return sample.rsplit("0", 1)[0]
+    except Exception:
+        return ""
 
 
 def build_leaderboard_data(course, cache_key):
@@ -287,6 +340,7 @@ def build_leaderboard_data(course, cache_key):
         course,
         project_positions_by_id,
     )
+    url_base = _breakdown_url_base(course)
     rows = list(leaderboard_enrollment_rows(course))
     fallback_user_ids = {
         student_id
@@ -316,6 +370,7 @@ def build_leaderboard_data(course, cache_key):
             "total_score": total_score,
             "position_on_leaderboard": position,
             "passed_projects": passed_by_enrollment.get(enrollment_id, []),
+            "breakdown_url": f"{url_base}{enrollment_id}/" if url_base else "",
         }
         enrollments_data.append(enrollment_data)
     cache.set(cache_key, enrollments_data, LEADERBOARD_CACHE_TTL_SECONDS)
@@ -391,8 +446,24 @@ def leaderboard_rows_ranked(enrollments_data) -> bool:
         positions = [row["position_on_leaderboard"] for row in enrollments_data]
     except (KeyError, TypeError):
         return False
-    if scores != sorted(scores, key=lambda score: -(score or 0)):
+    # Rows built before precomputed breakdown URLs carry no link; rebuild
+    # once rather than drawing empty links for up to the whole TTL.
+    try:
+        if any(not row.get("breakdown_url") for row in enrollments_data):
+            # An empty catalogue (no rows) has nothing to link; still ranked.
+            if enrollments_data:
+                return False
+    except (AttributeError, TypeError):
         return False
+    # Linear order check: the build sorts highest score first, ties by id
+    # (the query's ORDER BY).  A full ``sorted()`` here cost O(n log n) on
+    # every cache hit for thousands of rows; one pass checks the same.
+    previous = None
+    for score in scores:
+        current = -(score or 0)
+        if previous is not None and current < previous:
+            return False
+        previous = current
     return positions == competition_ranks(scores)
 
 

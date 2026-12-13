@@ -172,6 +172,46 @@ def registered_learner_count(course):
     return public_count.count
 
 
+def batch_registered_learner_counts(courses) -> None:
+    """Attach ``index_registered`` to every open-registration cohort in one query.
+
+    The per-course helper above costs one ``COUNT`` per open cohort on every
+    cold build; with one shared catalogue build per generation that is N
+    round trips for N open cohorts.  This batches the baseline-free majority
+    (no backfill baseline, or a baseline recorded for another edition) into a
+    single grouped ``COUNT``; the rare baseline-with-cutover cohort keeps its
+    own exact helper so its figure never drifts from the registration page.
+    """
+
+    targets = []
+    for course in courses:
+        campaign = getattr(course, "registration_campaign", None)
+        if campaign is None or campaign.current_course_id is None:
+            course.index_registered = None
+            continue
+        if (
+            campaign.registration_baseline_cohort_id == course.id
+            and campaign.registration_baseline_count
+        ):
+            course.index_registered = registered_learner_count(course)
+            continue
+        targets.append(course)
+    if not targets:
+        return
+    from django.db.models import Count, Q
+
+    from courses.models.cohort import CourseRegistration
+
+    wanted = Q()
+    for course in targets:
+        campaign = course.registration_campaign
+        wanted |= Q(campaign_id=campaign.pk, course_id=course.id)
+    rows = CourseRegistration.objects.filter(wanted).values("course_id").annotate(n=Count("id"))
+    counts = {row["course_id"]: row["n"] for row in rows}
+    for course in targets:
+        course.index_registered = counts.get(course.id, 0)
+
+
 def add_course_index_info(course, today) -> None:
     """Attach the facts the design system courses index shows for one course."""
 
@@ -274,22 +314,22 @@ def course_list_context(request):
 
     The catalogue -- cohorts, family cards, counts, stats -- is identical for
     every viewer, so it is built once per generation in the shared public
-    cache (a signed-in warm render used to spend 12 statements on it).  Only
-    the enrolled / registered marks and the unconfirmed-registration banner
-    are computed per request, on the request's own unpickled copy.
+    cache (a signed-in warm render used to spend 12 statements on it).  The
+    only per-request state the page draws is the unconfirmed-registration
+    banner; the catalogue cards carry no enrolled / registered marks (they
+    render title, outcome and facts only), so those two snapshots are not
+    loaded here.
     """
 
     from core.shared_public_cache import shared_public_value
 
-    context, courses = shared_public_value(
+    context, _courses = shared_public_value(
         COURSE_LIST_SHARED_NAME,
         public_course_list_context,
         bucket=_course_list_bucket(),
         ttl=COURSE_LIST_SHARED_TTL_SECONDS,
     )
     user = request.user
-    mark_enrolled_courses(courses, user)
-    mark_registered_courses(courses, user)
     # Registrations still waiting for their confirm link (CMP 972b661).
     context["unconfirmed_registrations"] = _unconfirmed_registrations(user)
     return context
@@ -321,8 +361,7 @@ def public_course_list_context():
     today = timezone.localdate()
     for course in course_groups.courses:
         add_course_index_info(course, today)
-    for course in course_groups.open_registration_courses:
-        course.index_registered = registered_learner_count(course)
+    batch_registered_learner_counts(course_groups.open_registration_courses)
 
     family_cards = course_family_cards(course_groups)
     active_family_cards = [card for card in family_cards if card.status == "active"]

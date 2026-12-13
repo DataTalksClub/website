@@ -91,24 +91,26 @@ class LeaderboardBuildTests(TestCase):
         rows = build_leaderboard_data(self.course, "lb-test")
 
         self.assertEqual([row["id"] for row in rows], [first.id, second.id, unranked.id])
+        self.assertEqual(rows[0]["id"], first.id)
+        self.assertEqual(rows[0]["display_name"], "first")
+        self.assertEqual(rows[0]["total_score"], 20)
+        self.assertEqual(rows[0]["position_on_leaderboard"], 1)
         self.assertEqual(
-            rows[0],
-            {
-                "id": first.id,
-                "display_name": "first",
-                "total_score": 20,
-                "position_on_leaderboard": 1,
-                "passed_projects": [
-                    {"title": "Project One", "slug": "p1", "position": 1, "star_class": ""},
-                    {
-                        "title": "Project Two",
-                        "slug": "p2",
-                        "position": 2,
-                        "star_class": "leaderboard-passed-2",
-                    },
-                ],
-            },
+            rows[0]["passed_projects"],
+            [
+                {"title": "Project One", "slug": "p1", "position": 1, "star_class": ""},
+                {
+                    "title": "Project Two",
+                    "slug": "p2",
+                    "position": 2,
+                    "star_class": "leaderboard-passed-2",
+                },
+            ],
         )
+        # One reverse per build, not one per row: the link is precomputed.
+        self.assertTrue(rows[0]["breakdown_url"].endswith(f"/leaderboard/{first.id}/"))
+        self.assertTrue(rows[1]["breakdown_url"].endswith(f"/leaderboard/{second.id}/"))
+        self.assertTrue(rows[2]["breakdown_url"].endswith(f"/leaderboard/{unranked.id}/"))
         self.assertEqual(rows[1]["passed_projects"], [])
         # Numbered over the visible rows: the hidden record leaves no gap.
         self.assertEqual(rows[2]["position_on_leaderboard"], 3)
@@ -128,6 +130,55 @@ class LeaderboardBuildTests(TestCase):
         user_table = User._meta.db_table
         for query in queries:
             self.assertNotIn(f'"{user_table}"', query["sql"])
+
+    def test_breakdown_urls_are_precomputed_once_per_build(self):
+        from courses.models import Course
+        from courses.views.course_leaderboard_data import (
+            _breakdown_url_base,
+            leaderboard_context,
+            leaderboard_rows_ranked,
+        )
+
+        family = Course.objects.create(slug="lb-family", title="LB Family")
+        cohort = Cohort.objects.create(
+            course=family,
+            slug="lb-family-2027",
+            title="LB Family 2027",
+            identifier="2027",
+        )
+        user = User.objects.create_user(username="lb-link", email="lb-link@example.com")
+        enrollment = Enrollment.objects.create(
+            student=user,
+            course=cohort,
+            display_name="Link Learner",
+            total_score=42,
+            display_on_leaderboard=True,
+        )
+        base = _breakdown_url_base(cohort)
+        self.assertTrue(base.endswith("/leaderboard/"))
+        rows = build_leaderboard_data(cohort, "lb-link-test")
+        self.assertEqual(rows[0]["breakdown_url"], f"{base}{enrollment.id}/")
+        # Old cached rows without a link rebuild instead of drawing empty links.
+        self.assertFalse(leaderboard_rows_ranked([dict(row, breakdown_url="") for row in rows]))
+        self.assertTrue(leaderboard_rows_ranked(rows))
+        # The single-pass context agrees with the per-row helpers.
+        from courses.views.course_leaderboard_data import (
+            current_student_leaderboard_enrollment,
+            current_student_page_number_for_leaderboard,
+            current_student_position,
+        )
+
+        context = leaderboard_context(cohort, user, None)
+        current = current_student_leaderboard_enrollment(cohort, user)
+        self.assertEqual(
+            context["current_student_position"],
+            current_student_position(rows, current),
+        )
+        self.assertEqual(
+            context["current_student_page_number"],
+            current_student_page_number_for_leaderboard(rows, current),
+        )
+        self.assertTrue(context["leaderboard_started"])
 
     def test_cache_ttl_is_a_backstop_not_the_freshness_bound(self):
         self.assertGreaterEqual(LEADERBOARD_CACHE_TTL_SECONDS, 6 * 60 * 60)

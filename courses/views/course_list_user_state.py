@@ -37,6 +37,8 @@ def normalized_user_email(user) -> str:
 
 
 def registered_campaign_ids(campaign_ids, user):
+    if not campaign_ids:
+        return set()
     from core.request_cache import current_memo
     from courses.services.viewer_state import viewer_registrations
 
@@ -76,6 +78,8 @@ def mark_registered_courses(courses, user) -> None:
 
 def mark_enrolled_courses(courses, user) -> None:
     if not user.is_authenticated:
+        return
+    if not courses:
         return
 
     course_ids = []

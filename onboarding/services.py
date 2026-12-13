@@ -249,6 +249,29 @@ def member_can_reuse(user: Any) -> bool:
     return member_state(user).can_reuse
 
 
+def member_questionnaire_initial(user: Any) -> tuple[dict[str, str], bool]:
+    """The questionnaire's prefills and verification flag in the one member read.
+
+    The start view rendered both from separate round trips: the profile row
+    for the bio/links prefills (``slack_access.request_details.profile_initial``)
+    and the verified-address row for the "we'll send a link" note
+    (``is_account_email_verified``).  Both ride ``member_state``'s single
+    SELECT already, so a signed-in GET costs one standby read instead of two.
+    Returns ``(initial, needs_verification)``; anonymous callers get ``({}, False)``.
+    """
+
+    if user is None or not getattr(user, "is_authenticated", False):
+        return {}, False
+    state = member_state(user)
+    profile = state.profile
+    if profile is None:
+        return {}, not state.email_verified
+    from slack_access.request_details import PROFILE_FIELDS
+
+    initial = {name: str(getattr(profile, name, "") or "") for name in PROFILE_FIELDS}
+    return initial, not state.email_verified
+
+
 def action_title(intent: PendingIntent) -> str:
     """What the visitor asked for, for this intent ("register for <event>")."""
 

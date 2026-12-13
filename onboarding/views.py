@@ -150,14 +150,16 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         or (user is None or newsletter_consent.registration_asks_newsletter(user))
     )
     initial: dict[str, Any] = {}
+    needs_verification = False
     if user is None:
         initial["email"] = str((carry or {}).get("email") or "")
     else:
         # The profile's stored values; an intro saved before the profile
         # step fills an empty bio. The member confirms or edits them.
-        from slack_access.request_details import profile_initial
-
-        initial.update(profile_initial(user))
+        # One member read covers both the prefills and the verification
+        # flag (services.member_questionnaire_initial), not two.
+        member_initial, needs_verification = services.member_questionnaire_initial(user)
+        initial.update(member_initial)
     form = EntranceForm(
         request.POST if request.method == "POST" else None,
         initial=initial,
@@ -212,7 +214,7 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
             "start_context": start_context,
             "partner_code": usable_code(start_context.get(PARTNER_CODE_KEY)),
             "login_url": _login_url(request.get_full_path()),
-            "needs_verification": user is not None and not services.member_email_verified(user),
+            "needs_verification": needs_verification,
         },
     )
 
