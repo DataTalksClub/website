@@ -9,6 +9,7 @@ it, and a request that wrote never stores the value.
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from unittest import mock
 
@@ -35,7 +36,7 @@ from courses.models import (
     RegistrationCampaign,
     Submission,
 )
-from courses.models.homework import HomeworkState
+from courses.models.homework import Answer, HomeworkState
 from courses.services.invite_links import invite_code_for
 from courses.services.learner_state import (
     LEARNER_STATE_VERSION,
@@ -56,7 +57,8 @@ def _app_queries(captured: CaptureQueriesContext) -> list[str]:
 
 
 def _reads_of(queries: list[str], table: str) -> int:
-    return sum(1 for sql in queries if f'FROM "{table}"' in sql)
+    table_read = re.compile(rf'\b(?:FROM|JOIN)\s+"{re.escape(table)}"', re.IGNORECASE)
+    return sum(len(table_read.findall(sql)) for sql in queries)
 
 
 _LEARNER_TABLES = (
@@ -207,8 +209,14 @@ class LearnerStateBudgetTests(TestCase):
         from course_management.mail_payloads import normalized_user_email
         from courses.services.learner_state import _build_state
 
+        question = Question.objects.create(
+            homework=self.homework, text="Pick one", question_type="MC"
+        )
+        Answer.objects.create(
+            submission=self.submission, question=question, answer_text="2", is_correct=True
+        )
         with CaptureQueriesContext(connection) as captured:
-            _build_state(self.learner, normalized_user_email(self.learner))
+            state = _build_state(self.learner, normalized_user_email(self.learner))
         queries = [q["sql"] for q in captured.captured_queries]
         for table in (
             "courses_enrollment",
@@ -221,9 +229,14 @@ class LearnerStateBudgetTests(TestCase):
             "courses_unitreadstate",
             "courses_sharedlessonreadstate",
         ):
-            self.assertEqual(_reads_of(queries, table), 1, queries)
-        # Ten statements: one per table the value holds, plus the Slack flag.
-        self.assertEqual(len(queries), 10, queries)
+            with self.subTest(table=table):
+                self.assertEqual(_reads_of(queries, table), 1, queries)
+        # Submissions share a statement with answers, and invite codes share one with Slack flags.
+        self.assertEqual(len(queries), 8, queries)
+        (answer,) = state.answers[self.submission.pk]
+        self.assertEqual(
+            (answer.question_id, answer.answer_text, answer.is_correct), (question.pk, "2", True)
+        )
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)

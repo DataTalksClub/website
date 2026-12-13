@@ -13,9 +13,11 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from unittest import mock
 
+from community_base.content_sync.models import ContentSource
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from content import legacy_redirects
+from content.catalogue import EDITORIAL_SOURCE_SLUG
+from content.catalogue_metadata import build_catalogue_metadata
 from content.legacy_redirects import (
     article_target,
     book_public_slug_candidates,
@@ -23,6 +25,7 @@ from content.legacy_redirects import (
     person_target,
     podcast_title_target,
 )
+from content.models import SyncedDocument
 
 LOST_URL_MAP: tuple[tuple[str, str], ...] = (
     ("/blog/hello-world.html", "/blog"),
@@ -202,14 +205,37 @@ def _catalogue_holding_the_targets() -> Iterator[None]:
             ("person", by_slug("person")),
             ("book", by_slug("book")),
             ("book_at", book_at),
-            ("podcast", by_slug("podcast")),
-            ("podcasts", lambda: tuple(held["podcast"])),
         ):
             stack.enter_context(mock.patch(f"content.catalogue.{name}", replacement))
         yield
 
 
 class LostUrlMapTests(TestCase):
+    podcast_source: ContentSource
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.podcast_source = ContentSource.objects.get(slug=EDITORIAL_SOURCE_SLUG)
+        SyncedDocument.objects.filter(source=cls.podcast_source, content_kind="podcast").delete()
+        for record in _published_targets()["podcast"]:
+            cls.publish_episode(record)
+
+    @classmethod
+    def publish_episode(cls, record: dict) -> None:
+        slug = record["slug"]
+        SyncedDocument.objects.create(
+            source=cls.podcast_source,
+            content_kind="podcast",
+            stable_key=slug,
+            slug=slug,
+            title=slug,
+            public_path=record["public_path"],
+            source_path=f"podcast/{slug}.md",
+            checksum="a" * 64,
+            record=record,
+            catalogue_metadata=build_catalogue_metadata("podcast", record),
+        )
+
     def test_the_map_is_the_reviewed_57_rows(self) -> None:
         self.assertEqual(len(LOST_URL_MAP), 57)
         self.assertEqual(len({old for old, _ in LOST_URL_MAP}), 57)
@@ -237,16 +263,20 @@ class LostUrlMapTests(TestCase):
                 self.assertNotIn(target, olds)
 
     def test_published_records_win_over_every_rule(self) -> None:
-        """A record at a retired slug renders; the rules only answer a catalogue miss."""
+        """A published source slug wins over the alias and title rules."""
 
-        with _catalogue_holding_the_targets():
-            with mock.patch(
-                "content.catalogue.person",
-                lambda slug: {"slug": slug, "public_path": f"/people/{slug}.html"},
-            ):
-                self.assertIsNone(legacy_redirects.person_target("tanyawold", lambda slug: None))
-                response = self.client.get("/podcast/build-data-team.html", follow=False)
-                self.assertEqual(response["Location"], "/podcast/s01/e03-building-data-team")
+        canonical = "/podcast/s99/e01-build-data-team"
+        self.publish_episode(
+            {
+                "slug": "build-data-team",
+                "public_path": canonical,
+                "season": 99,
+                "episode": 1,
+            }
+        )
+        response = self.client.get("/podcast/build-data-team.html", follow=False)
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(response["Location"], canonical)
 
     def test_unmapped_retired_addresses_stay_real_404s(self) -> None:
         with _catalogue_holding_the_targets():
