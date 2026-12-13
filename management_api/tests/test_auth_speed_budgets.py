@@ -11,6 +11,7 @@ from typing import Any, cast
 from unittest import mock
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.core.cache.backends.redis import RedisCache
 from django.db import connection, connections
@@ -20,6 +21,7 @@ from django.utils import timezone
 
 from accounts.development_owner import bootstrap_development_owner
 from accounts.studio_roles import MANAGE_API_CREDENTIALS
+from accounts_ext.models import IdentityState
 from core import db_router
 from core.bootstrap import RuntimeEnvironment
 from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
@@ -37,7 +39,6 @@ from management_auth.rate_counters import (
     _AUTH_FINISH_SCRIPT,
     _DECR_COUNTER_SCRIPT,
     _RESERVE_COUNTER_SCRIPT,
-    _UNKNOWN_PREFIX_SCRIPT,
     VERIFIED_TTL_SECONDS,
 )
 from management_auth.services import (
@@ -104,28 +105,24 @@ class FakeManagementRedisClient:
         argv = [int(a) for a in keys_and_args[numkeys:]]
 
         if script == _AUTH_CHECK_SCRIPT:
-            assert numkeys == 5 and len(argv) == 7
-            check_fence, _adapt_ttl, adapt_limit, do_admit, admit_cost, _admit_ttl, admit_limit = (
-                argv
-            )
-            if check_fence == 1 and (keys[0] in self.data or keys[1] in self.data):
-                return [1, 0, 0]
-            if self.data.get(keys[2]) == "1":
+            assert numkeys == 3 and len(argv) == 6
+            _adapt_ttl, adapt_limit, do_admit, admit_cost, _admit_ttl, admit_limit = argv
+            if self.data.get(keys[0]) == "1":
                 if do_admit == 1:
-                    raw = self.data.get(keys[4])
+                    raw = self.data.get(keys[2])
                     cur = int(raw) if raw is not None else 0
                     if cur + admit_cost > admit_limit:
                         return [3, cur + admit_cost, 0]
                     total = cur + admit_cost
-                    self.data[keys[4]] = str(total)
+                    self.data[keys[2]] = str(total)
                     return [2, total, 1]
                 return [2, 0, 0]
-            adapt_raw = self.data.get(keys[3])
+            adapt_raw = self.data.get(keys[1])
             adapt_cur = int(adapt_raw) if adapt_raw is not None else 0
             if adapt_cur + 1 > adapt_limit:
                 return [5, adapt_cur + 1, 0]
             failures = adapt_cur + 1
-            self.data[keys[3]] = str(failures)
+            self.data[keys[1]] = str(failures)
             return [4, failures, 0]
 
         if script == _AUTH_FINISH_SCRIPT:
@@ -145,19 +142,6 @@ class FakeManagementRedisClient:
                 self.data[keys[2]] = str(total)
                 return [1, total]
             return [1, 0]
-
-        if script == _UNKNOWN_PREFIX_SCRIPT:
-            assert numkeys == 2 and len(argv) == 3
-            check_created, _ttl, limit = argv
-            if check_created == 1 and keys[0] in self.data:
-                return [1, 0, 1]
-            raw = self.data.get(keys[1])
-            cur = int(raw) if raw is not None else 0
-            if cur + 1 > limit:
-                return [0, cur + 1, 0]
-            total = cur + 1
-            self.data[keys[1]] = str(total)
-            return [0, total, 1]
 
         if script == _RESERVE_COUNTER_SCRIPT:
             assert numkeys == 1 and len(argv) == 3
@@ -309,7 +293,7 @@ class ManagementAuthSpeedBudgetTests(TestCase):
     def test_verified_ttl_covers_automated_polling_interval(self) -> None:
         self.assertGreaterEqual(VERIFIED_TTL_SECONDS, 900)
 
-    def test_warm_admin_get_runs_zero_primary_sql_one_standby_sql_and_one_redis_eval(
+    def test_warm_admin_get_runs_one_primary_sql_zero_standby_auth_sql_and_one_redis_eval(
         self,
     ) -> None:
         with stub_management_redis() as redis_client:
@@ -322,8 +306,8 @@ class ManagementAuthSpeedBudgetTests(TestCase):
                 response = self.get()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(sql["default"], [])
-        self.assertEqual(len(sql["replica"]), 1, sql["replica"])
+        self.assertEqual(len(sql["default"]), 1, sql["default"])
+        self.assertEqual(sql["replica"], [])
         self.assertEqual(redis_client.commands, ["EVAL"])
 
     def test_cold_verified_with_fresh_last_used_runs_two_redis_evals(self) -> None:
@@ -369,8 +353,9 @@ class ManagementAuthSpeedBudgetTests(TestCase):
         self.assertEqual(second.status_code, 200)
         wal_lsn.assert_not_called()
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, first.cookies)
-        self.assertEqual(len(first_sql["default"]), 1, first_sql["default"])
-        self.assertTrue(first_sql["default"][0].lstrip().upper().startswith("UPDATE"))
+        self.assertEqual(len(first_sql["default"]), 2, first_sql["default"])
+        self.assertTrue(first_sql["default"][0].lstrip().upper().startswith("SELECT"))
+        self.assertTrue(first_sql["default"][1].lstrip().upper().startswith("UPDATE"))
         self.assertEqual(burst_sql["default"], [])
         self.assertEqual(redis_client.commands, ["EVAL", "SET_NX"])
 
@@ -445,152 +430,169 @@ class ManagementAuthSpeedBudgetTests(TestCase):
             self.assertEqual(self.get(token=unknown).status_code, 429)
             self.assertEqual(redis_client.commands, ["EVAL"])
 
-    def test_lagging_standby_fences_enforce_revoke_rotate_disable_perm_and_create(self) -> None:
-        orig_load = authentication._load_credential
+    def test_lagging_standby_linearizable_for_all_revocation_and_authority_paths(self) -> None:
+        """Auth & permission reads stay on primary so unfenced mutations refuse immediately."""
 
-        with stub_management_redis():
+        orig_load = authentication._load_credential
+        used_aliases: list[str] = []
+
+        def lagging_loader(
+            prefix: str,
+            *,
+            using: str,
+            required_permission: str | None = None,
+        ) -> APICredential | None:
+            used_aliases.append(using)
+            if using == "replica":
+                raise AssertionError(
+                    "auth lookup must never read from a potentially lagging replica"
+                )
+            return orig_load(prefix, using="default", required_permission=required_permission)
+
+        databases = {**settings.DATABASES, "replica": settings.DATABASES["default"]}
+        outer_depth = len(connections["default"].atomic_blocks)
+        user_model = get_user_model()
+        assert self.human.user is not None
+        user_id = self.human.user.pk
+
+        with (
+            stub_management_redis(),
+            mock.patch.object(db_router.settings, "DATABASES", databases),
+            mock.patch.dict(
+                django_router.__dict__,
+                {"routers": [_TestCaseReplicaRouter(outer_depth)]},
+            ),
+            mock.patch.object(
+                authentication,
+                "_load_credential",
+                side_effect=lagging_loader,
+            ),
+        ):
             # Warm verified marker first.
             self.assertEqual(self.get().status_code, 200)
 
-            # Capture a pre-mutation "stale standby" snapshot of self.credential.
-            def stale_snapshot() -> APICredential:
-                snap = (
-                    APICredential.objects.using("default")
-                    .select_related(
-                        "principal",
-                        "principal__user",
-                        "principal__user__identity",
-                    )
-                    .get(pk=self.credential.pk)
-                )
-                snap.revoked_at = None
-                snap.rotated_at = None
-                snap.overlap_expires_at = None
-                snap.principal.is_active = True
-                snap._checked_permission = "core.access_studio"  # type: ignore[attr-defined]
-                snap._has_required_permission = True  # type: ignore[attr-defined]
-                return snap
+            # 1. Newly minted credential is immediately accepted on primary.
+            minted = issue_credential_once(
+                actor_principal=self.human,
+                target_principal_id=self.human.id,
+                name="Freshly minted",
+                scopes=("studio.home.read",),
+                idempotency_key="fresh-lagging-standby",
+                actor_permission=MANAGE_API_CREDENTIALS,
+                created_by=self.human.user,
+            )
+            minted_token = str(minted.response["token"])
+            self.assertEqual(self.get(token=minted_token).status_code, 200)
 
-            def lagging_loader(
-                prefix: str,
-                *,
-                using: str,
-                required_permission: str | None = None,
-            ) -> APICredential | None:
-                if using == "replica":
-                    if prefix == self.credential.prefix:
-                        return stale_snapshot()
-                    return None
-                return orig_load(prefix, using="default", required_permission=required_permission)
+            # 2. Direct bulk .update(revoked_at=now) (e.g. password-reset revoke-all or
+            #    dataops --revoke-previous commands) refuses the very next call with 401.
+            APICredential.objects.filter(id=minted.response["credential_id"]).update(
+                revoked_at=timezone.now()
+            )
+            self.assertEqual(self.get(token=minted_token).status_code, 401)
 
-            databases = {**settings.DATABASES, "replica": settings.DATABASES["default"]}
-            outer_depth = len(connections["default"].atomic_blocks)
-            replica_calls: list[str] = []
+            # 3. Direct group permission removal (without replace_principal_permissions)
+            #    refuses the very next call with 403.
+            studio_perm = Permission.objects.get(
+                content_type__app_label="core",
+                codename="access_studio",
+            )
+            groups_with_perm = list(self.human.user.groups.filter(permissions=studio_perm))
+            self.assertTrue(groups_with_perm)
+            for grp in groups_with_perm:
+                grp.permissions.remove(studio_perm)
+            self.assertEqual(self.get().status_code, 403)
+            for grp in groups_with_perm:
+                grp.permissions.add(studio_perm)
+            self.assertEqual(self.get().status_code, 200)
 
-            def tracked_lagging_loader(
-                prefix: str,
-                *,
-                using: str,
-                required_permission: str | None = None,
-            ) -> APICredential | None:
-                replica_calls.append(using)
-                return lagging_loader(
-                    prefix,
-                    using=using,
-                    required_permission=required_permission,
-                )
+            # 4. Direct linked-user bulk deactivation (.update(is_active=False), e.g.
+            #    deactivate_unverified_accounts) refuses the very next call with 401.
+            user_model.objects.filter(pk=user_id).update(is_active=False)
+            self.assertEqual(self.get().status_code, 401)
+            user_model.objects.filter(pk=user_id).update(is_active=True)
+            self.assertEqual(self.get().status_code, 200)
 
-            with (
-                mock.patch.object(db_router.settings, "DATABASES", databases),
-                mock.patch.dict(
-                    django_router.__dict__,
-                    {"routers": [_TestCaseReplicaRouter(outer_depth)]},
-                ),
-                mock.patch.object(
-                    authentication,
-                    "_load_credential",
-                    side_effect=tracked_lagging_loader,
-                ),
-            ):
-                # 1. Newly minted credential missing on lagging replica falls back to primary (200).
-                minted = issue_credential_once(
-                    actor_principal=self.human,
-                    target_principal_id=self.human.id,
-                    name="Freshly minted",
-                    scopes=("studio.home.read",),
-                    idempotency_key="fresh-lagging-standby",
-                    actor_permission=MANAGE_API_CREDENTIALS,
-                    created_by=self.human.user,
-                )
-                self.assertEqual(self.get(token=str(minted.response["token"])).status_code, 200)
+            # 5. Direct identity quarantine (.update(identity_state=QUARANTINED)) refuses
+            #    the very next call with 401.
+            identity, _ = IdentityState.objects.get_or_create(user_id=user_id)
+            prior_state = identity.identity_state
+            IdentityState.objects.filter(pk=identity.pk).update(
+                identity_state=IdentityState.States.QUARANTINED
+            )
+            self.assertEqual(self.get().status_code, 401)
+            IdentityState.objects.filter(pk=identity.pk).update(identity_state=prior_state)
+            self.assertEqual(self.get().status_code, 200)
 
-                # 2. Permission removal fenced onto primary returns 403 despite stale replica True.
-                manage_perm = Permission.objects.get(
-                    content_type__app_label="management_auth",
-                    codename="manage_api_credentials",
-                )
-                self.human.refresh_from_db()
-                replace_principal_permissions(
-                    principal_id=self.human.id,
-                    permissions=(manage_perm,),
-                    expected_revision=self.human.revision,
-                )
-                self.assertEqual(self.get().status_code, 403)
+            # 6. Service-layer principal permission removal & deactivation refuse immediately.
+            manage_perm = Permission.objects.get(
+                content_type__app_label="management_auth",
+                codename="manage_api_credentials",
+            )
+            self.human.refresh_from_db()
+            replace_principal_permissions(
+                principal_id=self.human.id,
+                permissions=(manage_perm,),
+                expected_revision=self.human.revision,
+            )
+            self.assertEqual(self.get().status_code, 403)
+            self.human.refresh_from_db()
+            replace_principal_permissions(
+                principal_id=self.human.id,
+                permissions=(studio_perm, manage_perm),
+                expected_revision=self.human.revision,
+            )
+            self.assertEqual(self.get().status_code, 200)
 
-                # Restore permission, then test principal deactivation -> 401 despite stale replica.
-                studio_perm = Permission.objects.get(
-                    content_type__app_label="core",
-                    codename="access_studio",
-                )
-                self.human.refresh_from_db()
-                replace_principal_permissions(
-                    principal_id=self.human.id,
-                    permissions=(studio_perm, manage_perm),
-                    expected_revision=self.human.revision,
-                )
-                self.assertEqual(self.get().status_code, 200)
+            self.human.refresh_from_db()
+            set_principal_active(
+                principal_id=self.human.id,
+                is_active=False,
+                expected_revision=self.human.revision,
+            )
+            self.assertEqual(self.get().status_code, 401)
+            self.human.refresh_from_db()
+            set_principal_active(
+                principal_id=self.human.id,
+                is_active=True,
+                expected_revision=self.human.revision,
+            )
 
-                self.human.refresh_from_db()
-                set_principal_active(
-                    principal_id=self.human.id,
-                    is_active=False,
-                    expected_revision=self.human.revision,
-                )
-                self.assertEqual(self.get().status_code, 401)
-                self.assertIn("replica", replica_calls)
+            # 7. Zero-overlap rotation and revocation refuse immediately on primary.
+            self.credential.refresh_from_db()
+            rotated = rotate_credential_once(
+                actor_principal=self.human,
+                credential_id=self.credential.id,
+                expected_revision=self.credential.revision,
+                idempotency_key="rotate-lagging-standby",
+                actor_permission=MANAGE_API_CREDENTIALS,
+                overlap=timedelta(0),
+                created_by=self.human.user,
+            )
+            self.assertEqual(self.get().status_code, 401)
+            successor_token = str(rotated.response["token"])
+            self.assertEqual(self.get(token=successor_token).status_code, 200)
 
-                self.human.refresh_from_db()
-                set_principal_active(
-                    principal_id=self.human.id,
-                    is_active=True,
-                    expected_revision=self.human.revision,
-                )
+            successor = APICredential.objects.get(id=rotated.response["credential_id"])
+            revoke_credential(
+                actor_principal=self.human,
+                credential_id=successor.id,
+                expected_revision=successor.revision,
+                actor_permission=MANAGE_API_CREDENTIALS,
+            )
+            self.assertEqual(self.get(token=successor_token).status_code, 401)
 
-                # 3. Zero-overlap rotation fenced onto primary returns 401 despite stale replica.
-                self.credential.refresh_from_db()
-                rotated = rotate_credential_once(
-                    actor_principal=self.human,
-                    credential_id=self.credential.id,
-                    expected_revision=self.credential.revision,
-                    idempotency_key="rotate-lagging-standby",
-                    actor_permission=MANAGE_API_CREDENTIALS,
-                    overlap=timedelta(0),
-                    created_by=self.human.user,
-                )
-                self.assertEqual(self.get().status_code, 401)
-                self.assertIn("replica", replica_calls)
-                successor_token = str(rotated.response["token"])
-                self.assertEqual(self.get(token=successor_token).status_code, 200)
+        self.assertTrue(used_aliases)
+        self.assertTrue(all(alias == "default" for alias in used_aliases), used_aliases)
 
-                # 4. Revocation fenced onto primary returns 401 despite stale replica.
-                successor = APICredential.objects.get(id=rotated.response["credential_id"])
-                self.credential = successor
-                self.token = successor_token
-                revoke_credential(
-                    actor_principal=self.human,
-                    credential_id=successor.id,
-                    expected_revision=successor.revision,
-                    actor_permission=MANAGE_API_CREDENTIALS,
-                )
-                self.assertEqual(self.get().status_code, 401)
-                self.assertIn("replica", replica_calls)
+    def test_redis_outage_fallback_still_enforces_direct_revocation_on_primary(self) -> None:
+        """During a Redis outage, direct .update(revoked_at=now) still refuses immediately."""
+
+        with mock.patch.object(
+            rate_counters,
+            "_backend",
+            side_effect=rate_counters.CounterUnavailable("redis down"),
+        ):
+            self.assertEqual(self.get().status_code, 200)
+            APICredential.objects.filter(pk=self.credential.pk).update(revoked_at=timezone.now())
+            self.assertEqual(self.get().status_code, 401)

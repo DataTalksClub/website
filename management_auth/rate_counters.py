@@ -1,28 +1,27 @@
-"""Shared counters, verified-credential markers, and standby fences for the management API.
+"""Shared counters and verified-credential markers for the management API.
 
 Intake cc786590 & speed-neon: rate counters and verified-credential markers live
 in the ``management_rate`` cache (Redis in production, shared by every worker on
 both replicas) in fixed windows, and a successful secret check is remembered so
 repeated calls skip the 1.2M-iteration PBKDF2 digest while the credential row is
-still read on every call.
+still read on the primary database on every call.
 
-On Redis, verification, standby-fence checks, adaptive failure reservation, and
-principal rate-budget admission run in single Lua ``EVAL`` round trips instead
-of sequential ``GET`` + ``SET NX`` + ``EXISTS`` + ``INCRBY`` / ``DECRBY`` calls;
-``LocMemCache`` (tests, local development) runs the equivalent sequential cache
-operations.
+On Redis, verification, adaptive failure reservation, and principal rate-budget
+admission run in single Lua ``EVAL`` round trips instead of sequential ``GET``
++ ``SET NX`` + ``EXISTS`` + ``INCRBY`` / ``DECRBY`` calls; ``LocMemCache``
+(tests, local development) runs the equivalent sequential cache operations.
 
 Fail safe: the alias is a plain ``RedisCache``, so an outage raises here instead
-of reading as an empty counter.  The caller then falls back to the primary
-database and durable database limiter (``management_auth.rate_limits``): limits
-and revocation freshness keep holding while Redis is down.  After an outage the
-cache is skipped for ``_OUTAGE_BACKOFF_SECONDS`` so a dead Redis does not add a
-socket timeout to every call.
+of reading as an empty counter.  The caller then falls back to the durable
+database limiter (``management_auth.rate_limits``): limits keep holding while
+Redis is down.  After an outage the cache is skipped for
+``_OUTAGE_BACKOFF_SECONDS`` so a dead Redis does not add a socket timeout to
+every call.
 
-The verified marker and standby fences never store raw secrets, tokens, digests,
-or credential prefixes: verified keys are an HMAC-SHA256 under ``SECRET_KEY``
-over ``(credential_id, secret_digest, secret)``, fence/claim keys hash their
-identifiers with SHA-256, and stored values are integer constants.
+The verified marker and last-used claim keys never store raw secrets, tokens,
+digests, or credential prefixes: verified keys are an HMAC-SHA256 under
+``SECRET_KEY`` over ``(credential_id, secret_digest, secret)``, claim keys hash
+their identifiers with SHA-256, and stored values are integer constants.
 """
 
 from __future__ import annotations
@@ -46,16 +45,12 @@ logger = logging.getLogger(__name__)
 #: polling skips 1.2M-iteration PBKDF2 while re-reading the credential row on
 #: every call.
 VERIFIED_TTL_SECONDS = 900
-#: Standby replication lag fence after a credential/principal mutation (seconds).
-FENCE_TTL_SECONDS = 30
 #: Concurrent ``last_used_at`` primary write coalescing window (seconds).
 LAST_USED_CLAIM_TTL_SECONDS = 60
 
 _VERIFIED_SALT = "dtc:management-auth:verified-secret:v1"
 _VERIFIED_PREFIX = "verified"
 _COUNTER_PREFIX = "count"
-_FENCE_PREFIX = "fence"
-_CREATED_PREFIX = "created"
 _USED_CLAIM_PREFIX = "used"
 _UNUSED_KEY = "unused:0"
 _OUTAGE_BACKOFF_SECONDS = 30.0
@@ -83,53 +78,33 @@ end
 return 0
 """
 
-_UNKNOWN_PREFIX_SCRIPT = """
-if tonumber(ARGV[1]) == 1 and redis.call('EXISTS', KEYS[1]) == 1 then
-  return {1, 0, 1}
-end
-local raw = redis.call('GET', KEYS[2])
-local current = tonumber(raw or '0')
-local limit = tonumber(ARGV[3])
-if (current + 1) > limit then
-  return {0, current + 1, 0}
-end
-local total = redis.call('INCRBY', KEYS[2], 1)
-if not raw then
-  redis.call('EXPIRE', KEYS[2], tonumber(ARGV[2]))
-end
-return {0, total, 1}
-"""
-
 _AUTH_CHECK_SCRIPT = """
-if tonumber(ARGV[1]) == 1 and redis.call('EXISTS', KEYS[1], KEYS[2]) > 0 then
-  return {1, 0, 0}
-end
-if redis.call('GET', KEYS[3]) == '1' then
-  if tonumber(ARGV[4]) == 1 then
-    local cost = tonumber(ARGV[5])
-    local limit = tonumber(ARGV[7])
-    local raw = redis.call('GET', KEYS[5])
+if redis.call('GET', KEYS[1]) == '1' then
+  if tonumber(ARGV[3]) == 1 then
+    local cost = tonumber(ARGV[4])
+    local limit = tonumber(ARGV[6])
+    local raw = redis.call('GET', KEYS[3])
     local current = tonumber(raw or '0')
     if (current + cost) > limit then
       return {3, current + cost, 0}
     end
-    local total = redis.call('INCRBY', KEYS[5], cost)
+    local total = redis.call('INCRBY', KEYS[3], cost)
     if not raw then
-      redis.call('EXPIRE', KEYS[5], tonumber(ARGV[6]))
+      redis.call('EXPIRE', KEYS[3], tonumber(ARGV[5]))
     end
     return {2, total, 1}
   end
   return {2, 0, 0}
 end
-local adapt_limit = tonumber(ARGV[3])
-local adapt_raw = redis.call('GET', KEYS[4])
+local adapt_limit = tonumber(ARGV[2])
+local adapt_raw = redis.call('GET', KEYS[2])
 local adapt_cur = tonumber(adapt_raw or '0')
 if (adapt_cur + 1) > adapt_limit then
   return {5, adapt_cur + 1, 0}
 end
-local failures = redis.call('INCRBY', KEYS[4], 1)
+local failures = redis.call('INCRBY', KEYS[2], 1)
 if not adapt_raw then
-  redis.call('EXPIRE', KEYS[4], tonumber(ARGV[2]))
+  redis.call('EXPIRE', KEYS[2], tonumber(ARGV[1]))
 end
 return {4, failures, 0}
 """
@@ -165,7 +140,6 @@ class CounterUnavailable(RuntimeError):
 
 
 class AuthCheckStatus(IntEnum):
-    FENCED = 1
     VERIFIED = 2
     VERIFIED_ADMIT_LIMITED = 3
     NEED_VERIFY = 4
@@ -221,18 +195,6 @@ def _opaque_hash(domain: str, value: object) -> str:
     digest.update(b"\0")
     digest.update(str(value).encode("utf-8"))
     return digest.hexdigest()
-
-
-def _fence_prefix_key(prefix: str) -> str:
-    return f"{_FENCE_PREFIX}:prefix:{_opaque_hash('prefix', prefix)}"
-
-
-def _fence_principal_key(principal_id: object) -> str:
-    return f"{_FENCE_PREFIX}:principal:{_opaque_hash('principal', principal_id)}"
-
-
-def _created_prefix_key(prefix: str) -> str:
-    return f"{_CREATED_PREFIX}:prefix:{_opaque_hash('created', prefix)}"
 
 
 def _used_claim_key(credential_id: object, last_used_timestamp: int) -> str:
@@ -395,39 +357,6 @@ def remember_verified(*, credential_id: object, secret_digest: str, secret: str)
         _outage("set", error)
 
 
-def _set_marker(key: str, ttl: int) -> None:
-    try:
-        backend = _backend()
-        raw = _raw_client_and_keys(backend, [key])
-        if raw is not None:
-            client, (namespaced,) = raw
-            client.set(namespaced, 1, ex=ttl)
-            return
-        backend.set(key, 1, ttl)
-    except CounterUnavailable:
-        return
-    except Exception as error:
-        _outage("fence", error)
-
-
-def note_credential_created(*, prefix: str) -> None:
-    """Mark a newly minted prefix so a lagging standby falls back to primary."""
-
-    _set_marker(_created_prefix_key(prefix), FENCE_TTL_SECONDS)
-
-
-def fence_credential_prefix(*, prefix: str) -> None:
-    """Fence a rotated or revoked credential prefix onto primary reads."""
-
-    _set_marker(_fence_prefix_key(prefix), FENCE_TTL_SECONDS)
-
-
-def fence_principal(*, principal_id: object) -> None:
-    """Fence a mutated principal onto primary reads until standbys catch up."""
-
-    _set_marker(_fence_principal_key(principal_id), FENCE_TTL_SECONDS)
-
-
 def claim_last_used_write(*, credential_id: object, last_used_timestamp: int) -> bool:
     """Coalesce concurrent ``last_used_at`` primary updates for the same stamp."""
 
@@ -447,77 +376,24 @@ def claim_last_used_write(*, credential_id: object, last_used_timestamp: int) ->
         return True
 
 
-def check_unknown_prefix(
-    *,
-    prefix: str,
-    adaptive_name: str,
-    check_created: bool,
-    adaptive_limit: int,
-    window_seconds: int,
-    now: float | None = None,
-) -> tuple[bool, int, bool]:
-    """Check ``created`` marker and reserve an adaptive failure slot in 1 ``EVAL``.
-
-    Returns ``(created_on_primary, failures, admitted)``.
-    """
-
-    backend = _backend()
-    bucket, _ = window(window_seconds, now)
-    created_key = _created_prefix_key(prefix)
-    adaptive_key = _counter_key(adaptive_name, bucket)
-    ttl = window_seconds + 5
-    try:
-        raw = _raw_client_and_keys(backend, [created_key, adaptive_key])
-        if raw is not None:
-            client, namespaced = raw
-            result = client.eval(
-                _UNKNOWN_PREFIX_SCRIPT,
-                2,
-                *namespaced,
-                1 if check_created else 0,
-                int(ttl),
-                int(adaptive_limit),
-            )
-            return bool(int(result[0])), int(result[1]), bool(int(result[2]))
-        if check_created and backend.get(created_key) == 1:
-            return True, 0, True
-        total, admitted = _locmem_reserve(
-            backend,
-            adaptive_key,
-            1,
-            ttl=ttl,
-            limit=adaptive_limit,
-        )
-        return False, total, admitted
-    except CounterUnavailable:
-        raise
-    except Exception as error:
-        raise _outage("unknown_prefix", error) from error
-
-
 def check_auth_and_admit(
     *,
-    prefix: str,
-    principal_id: object,
     credential_id: object,
     secret_digest: str,
     secret: str,
     adaptive_name: str,
     adaptive_limit: int,
-    check_fence: bool,
     admit_name: str | None = None,
     admit_cost: int = 0,
     admit_limit: int = 0,
     window_seconds: int = 60,
     now: float | None = None,
 ) -> AuthCheckResult:
-    """Check standby fences, verified secret marker, and rate budget in 1 ``EVAL``."""
+    """Check verified secret marker, adaptive failures, and rate budget in 1 ``EVAL``."""
 
     backend = _backend()
     bucket, _ = window(window_seconds, now)
     ttl = window_seconds + 5
-    fence_prefix = _fence_prefix_key(prefix)
-    fence_principal_k = _fence_principal_key(principal_id)
     verified_k = _verified_key(
         credential_id=credential_id,
         secret_digest=secret_digest,
@@ -529,15 +405,14 @@ def check_auth_and_admit(
     try:
         raw = _raw_client_and_keys(
             backend,
-            [fence_prefix, fence_principal_k, verified_k, adaptive_k, admit_k],
+            [verified_k, adaptive_k, admit_k],
         )
         if raw is not None:
             client, namespaced = raw
             result = client.eval(
                 _AUTH_CHECK_SCRIPT,
-                5,
+                3,
                 *namespaced,
-                1 if check_fence else 0,
                 int(ttl),
                 int(adaptive_limit),
                 1 if do_admit else 0,
@@ -550,8 +425,6 @@ def check_auth_and_admit(
                 total=int(result[1]),
                 admitted=bool(int(result[2])),
             )
-        if check_fence and (backend.get(fence_prefix) == 1 or backend.get(fence_principal_k) == 1):
-            return AuthCheckResult(AuthCheckStatus.FENCED, 0, False)
         if backend.get(verified_k) == 1:
             if do_admit:
                 total, admitted = _locmem_reserve(

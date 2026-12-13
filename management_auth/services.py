@@ -8,7 +8,7 @@ from datetime import timedelta
 from community_base.kernel.redaction import is_sensitive_text
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
-from django.db import IntegrityError, router, transaction
+from django.db import IntegrityError, transaction
 from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q, Subquery
 from django.utils import timezone
 
@@ -21,7 +21,6 @@ from core.capabilities import Capability
 from core.idempotency import JsonObject, JsonValue
 from core.models import AuditEvent, RevisionConflict
 
-from . import rate_counters
 from .constants import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DEFAULT_ROTATION_OVERLAP,
@@ -259,7 +258,6 @@ def set_principal_active(
         principal.is_active = is_active
         principal.revision += 1
         principal.save(using=using, update_fields=("is_active", "revision", "updated_at"))
-    rate_counters.fence_principal(principal_id=principal.id)
     return principal
 
 
@@ -277,7 +275,6 @@ def replace_principal_permissions(
         principal.revision += 1
         principal.save(using=using, update_fields=("revision", "updated_at"))
         principal.permissions.set(tuple(permissions))
-    rate_counters.fence_principal(principal_id=principal.id)
     return principal
 
 
@@ -355,10 +352,7 @@ def principal_has_permission(principal: APIPrincipal, permission: str) -> bool:
             return False
 
     state_db = principal._state.db
-    if state_db and state_db not in {"default", "replica"}:
-        using = state_db
-    else:
-        using = router.db_for_read(APIPrincipal, instance=principal)
+    using = state_db if state_db and state_db != "replica" else "default"
 
     perm_id = Subquery(
         Permission.objects.using(using)
@@ -560,7 +554,6 @@ def _insert_generated_credential(
                     predecessor=predecessor,
                     created_by=created_by,
                 )
-            rate_counters.note_credential_created(prefix=credential.prefix)
             return IssuedCredential(credential=credential, raw_token=generated.raw)
         except IntegrityError:
             if APICredential.objects.using(using).filter(prefix=generated.prefix).exists():
@@ -709,7 +702,6 @@ def rotate_credential_once(
             using=using,
             update_fields=("rotated_at", "overlap_expires_at", "revision", "updated_at"),
         )
-        rate_counters.fence_credential_prefix(prefix=credential.prefix)
         _audit_credential(
             actor_principal=actor,
             credential=successor.credential,
@@ -764,7 +756,6 @@ def revoke_credential(
             using=using,
             update_fields=("revoked_at", "revision", "updated_at"),
         )
-        rate_counters.fence_credential_prefix(prefix=credential.prefix)
         _audit_credential(
             actor_principal=actor,
             credential=credential,

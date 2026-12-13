@@ -12,7 +12,6 @@ from accounts.navigation import can_access_course_studio, can_access_studio
 from accounts.studio_authorization import has_explicit_permission
 from accounts.studio_roles import STUDIO_ACCESS
 from content.resource_capabilities import RESOURCE_SCOPES
-from management_auth import rate_counters
 from management_auth.constants import (
     DEFAULT_CREDENTIAL_LIFETIME,
     DIGEST_ALGORITHM,
@@ -286,8 +285,6 @@ def mint_device_credential(*, user, label: str, request) -> dict:
                 )
         except IntegrityError:
             continue
-        rate_counters.note_credential_created(prefix=generated.prefix)
-        rate_counters.fence_principal(principal_id=principal.id)
         return {
             "token": generated.raw,
             "expires_at": expires_at.isoformat(),

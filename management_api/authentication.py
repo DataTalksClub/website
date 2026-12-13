@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from django.db import router
 from django.http import HttpRequest
 from django.utils import timezone
 
@@ -222,50 +221,31 @@ def _authenticate_core(
     adaptive_name = adaptive_counter_name(adaptive_prefix)
     seconds = rate_window_seconds()
 
-    # Safe GET/HEAD requests read from the local streaming standby via the read
-    # router, while lifecycle mutations set short-lived Redis fences so a
-    # rotated, revoked, disabled, or newly minted credential falls back to
-    # ``default`` immediately even before WAL replay catches up.
-    used_db = router.db_for_read(APICredential)
+    # Read the credential, principal, linked user/identity, and required
+    # permission grant in one primary SELECT so every revocation, rotation,
+    # expiry, user deactivation, identity quarantine, or permission removal
+    # (including bulk .update() calls, management commands, Django admin, and
+    # Redis outages) refuses the very next call.
     credential = _load_credential(
         parsed.prefix,
-        using=used_db,
+        using="default",
         required_permission=required_permission,
     )
     if credential is None:
         try:
-            created_on_primary, _, allowed = rate_counters.check_unknown_prefix(
-                prefix=parsed.prefix,
-                adaptive_name=adaptive_name,
-                check_created=(used_db != "default"),
-                adaptive_limit=ADAPTIVE_RATE_LIMIT,
+            _, allowed = rate_counters.reserve(
+                adaptive_name,
+                1,
+                limit=ADAPTIVE_RATE_LIMIT,
                 window_seconds=seconds,
             )
         except rate_counters.CounterUnavailable:
-            if used_db != "default":
-                used_db = "default"
-                credential = _load_credential(
-                    parsed.prefix,
-                    using="default",
-                    required_permission=required_permission,
-                )
-            if credential is None:
-                _reject_unknown_prefix(adaptive_prefix, parsed.secret)
+            _reject_unknown_prefix(adaptive_prefix, parsed.secret)
         else:
-            if created_on_primary and used_db != "default":
-                used_db = "default"
-                credential = _load_credential(
-                    parsed.prefix,
-                    using="default",
-                    required_permission=required_permission,
-                )
-                if credential is None:
-                    _reject_unknown_prefix(adaptive_prefix, parsed.secret)
-            else:
-                if not allowed:
-                    _raise_rate(RateLimitExceeded(rate_counters.window(seconds)[1]))
-                dummy_verify(parsed.secret)
-                raise authentication_required()
+            if not allowed:
+                _raise_rate(RateLimitExceeded(rate_counters.window(seconds)[1]))
+            dummy_verify(parsed.secret)
+            raise authentication_required()
 
     assert credential is not None
     now = timezone.now()
@@ -291,63 +271,16 @@ def _authenticate_core(
     outcome: AdmissionOutcome = CapabilityAdmission.DEFERRED
     try:
         check = rate_counters.check_auth_and_admit(
-            prefix=parsed.prefix,
-            principal_id=credential.principal_id,
             credential_id=credential.pk,
             secret_digest=credential.secret_digest,
             secret=parsed.secret,
             adaptive_name=adaptive_name,
             adaptive_limit=ADAPTIVE_RATE_LIMIT,
-            check_fence=(used_db != "default"),
             admit_name=admit_name,
             admit_cost=admit_cost if inline_admit else 0,
             admit_limit=admit_limit,
             window_seconds=seconds,
         )
-        if check.status is AuthCheckStatus.FENCED and used_db != "default":
-            used_db = "default"
-            reloaded = _load_credential(
-                parsed.prefix,
-                using="default",
-                required_permission=required_permission,
-            )
-            if reloaded is None:
-                _reject_unknown_prefix(adaptive_prefix, parsed.secret)
-            assert reloaded is not None
-            credential = reloaded
-            now = timezone.now()
-            inline_admit = _can_inline_admit(
-                credential,
-                now=now,
-                capability=capability,
-                method_allowed=method_allowed,
-                admit_cost_class=admit_cost_class,
-                admit_cost=admit_cost,
-            )
-            admit_name = (
-                principal_counter_name(admit_cost_class, credential.principal_id)
-                if inline_admit and admit_cost_class is not None
-                else None
-            )
-            admit_limit = (
-                limit_for_cost_class(admit_cost_class)
-                if inline_admit and admit_cost_class is not None
-                else 0
-            )
-            check = rate_counters.check_auth_and_admit(
-                prefix=parsed.prefix,
-                principal_id=credential.principal_id,
-                credential_id=credential.pk,
-                secret_digest=credential.secret_digest,
-                secret=parsed.secret,
-                adaptive_name=adaptive_name,
-                adaptive_limit=ADAPTIVE_RATE_LIMIT,
-                check_fence=False,
-                admit_name=admit_name,
-                admit_cost=admit_cost if inline_admit else 0,
-                admit_limit=admit_limit,
-                window_seconds=seconds,
-            )
 
         if check.status is AuthCheckStatus.ADAPTIVE_LIMITED:
             _raise_rate(RateLimitExceeded(rate_counters.window(seconds)[1]))
@@ -379,18 +312,6 @@ def _authenticate_core(
                         else AdmitRateLimited(retry_after=rate_counters.window(seconds)[1])
                     )
     except rate_counters.CounterUnavailable:
-        if used_db != "default":
-            used_db = "default"
-            reloaded = _load_credential(
-                parsed.prefix,
-                using="default",
-                required_permission=required_permission,
-            )
-            if reloaded is None:
-                _reject_unknown_prefix(adaptive_prefix, parsed.secret)
-            assert reloaded is not None
-            credential = reloaded
-            now = timezone.now()
         try:
             verified = verify_with_adaptive_limit(
                 prefix=parsed.prefix,
