@@ -134,9 +134,13 @@ class AnonymousLessonRoundTripTests(SharedWorldTestCase):
         path = self.lesson_url()
         self._get(path)  # the page's first render ever: it learns its manifest
         # A lesson write bumps the courses family: the page and every value it
-        # reads are stale, the manifest still names them.
+        # reads are stale, the manifest still names them.  The budgets below
+        # measure the synchronous render path (intake 60469e10 serves the
+        # stale copy to visitors while the worker re-renders), so the
+        # post-bump read bypasses the stale serve.
         invalidate_anonymous_page_cache(family=COURSES_FAMILY)
-        cold, cold_calls = self._get(path)
+        with page_cache.force_sync_render():
+            cold, cold_calls = self._get(path)
         self.assertEqual(cold.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
         self.assertGreater(int(cold.wsgi_request.META[SPC_MISS_KEY]), 0)
         self.assertLessEqual(len(cold_calls), 6, cold_calls)
@@ -173,14 +177,21 @@ class AnonymousLessonRoundTripTests(SharedWorldTestCase):
         self.assertNotIn("set_many_pickled", calls)
 
     def test_shared_values_refresh_on_a_bump_of_a_family_the_page_reads(self) -> None:
+        from core.public_page_refresh import refresh_stale_pending
+
         path = self.lesson_url()
         self.assertContains(self._get(path)[0], "Introduction")
         with self.captureOnCommitCallbacks(execute=True):
             self.lesson.title = "Introduction, revised"
             self.lesson.save()
+        # The orphaned entry is served stale while the worker re-renders it
+        # (intake 60469e10); the worker's refresh restores the revised bytes.
+        stale, _ = self._get(path)
+        self.assertEqual(stale.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "stale")
+        self.assertNotContains(stale, "Introduction, revised")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         response, _ = self._get(path)
-        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
-        self.assertGreater(int(response.wsgi_request.META[SPC_MISS_KEY]), 0)
+        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
         self.assertContains(response, "Introduction, revised")
 
     def test_a_value_read_twice_in_one_request_is_built_once(self) -> None:
@@ -604,14 +615,21 @@ class AnonymousModulePageCacheTests(SharedWorldTestCase):
         self.assertEqual(view_ttl(self.MODULE_VIEW), RELEASE_STABLE_PAGE_TTL_SECONDS)
 
     def test_module_page_bumped_by_a_courses_write(self) -> None:
+        from core.public_page_refresh import refresh_stale_pending
+
         path = self.module_url()
         self.assertEqual(self.client.get(path).status_code, 200)
         self.assertEqual(self.client.get(path).wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
         with self.captureOnCommitCallbacks(execute=True):
             self.lesson.title = "Introduction, revised"
             self.lesson.save()
+        # The orphaned module entry is served stale while the worker
+        # re-renders it (intake 60469e10), not synchronously.
+        stale = self.client.get(path)
+        self.assertEqual(stale.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "stale")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         response = self.client.get(path)
-        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
+        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
         self.assertContains(response, "Agentic RAG")
 
     def test_cohort_page_stays_count_sensitive(self) -> None:

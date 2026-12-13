@@ -245,6 +245,7 @@ class AnonymousPageCacheTests(TestCase):
         )
 
         from content.models import SyncedDocument
+        from core.public_page_refresh import refresh_stale_pending
 
         before = self.client.get("/blog")
         self.assertEqual(before.status_code, 200)
@@ -282,12 +283,18 @@ class AnonymousPageCacheTests(TestCase):
                 is_published=True,
             )
         try:
-            # The committed write orphaned the stored page, so the next
-            # request re-renders and sees the probe instead of the stale bytes.
+            # The committed write orphaned the stored page: the next request
+            # is served those bytes stale while one worker re-render is queued
+            # (intake 60469e10), and the request after the worker's refresh is
+            # a fresh hit with the probe.
             self.assertIsNotNone(cache_generation())
             self.assertNotEqual(cache_generation(), generation)
+            stale = self.client.get("/blog")
+            self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+            self.assertNotContains(stale, "Fast pages cache probe", status_code=200)
+            self.assertEqual(refresh_stale_pending().refreshed, 1)
             after = self.client.get("/blog")
-            self.assertNotIn("X-Page-Cache", after.headers)
+            self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
             self.assertContains(after, "Fast pages cache probe", status_code=200)
             third = self.client.get("/blog")
             self.assertEqual(third.headers.get("X-Page-Cache"), "HIT")
@@ -465,6 +472,7 @@ class AnonymousPageCacheTests(TestCase):
         from django.apps import apps
 
         from core import page_cache
+        from core.public_page_refresh import refresh_stale_pending
 
         self._miss_then_hit("/events")
         generation_before = cache_generation()
@@ -475,11 +483,13 @@ class AnonymousPageCacheTests(TestCase):
         self.assertEqual(cache_generation(), generation_before)
         # ... a page younger than the floor keeps serving ...
         self.assertEqual(self.client.get("/events").headers.get("X-Page-Cache"), "HIT")
-        # ... and once it is older than the floor, the next read re-renders.
+        # ... and once it is older than the floor, the next read is served
+        # stale while the worker re-renders it (intake 60469e10).
         later = page_cache.time.time() + page_cache.COUNT_FRESHNESS_SECONDS + 1
         with mock.patch.object(page_cache.time, "time", return_value=later):
-            refreshed = self.client.get("/events")
-            self.assertNotIn("X-Page-Cache", refreshed.headers)
+            stale = self.client.get("/events")
+            self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+            self.assertEqual(refresh_stale_pending().refreshed, 1)
             self.assertEqual(self.client.get("/events").headers.get("X-Page-Cache"), "HIT")
 
     def test_count_free_views_ignore_count_only_writes(self) -> None:
@@ -1118,10 +1128,15 @@ class ContentFamilyInvalidationTests(TestCase):
         self.assertFalse(self._is_hit(self.event_path))
 
     def test_global_write_still_invalidates_every_page(self) -> None:
+        from core.public_page_refresh import refresh_stale_pending
+
         self._store(self.transcript_path, self.event_path)
         self._commit_write("core.operationalsetting")
         self.assertFalse(self._is_hit(self.transcript_path))
         self.assertFalse(self._is_hit(self.event_path))
+        # The worker's re-render restores fresh hits (intake 60469e10).
+        refresh_stale_pending()
+        self._store(self.transcript_path, self.event_path)
 
     def test_a_content_write_invalidates_content_reading_pages(self) -> None:
         # Intake 51f0348a: a synced-document write used to bump the global

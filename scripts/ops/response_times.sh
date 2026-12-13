@@ -4,8 +4,10 @@
 # Source: gunicorn access log of the Coolify "website-production-rolling-web"
 # containers, shipped by Vector into VictoriaLogs on contabo-a (127.0.0.1:9428,
 # ~2 weeks retention).  Static files (/static/*) are excluded.  Lines written
-# since 7 Dec 2026 carry auth=user|session|anon|-, authenticated=true|false, route, duration_ms and pcache=hit|miss|bypass|-
-# (core/access_log_context.py); older lines have neither.  authenticated=true
+# since 7 Dec 2026 carry auth=user|session|anon|-, authenticated=true|false, route, duration_ms and pcache=hit|stale|miss|bypass|-
+# (core/access_log_context.py); older lines have neither.  stale (since the
+# stale-while-refresh deploy) is a stored page served past its invalidation
+# while the worker re-renders it, not a synchronous render.  authenticated=true
 # means a Django session cookie was present or a user resolved.  Since t4291u
 # the request line carries the route template, not the concrete path.
 #

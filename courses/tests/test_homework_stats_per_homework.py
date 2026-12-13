@@ -174,6 +174,11 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
 
     def test_a_miss_runs_at_most_four_statements_and_loads_no_answer_row(self) -> None:
         # A page-cache miss with shared catalogue and site chrome already warm.
+        # The budgets below measure the synchronous render path (intake
+        # 60469e10 serves the stale copy to visitors while the worker
+        # re-renders), so the post-bump read bypasses the stale serve.
+        from core.page_cache import force_sync_render
+
         self.client.get(self.stats_url())
         HOMEWORK_STATS_PAGE_CACHE.bump(self.homework.pk)
         loaded: list[Any] = []
@@ -183,7 +188,11 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
 
         post_init.connect(count, sender=Answer, weak=False)
         self.addCleanup(post_init.disconnect, count, sender=Answer)
-        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+        with (
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+            force_sync_render(),
+        ):
             response = self.client.get(self.stats_url())
 
         self.assertEqual(response.status_code, 200)
@@ -200,6 +209,8 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         self.assertEqual(response.context["question_stats"][0].correct, 80)
 
     def test_worker_backfills_preexisting_summary_and_rescoring_replaces_groups(self) -> None:
+        from core.page_cache import force_sync_render
+        from core.public_page_refresh import refresh_stale_pending
         from courses.assignment_statistics import calculate_homework_statistics
 
         HomeworkStatistics.objects.filter(homework=self.homework).update(answer_groups=None)
@@ -211,8 +222,12 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         with self.captureOnCommitCallbacks(execute=True):
             calculate_homework_statistics(self.homework, force=True)
 
-        response = self.client.get(self.stats_url())
+        stale = self.client.get(self.stats_url())
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        with force_sync_render():
+            response = self.client.get(self.stats_url())
         self.assertEqual(response.context["question_stats"][0].correct, LEARNERS)
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         self.assertTrue(self._stored(self.other))
 
     def _stored(self, homework: Homework) -> bool:
@@ -224,6 +239,8 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
             self.assertTrue(self._stored(homework))
 
     def test_writes_to_one_homework_leave_the_other_stats_page_stored(self) -> None:
+        from core.public_page_refresh import refresh_stale_pending
+
         self._store_both()
 
         with self.captureOnCommitCallbacks(execute=True):
@@ -237,9 +254,14 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
 
         self.assertTrue(self._stored(self.homework))
         self.assertFalse(self._stored(self.other))
-        self.assertContains(
-            self.client.get(self.stats_url(self.other)), "Other question, reworded?"
-        )
+        # The other page's dependency moved: the next request is served stale
+        # while the worker re-renders it (intake 60469e10).
+        stale = self.client.get(self.stats_url(self.other))
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
+        fresh = self.client.get(self.stats_url(self.other))
+        self.assertEqual(fresh.headers.get("X-Page-Cache"), "HIT")
+        self.assertContains(fresh, "Other question, reworded?")
 
     def test_the_backfill_storing_another_row_leaves_this_page_stored(self) -> None:
         HomeworkStatistics.objects.filter(homework=self.other).delete()
@@ -252,6 +274,9 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         self.assertFalse(self._stored(self.other))
 
     def test_a_rescored_statistics_row_refreshes_its_page(self) -> None:
+        from core.page_cache import force_sync_render
+        from core.public_page_refresh import refresh_stale_pending
+
         self._store_both()
         stats = HomeworkStatistics.objects.get(homework=self.homework)
         stats.median_total_score = 9.5
@@ -259,7 +284,10 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         with self.captureOnCommitCallbacks(execute=True):
             stats.save()
 
-        response = self.client.get(self.stats_url())
-        self.assertNotEqual(response.headers.get("X-Page-Cache"), "HIT")
+        stale = self.client.get(self.stats_url())
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        with force_sync_render():
+            response = self.client.get(self.stats_url())
         self.assertEqual(response.context["stats"].median_total_score, 9.5)
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         self.assertTrue(self._stored(self.other))

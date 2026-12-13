@@ -30,6 +30,7 @@ from content.podcast_content import (
 )
 from content.podcast_hub import guest_cards, podcast_season_path
 from core.page_cache import reset_page_cache_state
+from core.public_page_refresh import refresh_stale_pending
 from core.seo import validated_canonical_url
 from events.admin_services import update_speaker_title
 from test_support.css_rules import foreign_stylesheets, links_the_design_system
@@ -1171,10 +1172,15 @@ class PodcastSeasonNavigationTests(TestCase):
                 update_speaker_title({"title": title}, short=new_title_key)
 
             refreshed = Client().get("/podcast")
-            self.assertNotEqual(refreshed.headers.get("X-Page-Cache"), "HIT")
-            self.assertContains(refreshed, title_chip, html=True)
+            # The title write orphans the hub entry: the next request is
+            # served stale while the worker re-renders it (intake 60469e10).
+            self.assertEqual(refreshed.headers.get("X-Page-Cache"), "STALE")
             self.assertContains(refreshed, fallback_chip, html=True)
-            self.assertEqual(Client().get("/podcast").headers.get("X-Page-Cache"), "HIT")
+            self.assertEqual(refresh_stale_pending().refreshed, 1)
+            fresh = Client().get("/podcast")
+            self.assertEqual(fresh.headers.get("X-Page-Cache"), "HIT")
+            self.assertContains(fresh, title_chip, html=True)
+            self.assertContains(fresh, fallback_chip, html=True)
 
     def test_an_empty_catalogue_draws_the_hub_instead_of_failing(self) -> None:
         """A fresh environment before the podcast ingest has no season at all."""

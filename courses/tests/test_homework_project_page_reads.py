@@ -32,7 +32,8 @@ from django.utils import timezone
 from content.tests.test_public_page_query_budgets import _drop_process_caches
 from core import db_router
 from core.db_router import PrimaryReplicaRouter
-from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
+from core.page_cache import PAGE_CACHE_TABLE, force_sync_render, reset_page_cache_state
+from core.public_page_refresh import refresh_stale_pending
 from core.ttl_cache import clear_all_ttl_caches
 from courses.models import (
     Answer,
@@ -336,8 +337,11 @@ class AnonymousHomeworkStatsPageCacheTests(HomeworkDetailViewTestBase):
 
         after = self.client.get(self.stats_url())
 
-        self.assertNotEqual(after.headers.get("X-Page-Cache"), "HIT")
-        self.assertEqual(after.context["stats"].total_submissions, 2)
+        self.assertEqual(after.headers.get("X-Page-Cache"), "STALE")
+        with force_sync_render():
+            rendered = self.client.get(self.stats_url())
+        self.assertEqual(rendered.context["stats"].total_submissions, 2)
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         self.assertEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
 
     def test_a_row_stored_by_the_worker_alone_refreshes_the_page(self) -> None:
@@ -712,8 +716,12 @@ class AnonymousProjectStatsPageCacheTests(ProjectViewTestBase):
         )
 
         after = self.client.get(self.stats_url())
-        self.assertNotEqual(after.headers.get("X-Page-Cache"), "HIT")
-        self.assertEqual(after.context["stats"].total_submissions, 2)
+        self.assertEqual(after.headers.get("X-Page-Cache"), "STALE")
+        with force_sync_render():
+            rendered = self.client.get(self.stats_url())
+        self.assertEqual(rendered.context["stats"].total_submissions, 2)
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
+        self.assertEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
 
     def test_a_signed_in_view_is_never_stored_and_keeps_the_stored_row(self) -> None:
         from courses.models.project import ProjectStatistics

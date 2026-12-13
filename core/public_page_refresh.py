@@ -29,6 +29,17 @@ by day), and on the first tick of a release.  Visitors therefore find a
 stored page no older than about two minutes, which is also inside the count
 freshness the anonymous page promised before.
 
+Stale-while-refresh (intake 60469e10): between those age refreshes, a content
+write orphans every page it touches and the next visitor would render
+synchronously.  Instead the web process serves the stored bytes younger than
+``core.page_cache.STALE_WHILE_REFRESH_SECONDS`` (10 minutes) with
+``X-Page-Cache: STALE`` and queues one re-render per page (single-flight via
+``cache.add``); this module drains that queue every tick, so an edit is
+normally visible within a minute and the bound is only the backstop for a
+stopped worker.  Pages whose bytes decide the visitor's next action
+(``core.page_cache.STALE_SYNC_ONLY_VIEWS``) never queue and keep rendering
+synchronously.
+
 Replicas run one refresher each; a short claim in the shared backend makes
 one of them do each refresh, and the shared state records what was refreshed
 for which generation.  The claim is one for the whole site, not one per
@@ -65,7 +76,26 @@ TICK_SECONDS = 15
 #: refresher does not stop the others for long.
 CLAIM_TTL_SECONDS = 90
 
+#: How many queued stale pages one tick re-renders at most.  A slow host
+#: spends up to ~1 s per synchronous render; the 10-minute staleness bound,
+#: not the queue, governs freshness, so a tick never blocks the age refresh
+#: behind a long backlog.  Unrefreshed entries stay queued (their pending key
+#: bounds the retry window) and are picked up on later ticks.
+STALE_REFRESH_PER_TICK = 20
+
+#: How many failed attempts before a queued stale page is dropped.  A page
+#: that will not store (now a 404, a redirect, a private response) must not
+#: be re-rendered every 15 s until its pending entry expires.
+STALE_REFRESH_MAX_ATTEMPTS = 3
+
 _STATE_TTL_SECONDS = 24 * 3600
+
+
+@dataclass
+class StaleRefreshResult:
+    refreshed: int = 0
+    failed: int = 0
+    pending: int = 0
 
 
 @dataclass
@@ -77,6 +107,9 @@ class RefreshResult:
     pages_failed: int = 0
     event_values: int = 0
     seconds: float = 0.0
+    stale_refreshed: int = 0
+    stale_failed: int = 0
+    stale_pending: int = 0
 
 
 def _state_key(release: str) -> str:
@@ -110,20 +143,25 @@ def refresh_due(state: Any, *, generation: str, day: str, now: float) -> str:
 
 
 def _render_anonymous_page(client: Any, path: str) -> bool:
-    """Drop the stored anonymous page for ``path`` and render a fresh one into the cache."""
+    """Render a fresh anonymous page for ``path`` into the cache."""
 
     from core.page_cache_warm import _outcome
 
-    response = client.get(path, secure=True)
-    if _outcome(response) == "stored":
-        return True
-    request = getattr(response, "wsgi_request", None)
-    key = page_cache.lookup_key(request) if request is not None else None
-    if key is None:
-        return False
-    page_cache._backend().delete(key)
-    client.cookies.clear()
-    return _outcome(client.get(path, secure=True)) == "stored"
+    with page_cache.force_sync_render():
+        response = client.get(path, secure=True)
+        if _outcome(response) == "stored":
+            return True
+        request = getattr(response, "wsgi_request", None)
+        key = page_cache.lookup_key(request) if request is not None else None
+        if key is None:
+            return False
+        # A fresh hit needs forcing; a stale one already rendered above (the
+        # bypass serves the worker a synchronous render, never the stale
+        # copy), so the stored stale bytes are never deleted first and
+        # visitors keep them during the render (intake 60469e10).
+        page_cache._backend().delete(key)
+        client.cookies.clear()
+        return _outcome(client.get(path, secure=True)) in ("stored", "hit")
 
 
 def _refresh_course_list_entry() -> list[str]:
@@ -142,6 +180,127 @@ def _refresh_course_list_entry() -> list[str]:
         reset_request_memo(token)
 
 
+def _refresh_stale_entry(client: Any, path: str) -> str:
+    """Re-render one queued stale page: ``"refreshed"``, ``"stale"`` or ``"failed"``.
+
+    Unlike ``_render_anonymous_page`` the stored stale bytes are *not* deleted
+    first: the worker renders through the ordinary page-cache lookup with a
+    synchronous-render bypass (``core.page_cache.force_sync_render``), so
+    visitors keep the stale copy during the render instead of rendering
+    synchronously.  ``"stale"`` means the generation moved again under the
+    worker; the entry stays queued for a later tick.
+    """
+
+    from core.page_cache_warm import _outcome
+
+    try:
+        with page_cache.force_sync_render():
+            response = client.get(path, secure=True)
+    except Exception:
+        logger.warning("stale_page_refresh_request_failed", exc_info=True)
+        return "failed"
+    client.cookies.clear()
+    if _outcome(response) in ("stored", "hit"):
+        return "refreshed"
+    try:
+        is_stale = response.headers.get("X-Page-Cache") == "STALE"
+    except Exception:
+        is_stale = False
+    return "stale" if is_stale else "failed"
+
+
+def refresh_stale_entries(client: Any, entries: list[dict[str, Any]]) -> StaleRefreshResult:
+    """Re-render queued stale pages (at most ``STALE_REFRESH_PER_TICK``); never raises."""
+
+    result = StaleRefreshResult()
+    work = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("key") and entry.get("path")
+    ][:STALE_REFRESH_PER_TICK]
+    if not work:
+        return result
+    backend = page_cache._backend()
+    try:
+        pending_found = backend.get_many(
+            [page_cache._stale_pending_key(str(entry["key"])) for entry in work]
+        )
+    except Exception:
+        logger.warning("stale_page_refresh_lookup_failed", exc_info=True)
+        result.pending = len(work)
+        return result
+    attempts: dict[str, int] = {}
+    done: set[str] = set()
+    for entry in work:
+        key = str(entry["key"])
+        pending_key = page_cache._stale_pending_key(key)
+        if pending_key not in pending_found:
+            done.add(key)  # Expired, or refreshed elsewhere; prune from the index.
+            continue
+        outcome = _refresh_stale_entry(client, str(entry["path"]))
+        if outcome == "refreshed":
+            try:
+                backend.delete(pending_key)
+            except Exception:
+                logger.warning("stale_page_refresh_drop_failed", exc_info=True)
+            done.add(key)
+            result.refreshed += 1
+        elif outcome == "stale":
+            result.pending += 1
+        else:
+            made = int(entry.get("attempts") or 0) + 1
+            if made >= STALE_REFRESH_MAX_ATTEMPTS:
+                try:
+                    backend.delete(pending_key)
+                except Exception:
+                    logger.warning("stale_page_refresh_drop_failed", exc_info=True)
+                done.add(key)
+                result.failed += 1
+            else:
+                attempts[key] = made
+                result.pending += 1
+    try:
+        index = page_cache.read_stale_pending()
+    except Exception:
+        return result
+    rewritten: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in index:
+        index_key = entry.get("key") if isinstance(entry, dict) else None
+        if not index_key or index_key in done or index_key in seen:
+            continue
+        seen.add(index_key)
+        if index_key in attempts:
+            entry = {**entry, "attempts": attempts[index_key]}
+        rewritten.append(entry)
+    page_cache.replace_stale_pending(rewritten)
+    result.pending = len(rewritten)
+    return result
+
+
+def refresh_stale_pending() -> StaleRefreshResult:
+    """Drain the stale-page queue once (what the worker loop calls); never raises."""
+
+    from django.test import Client
+
+    from core.page_cache_warm import _canonical_host
+
+    if not page_cache._enabled():
+        return StaleRefreshResult()
+    try:
+        entries = page_cache.read_stale_pending()
+    except Exception:
+        return StaleRefreshResult()
+    if not entries:
+        return StaleRefreshResult()
+    try:
+        client = Client(HTTP_HOST=_canonical_host(), raise_request_exception=False)
+    except Exception:
+        logger.warning("stale_page_refresh_client_failed", exc_info=True)
+        return StaleRefreshResult()
+    return refresh_stale_entries(client, entries)
+
+
 def _prebuild_ended_event_values() -> int:
     """Ended events' page values, built before a crawler's miss needs them (intake fa3ac061)."""
 
@@ -157,7 +316,11 @@ def _prebuild_ended_event_values() -> int:
 
 
 def refresh_once(*, force: bool = False) -> RefreshResult:
-    """One tick: refresh the family entries and pages if due and claimed."""
+    """One tick: refresh the family entries and pages if due and claimed.
+
+    Queued stale pages (intake 60469e10) are drained on every tick that takes
+    the claim, even when the age refresh is not due.
+    """
 
     from django.test import Client
 
@@ -183,7 +346,11 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
     except Exception:
         return result
     reason = "forced" if force else refresh_due(state, generation=generation, day=day, now=now)
-    if not reason:
+    # Stale pages queued by web replicas since the last tick (intake 60469e10):
+    # drained every tick while the claim is held, not only when the age
+    # refresh is due, so an edit is normally visible within a minute.
+    stale_entries = page_cache.read_stale_pending()
+    if not reason and not stale_entries:
         return result
     try:
         # A release's first refresh takes the site over; any other refresh
@@ -196,32 +363,39 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
     except Exception:
         return result
     started = time.monotonic()
-    result.refreshed = True
-    result.reason = reason
+    if reason:
+        result.refreshed = True
+        result.reason = reason
     try:
         if reason in ("first", "forced"):
             backend.set(_owner_key(), release, _STATE_TTL_SECONDS)
-        # Public rows only, read like an anonymous GET would read them.
-        with replica_reads():
-            paths = refresh_course_family_public_entries()
-            paths.extend(_refresh_course_list_entry())
-        result.entries = len(paths)
         client = Client(HTTP_HOST=_canonical_host(), raise_request_exception=False)
-        for path in paths:
-            client.cookies.clear()
-            try:
-                if _render_anonymous_page(client, path):
-                    result.pages_stored += 1
-                else:
+        if reason:
+            # Public rows only, read like an anonymous GET would read them.
+            with replica_reads():
+                paths = refresh_course_family_public_entries()
+                paths.extend(_refresh_course_list_entry())
+            result.entries = len(paths)
+            for path in paths:
+                client.cookies.clear()
+                try:
+                    if _render_anonymous_page(client, path):
+                        result.pages_stored += 1
+                    else:
+                        result.pages_failed += 1
+                except Exception:
                     result.pages_failed += 1
-            except Exception:
-                result.pages_failed += 1
-        result.event_values = _prebuild_ended_event_values()
-        backend.set(
-            _state_key(release),
-            {"generation": generation, "day": day, "at": now},
-            _STATE_TTL_SECONDS,
-        )
+            result.event_values = _prebuild_ended_event_values()
+            backend.set(
+                _state_key(release),
+                {"generation": generation, "day": day, "at": now},
+                _STATE_TTL_SECONDS,
+            )
+        if force or stale_entries:
+            stale = refresh_stale_entries(client, page_cache.read_stale_pending())
+            result.stale_refreshed = stale.refreshed
+            result.stale_failed = stale.failed
+            result.stale_pending = stale.pending
     except Exception:
         logger.warning("public_page_refresh_failed", exc_info=True)
     finally:
@@ -232,12 +406,15 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
     result.seconds = round(time.monotonic() - started, 2)
     logger.info(
         "public_page_refresh reason=%s entries=%d pages_stored=%d pages_failed=%d "
-        "event_values=%d seconds=%s",
+        "event_values=%d stale_refreshed=%d stale_failed=%d stale_pending=%d seconds=%s",
         result.reason,
         result.entries,
         result.pages_stored,
         result.pages_failed,
         result.event_values,
+        result.stale_refreshed,
+        result.stale_failed,
+        result.stale_pending,
         result.seconds,
     )
     return result

@@ -307,6 +307,8 @@ class GalleryFamilyThrottleTests(_CoursePages):
     def test_writes_inside_the_window_wait_and_the_first_lookup_after_it_applies_them(
         self,
     ) -> None:
+        from core.public_page_refresh import refresh_stale_pending
+
         gallery = self.gallery_pages()[
             "courses.views.site_project_gallery.site_project_gallery_view"
         ]
@@ -317,7 +319,12 @@ class GalleryFamilyThrottleTests(_CoursePages):
             with self.assertLogs("core.page_cache", logging.INFO) as first:
                 self.commit_write("courses.projectrepofacet")
             self.assertEqual(_invalidations(first.records, PROJECT_GALLERY_FAMILY), 1)
-            self.store(gallery)  # rendered again once, after the turnover
+            # Rendered again once, after the turnover: the next request is
+            # served stale while the worker re-renders it (intake 60469e10).
+            stale = self.get(gallery)
+            self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+            self.assertEqual(refresh_stale_pending().refreshed, 1)
+            self.assertTrue(self.is_hit(gallery))
         # Three more import calls within the minute: no turnover, no log line.
         for offset in (5, 20, 40):
             with _clock_at(start + offset):
@@ -328,6 +335,7 @@ class GalleryFamilyThrottleTests(_CoursePages):
         with _clock_at(start + WINDOW + 1):
             with self.assertLogs("core.page_cache", logging.INFO) as later:
                 self.assertFalse(self.is_hit(gallery))
+                self.assertEqual(refresh_stale_pending().refreshed, 1)
                 self.assertTrue(self.is_hit(gallery))
                 self.assertTrue(self.is_hit(gallery))
             self.assertEqual(_invalidations(later.records, PROJECT_GALLERY_FAMILY), 1)

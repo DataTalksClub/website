@@ -16,6 +16,7 @@ from content.models import ResourcePageSettings
 from content.tests.test_download_worksheets import _worksheet
 from core.models import AuditEvent, RevisionConflict
 from core.page_cache import reset_page_cache_state
+from core.public_page_refresh import refresh_stale_pending
 from courses.models.cohort import Course, User
 from courses.models.email_verification import EmailVerification
 from management_auth.constants import DIGEST_ALGORITHM, DIGEST_VERSION
@@ -133,12 +134,16 @@ class ResourcePageSettingsApiTests(TestCase):
                 response = self.patch({"title": title, "page_lead": "Updated lead."})
             self.assertEqual(response.status_code, 200, response.content)
             for path in paths:
+                # The edit orphans the stored pages: the next request is
+                # served stale while the worker re-renders it (intake
+                # 60469e10), and the request after that is a fresh hit.
+                stale = self.client.get(path, secure=True)
+                self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+                self.assertEqual(refresh_stale_pending().refreshed, 1)
                 refreshed = self.client.get(path, secure=True)
                 self.assertContains(refreshed, title)
                 self.assertContains(refreshed, "Updated lead.")
-                self.assertEqual(
-                    self.client.get(path, secure=True).headers.get("X-Page-Cache"), "HIT"
-                )
+                self.assertEqual(refreshed.headers.get("X-Page-Cache"), "HIT")
 
     def test_concurrent_edit_returns_conflict_without_overwriting_data(self) -> None:
         page = ResourcePageSettings.objects.create(slug=SLUG, values={"title": "Original title"})

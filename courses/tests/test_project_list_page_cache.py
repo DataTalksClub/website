@@ -7,7 +7,8 @@ two ``COUNT(DISTINCT)`` joins, all of them decorated, then 25 kept.  Votes,
 submissions and reviews are private writes that bump no page family, so the
 rows and the stored page are kept on the project's own version
 (``courses.versioned_cache``), which those writes replace on commit: a new
-submission, vote or review is on the very next anonymous request.
+submission, vote or review is served stale on the very next anonymous request
+(intake 60469e10) and is on the fresh page the worker re-renders right after.
 """
 
 from __future__ import annotations
@@ -19,7 +20,8 @@ from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
 
-from core.page_cache import PAGE_CACHE_TABLE, reset_page_cache_state
+from core.page_cache import PAGE_CACHE_TABLE, force_sync_render, reset_page_cache_state
+from core.public_page_refresh import refresh_stale_pending
 from core.ttl_cache import clear_all_ttl_caches
 from courses.models import PeerReview, Project, ProjectSubmission, User
 from courses.models.project import PeerReviewState, ProjectVote
@@ -123,8 +125,15 @@ class ProjectListPageCacheTests(ProjectListViewTestBase):
         )
 
         after = self._get()
-        self.assertFalse(self._hit(after))
-        self.assertEqual(after.context["submissions_page"].paginator.count, EXTRA_SUBMISSIONS + 3)
+        self.assertEqual(after.headers.get("X-Page-Cache"), "STALE")
+        # The worker's re-render is the same synchronous render: it carries
+        # the new data while the queued entry is still mismatched.
+        with force_sync_render():
+            rendered = self._get()
+        self.assertEqual(
+            rendered.context["submissions_page"].paginator.count, EXTRA_SUBMISSIONS + 3
+        )
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         self.assertTrue(self._hit(self._get()))
 
     def test_a_vote_is_on_the_next_anonymous_request(self) -> None:
@@ -136,8 +145,12 @@ class ProjectListPageCacheTests(ProjectListViewTestBase):
         )
 
         after = self._get(self.LAST)
-        self.assertFalse(self._hit(after))
-        self.assertEqual(self._row(after, self.other_submission).vote_count, 1)
+        self.assertEqual(after.headers.get("X-Page-Cache"), "STALE")
+        with force_sync_render():
+            rendered = self._get(self.LAST)
+        self.assertEqual(self._row(rendered, self.other_submission).vote_count, 1)
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
+        self.assertTrue(self._hit(self._get(self.LAST)))
 
     def test_a_submitted_review_is_on_the_next_anonymous_request(self) -> None:
         self.assertEqual(self._row(self._get(self.LAST), self.other_submission).review_count, 0)
@@ -152,8 +165,12 @@ class ProjectListPageCacheTests(ProjectListViewTestBase):
         self._committed(submit_review)
 
         after = self._get(self.LAST)
-        self.assertFalse(self._hit(after))
-        self.assertEqual(self._row(after, self.other_submission).review_count, 1)
+        self.assertEqual(after.headers.get("X-Page-Cache"), "STALE")
+        with force_sync_render():
+            rendered = self._get(self.LAST)
+        self.assertEqual(self._row(rendered, self.other_submission).review_count, 1)
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
+        self.assertTrue(self._hit(self._get(self.LAST)))
 
     def test_another_projects_vote_leaves_this_list_stored(self) -> None:
         other_project = Project.objects.create(

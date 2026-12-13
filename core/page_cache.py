@@ -31,6 +31,17 @@ deliberate:
 * every entry also carries a TTL, which is only the backstop for a backend
   that missed the generation bump.
 
+  Stale-while-refresh at origin (intake 60469e10): when an entry's token,
+  count mark or dependency moved but the entry is younger than
+  ``STALE_WHILE_REFRESH_SECONDS`` (10 minutes, stated here and pinned by a
+  test), the stored bytes are still served — labelled ``STALE`` instead of a
+  synchronous render — and one re-render is queued for the worker container
+  (``core.public_page_refresh`` drains the queue; single-flight per page via
+  ``cache.add``).  The next request after the worker's re-render is a fresh
+  hit.  Pages whose bytes decide the visitor's next action or branch on a
+  moment in time (``STALE_SYNC_ONLY_VIEWS``) never serve stale and keep
+  rendering synchronously.
+
 The backend is a shared cross-worker cache (``CACHES["anonymous_pages"]`` —
 fail-open Redis when ``CACHE_REDIS_URL`` is configured in production, falling
 back to the shared database cache for local development and tests), not
@@ -1216,6 +1227,47 @@ COUNT_FREE_VIEWS = frozenset(
 
 _COUNTS_CHANGED_KEY = f"{_CACHE_KEY_PREFIX}:zzz-counts-changed-at"
 
+#: How long after a stored page is orphaned (a generation, family, count-mark
+#: or dependency moved) an anonymous request is still served the stored bytes
+#: instead of rendering synchronously (stale-while-refresh at origin, intake
+#: 60469e10).  The first stale hit queues one re-render on the worker
+#: container (``core.public_page_refresh`` drains the queue every ~15 s, so an
+#: edit is normally visible within a minute); the bound caps how long an edit
+#: takes to reach every reader even if the worker never runs.  Ten minutes:
+#: a count-mark stale is served at most ~5 minutes past the 300 s freshness
+#: floor, and a missed worker still converges on a synchronous render soon.
+STALE_WHILE_REFRESH_SECONDS = 600
+
+#: Views that never serve a stale page: their bytes decide the visitor's next
+#: action (registration state) or branch on a moment in time (a homework's
+#: deadline notice), so a stored copy past its invalidation re-renders
+#: synchronously instead of serving ``X-Page-Cache: STALE``.  Every other
+#: cacheable view serves a stored copy younger than
+#: ``STALE_WHILE_REFRESH_SECONDS`` while the worker re-renders it.  Pinned by
+#: ``core.tests.test_page_cache_stale_refresh``.
+STALE_SYNC_ONLY_VIEWS = frozenset(
+    {
+        # The registration card renders availability and state server-side;
+        # a stale "registration open" past the close (or the reverse)
+        # misdirects the signup action itself, not just a count.
+        "content.public_views.event_detail",
+        "content.public_views.event_detail_without_slug",
+        # The series signup form and its outcome, same reason as above.
+        "content.public_views.event_series_detail",
+        # The deadline notice branches server-side (``{% if deadline_passed %}``)
+        # and changes the submit call-to-action at the deadline; the entry's
+        # TTL is already capped at the deadline and a stale copy must not
+        # cross it.
+        "courses.views.homework.homework_view",
+    }
+)
+
+#: Cap on queued stale pages: the worker drains the queue every ~15 s, so a
+#: longer backlog means it is down and pages converge via synchronous renders
+#: at the staleness bound instead.  The queue is best-effort; serving stale is
+#: governed by the bound, never by whether the queue accepted the page.
+STALE_PENDING_MAX_ENTRIES = 200
+
 #: Views whose pages are made only of synced content and code-owned markup:
 #: the count-free views and person pages.  They are kept for a day
 #: (``view_ttl``); pages with live registration state (home, upcoming events,
@@ -1940,7 +1992,7 @@ def store_response(
         # relied on to serve a consistent page either; skip storing so the
         # next request tries again from scratch.
         return
-    stored_at = time.time()
+    stored_at = _clock()
     entry = {
         "generation": tokens[_GENERATION_KEY],
         "families": {family: tokens[_family_key(family)] for family in families},
@@ -2010,6 +2062,136 @@ def store_response(
     _mark_last_modified(response, stored_at)
 
 
+#: Set while the worker re-renders a queued stale page: the worker's own
+#: request must render synchronously (and store the fresh entry) instead of
+#: being served the stale copy its tick is draining.
+_FORCE_SYNC_REFRESH: ContextVar[bool] = ContextVar("page_cache_force_sync_refresh", default=False)
+
+
+@contextmanager
+def force_sync_render() -> Iterator[None]:
+    """Render synchronously inside the block, never serving a stale copy.
+
+    The worker's stale-queue drain (``core.public_page_refresh``) wraps its
+    re-render request in this: a token mismatch renders and stores fresh
+    bytes instead of returning ``X-Page-Cache: STALE``, so the drain converges
+    instead of re-queueing its own work.  Visitor requests never set it.
+    """
+
+    token = _FORCE_SYNC_REFRESH.set(True)
+    try:
+        yield
+    finally:
+        _FORCE_SYNC_REFRESH.reset(token)
+
+
+def _stale_pending_key(page_key: str) -> str:
+    """The queued re-render of one stale page, keyed by lookup key."""
+
+    digest = hashlib.sha256(page_key.encode("utf-8")).hexdigest()
+    return f"{_CACHE_KEY_PREFIX}:zzz-stale-pending:{digest}"
+
+
+#: The queued stale pages the worker has yet to re-render: a list of
+#: ``{"key": lookup key, "path": full path, "at": queued-at}``.  The worker
+#: (``core.public_page_refresh``) drains it every tick; entries also expire on
+#: their own pending key, so an undrained page converges via a synchronous
+#: render at the staleness bound instead of queueing forever.
+_STALE_PENDING_INDEX_KEY = f"{_CACHE_KEY_PREFIX}:zzz-stale-pending-index"
+
+
+def queue_stale_refresh(page_key: str, full_path: str) -> bool:
+    """Queue one worker re-render of the stale page under ``page_key``.
+
+    Single-flight across web replicas (intake 60469e10): the pending entry
+    itself is the ``cache.add`` claim, so the first stale hit records the page
+    and later stale hits keep serving the stored bytes.  The worker deletes
+    the pending entry when it refreshes, so a page orphaned again afterwards
+    re-queues; while a refresh is still pending there is nothing to add.
+    ``True`` when this call queued it.  Never raises.
+    """
+
+    try:
+        backend = _backend()
+        now = _clock()
+        if not backend.add(
+            _stale_pending_key(page_key),
+            {"path": full_path, "at": now},
+            STALE_WHILE_REFRESH_SECONDS,
+        ):
+            return False
+        try:
+            index = backend.get(_STALE_PENDING_INDEX_KEY) or []
+            entries = [
+                entry for entry in index if isinstance(entry, dict) and entry.get("key") != page_key
+            ]
+            entries.append({"key": page_key, "path": full_path, "at": now})
+            backend.set(
+                _STALE_PENDING_INDEX_KEY,
+                entries[-STALE_PENDING_MAX_ENTRIES:],
+                STALE_WHILE_REFRESH_SECONDS,
+            )
+        except Exception:
+            logger.warning("anonymous page stale index update failed", exc_info=True)
+        return True
+    except Exception:  # A cache backend outage must never fail a page.
+        logger.warning("anonymous page stale queue failed", exc_info=True)
+        return False
+
+
+def read_stale_pending() -> list[dict[str, Any]]:
+    """The queued stale pages (``[]`` on a backend outage); the worker drains these."""
+
+    try:
+        index = _backend().get(_STALE_PENDING_INDEX_KEY)
+    except Exception:
+        logger.warning("anonymous page stale index read failed", exc_info=True)
+        return []
+    if not isinstance(index, list):
+        return []
+    return [entry for entry in index if isinstance(entry, dict) and entry.get("key")]
+
+
+def drop_stale_pending(page_key: str) -> None:
+    """Forget the queued re-render of ``page_key`` (the worker refreshed it)."""
+
+    try:
+        backend = _backend()
+        backend.delete(_stale_pending_key(page_key))
+        index = backend.get(_STALE_PENDING_INDEX_KEY)
+        if isinstance(index, list):
+            backend.set(
+                _STALE_PENDING_INDEX_KEY,
+                [entry for entry in index if entry.get("key") != page_key],
+                STALE_WHILE_REFRESH_SECONDS,
+            )
+    except Exception:  # Best-effort: the pending entry expires on its own.
+        logger.warning("anonymous page stale drop failed", exc_info=True)
+
+
+def replace_stale_pending(entries: list[dict[str, Any]]) -> None:
+    """Replace the pending queue index (the worker's drain prunes finished entries)."""
+
+    try:
+        _backend().set(
+            _STALE_PENDING_INDEX_KEY,
+            entries[-STALE_PENDING_MAX_ENTRIES:],
+            STALE_WHILE_REFRESH_SECONDS,
+        )
+    except Exception:  # Best-effort: the next drain re-reads and rewrites.
+        logger.warning("anonymous page stale index replace failed", exc_info=True)
+
+
+def _stale_serveable(entry: dict[str, Any]) -> bool:
+    """Whether a mismatched entry may still be served stale (younger than the bound)."""
+
+    stored_at = entry.get("stored_at")
+    if not isinstance(stored_at, (int, float)):
+        return False
+    age = _clock() - stored_at
+    return 0 <= age < STALE_WHILE_REFRESH_SECONDS
+
+
 #: Independent of page TTL, render scope and content generation.
 RECENT_PATHS_KEY = f"{_CACHE_KEY_PREFIX}:zzz-recent-paths"
 RECENT_PATHS_SECONDS = 24 * 3600
@@ -2060,15 +2242,23 @@ def cached_response(
     *,
     count_sensitive: bool = True,
     families: tuple[str, ...] = FAMILIES,
+    view_path: str | None = None,
 ) -> HttpResponse | None:
     """Rebuild a stored anonymous page, or ``None`` on a miss or outage.
 
     ``count_sensitive`` is false for a view that renders no registration count
     (see ``COUNT_FREE_VIEWS``): a count write then never re-renders it.
     ``families`` must be the ones the entry was stored with (``view_families``).
+
+    Stale-while-refresh (intake 60469e10): when the entry's generation, family,
+    count mark or dependency moved but the entry is younger than
+    ``STALE_WHILE_REFRESH_SECONDS`` — and ``view_path`` is not in
+    ``STALE_SYNC_ONLY_VIEWS`` — the stored bytes are served with
+    ``X-Page-Cache: STALE`` instead of a synchronous render.  The caller queues
+    the worker re-render (``queue_stale_refresh``); the next request after it
+    is a fresh hit.
     """
 
-    family_keys = [_family_key(family) for family in families]
     generation_keys = _all_generation_keys()
     companions = _companion_keys()
     try:
@@ -2086,24 +2276,31 @@ def cached_response(
     entry = found.get(key)
     if not isinstance(entry, dict):
         return None
-    # An entry written before the latest bump of the global generation or of
-    # a family it reads (a committed write) is stale by construction.
-    if tokens is None or entry.get("generation") != tokens[_GENERATION_KEY]:
+    if tokens is None:
+        # Unknown freshness (a backend outage mid-lookup) renders normally,
+        # as before: only a known mismatch may serve stale.
         return None
-    stored_families = entry.get("families")
-    if not isinstance(stored_families, dict):
+    freshness = _entry_freshness(
+        entry,
+        tokens=tokens,
+        families=families,
+        count_sensitive=count_sensitive,
+        counts_changed_at=found.get(_COUNTS_CHANGED_KEY),
+    )
+    if freshness == "fresh":
+        return _response_from_entry(entry, "HIT")
+    if freshness == "unknown" or _FORCE_SYNC_REFRESH.get():
+        # The worker's own re-render is never served the stale copy it is
+        # draining, so the drain converges instead of re-queueing its work.
         return None
-    for family, family_key in zip(families, family_keys, strict=True):
-        if stored_families.get(family) != tokens[family_key]:
-            return None
-    if (
-        count_sensitive
-        and not entry.get("count_free")
-        and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY))
-    ):
+    if view_path in STALE_SYNC_ONLY_VIEWS or not _stale_serveable(entry):
         return None
-    if not _dependencies_hold(entry.get("dependencies")):
-        return None
+    return _response_from_entry(entry, "STALE")
+
+
+def _response_from_entry(entry: dict[str, Any], cache_header: str) -> HttpResponse | None:
+    """Rebuild a stored anonymous page labelled ``cache_header`` (``HIT`` or ``STALE``)."""
+
     try:
         body = _entry_body(entry)
         status = entry["status"]
@@ -2125,25 +2322,72 @@ def cached_response(
         setattr(response, KEEP_NOINDEX_ATTR, True)
     if isinstance(entry.get("stored_at"), (int, float)):
         _mark_last_modified(response, float(entry["stored_at"]))
-    response["X-Page-Cache"] = "HIT"
+    response["X-Page-Cache"] = cache_header
     return response
 
 
+def _entry_freshness(
+    entry: dict[str, Any],
+    *,
+    tokens: dict[str, str],
+    families: tuple[str, ...],
+    count_sensitive: bool,
+    counts_changed_at: Any,
+) -> str:
+    """``"fresh"``, ``"stale"`` (a known mismatch) or ``"unknown"`` for a stored entry.
+
+    ``"unknown"`` means freshness cannot be verified (a backend outage
+    mid-lookup): the caller renders normally rather than serving stale it
+    cannot verify.  Shared by ``cached_response`` and
+    ``cached_response_for_candidates`` so a single entry and a candidate list
+    judge mismatches identically.
+    """
+
+    # An entry written before the latest bump of the global generation or of
+    # a family it reads (a committed write) is stale by construction.
+    if entry.get("generation") != tokens[_GENERATION_KEY]:
+        return "stale"
+    stored_families = entry.get("families")
+    if not isinstance(stored_families, dict):
+        return "stale"
+    for family in families:
+        if stored_families.get(family) != tokens[_family_key(family)]:
+            return "stale"
+    dependencies = _dependencies_state(entry.get("dependencies"))
+    if dependencies is None:
+        return "unknown"
+    if (
+        count_sensitive
+        and not entry.get("count_free")
+        and _counts_are_stale(entry, counts_changed_at)
+    ):
+        return "stale"
+    if not dependencies:
+        return "stale"
+    return "fresh"
+
+
 def cached_response_for_candidates(
-    candidates: list[tuple[str, tuple[str, ...], bool]],
-) -> HttpResponse | None:
+    candidates: list[tuple[str, tuple[str, ...], bool, str]],
+) -> tuple[HttpResponse, str, str] | None:
     """Serve the first matching stored page among ``candidates`` in one round trip.
 
-    Each candidate is ``(key, families, count_sensitive)`` validated exactly
-    as ``cached_response`` validates a single entry.  Paths are distinct per
-    page, so at most one candidate key exists outside the post-fix transition,
-    where a module path may still hold its pre-fix ``course_view`` entry until
-    the TTL lapses.
+    Each candidate is ``(key, families, count_sensitive, view_path)``
+    validated exactly as ``cached_response`` validates a single entry
+    (stale-while-refresh included: ``view_path`` decides
+    ``STALE_SYNC_ONLY_VIEWS``).  Paths are distinct per page, so at most one
+    candidate key exists outside the post-fix transition, where a module path
+    may still hold its pre-fix ``course_view`` entry until the TTL lapses.
+
+    Returns ``(response, key, view_path)`` of the served entry: the key feeds
+    the worker's re-render queue (``queue_stale_refresh``).  The first
+    *fresh* candidate wins; when none is fresh but one is stale-serveable,
+    that one is served with ``X-Page-Cache: STALE``.
     """
 
     if not candidates:
         return None
-    keys = [key for key, _, _ in candidates]
+    keys = [key for key, _, _, _ in candidates]
     generation_keys = _all_generation_keys()
     companions = _companion_keys()
     try:
@@ -2155,55 +2399,37 @@ def cached_response_for_candidates(
         return None
     _settle_throttled(found)
     tokens = _lookup_tokens(found, companions)
-    for key, families, count_sensitive in candidates:
+    if tokens is None:
+        return None
+    counts_changed_at = found.get(_COUNTS_CHANGED_KEY)
+    stale: tuple[HttpResponse, str, str] | None = None
+    for key, families, count_sensitive, view_path in candidates:
         entry = found.get(key)
         if not isinstance(entry, dict):
             continue
-        if tokens is None or entry.get("generation") != tokens[_GENERATION_KEY]:
-            continue
-        stored_families = entry.get("families")
-        if not isinstance(stored_families, dict):
-            continue
-        family_keys = [_family_key(family) for family in families]
-        mismatch = False
-        for family, family_key in zip(families, family_keys, strict=True):
-            if stored_families.get(family) != tokens[family_key]:
-                mismatch = True
-                break
-        if mismatch:
+        freshness = _entry_freshness(
+            entry,
+            tokens=tokens,
+            families=families,
+            count_sensitive=count_sensitive,
+            counts_changed_at=counts_changed_at,
+        )
+        if freshness == "fresh":
+            response = _response_from_entry(entry, "HIT")
+            if response is not None:
+                return response, key, view_path
             continue
         if (
-            count_sensitive
-            and not entry.get("count_free")
-            and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY))
+            freshness == "stale"
+            and stale is None
+            and not _FORCE_SYNC_REFRESH.get()
+            and view_path not in STALE_SYNC_ONLY_VIEWS
+            and _stale_serveable(entry)
         ):
-            continue
-        if not _dependencies_hold(entry.get("dependencies")):
-            continue
-        try:
-            body = _entry_body(entry)
-            status = entry["status"]
-            content_type = entry["content_type"]
-        except (KeyError, zlib.error):
-            continue
-        if not isinstance(body, (bytes, bytearray)) or status != 200:
-            continue
-        response = HttpResponse(content=bytes(body), status=status, content_type=content_type)
-        cache_control = entry.get("cache_control", "")
-        if cache_control:
-            response["Cache-Control"] = cache_control
-        vary = entry.get("vary", "")
-        if vary:
-            response["Vary"] = vary
-        if entry.get("quiet"):
-            setattr(response, QUIET_RESPONSE_ATTR, True)
-        if entry.get("keep_noindex"):
-            setattr(response, KEEP_NOINDEX_ATTR, True)
-        if isinstance(entry.get("stored_at"), (int, float)):
-            _mark_last_modified(response, float(entry["stored_at"]))
-        response["X-Page-Cache"] = "HIT"
-        return response
-    return None
+            response = _response_from_entry(entry, "STALE")
+            if response is not None:
+                stale = (response, key, view_path)
+    return stale
 
 
 def lookup_candidates(
@@ -2252,8 +2478,12 @@ def lookup_candidates(
     return candidates
 
 
-def _dependencies_hold(dependencies: Any) -> bool:
-    """Whether every version key the page was rendered under is unchanged."""
+def _dependencies_state(dependencies: Any) -> bool | None:
+    """Whether every version key the page was rendered under is unchanged.
+
+    ``None`` means unknown (a backend outage): the caller renders normally
+    rather than serving stale it cannot verify.
+    """
 
     if not dependencies:
         return True
@@ -2263,8 +2493,14 @@ def _dependencies_hold(dependencies: Any) -> bool:
         current = caches["default"].get_many(list(dependencies))
     except Exception:  # Unknown freshness renders normally.
         logger.warning("anonymous page dependency check failed", exc_info=True)
-        return False
+        return None
     return all(current.get(name) == value for name, value in dependencies.items())
+
+
+def _dependencies_hold(dependencies: Any) -> bool:
+    """Whether every version key the page was rendered under is unchanged."""
+
+    return _dependencies_state(dependencies) is True
 
 
 def _counts_are_stale(entry: dict[str, Any], counts_changed_at: Any) -> bool:
@@ -2275,7 +2511,7 @@ def _counts_are_stale(entry: dict[str, Any], counts_changed_at: Any) -> bool:
     stored_at = entry.get("stored_at")
     if not isinstance(stored_at, (int, float)):
         return True
-    return stored_at < counts_changed_at and time.time() - stored_at >= COUNT_FRESHNESS_SECONDS
+    return stored_at < counts_changed_at and _clock() - stored_at >= COUNT_FRESHNESS_SECONDS
 
 
 class AnonymousPageCacheMiddleware:
@@ -2285,7 +2521,9 @@ class AnonymousPageCacheMiddleware:
     ``request.user`` is resolved) and inside ``ResponsePolicyMiddleware`` (so
     the outer privacy policy still classifies served hits against the live
     request).  Lookup happens before the view: a hit returns without touching
-    the database or the template.  Store happens after the view: only a
+    the database or the template, and a stale entry younger than
+    ``STALE_WHILE_REFRESH_SECONDS`` is served with ``X-Page-Cache: STALE``
+    while one re-render is queued for the worker.  Store happens after the view: only a
     ``200`` ``text/html`` response to the same anonymous request that passed
     lookup is kept, so credentialed responses can never enter the cache.
     """
@@ -2304,11 +2542,22 @@ class AnonymousPageCacheMiddleware:
                 if unmatched is not None:
                     return unmatched
             return self.get_response(request)
-        hit = cached_response_for_candidates(
-            [(key, families, count_sensitive) for key, families, count_sensitive, _ in candidates]
-        )
-        if hit is not None:
-            request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
+        served = cached_response_for_candidates(candidates)
+        if served is not None:
+            hit, key, view_path = served
+            if hit.headers.get("X-Page-Cache") == "STALE":
+                # Served past its invalidation while the worker re-renders it
+                # (intake 60469e10): one queued re-render per page, shared by
+                # every stale hit until the worker refreshes or the bound ends.
+                request.META[PAGE_CACHE_ENVIRON_KEY] = "stale"
+                original_query = request.META.get("QUERY_STRING", "")
+                canonical = _canonical_raw_query(view_path, original_query) or ""
+                queue_stale_refresh(
+                    key,
+                    request.path_info + (f"?{canonical}" if canonical else ""),
+                )
+            else:
+                request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
             _record_recent_path(request)
             return hit
         request.META[PAGE_CACHE_ENVIRON_KEY] = "miss"

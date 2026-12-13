@@ -21,7 +21,9 @@ Where the production latency record lives and how to query it.
     `authenticated=true` iff the request resolved to a logged-in user (static files,
     which skip Django, use session-cookie presence); `route` is the URL template, never
     the concrete path; `static` is `/static/*`. The `auth` mode groups on `authenticated`.
-  - `pcache`: anonymous page cache outcome, `hit` / `miss` / `bypass`, or `-`.
+  - `pcache`: anonymous page cache outcome, `hit` / `stale` / `miss` / `bypass`, or `-`.
+    `stale` (since the stale-while-refresh deploy) is a stored page served past its
+    invalidation while the worker re-renders it: a synchronous render is only `miss`.
 - No cookie value, header or user id is logged.
 - Traefik access lines (`message:traefik_access`, `duration_ns`, `request_path`) sit
   in the same store under `container_name:coolify-proxy`. They have no auth flag.

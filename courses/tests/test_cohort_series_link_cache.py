@@ -22,6 +22,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from core.page_cache import reset_page_cache_state
+from core.public_page_refresh import refresh_stale_pending
 from core.ttl_cache import clear_all_ttl_caches
 from courses.management.commands.backfill_course_event_series import (
     backfill_course_event_series,
@@ -105,6 +106,11 @@ class CohortSeriesLinkSharedValueTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.series.save()
 
+        # The write orphans the canonical entry: the next request is served
+        # stale while the worker re-renders it (intake 60469e10).
+        stale = self.client.get(self.url + MISS)
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         page, _ = self._render()
 
         self.assertNotIn(self.link, page)
@@ -115,15 +121,23 @@ class CohortSeriesLinkSharedValueTests(TestCase):
         with self.captureOnCommitCallbacks(execute=True):
             self.event.save()
 
+        stale = self.client.get(self.url + MISS)
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         page, _ = self._render()
 
         self.assertNotIn(self.link, page)
 
     def test_a_new_series_binding_shows_on_the_next_render(self) -> None:
+        page, _ = self._render()
+        self.assertIn(self.link, page)
         binding = CohortSignupEvents.objects.get(cohort=self.cohort)
         binding.event_series = None
         with self.captureOnCommitCallbacks(execute=True):
             binding.save()
+        stale = self.client.get(self.url + MISS)
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         page, _ = self._render()
         self.assertNotIn(self.link, page)
 
@@ -131,6 +145,9 @@ class CohortSeriesLinkSharedValueTests(TestCase):
         binding.event_series = other
         with self.captureOnCommitCallbacks(execute=True):
             binding.save()
+        stale = self.client.get(self.url + MISS)
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         page, _ = self._render()
 
         self.assertIn(self.link, page)

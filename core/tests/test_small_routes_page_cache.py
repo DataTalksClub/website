@@ -119,6 +119,7 @@ class FeedPageCacheTests(_PageCacheCase):
 
     def test_an_article_change_refreshes_the_stored_feed(self) -> None:
         from content.models import SyncedDocument
+        from core.public_page_refresh import refresh_stale_pending
 
         self._store(FEED)
         article = SyncedDocument.objects.filter(public_path__startswith="/blog/").first()
@@ -126,7 +127,12 @@ class FeedPageCacheTests(_PageCacheCase):
         assert article is not None
         with self.captureOnCommitCallbacks(execute=True):
             article.save()
-        self.assertFalse(self._is_hit(FEED))
+        # The orphaned entry is served stale while the worker re-renders it
+        # (intake 60469e10), and the next request after that is a fresh hit.
+        stale = self.client.get(FEED)
+        self.assertEqual(stale.status_code, 200)
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         self.assertTrue(self._is_hit(FEED))
 
     def test_a_registration_or_course_or_event_write_keeps_the_feed(self) -> None:
@@ -182,10 +188,17 @@ class SectionSitemapPageCacheTests(_PageCacheCase):
                 self.assertTrue(self._is_hit(path), path)
 
     def test_a_write_of_a_family_a_section_does_not_list_keeps_it(self) -> None:
+        from core.public_page_refresh import refresh_stale_pending
+
         self._store("/sitemaps/blog.xml", "/sitemaps/events.xml", "/sitemaps/wiki.xml")
         self._commit_write("events.event")
         self.assertTrue(self._is_hit("/sitemaps/blog.xml"))
         self.assertTrue(self._is_hit("/sitemaps/wiki.xml"))
+        # The orphaned events section is served stale until the worker
+        # re-renders it (intake 60469e10).
+        stale = self.client.get("/sitemaps/events.xml")
+        self.assertEqual(stale.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
         self._store("/sitemaps/events.xml")
         self._commit_write("courses.homework")
         self.assertTrue(self._is_hit("/sitemaps/events.xml"))
@@ -209,6 +222,8 @@ class SectionSitemapPageCacheTests(_PageCacheCase):
         )
 
     def test_a_write_to_a_listed_model_refreshes_the_section(self) -> None:
+        from core.public_page_refresh import refresh_stale_pending
+
         for label, path in (
             ("events.event", "/sitemaps/events.xml"),
             ("courses.homework", "/sitemaps/courses.xml"),
@@ -219,6 +234,8 @@ class SectionSitemapPageCacheTests(_PageCacheCase):
                 self._store(path)
                 self._commit_write(label)
                 self.assertFalse(self._is_hit(path))
+                refresh_stale_pending()
+                self.assertTrue(self._is_hit(path))
 
     def test_each_section_reads_no_table_of_a_family_it_does_not_declare(self) -> None:
         """A cold render's SQL proves ``SECTION_SITEMAP_FAMILIES`` is complete."""
