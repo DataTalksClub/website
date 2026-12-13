@@ -223,7 +223,7 @@ def _published_records() -> tuple[list[KnowledgeBasePage], dict[int, dict[str, A
 
 @lru_cache(maxsize=2)
 def _docs_state(stamp: tuple[int, str]) -> dict[str, Any]:
-    """The published pages and their declared assets of exactly one state.
+    """The published pages of exactly one state.
 
     The query is bound to the stamp the cache key names, so a warmed answer
     cannot outlive the rows it was read from: a sync changes the stamp, and the
@@ -237,10 +237,10 @@ def _docs_state(stamp: tuple[int, str]) -> dict[str, Any]:
     """
 
     if not stamp[0]:
-        return {"pages": (), "assets": ()}
+        return {"pages": ()}
     rows, records = _published_records()
     pages = tuple(MappingProxyType(records[row.pk]) for row in rows)
-    return {"pages": pages, "assets": _declared_assets(rows)}
+    return {"pages": pages}
 
 
 @lru_cache(maxsize=2)
@@ -366,39 +366,24 @@ def _asset_file(source_path: str) -> Path | None:
     return path
 
 
-def _declared_assets(rows: list[KnowledgeBasePage]) -> tuple[dict[str, Any], ...]:
-    """The asset records the published pages declare, sorted by public path.
+@lru_cache(maxsize=2)
+def _declared_asset_sources(stamp: tuple[int, str]) -> frozenset[str]:
+    """Read only image declarations from the published docs records."""
 
-    A page's record names the images its body references; the asset bytes
-    themselves stay the design files checked in under ``content/docs_assets/``,
-    so a record's size and digest are read from the file it names. An asset
-    whose file is missing publishes nothing: the route would refuse it anyway.
-    """
+    if not stamp[0]:
+        return frozenset()
+    declarations = _published_pages().order_by().values_list("record__images", flat=True)
+    return frozenset(
+        image
+        for images in declarations
+        if isinstance(images, list)
+        for image in images
+        if isinstance(image, str) and image.startswith("assets/")
+    )
 
-    declared: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        record = row.record if isinstance(row.record, dict) else {}
-        images = record.get("images")
-        if not isinstance(images, list):
-            continue
-        for image in images:
-            if not isinstance(image, str) or not image.startswith("assets/"):
-                continue
-            public_path = f"/docs/assets/{image.removeprefix('assets/')}"
-            if public_path in declared:
-                continue
-            path = _asset_file(image)
-            if path is None:
-                continue
-            payload = path.read_bytes()
-            declared[public_path] = {
-                "public_path": public_path,
-                "source_path": image,
-                "content_type": mimetypes.guess_type(path.name)[0] or "application/octet-stream",
-                "size": len(payload),
-                "sha256": hashlib.sha256(payload).hexdigest(),
-            }
-    return tuple(declared[public_path] for public_path in sorted(declared))
+
+def _asset_content_type(path: Path) -> str:
+    return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
 
 
 def docs_pages() -> tuple[dict[str, Any], ...]:
@@ -410,29 +395,34 @@ def docs_pages() -> tuple[dict[str, Any], ...]:
 def docs_assets() -> tuple[dict[str, Any], ...]:
     """Every documentation asset the published pages declare."""
 
-    return tuple(dict(asset) for asset in _docs_state(docs_sync_stamp())["assets"])
+    assets = []
+    for source in sorted(_declared_asset_sources(docs_sync_stamp())):
+        path = _asset_file(source)
+        if path is None:
+            continue
+        payload = path.read_bytes()
+        assets.append(
+            {
+                "public_path": f"/docs/{source}",
+                "source_path": source,
+                "content_type": _asset_content_type(path),
+                "size": len(payload),
+                "sha256": hashlib.sha256(payload).hexdigest(),
+            }
+        )
+    return tuple(assets)
 
 
 def docs_asset_path(asset: str) -> tuple[Path, str] | None:
     """Return a checked-in docs image and its declared media type for one URL segment."""
 
-    if not asset or asset.startswith("/") or "\\" in asset:
+    if "\\" in asset or any(part in {"", ".", ".."} for part in asset.split("/")):
         return None
-    raw_parts = asset.split("/")
-    if any(part in {"", ".", ".."} for part in raw_parts):
+    source = f"assets/{asset}"
+    if source not in _declared_asset_sources(docs_sync_stamp()):
         return None
-    parts = PurePosixPath(asset).parts
-    if not parts or any(part in {"", ".", ".."} for part in parts):
-        return None
-    public_path = f"/docs/assets/{PurePosixPath(asset).as_posix()}"
-    for record in docs_assets():
-        if record["public_path"] != public_path:
-            continue
-        path = _asset_file(str(record["source_path"]))
-        if path is None:
-            return None
-        return path, str(record["content_type"])
-    return None
+    path = _asset_file(source)
+    return (path, _asset_content_type(path)) if path is not None else None
 
 
 def docs_page(public_path: str) -> dict[str, Any] | None:

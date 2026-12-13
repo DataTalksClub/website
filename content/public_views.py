@@ -2566,7 +2566,7 @@ def _podcasts_numbered(season: int, episode: int) -> list[dict]:
 
     return [
         record
-        for record in catalogue.podcasts()
+        for record in catalogue.podcast_route_records()
         if record["season"] == season and record["episode"] == episode
     ]
 
@@ -2596,15 +2596,16 @@ def _podcast_legacy_target(slug: str) -> str | None:
         if len(numbered) == 1:
             return str(numbered[0]["public_path"])
         return None
-    record = catalogue.podcast(slug)
-    if record is not None:
-        return str(record["public_path"])
+    target = catalogue.podcast_path_for_slug(slug)
+    if target is not None:
+        return target
     unextended = slug.removesuffix(".md")
     if unextended != slug:
-        record = catalogue.podcast(unextended)
-        if record is not None:
-            return str(record["public_path"])
-    for candidate in catalogue.podcasts():
+        target = catalogue.podcast_path_for_slug(unextended)
+        if target is not None:
+            return target
+    candidates = catalogue.podcast_route_records()
+    for candidate in candidates:
         public_tail = str(candidate["public_path"]).rsplit("/", 1)[-1].split("-", 1)[-1]
         if public_tail == slug or public_tail == unextended:
             return str(candidate["public_path"])
@@ -2612,7 +2613,7 @@ def _podcast_legacy_target(slug: str) -> str | None:
     if alias is not None:
         return alias
     return legacy_redirects.podcast_title_target(
-        unextended, (str(candidate["public_path"]) for candidate in catalogue.podcasts())
+        unextended, (str(candidate["public_path"]) for candidate in candidates)
     )
 
 

@@ -57,12 +57,11 @@ from community_base.jobs.registry import JobContext, JobPayload, register_handle
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection, connections, transaction
-from django.db.models import Q
+from django.db.models import FilteredRelation, OuterRef, Q, Subquery
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
-from core.db_router import caught_up_replica_reads
 from core.page_cache import coalesced_invalidations
 
 logger = logging.getLogger(__name__)
@@ -187,15 +186,18 @@ def _config() -> dict[str, Any]:
 
 #: GitHub's OIDC key set in the shared default cache (Redis in production), so
 #: a restarted worker does not fetch it again (425-790 ms each, intake cc786590).
-JWKS_CACHE_KEY = "content-sync-ci:github-oidc-jwks:v1"
+JWKS_CACHE_KEY = "content-sync-ci:github-oidc-jwks:v2"
 JWKS_CACHE_SECONDS = 3600
+JWKS_LOCAL_SECONDS = 60
 #: An unknown key id refetches the set (GitHub rotated its keys), at most this
 #: often per process, so tokens naming made-up key ids cannot make us hammer GitHub.
 JWKS_REFETCH_MIN_SECONDS = 60
 _last_jwks_fetch: float | None = None
+_local_jwks: tuple[float, dict[str, Any]] | None = None
+_jwks_lock = threading.Lock()
 
 
-def _fetch_jwks() -> dict[str, Any]:
+def _fetch_jwks() -> tuple[float, dict[str, Any]]:
     global _last_jwks_fetch
     _last_jwks_fetch = time.monotonic()
     try:
@@ -206,47 +208,65 @@ def _fetch_jwks() -> dict[str, Any]:
         raise jwt.PyJWKClientError("GitHub OIDC key set is unavailable") from error
     if not isinstance(jwks, dict) or not isinstance(jwks.get("keys"), list):
         raise jwt.PyJWKClientError("GitHub OIDC key set is malformed")
-    cache.set(JWKS_CACHE_KEY, jwks, JWKS_CACHE_SECONDS)
-    return jwks
+    entry = (time.time() + JWKS_CACHE_SECONDS, jwks)
+    cache.set(JWKS_CACHE_KEY, entry, JWKS_CACHE_SECONDS)
+    return entry
 
 
-def _key_for(jwks: dict[str, Any] | None, kid: str):
-    if not jwks:
-        return None
+def _remember_jwks(entry: tuple[float, dict[str, Any]] | None) -> dict[str, Any]:
+    global _local_jwks
+    if entry is None:
+        return {}
+    expires, jwks = entry
+    remaining = expires - time.time()
+    if remaining <= 0:
+        return {}
     try:
         key_set = jwt.PyJWKSet.from_dict(jwks)
     except jwt.PyJWKError:
-        return None
+        return {}
+    keys: dict[str, Any] = {}
     for key in key_set.keys:
-        if key.key_id == kid:
-            return key.key
+        if key.key_id is not None:
+            keys.setdefault(key.key_id, key.key)
+    _local_jwks = (time.monotonic() + min(remaining, JWKS_LOCAL_SECONDS), keys)
+    return keys
+
+
+def _local_signing_key(kid: str):
+    entry = _local_jwks
+    if entry is not None and time.monotonic() < entry[0]:
+        return entry[1].get(kid)
     return None
 
 
 def signing_key(token: str):
-    """The public key that signed ``token``, from the shared cache after the first fetch."""
+    """Use a parsed local key, consulting the shared set on expiry or rotation."""
 
     kid = jwt.get_unverified_header(token).get("kid")
     if not isinstance(kid, str) or not kid:
         raise jwt.InvalidTokenError("token names no signing key")
-    # One shared-cache read per verification: the set is a couple of KB and
-    # the hot path used to read it twice (miss, then "is it known" re-read).
-    cached = cache.get(JWKS_CACHE_KEY)
-    key = _key_for(cached, kid)
+    key = _local_signing_key(kid)
     if key is not None:
         return key
-    cached_set_known = cached is not None
-    last_fetch = _last_jwks_fetch
-    if (
-        cached_set_known
-        and last_fetch is not None
-        and time.monotonic() - last_fetch < JWKS_REFETCH_MIN_SECONDS
-    ):
-        raise jwt.PyJWKClientError("unknown signing key id")
-    key = _key_for(_fetch_jwks(), kid)
-    if key is None:
-        raise jwt.PyJWKClientError("unknown signing key id")
-    return key
+    with _jwks_lock:
+        key = _local_signing_key(kid)
+        if key is not None:
+            return key
+        cached = cache.get(JWKS_CACHE_KEY)
+        key = _remember_jwks(cached).get(kid)
+        if key is not None:
+            return key
+        last_fetch = _last_jwks_fetch
+        if (
+            cached is None
+            or last_fetch is None
+            or (time.monotonic() - last_fetch >= JWKS_REFETCH_MIN_SECONDS)
+        ):
+            key = _remember_jwks(_fetch_jwks()).get(kid)
+            if key is not None:
+                return key
+    raise jwt.PyJWKClientError("unknown signing key id")
 
 
 def verify_token(token: str) -> dict[str, Any]:
@@ -300,34 +320,61 @@ def _iso(value) -> str | None:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ") if value else None
 
 
-_MISSING_LATEST: Any = object()
+def _source_with_latest(slug: str) -> dict[str, Any] | None:
+    """Read the status and newest log together, without loading job details or secrets."""
+
+    latest_id = (
+        SyncLog.objects.filter(source_id=OuterRef("pk")).order_by("-started_at").values("pk")[:1]
+    )
+    return (
+        ContentSource.objects.filter(slug=slug)
+        .annotate(
+            latest=FilteredRelation("sync_logs", condition=Q(sync_logs__pk=Subquery(latest_id)))
+        )
+        .values(
+            "pk",
+            "slug",
+            "repo_name",
+            "is_enabled",
+            "last_sync_status",
+            "last_synced_commit",
+            "last_synced_at",
+            "latest__status",
+            "latest__commit_sha",
+            "latest__started_at",
+            "latest__finished_at",
+            "latest__items_created",
+            "latest__items_updated",
+            "latest__items_unchanged",
+            "latest__items_deleted",
+            "latest__errors",
+            "latest__warnings",
+        )
+        .first()
+    )
 
 
-def _state(source: ContentSource, latest: SyncLog | None | Any = _MISSING_LATEST) -> dict[str, Any]:
-    # ``latest`` is the newest log the caller already read (the GET reuses its
-    # reap signal below instead of reading the table twice per poll).
-    if latest is _MISSING_LATEST:
-        latest = SyncLog.objects.filter(source=source).order_by("-started_at").first()
+def _state(source: dict[str, Any]) -> dict[str, Any]:
     return {
-        "source": source.slug,
-        "repository": source.repo_name,
-        "enabled": source.is_enabled,
-        "last_sync_status": source.last_sync_status or None,
-        "last_synced_commit": source.last_synced_commit or None,
-        "last_synced_at": _iso(source.last_synced_at),
+        "source": source["slug"],
+        "repository": source["repo_name"],
+        "enabled": source["is_enabled"],
+        "last_sync_status": source["last_sync_status"] or None,
+        "last_synced_commit": source["last_synced_commit"] or None,
+        "last_synced_at": _iso(source["last_synced_at"]),
         "latest_sync": None
-        if latest is None
+        if source["latest__status"] is None
         else {
-            "status": latest.status,
-            "commit": latest.commit_sha or None,
-            "started_at": _iso(latest.started_at),
-            "finished_at": _iso(latest.finished_at),
-            "created": latest.items_created,
-            "updated": latest.items_updated,
-            "unchanged": latest.items_unchanged,
-            "deleted": latest.items_deleted,
-            "errors": list(latest.errors or [])[:20],
-            "warnings": list(latest.warnings or [])[:20],
+            "status": source["latest__status"],
+            "commit": source["latest__commit_sha"] or None,
+            "started_at": _iso(source["latest__started_at"]),
+            "finished_at": _iso(source["latest__finished_at"]),
+            "created": source["latest__items_created"],
+            "updated": source["latest__items_updated"],
+            "unchanged": source["latest__items_unchanged"],
+            "deleted": source["latest__items_deleted"],
+            "errors": list(source["latest__errors"] or [])[:20],
+            "warnings": list(source["latest__warnings"] or [])[:20],
         },
     }
 
@@ -352,18 +399,15 @@ def _request_options(request: HttpRequest) -> tuple[str, bool, str | None]:
     return str(payload.get("source", "")), force, commit
 
 
-def _is_stale_running(latest: SyncLog | None) -> bool:
-    """Whether ``latest`` is a sync whose process died mid-run.
+def _is_stale_running(source: dict[str, Any]) -> bool:
+    """Whether the latest log is old enough for the interruption check."""
 
-    The same staleness test :func:`reap_interrupted_sync` applies, so the view
-    reaps exactly when a reap would find anything: a ``running`` newest log
-    older than ``STALE_AFTER_SECONDS``.  Any other newest state means no sync
-    this process started is still outstanding.
-    """
-
-    if latest is None or latest.status != SyncStatus.RUNNING or latest.started_at is None:
-        return False
-    return latest.started_at < timezone.now() - timedelta(seconds=STALE_AFTER_SECONDS)
+    started_at = source["latest__started_at"]
+    return (
+        source["latest__status"] == SyncStatus.RUNNING
+        and started_at is not None
+        and started_at < timezone.now() - timedelta(seconds=STALE_AFTER_SECONDS)
+    )
 
 
 @csrf_exempt
@@ -381,26 +425,17 @@ def content_sync(request: HttpRequest) -> JsonResponse:
         return _error(str(error), 400)
     if slug not in _config()["sources"]:
         return _error("source_not_allowed", 400)
-    source = ContentSource.objects.filter(slug=slug).first()
+    source = _source_with_latest(slug)
     if source is None:
         return _error("source_not_found", 404)
-    # The newest log doubles as the reap signal: a stale ``running`` newest
-    # log is a sync killed mid-run, reaped before reporting so the workflow
-    # sees a terminal state.  Any other newest state skips the reap's
-    # dead-check ``SELECT 1``, and the steady-state GET stays two reads.
-    # (An older orphan behind a newer terminal log waits for the next
-    # ``run_sync``, which always reaps before running; the workflow already
-    # sees the newer terminal state.)
-    latest = SyncLog.objects.filter(source=source).order_by("-started_at").first()
-    if _is_stale_running(latest):
-        reap_interrupted_sync(source.pk)
-        latest = _MISSING_LATEST
+    if _is_stale_running(source):
+        reap_interrupted_sync(source["pk"])
+        # Re-read after the reap so the source and log report the same outcome.
+        source = _source_with_latest(slug)
+        if source is None:
+            return _error("source_not_found", 404)
     if request.method == "GET":
-        # A reap just wrote on the primary; read the report from the standby
-        # again once it has replayed that write instead of paying a primary
-        # round trip for it.  Without a write this is a no-op.
-        with caught_up_replica_reads():
-            return JsonResponse(_state(source, latest))
+        return JsonResponse(_state(source))
 
     logger.info(
         "content sync CI trigger: source=%s force=%s commit=%s run_id=%s event=%s",
@@ -411,13 +446,8 @@ def content_sync(request: HttpRequest) -> JsonResponse:
         claims.get("event_name", ""),
     )
     requested_at = timezone.now()
-    start_sync(source.pk, force, commit)
-    # Queuing the job wrote on the primary; the report reads from the standby
-    # again once it has replayed that write.  ``latest`` is still current:
-    # queueing changes no sync log.
-    with caught_up_replica_reads():
-        state = _state(source, latest)
-    return JsonResponse({**state, "requested_at": _iso(requested_at)}, status=202)
+    start_sync(source["pk"], force, commit)
+    return JsonResponse({**_state(source), "requested_at": _iso(requested_at)}, status=202)
 
 
 _source_locks_guard = threading.Lock()

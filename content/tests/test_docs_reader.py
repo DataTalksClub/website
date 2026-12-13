@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from community_base.content_sync.models import ContentSource as EngineContentSource
 from community_base.knowledge_base import sync as knowledge_base_sync
@@ -706,7 +708,9 @@ class DocsReadModelTests(TestCase):
     def test_referenced_assets_are_served_only_from_the_pinned_allowlist(self) -> None:
         asset = docs_assets()[0]
         public_path = asset["public_path"]
-        response = self.client.get(public_path)
+        with patch.object(Path, "read_bytes") as read_bytes:
+            response = self.client.get(public_path)
+        read_bytes.assert_not_called()
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Content-Type"], asset["content_type"])
         payload = b"".join(response.streaming_content)  # type: ignore[attr-defined]

@@ -1,6 +1,7 @@
 """The site's ten most recent blog posts, matching the public Atom subscription."""
 
 from datetime import UTC, datetime
+from functools import lru_cache
 
 from django.http import HttpRequest, HttpResponse
 from django.template.loader import render_to_string
@@ -20,10 +21,8 @@ class ArticleAtomFeed(Atom1Feed):
         handler.addQuickElement("content", item["body"], {"type": "html", "xml:base": item["link"]})
 
 
-@require_safe
-@cache_control(max_age=0, must_revalidate=True)
-def site_feed(request: HttpRequest) -> HttpResponse:
-    origin = get_str_setting("site.origin.canonical").rstrip("/")
+@lru_cache(maxsize=2)
+def _feed_xml(origin: str, stamp: tuple[int, str]) -> bytes:
     feed = ArticleAtomFeed(
         title="DataTalks.Club",
         link=f"{origin}/",
@@ -32,8 +31,7 @@ def site_feed(request: HttpRequest) -> HttpResponse:
         feed_guid=f"{origin}/feed.xml",
         author_name="DataTalks.Club",
     )
-    for summary in catalogue.articles()[:10]:
-        article = catalogue.article(str(summary["slug"])) or summary
+    for article in catalogue.feed_articles(stamp):
         link = f"{origin}{article_public_path(article)}"
         published = datetime.fromisoformat(article["published"][:10]).replace(tzinfo=UTC)
         feed.add_item(
@@ -49,6 +47,14 @@ def site_feed(request: HttpRequest) -> HttpResponse:
                 {"sections": prose_sections(article.get("blocks", ()))},
             ),
         )
+    return feed.writeString("utf-8").encode("utf-8")
+
+
+@require_safe
+@cache_control(max_age=0, must_revalidate=True)
+def site_feed(request: HttpRequest) -> HttpResponse:
+    origin = get_str_setting("site.origin.canonical").rstrip("/")
+    stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
     return HttpResponse(
-        feed.writeString("utf-8"), content_type="application/atom+xml; charset=utf-8"
+        _feed_xml(origin, stamp), content_type="application/atom+xml; charset=utf-8"
     )
