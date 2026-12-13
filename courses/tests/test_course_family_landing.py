@@ -1658,6 +1658,85 @@ class SignedInFamilyBudgetTests(TestCase):
                 statement,
             )
 
+    def test_approval_member_panel_reuses_shared_count_on_a_cold_worker(self):
+        from django.test import Client
+
+        from core.ttl_cache import MonotonicTTLCache, TieredTTLCache, _registered_caches
+
+        Cohort.objects.filter(pk=self.cohort.pk).update(
+            start_date=timezone.localdate() + timedelta(days=21)
+        )
+        self.campaign.requires_approval = True
+        self.campaign.save(update_fields=["requires_approval"])
+        applicant = User.objects.create_user(
+            username="budget-applicant", email="applicant@example.com"
+        )
+        applicant_client = Client()
+        applicant_client.force_login(applicant)
+        self.assertEqual(applicant_client.get(self.url).status_code, 200)
+        self.assertEqual(applicant_client.get(self.url).status_code, 200)
+
+        for registered_cache in _registered_caches:
+            if isinstance(registered_cache, (MonotonicTTLCache, TieredTTLCache)):
+                registered_cache.clear()
+
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = applicant_client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["registration_state"], "member")
+        self.assertIn("1 registered", response.context["registration_state_sentence"])
+        sql = [query["sql"] for query in captured.captured_queries]
+        for statement in sql:
+            self.assertFalse(
+                'FROM "courses_courseregistration"' in statement and "COUNT(" in statement,
+                statement,
+            )
+        self.assertLessEqual(len(captured), self.SQL_BUDGET, sql)
+        self.assertLessEqual(calls.total, self.CACHE_BUDGET + 2, calls)
+
+    def test_delivery_context_reuses_shared_family_cohorts_on_a_cold_worker(self):
+        from django.test import RequestFactory
+
+        from core.request_cache import bind_request_memo, reset_request_memo
+        from core.ttl_cache import MonotonicTTLCache, TieredTTLCache, _registered_caches
+        from courses.services.course_context import resolve_delivery_context
+
+        rf = RequestFactory()
+        path = f"/courses/{self.family.slug}/01-intro"
+        for _ in range(2):
+            token = bind_request_memo(path)
+            try:
+                request = rf.get(path)
+                request.user = self.user
+                first = resolve_delivery_context(request, self.family)
+                assert first.cohort is not None
+                self.assertEqual(first.cohort.pk, self.cohort.pk)
+            finally:
+                reset_request_memo(token)
+
+        for registered_cache in _registered_caches:
+            if isinstance(registered_cache, (MonotonicTTLCache, TieredTTLCache)):
+                registered_cache.clear()
+
+        token = bind_request_memo(path)
+        try:
+            request = rf.get(path)
+            request.user = self.user
+            with CaptureQueriesContext(connection) as captured:
+                resolved = resolve_delivery_context(request, self.family)
+        finally:
+            reset_request_memo(token)
+
+        assert resolved.cohort is not None
+        self.assertEqual(resolved.cohort.pk, self.cohort.pk)
+        app_sql = [
+            query["sql"]
+            for query in captured.captured_queries
+            if "django_anonymous_page_cache" not in query["sql"]
+        ]
+        self.assertEqual(app_sql, [])
+
     def test_viewer_snapshot_costs_two_statements_once(self):
         from core.request_cache import bind_request_memo, reset_request_memo
 

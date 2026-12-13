@@ -71,16 +71,29 @@ def resolve_delivery_context(request: HttpRequest, course: Course) -> DeliveryCo
         from courses.services.learner_state import learner_enrollments, learner_value_active
 
         if learner_value_active():
-            # The learner's rows come from the shared value; only the enrolled
-            # cohort rows (public) are read here.
+            # The learner's rows come from the shared value; the family's
+            # public cohort rows come from the shared public cache (keyed by
+            # the page-fixed family pk, never per-learner cohort sets).
             snapshots = [
                 row for row in learner_enrollments(request.user) if row.family_id == course.pk
             ]
             if snapshots:
-                by_id = {
-                    cohort.pk: cohort
-                    for cohort in Cohort.objects.filter(pk__in=[row.course_id for row in snapshots])
-                }
+                from core.shared_public_cache import (
+                    CONTENT_VALUE_TTL_SECONDS,
+                    COURSE_FAMILIES,
+                    shared_public_value,
+                )
+
+                by_id = shared_public_value(
+                    "course-delivery-cohorts",
+                    lambda: {
+                        cohort.pk: cohort for cohort in Cohort.objects.filter(course_id=course.pk)
+                    },
+                    parts=(course.pk,),
+                    ttl=CONTENT_VALUE_TTL_SECONDS,
+                    families=COURSE_FAMILIES,
+                    own_generation=COURSE_FAMILIES,
+                )
                 for row in snapshots:
                     cohort = by_id.get(row.course_id)
                     if cohort is None:

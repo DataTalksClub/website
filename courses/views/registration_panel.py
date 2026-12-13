@@ -431,6 +431,37 @@ def _panel_state_unpreset(request, campaign) -> PanelState:
     return PanelState("new_visitor", register_heading(campaign), form, flash=flash)
 
 
+def _approval_registration_count(campaign) -> int:
+    """Shared registration count for an application campaign's state line.
+
+    Keyed by the page's campaign and current cohort so every Gunicorn worker
+    reads it from the course page's manifest batch instead of running a
+    per-process ``COUNT(*)`` on cold workers.
+    """
+
+    from core.request_cache import current_memo
+    from core.shared_public_cache import COURSE_FAMILIES, shared_public_value
+    from courses.services.registration_counts import public_course_registration_count
+
+    if campaign.current_course_id is None:
+        return 0
+
+    def _count() -> int:
+        public_count = public_course_registration_count(campaign)
+        return public_count.count if public_count is not None else 0
+
+    if current_memo() is None:
+        return _count()
+    return shared_public_value(
+        "registration-panel-campaign-count",
+        _count,
+        parts=(campaign.pk, campaign.current_course_id),
+        families=COURSE_FAMILIES,
+        own_generation=COURSE_FAMILIES,
+        ttl=60,
+    )
+
+
 def _state_sentence(campaign, intent: str = "") -> str:
     """The one sentence under the section heading, or ``""`` with nothing to say.
 
@@ -439,8 +470,6 @@ def _state_sentence(campaign, intent: str = "") -> str:
     the price alone: a lone "Free" under the heading said nothing (owner
     2026-12-10).
     """
-
-    from courses.services.registration_counts import public_course_registration_count
 
     if intent in INTENT_SENTENCES:
         return INTENT_SENTENCES[intent]
@@ -454,9 +483,9 @@ def _state_sentence(campaign, intent: str = "") -> str:
         parts.append(
             f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
         )
-    public_count = public_course_registration_count(campaign)
-    if public_count is not None and public_count.count:
-        parts.append(f"{public_count.count:,} registered")
+    signup_count = _approval_registration_count(campaign)
+    if signup_count:
+        parts.append(f"{signup_count:,} registered")
     if not parts:
         return ""
     return " · ".join([*parts, "free"])
