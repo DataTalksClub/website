@@ -172,7 +172,7 @@ _ANNOUNCEMENT_LABELS = frozenset({"core.operationalsetting", "cb_config.setting"
 #: still changes within the 5 s process-local window.
 _ANNOUNCEMENT_SHARED_CACHE: SharedTTLCache[str, JsonObject | None] = SharedTTLCache(
     "site-announcement",
-    ttl_seconds=300,
+    ttl_seconds=3600,
     invalidated_by_labels=_ANNOUNCEMENT_LABELS,
 )
 _ANNOUNCEMENT_CACHE: MonotonicTTLCache[str, JsonObject | None] = MonotonicTTLCache(

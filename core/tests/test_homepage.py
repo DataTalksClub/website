@@ -1850,6 +1850,38 @@ class SignedInHomeBudgetTests(TestCase):
             len(cat_captured), 5, [q["sql"] for q in cat_captured.captured_queries]
         )
         self.assertTrue(catalogue.campaigns_by_id)
+        # Keep the shared catalogue free of heavy Django ORM model instances.
+        from courses.models import RegistrationCampaign
+
+        for cohort_entry in catalogue.cohorts:
+            self.assertNotIsInstance(cohort_entry, Cohort)
+        for campaign_entry in catalogue.campaigns_by_id.values():
+            self.assertNotIsInstance(campaign_entry, RegistrationCampaign)
+
+        # Even when request.user has no pre-cached learner_profile, member_home
+        # folds the completeness check into the single activity UNION query.
+        from django.test import RequestFactory
+
+        from core.request_cache import bind_request_memo, reset_request_memo
+        from courses.services.member_home import member_home_context
+
+        fresh_user = get_user_model().objects.get(pk=self.user.pk)
+        req = RequestFactory().get("/")
+        req.user = fresh_user
+        forget_member_home(fresh_user.pk)
+        self._clear_process_local_caches()
+        token = bind_request_memo("/")
+        try:
+            with CaptureQueriesContext(connection) as ctx_captured:
+                member_home_context(req)
+        finally:
+            reset_request_memo(token)
+        profile_only_sql = [
+            q["sql"]
+            for q in ctx_captured.captured_queries
+            if '"courses_learnerprofile"' in q["sql"] and "UNION" not in q["sql"]
+        ]
+        self.assertEqual(profile_only_sql, [], profile_only_sql)
 
     def test_signed_in_home_never_churns_the_root_prefetch_manifest(self):
         from django.core.cache import caches

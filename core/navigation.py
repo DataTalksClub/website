@@ -485,7 +485,7 @@ _NAVIGATION_LABELS = frozenset({"core.sitenavigationmenu", "core.sitenavigatione
 #: replaces its generation at once and again on commit (intake fd400b73).
 _NAVIGATION_SHARED_CACHE: SharedTTLCache[str, tuple[JsonObject, ...]] = SharedTTLCache(
     "site-primary-navigation",
-    ttl_seconds=300,
+    ttl_seconds=3600,
     invalidated_by_labels=_NAVIGATION_LABELS,
 )
 _NAVIGATION_CACHE: MonotonicTTLCache[str, tuple[JsonObject, ...]] = MonotonicTTLCache(

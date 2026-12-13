@@ -64,6 +64,11 @@ from courses.models.cohort import (
 )
 from courses.models.curriculum import Unit, UnitReadState
 from courses.models.homework import Homework, HomeworkState, Submission
+from courses.models.learner_profile import (
+    LearnerProfile,
+    learner_profile_for,
+    profile_field_default,
+)
 from courses.models.project import Project, ProjectState, ProjectSubmission
 from courses.models.shared_curriculum import SharedLessonReadState, SharedModule
 from courses.registration_wall import application_status
@@ -178,6 +183,78 @@ class _ProjectMeta:
 
 
 @dataclass(frozen=True, slots=True)
+class _CourseMeta:
+    id: Any
+    pk: Any
+    slug: str
+    title: str
+    visible: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _CohortMeta:
+    id: int
+    pk: int
+    course_id: Any
+    course: _CourseMeta | None
+    slug: str
+    identifier: str
+    year: int
+    title: str
+    start_date: Any
+    end_date: Any
+    registration_url: str
+    delivery_mode: str
+    curriculum_format: str
+    visible: bool
+    finished: bool
+    first_homework_scored: bool
+    requires_registration_approval: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _CampaignMeta:
+    id: int
+    pk: int
+    slug: str
+    title: str
+    current_course_id: int | None
+    current_course: _CohortMeta | None
+    is_active: bool
+    edition_label: str
+    requires_approval: bool
+
+
+@dataclass(slots=True)
+class _MemberEnrollment:
+    id: int
+    pk: int
+    student_id: Any
+    course_id: int
+    course: Any
+    total_score: int
+    certificate_url: str
+
+
+@dataclass(slots=True)
+class _MemberRegistration:
+    id: int
+    pk: int
+    campaign_id: int
+    campaign: Any
+    course_id: int | None
+    course: Any
+    user_id: Any
+    email_normalized: str
+    email_confirmed: bool
+    status: str
+    rollover: bool
+    created_at: Any
+    updated_at: Any
+    rolled_over_at: Any
+
+
+@dataclass(frozen=True, slots=True)
 class _UnitMeta:
     id: int
     module_slug: str
@@ -193,11 +270,11 @@ class _PublicHomeCatalogue:
     with per-user cohort sets, curriculum ids or hourly discover buckets.
     """
 
-    cohorts: tuple[Cohort, ...]
-    cohorts_by_id: dict[int, Cohort]
+    cohorts: tuple[_CohortMeta, ...]
+    cohorts_by_id: dict[int, _CohortMeta]
     cohort_urls: dict[int, str]
-    campaigns_by_id: dict[int, RegistrationCampaign]
-    active_campaigns_by_slug: dict[str, RegistrationCampaign]
+    campaigns_by_id: dict[int, _CampaignMeta]
+    active_campaigns_by_slug: dict[str, _CampaignMeta]
     campaign_family_ids: dict[int, Any]
     self_paced_family_ids: frozenset[Any]
     curriculum_modules_by_family: dict[Any, tuple[tuple[int, int], ...]]
@@ -214,13 +291,83 @@ class _LearnerActivity:
     read_unit_ids: set[int]
     read_lessons_by_module: dict[int, int]
     slack_joined: bool | None
+    profile_complete: bool | None = None
 
 
 def _build_public_catalogue() -> _PublicHomeCatalogue:
-    cohorts = tuple(Cohort.objects.select_related("course").order_by("-id"))
-    cohorts_by_id = {c.id: c for c in cohorts}
-    cohort_urls = {c.id: cohort_url(c) for c in cohorts}
-    family_ids_by_slug = dict(Course.objects.values_list("slug", "id"))
+    courses_by_id: dict[Any, _CourseMeta] = {}
+    family_ids_by_slug: dict[str, Any] = {}
+    for cid, slug, title, visible in Course.objects.values_list("id", "slug", "title", "visible"):
+        courses_by_id[cid] = _CourseMeta(cid, cid, slug, title, bool(visible))
+        family_ids_by_slug[slug] = cid
+
+    cohorts_list: list[_CohortMeta] = []
+    cohorts_by_id: dict[int, _CohortMeta] = {}
+    cohort_urls: dict[int, str] = {}
+    for (
+        coh_id,
+        course_id,
+        slug,
+        identifier,
+        year,
+        title,
+        start_date,
+        end_date,
+        registration_url,
+        delivery_mode,
+        curriculum_format,
+        visible,
+        finished,
+        first_homework_scored,
+        requires_registration_approval,
+    ) in Cohort.objects.order_by("-id").values_list(
+        "id",
+        "course_id",
+        "slug",
+        "identifier",
+        "year",
+        "title",
+        "start_date",
+        "end_date",
+        "registration_url",
+        "delivery_mode",
+        "curriculum_format",
+        "visible",
+        "finished",
+        "first_homework_scored",
+        "requires_registration_approval",
+    ):
+        course_meta = courses_by_id.get(course_id)
+        cohort_meta = _CohortMeta(
+            id=coh_id,
+            pk=coh_id,
+            course_id=course_id,
+            course=course_meta,
+            slug=slug,
+            identifier=identifier,
+            year=year,
+            title=title,
+            start_date=start_date,
+            end_date=end_date,
+            registration_url=registration_url,
+            delivery_mode=delivery_mode,
+            curriculum_format=curriculum_format,
+            visible=bool(visible),
+            finished=bool(finished),
+            first_homework_scored=bool(first_homework_scored),
+            requires_registration_approval=bool(requires_registration_approval),
+        )
+        cohorts_list.append(cohort_meta)
+        cohorts_by_id[coh_id] = cohort_meta
+        if course_meta is not None:
+            cohort_urls[coh_id] = reverse(
+                "cohort",
+                kwargs={"course_slug": course_meta.slug, "cohort_identifier": identifier},
+            )
+        else:
+            cohort_urls[coh_id] = cohort_url(cohort_meta)  # type: ignore[arg-type]
+
+    cohorts = tuple(cohorts_list)
 
     url_family_by_slug: dict[str, Any] = {}
     for cohort in reversed(cohorts):
@@ -229,23 +376,45 @@ def _build_public_catalogue() -> _PublicHomeCatalogue:
             if url_slug:
                 url_family_by_slug.setdefault(url_slug, cohort.course_id)
 
-    active_campaigns_by_slug: dict[str, RegistrationCampaign] = {}
-    campaigns_by_id: dict[int, RegistrationCampaign] = {}
+    active_campaigns_by_slug: dict[str, _CampaignMeta] = {}
+    campaigns_by_id: dict[int, _CampaignMeta] = {}
     campaign_family_ids: dict[int, Any] = {}
-    for campaign in RegistrationCampaign.objects.order_by("id"):
-        campaigns_by_id[campaign.id] = campaign
-        if campaign.current_course_id is not None:
-            promoted = cohorts_by_id.get(campaign.current_course_id)
-            if promoted is not None:
-                campaign.current_course = promoted
-            fam_id = promoted.course_id if promoted is not None else None
-        else:
-            fam_id = None
+    for (
+        camp_id,
+        slug,
+        title,
+        current_course_id,
+        is_active,
+        edition_label,
+        requires_approval,
+    ) in RegistrationCampaign.objects.order_by("id").values_list(
+        "id",
+        "slug",
+        "title",
+        "current_course_id",
+        "is_active",
+        "edition_label",
+        "requires_approval",
+    ):
+        promoted = cohorts_by_id.get(current_course_id) if current_course_id is not None else None
+        fam_id = promoted.course_id if promoted is not None else None
         if fam_id is None:
-            fam_id = url_family_by_slug.get(campaign.slug) or family_ids_by_slug.get(campaign.slug)
-        campaign_family_ids[campaign.id] = fam_id
-        if campaign.is_active:
-            active_campaigns_by_slug.setdefault(campaign.slug, campaign)
+            fam_id = url_family_by_slug.get(slug) or family_ids_by_slug.get(slug)
+        campaign_meta = _CampaignMeta(
+            id=camp_id,
+            pk=camp_id,
+            slug=slug,
+            title=title,
+            current_course_id=current_course_id,
+            current_course=promoted,
+            is_active=bool(is_active),
+            edition_label=edition_label,
+            requires_approval=bool(requires_approval),
+        )
+        campaigns_by_id[camp_id] = campaign_meta
+        campaign_family_ids[camp_id] = fam_id
+        if campaign_meta.is_active:
+            active_campaigns_by_slug.setdefault(slug, campaign_meta)
 
     self_paced_family_ids = frozenset(
         c.course_id
@@ -461,6 +630,7 @@ def _load_learner_activity(
     need_units: bool,
     need_lessons: bool,
     need_slack: bool,
+    need_profile: bool = False,
     warm_state: Any = None,
 ) -> _LearnerActivity:
     """Fetch all required per-member activity flags in at most one SQL statement."""
@@ -471,6 +641,7 @@ def _load_learner_activity(
     read_unit_ids: set[int] = set()
     read_lessons_by_module: dict[int, int] = {}
     slack_joined: bool | None = None
+    profile_complete: bool | None = None
 
     if warm_state is not None:
         if need_hw:
@@ -562,6 +733,43 @@ def _load_learner_activity(
             .values_list("_kind", "_val", "_flag")
         )
 
+    if need_profile:
+        if LearnerProfile.user.field.remote_field.is_cached(user):
+            cached_profile = learner_profile_for(user)
+            if cached_profile is None:
+                profile_complete = bool(
+                    profile_field_default("certificate_name")
+                    and profile_field_default("country")
+                    and profile_field_default("registration_role")
+                )
+            else:
+                profile_complete = bool(
+                    cached_profile.certificate_name
+                    and cached_profile.country
+                    and cached_profile.registration_role
+                )
+            need_profile = False
+        else:
+            profile_complete = bool(
+                profile_field_default("certificate_name")
+                and profile_field_default("country")
+                and profile_field_default("registration_role")
+            )
+            branches.append(
+                LearnerProfile.objects.filter(user=user)
+                .exclude(certificate_name__isnull=True)
+                .exclude(certificate_name="")
+                .exclude(country="")
+                .exclude(registration_role="")
+                .order_by()
+                .annotate(
+                    _kind=Value(6, output_field=IntegerField()),
+                    _val=Value(1, output_field=IntegerField()),
+                    _flag=Value(1, output_field=IntegerField()),
+                )
+                .values_list("_kind", "_val", "_flag")
+            )
+
     if branches:
         combined = branches[0] if len(branches) == 1 else branches[0].union(*branches[1:], all=True)
         for kind, item_id, flag in combined:
@@ -579,6 +787,8 @@ def _load_learner_activity(
                 read_lessons_by_module[mid] = read_lessons_by_module.get(mid, 0) + 1
             elif kind == 5:
                 slack_joined = True
+            elif kind == 6:
+                profile_complete = True
 
     return _LearnerActivity(
         submitted_hw_ids=submitted_hw_ids,
@@ -587,6 +797,7 @@ def _load_learner_activity(
         read_unit_ids=read_unit_ids,
         read_lessons_by_module=read_lessons_by_module,
         slack_joined=slack_joined,
+        profile_complete=profile_complete,
     )
 
 
@@ -724,8 +935,10 @@ def _my_cohorts_from_viewer(
     for r in resolved_registrations:
         if not r.course_id or r.course_id in by_id or is_open_application(r):
             continue
-        loaded_cohort = r._state.fields_cache.get("course")
-        if isinstance(loaded_cohort, Cohort) and "course" in loaded_cohort._state.fields_cache:
+        loaded_cohort = r._state.fields_cache.get("course") if hasattr(r, "_state") else r.course
+        if loaded_cohort is not None and (
+            not isinstance(loaded_cohort, Cohort) or "course" in loaded_cohort._state.fields_cache
+        ):
             by_id[r.course_id] = loaded_cohort
         else:
             missing_ids.add(r.course_id)
@@ -1280,6 +1493,7 @@ def checklist_items(
     *,
     has_cohorts: bool | None = None,
     slack_joined: bool | None = None,
+    profile_complete: bool | None = None,
 ) -> list[ChecklistItem]:
     from courses.views.cohort_setup import has_joined_or_requested_slack, slack_join_url
 
@@ -1293,7 +1507,12 @@ def checklist_items(
         slack_complete = slack_joined
     else:
         slack_complete = has_joined_or_requested_slack(user)
-    profile_complete = profile_is_complete(user)
+    if dismissals.get(CHECKLIST_SKIP_PROFILE):
+        resolved_profile_complete = True
+    elif profile_complete is not None:
+        resolved_profile_complete = profile_complete
+    else:
+        resolved_profile_complete = profile_is_complete(user)
 
     # Slack is the last item (owner 2026-12-09).
     items = [
@@ -1316,7 +1535,7 @@ def checklist_items(
             ),
             action_label="Add your details",
             action_url=reverse("account_welcome"),
-            complete=profile_complete or bool(dismissals.get(CHECKLIST_SKIP_PROFILE)),
+            complete=resolved_profile_complete or bool(dismissals.get(CHECKLIST_SKIP_PROFILE)),
             skip_key=CHECKLIST_SKIP_PROFILE,
         ),
         ChecklistItem(
@@ -1332,10 +1551,38 @@ def checklist_items(
     return items
 
 
+def _as_unconfirmed_registration(row: Any) -> CourseRegistration:
+    if isinstance(row, CourseRegistration):
+        return row
+    reg = CourseRegistration(
+        id=row.id,
+        campaign_id=row.campaign_id,
+        course_id=row.course_id,
+        user_id=row.user_id,
+        email_normalized=row.email_normalized,
+        email_confirmed=False,
+        status=row.status,
+        rollover=row.rollover,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        rolled_over_at=row.rolled_over_at,
+    )
+    campaign = row.campaign
+    if isinstance(campaign, RegistrationCampaign):
+        reg.campaign = campaign
+    elif campaign is not None:
+        reg.campaign = RegistrationCampaign(
+            id=campaign.id,
+            slug=campaign.slug,
+            title=campaign.title,
+        )
+    return reg
+
+
 def _unconfirmed_registrations(
     user,
     *,
-    registrations: list[CourseRegistration] | None = None,
+    registrations: list[Any] | None = None,
 ) -> list[CourseRegistration]:
     """The viewer's unconfirmed registrations, newest first.
 
@@ -1347,7 +1594,9 @@ def _unconfirmed_registrations(
     from core.request_cache import current_memo
 
     if registrations is not None and normalized_user_email(user):
-        rows = [row for row in registrations if not row.email_confirmed]
+        rows = [
+            _as_unconfirmed_registration(row) for row in registrations if not row.email_confirmed
+        ]
         rows.sort(key=lambda row: row.created_at, reverse=True)
         return rows
     if current_memo() is not None and normalized_user_email(user):
@@ -1453,8 +1702,8 @@ def _load_member_enrollments_and_registrations(
         )
     )
 
-    enrollments: list[Enrollment] = []
-    registrations: list[CourseRegistration] = []
+    enrollments: list[Any] = []
+    registrations: list[Any] = []
     missing_cohort_ids: set[int] = set()
     missing_campaign_ids: set[int] = set()
 
@@ -1474,48 +1723,48 @@ def _load_member_enrollments_and_registrations(
         rolled_over_at,
     ) in enroll_branch.union(reg_branch, all=True):
         if kind == 1:
-            enrollment = Enrollment(
-                id=row_id,
-                student_id=user.pk,
-                course_id=course_id,
-                total_score=total_score,
-                certificate_url=certificate_url or "",
-            )
-            enrollment.student = user
             cohort = catalogue.cohorts_by_id.get(course_id)
-            if cohort is not None:
-                enrollment.course = cohort
-            else:
+            if cohort is None:
                 missing_cohort_ids.add(course_id)
-            enrollments.append(enrollment)
+            enrollments.append(
+                _MemberEnrollment(
+                    id=row_id,
+                    pk=row_id,
+                    student_id=user.pk,
+                    course_id=course_id,
+                    course=cohort,
+                    total_score=total_score,
+                    certificate_url=certificate_url or "",
+                )
+            )
         else:
             cid = course_id or None
-            reg = CourseRegistration(
-                id=row_id,
-                campaign_id=campaign_id,
-                course_id=cid,
-                user_id=user.pk,
-                email_normalized=email_normalized or "",
-                email_confirmed=bool(email_confirmed),
-                status=status,
-                rollover=bool(rollover),
-                created_at=created_at,
-                updated_at=updated_at,
-                rolled_over_at=rolled_over_at,
-            )
-            reg.user = user
             campaign = catalogue.campaigns_by_id.get(campaign_id)
-            if campaign is not None:
-                reg.campaign = campaign
-            else:
+            if campaign is None:
                 missing_campaign_ids.add(campaign_id)
+            cohort = None
             if cid is not None:
                 cohort = catalogue.cohorts_by_id.get(cid)
-                if cohort is not None:
-                    reg.course = cohort
-                else:
+                if cohort is None:
                     missing_cohort_ids.add(cid)
-            registrations.append(reg)
+            registrations.append(
+                _MemberRegistration(
+                    id=row_id,
+                    pk=row_id,
+                    campaign_id=campaign_id,
+                    campaign=campaign,
+                    course_id=cid,
+                    course=cohort,
+                    user_id=user.pk,
+                    email_normalized=email_normalized or "",
+                    email_confirmed=bool(email_confirmed),
+                    status=status,
+                    rollover=bool(rollover),
+                    created_at=created_at,
+                    updated_at=updated_at,
+                    rolled_over_at=rolled_over_at,
+                )
+            )
 
     if missing_cohort_ids:
         extra_cohorts = {
@@ -1610,6 +1859,7 @@ def _member_context(request) -> dict:
         for c in active_cohorts
     )
     need_slack = not bool(dismissals.get(CHECKLIST_SKIP_SLACK))
+    need_profile = not bool(dismissals.get(CHECKLIST_SKIP_PROFILE))
 
     activity = _load_learner_activity(
         user,
@@ -1618,6 +1868,7 @@ def _member_context(request) -> dict:
         need_units=need_units,
         need_lessons=need_lessons,
         need_slack=need_slack,
+        need_profile=need_profile,
         warm_state=warm_state,
     )
 
@@ -1721,6 +1972,7 @@ def _member_context(request) -> dict:
         dismissals,
         has_cohorts=bool(cohorts or applications),
         slack_joined=activity.slack_joined,
+        profile_complete=activity.profile_complete,
     )
     checklist_complete = all(item.complete for item in checklist)
     checklist_dismissed = bool(dismissals.get(CHECKLIST_DISMISSED))
