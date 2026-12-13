@@ -1,0 +1,142 @@
+"""Query and cache budgets for the operator event admin reads.
+
+``GET /api/v1/admin/events`` used to fan out per event (intake cc786590:
+810 statements for 200 rows); the Q&A resolution additionally pinned every
+list to the primary through ``using="default"``.  These tests pin the fixed
+statement count and the read-router path for the list.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+from community_base.events.models import Event
+from django.contrib.auth import get_user_model
+from django.db import connection, router
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
+from core.models import Sponsor
+from event_qna.models import EventQnaSession
+from event_registrants.models import EventOperatorConfig
+from events import queries as event_queries
+from events.queries import admin_qna_links
+from events.sponsors import set_event_sponsors
+from events.tests.cohort_fixtures import make_event
+from management_auth.constants import DEFAULT_CREDENTIAL_LIFETIME, DIGEST_ALGORITHM, DIGEST_VERSION
+from management_auth.models import APICredential, APIPrincipal
+from management_auth.rate_counters import clear_all as clear_management_rate_counters
+from management_auth.services import create_principal
+from management_auth.tokens import encode_secret, generate_token
+from test_support.course_catalog import make_cohort, make_family
+
+
+def _operator_headers(username: str, scopes: list[str]) -> dict[str, str]:
+    operator = get_user_model().objects.create_user(
+        username=username, email=f"{username}@dtcdev.click", password="pw"
+    )
+    set_single_studio_role(operator, "event_operator")
+    principal = create_principal(
+        kind=APIPrincipal.Kind.HUMAN,
+        name=username,
+        identity_snapshot=username,
+        user=operator,
+        created_by=operator,
+    )
+    group = operator.groups.first()
+    assert group is not None
+    principal.permissions.set(group.permissions.all())
+    generated = generate_token()
+    APICredential.objects.create(
+        principal=principal,
+        name="budget-token",
+        prefix=generated.prefix,
+        digest_algorithm=DIGEST_ALGORITHM,
+        digest_version=DIGEST_VERSION,
+        secret_digest=encode_secret(generated.secret),
+        scopes=scopes,
+        expires_at=timezone.now() + DEFAULT_CREDENTIAL_LIFETIME,
+        created_by=operator,
+    )
+    return {"Authorization": f"Bearer {generated.raw}"}
+
+
+def make_rich_event(family, cohort, sponsor, index: int):
+    from events.cohorts import set_event_cohort
+
+    event = make_event(f"Rich Budget Event {index}", days=3 + index)
+    EventOperatorConfig.objects.get_or_create(event=event)
+    set_event_sponsors(event, [sponsor.key])
+    set_event_cohort(event, f"{family.slug}/{cohort.identifier}", hosts_qna=index == 1)
+    EventQnaSession.objects.update_or_create(
+        event=event, defaults={"state": EventQnaSession.State.OPEN}
+    )
+    return event
+
+
+class AdminEventListBudgetTests(TestCase):
+    def setUp(self) -> None:
+        synchronize_studio_roles()
+        self.auth = _operator_headers(
+            "event-budget-op", ["events.manage.list", "events.manage.detail"]
+        )
+        Event.objects.all().delete()
+        family = make_family("budget-family", "Family")
+        cohort = make_cohort(family, 2027)
+        sponsor = Sponsor.objects.create(
+            key="budget-acme",
+            name="Acme",
+            url="https://acme.test",
+            lifecycle=Sponsor.Lifecycle.ACTIVE,
+            source="studio",
+        )
+        self.family, self.cohort, self.sponsor = family, cohort, sponsor
+
+    def rich(self, count: int) -> None:
+        for index in range(count):
+            make_rich_event(self.family, self.cohort, self.sponsor, index)
+
+    def measured_list(self, **params) -> tuple[int, dict]:
+        clear_management_rate_counters()
+        # Warm the credential stamp, the settings cache and the verified
+        # marker so the measurement is the steady state.
+        self.client.get("/api/v1/admin/events", params, headers=self.auth)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/api/v1/admin/events", params, headers=self.auth)
+        self.assertEqual(response.status_code, 200, response.content)
+        return len(queries), response.json()
+
+    def test_rich_list_stays_nine_statements(self) -> None:
+        self.rich(3)
+
+        statements, body = self.measured_list(limit=200)
+
+        self.assertEqual(len(body["items"]), 3)
+        # Four auth reads plus five service reads (events, speaker links,
+        # sponsor links, sponsor assignments, Q&A rooms); no per-event growth.
+        self.assertLessEqual(statements, 9)
+
+    def test_statement_count_does_not_grow_with_the_number_of_events(self) -> None:
+        self.rich(1)
+        one, _ = self.measured_list(limit=200)
+        self.rich(2)
+        three, _ = self.measured_list(limit=200)
+        self.assertEqual(three, one)
+
+    def test_qna_batch_reads_through_the_read_router(self) -> None:
+        self.rich(2)
+        events = list(Event.objects.order_by("pk")[:2])
+        seen: dict[str, object] = {}
+
+        real = event_queries.resolve_qna_rooms
+
+        def spy(items, *, using):
+            seen["using"] = using
+            return real(items, using=using)
+
+        with patch.object(event_queries, "resolve_qna_rooms", spy):
+            links = admin_qna_links(events)
+        self.assertEqual(seen["using"], router.db_for_read(Event))
+        self.assertEqual(set(links), {event.pk for event in events})

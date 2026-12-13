@@ -52,7 +52,13 @@ from core.ttl_cache import SharedTTLCache, TieredTTLCache
 from event_registrants.models import EventOperatorConfig
 from event_registrants.models import EventRegistration as ProviderRegistration
 
-from .cohorts import cohort_entry
+from .cohorts import (
+    QnaLink,
+    _attendee_link,
+    cohort_entry,
+    resolve_qna_room,
+    resolve_qna_rooms,
+)
 from .identity import (
     EventIdentityNotFound,
     decode_display_tags,
@@ -86,7 +92,6 @@ def _referral_rule_record(event: Event) -> dict[str, int] | None:
 
 def series_entry(event: Event) -> dict[str, Any] | None:
     """Public summary of the active EventSeries an event belongs to, or None."""
-
     series = event.event_series
     if series is None or not series.is_active:
         return None
@@ -99,6 +104,40 @@ def series_entry(event: Event) -> dict[str, Any] | None:
         "visibility": series.visibility,
         "is_hidden": series.visibility == VISIBILITY_HIDDEN,
     }
+
+
+def _qna_using() -> str:
+    """The database alias Q&A resolution reads through.
+
+    ``events.cohorts.public_qna_links`` pins to ``"default"`` (the primary in
+    production); the admin list serves dozens of polls a day from automation,
+    so these helpers route through the read router instead -- the standby on a
+    safe ``GET`` that has not written, the primary otherwise.
+    """
+
+    from django.db import router
+
+    return router.db_for_read(Event)
+
+
+def admin_qna_link(event: Event) -> QnaLink | None:
+    """One event's admin Q&A link, read through :func:`_qna_using`."""
+
+    return _attendee_link(event, resolve_qna_room(event, using=_qna_using()))
+
+
+def admin_qna_links(events: Iterable[Event]) -> dict[int, QnaLink | None]:
+    """Every event's admin Q&A link in one statement, read through :func:`_qna_using`.
+
+    The batch adapter for the admin list: the same fixed statement count as
+    ``events.cohorts.public_qna_links`` without its primary pin.
+    """
+
+    items = list(events)
+    if not items:
+        return {}
+    rooms = resolve_qna_rooms(items, using=_qna_using())
+    return {event.pk: _attendee_link(event, rooms[event.pk]) for event in items}
 
 
 def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:

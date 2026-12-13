@@ -62,6 +62,7 @@ from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 
+from core.db_router import caught_up_replica_reads
 from core.page_cache import coalesced_invalidations
 
 logger = logging.getLogger(__name__)
@@ -228,10 +229,13 @@ def signing_key(token: str):
     kid = jwt.get_unverified_header(token).get("kid")
     if not isinstance(kid, str) or not kid:
         raise jwt.InvalidTokenError("token names no signing key")
-    key = _key_for(cache.get(JWKS_CACHE_KEY), kid)
+    # One shared-cache read per verification: the set is a couple of KB and
+    # the hot path used to read it twice (miss, then "is it known" re-read).
+    cached = cache.get(JWKS_CACHE_KEY)
+    key = _key_for(cached, kid)
     if key is not None:
         return key
-    cached_set_known = cache.get(JWKS_CACHE_KEY) is not None
+    cached_set_known = cached is not None
     last_fetch = _last_jwks_fetch
     if (
         cached_set_known
@@ -296,8 +300,14 @@ def _iso(value) -> str | None:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ") if value else None
 
 
-def _state(source: ContentSource) -> dict[str, Any]:
-    latest = SyncLog.objects.filter(source=source).order_by("-started_at").first()
+_MISSING_LATEST: Any = object()
+
+
+def _state(source: ContentSource, latest: SyncLog | None | Any = _MISSING_LATEST) -> dict[str, Any]:
+    # ``latest`` is the newest log the caller already read (the GET reuses its
+    # reap signal below instead of reading the table twice per poll).
+    if latest is _MISSING_LATEST:
+        latest = SyncLog.objects.filter(source=source).order_by("-started_at").first()
     return {
         "source": source.slug,
         "repository": source.repo_name,
@@ -342,6 +352,20 @@ def _request_options(request: HttpRequest) -> tuple[str, bool, str | None]:
     return str(payload.get("source", "")), force, commit
 
 
+def _is_stale_running(latest: SyncLog | None) -> bool:
+    """Whether ``latest`` is a sync whose process died mid-run.
+
+    The same staleness test :func:`reap_interrupted_sync` applies, so the view
+    reaps exactly when a reap would find anything: a ``running`` newest log
+    older than ``STALE_AFTER_SECONDS``.  Any other newest state means no sync
+    this process started is still outstanding.
+    """
+
+    if latest is None or latest.status != SyncStatus.RUNNING or latest.started_at is None:
+        return False
+    return latest.started_at < timezone.now() - timedelta(seconds=STALE_AFTER_SECONDS)
+
+
 @csrf_exempt
 def content_sync(request: HttpRequest) -> JsonResponse:
     if request.method not in {"GET", "POST"}:
@@ -360,10 +384,23 @@ def content_sync(request: HttpRequest) -> JsonResponse:
     source = ContentSource.objects.filter(slug=slug).first()
     if source is None:
         return _error("source_not_found", 404)
-    # Reap before reporting, so the workflow sees a killed run as terminal.
-    reap_interrupted_sync(source.pk)
+    # The newest log doubles as the reap signal: a stale ``running`` newest
+    # log is a sync killed mid-run, reaped before reporting so the workflow
+    # sees a terminal state.  Any other newest state skips the reap's
+    # dead-check ``SELECT 1``, and the steady-state GET stays two reads.
+    # (An older orphan behind a newer terminal log waits for the next
+    # ``run_sync``, which always reaps before running; the workflow already
+    # sees the newer terminal state.)
+    latest = SyncLog.objects.filter(source=source).order_by("-started_at").first()
+    if _is_stale_running(latest):
+        reap_interrupted_sync(source.pk)
+        latest = _MISSING_LATEST
     if request.method == "GET":
-        return JsonResponse(_state(source))
+        # A reap just wrote on the primary; read the report from the standby
+        # again once it has replayed that write instead of paying a primary
+        # round trip for it.  Without a write this is a no-op.
+        with caught_up_replica_reads():
+            return JsonResponse(_state(source, latest))
 
     logger.info(
         "content sync CI trigger: source=%s force=%s commit=%s run_id=%s event=%s",
@@ -375,7 +412,12 @@ def content_sync(request: HttpRequest) -> JsonResponse:
     )
     requested_at = timezone.now()
     start_sync(source.pk, force, commit)
-    return JsonResponse({**_state(source), "requested_at": _iso(requested_at)}, status=202)
+    # Queuing the job wrote on the primary; the report reads from the standby
+    # again once it has replayed that write.  ``latest`` is still current:
+    # queueing changes no sync log.
+    with caught_up_replica_reads():
+        state = _state(source, latest)
+    return JsonResponse({**state, "requested_at": _iso(requested_at)}, status=202)
 
 
 _source_locks_guard = threading.Lock()

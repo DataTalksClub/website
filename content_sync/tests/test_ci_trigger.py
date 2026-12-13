@@ -22,7 +22,10 @@ from community_base.jobs.models import JobIntent
 from community_base.jobs.operations import run_due
 from cryptography.hazmat.primitives.asymmetric import rsa
 from django.conf import settings
+from django.core.cache import cache
+from django.db import connection
 from django.test import TestCase, TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -799,3 +802,83 @@ class GitHubSigningKeyCacheTests(TestCase):
             with self.assertRaises(ci_trigger.CITokenError) as caught:
                 ci_trigger.verify_token(token())
         self.assertEqual(caught.exception.code, "signing_key_unavailable")
+
+    def test_hot_verification_reads_the_shared_cache_once(self):
+        """The steady-state GET pays one shared-cache read for the signing key."""
+
+        with self.fetches(self.jwks(("k1", PRIVATE_KEY))):
+            ci_trigger.verify_token(token())
+        # Another worker: nothing in memory, the shared set is warm.
+        ci_trigger._last_jwks_fetch = None
+        reads = []
+
+        real_get = cache.get
+
+        def counting_get(key, *args, **kwargs):
+            if key == ci_trigger.JWKS_CACHE_KEY:
+                reads.append(key)
+            return real_get(key, *args, **kwargs)
+
+        with patch.object(cache, "get", counting_get):
+            ci_trigger.verify_token(token())
+        self.assertEqual(reads, [ci_trigger.JWKS_CACHE_KEY])
+
+
+class CITriggerQueryBudgetTests(TestCase):
+    """``GET /api/content-sync/ci/`` stays two reads with no dead check per poll."""
+
+    def setUp(self):
+        self.source, _ = ContentSource.objects.update_or_create(
+            slug="dtc-content",
+            defaults={
+                "repo_name": "DataTalksClub/content",
+                "webhook_secret": "synthetic",
+                "is_enabled": True,
+            },
+        )
+        patcher = patch.object(ci_trigger, "signing_key", return_value=PRIVATE_KEY.public_key())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.url = reverse("content-sync-ci")
+
+    def get(self):
+        return self.client.get(
+            self.url, {"source": "dtc-content"}, HTTP_AUTHORIZATION=f"Bearer {token()}"
+        )
+
+    def measured_get(self):
+        # Warm once so the measurement is the steady state, then count.
+        self.assertEqual(self.get().status_code, 200)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.get()
+        self.assertEqual(response.status_code, 200)
+        return response, len(queries)
+
+    def test_steady_get_is_two_statements(self):
+        SyncLog.objects.create(source=self.source, status=SyncStatus.SUCCESS)
+
+        _, statements = self.measured_get()
+
+        # The source row and its newest log; no reap dead-check ``SELECT 1``.
+        self.assertEqual(statements, 2)
+
+    def test_fresh_running_log_skips_the_reap_without_extra_statements(self):
+        log = SyncLog.objects.create(source=self.source, status=SyncStatus.RUNNING)
+
+        _, statements = self.measured_get()
+
+        self.assertEqual(statements, 2)
+        log.refresh_from_db()
+        self.assertEqual(log.status, SyncStatus.RUNNING)
+
+    def test_stale_running_newest_still_reaps_through_the_view(self):
+        log = SyncLog.objects.create(source=self.source, status=SyncStatus.RUNNING)
+        stale = timezone.now() - timedelta(seconds=ci_trigger.STALE_AFTER_SECONDS + 10)
+        SyncLog.objects.filter(pk=log.pk).update(started_at=stale)
+
+        response = self.get()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["latest_sync"]["status"], "failed")
+        log.refresh_from_db()
+        self.assertEqual(log.status, SyncStatus.FAILED)

@@ -45,8 +45,6 @@ from .cohorts import (
     cohort_entry,
     cohort_link,
     cohort_ref,
-    public_qna_link,
-    public_qna_links,
     set_event_cohort,
 )
 from .identity import (
@@ -76,6 +74,7 @@ from .pictures import (
     EventPictureRequired,
 )
 from .publication import EventNotPublishable, completeness_gaps, require_publishable
+from .queries import admin_qna_link, admin_qna_links
 from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries
 from .stream_location import effective_location
 
@@ -152,10 +151,11 @@ def _get_config(event: Event) -> EventOperatorConfig | None:
         return None
 
 
-def _public_url(event: Event) -> str:
+def _public_url(event: Event, origin: str | None = None) -> str:
     if event.public_id is None or not is_published(event):
         return ""
-    origin = get_str_setting("site.origin.canonical")
+    if origin is None:
+        origin = get_str_setting("site.origin.canonical")
     return f"{origin}/events/{event.public_id}/{event.slug}"
 
 
@@ -178,7 +178,8 @@ def admin_event_queryset() -> QuerySet[Event]:
     Intake cc786590: the list serialised each event with ~4 statements of its
     own (operator config, speakers, sponsors, Q&A room); an unfiltered list
     of 200 events ran 810 statements.  Q&A links come from
-    :func:`events.cohorts.public_qna_links`.
+    :func:`events.queries.admin_qna_links` (one statement through the read
+    router, not the primary-pinned ``events.cohorts.public_qna_links``).
     """
 
     return Event.objects.select_related(
@@ -236,7 +237,13 @@ def serialize_admin_event(
     *,
     include_registrations: bool = False,
     qna_link: QnaLink | None | object = _UNRESOLVED,
+    origin: str | None = None,
 ) -> dict[str, Any]:
+    # ``origin`` is the ``site.origin.canonical`` setting the caller already
+    # read: the list passes one value for every row instead of resolving the
+    # setting per event (40 lookups for a full page, one stamp check each).
+    if origin is None:
+        origin = get_str_setting("site.origin.canonical")
     event_type, season, episode = decode_event_tags(event.tags)
     display_tags = [
         tag
@@ -291,7 +298,7 @@ def serialize_admin_event(
         "public_path": (
             f"/events/{event.public_id}/{event.slug}" if event.public_id is not None else ""
         ),
-        "public_url": _public_url(event),
+        "public_url": _public_url(event, origin),
         "banner_url": _banner_url(event, config),
         "reminders_enabled": reminders_enabled,
         "reminder_intervals": reminder_intervals,
@@ -307,7 +314,7 @@ def serialize_admin_event(
         "cohort": cohort_entry(event),
         # The website Q&A room the public page links (derived, read-only):
         # the cohort's shared room or the event's own, "" when none is public.
-        **_qna_fields(event, qna_link),
+        **_qna_fields(event, qna_link, origin=origin),
         "published_at": _iso(event.published_at),
         "updated_at": _iso(event.updated_at),
     }
@@ -316,12 +323,18 @@ def serialize_admin_event(
     return payload
 
 
-def _qna_fields(event: Event, resolved: QnaLink | None | object = _UNRESOLVED) -> dict[str, Any]:
-    link = public_qna_link(event) if resolved is _UNRESOLVED else resolved
+def _qna_fields(
+    event: Event,
+    resolved: QnaLink | None | object = _UNRESOLVED,
+    *,
+    origin: str | None = None,
+) -> dict[str, Any]:
+    link = admin_qna_link(event) if resolved is _UNRESOLVED else resolved
     if not isinstance(link, QnaLink):
         return {"qna_url": "", "qna_shared": False}
-    origin = get_str_setting("site.origin.canonical").rstrip("/")
-    return {"qna_url": f"{origin}{link.path}", "qna_shared": link.shared}
+    if origin is None:
+        origin = get_str_setting("site.origin.canonical")
+    return {"qna_url": f"{origin.rstrip('/')}{link.path}", "qna_shared": link.shared}
 
 
 def _apply_cohort(event: Event, data: Mapping[str, Any]) -> None:
@@ -633,8 +646,14 @@ def list_events(
     events = list(qs[: limit + 1])
     has_more = len(events) > limit
     events = events[:limit]
-    qna_links = public_qna_links(events)
-    items = [serialize_admin_event(event, qna_link=qna_links[event.pk]) for event in events]
+    # One origin for every row (not one setting resolution per event), and one
+    # Q&A statement through the read router (not the primary-pinned helper).
+    origin = get_str_setting("site.origin.canonical")
+    qna_links = admin_qna_links(events)
+    items = [
+        serialize_admin_event(event, qna_link=qna_links[event.pk], origin=origin)
+        for event in events
+    ]
     return {"items": items, "total_count": len(items), "limit": limit, "has_more": has_more}
 
 

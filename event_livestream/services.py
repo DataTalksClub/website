@@ -139,15 +139,39 @@ def _row(event: Event, *, lock: bool = False) -> EventLivestream:
     return row
 
 
+def _row_for_event_ref(event_id: uuid.UUID | str) -> EventLivestream | None:
+    """The livestream row for ``event_id`` with its event, or ``None``.
+
+    One statement where :func:`get_livestream` used two (resolve the event,
+    then read its row): the row is what the read needs, and its event rides
+    along through ``select_related``.  The reference formats mirror
+    :func:`events.admin_services._resolve_event` (UUID, public id, slug); a
+    missing row falls back to :func:`_resolve`, which raises for unknown ids.
+    """
+
+    rows = EventLivestream.objects.select_related("event")
+    if isinstance(event_id, uuid.UUID):
+        return rows.filter(event__content_id=event_id).first()
+    if isinstance(event_id, int) or (isinstance(event_id, str) and event_id.isdigit()):
+        return rows.filter(event__public_id=int(event_id)).first()
+    if isinstance(event_id, str):
+        try:
+            parsed = uuid.UUID(event_id)
+        except ValueError:
+            return rows.filter(event__slug=event_id).first()
+        return rows.filter(event__content_id=parsed).first()
+    return None
+
+
 def get_livestream(
     payload: dict[str, Any] | None = None,
     *,
     event_id: uuid.UUID | str,
     context: ServiceContext | None = None,
 ) -> dict[str, Any]:
-    event = _resolve(event_id)
-    row = EventLivestream.objects.select_related("event").filter(event=event).first()
+    row = _row_for_event_ref(event_id)
     if row is None:
+        event = _resolve(event_id)
         row = EventLivestream(event=event)
     return {"livestream": serialize(row)}
 
