@@ -170,6 +170,65 @@ class SharedTTLCache[K: Hashable, V]:
         backend.set(entry_key, (generation, repr(key), value), self.ttl_seconds)
         return value
 
+    def get_many_or_compute(self, mapping: dict[K, Callable[[], V]]) -> dict[K, V]:
+        """Several keys of this cache in one round trip, computing the misses.
+
+        One ``get_many`` for the cache's generation and every entry (instead
+        of one per key), one batched write for the misses.  The backend fails
+        open: an outage computes every key without storing.
+        """
+
+        if not mapping:
+            return {}
+        backend = self._backend()
+        generation_key = self._generation_key()
+        entry_keys = {key: self._entry_key(key) for key in mapping}
+        try:
+            found = backend.get_many([generation_key, *entry_keys.values()])
+        except Exception:
+            return {key: compute() for key, compute in mapping.items()}
+        generation = found.get(generation_key) or ""
+        out: dict[K, V] = {}
+        missing: list[K] = []
+        for key in mapping:
+            entry = found.get(entry_keys[key])
+            if (
+                isinstance(entry, tuple)
+                and len(entry) == 3
+                and entry[0] == generation
+                and entry[1] == repr(key)
+            ):
+                out[key] = entry[2]
+            else:
+                missing.append(key)
+        for key in missing:
+            out[key] = mapping[key]()
+        built = {key: out[key] for key in missing}
+        if built:
+            try:
+                import pickle as _pickle
+
+                write = getattr(backend, "set_many_pickled", None)
+                items = {
+                    entry_keys[key]: (
+                        _pickle.dumps(
+                            (generation, repr(key), built[key]), _pickle.HIGHEST_PROTOCOL
+                        ),
+                        int(self.ttl_seconds),
+                    )
+                    for key in built
+                }
+                if callable(write):
+                    write(items)
+                else:
+                    backend.set_many(
+                        {entry_keys[key]: (generation, repr(key), built[key]) for key in built},
+                        self.ttl_seconds,
+                    )
+            except Exception:
+                pass
+        return out
+
     def clear(self) -> None:
         self._backend().set(self._generation_key(), uuid.uuid4().hex, _SHARED_GENERATION_TIMEOUT)
 

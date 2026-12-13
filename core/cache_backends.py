@@ -54,6 +54,33 @@ end
 return #KEYS
 """
 
+#: Sets only the keys that are absent (``SET ... NX EX``), returning one flag
+#: per key: one round trip for any number of seed writes, each with its own
+#: lifetime.  Generation seeding on a cold cache used to be one ``ADD`` round
+#: trip per missing token (six for the page cache); this is one ``EVAL``.
+_ADD_MANY_NX_SCRIPT = """
+local results = {}
+for index, key in ipairs(KEYS) do
+  if redis.call('SET', key, ARGV[2 * index - 1], 'EX', ARGV[2 * index], 'NX') then
+    results[index] = 1
+  else
+    results[index] = 0
+  end
+end
+return results
+"""
+
+#: The rolling-window recent-path mark in one command: the ``ZADD`` (newest
+#: visit wins), the trim of entries older than the window and the key expiry.
+#: The pipeline this replaces sent three commands (three ``cache_n`` reads);
+#: this is one ``EVAL`` and one round trip on the production link.
+_RECORD_RECENT_PATH_SCRIPT = """
+redis.call('ZADD', KEYS[1], 'GT', ARGV[1], ARGV[2])
+redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', ARGV[3])
+redis.call('EXPIRE', KEYS[1], ARGV[4])
+return 1
+"""
+
 
 class FailOpenRedisCache(RedisCache):
     """Django RedisCache that degrades cleanly to cache misses on Redis outage."""
@@ -170,16 +197,61 @@ class FailOpenRedisCache(RedisCache):
         except (RedisError, OSError) as exc:
             self._warn_outage("set_many_pickled", exc)
 
+    def add_many_nx(self, items: dict[str, tuple[Any, int]]) -> dict[str, bool]:
+        """Set only the absent ``{key: (value, seconds)}`` in one round trip.
+
+        One ``EVAL`` of ``SET ... NX EX`` per key (``_ADD_MANY_NX_SCRIPT``),
+        returning per key whether this caller won the seed.  Values go
+        through the backend's serializer, so a later ``get`` reads back
+        exactly what ``set``/``add`` would have stored.  A backend outage
+        reports every key as lost (``False``); the caller re-reads.
+        """
+
+        if not items:
+            return {}
+        namespaced: list[str] = []
+        arguments: list[Any] = []
+        ordered = list(items.items())
+        for key, (value, seconds) in ordered:
+            namespaced.append(self.make_and_validate_key(key))
+            try:
+                blob = cast(Any, self)._cache._serializer.dumps(value)
+            except Exception:
+                # Not serializable here: report lost; the caller re-reads.
+                blob = b""
+            arguments.extend((blob, max(1, int(seconds))))
+        try:
+            client = cast(Any, self)._cache.get_client(namespaced[0], write=True)
+            results = client.eval(_ADD_MANY_NX_SCRIPT, len(namespaced), *namespaced, *arguments)
+        except (RedisError, OSError) as exc:
+            self._warn_outage("add_many_nx", exc)
+            return {key: False for key, _ in ordered}
+        except Exception as exc:  # Serialization or client shape: fail open.
+            self._warn_outage("add_many_nx", exc)
+            return {key: False for key, _ in ordered}
+        try:
+            flags = list(results or [])
+        except TypeError:
+            flags = []
+        out: dict[str, bool] = {}
+        for index, (key, _) in enumerate(ordered):
+            out[key] = bool(flags[index]) if index < len(flags) else False
+        return out
+
     def record_recent_path(self, key: str, path: str, now: float, window: int) -> None:
         """Keep the latest visit time for each public path in a rolling window."""
-        key = self.make_and_validate_key(key)
+        namespaced = self.make_and_validate_key(key)
         try:
-            client = cast(Any, self)._cache.get_client(key, write=True)
-            with client.pipeline(transaction=False) as pipeline:
-                pipeline.zadd(key, {path: now}, gt=True)
-                pipeline.zremrangebyscore(key, "-inf", now - window)
-                pipeline.expire(key, window)
-                pipeline.execute()
+            client = cast(Any, self)._cache.get_client(namespaced, write=True)
+            client.eval(
+                _RECORD_RECENT_PATH_SCRIPT,
+                1,
+                namespaced,
+                repr(float(now)),
+                path,
+                repr(float(now) - float(window)),
+                int(window),
+            )
         except (RedisError, OSError) as exc:
             self._warn_outage("record_recent_path", exc)
 

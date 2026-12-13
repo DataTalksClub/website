@@ -519,20 +519,55 @@ def _seed_tokens(found: dict[str, Any], keys: list[str]) -> dict[str, str] | Non
     stamped entry misses the shared token.  Only the loser reads the token
     back: the winner already knows what it stored, so a cold cache costs one
     write per missing token and no second read (intake 633ca85c).
+
+    The missing tokens go out in one round trip (``add_many_nx``) instead of
+    one ``add`` each: a cold anonymous cache paid six sequential Redis round
+    trips here, about 90 ms on the production link.  Backends without the
+    batch primitive keep the per-key loop.
     """
 
     backend = _backend()
     tokens: dict[str, str] = {}
+    missing: list[str] = []
+    seeds: dict[str, str] = {}
     for key in keys:
         existing = found.get(key)
         if existing:
             tokens[key] = existing
             continue
-        seeded = _new_token()
-        if backend.add(key, seeded, _GENERATION_TTL_SECONDS):
-            tokens[key] = seeded
-            continue
-        stored = backend.get(key)
+        seeds[key] = _new_token()
+        missing.append(key)
+    if not missing:
+        return tokens
+    add_many = getattr(backend, "add_many_nx", None)
+    if callable(add_many):
+        try:
+            won = add_many({key: (seeds[key], _GENERATION_TTL_SECONDS) for key in missing})
+        except Exception:
+            won = {}
+        losers = [key for key in missing if not won.get(key, False)]
+        for key in missing:
+            if won.get(key, False):
+                tokens[key] = seeds[key]
+        if losers:
+            try:
+                refetched = backend.get_many(losers)
+            except Exception:  # A cache backend outage renders normally.
+                return None
+            for key in losers:
+                stored = refetched.get(key)
+                if not stored:
+                    return None
+                tokens[key] = stored
+        return tokens
+    for key in missing:
+        try:
+            if backend.add(key, seeds[key], _GENERATION_TTL_SECONDS):
+                tokens[key] = seeds[key]
+                continue
+            stored = backend.get(key)
+        except Exception:  # A cache backend outage renders normally.
+            return None
         if not stored:
             return None
         tokens[key] = stored
@@ -1806,6 +1841,29 @@ def _storable_response(response: HttpResponse) -> bool:
     return True
 
 
+def _restore_stolen(backend: Any, stolen: dict[str, tuple[bytes, int]]) -> None:
+    """Write stolen flush items back without the single-round-trip writer (tests)."""
+
+    import pickle as _pickle
+
+    by_ttl: dict[int, dict[str, Any]] = {}
+    for stolen_key, (blob, seconds) in stolen.items():
+        try:
+            by_ttl.setdefault(int(seconds), {})[stolen_key] = _pickle.loads(blob)
+        except Exception:
+            continue
+    for seconds, values in by_ttl.items():
+        try:
+            if len(values) == 1:
+                sole_key, sole_value = next(iter(values.items()))
+                backend.set(sole_key, sole_value, seconds)
+            else:
+                backend.set_many(values, seconds)
+        except Exception:  # A cache backend outage must never fail a page.
+            logger.warning("anonymous page cache store failed", exc_info=True)
+            return
+
+
 def store_response(
     key: str,
     response: HttpResponse,
@@ -1855,7 +1913,46 @@ def store_response(
     if ttl is None:
         ttl = PAGE_CACHE_TTL_SECONDS
     try:
-        _backend().set(key, entry, ttl)
+        backend = _backend()
+        stolen: dict[str, tuple[bytes, int]] = {}
+        try:
+            from core.shared_public_cache import take_flush_items
+
+            stolen = take_flush_items()
+        except Exception:
+            stolen = {}
+        pickled_write = getattr(backend, "set_many_pickled", None)
+        if stolen and callable(pickled_write):
+            # One round trip for the page and every shared value this request
+            # built (plus the grown manifest), instead of one write for the
+            # page now and one for the values when the request ends.
+            import pickle as _pickle
+
+            try:
+                items = dict(stolen)
+                items[key] = (_pickle.dumps(entry, _pickle.HIGHEST_PROTOCOL), ttl)
+                pickled_write(items)
+            except Exception:  # A cache backend outage must never fail a page.
+                logger.warning("anonymous page cache store failed", exc_info=True)
+                return
+        else:
+            if stolen:
+                # No single-round-trip writer (tests, local database cache):
+                # put the values back for the request-end write.
+                try:
+                    from core import shared_public_cache as _spc
+                    from core.request_cache import current_memo as _memo
+
+                    memo = _memo()
+                    state = memo.get(_spc._PREFETCH_MEMO_KEY) if memo is not None else None
+                    if isinstance(state, _spc._Prefetch):
+                        for stolen_key, stolen_value in stolen.items():
+                            state.pending.setdefault(stolen_key, stolen_value)
+                    else:
+                        _restore_stolen(backend, stolen)
+                except Exception:
+                    _restore_stolen(backend, stolen)
+            backend.set(key, entry, ttl)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("anonymous page cache store failed", exc_info=True)
         return

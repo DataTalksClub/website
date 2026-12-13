@@ -433,6 +433,39 @@ def _store(backend: Any, state: _Prefetch | None, key: str, value: Any, ttl: int
         logger.warning("shared public cache store failed key=%s", key, exc_info=True)
 
 
+def take_flush_items() -> dict[str, tuple[bytes, int]]:
+    """This request's buffered writes, cleared so the end callback writes nothing twice.
+
+    ``core.page_cache.store_response`` steals the built shared values (and the
+    grown manifest) and stores them together with the page entry in one round
+    trip, instead of one write for the page now and one for the values when
+    the request ends.  Values built after the steal buffer again and still go
+    out at request end.
+    """
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    state = memo.get(_PREFETCH_MEMO_KEY) if memo is not None else None
+    if not isinstance(state, _Prefetch):
+        return {}
+    items = dict(state.pending)
+    state.pending = {}
+    if state.dirty and state.manifest_key is not None:
+        kept = [template for template in state.templates if template in state.live]
+        manifest = {"keys": kept[:MANIFEST_MAX_KEYS]}
+        try:
+            items[state.manifest_key] = (
+                pickle.dumps(manifest, pickle.HIGHEST_PROTOCOL),
+                MANIFEST_TTL_SECONDS,
+            )
+        except Exception:  # Not picklable here: the end write reports it as before.
+            pass
+        else:
+            state.dirty = False
+    return items
+
+
 def _flush(backend: Any, state: _Prefetch) -> None:
     """Write the request's built values and, when it grew, its manifest: one round trip."""
 
@@ -460,6 +493,89 @@ def _flush(backend: Any, state: _Prefetch) -> None:
             backend.set_many(values, ttl)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("shared public cache flush failed", exc_info=True)
+
+
+#: Request-memo key for explicitly batch-prefetched ``prefetch=False`` values.
+#: Separate from the page's prefetch state (``_Prefetch``) so a gallery
+#: selection's values never join its manifest, and their builds keep the
+#: immediate store the gallery tests pin.
+_BATCH_MEMO_KEY = ("core.shared_public_cache", "batch")
+
+
+def _take_batched(key: str) -> Any:
+    """A batch-prefetched value for ``key``, handed out once, else ``_MISSING``."""
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    held = memo.get(_BATCH_MEMO_KEY) if memo is not None else None
+    if not held:
+        return _MISSING
+    return held.pop(key, _MISSING)
+
+
+def prefetch_shared_public_many(
+    specs: Iterable[
+        tuple[
+            str,
+            Iterable[Any],
+            str,
+            Callable[..., Any] | None,
+            tuple[str, ...] | None,
+            tuple[str, ...] | None,
+        ]
+    ],
+) -> None:
+    """Read several ``prefetch=False`` values for this request in one round trip.
+
+    Each spec is ``(name, parts, bucket, builder, families, own_generation)``
+    exactly as a later ``shared_public_value`` call would pass them (the
+    builder only fixes the value's scope, so any callable defined in the same
+    file keys the same).  The keys resolve with the request's memoized
+    generation (no round trip) and one ``get_many`` loads them; each later
+    ``shared_public_value`` for a listed key is served without its own ``GET``.
+    Listed templates never join the page's prefetch manifest: a gallery path
+    still carries many filter sets, and the next request (another selection)
+    must not fetch this one's values.  Outside a request this does nothing.
+    """
+
+    from core.request_cache import current_memo
+
+    items = list(specs)
+    if not items:
+        return
+    memo = current_memo()
+    if memo is None:
+        return
+    backend = _backend()
+    # The batch resolves keys with the request's memoized generation (no round
+    # trip); the page's manifest prefetch is untouched.
+    keys: list[str] = []
+    for name, parts, bucket, builder, families, own_generation in items:
+        scope = value_families(builder, families)
+        template = _key_template(name, parts, bucket, builder, scope, own_generation)
+        key = _resolve(template)
+        if key is None:
+            continue
+        held = memo.get(_BATCH_MEMO_KEY)
+        if isinstance(held, dict) and key in held:
+            continue
+        keys.append(key)
+    if not keys:
+        return
+    try:
+        from core.request_phases import shared_read
+
+        with shared_read():
+            found = backend.get_many(keys)
+    except Exception:  # An outage or an unreadable value: read one by one.
+        logger.warning("shared public cache batch prefetch failed", exc_info=True)
+        return
+    if not found:
+        return
+    held = memo.setdefault(_BATCH_MEMO_KEY, {})
+    for key, value in found.items():
+        held[key] = value
 
 
 def _audited_build[T](name: str, builder: Callable[[], T], families: tuple[str, ...] | None) -> T:
@@ -545,7 +661,32 @@ def shared_public_value[T](
     if key is None:
         return builder()
     backend = _backend()
-    state = _prefetch(backend) if prefetch else None
+    # ``prefetch=False`` values stay off the page's manifest entirely: they
+    # vary by the query string, so one path's list would otherwise fill with
+    # values the next request never reads.  They still ride an explicit batch
+    # prefetch (``prefetch_shared_public_many``) through a separate memo, and
+    # their builds are stored at once, exactly as before.
+    if not prefetch:
+        batched = _take_batched(key)
+        if batched is not _MISSING:
+            _note("hit")
+            return batched
+        try:
+            from core.request_phases import shared_read
+
+            with shared_read():
+                found = backend.get(key, _MISSING)
+        except Exception:  # An outage or a value that no longer unpickles: a miss.
+            logger.warning("shared public cache lookup failed name=%s", name, exc_info=True)
+            found = _MISSING
+        if found is not _MISSING:
+            _note("hit")
+            return found  # type: ignore[no-any-return]
+        _note("miss")
+        value = _audited_build(name, builder, scope)
+        _store(backend, None, key, value, ttl)
+        return value
+    state = _prefetch(backend)
     if state is not None:
         state.live.add(template)
     if state is not None and key in state.values:
@@ -556,7 +697,7 @@ def shared_public_value[T](
         # Built earlier in this request and not written yet: a fresh copy.
         _note("hit")
         return pickle.loads(state.pending[key][0])  # type: ignore[no-any-return]
-    found: Any = _MISSING
+    found = _MISSING
     if state is None or key not in state.manifest or key in state.consumed:
         try:
             from core.request_phases import shared_read

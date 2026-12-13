@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
+from unittest import mock
 from unittest.mock import patch
 
 from django.core.cache.backends.redis import RedisCache
@@ -149,6 +150,59 @@ class FailOpenRedisConnectionTests(SimpleTestCase):
         kwargs = self._connection_kwargs(health_check_interval=30)
         self.assertEqual(kwargs["health_check_interval"], 30)
         self.assertNotIn("retry", kwargs)
+
+
+class BatchWriterTests(SimpleTestCase):
+    """``add_many_nx`` and ``record_recent_path`` send one ``EVAL`` and fail open."""
+
+    def _backend(self) -> FailOpenRedisCache:
+        return FailOpenRedisCache("redis://127.0.0.1:1/0", {})
+
+    def test_add_many_nx_sets_only_absent_keys_in_one_eval(self) -> None:
+        import pickle
+
+        backend = self._backend()
+        client = mock.Mock()
+        client.eval.return_value = [1, 0]
+        with mock.patch.object(cast(Any, backend)._cache, "get_client", return_value=client):
+            won = backend.add_many_nx({"a": ("va", 60), "b": ("vb", 3600)})
+        self.assertEqual(won, {"a": True, "b": False})
+        client.eval.assert_called_once()
+        args = client.eval.call_args.args
+        self.assertEqual(args[1], 2)
+        self.assertEqual(
+            args[2:4],
+            (backend.make_and_validate_key("a"), backend.make_and_validate_key("b")),
+        )
+        # Values go through the backend serializer, so ``get`` reads them back.
+        serializer = cast(Any, backend)._cache._serializer
+        self.assertEqual(serializer.loads(args[4]), "va")
+        self.assertEqual(args[5], 60)
+        self.assertEqual(pickle.loads(args[6]), "vb")
+        self.assertEqual(args[7], 3600)
+
+    def test_add_many_nx_fails_open(self) -> None:
+        from redis.exceptions import ConnectionError as RedisConnectionError
+
+        backend = self._backend()
+        client = mock.Mock()
+        client.eval.side_effect = RedisConnectionError("down")
+        with mock.patch.object(cast(Any, backend)._cache, "get_client", return_value=client):
+            self.assertEqual(backend.add_many_nx({"a": ("v", 60)}), {"a": False})
+        self.assertEqual(backend.add_many_nx({}), {})
+
+    def test_record_recent_path_is_one_eval(self) -> None:
+        backend = self._backend()
+        client = mock.Mock()
+        with mock.patch.object(cast(Any, backend)._cache, "get_client", return_value=client):
+            backend.record_recent_path("recent-key", "/courses/projects", 1000.0, 86400)
+        client.eval.assert_called_once()
+        args = client.eval.call_args.args
+        self.assertEqual(args[1], 1)
+        self.assertEqual(args[2], backend.make_and_validate_key("recent-key"))
+        client.eval.side_effect = OSError("network unreachable")
+        with mock.patch.object(cast(Any, backend)._cache, "get_client", return_value=client):
+            backend.record_recent_path("recent-key", "/p", 1000.0, 86400)  # no exception
 
 
 class PageCacheRedisFailOpenTests(TestCase):

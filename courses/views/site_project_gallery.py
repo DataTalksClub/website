@@ -22,7 +22,7 @@ from core.page_cache import (
     PAGE_DEPENDENCIES_ATTR,
     PAGE_TTL_CAP_ATTR,
 )
-from core.shared_public_cache import shared_public_value
+from core.shared_public_cache import prefetch_shared_public_many, shared_public_value
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
     UNAVAILABLE_REPO_STATUSES,
@@ -1075,6 +1075,34 @@ def _render_gallery(
     # already 404s; an unknown cohort is dropped silently by the filter bar).
     selected_course = family.slug if family is not None else _one_query_value(request, "course")
 
+    if project is None and family is None and selected_course:
+        # The picked course's index and meta in one round trip instead of one
+        # ``GET`` each; the selection, keys and page prefetch later, once the
+        # filters and facets are known (``_prefetch_gallery_selection``).
+        try:
+            prefetch_shared_public_many(
+                [
+                    (
+                        "project-gallery-course-index",
+                        (selected_course,),
+                        "",
+                        _gallery_selectors,
+                        None,
+                        _COURSE_ROWS_GENERATION,
+                    ),
+                    (
+                        "project-gallery-course-meta",
+                        (selected_course,),
+                        "",
+                        _gallery_selectors,
+                        None,
+                        _COURSE_ROWS_GENERATION,
+                    ),
+                ]
+            )
+        except Exception:  # A cache outage must never fail the gallery.
+            pass
+
     # The facets are the same for every viewer: shared across workers and
     # viewers (signed-in requests bypass the anonymous page cache).  The site
     # gallery lists passed work only, so its course list comes from passed
@@ -1151,6 +1179,22 @@ def _render_gallery(
         scoped = all_public_submissions if cohort_picked else eligible_submissions
         facet_scope = scope_for_family(selected_course) if selected_course else ""
         facets = _facet_selection(request, facet_scope)
+        if project is None and filters.is_valid():
+            # One round trip for this selection's unprefetchable values instead
+            # of one ``GET`` each: the ordered selection (or primary keys) and
+            # the page below vary by the query string, so they stay off the
+            # page's prefetch manifest (``prefetch=False``) and were read one
+            # by one on every miss -- about half the gallery miss's Redis
+            # round trips on 12 Dec 2026.
+            _prefetch_gallery_selection(
+                selected_course=selected_course,
+                index_present=index is not None,
+                family=family,
+                cohort=cohort,
+                filters=filters,
+                facets=facets,
+                raw_page=request.GET.get("page"),
+            )
         indexed_pks = None
         if index is not None and filters.is_valid():
             indexed_pks, context["gallery_facet_filters"] = _index_selection(
@@ -1340,6 +1384,70 @@ def _gallery_selectors(filters) -> tuple:
     if filters.is_valid():
         return tuple(sorted((key, str(value)) for key, value in filters.cleaned_data.items()))
     return ("invalid",)
+
+
+def _prefetch_gallery_selection(
+    *,
+    selected_course: str,
+    index_present: bool,
+    family,
+    cohort,
+    filters,
+    facets: dict[str, str],
+    raw_page,
+) -> None:
+    """Fetch this selection's shared values in one round trip (no-op on failure).
+
+    Every spec mirrors a ``shared_public_value(..., prefetch=False)`` read the
+    render below makes (``_course_index``, ``_index_selection``,
+    ``_ordered_gallery_pks``, ``_shared_gallery_page``): same names, parts and
+    generations, with a same-file builder so the scope digest matches.  A key
+    the render never reads costs only its absence from one ``get_many``.
+    """
+
+    selectors = _gallery_selectors(filters)
+    sorted_facets = tuple(sorted(facets.items()))
+    family_part = family.pk if family is not None else ""
+    cohort_part = cohort.pk if cohort is not None else ""
+    page_part = "" if raw_page is None else str(raw_page)
+    specs: list[tuple] = []
+    # The course index and meta prefetched earlier, beside their reads.
+    if index_present and selected_course:
+        specs.append(
+            (
+                "project-gallery-selection",
+                (selected_course, selectors, sorted_facets),
+                "",
+                _gallery_selectors,
+                None,
+                _COURSE_ROWS_GENERATION,
+            )
+        )
+    else:
+        specs.append(
+            (
+                "project-gallery-pks",
+                (family_part, cohort_part, selectors, sorted_facets),
+                "",
+                _gallery_selectors,
+                None,
+                None,
+            )
+        )
+    specs.append(
+        (
+            "project-gallery-page",
+            (family_part, cohort_part, selectors, sorted_facets, page_part),
+            "",
+            _gallery_selectors,
+            None,
+            None,
+        )
+    )
+    try:
+        prefetch_shared_public_many(specs)
+    except Exception:  # A cache outage must never fail the gallery.
+        pass
 
 
 def _ordered_gallery_pks(
