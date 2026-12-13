@@ -12,7 +12,7 @@ from community_base.knowledge_base import sync as knowledge_base_sync
 from community_base.knowledge_base.models import SECTION_DOCS, KnowledgeBasePage
 from community_base.knowledge_base.sync import KnowledgeBaseSyncError
 from django.core.exceptions import ImproperlyConfigured
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils.html import escape as html_escape
 
 from content.docs_presentation import (
@@ -123,6 +123,38 @@ class DocsReadModelTests(TestCase):
         self.assertIn("sttl:docs-sync-stamp:generation", keys)
         self.assertIn("sttl:site-announcement:generation", keys)
         self.assertIn("sttl:site-primary-navigation:generation", keys)
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_docs_reuses_the_body_and_still_renders_the_signed_in_shell(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        from content import review_views
+        from content.templatetags.docs_fragments import _FRAGMENTS
+        from core.page_cache import KNOWLEDGE_BASE_FAMILY, invalidate_anonymous_page_cache
+
+        path = "/docs/courses/ai-dev-tools-zoomcamp/getting-started/"
+        user = get_user_model().objects.create_user(
+            username="docs-reader", email="docs-reader@example.invalid"
+        )
+        for clear in (review_views._cached_docs_detail.cache_clear, _FRAGMENTS.clear):
+            clear()
+            self.addCleanup(clear)
+        with patch.object(
+            review_views, "_read_docs_detail", wraps=review_views._read_docs_detail
+        ) as read:
+            anonymous = self.client.get(path)
+            self.client.force_login(user)
+            with patch.object(_FRAGMENTS, "set", wraps=_FRAGMENTS.set) as write_fragment:
+                signed_in = self.client.get(path)
+            read.assert_called_once_with(path)
+            write_fragment.assert_not_called()
+            invalidate_anonymous_page_cache(family=KNOWLEDGE_BASE_FAMILY)
+            self.assertContains(self.client.get(path), 'id="getting-started"')
+            self.assertEqual(read.call_count, 2)
+        self.assertContains(anonymous, 'id="getting-started"')
+        self.assertContains(signed_in, 'id="getting-started"')
+        self.assertNotContains(anonymous, 'data-authenticated="true"')
+        self.assertContains(signed_in, 'data-authenticated="true"')
 
     def test_docs_shared_stamp_changes_after_a_page_write(self) -> None:
         from content.docs_reader import _DOCS_STAMP_CACHE, docs_sync_stamp

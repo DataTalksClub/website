@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+from functools import lru_cache
+from time import monotonic
 from typing import Any
 
+from django.conf import settings
 from django.http import (
     FileResponse,
     Http404,
@@ -19,6 +22,7 @@ from django.views.decorators.http import require_safe
 
 from core.breadcrumbs import Trail, trail
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
+from core.page_cache import CONTENT_FAMILY, KNOWLEDGE_BASE_FAMILY, cache_generation
 from core.sensitive_query import has_sensitive_query_key
 
 from . import catalogue
@@ -41,6 +45,7 @@ from .docs_reader import (
     docs_navigation_tree,
     docs_parent,
     docs_sequential_navigation,
+    docs_sync_stamp,
 )
 from .docs_reader import (
     docs_page as published_docs_page,
@@ -58,7 +63,7 @@ from .faq_data import (
 )
 from .faq_search import FAQ_SEARCH_QUERY_MAX_CHARS, faq_search
 from .legacy_redirects import docs_retired_target
-from .topic_reading import articles_citing, topic_reading
+from .topic_reading import citing_articles
 from .tour_content import tour_page
 
 #: Route, not content: the page's own address is owned by the URL configuration,
@@ -153,13 +158,16 @@ def _stored_html(document: dict[str, Any]) -> tuple[str, tuple[dict[str, Any], .
 
 
 def _docs_detail_context(
-    document: dict[str, Any], rendered: str, headings: tuple[dict[str, Any], ...]
+    document: dict[str, Any],
+    heading_id: str,
+    rendered_body: str,
+    headings: tuple[dict[str, Any], ...],
 ) -> dict[str, Any]:
     previous, following = docs_sequential_navigation(document)
     public_path = str(document["public_path"])
     navigation = docs_navigation_tree()
-    heading_id, rendered_body = docs_body_without_primary_heading(rendered)
     guide_previous, guide_following = docs_guide_sequence(navigation, public_path)
+    guides = citing_articles(public_path)
     # The page's own sections, for the "on this page" list: the h1 is the title
     # above the article, not one of the places inside it.
     sections = tuple(heading for heading in headings if int(heading["level"]) > 1)
@@ -191,7 +199,11 @@ def _docs_detail_context(
         "docs_parent": docs_parent(document),
         # The blog guides that link this page: the docs source cannot link back
         # to every article that sends readers here.
-        "docs_guides": topic_reading(articles_citing(public_path)).articles,
+        "docs_guides": guides,
+        "docs_body_version": (
+            docs_sync_stamp(),
+            tuple((article["public_path"], article["title"]) for article in guides),
+        ),
         "docs_previous": previous,
         "docs_next": following,
         "docs_guide_previous": guide_previous,
@@ -208,29 +220,58 @@ def _docs_detail_context(
     }
 
 
-@require_safe
-def docs_page(request: HttpRequest, doc_path: str) -> HttpResponse:
+def _read_docs_detail(public_path: str) -> dict[str, Any]:
     from content.public_prefetch import prefetch_public_stamps
 
     prefetch_public_stamps()
+    document = published_docs_page(public_path)
+    if document is None:
+        raise Http404("Documentation page is unavailable.")
+    rendered, headings = _stored_html(document)
+    heading_id, rendered_body = docs_body_without_primary_heading(rendered)
+    return {
+        **_docs_detail_context(document, heading_id, rendered_body, headings),
+        "seo_title": docs_meta_title(document),
+        "seo_description": docs_meta_description(document, rendered_body),
+    }
+
+
+@lru_cache(maxsize=128)
+def _cached_docs_detail(public_path: str, generation: str, minute: int) -> dict[str, Any]:
+    # Keep one process-local copy of the public context. A sync changes
+    # the generation, and the minute bounds entries even if a writer
+    # bypasses signals or a read races standby replay.
+    return _read_docs_detail(public_path)
+
+
+@require_safe
+def docs_page(request: HttpRequest, doc_path: str) -> HttpResponse:
     public_path = f"/docs/{doc_path.lstrip('/')}"
     if not public_path.endswith("/"):
         public_path += "/"
-    document = published_docs_page(public_path)
-    if document is None:
+    generation = (
+        cache_generation((KNOWLEDGE_BASE_FAMILY, CONTENT_FAMILY))
+        if settings.ANONYMOUS_PAGE_CACHE_ENABLED
+        else None
+    )
+    try:
+        context = (
+            _cached_docs_detail(public_path, generation, int(monotonic() // 60))
+            if generation is not None
+            else _read_docs_detail(public_path)
+        )
+    except Http404:
         retired = docs_retired_target(doc_path)
         if retired is not None:
             return HttpResponsePermanentRedirect(retired)
-        raise Http404("Documentation page is unavailable.")
-    rendered, headings = _stored_html(document)
-    _heading_id, rendered_body = docs_body_without_primary_heading(rendered)
+        raise
     return _render(
         request,
-        "review/docs_detail.html",
-        path=document["public_path"],
-        title=docs_meta_title(document),
-        description=docs_meta_description(document, rendered_body),
-        context=_docs_detail_context(document, rendered, headings),
+        "review/docs_detail_cached.html",
+        path=context["docs"]["public_path"],
+        title=context["seo_title"],
+        description=context["seo_description"],
+        context=context,
     )
 
 

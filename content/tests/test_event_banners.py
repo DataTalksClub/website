@@ -105,7 +105,9 @@ class EventBannerPageTests(TestCase):
     def test_content_addressed_banner_url_and_immutable_serving(self) -> None:
         from unittest.mock import patch
 
-        from content.media_store import MediaStoreUnavailable
+        from django.core.cache import caches
+
+        from content.media_store import MediaStoreUnavailable, clear_original_cache, media_store
         from events.pictures import store_event_banner_object
         from test_support.event_pictures import TEST_EVENT_PICTURE
 
@@ -126,7 +128,17 @@ class EventBannerPageTests(TestCase):
             f"/{object_key}",
         )
 
-        resp = self.client.get(f"/{object_key}")
+        clear_original_cache()
+        caches["default"].clear()
+        self.addCleanup(clear_original_cache)
+        store = media_store()
+        with patch.object(store, "fetch", wraps=store.fetch) as fetch:
+            resp = self.client.get(f"/{object_key}")
+            clear_original_cache()  # A different worker can use the shared cache.
+            alias = self.client.get(f"/events/{event.public_id}/banner")
+        fetch.assert_called_once()
+        self.assertEqual(alias.status_code, 200)
+        self.assertEqual(alias.content, TEST_EVENT_PICTURE.data)
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.content, TEST_EVENT_PICTURE.data)
         self.assertEqual(resp["Content-Type"], TEST_EVENT_PICTURE.content_type)
@@ -135,10 +147,76 @@ class EventBannerPageTests(TestCase):
         missing = self.client.get(f"/images/events/banners/{event.public_id}/{'0' * 64}.png")
         self.assertEqual(missing.status_code, 404)
 
-        with patch(
-            "content.public_views.read_media_object",
-            side_effect=MediaStoreUnavailable("down"),
-        ):
+        clear_original_cache()
+        caches["default"].clear()
+        with patch.object(store, "fetch", side_effect=MediaStoreUnavailable("down")):
             outage = self.client.get(f"/{object_key}")
         self.assertEqual(outage.status_code, 502)
         self.assertEqual(outage["Cache-Control"], "no-store")
+
+    def test_banner_misses_skip_media_store_and_template(self) -> None:
+        from unittest.mock import patch
+
+        from django.test import RequestFactory
+
+        from content.public_views import event_banner
+
+        event = Event.objects.first()
+        assert event is not None
+        EventOperatorConfig.objects.filter(event=event).update(banner_object_key="")
+        request = RequestFactory().get(f"/events/{event.public_id}/banner")
+        with patch("content.public_views.media_store") as store:
+            with self.assertNumQueries(1):
+                self.assertEqual(
+                    event_banner(request, event_id=str(event.public_id)).status_code, 404
+                )
+            with self.assertNumQueries(0):
+                self.assertEqual(event_banner(request, event_id="9" * 100).status_code, 404)
+        store.assert_not_called()
+
+    def test_large_banner_uses_the_shared_disk_without_opening_the_store_again(self) -> None:
+        from hashlib import sha256
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        from django.test import RequestFactory, override_settings
+
+        from content.media_store import clear_original_cache, media_store
+        from content.public_views import event_banner
+        from events.pictures import banner_media_record
+
+        event = Event.objects.first()
+        assert event is not None
+        payload = b"banner" * 20_000
+        checksum = sha256(payload).hexdigest()
+        path = f"/images/events/banners/{event.public_id}/{checksum}.png"
+        content_type = "image/png"
+        EventOperatorConfig.objects.update_or_create(
+            event=event,
+            defaults={
+                "banner_object_key": path.lstrip("/"),
+                "banner_sha256": checksum,
+                "banner_content_type": content_type,
+            },
+        )
+        self.addCleanup(clear_original_cache)
+        store = media_store()
+        store.put(
+            banner_media_record(
+                object_key=path.lstrip("/"), sha256_hex=checksum, content_type=content_type
+            ),
+            payload,
+        )
+        request = RequestFactory().get(f"/events/{event.public_id}/banner")
+        with (
+            TemporaryDirectory(dir=REPOSITORY_ROOT / ".tmp") as directory,
+            override_settings(PUBLIC_MEDIA_DISK_TIER_ROOT=Path(directory)),
+            patch.object(store, "fetch", wraps=store.fetch) as fetch,
+        ):
+            self.assertEqual(event_banner(request, event_id=str(event.public_id)).content, payload)
+            fetch.assert_called_once()
+            clear_original_cache()
+            with patch("content.public_views.media_store") as open_store, self.assertNumQueries(1):
+                response = event_banner(request, event_id=str(event.public_id))
+            open_store.assert_not_called()
+        self.assertEqual(response.content, payload)

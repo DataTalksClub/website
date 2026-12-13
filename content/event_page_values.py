@@ -272,6 +272,9 @@ def ended_event_page(identity: Any, event_id: str) -> dict[str, Any] | None:
 
     def build() -> dict[str, Any] | None:
         from content.event_content import event_groups
+        from content.public_prefetch import prefetch_public_stamps
+
+        prefetch_public_stamps(event_detail=True)
 
         content_id = str(identity.content_id)
         grouped = _by_generation("event-groups", event_groups)
@@ -292,6 +295,35 @@ def ended_event_page(identity: Any, event_id: str) -> dict[str, Any] | None:
         parts=(identity.pk, event_id),
         families=EVENT_VALUE_FAMILIES,
         ttl=PAST_EVENT_VALUE_TTL_SECONDS,
+    )
+
+
+def live_event_page(identity: Any, event_id: str) -> dict[str, Any]:
+    """Share the composed event while tracking its start and live counts."""
+
+    from django.utils import timezone
+
+    from content.public_prefetch import prefetch_public_stamps
+    from content.public_views import _event_page_record
+    from events.lifecycle import time_status
+
+    now = timezone.now()
+    state = time_status(identity.start_datetime, identity.end_datetime, now)
+
+    def build() -> dict[str, Any]:
+        prefetch_public_stamps(event_detail=True)
+        event, event_state = _event_page_record(identity)
+        parts = event_page_parts(
+            identity, event, event_state, event_id, titles=host_titles(), held=True
+        )
+        return {**parts, "event_state": event_state}
+
+    return shared_public_value(
+        "event-page-live",
+        build,
+        parts=(identity.pk, event_id, state),
+        families=EVENT_VALUE_FAMILIES,
+        ttl=60,
     )
 
 

@@ -1,0 +1,3 @@
+{% extends "review/docs_detail.html" %}
+{% load docs_fragments %}
+{% block page_content %}{% docs_body_fragment %}{{ block.super }}{% enddocs_body_fragment %}{% endblock %}

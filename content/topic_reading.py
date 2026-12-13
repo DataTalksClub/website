@@ -120,6 +120,16 @@ def articles_citing(path: str) -> tuple[str, ...]:
     return _citations_index(catalogue.articles()).get(path.split("#", 1)[0].rstrip("/"), ())
 
 
+def citing_articles(path: str) -> tuple[dict[str, Any], ...]:
+    """Resolve article backlinks without loading the other reading catalogues."""
+
+    paths = dict.fromkeys(path.split("#", 1)[0] for path in articles_citing(path))
+    if not paths:
+        return ()
+    records = _articles_by_path()
+    return tuple(records[path] for path in paths if path in records)
+
+
 _articles_by_path_cache: tuple[tuple[dict[str, Any], ...], dict[str, dict[str, Any]]] | None = None
 _books_by_path_cache: tuple[tuple[dict[str, Any], ...], dict[str, dict[str, Any]]] | None = None
 

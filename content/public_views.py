@@ -56,13 +56,14 @@ from courses.models import (
 from events import registration as _event_registration
 from events.cohorts import attendee_qna_link, public_qna_link
 from events.identity import (
+    MAX_PUBLIC_ID,
     EventIdentityNotFound,
     canonical_detail_path,
     merged_canonical_path,
     redirect_for_supplied_slug,
     resolve_public_id,
 )
-from events.lifecycle import accepts_registrations
+from events.lifecycle import accepts_registrations, is_published
 from events.qna_links import render_native_qna_links
 from events.queries import (
     event_public_record,
@@ -85,10 +86,9 @@ from .event_content import (
 from .event_page_values import (
     ended_event_page,
     ended_event_qna_link,
-    event_page_parts,
     event_series_page_data,
     events_upcoming_hub_data,
-    host_titles,
+    live_event_page,
 )
 from .faq_data import faq_courses
 from .media_store import (
@@ -867,58 +867,28 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         return permanent_public_redirect(request, target=merged_path)
     if redirect_path is not None:
         return permanent_public_redirect(request, target=redirect_path)
-    # Batch the stamps into one round trip before any catalogue / event read
-    # (``content.public_prefetch``).  The page's shared-public values ride the
-    # page manifest's own batching (``core.shared_public_cache``); an explicit
-    # ``prefetch_shared_public_many`` here would only duplicate that fetch --
-    # ``shared_public_value`` consults the batch memo solely for
-    # ``prefetch=False`` values, of which this page reads exactly one.
-    prefetch_public_stamps()
-    # An event that is over reads its record, composed parts and Q&A link from
-    # the shared cache (``content.event_page_values``, intake fa3ac061); one
-    # that is ahead or under way composes them per request as before.
+    if not is_published(identity):
+        raise Http404
+    # Both lifecycle paths share their public composition across viewers. The
+    # builders batch catalogue stamps only when the composition needs a rebuild.
     parts = ended_event_page(identity, event_id)
     ended = parts is not None
-    if parts is not None:
-        event_state = parts["event_state"]
-        qna_link = ended_event_qna_link(identity)
-    else:
-        event, event_state = _event_page_record(identity)
-        # Host titles from the site-wide value and the speakers' profiles held
-        # per events/catalogue generation, as an ended event's builder reads
-        # them: no title statement or catalogue stamp checks per render.
-        parts = event_page_parts(
-            identity, event, event_state, event_id, titles=host_titles(), held=True
-        )
-        # A minute bucket keeps a standalone room from holding its upcoming
-        # link after the event ends (a new key also stays off the prefetch list).
-        qna_link = shared_public_value(
-            "event-qna-link",
-            lambda: public_qna_link(identity),
-            parts=(identity.pk,),
-            bucket=timezone.now().strftime("%Y-%m-%dT%H:%M"),
-            ttl=60,
-            prefetch=False,
-        )
+    if parts is None:
+        parts = live_event_page(identity, event_id)
+    event_state = parts["event_state"]
+    signed_in = request.user.is_authenticated
     studio_url = ""
-    if request.user.is_authenticated:
+    if signed_in and request.user.is_staff:
         from studio.auth import has_studio_capability
 
-        qna_link = attendee_qna_link(identity, user=request.user)
         if has_studio_capability(request, "events.identity.detail"):
             studio_url = reverse("studio:event-identity-detail", args=[identity.content_id])
     event = {**parts["event"]}
-    qna_url = qna_link.path if qna_link is not None else ""
-    event["description_html"] = render_native_qna_links(
-        event["description_html"], native_path=qna_url
-    )
     # The registration card: a signed-in member's is rendered here (their
     # pages never reach the shared cache); a signed-out browser's own state is
     # loaded from ``event_registration_card`` so this page stays the same for
     # every signed-out visitor (intake 7e1c92f6).
-    card = _registration_card_context(
-        request, identity, event, event_state, personal=request.user.is_authenticated
-    )
+    card = _registration_card_context(request, identity, event, event_state, personal=signed_in)
     event_registration_count_url = ""
     if event_state == "upcoming":
         event_registration_count_url = reverse("public-event-registration-count", args=[event_id])
@@ -932,6 +902,9 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         card["viewer_registered"]
         or (card["email_registration"] and not card["email_registration"]["pending"])
     )
+    show_qna = not ended and (event_state != "upcoming" or viewer_confirmed)
+    qna_link = _event_detail_qna(identity, event, user=request.user, ended=ended, show_qna=show_qna)
+    qna_url = qna_link.path if qna_link is not None else ""
     shown_event_location = parts["event_location"]
     if (
         shown_event_location
@@ -940,18 +913,11 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         and not viewer_confirmed
     ):
         shown_event_location = None
-    # Past events no longer need Q&A; upcoming events gate Q&A to registered attendees.
-    if ended:
-        shown_qna_url = ""
-    elif event_state == "upcoming":
-        shown_qna_url = qna_url if viewer_confirmed else ""
-    else:
-        shown_qna_url = qna_url
     # Past-event YouTube recordings require an account: hide the URL from signed-out
     # visitors (keeping the anonymous cached page free of recording links) and show a
     # sign-in prompt instead.
     has_gated_recording = False
-    if ended and not request.user.is_authenticated and event.get("links"):
+    if ended and not signed_in and event.get("links"):
         visible_links = []
         for link in event["links"]:
             if "youtu" in str(link.get("url") or "").lower():
@@ -979,7 +945,7 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
             "has_gated_recording": has_gated_recording,
             **card,
             "event_registration_count_url": event_registration_count_url,
-            "qna_url": shown_qna_url,
+            "qna_url": qna_url if show_qna else "",
             "qna_shared": bool(qna_link and qna_link.shared),
             "qna_cohort": bool(qna_link and qna_link.cohort_title),
             "event_studio_url": studio_url,
@@ -1024,6 +990,33 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         setattr(response, QUIET_RESPONSE_ATTR, True)
         setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
     return response
+
+
+def _event_detail_qna(identity, event: dict, *, user, ended: bool, show_qna: bool):
+    description = event["description_html"]
+    without_link = render_native_qna_links(description)
+    # A legacy description can still link to the room even when the sidebar
+    # doesn't. Resolve it only when one of those two places can use it.
+    if not show_qna and without_link == description:
+        return None
+    if user.is_authenticated:
+        link = attendee_qna_link(identity, user=user)
+    elif ended:
+        link = ended_event_qna_link(identity)
+    else:
+        link = shared_public_value(
+            "event-qna-link",
+            lambda: public_qna_link(identity),
+            parts=(identity.pk,),
+            bucket=timezone.now().strftime("%Y-%m-%dT%H:%M"),
+            ttl=60,
+            prefetch=False,
+        )
+    if without_link != description:
+        event["description_html"] = (
+            render_native_qna_links(description, native_path=link.path) if link else without_link
+        )
+    return link
 
 
 @require_safe
@@ -1092,37 +1085,29 @@ def _registration_card_context(
     # A signed-in visitor registers in one click with the account's address, so
     # the card needs to know whether that account already holds a seat.
     viewer_registered = False
+    email_registration = None
     if personal and event_state == "upcoming" and viewer.is_authenticated and viewer.email:
         from community_base.events.models import EventRegistration
         from django.db.models import Q
 
-        viewer_registered = EventRegistration.objects.filter(
-            Q(user=viewer) | Q(normalized_email=viewer.email.strip().lower()),
-            event=identity,
-            status=EventRegistration.Status.CONFIRMED,
-        ).exists()
-    # The email form's outcome for this browser: "pending" until the emailed
-    # link is followed, then "confirmed".
-    email_registration = None
-    if personal and event_state == "upcoming" and viewer.is_authenticated and viewer.email:
-        # A member whose address is not confirmed yet holds a pending seat
-        # until the emailed link is clicked (intake 223bd9d8): the card says
-        # so instead of offering the one-click form again.
-        if not viewer_registered:
-            from community_base.events.models import EventRegistration
-            from django.db.models import Q
-
-            waiting = (
-                EventRegistration.objects.filter(
-                    Q(user=viewer) | Q(normalized_email=viewer.email.strip().lower()),
-                    event=identity,
-                    status=EventRegistration.Status.PENDING_VERIFICATION,
-                )
-                .only("original_email")
-                .first()
+        confirmed = EventRegistration.Status.CONFIRMED
+        pending = EventRegistration.Status.PENDING_VERIFICATION
+        seats = list(
+            EventRegistration.objects.filter(
+                Q(user=viewer) | Q(normalized_email=viewer.email.strip().lower()),
+                event=identity,
+                status__in=(confirmed, pending),
             )
-            if waiting is not None:
-                email_registration = {"email": waiting.original_email, "pending": True}
+            .order_by("-created_at", "pk")
+            .values_list("status", "original_email")
+        )
+        viewer_registered = any(status == confirmed for status, _ in seats)
+        # A confirmed seat takes precedence when the account and its current
+        # address match different registrations.
+        if not viewer_registered:
+            waiting_email = next((email for status, email in seats if status == pending), None)
+            if waiting_email is not None:
+                email_registration = {"email": waiting_email, "pending": True}
     elif personal and not viewer.is_authenticated:
         from community_base.events.models import EventRegistration
 
@@ -1197,7 +1182,12 @@ def _registration_card_context(
         "account_ready": viewer.is_authenticated
         and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
         "newsletter_invalid": request.GET.get("registered") == "newsletter_required",
-        "event_asks_newsletter": _event_asks_newsletter(viewer),
+        "event_asks_newsletter": (
+            event_state == "upcoming"
+            and not viewer_registered
+            and not email_registration
+            and _event_asks_newsletter(viewer)
+        ),
         "newsletter_consent_optional": not _newsletter_consent_required(),
         # Email + password sign-in, next to the providers, as on the
         # login page.
@@ -1406,37 +1396,57 @@ def event_detail_slash_alias(request: HttpRequest, event_id: str, slug: str = ""
     return permanent_public_redirect(request, target=target)
 
 
-def _serve_banner_config(request: HttpRequest, config: Any, *, cache_control: str) -> HttpResponse:
+def _serve_banner_config(
+    request: HttpRequest, banner: tuple[str, str, str] | None, *, cache_control: str
+) -> HttpResponse:
+    from content import media_disk_tier
     from events.pictures import banner_media_record
 
+    if banner is None or not banner[0]:
+        response = HttpResponse(status=404)
+        response["Cache-Control"] = "max-age=0"
+        mark_cookie_independent(response)
+        return response
+    object_key, content_type, sha256_hex = banner
+    content_type = content_type or "image/png"
     record = banner_media_record(
-        object_key=config.banner_object_key,
-        content_type=config.banner_content_type or "image/png",
-        sha256_hex=config.banner_sha256,
+        object_key=object_key, content_type=content_type, sha256_hex=sha256_hex
     )
-    store = media_store()
     try:
-        payload = read_media_object(store, record)
-    except MediaStoreError as error:
-        _record_media_failure(request, store=store, record=record, error=error)
-        return _media_unavailable()
-    response = HttpResponse(payload, content_type=config.banner_content_type or "image/png")
+        payload = media_disk_tier.read_original(record_checksum(record))
+    except MediaStoreError:
+        payload = None
+    if payload is None:
+        store = media_store()
+        try:
+            payload = read_media_object_cached(store, record)
+        except MediaStoreError as error:
+            _record_media_failure(request, store=store, record=record, error=error)
+            return _media_unavailable()
+    response = HttpResponse(payload, content_type=content_type)
     response["Cache-Control"] = cache_control
+    mark_cookie_independent(response)
     return response
+
+
+_BANNER_FIELDS = ("banner_object_key", "banner_content_type", "banner_sha256")
 
 
 @_public_event_route
 def event_banner(request: HttpRequest, event_id: str) -> HttpResponse:
     from event_registrants.models import EventOperatorConfig
 
-    try:
-        identity = resolve_public_id(event_id)
-    except EventIdentityNotFound as exc:
-        raise Http404 from exc
-    config = EventOperatorConfig.objects.filter(event=identity).first()
-    if config is None or not config.banner_object_key:
-        raise Http404
-    return _serve_banner_config(request, config, cache_control=PUBLIC_SHORT_CACHE_CONTROL)
+    banner = None
+    limit = str(MAX_PUBLIC_ID)
+    if len(event_id) < len(limit) or (len(event_id) == len(limit) and event_id <= limit):
+        # Both sides of the join are indexed. The safe-request router chooses
+        # the standby while preserving a recent writer's primary pin.
+        banner = (
+            EventOperatorConfig.objects.filter(event__public_id=event_id)
+            .values_list(*_BANNER_FIELDS)
+            .first()
+        )
+    return _serve_banner_config(request, banner, cache_control=PUBLIC_SHORT_CACHE_CONTROL)
 
 
 @require_safe
@@ -1446,10 +1456,12 @@ def event_banner_object(request: HttpRequest, scope: str, filename: str) -> Http
     from event_registrants.models import EventOperatorConfig
 
     object_key = f"images/events/banners/{scope}/{filename}"
-    config = EventOperatorConfig.objects.filter(banner_object_key=object_key).first()
-    if config is None or not config.banner_object_key:
-        raise Http404
-    return _serve_banner_config(request, config, cache_control=media_variants.VARIANT_CACHE_CONTROL)
+    banner = (
+        EventOperatorConfig.objects.filter(banner_object_key=object_key)
+        .values_list(*_BANNER_FIELDS)
+        .first()
+    )
+    return _serve_banner_config(request, banner, cache_control=media_variants.VARIANT_CACHE_CONTROL)
 
 
 @_public_event_route

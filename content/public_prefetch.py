@@ -10,7 +10,7 @@ from core.ttl_cache import SharedTTLCache
 SharedRead = tuple[SharedTTLCache[Any, Any], Hashable]
 
 
-def _stamp_entries(path: str, *, editorial_only: bool) -> list[SharedRead]:
+def _stamp_entries(path: str, *, editorial_only: bool, event_detail: bool) -> list[SharedRead]:
     from content import catalogue
 
     entries: list[SharedRead] = [(catalogue._SYNCED_STAMPS_CACHE._shared, "all")]
@@ -30,7 +30,7 @@ def _stamp_entries(path: str, *, editorial_only: bool) -> list[SharedRead]:
             (_PUBLISHED_RECORDS_STAMP_CACHE._shared, "published"),
         )
     )
-    if not path.startswith("/people/"):
+    if not event_detail and not path.startswith("/people/"):
         from content import wiki_reader
 
         entries.append((wiki_reader._WIKI_STAMP_CACHE._shared, "wiki"))
@@ -62,7 +62,7 @@ def warm_prefetched_docs_chrome() -> None:
         public_primary_navigation()
 
 
-def prefetch_public_stamps(*, editorial_only: bool = False) -> None:
+def prefetch_public_stamps(*, editorial_only: bool = False, event_detail: bool = False) -> None:
     """Batch the shared reads needed before a public page renders."""
 
     from core.navigation import navigation_shared_read
@@ -75,7 +75,7 @@ def prefetch_public_stamps(*, editorial_only: bool = False) -> None:
         return
     memo[("content.public_prefetch", "stamps")] = True
     path = str(memo.get(READ_PATH_MEMO_KEY, ""))
-    entries = _stamp_entries(path, editorial_only=editorial_only)
+    entries = _stamp_entries(path, editorial_only=editorial_only, event_detail=event_detail)
     announcement = announcement_shared_read()
     navigation = navigation_shared_read()
     entries.extend(entry for entry in (announcement, navigation) if entry is not None)

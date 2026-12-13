@@ -157,10 +157,10 @@ class EventPageRenderCostTests(_EventPages):
         path = self._ended_event()["public_path"]
         first, cold_statements, recorder = self._miss(path)
         self.assertIn("event-page-ended", recorder.built)
-        self.assertIn("ended-event-qna-links", recorder.built)
+        self.assertNotIn("ended-event-qna-links", recorder.built)
         self.assertIn("event-host-titles", recorder.built)
         # A later miss (the page expired, or a family it does not read moved):
-        # the composed record and the Q&A link come from the shared cache.
+        # the composed record comes from the shared cache.
         invalidate_anonymous_page_cache(family=COURSES_FAMILY)
         invalidate_anonymous_page_cache(family=KNOWLEDGE_BASE_FAMILY)
         response, statements, recorder = self._miss(path)
@@ -256,12 +256,12 @@ class EventPageRenderCostTests(_EventPages):
         self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
         self.assertContains(response, "Principal Render Cost Engineer")
 
-    def test_an_upcoming_event_keeps_the_minute_link_and_the_hour(self) -> None:
+    def test_an_upcoming_event_skips_the_hidden_room_and_keeps_the_hour(self) -> None:
         path = self._create_event(timezone.now() + timedelta(days=5))
         _, _, recorder = self._miss(path)
         self.assertNotIn("event-page-ended", recorder.built)
-        self.assertIn("event-qna-link", recorder.built)
-        self.assertTrue(any(name == "event-qna-link" and bucket for name, bucket in recorder.keys))
+        self.assertIn("event-page-live", recorder.built)
+        self.assertNotIn("event-qna-link", recorder.built)
         self.assertEqual(recorder.page_ttls, [PAGE_CACHE_TTL_SECONDS])
 
     def test_a_running_event_keeps_the_minute_link_and_the_hour(self) -> None:
