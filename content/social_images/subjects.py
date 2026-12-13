@@ -28,7 +28,7 @@ from core.site_stats import SITE_STATS
 
 from .cards import CardPerson, SocialCard
 
-KINDS = ("event", "podcast", "course", "article", "series", "page")
+KINDS = ("event", "podcast", "course", "article", "series", "person", "page")
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent.parent / "core" / "static"
 _DEFAULT_COURSE_ILLUSTRATION = "core/illustrations/course-learning.webp"
@@ -98,10 +98,14 @@ def base_path(kind: str, key: str) -> str:
         return f"/blog/{key}/social"
     if kind == "series":
         return f"/series/{key}/social"
+    if kind == "person":
+        return f"/people/{key}/social.png"
     return f"/social/{key}"
 
 
 def image_path(kind: str, key: str, digest: str) -> str:
+    if kind == "person":
+        return f"/people/{key}/social.png"
     return f"{base_path(kind, key)}/{digest}.png"
 
 
@@ -416,6 +420,33 @@ def series_card_from_series(series: Any, events: Iterable[Mapping[str, Any]]) ->
     )
 
 
+def person_card_from_record(
+    record: Mapping[str, Any],
+    *,
+    portrait_loader: Callable[[dict[str, Any]], bytes | None] | None = None,
+) -> SocialCard:
+    """The card of a published person profile (``catalogue.people``)."""
+
+    from content.person_social import person_card_role, person_roles
+
+    data = dict(record)
+    slug = str(data.get("slug") or "").strip()
+    name = str(data.get("title") or "")
+    role = person_card_role(data, person_roles(data))
+    image_path_value = str(data.get("image_path") or "")
+    media_available = bool(data.get("media_available", bool(image_path_value)))
+    photo_ref, default_loader = _photo(image_path_value, media_available)
+    loader = (lambda: portrait_loader(data)) if portrait_loader is not None else default_loader
+    return SocialCard(
+        kind="person",
+        chip="Speaker",
+        title=name,
+        people=(CardPerson(name=name, photo_ref=photo_ref, load_photo=loader),),
+        people_line=role,
+        date_line=slug,
+    )
+
+
 def page_card(key: str) -> SocialCard | None:
     if key not in PAGES:
         return None
@@ -460,6 +491,11 @@ def card_for(kind: str, key: str) -> SocialCard | None:
             return None
         series, series_events = resolved
         return series_card_from_series(series, series_events)
+    if kind == "person":
+        from content import catalogue
+
+        record = catalogue.person(key)
+        return person_card_from_record(record) if record else None
     if kind == "page":
         return page_card(key)
     return None
@@ -502,6 +538,9 @@ def all_subjects() -> Iterable[tuple[str, str]]:
     for record in catalogue.articles():
         if record.get("slug") and article_uses_in_app_social_card(record):
             yield "article", str(record["slug"])
+    for record in catalogue.people():
+        if record.get("slug"):
+            yield "person", str(record["slug"])
 
 
 def shared_card_digest(kind: str, key: str) -> str | None:

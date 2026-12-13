@@ -897,3 +897,166 @@ class SocialImageCachingTests(_ReferenceData):
             self.assertEqual(second.status_code, 200)
             self.assertEqual(second.content, first.content)
             self.assertIn("render;dur=0,", second["Server-Timing"])
+
+    def test_person_social_card_persists_pregenerates_and_serves_cold_without_s3_or_pillow(
+        self,
+    ) -> None:
+        from django.db import connection
+        from django.test import override_settings
+        from django.test.utils import CaptureQueriesContext
+
+        from content.social_images.cards import PERSON_TEMPLATE_VERSION
+        from content.social_images.store import regenerate_missing
+
+        person = next(item for item in catalogue.people() if item.get("slug"))
+        slug = str(person["slug"])
+        path = f"/people/{slug}/social.png"
+
+        self.assertIn("person", subjects.KINDS)
+        self.assertIn(("person", slug), list(subjects.all_subjects()))
+        self.assertEqual(subjects.image_path("person", slug, "0" * 20), path)
+
+        with patch("content.media_store.read_media_object") as read_media:
+            card = subjects.card_for("person", slug)
+            assert card is not None
+            digest = card.digest()
+            read_media.assert_not_called()
+        self.assertEqual(card.template_version, PERSON_TEMPLATE_VERSION)
+
+        with patch(
+            "content.social_images.store.all_subjects",
+            return_value=[("person", slug)],
+        ):
+            first_run = regenerate_missing()
+            self.assertEqual(first_run, {"rendered": 1, "skipped": 0})
+            with patch("content.person_social.render_person_social_card") as draw:
+                second_run = regenerate_missing()
+                draw.assert_not_called()
+            self.assertEqual(second_run, {"rendered": 0, "skipped": 1})
+
+        row = SocialImage.objects.get(subject_kind="person", subject_key=slug)
+        self.assertEqual(row.digest, digest)
+        self.assertEqual(row.template_version, PERSON_TEMPLATE_VERSION)
+
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            # Simulate a content sync bumping CONTENT_FAMILY so the digest key misses.
+            page_cache.reset_page_cache_state()
+            with (
+                patch(
+                    "content.catalogue.person",
+                    side_effect=AssertionError("cold pregen person card must not scan catalogue"),
+                ),
+                patch(
+                    "content.public_views._person_portrait_bytes",
+                    side_effect=AssertionError("cold pregen person card must not fetch portrait"),
+                ),
+                patch(
+                    "content.person_social.render_person_social_card",
+                    side_effect=AssertionError("cold pregen person card must not render Pillow"),
+                ),
+                CaptureQueriesContext(connection) as cold_queries,
+            ):
+                cold = self.client.get(path)
+            self.assertEqual(cold.status_code, 200)
+            self.assertEqual(cold["Content-Type"], "image/png")
+            self.assertEqual(cold.content, bytes(row.image))
+            app_queries = [
+                q["sql"]
+                for q in cold_queries
+                if "django_anonymous_page_cache" not in q["sql"]
+                and "django_migrations" not in q["sql"]
+                and not q["sql"].startswith(("SAVEPOINT ", "RELEASE SAVEPOINT "))
+            ]
+            self.assertEqual(len(app_queries), 1, app_queries)
+            self.assertIn("content_socialimage", app_queries[0])
+
+            # Warm hit serves from digest cache + social-image:v1:<digest> with 0 app SQL.
+            with (
+                patch(
+                    "content.person_social.render_person_social_card",
+                    side_effect=AssertionError("warm person social card must not render"),
+                ),
+                CaptureQueriesContext(connection) as warm_queries,
+            ):
+                warm = self.client.get(path)
+            self.assertEqual(warm.status_code, 200)
+            self.assertEqual(warm.content, cold.content)
+            warm_app_queries = [
+                q["sql"]
+                for q in warm_queries
+                if "django_anonymous_page_cache" not in q["sql"]
+                and "django_migrations" not in q["sql"]
+                and not q["sql"].startswith(("SAVEPOINT ", "RELEASE SAVEPOINT "))
+            ]
+            self.assertEqual(len(warm_app_queries), 0, warm_app_queries)
+
+    def test_person_social_card_digest_tracks_slug_title_role_portrait_and_version(self) -> None:
+        base = {
+            "slug": "ada-lovelace",
+            "title": "Ada Lovelace",
+            "roles": ["speaker"],
+            "image_path": "",
+        }
+        d_base = subjects.person_card_from_record(base).digest()
+        self.assertNotEqual(
+            d_base,
+            subjects.person_card_from_record({**base, "slug": "other-slug"}).digest(),
+        )
+        self.assertNotEqual(
+            d_base,
+            subjects.person_card_from_record({**base, "title": "Ada Byron"}).digest(),
+        )
+        self.assertNotEqual(
+            d_base,
+            subjects.person_card_from_record({**base, "roles": ["guest"]}).digest(),
+        )
+        card_a = SocialCard(
+            kind="person",
+            chip="Speaker",
+            title="Ada Lovelace",
+            people=(CardPerson(name="Ada Lovelace", photo_ref="sha-a"),),
+            people_line="Speaker",
+            date_line="ada-lovelace",
+        )
+        card_b = SocialCard(
+            kind="person",
+            chip="Speaker",
+            title="Ada Lovelace",
+            people=(CardPerson(name="Ada Lovelace", photo_ref="sha-b"),),
+            people_line="Speaker",
+            date_line="ada-lovelace",
+        )
+        self.assertNotEqual(card_a.digest(), card_b.digest())
+
+    def test_person_social_card_unknown_slug_404_skips_catalogue_scan(self) -> None:
+        with patch(
+            "content.catalogue.person",
+            side_effect=AssertionError("unknown person slug must not load full catalogue"),
+        ):
+            response = self.client.get("/people/does-not-exist-anywhere/social.png")
+        self.assertEqual(response.status_code, 404)
+
+    def test_person_social_card_self_heals_when_stored_digest_is_replaced(self) -> None:
+        from django.test import override_settings
+
+        from content.social_images.store import _store
+
+        person = next(item for item in catalogue.people() if item.get("slug"))
+        slug = str(person["slug"])
+        path = f"/people/{slug}/social.png"
+
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            page_cache.reset_page_cache_state()
+            first = self.client.get(path)
+            self.assertEqual(first.status_code, 200)
+            old_row = SocialImage.objects.get(subject_kind="person", subject_key=slug)
+
+            updated_card = subjects.person_card_from_record(
+                {**dict(person), "title": "Updated Name"}
+            )
+            stored_new = _store("person", slug, updated_card, updated_card.digest())
+            self.assertNotEqual(stored_new.digest, old_row.digest)
+
+            healed = self.client.get(path)
+            self.assertEqual(healed.status_code, 200)
+            self.assertEqual(healed.content, stored_new.png)

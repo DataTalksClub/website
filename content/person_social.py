@@ -68,43 +68,104 @@ def person_roles(record: dict[str, Any]) -> tuple[str, ...]:
     )
 
 
+def _published_person_exists(slug: str) -> bool:
+    """Fast indexed check so unknown slugs do not load the full people catalogue."""
+
+    from content import catalogue
+    from content.models import SyncedDocument
+
+    return SyncedDocument.objects.filter(
+        source__slug=catalogue.PEOPLE_SOURCE_SLUG,
+        content_kind=catalogue.PEOPLE_KIND,
+        slug=slug,
+        is_published=True,
+    ).exists()
+
+
 def shared_person_social_card(
     slug: str,
     portrait_loader: Callable[[dict[str, Any]], bytes | None],
 ) -> bytes | None:
-    """Return the person's PNG social card from the shared cache, or ``None`` if unknown.
+    """Return the person's PNG social card from digest cache or ``SocialImage``.
 
-    Cached in ``CACHES["anonymous_pages"]`` under ``CONTENT_FAMILY`` so repeat
-    requests across workers serve the PNG bytes directly without loading the
-    people catalogue, fetching the portrait from media storage, or re-rendering
-    with Pillow.
+    Warm requests resolve the person's digest from ``CACHES["anonymous_pages"]``
+    (under ``CONTENT_FAMILY``) and read the PNG bytes from the digest-keyed
+    cache ``social-image:v1:<digest>`` with zero SQL, zero S3 portrait fetches,
+    and zero Pillow rendering.
+
+    Cold requests (after a content sync bumps ``CONTENT_FAMILY``) look up the
+    pre-generated ``content.SocialImage`` row by ``(subject_kind="person",
+    subject_key=slug)`` in a single indexed query and fall back to lazy
+    rendering and persistence only when no stored card exists yet.
     """
 
+    from content.social_images.cards import PERSON_TEMPLATE_VERSION
+    from content.social_images.store import (
+        get_or_render,
+        get_stored_by_digest,
+        get_stored_by_subject,
+    )
+    from content.social_images.subjects import person_card_from_record
     from core.page_cache import CONTENT_FAMILY
     from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 
-    def build() -> bytes:
+    resolved_png: bytes | None = None
+
+    def _lazy_render() -> tuple[str, bytes] | None:
         from content import catalogue
         from content.public_prefetch import prefetch_public_stamps
 
+        if not _published_person_exists(slug):
+            return None
         prefetch_public_stamps()
         person = catalogue.person(slug)
         if person is None:
-            return b""
-        return render_person_social_card(
-            name=str(person.get("title") or ""),
-            role=person_card_role(person, person_roles(person)),
-            portrait=portrait_loader(person),
-        )
+            return None
+        card = person_card_from_record(person, portrait_loader=portrait_loader)
+        stored = get_or_render("person", slug, card)
+        return stored.digest, stored.png
 
-    payload = shared_public_value(
-        "person-social-card",
+    def build() -> str:
+        nonlocal resolved_png
+        stored = get_stored_by_subject(
+            "person",
+            slug,
+            template_version=PERSON_TEMPLATE_VERSION,
+        )
+        if stored is not None:
+            resolved_png = stored.png
+            return stored.digest
+        rendered = _lazy_render()
+        if rendered is None:
+            return ""
+        digest, resolved_png = rendered
+        return digest
+
+    digest = shared_public_value(
+        "person-social-digest",
         build,
         parts=(slug,),
         families=(CONTENT_FAMILY,),
         ttl=CONTENT_VALUE_TTL_SECONDS,
     )
-    return payload or None
+    if not digest:
+        return None
+    if resolved_png is not None:
+        return resolved_png
+    stored = get_stored_by_digest(digest)
+    if stored is not None:
+        return stored.png
+    # Self-heal if the worker replaced this person's card while the digest key
+    # was still cached under the current CONTENT_FAMILY generation.
+    stored = get_stored_by_subject(
+        "person",
+        slug,
+        template_version=PERSON_TEMPLATE_VERSION,
+    )
+    if stored is not None:
+        return stored.png
+    rendered = _lazy_render()
+    return rendered[1] if rendered is not None else None
 
 
 def render_person_social_card(
