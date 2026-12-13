@@ -108,6 +108,16 @@ def _reads_of(queries: list[str], table: str) -> int:
     return sum(1 for sql in queries if f'FROM "{table}"' in sql)
 
 
+def _drop_local_ttl_caches() -> None:
+    """Expire process-local ``MonotonicTTLCache`` copies while keeping shared entries warm."""
+
+    from core import ttl_cache
+
+    for cached in list(ttl_cache._registered_caches):
+        if isinstance(cached, ttl_cache.MonotonicTTLCache):
+            cached.clear()
+
+
 class HomeworkStatsSharedCacheTests(HomeworkDetailViewTestBase):
     def setUp(self) -> None:
         super().setUp()
@@ -853,7 +863,8 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
         """
 
         self._anonymous_render()
-        _drop_process_caches()  # another worker: process copies gone, shared entries stay
+        _drop_process_caches()
+        _drop_local_ttl_caches()  # another worker: process copies gone, shared entries stay
 
         _, queries = self._anonymous_render()
 
@@ -893,3 +904,112 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
         self.assertEqual(primary, [])
         self.assertEqual(_app_queries(captured), [])
         self.assertEqual(second.content, first.content)
+
+    def test_worker_cold_anonymous_miss_batches_homework_and_chrome_in_one_default_round_trip(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        Project.objects.create(
+            course=self.cohort_2026,
+            slug="unplaced-capstone",
+            title="Capstone",
+            submission_due_date=timezone.now() + timedelta(days=14),
+            peer_review_due_date=timezone.now() + timedelta(days=21),
+            state=ProjectState.COLLECTING_SUBMISSIONS.value,
+        )
+        self._anonymous_render()
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        default_backend = caches["default"]
+        anon_backend = caches["anonymous_pages"]
+        default_calls: list[list[str]] = []
+        original_get_many = default_backend.get_many
+
+        def spy_get_many(keys: Any, *args: Any, **kwargs: Any) -> Any:
+            default_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch.object(default_backend, "get_many", spy_get_many),
+            mock.patch.object(anon_backend, "get_many") as anon_get_many,
+            mock.patch.object(anon_backend, "get") as anon_get,
+            primary_routing() as primary,
+        ):
+            _, queries = self._anonymous_render()
+
+        self.assertEqual(queries, [])
+        self.assertEqual(primary, [])
+        self.assertEqual(len(default_calls), 1, default_calls)
+        batched = default_calls[0]
+        self.assertTrue(any("homework_page_objects" in key for key in batched), batched)
+        self.assertTrue(any("site-announcement" in key for key in batched), batched)
+        self.assertTrue(any("site-primary-navigation" in key for key in batched), batched)
+        anon_get_many.assert_not_called()
+        anon_get.assert_not_called()
+
+    def test_worker_cold_signed_in_render_batches_homework_learner_state_and_chrome(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        from courses.models import DeliveryMode
+
+        Cohort.objects.create(
+            course=self.course,
+            slug="llm-zoomcamp-self-paced-extra",
+            title="LLM Zoomcamp Self-Paced",
+            identifier="self-paced-2029",
+            year=2029,
+            curriculum_format="shared",
+            delivery_mode=DeliveryMode.SELF_PACED,
+        )
+        Project.objects.create(
+            course=self.cohort_2026,
+            slug="unplaced-capstone",
+            title="Capstone",
+            submission_due_date=timezone.now() + timedelta(days=14),
+            peer_review_due_date=timezone.now() + timedelta(days=21),
+            state=ProjectState.COLLECTING_SUBMISSIONS.value,
+        )
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+        self.client.get(self.homework_url())
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        default_backend = caches["default"]
+        anon_backend = caches["anonymous_pages"]
+        default_calls: list[list[str]] = []
+        original_get_many = default_backend.get_many
+
+        def spy_get_many(keys: Any, *args: Any, **kwargs: Any) -> Any:
+            default_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch.object(default_backend, "get_many", spy_get_many),
+            mock.patch.object(anon_backend, "get_many") as anon_get_many,
+            mock.patch.object(anon_backend, "get") as anon_get,
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(self.homework_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        queries = [
+            sql
+            for sql in _app_queries(captured)
+            if 'FROM "accounts_user"' not in sql and 'FROM "django_session"' not in sql
+        ]
+        self.assertEqual(queries, [])
+        self.assertEqual(len(default_calls), 1, default_calls)
+        batched = default_calls[0]
+        self.assertTrue(any("homework_page_objects" in key for key in batched), batched)
+        self.assertTrue(any("learner-state:" in key for key in batched), batched)
+        self.assertTrue(any("site-announcement" in key for key in batched), batched)
+        self.assertTrue(any("site-primary-navigation" in key for key in batched), batched)
+        anon_get_many.assert_not_called()
+        anon_get.assert_not_called()
