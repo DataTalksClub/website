@@ -44,10 +44,12 @@ def dismiss_home_item(request: HttpRequest) -> HttpResponse:
         return HttpResponseBadRequest("Unknown dismissal key.")
 
     user = request.user
-    dismissals = dict(user.home_dismissals or {})
-    dismissals[key] = True
-    user.home_dismissals = dismissals
-    user.save(update_fields=["home_dismissals"])
+    existing = user.home_dismissals or {}
+    if existing.get(key) is not True:
+        dismissals = dict(existing)
+        dismissals[key] = True
+        user.home_dismissals = dismissals
+        user.save(update_fields=["home_dismissals"])
 
     target = request.POST.get("redirect_to", "home")
     if target not in REDIRECT_TARGETS:

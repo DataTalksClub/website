@@ -112,6 +112,7 @@ def welcome(request):
                     request.user,
                     subscribe=form.cleaned_data["newsletter"],
                     already_confirmed=email_already_confirmed,
+                    defer_confirmation_mail=True,
                 )
                 if state == STATE_PENDING:
                     remember_verification_sent(

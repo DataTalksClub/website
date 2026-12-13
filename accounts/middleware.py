@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import lru_cache
 
 from django.contrib.auth import HASH_SESSION_KEY, SESSION_KEY
 from django.contrib.auth.models import AnonymousUser
@@ -118,9 +119,20 @@ class PassiveTimezoneRejectionMiddleware:
         return self.get_response(request)
 
 
-def _timezone_preference_path(request: HttpRequest) -> str | None:
+@lru_cache(maxsize=8)
+def _cached_timezone_preference_path(urlconf: str | None) -> str | None:
     try:
-        return reverse("update_timezone_preference", urlconf=getattr(request, "urlconf", None))
+        return reverse("update_timezone_preference", urlconf=urlconf)
     except NoReverseMatch:
         # A URL configuration without the route (some test fixtures).
+        return None
+
+
+def _timezone_preference_path(request: HttpRequest) -> str | None:
+    urlconf = getattr(request, "urlconf", None)
+    if urlconf is None or isinstance(urlconf, str):
+        return _cached_timezone_preference_path(urlconf)
+    try:
+        return reverse("update_timezone_preference", urlconf=urlconf)
+    except NoReverseMatch:
         return None

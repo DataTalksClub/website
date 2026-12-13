@@ -34,6 +34,8 @@ SIGNUP_ONBOARDING_SOURCE = "signup onboarding"
 CONFIRM_PURPOSE = "newsletter-confirm"
 CONFIRM_SALT = "accounts.newsletter-confirm"
 CONFIRM_MAX_AGE_SECONDS = 7 * 24 * 3600
+CONFIRM_MAIL_HANDLER = "accounts.newsletter_confirm_mail"
+CONFIRM_MAIL_MAX_ATTEMPTS = 10
 
 STATE_ACTIVE = "active"
 STATE_PENDING = "pending"
@@ -153,6 +155,38 @@ def resend_signup_confirmation(user, *, now=None) -> bool:
     return True
 
 
+def _queue_confirmation_mail(user, now) -> None:
+    """Queue ``newsletter-confirm`` as one durable job inside the caller's transaction.
+
+    Inline ``send_package_mail`` spends ~10 primary statements (delivery check,
+    template publication, operational settings, savepoint-wrapped job intent
+    and delivery insert); deferring it to a single ``INSERT ... ON CONFLICT``
+    job keeps the welcome POST lean and submits the email off-request.
+    """
+
+    from courses.services.registration_flow import insert_job_intent_once
+
+    key = f"newsletter-confirm-mail:{user.pk}:{int(now.timestamp() * 1_000_000)}"
+    insert_job_intent_once(
+        CONFIRM_MAIL_HANDLER,
+        key,
+        {"user_id": user.pk},
+        max_attempts=CONFIRM_MAIL_MAX_ATTEMPTS,
+    )
+
+
+def send_pending_signup_confirmation(user_id: int) -> str:
+    """Job handler body: send the pending ``newsletter-confirm`` email off-request."""
+
+    from accounts.models import User
+
+    user = User.objects.filter(pk=user_id).first()
+    if user is None or newsletter_state(user) != STATE_PENDING or not (user.email or "").strip():
+        return "skipped"
+    _send_confirmation(user)
+    return "sent"
+
+
 def record_signup_email_choice(
     user,
     *,
@@ -160,6 +194,7 @@ def record_signup_email_choice(
     now=None,
     source: str = SIGNUP_ONBOARDING_SOURCE,
     already_confirmed: bool | None = None,
+    defer_confirmation_mail: bool = False,
 ) -> str:
     """Apply the onboarding (or settings) box; return the resulting state.
 
@@ -170,6 +205,10 @@ def record_signup_email_choice(
     :func:`email_signup_already_confirmed` read, so a form that must ask can
     check before its first write (standby) instead of after it (primary);
     ``None`` computes it here, as before.
+
+    ``defer_confirmation_mail`` queues ``newsletter-confirm`` through one
+    durable job in the same transaction as ``user.save()`` so the request
+    avoids inline package-mail primary round trips.
     """
 
     now = now or timezone.now()
@@ -193,11 +232,20 @@ def record_signup_email_choice(
         if already_confirmed:
             _activate(user, now, source)
         else:
+            if newsletter_state(user) == STATE_PENDING and user.newsletter_consent_source == source:
+                return STATE_PENDING
             user.newsletter_subscribed = False
             user.newsletter_confirmation_sent_at = now
             user.newsletter_consent_source = source
             user.newsletter_consent_version = ""
             user.newsletter_consented_at = None
+            if defer_confirmation_mail:
+                from django.db import transaction
+
+                with transaction.atomic():
+                    user.save(update_fields=list(_FIELDS))
+                    _queue_confirmation_mail(user, now)
+                return newsletter_state(user)
             _send_confirmation(user)
     user.save(update_fields=list(_FIELDS))
     # Only an active (confirmed) consent reaches Relay; pending never does.
@@ -281,6 +329,39 @@ class NewsletterConfirmError(ValueError):
         self.code = code
 
 
+def _queue_confirmed_registration_contacts(registration_ids: list[int]) -> None:
+    """Queue ``registration-contacts`` jobs for confirmed registrations in one transaction.
+
+    Uses ``insert_job_intent_once`` (one ``INSERT ... ON CONFLICT`` per
+    registration in a single transaction) instead of calling
+    ``queue_registration_contacts`` in a loop (which spent six primary
+    statements and its own transaction per registration).
+    """
+
+    from django.db import transaction
+
+    from courses.services.registration_contacts import (
+        HANDLER,
+        MAX_ATTEMPTS,
+        report_contacts_failure,
+    )
+    from courses.services.registration_flow import insert_job_intent_once
+
+    try:
+        with transaction.atomic():
+            for registration_id in registration_ids:
+                key = f"registration-contacts:{registration_id}:newsletter-confirmed"
+                insert_job_intent_once(
+                    HANDLER,
+                    key,
+                    {"registration_id": registration_id},
+                    max_attempts=MAX_ATTEMPTS,
+                )
+    except Exception as error:
+        for registration_id in registration_ids:
+            report_contacts_failure(registration_id, error)
+
+
 def confirm_from_token(token: str, now=None):
     """Activate the subscription a confirm link names; return the user."""
 
@@ -296,16 +377,21 @@ def confirm_from_token(token: str, now=None):
     if user is None or (user.email or "").lower() != payload.get("e"):
         raise NewsletterConfirmError("invalid")
     if not user.newsletter_subscribed:
+        from courses.models.cohort import CourseRegistration
+
+        # Pure read before the first write: on GET /accounts/newsletter/confirm/
+        # this rides the local standby instead of adding a primary round trip
+        # after ``user.save()``.
+        registration_ids = list(
+            CourseRegistration.objects.filter(user=user, email_confirmed=True).values_list(
+                "pk", flat=True
+            )
+        )
         _activate(user, now or timezone.now())
         user.save(update_fields=list(_FIELDS))
         _push_if_active(user)
-        from courses.models.cohort import CourseRegistration
-        from courses.services.registration_contacts import queue_registration_contacts
-
-        for registration_id in CourseRegistration.objects.filter(
-            user=user, email_confirmed=True
-        ).values_list("pk", flat=True):
-            queue_registration_contacts(registration_id, stage="newsletter-confirmed")
+        if registration_ids:
+            _queue_confirmed_registration_contacts(registration_ids)
     return user
 
 

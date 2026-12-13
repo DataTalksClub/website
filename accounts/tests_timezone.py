@@ -189,6 +189,21 @@ class AccountTimezonePreferenceTestCase(AccountCourseTestCase):
     def test_timezone_route_reads_the_standby_until_it_writes(self):
         self.assertIn("update_timezone_preference", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
 
+    def test_saving_unchanged_timezone_performs_no_write_or_pin(self):
+        self.user.preferred_timezone = "Europe/Berlin"
+        self.user.save(update_fields=["preferred_timezone"])
+        self.client.force_login(self.user)
+        self.client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+
+        with CaptureQueriesContext(connections["default"]) as captured:
+            response = self.post_timezone_preference({"timezone": "Europe/Berlin"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["timezone"], "Europe/Berlin")
+        sql = [query["sql"] for query in captured.captured_queries]
+        self.assertFalse(any(stmt.startswith('UPDATE "accounts_user"') for stmt in sql), sql)
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
 
 class LegacyTimezoneAliasTests(SimpleTestCase):
     def test_every_alias_target_loads(self):
