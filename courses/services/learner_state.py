@@ -31,8 +31,10 @@ logger = logging.getLogger(__name__)
 LEARNER_STATE_VERSION = 1
 #: Seconds a built value is served; the backstop for writes that send no
 #: signal and get no explicit bump.  Every covered write bumps the reader's
-#: stamps at once (and again on commit), so the TTL is only a safety net.
-LEARNER_STATE_TTL_SECONDS = 60
+#: stamps at once (and again on commit), so the TTL is only a safety net --
+#: ten minutes keeps the value warm while a learner reads a lesson, course
+#: landing or project brief between clicks.
+LEARNER_STATE_TTL_SECONDS = 600
 #: Stamp keys outlive any entry; a lost stamp only costs one miss.
 _LEARNER_STAMP_TIMEOUT = 7 * 24 * 3600
 _KEY_PREFIX = "learner-state"
@@ -347,6 +349,25 @@ def _build_state(user: Any, email: str) -> LearnerState:
         )
         for row in Enrollment.objects.filter(student=user)
         .select_related("course", "course__course")
+        .only(
+            "id",
+            "course_id",
+            "total_score",
+            "certificate_url",
+            "disable_learning_in_public",
+            "course__id",
+            "course__course_id",
+            "course__delivery_mode",
+            "course__visible",
+            "course__year",
+            "course__identifier",
+            "course__start_date",
+            "course__end_date",
+            "course__finished",
+            "course__slug",
+            "course__course__id",
+            "course__course__slug",
+        )
         .order_by("-course__year", "-course_id")
     )
     registrations = tuple(
@@ -381,13 +402,60 @@ def _build_state(user: Any, email: str) -> LearnerState:
             Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
         )
         .select_related("campaign", "course", "course__course")
+        .only(
+            "id",
+            "user_id",
+            "campaign_id",
+            "course_id",
+            "status",
+            "email_confirmed",
+            "email",
+            "email_normalized",
+            "accepted_newsletter",
+            "referred_by_id",
+            "created_at",
+            "updated_at",
+            "rollover",
+            "course__id",
+            "course__course_id",
+            "course__slug",
+            "course__title",
+            "course__identifier",
+            "course__requires_registration_approval",
+            "course__course__id",
+            "course__course__slug",
+            "campaign__id",
+            "campaign__slug",
+            "campaign__title",
+            "campaign__current_course_id",
+            "campaign__requires_approval",
+        )
         .order_by("-updated_at", "-pk")
     )
     invite_code = InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
     slack_joined = _read_slack_flag(user)
     submissions: dict[int, SubmissionSnapshot] = {}
     answers: dict[int, tuple[AnswerSnapshot, ...]] = {}
-    submission_rows = list(Submission.objects.filter(student=user).order_by("id"))
+    submission_rows = list(
+        Submission.objects.filter(student=user)
+        .only(
+            "id",
+            "homework_id",
+            "student_id",
+            "submitted_at",
+            "total_score",
+            "questions_score",
+            "faq_score",
+            "learning_in_public_score",
+            "homework_link",
+            "time_spent_lectures",
+            "time_spent_homework",
+            "problems_comments",
+            "faq_contribution_url",
+            "learning_in_public_links",
+        )
+        .order_by("id")
+    )
     for row in submission_rows:
         submissions.setdefault(
             row.homework_id,
@@ -410,9 +478,11 @@ def _build_state(user: Any, email: str) -> LearnerState:
         )
     if submission_rows:
         by_submission: dict[int, list[AnswerSnapshot]] = {}
-        for answer in Answer.objects.filter(
-            submission__in=[row.pk for row in submission_rows]
-        ).order_by("id"):
+        for answer in (
+            Answer.objects.filter(submission__in=[row.pk for row in submission_rows])
+            .only("id", "submission_id", "question_id", "answer_text", "is_correct")
+            .order_by("id")
+        ):
             by_submission.setdefault(answer.submission_id, []).append(
                 AnswerSnapshot(
                     question_id=answer.question_id,
@@ -430,7 +500,18 @@ def _build_state(user: Any, email: str) -> LearnerState:
             passed=row.passed,
             volunteer_review_only=row.volunteer_review_only,
         )
-        for row in ProjectSubmission.objects.filter(student=user).order_by("id")
+        for row in (
+            ProjectSubmission.objects.filter(student=user)
+            .only(
+                "id",
+                "project_id",
+                "submitted_at",
+                "total_score",
+                "passed",
+                "volunteer_review_only",
+            )
+            .order_by("id")
+        )
     }
     drafts = {
         row.assignment_key: DraftSnapshot(

@@ -159,16 +159,24 @@ def cohort_runs_today(cohort) -> bool:
     # Not started: nothing to read.
     if cohort.start_date is None or cohort.start_date > today:
         return False
+    from core.request_cache import current_memo
     from core.shared_public_cache import shared_public_value
 
     cohort_id = cohort.pk
+    memo = current_memo()
+    memo_key = ("courses.cohort_runs_today", cohort_id, today)
+    if memo is not None and memo_key in memo:
+        return bool(memo[memo_key])
     last_deadline = shared_public_value(
         "cohort-last-deadline",
         lambda: cohort_last_deadlines([cohort_id]).get(cohort_id),
         parts=(cohort_id,),
         bucket=today.isoformat(),
     )
-    return live_cohort_is_running(cohort, today, last_deadline)
+    running = live_cohort_is_running(cohort, today, last_deadline)
+    if memo is not None:
+        memo[memo_key] = running
+    return running
 
 
 def homework_is_live(cohort, homework) -> bool:

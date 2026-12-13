@@ -141,11 +141,12 @@ def learner_attempts(user, cohort, projects=None) -> LearnerAttempts:
             .order_by("optional", "pk")
         ):
             assigned[review.submission_under_evaluation.project_id].append(review)
-        for review in PeerReview.objects.filter(
-            submission_under_evaluation_id__in=[s.pk for s in submissions.values()],
-            state=PeerReviewState.SUBMITTED.value,
-        ):
-            received[review.submission_under_evaluation_id].append(review)
+        if submissions:
+            for review in PeerReview.objects.filter(
+                submission_under_evaluation_id__in=[s.pk for s in submissions.values()],
+                state=PeerReviewState.SUBMITTED.value,
+            ):
+                received[review.submission_under_evaluation_id].append(review)
     phases = learner_attempt_phases(
         projects,
         submissions=submissions,

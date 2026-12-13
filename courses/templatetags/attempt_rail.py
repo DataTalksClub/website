@@ -30,15 +30,12 @@ ATTEMPT_STATUS_PILLS = {
 }
 
 
-def cohort_attempts_for_request(request, user, cohort) -> LearnerAttempts:
-    """Load non-closed projects and learner attempts once per (request, cohort, user)."""
-    user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
-    key = (cohort.pk, user_id)
-    cache_map = getattr(request, "_rail_cohort_attempts", None) if request is not None else None
-    if cache_map is not None and key in cache_map:
-        return cache_map[key]
-    # The cohort's visible projects are public; only the learner's own
-    # submissions and reviews are read per request (``learner_attempts``).
+def _cohort_projects_for_request(request, cohort) -> list:
+    """Return non-closed projects of ``cohort``, cached once per (request, cohort)."""
+
+    cache_map = getattr(request, "_rail_cohort_projects", None) if request is not None else None
+    if cache_map is not None and cohort.pk in cache_map:
+        return cache_map[cohort.pk]
     if settings.ANONYMOUS_PAGE_CACHE_ENABLED:
         projects = shared_public_value(
             "cohort-projects",
@@ -49,12 +46,68 @@ def cohort_attempts_for_request(request, user, cohort) -> LearnerAttempts:
     else:
         # Keep the query budget when the shared page cache is disabled.
         projects = cohort_projects(cohort)
+    if request is not None:
+        if cache_map is None:
+            cache_map = {}
+            request._rail_cohort_projects = cache_map  # type: ignore[attr-defined]
+        cache_map[cohort.pk] = projects
+    return projects
+
+
+def cohort_attempts_for_request(request, user, cohort) -> LearnerAttempts:
+    """Load non-closed projects and learner attempts once per (request, cohort, user)."""
+    user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
+    key = (cohort.pk, user_id)
+    cache_map = getattr(request, "_rail_cohort_attempts", None) if request is not None else None
+    if cache_map is not None and key in cache_map:
+        return cache_map[key]
+    # The cohort's visible projects are public; only the learner's own
+    # submissions and reviews are read per request (``learner_attempts``).
+    projects = _cohort_projects_for_request(request, cohort)
     attempts = learner_attempts(user, cohort, projects)
     if request is not None:
         if cache_map is None:
             cache_map = {}
             request._rail_cohort_attempts = cache_map  # type: ignore[attr-defined]
         cache_map[key] = attempts
+    return attempts
+
+
+def module_attempts_for_request(
+    request,
+    user,
+    cohort,
+    module,
+    *,
+    unplaced: bool = False,
+) -> LearnerAttempts:
+    """Load attempts placed in ``module`` (or ``unplaced``), skipping ``PeerReview`` when empty."""
+
+    user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
+    full_key = (cohort.pk, user_id)
+    full_map = getattr(request, "_rail_cohort_attempts", None) if request is not None else None
+    if full_map is not None and full_key in full_map:
+        return _filter_attempts(full_map[full_key], module, unplaced=unplaced)
+
+    mod_key = (cohort.pk, user_id, None if unplaced else module.pk, unplaced)
+    mod_map = getattr(request, "_rail_module_attempts", None) if request is not None else None
+    if mod_map is not None and mod_key in mod_map:
+        return mod_map[mod_key]
+
+    projects = _cohort_projects_for_request(request, cohort)
+    if unplaced:
+        matching = [p for p in projects if p.shared_module_id is None]
+    else:
+        matching = [p for p in projects if p.shared_module_id == module.pk]
+    if not matching:
+        attempts = LearnerAttempts(projects=[], submissions={}, assigned={}, phases={})
+    else:
+        attempts = learner_attempts(user, cohort, matching)
+    if request is not None:
+        if mod_map is None:
+            mod_map = {}
+            request._rail_module_attempts = mod_map  # type: ignore[attr-defined]
+        mod_map[mod_key] = attempts
     return attempts
 
 
@@ -89,8 +142,13 @@ def rail_attempts(context, module, cohort, unplaced=False):
         return {"rows": []}
     request = context.get("request")
     user = getattr(request, "user", None)
-    all_attempts = cohort_attempts_for_request(request, user, cohort)
-    attempts = _filter_attempts(all_attempts, module, unplaced=unplaced)
+    attempts = module_attempts_for_request(
+        request,
+        user,
+        cohort,
+        module,
+        unplaced=unplaced,
+    )
     rows = []
     for row in attempt_rows(attempts):
         project = row["project"]

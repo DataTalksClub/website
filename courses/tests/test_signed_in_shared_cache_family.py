@@ -189,3 +189,94 @@ class SignedInFamilySharedCacheTests(TestCase):
         self.assertIn(
             b"Prerequisites rewritten after the cache was warm", self._get(self.visitor).content
         )
+
+    def test_between_cohorts_worker_cold_renders_batch_default_and_skip_campaign_queries(
+        self,
+    ) -> None:
+        from unittest import mock
+
+        from django.core.cache import caches
+
+        from core import ttl_cache
+        from courses.models import CourseRegistration, DeliveryMode
+        from courses.models.learner_profile import ensure_learner_profile
+
+        past_start = timezone.localdate() - timedelta(days=120)
+        self.cohort.start_date = past_start
+        self.cohort.end_date = past_start + timedelta(days=60)
+        self.cohort.finished = True
+        self.cohort.registration_url = "https://courses.datatalks.club/register/shared-family/"
+        self.cohort.save()
+        self_paced_cohort = make_cohort(self.family, 2099, project_count=0)
+        self_paced_cohort.delivery_mode = DeliveryMode.SELF_PACED
+        self_paced_cohort.identifier = "self-paced"
+        self_paced_cohort.save()
+
+        campaign = RegistrationCampaign.objects.get(slug="shared-family")
+        campaign.current_course = None
+        campaign.save()
+
+        ensure_learner_profile(self.visitor)
+        ensure_learner_profile(self.learner)
+        Enrollment.objects.create(student=self.learner, course=self_paced_cohort)
+        # Email-matched registration with user=None (legacy/pre-account import shape).
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=None,
+            user=None,
+            email=self.learner.email,
+            email_normalized=self.learner.email.lower(),
+            name="Shared Learner",
+            role="other",
+            email_confirmed=True,
+        )
+
+        default_backend = caches["default"]
+        original_get_many = default_backend.get_many
+
+        for viewer in (self.visitor, self.learner):
+            with self.subTest(viewer=viewer.username):
+                self.client.force_login(viewer)
+                self.assertEqual(self.client.get(self.path).status_code, 200)
+                for registered in list(ttl_cache._registered_caches):
+                    if isinstance(
+                        registered,
+                        (ttl_cache.MonotonicTTLCache, ttl_cache.TieredTTLCache),
+                    ):
+                        registered.clear()
+
+                default_calls: list[list[str]] = []
+
+                def spy_get_many(
+                    keys,
+                    *args,
+                    _calls=default_calls,
+                    **kwargs,
+                ):
+                    _calls.append(list(keys))
+                    return original_get_many(keys, *args, **kwargs)
+
+                with (
+                    mock.patch.object(default_backend, "get_many", spy_get_many),
+                    CaptureQueriesContext(connection) as captured,
+                ):
+                    response = self.client.get(self.path)
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(len(default_calls), 1, default_calls)
+                app_sql = [
+                    query["sql"]
+                    for query in captured
+                    if PAGE_CACHE_TABLE not in query["sql"]
+                    and not query["sql"].startswith(("SAVEPOINT ", "RELEASE SAVEPOINT "))
+                    and 'FROM "accounts_user"' not in query["sql"]
+                    and 'FROM "django_session"' not in query["sql"]
+                    and 'FROM "courses_learnerprofile"' not in query["sql"]
+                    and 'FROM "events_eventregistration"' not in query["sql"]
+                ]
+                self.assertEqual(app_sql, [])
+                if viewer is self.learner:
+                    self.assertEqual(
+                        response.context["registration_self_paced_start_url"],
+                        reverse("shared_module", args=[self.family.slug, "intro"]),
+                    )

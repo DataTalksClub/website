@@ -27,7 +27,7 @@ from courses.models import (
     SharedLesson,
     SharedModule,
 )
-from courses.services.attempt_flow import LearnerAttempts, attempt_rows
+from courses.services.attempt_flow import attempt_rows
 from courses.services.course_context import resolve_delivery_context
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
@@ -50,7 +50,11 @@ from courses.services.module_homework import (
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
 from courses.services.unit_assets import shared_lesson_edit_url
-from courses.templatetags.attempt_rail import ATTEMPT_STATUS_PILLS, cohort_attempts_for_request
+from courses.templatetags.attempt_rail import (
+    ATTEMPT_STATUS_PILLS,
+    module_attempts_for_request,
+)
+from courses.views.homework_context import batch_homework_default_reads
 from courses.views.homework_states import learner_homework_state
 
 
@@ -432,6 +436,7 @@ def shared_module_view(
     is a real 404.
     """
 
+    batch_homework_default_reads((), user=request.user)
     if course is None:
         course = _course_or_404(course_slug)
     if module is None:
@@ -469,17 +474,13 @@ def shared_module_view(
     project_rows = []
     # Project attempts belong to a running cohort; the self-paced page has none.
     if rail_cohort is not None and not delivery.self_paced:
-        all_attempts = cohort_attempts_for_request(request, request.user, rail_cohort)
-        module_projects = [
-            project for project in all_attempts.projects if project.shared_module_id == module.pk
-        ]
-        if module_projects:
-            module_attempts = LearnerAttempts(
-                projects=module_projects,
-                submissions=all_attempts.submissions,
-                assigned=all_attempts.assigned,
-                phases=all_attempts.phases,
-            )
+        module_attempts = module_attempts_for_request(
+            request,
+            request.user,
+            rail_cohort,
+            module,
+        )
+        if module_attempts.projects:
             project_rows = attempt_rows(module_attempts)
             for row in project_rows:
                 row["pill"] = ATTEMPT_STATUS_PILLS.get(row["status_key"], "")
@@ -525,6 +526,7 @@ def shared_lesson_view(
     module_slug: str,
     lesson_slug: str,
 ) -> HttpResponse:
+    batch_homework_default_reads((), user=request.user)
     bundle = _lesson_bundle(course_slug, module_slug, lesson_slug)
     if bundle is None:
         raise Http404("No published lesson matches the given path.")

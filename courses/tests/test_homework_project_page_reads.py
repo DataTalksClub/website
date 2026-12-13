@@ -580,6 +580,100 @@ class ProjectPageViewDoesNotEnrollTests(ProjectViewTestBase):
 
         self.assertEqual(response.context["project_form"].enrollment, enrollment)
 
+    def test_warm_signed_in_view_without_submission_or_enrollment_skips_learner_tables(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        ensure_learner_profile(self.user)
+        self.client.get(self.project_url())
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        default_backend = caches["default"]
+        original_get_many = default_backend.get_many
+        default_calls: list[list[str]] = []
+
+        def spy_get_many(keys: Any, *args: Any, **kwargs: Any) -> Any:
+            default_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch.object(default_backend, "get_many", spy_get_many),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(default_calls), 1, default_calls)
+        queries = _app_queries(captured)
+        self.assertEqual(_reads_of(queries, "courses_projectsubmission"), 0, queries)
+        self.assertEqual(_reads_of(queries, "courses_enrollment"), 0, queries)
+
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_shared_module_walled_project_batches_default_and_skips_anon_and_leaked_queries(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        from courses.models import SharedCurriculum, SharedLesson, SharedModule
+
+        curriculum = SharedCurriculum.objects.create(course=self.course.course)
+        self.course.curriculum_format = "shared"
+        self.course.shared_curriculum = curriculum
+        self.course.requires_registration_approval = True
+        self.course.save()
+        module = SharedModule.objects.create(
+            curriculum=curriculum,
+            position=1,
+            slug="01-module",
+            title="Module 1",
+        )
+        SharedLesson.objects.create(
+            module=module,
+            position=1,
+            slug="01-lesson",
+            title="Lesson 1",
+            content_markdown="Body",
+        )
+        self.project.shared_module = module
+        self.project.save()
+
+        self.client.get(self.project_url())
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        default_backend = caches["default"]
+        anon_backend = caches["anonymous_pages"]
+        original_get_many = default_backend.get_many
+        default_calls: list[list[str]] = []
+
+        def spy_get_many(keys: Any, *args: Any, **kwargs: Any) -> Any:
+            default_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch.object(default_backend, "get_many", spy_get_many),
+            mock.patch.object(anon_backend, "get_many") as anon_get_many,
+            mock.patch.object(anon_backend, "get") as anon_get,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(self.project_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["registration_wall_blocked"])
+        self.assertEqual(len(default_calls), 1, default_calls)
+        anon_get_many.assert_not_called()
+        anon_get.assert_not_called()
+        app_sql = [
+            sql
+            for sql in _app_queries(captured)
+            if 'FROM "accounts_user"' not in sql
+            and 'FROM "django_session"' not in sql
+            and 'FROM "courses_peerreview"' not in sql
+        ]
+        self.assertEqual(app_sql, [])
+
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class AnonymousProjectListSharedRowsTests(TestCase):

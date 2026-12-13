@@ -664,7 +664,12 @@ def _family_runs_self_paced(family_id) -> bool:
     return _SELF_PACED_FAMILIES_CACHE.get_or_compute((str(family_id), scope), compute)
 
 
-def practice_notice(user, cohort: Cohort) -> str:
+def practice_notice(
+    user,
+    cohort: Cohort,
+    *,
+    family_runs_self_paced: bool | None = None,
+) -> str:
     """The "Practice mode" line a homework or project page shows instead of its form.
 
     Empty when the reader may submit as usual.  A self-paced edition never
@@ -676,7 +681,12 @@ def practice_notice(user, cohort: Cohort) -> str:
     if not getattr(user, "is_authenticated", False) or getattr(user, "is_staff", False):
         return ""
     family_id = cohort.course_id
-    if cohort.delivery_mode != DeliveryMode.SELF_PACED and not _family_runs_self_paced(family_id):
+    runs_self_paced = (
+        _family_runs_self_paced(family_id)
+        if family_runs_self_paced is None
+        else family_runs_self_paced
+    )
+    if cohort.delivery_mode != DeliveryMode.SELF_PACED and not runs_self_paced:
         # The common case: a family with no self-paced edition has no
         # self-paced learners, and this costs no per-viewer query.
         return ""

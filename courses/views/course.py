@@ -96,7 +96,11 @@ def _render_cohort_page(
 
 def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
     try:
-        family = course_family_page_data(course_slug)
+        family = course_family_page_data(
+            course_slug,
+            user=request.user,
+            batch_default_reads=True,
+        )
     except Http404:
         # A small fixture/management shim for old edition-slug requests. Public
         # links are generated from the family/identifier route below.
@@ -135,6 +139,10 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
                     context.get("materials_url", "")
                     if course_state is not None and context.get("materials_on_platform")
                     else ""
+                ),
+                family=family,
+                family_first_module_url=(
+                    context.get("materials_url", "") if context.get("materials_on_platform") else ""
                 ),
             )
         )

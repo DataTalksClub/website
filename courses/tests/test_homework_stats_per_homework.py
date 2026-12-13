@@ -324,3 +324,51 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         self.assertEqual([sql for sql in queries if '"courses_answer"' in sql], [])
         self.assertEqual([sql for sql in queries if '"courses_submission"' in sql], [])
         self.assertEqual(primary, [])
+
+    def test_cached_stats_entry_strips_transient_answer_groups_and_batches_default_reads(
+        self,
+    ) -> None:
+        from unittest import mock
+
+        from django.core.cache import caches
+
+        from courses.views.homework_statistics import homework_stats_page_data
+
+        self.assertEqual(self.client.get(self.stats_url()).status_code, 200)
+        cached_data = homework_stats_page_data(self.homework)
+        self.assertIsNone(cached_data.stats.answer_groups)
+        self.assertIsNotNone(cached_data.anon_question_stats)
+        self.assertIsNotNone(HomeworkStatistics.objects.get(homework=self.homework).answer_groups)
+
+        # Simulate an anonymous page-cache miss with warm shared default entries
+        # and lapsed 5 s local chrome caches (5-second worker TTL, kept 5-min id hint).
+        from core import ttl_cache
+
+        for registered in list(ttl_cache._registered_caches):
+            if (
+                isinstance(
+                    registered,
+                    (ttl_cache.MonotonicTTLCache, ttl_cache.TieredTTLCache),
+                )
+                and registered.ttl_seconds <= 60.0
+            ):
+                registered.clear()
+
+        default_backend = caches["default"]
+        original_get_many = default_backend.get_many
+        default_calls: list[list[str]] = []
+
+        def spy_get_many(keys: Any, *args: Any, **kwargs: Any) -> Any:
+            default_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch("core.page_cache.lookup_candidates", return_value=None),
+            mock.patch.object(default_backend, "get_many", spy_get_many),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(self.stats_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(_app_queries(captured), [])
+        self.assertEqual(len(default_calls), 1, default_calls)

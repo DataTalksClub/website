@@ -3,17 +3,18 @@ from dataclasses import dataclass, replace
 
 from django.contrib import messages
 from django.http import HttpRequest
-from django.shortcuts import redirect, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
 from core.page_cache import PAGE_DEPENDENCIES_ATTR, PAGE_TTL_CAP_ATTR
 from core.seo import PRODUCTION_CANONICAL_HOST
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 from courses.assignment_statistics import homework_statistics_preview
 from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
 from courses.models.homework import Homework, HomeworkStatistics, Question, Submission
 from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
-from courses.views.homework_context import _savepoint_scope, homework_detail_objects
+from courses.views.homework_context import _savepoint_scope, batch_homework_default_reads
 from courses.views.url_utils import canonical_cohort_url_kwargs
 
 
@@ -21,6 +22,52 @@ from courses.views.url_utils import canonical_cohort_url_kwargs
 class HomeworkStatsPageData:
     stats: HomeworkStatistics
     question_stats: list[QuestionStat]
+    anon_question_stats: list[QuestionStat] | None = None
+
+
+@dataclass(frozen=True)
+class HomeworkStatsObjects:
+    course: Cohort
+    homework: Homework
+    questions: tuple[Question, ...]
+    canonical_url: str
+
+
+#: Lightweight viewer-independent rows for ``homework_statistics`` (1 hour TTL,
+#: matching ``HOMEWORK_STATS_PAGE_CACHE``).  Decouples ``/stats`` from the
+#: homework detail page's 5-minute / 9-query shared bundle, which loaded
+#: placements, lessons, solutions, rail modules and cohort projects the stats
+#: page never reads.
+_HOMEWORK_STATS_OBJECTS_CACHE: SharedTTLCache[
+    tuple[str, str, str, tuple[str, ...]], HomeworkStatsObjects
+] = SharedTTLCache(
+    "courses.homework_stats_objects",
+    ttl_seconds=3600.0,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.course",
+            "courses.cohort",
+            "courses.homework",
+            "courses.question",
+        }
+    ),
+)
+
+#: Per-worker ``(course_slug, cohort_identifier, homework_slug, scope) -> homework.pk``
+#: hint so ``batch_homework_default_reads`` can prefetch ``_HOMEWORK_STATS_OBJECTS_CACHE``,
+#: ``HOMEWORK_STATS_PAGE_CACHE``, and lapsed site chrome in one ``default.get_many``.
+_HOMEWORK_STATS_ID_CACHE: MonotonicTTLCache[tuple[str, str, str, tuple[str, ...]], int] = (
+    MonotonicTTLCache(
+        ttl_seconds=300.0,
+        invalidated_by_labels=frozenset(
+            {
+                "courses.course",
+                "courses.cohort",
+                "courses.homework",
+            }
+        ),
+    )
+)
 
 
 class _DegradedStatistics(Exception):
@@ -73,16 +120,25 @@ def homework_stats_page_entry(
         # header never contradicts the live breakdown.
         stats = HomeworkStatistics.objects.filter(homework=homework).first()
         if stats is None or (
-            stats.total_submissions == 0
-            and Submission.objects.filter(homework=homework).exists()
+            stats.total_submissions == 0 and Submission.objects.filter(homework=homework).exists()
         ):
             stats = homework_statistics_preview(homework)
             groups = None
         else:
             groups = stats.answer_groups
+        built_question_stats = homework_question_stats(
+            homework,
+            questions=questions,
+            groups=groups,
+        )
+        # Drop the transient answer_groups JSONB (up to ~250 KB per homework)
+        # before storing in Redis: ``homework/stats.html`` only reads the
+        # summary numbers on ``stats`` and the pre-grouped ``question_stats``.
+        stats.answer_groups = None
         page_data = HomeworkStatsPageData(
             stats=stats,
-            question_stats=homework_question_stats(homework, questions=questions, groups=groups),
+            question_stats=built_question_stats,
+            anon_question_stats=[_without_answer_key(stat) for stat in built_question_stats],
         )
         if any(stat.answer_key_unavailable for stat in page_data.question_stats):
             raise _DegradedStatistics(page_data)
@@ -134,6 +190,8 @@ def scored_homework_statistics_response(
     course: Cohort,
     homework: Homework,
     questions: Sequence[Question],
+    *,
+    canonical_url: str = "",
 ):
     page_data, dependency = homework_stats_page_entry(homework, questions)
     if not request.user.is_authenticated:
@@ -148,7 +206,18 @@ def scored_homework_statistics_response(
             setattr(request, PAGE_TTL_CAP_ATTR, 0)
     question_stats = page_data.question_stats
     if not request.user.is_authenticated:
-        question_stats = [_without_answer_key(stat) for stat in question_stats]
+        question_stats = (
+            page_data.anon_question_stats
+            if page_data.anon_question_stats is not None
+            else [_without_answer_key(stat) for stat in question_stats]
+        )
+    resolved_canonical_url = canonical_url or (
+        f"https://{PRODUCTION_CANONICAL_HOST}"
+        + reverse(
+            "cohort_homework_statistics",
+            kwargs={**canonical_cohort_url_kwargs(course), "homework_slug": homework.slug},
+        )
+    )
     context = {
         "course": course,
         "course_family": course.course,
@@ -156,15 +225,62 @@ def scored_homework_statistics_response(
         "stats": page_data.stats,
         "question_stats": question_stats,
         # Self-canonical on the cohort path; the page stays ``noindex`` (its template).
-        "canonical_url": f"https://{PRODUCTION_CANONICAL_HOST}"
-        + reverse(
-            "cohort_homework_statistics",
-            kwargs={**canonical_cohort_url_kwargs(course), "homework_slug": homework.slug},
-        ),
+        "canonical_url": resolved_canonical_url,
     }
 
     response = render(request, "homework/stats.html", context)
     return response
+
+
+def homework_stats_objects(
+    course_slug: str,
+    homework_slug: str,
+    cohort_identifier: str | int | None = None,
+) -> HomeworkStatsObjects:
+    scope = _savepoint_scope()
+    cache_key = (
+        course_slug,
+        "" if cohort_identifier is None else str(cohort_identifier),
+        homework_slug,
+        scope,
+    )
+    versioned_entries: list[tuple[object, int, object]] = []
+    if _HOMEWORK_STATS_ID_CACHE.holds(cache_key):
+        known_hw_id = _HOMEWORK_STATS_ID_CACHE.get_or_compute(cache_key, lambda: 0)
+        if known_hw_id:
+            versioned_entries.append((HOMEWORK_STATS_PAGE_CACHE, known_hw_id, (known_hw_id, scope)))
+    batch_homework_default_reads(
+        [(_HOMEWORK_STATS_OBJECTS_CACHE, cache_key)],
+        versioned_entries=versioned_entries,
+    )
+
+    def compute() -> HomeworkStatsObjects:
+        lookup: dict[str, object] = {"slug": homework_slug}
+        if cohort_identifier is None:
+            lookup["course__slug"] = course_slug
+        else:
+            lookup["course__course__slug"] = course_slug
+            lookup["course__identifier"] = str(cohort_identifier)
+        homework = get_object_or_404(
+            Homework.objects.select_related("course__course"),
+            **lookup,
+        )
+        course = homework.course
+        questions = tuple(Question.objects.filter(homework=homework).order_by("id"))
+        canonical_url = f"https://{PRODUCTION_CANONICAL_HOST}" + reverse(
+            "cohort_homework_statistics",
+            kwargs={**canonical_cohort_url_kwargs(course), "homework_slug": homework.slug},
+        )
+        return HomeworkStatsObjects(
+            course=course,
+            homework=homework,
+            questions=questions,
+            canonical_url=canonical_url,
+        )
+
+    objects = _HOMEWORK_STATS_OBJECTS_CACHE.get_or_compute(cache_key, compute)
+    _HOMEWORK_STATS_ID_CACHE.get_or_compute(cache_key, lambda: objects.homework.pk)
+    return objects
 
 
 def homework_statistics(
@@ -173,10 +289,9 @@ def homework_statistics(
     homework_slug: str,
     cohort_identifier: str | int | None = None,
 ):
-    # The cohort and homework rows come from the homework page's shared cache.
-    detail_objects = homework_detail_objects(course_slug, homework_slug, cohort_identifier)
-    course = detail_objects.course
-    homework = detail_objects.homework
+    stats_objects = homework_stats_objects(course_slug, homework_slug, cohort_identifier)
+    course = stats_objects.course
+    homework = stats_objects.homework
     request._resolved_cohort = course  # type: ignore[attr-defined]
 
     if not homework.is_scored():
@@ -191,6 +306,7 @@ def homework_statistics(
         request,
         course,
         homework,
-        detail_objects.questions,
+        stats_objects.questions,
+        canonical_url=stats_objects.canonical_url,
     )
     return response
