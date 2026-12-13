@@ -224,6 +224,12 @@ def write_extracts(root: Path, output: Path) -> int:
     return written
 
 
+#: Git variables that configure git itself rather than name a repository.
+GIT_PASSTHROUGH: Final = frozenset(
+    {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT"}
+)
+
+
 def stylint_environment() -> dict[str, str]:
     """This process's environment without the variables that pin git to this repository.
 
@@ -237,12 +243,6 @@ def stylint_environment() -> dict[str, str]:
         for name, value in os.environ.items()
         if not (name.startswith("GIT_") and name not in GIT_PASSTHROUGH)
     }
-
-
-#: Git variables that configure git itself rather than name a repository.
-GIT_PASSTHROUGH: Final = frozenset(
-    {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT"}
-)
 
 
 def ignored_tags() -> str:
