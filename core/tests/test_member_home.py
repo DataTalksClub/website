@@ -1243,7 +1243,7 @@ class AboutYouPageTests(TestCase):
             from courses.services.member_home_cache import forget_member_home
 
             forget_member_home(self.member.pk)
-            with self.assertNumQueries(4), count_cache_calls() as miss_cc:
+            with self.assertNumQueries(3), count_cache_calls() as miss_cc:
                 miss_response = self.client.get(reverse("home"))
             self.assertEqual(miss_response.status_code, 200)
             default_get_many = [c for c in miss_cc.calls if c == "default.get_many"]

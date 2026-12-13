@@ -27,6 +27,7 @@ from django.db.models import (
     Count,
     DateTimeField,
     Exists,
+    F,
     IntegerField,
     OuterRef,
     Q,
@@ -360,10 +361,7 @@ def _build_public_catalogue() -> _PublicHomeCatalogue:
         cohorts_list.append(cohort_meta)
         cohorts_by_id[coh_id] = cohort_meta
         if course_meta is not None:
-            cohort_urls[coh_id] = reverse(
-                "cohort",
-                kwargs={"course_slug": course_meta.slug, "cohort_identifier": identifier},
-            )
+            cohort_urls[coh_id] = f"/courses/{course_meta.slug}/{identifier}"
         else:
             cohort_urls[coh_id] = cohort_url(cohort_meta)  # type: ignore[arg-type]
 
@@ -622,6 +620,165 @@ def _warm_learner_state_if_cached(user: Any) -> Any:
     return None
 
 
+def _project_activity_branch(
+    qs: Any,
+    *,
+    kind: int,
+    val_field: str | None = None,
+    flag_expr: Any = None,
+    padded: bool = False,
+) -> Any:
+    val_expr = F(val_field) if val_field is not None else Value(1, output_field=IntegerField())
+    if flag_expr is None:
+        flag_expr = Value(1, output_field=IntegerField())
+    if not padded:
+        return qs.annotate(
+            _kind=Value(kind, output_field=IntegerField()),
+            _val=val_expr,
+            _flag=flag_expr,
+        ).values_list("_kind", "_val", "_flag")
+    return qs.annotate(
+        _kind=Value(kind + 2, output_field=IntegerField()),
+        _val=val_expr,
+        _course_id=Value(0, output_field=IntegerField()),
+        _campaign_id=Value(0, output_field=IntegerField()),
+        _email_confirmed=Value(False, output_field=BooleanField()),
+        _email_normalized=Value("", output_field=CharField()),
+        _status=Value("", output_field=CharField()),
+        _flag=flag_expr,
+        _certificate_url=Value("", output_field=CharField()),
+        _rollover=Value(False, output_field=BooleanField()),
+        _created_at=Value(None, output_field=DateTimeField()),
+        _updated_at=Value(None, output_field=DateTimeField()),
+        _rolled_over_at=Value(None, output_field=DateTimeField()),
+    ).values_list(
+        "_kind",
+        "_val",
+        "_course_id",
+        "_campaign_id",
+        "_email_confirmed",
+        "_email_normalized",
+        "_status",
+        "_flag",
+        "_certificate_url",
+        "_rollover",
+        "_created_at",
+        "_updated_at",
+        "_rolled_over_at",
+    )
+
+
+def _activity_branches(
+    user: Any,
+    *,
+    need_hw: bool,
+    need_proj: bool,
+    need_units: bool,
+    need_lessons: bool,
+    need_slack: bool,
+    need_profile: bool,
+    padded: bool = False,
+) -> tuple[list[Any], bool | None, bool | None]:
+    branches: list[Any] = []
+    slack_joined: bool | None = False if need_slack else None
+    profile_complete: bool | None = None
+
+    if need_hw:
+        branches.append(
+            _project_activity_branch(
+                Submission.objects.filter(student=user).order_by(),
+                kind=1,
+                val_field="homework_id",
+                padded=padded,
+            )
+        )
+    if need_proj:
+        branches.append(
+            _project_activity_branch(
+                ProjectSubmission.objects.filter(student=user).order_by(),
+                kind=2,
+                val_field="project_id",
+                flag_expr=Case(
+                    When(volunteer_review_only=True, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+                padded=padded,
+            )
+        )
+    if need_units:
+        branches.append(
+            _project_activity_branch(
+                UnitReadState.objects.filter(user=user).order_by(),
+                kind=3,
+                val_field="unit_id",
+                padded=padded,
+            )
+        )
+    if need_lessons:
+        branches.append(
+            _project_activity_branch(
+                SharedLessonReadState.objects.filter(
+                    user=user,
+                    shared_lesson__published=True,
+                    shared_lesson__retired_at__isnull=True,
+                ).order_by(),
+                kind=4,
+                val_field="shared_lesson__module_id",
+                padded=padded,
+            )
+        )
+    if need_slack:
+        branches.append(
+            _project_activity_branch(
+                get_user_model()
+                ._default_manager.filter(pk=user.pk)
+                .filter(
+                    Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
+                    | Q(application__state__in=("pending", "approved", "joined"))
+                )
+                .order_by(),
+                kind=5,
+                padded=padded,
+            )
+        )
+    if need_profile:
+        if LearnerProfile.user.field.remote_field.is_cached(user):
+            cached_profile = learner_profile_for(user)
+            if cached_profile is None:
+                profile_complete = bool(
+                    profile_field_default("certificate_name")
+                    and profile_field_default("country")
+                    and profile_field_default("registration_role")
+                )
+            else:
+                profile_complete = bool(
+                    cached_profile.certificate_name
+                    and cached_profile.country
+                    and cached_profile.registration_role
+                )
+        else:
+            profile_complete = bool(
+                profile_field_default("certificate_name")
+                and profile_field_default("country")
+                and profile_field_default("registration_role")
+            )
+            branches.append(
+                _project_activity_branch(
+                    LearnerProfile.objects.filter(user=user)
+                    .exclude(certificate_name__isnull=True)
+                    .exclude(certificate_name="")
+                    .exclude(country="")
+                    .exclude(registration_role="")
+                    .order_by(),
+                    kind=6,
+                    padded=padded,
+                )
+            )
+
+    return branches, slack_joined, profile_complete
+
+
 def _load_learner_activity(
     user: Any,
     *,
@@ -666,109 +823,18 @@ def _load_learner_activity(
             slack_joined = bool(warm_state.slack_joined)
             need_slack = False
 
-    branches: list[Any] = []
-    if need_hw:
-        branches.append(
-            Submission.objects.filter(student=user)
-            .order_by()
-            .annotate(
-                _kind=Value(1, output_field=IntegerField()),
-                _flag=Value(1, output_field=IntegerField()),
-            )
-            .values_list("_kind", "homework_id", "_flag")
-        )
-    if need_proj:
-        branches.append(
-            ProjectSubmission.objects.filter(student=user)
-            .order_by()
-            .annotate(
-                _kind=Value(2, output_field=IntegerField()),
-                _flag=Case(
-                    When(volunteer_review_only=True, then=Value(0)),
-                    default=Value(1),
-                    output_field=IntegerField(),
-                ),
-            )
-            .values_list("_kind", "project_id", "_flag")
-        )
-    if need_units:
-        branches.append(
-            UnitReadState.objects.filter(user=user)
-            .order_by()
-            .annotate(
-                _kind=Value(3, output_field=IntegerField()),
-                _flag=Value(1, output_field=IntegerField()),
-            )
-            .values_list("_kind", "unit_id", "_flag")
-        )
-    if need_lessons:
-        branches.append(
-            SharedLessonReadState.objects.filter(
-                user=user,
-                shared_lesson__published=True,
-                shared_lesson__retired_at__isnull=True,
-            )
-            .order_by()
-            .annotate(
-                _kind=Value(4, output_field=IntegerField()),
-                _flag=Value(1, output_field=IntegerField()),
-            )
-            .values_list("_kind", "shared_lesson__module_id", "_flag")
-        )
-    if need_slack:
-        slack_joined = False
-        branches.append(
-            get_user_model()
-            ._default_manager.filter(pk=user.pk)
-            .filter(
-                Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
-                | Q(application__state__in=("pending", "approved", "joined"))
-            )
-            .order_by()
-            .annotate(
-                _kind=Value(5, output_field=IntegerField()),
-                _val=Value(1, output_field=IntegerField()),
-                _flag=Value(1, output_field=IntegerField()),
-            )
-            .values_list("_kind", "_val", "_flag")
-        )
-
-    if need_profile:
-        if LearnerProfile.user.field.remote_field.is_cached(user):
-            cached_profile = learner_profile_for(user)
-            if cached_profile is None:
-                profile_complete = bool(
-                    profile_field_default("certificate_name")
-                    and profile_field_default("country")
-                    and profile_field_default("registration_role")
-                )
-            else:
-                profile_complete = bool(
-                    cached_profile.certificate_name
-                    and cached_profile.country
-                    and cached_profile.registration_role
-                )
-            need_profile = False
-        else:
-            profile_complete = bool(
-                profile_field_default("certificate_name")
-                and profile_field_default("country")
-                and profile_field_default("registration_role")
-            )
-            branches.append(
-                LearnerProfile.objects.filter(user=user)
-                .exclude(certificate_name__isnull=True)
-                .exclude(certificate_name="")
-                .exclude(country="")
-                .exclude(registration_role="")
-                .order_by()
-                .annotate(
-                    _kind=Value(6, output_field=IntegerField()),
-                    _val=Value(1, output_field=IntegerField()),
-                    _flag=Value(1, output_field=IntegerField()),
-                )
-                .values_list("_kind", "_val", "_flag")
-            )
+    branches, branch_slack, profile_complete = _activity_branches(
+        user,
+        need_hw=need_hw,
+        need_proj=need_proj,
+        need_units=need_units,
+        need_lessons=need_lessons,
+        need_slack=need_slack,
+        need_profile=need_profile,
+        padded=False,
+    )
+    if branch_slack is not None:
+        slack_joined = branch_slack
 
     if branches:
         combined = branches[0] if len(branches) == 1 else branches[0].union(*branches[1:], all=True)
@@ -1033,14 +1099,9 @@ def resume_targets_for_cohorts(
         else:
             any_read = any(u.id in read_ids for u in units)
             label = "Continue" if any_read else "Start course"
-            unit_url = reverse(
-                "cohort_unit",
-                kwargs={
-                    "course_slug": cohort.course.slug,
-                    "cohort_identifier": cohort.identifier,
-                    "module_slug": next_unit.module_slug,
-                    "unit_slug": next_unit.unit_slug,
-                },
+            unit_url = (
+                f"/courses/{cohort.course.slug}/{cohort.identifier}"
+                f"/modules/{next_unit.module_slug}/{next_unit.unit_slug}"
             )
             targets[cid] = (label, unit_url)
     return targets
@@ -1636,8 +1697,12 @@ def build_member_home_context(request) -> dict:
 def _load_member_enrollments_and_registrations(
     user,
     catalogue: _PublicHomeCatalogue,
-) -> tuple[list[Enrollment], list[CourseRegistration]]:
-    """Load a member's enrollments and registrations in one UNION ALL query.
+    *,
+    include_activity: bool = False,
+    need_slack: bool = False,
+    need_profile: bool = False,
+) -> tuple[list[Enrollment], list[CourseRegistration], _LearnerActivity | None]:
+    """Load a member's enrollments, registrations, and optionally activity in one UNION ALL query.
 
     Uses ``catalogue`` for ``Cohort`` and ``RegistrationCampaign`` lookup so the
     query needs zero table JOINs and only falls back to DB if an ID is absent
@@ -1702,6 +1767,28 @@ def _load_member_enrollments_and_registrations(
         )
     )
 
+    branches: list[Any] = [enroll_branch, reg_branch]
+    submitted_hw_ids: set[int] = set()
+    submitted_project_ids: set[int] = set()
+    handed_in_project_ids: set[int] = set()
+    read_unit_ids: set[int] = set()
+    read_lessons_by_module: dict[int, int] = {}
+    slack_joined: bool | None = None
+    profile_complete: bool | None = None
+
+    if include_activity:
+        extra_branches, slack_joined, profile_complete = _activity_branches(
+            user,
+            need_hw=True,
+            need_proj=True,
+            need_units=True,
+            need_lessons=True,
+            need_slack=need_slack,
+            need_profile=need_profile,
+            padded=True,
+        )
+        branches.extend(extra_branches)
+
     enrollments: list[Any] = []
     registrations: list[Any] = []
     missing_cohort_ids: set[int] = set()
@@ -1721,7 +1808,7 @@ def _load_member_enrollments_and_registrations(
         created_at,
         updated_at,
         rolled_over_at,
-    ) in enroll_branch.union(reg_branch, all=True):
+    ) in branches[0].union(*branches[1:], all=True):
         if kind == 1:
             cohort = catalogue.cohorts_by_id.get(course_id)
             if cohort is None:
@@ -1737,7 +1824,7 @@ def _load_member_enrollments_and_registrations(
                     certificate_url=certificate_url or "",
                 )
             )
-        else:
+        elif kind == 2:
             cid = course_id or None
             campaign = catalogue.campaigns_by_id.get(campaign_id)
             if campaign is None:
@@ -1765,6 +1852,22 @@ def _load_member_enrollments_and_registrations(
                     rolled_over_at=rolled_over_at,
                 )
             )
+        elif kind == 3:
+            submitted_hw_ids.add(int(row_id))
+        elif kind == 4:
+            pid = int(row_id)
+            submitted_project_ids.add(pid)
+            if total_score:
+                handed_in_project_ids.add(pid)
+        elif kind == 5:
+            read_unit_ids.add(int(row_id))
+        elif kind == 6:
+            mid = int(row_id)
+            read_lessons_by_module[mid] = read_lessons_by_module.get(mid, 0) + 1
+        elif kind == 7:
+            slack_joined = True
+        elif kind == 8:
+            profile_complete = True
 
     if missing_cohort_ids:
         extra_cohorts = {
@@ -1792,7 +1895,20 @@ def _load_member_enrollments_and_registrations(
             -r.pk,
         )
     )
-    return enrollments, registrations
+    activity = (
+        _LearnerActivity(
+            submitted_hw_ids=submitted_hw_ids,
+            submitted_project_ids=submitted_project_ids,
+            handed_in_project_ids=handed_in_project_ids,
+            read_unit_ids=read_unit_ids,
+            read_lessons_by_module=read_lessons_by_module,
+            slack_joined=slack_joined,
+            profile_complete=profile_complete,
+        )
+        if include_activity
+        else None
+    )
+    return enrollments, registrations, activity
 
 
 def _member_context(request) -> dict:
@@ -1806,8 +1922,11 @@ def _member_context(request) -> dict:
 
     catalogue = _public_home_catalogue()
     warm_state = _warm_learner_state_if_cached(user) if memo is not None else None
+    need_slack = not bool(dismissals.get(CHECKLIST_SKIP_SLACK))
+    need_profile = not bool(dismissals.get(CHECKLIST_SKIP_PROFILE))
 
     registrations: list[CourseRegistration] | None = None
+    activity: _LearnerActivity | None = None
     if memo is not None:
         need_enrollments = not (
             warm_state is not None
@@ -1815,8 +1934,12 @@ def _member_context(request) -> dict:
         )
         need_registrations = not (warm_state is not None and not warm_state.registrations)
         if need_enrollments and need_registrations:
-            enrollments_list, registrations = _load_member_enrollments_and_registrations(
-                user, catalogue
+            enrollments_list, registrations, activity = _load_member_enrollments_and_registrations(
+                user,
+                catalogue,
+                include_activity=warm_state is None,
+                need_slack=need_slack,
+                need_profile=need_profile,
             )
         else:
             enrollments_list = (
@@ -1847,30 +1970,29 @@ def _member_context(request) -> dict:
     active_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "active"]
     finished_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "finished"]
 
-    need_hw = any(catalogue.homeworks_by_cohort.get(c.id) for c in active_cohorts)
-    need_proj = any(catalogue.projects_by_cohort.get(c.id) for c in active_cohorts)
-    need_units = any(
-        c.curriculum_format == CurriculumFormat.MODULES and catalogue.units_by_cohort.get(c.id)
-        for c in active_cohorts
-    )
-    need_lessons = any(
-        c.delivery_mode == DeliveryMode.SELF_PACED
-        and catalogue.curriculum_modules_by_family.get(c.course_id)
-        for c in active_cohorts
-    )
-    need_slack = not bool(dismissals.get(CHECKLIST_SKIP_SLACK))
-    need_profile = not bool(dismissals.get(CHECKLIST_SKIP_PROFILE))
+    if activity is None:
+        need_hw = any(catalogue.homeworks_by_cohort.get(c.id) for c in active_cohorts)
+        need_proj = any(catalogue.projects_by_cohort.get(c.id) for c in active_cohorts)
+        need_units = any(
+            c.curriculum_format == CurriculumFormat.MODULES and catalogue.units_by_cohort.get(c.id)
+            for c in active_cohorts
+        )
+        need_lessons = any(
+            c.delivery_mode == DeliveryMode.SELF_PACED
+            and catalogue.curriculum_modules_by_family.get(c.course_id)
+            for c in active_cohorts
+        )
 
-    activity = _load_learner_activity(
-        user,
-        need_hw=need_hw,
-        need_proj=need_proj,
-        need_units=need_units,
-        need_lessons=need_lessons,
-        need_slack=need_slack,
-        need_profile=need_profile,
-        warm_state=warm_state,
-    )
+        activity = _load_learner_activity(
+            user,
+            need_hw=need_hw,
+            need_proj=need_proj,
+            need_units=need_units,
+            need_lessons=need_lessons,
+            need_slack=need_slack,
+            need_profile=need_profile,
+            warm_state=warm_state,
+        )
 
     coursework = coursework_for_cohorts(
         user,
