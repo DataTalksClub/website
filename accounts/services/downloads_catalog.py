@@ -44,7 +44,7 @@ from django.utils.http import urlencode
 from django.utils.text import slugify
 
 from content import resource_page_settings
-from core.ttl_cache import MonotonicTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +57,8 @@ _VISIBLE_FAMILIES_CACHE: MonotonicTTLCache[str, dict[str, str]] = MonotonicTTLCa
     ttl_seconds=300.0,
     invalidated_by_labels=frozenset({"courses.course"}),
 )
-_RESOURCE_OVERRIDES_CACHE: MonotonicTTLCache[str, dict[str, Any]] = MonotonicTTLCache(
+_RESOURCE_OVERRIDES_CACHE: SharedTTLCache[str, dict[str, Any]] = SharedTTLCache(
+    "accounts:downloads:resource-overrides",
     ttl_seconds=300.0,
     invalidated_by_labels=frozenset({"content.resourcepagesettings"}),
 )

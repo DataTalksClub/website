@@ -49,12 +49,12 @@ class CourseListRegistrationTest(CourseListViewTestBase):
         self.assertNotContains(response, self.course.registration_url)
 
     def test_signed_in_list_skips_enrolled_snapshot_but_keeps_unconfirmed_banner(self):
-        """The cards draw no enrolled/registered marks: skip those snapshots.
+        """Warm /courses serves per-user marks and the unconfirmed banner with 0 SQL.
 
-        ``GET /courses`` as a member used to load both the enrollment rows
-        and the registration snapshot per request; the template renders
-        neither (cards show title/outcome/facts, plus the unconfirmed-email
-        banner).  Only the banner's snapshot may query.
+        ``GET /courses`` marks enrolled/registered cohorts and loads the
+        unconfirmed-email banner via the cached ``learner_state`` value, so
+        once warmed a signed-in render runs no enrollment or registration
+        queries while preserving the unconfirmed banner context.
         """
 
         user = get_user_model().objects.create_user(
@@ -80,20 +80,27 @@ class CourseListRegistrationTest(CourseListViewTestBase):
             email_confirmed=False,
         )
 
+        # Warm the shared catalogue and learner_state value first.
+        self.course_list_response()
+
         with CaptureQueriesContext(connection) as queries:
             response = self.course_list_response()
 
         self.assertEqual(response.status_code, 200)
         self.assertIn("unconfirmed_registrations", response.context)
         self.assertEqual(len(response.context["unconfirmed_registrations"]), 1)
-        # The per-request viewer snapshot filters by the member; the
-        # catalogue builder's learner-count subquery does not mention one.
         enrollment_reads = [
             query
             for query in queries
             if 'FROM "courses_enrollment"' in query["sql"] and "student" in query["sql"]
         ]
         self.assertEqual(enrollment_reads, [])
+        registration_reads = [
+            query
+            for query in queries
+            if 'FROM "courses_courseregistration"' in query["sql"]
+        ]
+        self.assertEqual(registration_reads, [])
 
     def test_open_registration_counts_batch_into_one_grouped_query(self):
         """Two open cohorts share one grouped COUNT, not one COUNT each."""

@@ -40,7 +40,18 @@ def registered_campaign_ids(campaign_ids, user):
     if not campaign_ids:
         return set()
     from core.request_cache import current_memo
+    from courses.services.learner_state import learner_registrations, learner_value_active
     from courses.services.viewer_state import viewer_registrations
+
+    if learner_value_active():
+        email_normalized = normalized_user_email(user)
+        wanted = set(campaign_ids)
+        return {
+            registration.campaign_id
+            for registration in learner_registrations(user)
+            if registration.campaign_id in wanted
+            and registration.email_normalized == email_normalized
+        }
 
     if current_memo() is not None:
         # In a request: reuse the viewer's registration snapshot that the
@@ -82,14 +93,19 @@ def mark_enrolled_courses(courses, user) -> None:
     if not courses:
         return
 
-    course_ids = []
-    for course in courses:
-        course_ids.append(course.id)
-    enrolled_ids = Enrollment.objects.filter(
-        student=user,
-        course_id__in=course_ids,
-    ).values_list("course_id", flat=True)
-    enrolled_course_ids = set(enrolled_ids)
+    from courses.services.learner_state import learner_enrollments, learner_value_active
+
+    if learner_value_active():
+        enrolled_course_ids = {enrollment.course_id for enrollment in learner_enrollments(user)}
+    else:
+        course_ids = []
+        for course in courses:
+            course_ids.append(course.id)
+        enrolled_ids = Enrollment.objects.filter(
+            student=user,
+            course_id__in=course_ids,
+        ).values_list("course_id", flat=True)
+        enrolled_course_ids = set(enrolled_ids)
 
     for course in courses:
         course.is_enrolled = course.id in enrolled_course_ids

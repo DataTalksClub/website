@@ -315,21 +315,21 @@ def course_list_context(request):
     The catalogue -- cohorts, family cards, counts, stats -- is identical for
     every viewer, so it is built once per generation in the shared public
     cache (a signed-in warm render used to spend 12 statements on it).  The
-    only per-request state the page draws is the unconfirmed-registration
-    banner; the catalogue cards carry no enrolled / registered marks (they
-    render title, outcome and facts only), so those two snapshots are not
-    loaded here.
+    per-user cohort marks and the unconfirmed-registration banner read from
+    the cached ``learner_state`` value so a warm render costs zero extra SQL.
     """
 
     from core.shared_public_cache import shared_public_value
 
-    context, _courses = shared_public_value(
+    context, courses = shared_public_value(
         COURSE_LIST_SHARED_NAME,
         public_course_list_context,
         bucket=_course_list_bucket(),
         ttl=COURSE_LIST_SHARED_TTL_SECONDS,
     )
     user = request.user
+    mark_enrolled_courses(courses, user)
+    mark_registered_courses(courses, user)
     # Registrations still waiting for their confirm link (CMP 972b661).
     context["unconfirmed_registrations"] = _unconfirmed_registrations(user)
     return context

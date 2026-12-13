@@ -11,7 +11,7 @@ from core.seo import PRODUCTION_CANONICAL_HOST
 from courses.assignment_statistics import homework_statistics_preview
 from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
-from courses.models.homework import Homework, HomeworkStatistics, Question
+from courses.models.homework import Homework, HomeworkStatistics, Question, Submission
 from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
 from courses.views.homework_context import _savepoint_scope, homework_detail_objects
 from courses.views.url_utils import canonical_cohort_url_kwargs
@@ -45,15 +45,16 @@ def homework_stats_page_entry(
 ) -> tuple[HomeworkStatsPageData, dict]:
     """The page's statistics, read without a single write (intake 5dc7f3e2).
 
-    A homework with no statistics row yet shows the row computed in memory
-    from its submissions; the worker stores it
-    (``courses.homework_statistics_jobs``), and that write bumps this
-    homework's version.  A stored row is shown as-is, even when submissions
-    arrived after the backfill stored it: the header totals and the question
-    breakdown stay consistent with each other, and the worker refreshes the
-    row (and the version) within minutes.  Recomputing on every page miss
-    instead cost a full aggregate scan per miss and threw it away.  The first
-    view used to create the row on the primary inside the GET.
+    A homework with no statistics row yet, or an empty 0-submission row written
+    before submissions arrived, shows the row computed in memory from its
+    submissions; the worker stores it (``courses.homework_statistics_jobs``),
+    and that write bumps this homework's version.  A populated stored row
+    (``total_submissions > 0``) is shown as-is, even when submissions arrived
+    after the backfill stored it: the header totals and the question breakdown
+    stay consistent with each other, and the worker refreshes the row (and the
+    version) within minutes.  Recomputing on every page miss instead cost a
+    full aggregate scan per miss and threw it away.  The first view used to
+    create the row on the primary inside the GET.
 
     Returns the data and the page-cache dependency read before it was built:
     the homework's own version (``courses.versioned_cache``), so a write
@@ -61,15 +62,20 @@ def homework_stats_page_entry(
     """
 
     def compute() -> HomeworkStatsPageData:
-        # The stored row is a self-consistent snapshot: its header totals
-        # were computed from the same submissions its answer groups break
-        # down.  Submissions arriving after the backfill must not trigger a
-        # full recompute on every page miss -- the aggregates over thousands
-        # of submissions (and their Python quantiles) are discarded work the
-        # worker repeats within minutes when it stores the fresh row anyway.
-        # Only a homework with no row yet computes in memory.
+        # A populated row (total_submissions > 0) is a self-consistent snapshot:
+        # its header totals were computed from the same submissions its answer
+        # groups break down.  Submissions arriving after the backfill must not
+        # trigger a full recompute on every page miss -- the aggregates over
+        # thousands of submissions (and their Python quantiles) are discarded
+        # work the worker repeats within minutes when it stores the fresh row
+        # anyway.  Only a missing row or an empty 0-submission row written
+        # before submissions arrived falls back to in-memory computation so the
+        # header never contradicts the live breakdown.
         stats = HomeworkStatistics.objects.filter(homework=homework).first()
-        if stats is None:
+        if stats is None or (
+            stats.total_submissions == 0
+            and Submission.objects.filter(homework=homework).exists()
+        ):
             stats = homework_statistics_preview(homework)
             groups = None
         else:

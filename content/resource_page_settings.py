@@ -22,6 +22,7 @@ from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent, RevisionConflict
 from core.page_cache import invalidate_anonymous_page_cache
 from core.schema_ids import SITE_ORIGIN
+from core.ttl_cache import invalidate_ttl_caches_for_model
 from courses.models import Course
 
 TEXT_LIMITS = {
@@ -104,6 +105,7 @@ def _refresh_pages_after_replica_replay() -> None:
         deadline = time.monotonic() + REPLICA_REPLAY_WAIT_SECONDS
         while not replica_has_replayed(lsn) and time.monotonic() < deadline:
             time.sleep(0.05)
+    invalidate_ttl_caches_for_model(ResourcePageSettings)
     invalidate_anonymous_page_cache(reason="content.resourcepagesettings", family=CONTENT_FAMILY)
 
 
@@ -216,6 +218,8 @@ def update_resource(
                 ) from exc
             # A revisioned update uses a conditional UPDATE and skips the save
             # signal; a created row's signal fires before the standby has it.
+            invalidate_ttl_caches_for_model(ResourcePageSettings)
+            transaction.on_commit(lambda: invalidate_ttl_caches_for_model(ResourcePageSettings))
             if settings.ANONYMOUS_PAGE_CACHE_ENABLED:
                 transaction.on_commit(_refresh_pages_after_replica_replay)
             record_audit_event(
