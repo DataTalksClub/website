@@ -165,6 +165,7 @@ class AccountTimezonePreferenceTestCase(AccountCourseTestCase):
             ("Asia/Calcutta", "Asia/Kolkata"),
             ("Europe/Kiev", "Europe/Kyiv"),
             ("Asia/Saigon", "Asia/Ho_Chi_Minh"),
+            ("America/Buenos_Aires", "America/Argentina/Buenos_Aires"),
         ):
             with self.subTest(reported=reported):
                 self.user.preferred_timezone = ""
