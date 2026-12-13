@@ -8,6 +8,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.services.timezones import canonical_timezone_name, get_timezone_label
 from course_management.observability import record_event
+from course_management.observability.events import event_schema_version
 
 INVALID_TIMEZONE_ERROR = "Invalid timezone"
 logger = logging.getLogger(__name__)
@@ -73,6 +74,19 @@ def _timezone_preference_response(timezone_name):
     return response
 
 
+def _passive_rejection_for_data(data, error):
+    if not data.get("passive") or error != INVALID_TIMEZONE_ERROR:
+        return None
+    # The browser reported a zone this server cannot load.  Its script posts
+    # the detected zone without asking the learner, so a 400 only made it
+    # retry on every page view; leave the name for the zone audit.
+    logger.info(
+        "timezone_passive_rejected",
+        extra={"timezone_name": _loggable_zone_name(data.get("timezone"))},
+    )
+    return JsonResponse({"status": "ignored"})
+
+
 def passive_rejection_response(request):
     """The ``ignored`` answer for a passive save of a zone this server rejects, else ``None``.
 
@@ -89,16 +103,7 @@ def passive_rejection_response(request):
     if error or not data.get("passive"):
         return None
     _timezone_name, error = _validated_timezone_name(data)
-    if error != INVALID_TIMEZONE_ERROR:
-        return None
-    # The browser reported a zone this server cannot load.  Its script posts
-    # the detected zone without asking the learner, so a 400 only made it
-    # retry on every page view; leave the name for the zone audit.
-    logger.info(
-        "timezone_passive_rejected",
-        extra={"timezone_name": _loggable_zone_name(data.get("timezone"))},
-    )
-    return JsonResponse({"status": "ignored"})
+    return _passive_rejection_for_data(data, error)
 
 
 @login_required
@@ -110,10 +115,10 @@ def update_timezone_preference(request):
         response = JsonResponse(payload, status=400)
         return response
 
-    ignored = passive_rejection_response(request)
+    timezone_name, error = _validated_timezone_name(data)
+    ignored = _passive_rejection_for_data(data, error)
     if ignored is not None:
         return ignored
-    timezone_name, error = _validated_timezone_name(data)
     passive_update = data.get("passive")
     if error:
         payload = {"error": error}
@@ -124,6 +129,8 @@ def update_timezone_preference(request):
     saved_timezone = user.preferred_timezone
     if passive_update and saved_timezone:
         return _timezone_preference_response(saved_timezone)
+    if saved_timezone == timezone_name:
+        return _timezone_preference_response(saved_timezone)
 
     reported_name = data.get("timezone", "").strip()
     if timezone_name and reported_name != timezone_name:
@@ -131,6 +138,10 @@ def update_timezone_preference(request):
             "timezone_legacy_alias_accepted",
             extra={"timezone_name": _loggable_zone_name(reported_name), "stored_as": timezone_name},
         )
+    # Warm the observability schema setting before the first write so any
+    # expired TTL cache refresh rides the local standby instead of adding
+    # three primary round trips after ``user.save()``.
+    event_schema_version()
     user.preferred_timezone = timezone_name
     user.save(update_fields=["preferred_timezone"])
     record_event(

@@ -9,6 +9,10 @@ from community_base.jobs.runner import RetryableJobError
 from django.utils import timezone
 
 from accounts.services.course_interest import CONTACTS_HANDLER
+from accounts.services.newsletter_consent import (
+    CONFIRM_MAIL_HANDLER,
+    send_pending_signup_confirmation,
+)
 from accounts.services.newsletter_relay import (
     CHECKED_CONSENT_HANDLER,
     CONSENT_HANDLER,
@@ -44,6 +48,15 @@ def _user_id(payload: JobPayload) -> int:
     if not isinstance(user_id, int) or isinstance(user_id, bool):
         raise ValueError("invalid_user_id")
     return user_id
+
+
+@register_handler(CONFIRM_MAIL_HANDLER)
+def dispatch_newsletter_confirm_mail(context: JobContext, payload: JobPayload) -> None:
+    """Send the pending ``newsletter-confirm`` email off the welcome POST thread."""
+
+    del context
+    user_id = _user_id(payload)
+    send_pending_signup_confirmation(user_id)
 
 
 @register_handler(CONSENT_HANDLER)

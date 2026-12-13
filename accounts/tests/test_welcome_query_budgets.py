@@ -305,3 +305,134 @@ class WelcomeStandbyMissRecoveryTests(TransactionTestCase):
         profile = LearnerProfile.objects.get(user=user)
         self.assertEqual(profile.certificate_name, "Recovered Name")
         self.assertEqual(LearnerProfile.objects.filter(user=user).count(), 1)
+
+
+class SmallAccountsPostBudgetsTests(TransactionTestCase):
+    """Primary-statement and no-op write budgets for welcome, confirm, and home dismiss."""
+
+    def _relay_settings(self) -> dict:
+        return {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+
+    def test_welcome_social_onboarding_defers_confirmation_mail_to_one_job_intent(self) -> None:
+        from community_base.jobs.models import JobIntent
+        from community_base.jobs.runner import run_intent
+        from community_base.mail.models import EmailDelivery
+        from django.test import override_settings
+
+        from accounts.services.newsletter_consent import CONFIRM_MAIL_HANDLER
+        from accounts.tests.test_signin_phases import routed_statements
+
+        user = User.objects.create_user(
+            username="deferred-mail@example.invalid",
+            email="deferred-mail@example.invalid",
+        )
+        user.set_unusable_password()
+        user.save()
+        self.client.force_login(user)
+
+        with (
+            override_settings(COMMUNITY_BASE=self._relay_settings()),
+            mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+            mock.patch("core.db_router.replica_has_replayed", return_value=True),
+            mock.patch("community_base.jobs.dispatch._best_effort_submit"),
+            routed_statements() as routed,
+        ):
+            response = self.client.post(
+                reverse("account_welcome"),
+                {"onboarding": "1", "newsletter": "on", **PROFILE},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        primary = [sql for sql in routed.primary if sql.strip().upper() != "BEGIN"]
+        self.assertLessEqual(len(primary), 5, routed.describe())
+        self.assertFalse(
+            _touches(primary, "cb_mail_emaildelivery", "core_mailtemplatepublication", "SAVEPOINT"),
+            routed.describe(),
+        )
+
+        # Running the queued durable job produces the exact same confirmation delivery.
+        intent = JobIntent.objects.get(handler=CONFIRM_MAIL_HANDLER)
+        run_intent(intent.id)
+        self.assertTrue(
+            EmailDelivery.objects.filter(
+                recipient_email=user.email, template_key="newsletter-confirm"
+            ).exists()
+        )
+
+        # Repeat submit while already pending skips the user UPDATE and second job.
+        with (
+            override_settings(COMMUNITY_BASE=self._relay_settings()),
+            mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+            mock.patch("core.db_router.replica_has_replayed", return_value=True),
+            mock.patch("community_base.jobs.dispatch._best_effort_submit"),
+            routed_statements() as repeat_routed,
+        ):
+            repeat = self.client.post(
+                reverse("account_welcome"),
+                {"onboarding": "1", "newsletter": "on", **PROFILE},
+            )
+
+        self.assertEqual(repeat.status_code, 302)
+        repeat_primary = [sql for sql in repeat_routed.primary if sql.strip().upper() != "BEGIN"]
+        self.assertFalse(
+            _touches(repeat_primary, 'UPDATE "accounts_user"', "cb_jobs_jobintent"),
+            repeat_routed.describe(),
+        )
+
+    def test_newsletter_confirm_reads_registrations_on_standby_before_writing(self) -> None:
+        from django.test import override_settings
+
+        from accounts.services.newsletter_consent import confirmation_token
+        from accounts.tests.test_signin_phases import routed_statements
+
+        user = User.objects.create_user(
+            username="confirm-standby@example.invalid",
+            email="confirm-standby@example.invalid",
+        )
+        user.set_unusable_password()
+        user.save()
+        token = confirmation_token(user)
+        # Warm render caches.
+        self.client.get(reverse("newsletter_confirm"), {"token": "invalid"})
+
+        with (
+            override_settings(COMMUNITY_BASE=self._relay_settings()),
+            mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+            mock.patch("core.db_router.replica_has_replayed", return_value=True),
+            mock.patch("community_base.jobs.dispatch._best_effort_submit"),
+            routed_statements() as routed,
+        ):
+            response = self.client.get(reverse("newsletter_confirm"), {"token": token})
+
+        self.assertEqual(response.status_code, 200)
+        primary = [sql for sql in routed.primary if sql.strip().upper() != "BEGIN"]
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertFalse(_touches(primary, "courses_courseregistration"), routed.describe())
+
+    def test_home_dismiss_repeat_same_key_skips_write_and_primary_pin(self) -> None:
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+
+        user = User.objects.create_user(
+            username="dismiss-noop@example.invalid",
+            email="dismiss-noop@example.invalid",
+            password="pw-123456789",
+        )
+        self.client.force_login(user)
+
+        first = self.client.post(
+            reverse("dismiss_home_item"), {"key": "getting_started_skip_profile"}
+        )
+        self.assertEqual(first.status_code, 302)
+        self.client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+
+        with CaptureQueriesContext(connection) as captured:
+            repeat = self.client.post(
+                reverse("dismiss_home_item"), {"key": "getting_started_skip_profile"}
+            )
+
+        self.assertEqual(repeat.status_code, 302)
+        self.assertFalse(
+            _touches(_tables(captured), 'UPDATE "accounts_user"'),
+            _tables(captured),
+        )
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, repeat.cookies)
