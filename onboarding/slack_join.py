@@ -32,7 +32,6 @@ from accounts.services import newsletter_consent
 
 from . import services
 from .forms import SlackEntranceForm
-from .models import PendingIntent
 from .partner_codes import remembered_code_value, usable_code
 from .partners import PARTNER_CODE_KEY, clean_partner_code
 
@@ -129,17 +128,15 @@ def join_panel(request: HttpRequest, *, form: SlackEntranceForm | None = None) -
             "login_url": f"{reverse('account_login')}?{urlencode({'next': back})}",
             "signup_url": f"{reverse('account_signup')}?{urlencode({'next': back})}",
         }
-    application = Application.objects.filter(user=user).first()
+    state = services.member_state(user)
+    application = (
+        Application.objects.filter(user=user).first() if state.has_slack_application else None
+    )
     if current_member(user) is not None and (
         application is None or application.state == Application.State.PENDING
     ):
         return {"state": "member", "workspace_url": WORKSPACE_URL}
-    if (
-        application is not None
-        or PendingIntent.objects.filter(
-            user=user, action="slack", completed_at__isnull=False
-        ).exists()
-    ):
+    if application is not None or state.has_completed_slack_intent:
         return {
             "state": "application",
             "application": application,
@@ -159,7 +156,7 @@ def join_panel(request: HttpRequest, *, form: SlackEntranceForm | None = None) -
             if value
         },
         "partner_code": usable_code(context.get(PARTNER_CODE_KEY)),
-        "needs_verification": not services.member_email_verified(user),
+        "needs_verification": not state.email_verified,
         "account_email": user.email,
         "title": PROFILE_STEP_TITLE,
     }
@@ -176,7 +173,6 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     """
 
     from slack_access.existing_member import current_member
-    from slack_access.models import Application
 
     from .views import OUTCOME_ENVIRON_KEY, _finish, _remember
 
@@ -185,7 +181,8 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
         back = join_url(carried_query(request.POST))
         login = f"{reverse('account_login')}?{urlencode({'next': back})}"
         return _private(HttpResponseRedirect(login))
-    if current_member(user) is not None or Application.objects.filter(user=user).exists():
+    state = services.member_state(user)
+    if state.has_slack_application or current_member(user) is not None:
         return redirect_to_join(request.POST)
     form = _form(request, user, request.POST)
     if not form.is_valid():

@@ -49,12 +49,15 @@ def private(view: Callable[..., HttpResponse]) -> Callable[..., HttpResponse]:
 
 
 def _remember(request: HttpRequest, intent: PendingIntent) -> None:
-    known = [value for value in request.session.get(SESSION_INTENTS, []) if isinstance(value, str)]
+    existing = request.session.get(SESSION_INTENTS)
+    known = [value for value in (existing or []) if isinstance(value, str)]
     public_id = str(intent.public_id)
     if public_id in known:
         known.remove(public_id)
     known.append(public_id)
-    request.session[SESSION_INTENTS] = known[-MAX_REMEMBERED:]
+    updated = known[-MAX_REMEMBERED:]
+    if existing != updated:
+        request.session[SESSION_INTENTS] = updated
 
 
 def _owned(request: HttpRequest, public_id: Any) -> PendingIntent:
@@ -400,20 +403,22 @@ def slack_entry(request: HttpRequest) -> HttpResponse:
     a member with a request, and every POST -- is the Slack request page itself.
     """
 
-    from slack_access.models import Application
     from slack_access.views import application
 
     if request.method in {"GET", "HEAD"}:
         user = _signed_in(request)
-        starts_onboarding = user is None or not (
-            # A current Slack member sees workspace access (intake 2955fb98).
-            _in_slack(user)
-            or Application.objects.filter(user=user).exists()
-            # A completed Slack onboarding that could not open a request
-            # (a revoked account) shows the request page's own explanation.
-            or PendingIntent.objects.filter(
-                user=user, action="slack", completed_at__isnull=False
-            ).exists()
+        state = services.member_state(user) if user is not None else None
+        starts_onboarding = (
+            user is None
+            or state is None
+            or not (
+                # A current Slack member sees workspace access (intake 2955fb98).
+                state.has_slack_application
+                # A completed Slack onboarding that could not open a request
+                # (a revoked account) shows the request page's own explanation.
+                or state.has_completed_slack_intent
+                or _in_slack(user)
+            )
         )
         if starts_onboarding:
             # The form lives on the public landing's private join state

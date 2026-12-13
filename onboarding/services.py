@@ -37,6 +37,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -45,13 +48,13 @@ from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import DEFAULT_DB_ALIAS, router, transaction
-from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Subquery, Value, When
 from django.urls import reverse
 from django.utils import timezone
 
 from accounts.services import newsletter_consent
-from accounts.services.confirmed_accounts import account_for_confirmed_email
 from accounts.services.email_verification import is_account_email_verified
+from core.ttl_cache import MonotonicTTLCache
 from course_management.package_mail import mail_idempotency_key
 
 from .jobs import queue_mail
@@ -150,6 +153,9 @@ class MemberState:
     #: 28d500c6) instead of a second primary round trip inside the
     #: registration transaction.
     has_social: bool = False
+    has_enrollments: bool = False
+    has_slack_application: bool = False
+    has_completed_slack_intent: bool = False
 
     @property
     def has_bio(self) -> bool:
@@ -160,6 +166,16 @@ class MemberState:
         """The profile step is done, so a signup skips it: a saved bio and a verified address."""
 
         return self.email_verified and self.has_bio
+
+    def email_signup_confirmed(self, user: Any) -> bool:
+        """Whether ``user`` is a password account whose address is already verified."""
+
+        return bool(
+            self.email_verified
+            and user is not None
+            and user.has_usable_password()
+            and not self.has_social
+        )
 
 
 _MEMBER_STATE_ATTR = "_onboarding_member_state"
@@ -173,8 +189,11 @@ def member_state(user: Any) -> MemberState:
     ``member_email_verified`` and the first-touch ``is_confirmed`` (they were
     four round trips on every submit, intake 3ce11420), plus whether a
     provider account is linked (the registration POST's newsletter
-    ``already_confirmed`` read, intake 28d500c6).  Kept on the user
-    object for the rest of the request; ``_save_profile_step`` drops it.
+    ``already_confirmed`` read, intake 28d500c6), whether any enrollment exists
+    (skips leaderboard profile invalidation when none), and whether a Slack
+    request already exists.  Kept on the user object (along with the hydrated
+    ``learner_profile`` relation) for the rest of the request;
+    ``_save_profile_step`` drops it.
     """
 
     if user is None or not getattr(user, "pk", None) or not (user.email or "").strip():
@@ -185,8 +204,10 @@ def member_state(user: Any) -> MemberState:
     from allauth.socialaccount.models import SocialAccount
     from django.contrib.auth import get_user_model
 
+    from courses.models.cohort import Enrollment
     from courses.models.email_verification import EmailVerification
     from courses.models.learner_profile import LearnerProfile
+    from slack_access.models import Application
 
     email = user.email.strip()
     row = (
@@ -207,6 +228,17 @@ def member_state(user: Any) -> MemberState:
             _ob_social=Exists(
                 SocialAccount.objects.filter(user_id=OuterRef("pk")),
             ),
+            _ob_enrolled=Exists(
+                Enrollment.objects.filter(student_id=OuterRef("pk")),
+            ),
+            _ob_slack_app=Exists(
+                Application.objects.filter(user_id=OuterRef("pk")),
+            ),
+            _ob_slack_pi=Exists(
+                PendingIntent.objects.filter(
+                    user_id=OuterRef("pk"), action="slack", completed_at__isnull=False
+                ),
+            ),
         )
         .first()
     )
@@ -216,11 +248,15 @@ def member_state(user: Any) -> MemberState:
         profile = row.learner_profile
     except LearnerProfile.DoesNotExist:
         profile = None
+    LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
     state = MemberState(
         email_verified=bool(row._ob_verified),
         address_confirmed=bool(row._ob_confirmed),
         profile=profile,
         has_social=bool(row._ob_social),
+        has_enrollments=bool(row._ob_enrolled),
+        has_slack_application=bool(row._ob_slack_app),
+        has_completed_slack_intent=bool(row._ob_slack_pi),
     )
     setattr(user, _MEMBER_STATE_ATTR, state)
     return state
@@ -229,6 +265,287 @@ def member_state(user: Any) -> MemberState:
 def forget_member_state(user: Any) -> None:
     if user is not None and hasattr(user, _MEMBER_STATE_ATTR):
         delattr(user, _MEMBER_STATE_ATTR)
+
+
+#: Process-local cache for active course campaign preparation (the campaign,
+#: its hosting family, and whether its cohort links signup events).  Cleared
+#: automatically on any write to those models via ``core.ttl_cache``.
+_COURSE_PREP_CACHE: MonotonicTTLCache[str, tuple[Any, Any, bool]] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.course",
+            "courses.cohort",
+            "courses.registrationcampaign",
+            "event_registrants.cohortsignupevents",
+        }
+    ),
+)
+
+
+def _warm_course_context(context: Mapping[str, Any] | None) -> None:
+    """Seed request-memo entries for ``course`` campaign reads from ``_COURSE_PREP_CACHE``."""
+
+    slug = (context or {}).get("campaign")
+    if not isinstance(slug, str) or not slug:
+        return
+    try:
+        from core.request_cache import current_memo
+    except Exception:
+        return
+    memo = current_memo()
+    if memo is None:
+        return
+    campaign_key = ("onboarding.course.campaign", slug)
+    if campaign_key in memo and memo[campaign_key] is not None:
+        cached_campaign = memo[campaign_key]
+        if f"courses.hosting_family:{cached_campaign.pk}" in memo:
+            return
+
+    if _COURSE_PREP_CACHE.holds(slug):
+        campaign, family, has_events = _COURSE_PREP_CACHE.get_or_compute(
+            slug, lambda: (None, None, False)
+        )
+    else:
+        from courses.models.cohort import RegistrationCampaign
+        from courses.services.registration_campaigns import hosting_family
+        from event_registrants.signup_events import cohort_has_signup_events
+
+        found = (
+            RegistrationCampaign.objects.select_related("current_course", "current_course__course")
+            .filter(slug=slug, is_active=True)
+            .first()
+        )
+        if found is None:
+            memo[campaign_key] = None
+            return
+        campaign, family, has_events = _COURSE_PREP_CACHE.get_or_compute(
+            slug,
+            lambda: (
+                found,
+                hosting_family(found),
+                cohort_has_signup_events(found.current_course_id),
+            ),
+        )
+    if campaign is None:
+        return
+    memo[campaign_key] = campaign
+    memo[f"courses.hosting_family:{campaign.pk}"] = family
+    if campaign.current_course_id is not None:
+        memo[("event_registrants.cohort_has_signup_events", campaign.current_course_id)] = (
+            has_events
+        )
+
+
+#: Per-request deferred cache invalidation for the confirm hot path.
+#: ``forget_member_home`` and ``bump_learner_state`` fire once per written row
+#: (up to 10 Redis round trips on a member confirm).  Collecting them during
+#: the completion transaction avoids Redis I/O while holding PostgreSQL locks,
+#: and flushing once right after ``COMMIT`` sends at most 2 Redis calls (one
+#: ``delete_many`` + one ``set_many``).  A brand-new account skips everything
+#: (0 Redis calls: no cached entry can exist for it yet).
+_CACHE_BATCH_KEY = ("onboarding.cache_batch",)
+_CACHE_SKIP_KEY = ("onboarding.cache_skip_new_user",)
+_suppress_all_cache: ContextVar[bool] = ContextVar("onboarding.suppress_all_cache", default=False)
+_cache_wrappers_installed = False
+_orig_forget_member_home: Any = None
+_orig_bump_learner_state: Any = None
+
+
+def _ensure_cache_wrappers() -> None:
+    """Patch the per-row invalidators to batch (or skip) within a completion."""
+
+    global _cache_wrappers_installed, _orig_forget_member_home, _orig_bump_learner_state
+    if _cache_wrappers_installed:
+        return
+    from courses.services import learner_state as _learner_state
+    from courses.services import member_home_cache as _member_home_cache
+
+    _orig_forget_member_home = _member_home_cache.forget_member_home
+    _orig_bump_learner_state = _learner_state.bump_learner_state
+
+    def _batch_state() -> dict[str, Any] | None:
+        try:
+            from core.request_cache import current_memo
+        except Exception:
+            return None
+        memo = current_memo()
+        if memo is None:
+            return None
+        return memo.get(_CACHE_BATCH_KEY)  # type: ignore[no-any-return]
+
+    def _skip_ids() -> frozenset[Any]:
+        try:
+            from core.request_cache import current_memo
+        except Exception:
+            return frozenset()
+        memo = current_memo()
+        if memo is None:
+            return frozenset()
+        return frozenset(memo.get(_CACHE_SKIP_KEY, ()))
+
+    def _wrapped_forget(user_id: Any) -> None:
+        if _suppress_all_cache.get() or user_id is None:
+            return
+        skipped = _skip_ids()
+        if skipped and user_id in skipped:
+            return
+        state = _batch_state()
+        if state is None or not state.get("active"):
+            _orig_forget_member_home(user_id)
+            return
+        state["member_ids"].add(user_id)
+
+    def _wrapped_bump(*, user_ids: Any = (), emails: Any = ()) -> None:
+        if _suppress_all_cache.get():
+            return
+        ids = {int(item) for item in user_ids or () if item is not None}
+        mails = {str(item).strip().lower() for item in emails or () if str(item).strip()}
+        if not ids and not mails:
+            return
+        skipped = _skip_ids()
+        if skipped and ids:
+            ids = {uid for uid in ids if uid not in skipped}
+            if not ids:
+                return
+        state = _batch_state()
+        if state is None or not state.get("active"):
+            _orig_bump_learner_state(user_ids=list(ids), emails=list(mails))
+            return
+        state["learner_ids"].update(ids)
+        state["learner_emails"].update(mails)
+
+    _member_home_cache.forget_member_home = _wrapped_forget  # type: ignore[method-assign]
+    _learner_state.bump_learner_state = _wrapped_bump  # type: ignore[method-assign]
+    _cache_wrappers_installed = True
+
+
+def _begin_cache_batch() -> dict[str, Any]:
+    from core.request_cache import current_memo
+
+    _ensure_cache_wrappers()
+    memo = current_memo()
+    state: dict[str, Any] = {
+        "active": True,
+        "member_ids": set(),
+        "learner_ids": set(),
+        "learner_emails": set(),
+    }
+    if memo is not None:
+        memo[_CACHE_BATCH_KEY] = state
+    return state
+
+
+def _discard_cache_batch() -> None:
+    try:
+        from core.request_cache import current_memo
+    except Exception:
+        return
+    memo = current_memo()
+    if memo is not None:
+        memo.pop(_CACHE_BATCH_KEY, None)
+
+
+def _mark_new_user_skip(user_id: Any) -> None:
+    try:
+        from core.request_cache import current_memo
+    except Exception:
+        return
+    memo = current_memo()
+    if memo is not None and user_id is not None:
+        memo.setdefault(_CACHE_SKIP_KEY, set()).add(user_id)
+    _discard_cache_batch()
+
+
+def _flush_cache_batch() -> None:
+    """Flush collected invalidations as at most one ``delete_many`` + one ``set_many``.
+
+    Called after ``complete_intent`` / ``start_intent`` commits: when no outer
+    transaction remains open, the single flush runs post-commit with no
+    pre-commit race window (2 Redis calls total instead of 10).  When called
+    inside an enclosing transaction (e.g. a ``TestCase``), it also registers
+    an ``on_commit`` repeat for that outer transaction.
+    """
+
+    try:
+        from core.request_cache import current_memo
+    except Exception:
+        _discard_cache_batch()
+        return
+    memo = current_memo()
+    state = memo.get(_CACHE_BATCH_KEY) if memo is not None else None
+    _discard_cache_batch()
+    if not state:
+        return
+    member_ids = sorted(state.get("member_ids") or ())
+    learner_ids = sorted(state.get("learner_ids") or ())
+    learner_emails = sorted(state.get("learner_emails") or ())
+    in_atomic = False
+    try:
+        in_atomic = transaction.get_connection().in_atomic_block
+    except Exception:
+        in_atomic = False
+    if member_ids:
+        from courses.services.member_home_cache import member_home_key
+
+        keys = [member_home_key(uid) for uid in member_ids]
+
+        def _drop() -> None:
+            try:
+                from django.core.cache import caches
+
+                caches["default"].delete_many(keys)
+            except Exception:
+                logger.warning("onboarding batched member-home drop failed", exc_info=True)
+
+        _drop()
+        if in_atomic:
+            try:
+                transaction.on_commit(_drop)
+            except Exception:
+                logger.warning("onboarding batched member-home on-commit failed", exc_info=True)
+    if learner_ids or learner_emails:
+        import uuid
+
+        from courses.services.learner_state import (
+            _LEARNER_STAMP_TIMEOUT,
+            _email_stamp_key,
+            _user_stamp_key,
+        )
+
+        mapping = {
+            **{_user_stamp_key(uid): uuid.uuid4().hex for uid in learner_ids},
+            **{_email_stamp_key(mail): uuid.uuid4().hex for mail in learner_emails},
+        }
+        timeout = int(_LEARNER_STAMP_TIMEOUT)
+
+        def _bump() -> None:
+            try:
+                from django.core.cache import caches
+
+                caches["default"].set_many(mapping, timeout)
+            except Exception:
+                logger.warning("onboarding batched learner-state bump failed", exc_info=True)
+
+        _bump()
+        if in_atomic:
+            try:
+                transaction.on_commit(_bump)
+            except Exception:
+                logger.warning("onboarding batched learner-state on-commit failed", exc_info=True)
+
+
+def _warm_confirm_reads(intent: PendingIntent) -> None:
+    """Prime per-process caches the completion needs, before the first write."""
+
+    if intent.action == "course":
+        _warm_course_context(intent.context)
+    try:
+        from course_management.observability.events import event_schema_version
+
+        event_schema_version()
+    except Exception:
+        pass
 
 
 def member_email_verified(user: Any) -> bool:
@@ -278,6 +595,8 @@ def action_title(intent: PendingIntent) -> str:
     handler = get_handler(intent.action)
     if handler is None:
         return ""
+    if intent.action == "course":
+        _warm_course_context(intent.context)
     try:
         return handler.describe(intent.context or {})
     except (LookupError, ValueError, TypeError, ValidationError):
@@ -285,17 +604,33 @@ def action_title(intent: PendingIntent) -> str:
 
 
 def address_has_account(intent: PendingIntent) -> bool:
-    """Whether the intent's address already belongs to an account."""
+    """Whether the intent's address already belongs to an account.
+
+    One indexed UNION probe instead of two separate ``EXISTS`` round trips:
+    the address row's ``UPPER(email)`` index and the account row's
+    ``UPPER(email)`` index answer together.
+    """
 
     from django.contrib.auth import get_user_model
+    from django.db.models.expressions import RawSQL
 
     if intent.user_id is not None:
         return True
     email = intent.email_normalized
-    return (
-        EmailAddress.objects.filter(email__iexact=email).exists()
-        or get_user_model().objects.filter(email__iexact=email).exists()
+    User = get_user_model()
+    user_table = User._meta.db_table
+    user_pk = User._meta.pk.column
+    user_email = User._meta.get_field("email").column
+    address_table = EmailAddress._meta.db_table
+    address_user = EmailAddress._meta.get_field("user").column
+    address_email = EmailAddress._meta.get_field("email").column
+    union = (
+        f"SELECT {address_user} FROM {address_table}"
+        f" WHERE UPPER({address_email}) = UPPER(%s)"
+        f" UNION SELECT {user_pk} FROM {user_table}"
+        f" WHERE UPPER({user_email}) = UPPER(%s)"
     )
+    return User.objects.filter(pk__in=RawSQL(union, (email, email))).exists()
 
 
 def _completes_at_once(handler: ActionHandler, user: Any) -> bool:
@@ -369,6 +704,8 @@ def clean_context(
 
     raw = dict(context or {})
     code = usable_code(raw.pop(PARTNER_CODE_KEY, ""), email)
+    if handler.kind == "course":
+        _warm_course_context(raw)
     cleaned = handler.validate(raw)
     if code is not None:
         cleaned[PARTNER_CODE_KEY] = code.code
@@ -445,28 +782,34 @@ def start_intent(
     # member state is one read, and expired intents are purged by the
     # worker's daily schedule, not here (intake 3ce11420).
     at_once = _completes_at_once(handler, user)
-    if not at_once:
-        from core.mail_templates import published_version
-        from core.runtime_config import get_bool_setting
+    if at_once:
+        intent = PendingIntent(
+            action=action,
+            context=cleaned_context,
+            email=user.email,
+            email_normalized=email_normalized,
+            user=user,
+            token_hash=_token_hash(secrets.token_urlsafe(32)),
+            expires_at=now + INTENT_TTL,
+            **fields,
+        )
+        _warm_confirm_reads(intent)
+        handler.prepare(intent)
+        with transaction.atomic():
+            # Saved once as a completed row at the end of ``_complete``
+            # instead of an ``INSERT`` followed by an ``UPDATE``.
+            completion = _complete(intent, handler, proven=False, now=now)
+        if not completion.created_account:
+            _flush_cache_batch()
+        return StartResult(completion.intent)
+    from core.mail_templates import published_version
+    from core.runtime_config import get_bool_setting
 
-        # Prime the package's mail resolvers while these configuration reads
-        # can still use the standby. The enqueue uses the same cached policy.
-        published_version(VERIFY_PURPOSE)
-        get_bool_setting("relay.transactional_dry_run")
+    # Prime the package's mail resolvers while these configuration reads
+    # can still use the standby. The enqueue uses the same cached policy.
+    published_version(VERIFY_PURPOSE)
+    get_bool_setting("relay.transactional_dry_run")
     with transaction.atomic():
-        if at_once:
-            intent = PendingIntent.objects.create(
-                action=action,
-                context=cleaned_context,
-                email=user.email,
-                email_normalized=email_normalized,
-                user=user,
-                token_hash=_token_hash(secrets.token_urlsafe(32)),
-                expires_at=now + INTENT_TTL,
-                **fields,
-            )
-            # Created in this transaction: nobody else can see or lock it.
-            return StartResult(_complete(intent, handler, proven=False, now=now).intent)
         existing, recent = _existing_and_recent(
             action, email_normalized, user, cleaned_context, now
         )
@@ -640,9 +983,39 @@ def _reads_standby() -> bool:
 def _locked_link_intent(intent: PendingIntent) -> PendingIntent:
     # A standby lookup can still see a token replaced by a resend, or a row
     # removed by a decline or purge. Only the current link can mutate it.
+    # Hydrating ``user__learner_profile`` and the existence flags in this one
+    # locked SELECT saves follow-up primary round trips on ``LearnerProfile``,
+    # ``EmailAddress``, ``Enrollment`` and ``CourseRegistration``.
+    from courses.models.cohort import CourseRegistration, Enrollment
+    from courses.models.email_verification import EmailVerification
+
     locked = (
         PendingIntent.objects.select_for_update(of=("self",))
-        .select_related("user")
+        .select_related("user", "user__learner_profile")
+        .annotate(
+            _ob_user_verified=Exists(
+                EmailAddress.objects.filter(
+                    user_id=OuterRef("user_id"),
+                    email__iexact=OuterRef("email_normalized"),
+                    verified=True,
+                )
+            ),
+            _ob_user_enrolled=Exists(
+                Enrollment.objects.filter(student_id=OuterRef("user_id")),
+            ),
+            _ob_email_reg=Exists(
+                CourseRegistration.objects.filter(email_normalized=OuterRef("email_normalized")),
+            ),
+            _ob_user_reg=Exists(
+                CourseRegistration.objects.filter(user_id=OuterRef("user_id")),
+            ),
+            _ob_addr_confirmed=Exists(
+                EmailVerification.objects.filter(
+                    email_normalized=OuterRef("email_normalized"),
+                    confirmed_at__isnull=False,
+                ),
+            ),
+        )
         .filter(pk=intent.pk, token_hash=intent.token_hash)
         .first()
     )
@@ -659,6 +1032,15 @@ def is_usable(intent: PendingIntent | None, now: datetime | None = None) -> bool
 # ---- completing an intent -------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _ResolvedAccount:
+    user: Any
+    created: bool
+    newsletter_folded: bool = False
+    has_enrollments: bool = True
+    has_user_registrations: bool = True
+
+
 def _mark_member_address_verified(user: Any, email: str) -> None:
     """One conditional ``UPDATE``; only an account without the address row adds it."""
 
@@ -669,30 +1051,171 @@ def _mark_member_address_verified(user: Any, email: str) -> None:
     EmailAddress.objects.create(user=user, email=email, verified=True, primary=not has_primary)
 
 
-def _resolve_account(intent: PendingIntent, *, proven: bool) -> tuple[Any, bool]:
+def _resolve_confirmed_email_account(
+    email: str, *, fold_newsletter: bool, now: datetime
+) -> _ResolvedAccount:
+    """Resolve or create the account for a proven address in minimal primary statements.
+
+    Matches ``accounts.services.confirmed_accounts.account_for_confirmed_email``
+    semantics while folding:
+    * ``learner_profile`` hydration, ``EmailAddress`` state, ``Enrollment``
+      presence, ``CourseRegistration`` presence, ``SurveyResponse`` pending
+      certificate presence, and ``username`` base availability into one
+      indexed UNION ``SELECT``;
+    * explicit newsletter activation columns onto the new ``User`` ``INSERT``
+      instead of a follow-up ``UPDATE``.
+    """
+
+    import re
+
+    from django.contrib.auth import get_user_model
+    from django.db.models.expressions import RawSQL
+
+    from accounts.identity_values import normalize_account_email
+    from accounts.services.confirmed_accounts import unique_username
+    from accounts_ext.models import IdentityState
+    from courses.models.cohort import CourseRegistration, Enrollment
+    from courses.services.member_home_cache import note_user_created_in_request
+    from surveys.models import SurveyResponse
+
+    norm = normalize_account_email(email)
+    if norm is None:
+        raise IntentError("ambiguous")
+    User = get_user_model()
+    base = re.sub(r"[^a-z0-9._-]", "", norm.split("@", 1)[0].lower())[:120] or "member"
+    user_table = User._meta.db_table
+    user_pk = User._meta.pk.column
+    user_email = User._meta.get_field("email").column
+    user_username = User._meta.get_field("username").column
+    address_table = EmailAddress._meta.db_table
+    address_user = EmailAddress._meta.get_field("user").column
+    address_email = EmailAddress._meta.get_field("email").column
+    state_table = IdentityState._meta.db_table
+    state_user = IdentityState._meta.get_field("user").column
+    state_email = IdentityState._meta.get_field("normalized_email").column
+    email_union = (
+        f"SELECT {address_user} FROM {address_table}"
+        f" WHERE UPPER({address_email}) = UPPER(%s)"
+        f" UNION SELECT {user_pk} FROM {user_table}"
+        f" WHERE UPPER({user_email}) = UPPER(%s)"
+        f" UNION SELECT {state_user} FROM {state_table}"
+        f" WHERE {state_email} = %s"
+    )
+    combined_union = (
+        f"{email_union}"
+        f" UNION SELECT {user_pk} FROM {user_table}"
+        f" WHERE UPPER({user_username}) = UPPER(%s)"
+    )
+    rows = list(
+        User.objects.select_related("learner_profile")
+        .annotate(
+            _ob_matched_email=Case(
+                When(pk__in=RawSQL(email_union, (norm, norm, norm)), then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            _ob_addr_id=Subquery(
+                EmailAddress.objects.filter(user_id=OuterRef("pk"), email__iexact=norm)
+                .order_by("pk")
+                .values("pk")[:1]
+            ),
+            _ob_addr_verified=Exists(
+                EmailAddress.objects.filter(
+                    user_id=OuterRef("pk"), email__iexact=norm, verified=True
+                )
+            ),
+            _ob_has_primary=Exists(
+                EmailAddress.objects.filter(user_id=OuterRef("pk"), primary=True)
+            ),
+            _ob_enrolled=Exists(Enrollment.objects.filter(student_id=OuterRef("pk"))),
+            _ob_user_reg=Exists(CourseRegistration.objects.filter(user_id=OuterRef("pk"))),
+            _ob_survey_cert=Exists(
+                SurveyResponse.objects.filter(user_id=OuterRef("pk"), certificate_requested=True)
+            ),
+        )
+        .filter(pk__in=RawSQL(combined_union, (norm, norm, norm, base)))
+        .order_by("pk")
+    )
+    matches = [row for row in rows if row._ob_matched_email]
+    if len(matches) > 1:
+        raise IntentError("ambiguous")
+    if matches:
+        user = matches[0]
+        if not user._ob_addr_verified:
+            addr_id = user._ob_addr_id
+            if addr_id is None:
+                EmailAddress.objects.create(
+                    user=user,
+                    email=norm,
+                    verified=True,
+                    primary=not bool(user._ob_has_primary),
+                )
+            elif user._ob_survey_cert:
+                address = EmailAddress.objects.filter(pk=addr_id).first()
+                if address is not None and not address.verified:
+                    address.verified = True
+                    address.save(update_fields=["verified"])
+            else:
+                EmailAddress.objects.filter(pk=addr_id).update(verified=True)
+        return _ResolvedAccount(
+            user=user,
+            created=False,
+            newsletter_folded=False,
+            has_enrollments=bool(user._ob_enrolled),
+            has_user_registrations=bool(user._ob_user_reg),
+        )
+    username_taken = any((row.username or "").lower() == base.lower() for row in rows)
+    username = unique_username(f"{base}-{secrets.token_hex(3)}") if username_taken else base
+    new_user = User(email=norm, username=username, first_name="")
+    new_user.set_unusable_password()
+    if fold_newsletter:
+        newsletter_consent._activate(new_user, now, NEWSLETTER_SOURCE)
+    new_user.save()
+    note_user_created_in_request(new_user.pk)
+    EmailAddress.objects.create(user=new_user, email=norm, verified=True, primary=True)
+    return _ResolvedAccount(
+        user=new_user,
+        created=True,
+        newsletter_folded=fold_newsletter,
+        has_enrollments=False,
+        has_user_registrations=False,
+    )
+
+
+def _resolve_account(
+    intent: PendingIntent, *, handler: ActionHandler, proven: bool, now: datetime
+) -> _ResolvedAccount:
     if intent.user_id is not None:
         user = intent.user
         if user is None or normalized(user.email) != intent.email_normalized:
             # The account address changed after the link was sent: the new
             # address has to be verified on its own.
             raise IntentError("changed")
-        if proven:
+        if proven and not getattr(intent, "_ob_user_verified", False):
             _mark_member_address_verified(user, intent.email_normalized)
-        return user, False
-    user, created = account_for_confirmed_email(intent.email_normalized)
-    if user is None:
-        raise IntentError("ambiguous")
-    if created:
-        # Before anything else in this transaction saves for the account:
-        # the creation's own User write already fired its invalidation, and
-        # there is nothing cached to drop for it yet.
-        from courses.services.member_home_cache import note_user_created_in_request
+        state = getattr(user, _MEMBER_STATE_ATTR, None)
+        has_enrollments = (
+            bool(getattr(intent, "_ob_user_enrolled", True))
+            if hasattr(intent, "_ob_user_enrolled")
+            else (state.has_enrollments if isinstance(state, MemberState) else True)
+        )
+        has_user_regs = bool(getattr(intent, "_ob_user_reg", True))
+        return _ResolvedAccount(
+            user=user,
+            created=False,
+            newsletter_folded=False,
+            has_enrollments=has_enrollments,
+            has_user_registrations=has_user_regs,
+        )
+    fold_newsletter = bool(
+        proven and intent.newsletter_consent and not handler.owns_newsletter_consent
+    )
+    return _resolve_confirmed_email_account(
+        intent.email_normalized, fold_newsletter=fold_newsletter, now=now
+    )
 
-        note_user_created_in_request(user.pk)
-    return user, created
 
-
-def _confirm_address(intent: PendingIntent, now: datetime) -> None:
+def _confirm_address(intent: PendingIntent, now: datetime) -> dict[str, Any]:
     """The click is one of our confirmation links: the address is confirmed.
 
     The first-touch state (``courses.services.email_verification``) is what
@@ -703,7 +1226,7 @@ def _confirm_address(intent: PendingIntent, now: datetime) -> None:
 
     from courses.services import email_verification
 
-    email_verification.confirm_address(
+    return email_verification.confirm_address(
         intent.email_normalized,
         method=email_verification.EmailVerification.Method.ONBOARDING_LINK,
         now=now,
@@ -711,7 +1234,13 @@ def _confirm_address(intent: PendingIntent, now: datetime) -> None:
 
 
 def _apply_newsletter(
-    user: Any, intent: PendingIntent, handler: ActionHandler, *, proven: bool, now: datetime
+    user: Any,
+    intent: PendingIntent,
+    handler: ActionHandler,
+    *,
+    proven: bool,
+    now: datetime,
+    newsletter_folded: bool = False,
 ) -> None:
     """Only an explicit tick subscribes; a Relay opt-out always wins.
 
@@ -726,14 +1255,32 @@ def _apply_newsletter(
 
     if not intent.newsletter_consent or handler.owns_newsletter_consent:
         return
+    if newsletter_folded:
+        from accounts.services.newsletter_relay import queue_account_consent_checked
+
+        queue_account_consent_checked(user)
+        return
     if user.newsletter_subscribed:
         return
-    if proven or newsletter_consent.email_signup_already_confirmed(user):
+    if proven:
+        newsletter_consent.activate_signup_consent(user, source=NEWSLETTER_SOURCE, now=now)
+        return
+    state = getattr(user, _MEMBER_STATE_ATTR, None)
+    already_confirmed = (
+        state.email_signup_confirmed(user)
+        if isinstance(state, MemberState)
+        else newsletter_consent.email_signup_already_confirmed(user)
+    )
+    if already_confirmed:
         newsletter_consent.activate_signup_consent(user, source=NEWSLETTER_SOURCE, now=now)
     elif newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_OFF:
         # Pending until its own emailed link; nothing reaches Relay before it.
         newsletter_consent.record_signup_email_choice(
-            user, subscribe=True, now=now, source=NEWSLETTER_SOURCE
+            user,
+            subscribe=True,
+            now=now,
+            source=NEWSLETTER_SOURCE,
+            already_confirmed=False,
         )
 
 
@@ -797,6 +1344,46 @@ def send_followup_mail(intent_id: int) -> str:
     return "sent"
 
 
+@contextmanager
+def _profile_and_registration_fastpaths(
+    user: Any,
+    *,
+    created: bool,
+    has_enrollments: bool,
+    seed_empty_registrations: bool,
+) -> Iterator[None]:
+    """Skip wasted leaderboard rescans (when 0 enrollments) and duplicate registration reads."""
+
+    from core.request_cache import current_memo
+    from courses.services.member_home_cache import _CREATED_USER_IDS_KEY
+
+    memo = current_memo()
+    added_skip = False
+    reg_memo_key: str | None = None
+    if memo is not None and getattr(user, "pk", None) is not None:
+        if not created and not has_enrollments:
+            created_set = memo.setdefault(_CREATED_USER_IDS_KEY, set())
+            if user.pk not in created_set:
+                created_set.add(user.pk)
+                added_skip = True
+        if seed_empty_registrations:
+            email_norm = normalized(getattr(user, "email", "") or "")
+            candidate_key = f"courses.viewer_registrations:{user.pk}:{email_norm}"
+            if candidate_key not in memo:
+                memo[candidate_key] = []
+                reg_memo_key = candidate_key
+    try:
+        yield
+    finally:
+        if memo is not None:
+            if added_skip:
+                created_ids = memo.get(_CREATED_USER_IDS_KEY)
+                if isinstance(created_ids, set):
+                    created_ids.discard(user.pk)
+            if reg_memo_key is not None and memo.get(reg_memo_key) == []:
+                memo.pop(reg_memo_key, None)
+
+
 def complete_intent(
     intent: PendingIntent, *, proven: bool = True, now: datetime | None = None
 ) -> Completion:
@@ -811,7 +1398,10 @@ def complete_intent(
     now = now or timezone.now()
     handler = _handler(intent.action)
     # What the handler reads before it writes (a course's campaign and page)
-    # is read here, on the standby, before the transaction (intake 3ce11420).
+    # is read here, on the standby (or process TTL cache), before the
+    # transaction (intake 3ce11420), along with the observability schema
+    # version and the relay dry-run flag.
+    _warm_confirm_reads(intent)
     handler.prepare(intent)
     with transaction.atomic():
         intent = _locked_link_intent(intent)
@@ -820,6 +1410,8 @@ def complete_intent(
         if intent.expires_at <= now:
             raise IntentError("expired")
         completion = _complete(intent, handler, proven=proven, now=now)
+    if not completion.created_account:
+        _flush_cache_batch()
     return completion
 
 
@@ -828,39 +1420,82 @@ def _complete(
 ) -> Completion:
     """Complete an intent this transaction holds (locked, or created in it)."""
 
-    user, created = _resolve_account(intent, proven=proven)
-    if proven:
-        _confirm_address(intent, now)
-        # The address row is locked by this transaction now; the handler
-        # does not lock it again.
-        intent.verified_at = now
-    else:
-        intent.verified_at = None
-    if created:
-        _note_new_account(user)
-    _apply_newsletter(user, intent, handler, proven=proven, now=now)
-    result = handler.complete(user, intent)
-    _save_profile_step(user, intent)
-    run_partner_hooks(user, intent)
-    intent.user = user
-    intent.completed_at = now
-    intent.result_url = result.url[:500]
-    intent.result_message = result.message[:500]
-    intent.entrance = {}
-    intent.answers = {}
-    intent.save(
-        update_fields=[
-            "user",
-            "completed_at",
-            "verified_at",
-            "result_url",
-            "result_message",
-            "entrance",
-            "answers",
-        ]
-    )
-    if result.followup:
-        _send_followup(intent)
+    if intent.user_id is not None:
+        bound_user = intent.user
+        if bound_user is None or normalized(bound_user.email) != intent.email_normalized:
+            raise IntentError("changed")
+    _begin_cache_batch()
+    cascaded_registrations = False
+    try:
+        if proven:
+            cascaded = _confirm_address(intent, now)
+            cascaded_registrations = bool(cascaded.get("registrations") or cascaded.get("pendings"))
+            # The address row is locked by this transaction now; the handler
+            # does not lock it again.
+            intent.verified_at = now
+        else:
+            intent.verified_at = None
+        suppress_token = _suppress_all_cache.set(True)
+        try:
+            resolved = _resolve_account(intent, handler=handler, proven=proven, now=now)
+        finally:
+            _suppress_all_cache.reset(suppress_token)
+        user = resolved.user
+        created = resolved.created
+        if created:
+            _mark_new_user_skip(user.pk)
+            _note_new_account(user)
+        _apply_newsletter(
+            user,
+            intent,
+            handler,
+            proven=proven,
+            now=now,
+            newsletter_folded=resolved.newsletter_folded,
+        )
+        known_zero_regs = bool(
+            proven
+            and hasattr(intent, "_ob_email_reg")
+            and not getattr(intent, "_ob_email_reg", True)
+            and not getattr(intent, "_ob_addr_confirmed", True)
+            and not resolved.has_user_registrations
+            and not cascaded_registrations
+            and normalized(getattr(user, "email", "") or "") == intent.email_normalized
+        )
+        with _profile_and_registration_fastpaths(
+            user,
+            created=created,
+            has_enrollments=resolved.has_enrollments,
+            seed_empty_registrations=known_zero_regs,
+        ):
+            result = handler.complete(user, intent)
+            _save_profile_step(user, intent)
+        intent.user = user
+        intent.completed_at = now
+        intent.result_url = result.url[:500]
+        intent.result_message = result.message[:500]
+        intent.entrance = {}
+        intent.answers = {}
+        if intent.pk is None:
+            intent.save()
+        else:
+            intent.save(
+                update_fields=[
+                    "user",
+                    "completed_at",
+                    "verified_at",
+                    "result_url",
+                    "result_message",
+                    "entrance",
+                    "answers",
+                ]
+            )
+        run_partner_hooks(user, intent)
+        if result.followup:
+            _send_followup(intent)
+    except Exception:
+        _discard_cache_batch()
+        raise
     transaction.on_commit(
         lambda: logger.info(
             "onboarding_intent_completed",

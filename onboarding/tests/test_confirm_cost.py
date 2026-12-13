@@ -7,26 +7,26 @@ statement is still classified as primary or standby, and ``count_cache_calls``
 counts the same public cache API calls that are one Redis round trip each in
 production.
 
-Budgets (measured here, SQLite):
-* ``POST /onboarding/<action>/`` that mails the link: total 12, of which 9
-  route primary (7 on production: the two ``get_bool_setting`` reads use an
-  explicit replica alias there and this harness counts them as primary),
-  0 cache calls.
+Budgets (measured here, SQLite; ``override_settings`` inside ``routed()`` forces
+one cold ``operational_settings`` reload = +2 replica-aliased reads counted as
+primary here and +1 standby stamp read, and SQLite emits explicit ``BEGIN``
+statements where PostgreSQL opens transactions implicitly):
+* ``POST /onboarding/<action>/`` that mails the link: total <= 12, primary <= 9
+  (6-7 real primary in production), 0 cache calls.
+* ``POST /onboarding/<action>/`` that completes ``at_once`` (signed-in member
+  with verified + confirmed address and no saved bio yet): primary <= 14
+  (10 real primary; was 22), total <= 18 (13 warm; was 26), 2 cache calls
+  (was 10).
 * ``POST /onboarding/confirm/<token>/`` for a course visitor (new account):
-  total 32, primary 24 (22 on production, same aliasing note), 2 cache calls
-  (the account row's own creation pair: no entry can exist for it yet, so
-  only the creation pair still drops).
-* member confirm (existing account, unverified address) and Slack confirm
-  have their own budgets below.
-
-Production evidence (10 Dec 2026): confirm ``dbp_n=19.3`` blends visitor
-(creates an account) and member confirms; submit ``dbp_n=6.5``.  The fixes
-these budgets pin: the account-resolution query as one UNION of indexed
-probes instead of a sequential scan over every account (39 ms on the prod
-copy), the questionnaire profile carried in the registration's own profile
-write instead of a second ``UPDATE``, and no member-home/leaderboard
-invalidation for an account created milliseconds ago (confirm ``cache_n``
-14.7 -> ~2).
+  total <= 23 (18 warm; was 32), primary <= 20 (16 real SQLite primary, 14 on
+  PostgreSQL; was 24), 0 cache calls (was 6).
+* ``POST /onboarding/confirm/<token>/`` for a signed-in member (existing
+  account) or a signed-out start matching an existing account: total <= 19
+  (13-14 warm; was 26-28), primary <= 15-16 (10-12 real primary; was 19-21),
+  2 cache calls (one post-commit ``delete_many`` + one ``set_many``; was 10).
+* ``POST /onboarding/confirm/<token>/`` for Slack: visitor primary <= 23
+  (20 real SQLite primary; was 25), 0 cache calls (was 6); signed-in member
+  primary <= 17 (14 real primary; was 19), 2 cache calls (was 8).
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.tests.test_signin_phases import routed_statements
+from core.ttl_cache import clear_all_ttl_caches
 from courses.email_validation import clear_mx_cache
 from courses.models import Cohort, Course, CourseRegistration, RegistrationCampaign
 from courses.models.email_verification import EmailVerification
@@ -60,16 +61,28 @@ SLACK_JOIN = "/slack?join=1"
 #: POST /onboarding/<action>/ that mails the link (SQLite; prod primary is 2 lower).
 SUBMIT_BUDGET = 9
 SUBMIT_CACHE_BUDGET = 0
-#: POST /onboarding/confirm/<token>/ (SQLite; prod primary is 2 lower).
-#: The cache budgets count the member-home retirement plus the shared
-#: learner-state retirement (its stamps move now and again on commit, so a
-#: concurrent render never keeps pre-commit rows).
-CONFIRM_COURSE_BUDGET = 24
-CONFIRM_COURSE_CACHE_BUDGET = 6
-CONFIRM_MEMBER_BUDGET = 19
-CONFIRM_MEMBER_CACHE_BUDGET = 10
-CONFIRM_SLACK_BUDGET = 25
-CONFIRM_SLACK_CACHE_BUDGET = 6
+#: POST /onboarding/<action>/ completing at once for a verified+confirmed member.
+SUBMIT_AT_ONCE_BUDGET = 14
+SUBMIT_AT_ONCE_TOTAL_BUDGET = 18
+SUBMIT_AT_ONCE_CACHE_BUDGET = 2
+#: POST /onboarding/confirm/<token>/ (SQLite; includes 2 cold operational-setting
+#: reads + SQLite BEGINs; prod primary is 3-4 lower on PostgreSQL).
+#: Post-commit batched member-home retirement (one ``delete_many``) plus
+#: learner-state stamp retirement (one ``set_many``) = 2 cache calls for an
+#: existing account, and 0 cache calls when the click creates the account.
+CONFIRM_COURSE_BUDGET = 20
+CONFIRM_COURSE_TOTAL_BUDGET = 23
+CONFIRM_COURSE_CACHE_BUDGET = 0
+CONFIRM_MEMBER_BUDGET = 15
+CONFIRM_MEMBER_TOTAL_BUDGET = 19
+CONFIRM_MEMBER_CACHE_BUDGET = 2
+CONFIRM_EXISTING_VISITOR_BUDGET = 16
+CONFIRM_EXISTING_VISITOR_TOTAL_BUDGET = 19
+CONFIRM_EXISTING_VISITOR_CACHE_BUDGET = 2
+CONFIRM_SLACK_BUDGET = 23
+CONFIRM_SLACK_CACHE_BUDGET = 0
+CONFIRM_SLACK_MEMBER_BUDGET = 17
+CONFIRM_SLACK_MEMBER_CACHE_BUDGET = 2
 
 
 def _address(name: str) -> str:
@@ -122,14 +135,20 @@ class _OnboardingCostHarness:
             response = client.post(path, data)
         return response, routed, calls
 
-    def member(self, email: str, *, verified: bool = True):
+    def member(self, email: str, *, verified: bool = True, confirmed: bool = False):
         from accounts.models import User
 
         user = User.objects.create_user(username=email, email=email, password="x-unused-123")
         EmailAddress.objects.create(user=user, email=email, verified=verified, primary=True)
+        if confirmed:
+            EmailVerification.objects.create(
+                email_normalized=email,
+                confirmed_at=timezone.now(),
+                confirmed_by="account_link",
+            )
         return user
 
-    def course_submit(self, client: Client, email: str):
+    def seed_course_carry(self, client: Client, email: str) -> None:
         client.post(
             self.action,
             {
@@ -141,7 +160,13 @@ class _OnboardingCostHarness:
                 "accepted_newsletter": "on",
             },
         )
-        return client.post("/onboarding/course/", {"about_me": ANSWERS["about_me"], "email": email})
+
+    def course_submit(self, client: Client, email: str, *, signed_in: bool = False):
+        self.seed_course_carry(client, email)
+        payload = {"about_me": ANSWERS["about_me"]}
+        if not signed_in:
+            payload["email"] = email
+        return client.post("/onboarding/course/", payload)
 
     def confirm_path(self, email: str) -> str:
         from community_base.mail.models import EmailDelivery
@@ -157,20 +182,12 @@ class _OnboardingCostHarness:
 class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
     def setUp(self) -> None:
         cache.clear()
+        clear_all_ttl_caches()
+        self.addCleanup(clear_all_ttl_caches)
         self.make_campaign()
 
     def _submit(self, client: Client, email: str):
-        client.post(
-            self.action,
-            {
-                "page": self.page,
-                "email": email,
-                "name": "New Person",
-                "country": "Germany",
-                "role": CourseRegistration.Role.DATA_ENGINEER,
-                "accepted_newsletter": "on",
-            },
-        )
+        self.seed_course_carry(client, email)
         return self.routed(
             client, "/onboarding/course/", {"about_me": ANSWERS["about_me"], "email": email}
         )
@@ -183,16 +200,48 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
         self.assertLessEqual(len(routed.primary), SUBMIT_BUDGET, routed.describe())
         self.assertLessEqual(calls.total, SUBMIT_CACHE_BUDGET, repr(calls))
 
+    def test_course_member_submit_at_once(self) -> None:
+        email = _address("member-at-once")
+        client = Client()
+        client.force_login(self.member(email, verified=True, confirmed=True))
+        self.seed_course_carry(client, email)
+        # Warm the per-worker campaign prep TTL cache via one prior request.
+        self.course_submit(Client(), _address("warm"))
+        client.cookies.pop("_dtc_rw", None)
+        response, routed, calls = self.routed(
+            client, "/onboarding/course/", {"about_me": ANSWERS["about_me"]}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(routed.primary), SUBMIT_AT_ONCE_BUDGET, routed.describe())
+        self.assertLessEqual(len(routed.statements), SUBMIT_AT_ONCE_TOTAL_BUDGET, routed.describe())
+        self.assertLessEqual(calls.total, SUBMIT_AT_ONCE_CACHE_BUDGET, repr(calls))
+        registration = CourseRegistration.objects.get(email_normalized=email)
+        self.assertTrue(registration.email_confirmed)
+        self.assertEqual(
+            LearnerProfile.objects.get(user=registration.user).about_me, ANSWERS["about_me"]
+        )
+
     def test_course_visitor_confirm(self) -> None:
         email = _address("confirm")
         client = Client()
         self.course_submit(client, email)
+        client.cookies.pop("_dtc_rw", None)
         response, routed, calls = self.routed(client, self.confirm_path(email), {})
         self.assertEqual(response.status_code, 302)
         self.assertLessEqual(len(routed.primary), CONFIRM_COURSE_BUDGET, routed.describe())
+        self.assertLessEqual(len(routed.statements), CONFIRM_COURSE_TOTAL_BUDGET, routed.describe())
         self.assertLessEqual(calls.total, CONFIRM_COURSE_CACHE_BUDGET, repr(calls))
+        # Newsletter consent is folded into the new User INSERT (no follow-up UPDATE).
+        user_updates = [
+            sql
+            for sql in routed.primary
+            if sql.startswith('UPDATE "accounts_user"') and "newsletter_subscribed" in sql
+        ]
+        self.assertEqual(user_updates, [], routed.describe())
         registration = CourseRegistration.objects.get(email_normalized=email)
         self.assertTrue(registration.email_confirmed)
+        assert registration.user is not None
+        self.assertTrue(registration.user.newsletter_subscribed)
         self.assertEqual(
             LearnerProfile.objects.get(user=registration.user).about_me, ANSWERS["about_me"]
         )
@@ -202,13 +251,63 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
         email = _address("member")
         client = Client()
         client.force_login(self.member(email, verified=False))
-        self.course_submit(client, email)
+        self.course_submit(client, email, signed_in=True)
+        client.cookies.pop("_dtc_rw", None)
         response, routed, calls = self.routed(client, self.confirm_path(email), {})
         self.assertEqual(response.status_code, 302)
         self.assertLessEqual(len(routed.primary), CONFIRM_MEMBER_BUDGET, routed.describe())
+        self.assertLessEqual(len(routed.statements), CONFIRM_MEMBER_TOTAL_BUDGET, routed.describe())
         self.assertLessEqual(calls.total, CONFIRM_MEMBER_CACHE_BUDGET, repr(calls))
+        # No redundant LearnerProfile SELECT, Enrollment rescan, or CourseRegistration pre-read.
+        self.assertFalse(
+            [sql for sql in routed.primary if sql.startswith('SELECT "courses_learnerprofile"')],
+            routed.describe(),
+        )
+        self.assertFalse(
+            [sql for sql in routed.primary if "display_public_profile" in sql],
+            routed.describe(),
+        )
         registration = CourseRegistration.objects.get(email_normalized=email)
         self.assertTrue(registration.email_confirmed)
+
+    def test_course_oauth_verified_member_confirm_skips_emailaddress_write(self) -> None:
+        email = _address("oauth-member")
+        client = Client()
+        client.force_login(self.member(email, verified=True, confirmed=False))
+        self.course_submit(client, email, signed_in=True)
+        client.cookies.pop("_dtc_rw", None)
+        response, routed, calls = self.routed(client, self.confirm_path(email), {})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(routed.primary), CONFIRM_MEMBER_BUDGET - 1, routed.describe())
+        self.assertLessEqual(calls.total, CONFIRM_MEMBER_CACHE_BUDGET, repr(calls))
+        self.assertFalse(
+            [sql for sql in routed.primary if sql.startswith('UPDATE "account_emailaddress"')],
+            routed.describe(),
+        )
+
+    def test_course_signed_out_existing_account_confirm(self) -> None:
+        email = _address("existing-visitor")
+        self.member(email, verified=False)
+        client = Client()
+        self.course_submit(client, email)
+        client.cookies.pop("_dtc_rw", None)
+        response, routed, calls = self.routed(client, self.confirm_path(email), {})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(
+            len(routed.primary), CONFIRM_EXISTING_VISITOR_BUDGET, routed.describe()
+        )
+        self.assertLessEqual(
+            len(routed.statements), CONFIRM_EXISTING_VISITOR_TOTAL_BUDGET, routed.describe()
+        )
+        self.assertLessEqual(calls.total, CONFIRM_EXISTING_VISITOR_CACHE_BUDGET, repr(calls))
+        self.assertFalse(
+            [
+                sql
+                for sql in routed.primary
+                if "surveys_surveyresponse" in sql and "FOR UPDATE" in sql
+            ],
+            routed.describe(),
+        )
 
     def test_slack_visitor_confirm(self) -> None:
         email = _address("slack")
@@ -226,3 +325,30 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
         self.assertEqual(
             LearnerProfile.objects.get(user__email=email).about_me, SLACK_PROFILE["about_me"]
         )
+
+    def test_slack_member_confirm_and_replay_cost(self) -> None:
+        email = _address("slack-member")
+        client = Client()
+        client.force_login(self.member(email, verified=False))
+        with (
+            override_settings(COMMUNITY_BASE=_relay_settings()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            client.post(SLACK_JOIN, dict(SLACK_PROFILE))
+        client.cookies.pop("_dtc_rw", None)
+        confirm_url = self.confirm_path(email)
+        response, routed, calls = self.routed(client, confirm_url, {})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(routed.primary), CONFIRM_SLACK_MEMBER_BUDGET, routed.describe())
+        self.assertLessEqual(calls.total, CONFIRM_SLACK_MEMBER_CACHE_BUDGET, repr(calls))
+        # Same browser already remembered this intent on submit: no session write on confirm.
+        self.assertFalse(
+            [sql for sql in routed.primary if 'UPDATE "django_session"' in sql],
+            routed.describe(),
+        )
+        # Replaying the confirm link performs 0 primary statements and 0 cache calls.
+        client.cookies.pop("_dtc_rw", None)
+        replay, replay_routed, replay_calls = self.routed(client, confirm_url, {})
+        self.assertEqual(replay.status_code, 302)
+        self.assertEqual(replay_routed.primary, [], replay_routed.describe())
+        self.assertEqual(replay_calls.total, 0, repr(replay_calls))
