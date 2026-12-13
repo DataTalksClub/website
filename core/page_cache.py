@@ -162,6 +162,7 @@ PAGE_CACHE_TABLE = "django_anonymous_page_cache"
 BREAKDOWN_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_score_breakdown_view"
 FEED_VIEW_PATH = "content.feeds.site_feed"
 SECTION_SITEMAP_VIEW_PATH = "content.public_views.section_sitemap"
+ACADEMY_SITEMAP_VIEW_PATH = "academy.views.sitemap"
 
 CACHEABLE_VIEWS = frozenset(
     {
@@ -237,6 +238,10 @@ CACHEABLE_VIEWS = frozenset(
         "content.review_views.faq_courses_json",
         "content.review_views.faq_course_json",
         SECTION_SITEMAP_VIEW_PATH,
+        # The Academy sitemap bypassed on every crawler hit (~135 ms of view
+        # time, a SyncedDocument scan each).  Its bytes are the same for every
+        # anonymous visitor and change only with a content sync.
+        ACADEMY_SITEMAP_VIEW_PATH,
         # The Atom feed rendered ten full article bodies (Markdown and the
         # sanitizer) on every request, ~360 ms of CPU (intake 3d5da444).  Its
         # bytes are the same for every reader and change only with an article.
@@ -267,7 +272,6 @@ ANONYMOUS_BYPASS_ALLOWED: dict[str, str] = {
     "community_base.catalog.views.llms": "host-specific links; no database read",
     "community_base.catalog.views.view": "host-specific public and registration URLs",
     # Feeds and machine documents with their own short edge cache.
-    "academy.views.sitemap": "XML sitemap, edge-cached (public partition)",
     "core.views.sitemap": "sitemap index, edge-cached (public partition)",
     "content.public_views.wiki_sitemap": "XML sitemap, edge-cached",
     "content.public_views.wiki_feed": "RSS feed, edge-cached",
@@ -519,6 +523,8 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     # The feed renders synced articles, so a content sync refreshes it -- but
     # a registration, course or event write leaves it alone (intake 51f0348a).
     FEED_VIEW_PATH: (CONTENT_FAMILY,),
+    # The Academy sitemap lists synced Academy rows and their lastmods only.
+    ACADEMY_SITEMAP_VIEW_PATH: (CONTENT_FAMILY,),
 }
 
 #: The families each section sitemap lists (intake 3d5da444): one view serves
@@ -1190,6 +1196,7 @@ COUNT_FREE_VIEWS = frozenset(
         # (intake 3d5da444): unlisted, every registration re-rendered them.
         FEED_VIEW_PATH,
         SECTION_SITEMAP_VIEW_PATH,
+        ACADEMY_SITEMAP_VIEW_PATH,
         "accounts.views.downloads.downloads_index",
         "accounts.views.downloads.download_detail",
         "content.public_views.article_detail",

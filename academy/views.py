@@ -20,6 +20,7 @@ public editorial page.
 from __future__ import annotations
 
 import hashlib
+from functools import lru_cache
 from xml.sax.saxutils import escape
 
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
@@ -176,20 +177,39 @@ def calendar(request: HttpRequest, name: str) -> HttpResponse:
 
 @require_safe
 def sitemap(request: HttpRequest) -> HttpResponse:
+    body = _sitemap_xml(catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG))
+    if body is None:
+        raise Http404
+    response = HttpResponse(body, content_type="application/xml; charset=utf-8")
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@lru_cache(maxsize=4)
+def _sitemap_xml(stamp: tuple[int, str]) -> str | None:
+    """The sitemap's XML for one sync of the Academy rows; ``None`` when empty.
+
+    Keyed by the editorial source's ``synced_stamp`` (the source that publishes
+    ``academy_page``): the pages and their ``updated_at`` change only with a
+    sync, and a sync moves the stamp, so the body is built -- and the
+    ``SyncedDocument`` lastmod scan runs -- once per sync per process instead
+    of on every page-cache miss.
+    """
+
     pages = [
         record
         for record in catalogue.academy_pages()
         if isinstance(record.get("sitemap"), int) and not record.get("noindex")
     ]
     if not pages:
-        raise Http404
+        return None
     pages.sort(key=lambda record: (record["sitemap"], record["public_path"]))
     locations = [presentation.absolute(record["public_path"]) for record in pages]
     # The public overview PDFs are indexed with their programs; the syllabus by
     # email is not listed, because it has no address.
     locations += presentation.overview_pdf_urls(pages)
     lastmods = _page_lastmods()
-    body = (
+    return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
         + "\n".join(
@@ -198,9 +218,6 @@ def sitemap(request: HttpRequest) -> HttpResponse:
         )
         + "\n</urlset>\n"
     )
-    response = HttpResponse(body, content_type="application/xml; charset=utf-8")
-    response["X-Content-Type-Options"] = "nosniff"
-    return response
 
 
 def _page_lastmods() -> dict[str, str]:
