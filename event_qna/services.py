@@ -20,7 +20,7 @@ from community_base.jobs.dispatch import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, IntegrityError, transaction
-from django.db.models import F
+from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -399,7 +399,23 @@ def _refresh_expiry(session: EventQnaSession) -> EventQnaSession:
         and session.expires_at is not None
         and session.expires_at <= timezone.now()
     ):
-        _transition_locked(session, EventQnaSession.State.CLOSED)
+        if (session._state.db or DEFAULT_DB_ALIAS) != DEFAULT_DB_ALIAS:
+            with transaction.atomic(using=DEFAULT_DB_ALIAS):
+                primary_session = EventQnaSession.objects.using(DEFAULT_DB_ALIAS).get(pk=session.pk)
+                if (
+                    primary_session.state == EventQnaSession.State.OPEN
+                    and primary_session.expires_at is not None
+                    and primary_session.expires_at <= timezone.now()
+                ):
+                    try:
+                        _transition_locked(primary_session, EventQnaSession.State.CLOSED)
+                    except RevisionConflict:
+                        primary_session.refresh_from_db(using=DEFAULT_DB_ALIAS)
+                return primary_session
+        try:
+            _transition_locked(session, EventQnaSession.State.CLOSED)
+        except RevisionConflict:
+            session.refresh_from_db(using=session._state.db or DEFAULT_DB_ALIAS)
     return session
 
 
@@ -674,13 +690,22 @@ def _question_digest(question: EventQnaQuestion) -> str:
     )
 
 
-def can_author_edit(question: EventQnaQuestion, participant: str | None, *, now=None) -> bool:
-    if not participant or question.participant_digest != participant_digest(participant):
+def _can_author_edit_digest(
+    question: EventQnaQuestion,
+    participant_hash: str | None,
+    *,
+    now: datetime,
+) -> bool:
+    if not participant_hash or question.participant_digest != participant_hash:
         return False
     if question.status != EventQnaQuestion.Status.VISIBLE or question.score > 1:
         return False
-    current = now or timezone.now()
-    return (question.created_at + timedelta(seconds=QUESTION_EDIT_WINDOW)) > current
+    return (question.created_at + timedelta(seconds=QUESTION_EDIT_WINDOW)) > now
+
+
+def can_author_edit(question: EventQnaQuestion, participant: str | None, *, now=None) -> bool:
+    digest = participant_digest(participant) if participant else None
+    return _can_author_edit_digest(question, digest, now=now or timezone.now())
 
 
 def submit_question(
@@ -951,6 +976,8 @@ def serialize_question(
     *,
     participant: str | None = None,
     voted: bool = False,
+    participant_hash: str | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "question_id": question.question_id,
@@ -967,11 +994,18 @@ def serialize_question(
         ),
     }
     if participant is not None:
+        digest = (
+            participant_hash
+            if participant_hash is not None
+            else (participant_digest(participant) if participant else None)
+        )
         result.update(
             {
-                "own": question.participant_digest == participant_digest(participant),
+                "own": bool(digest and question.participant_digest == digest),
                 "voted": voted,
-                "editable": can_author_edit(question, participant),
+                "editable": _can_author_edit_digest(
+                    question, digest if participant else None, now=now or timezone.now()
+                ),
             }
         )
     return result
@@ -986,15 +1020,19 @@ def list_questions(
     statuses: set[str] | None = None,
     expected_session: str | None = None,
     using: str = DEFAULT_DB_ALIAS,
+    session: EventQnaSession | None = None,
+    check_votes: bool = True,
+    if_none_match: str | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int], str, EventQnaSession]:
-    session = _qna_session(event_id, using=using)
+    if session is None:
+        session = _qna_session(event_id, using=using)
     _check_session_identity(session, expected_session)
     if session.state == EventQnaSession.State.ARCHIVED and not moderator:
         raise QnaArchived()
     if session.state == EventQnaSession.State.DRAFT and not moderator:
         raise QnaNotFound()
     session = _refresh_expiry(session)
-    selected_statuses = statuses or (set(PUBLIC_STATUSES) if moderator else set(PUBLIC_STATUSES))
+    selected_statuses = set(statuses) if statuses else set(PUBLIC_STATUSES)
     # Deleted is terminal and excluded from every collection, moderator ones
     # included; a requested deleted filter is not a listable status.
     if EventQnaQuestion.Status.DELETED in selected_statuses:
@@ -1003,30 +1041,30 @@ def list_questions(
         raise QnaError(400, "invalid_status", "The question status is invalid.")
     if not moderator:
         selected_statuses &= PUBLIC_STATUSES
-    raw = list(
-        EventQnaQuestion.objects.using(using).filter(session=session, status__in=selected_statuses)
-    )
+    effective_sort = sort or session.default_sort
+    if effective_sort not in {choice.value for choice in EventQnaSession.DefaultSort}:
+        raise QnaError(400, "invalid_sort", "sort must be popular or recent.")
+    read_db = session._state.db or using
     digest = participant_digest(participant) if participant else None
-    voted_ids = (
-        set(
-            EventQnaVote.objects.using(using)
-            .filter(question__in=raw, participant_digest=digest)
-            .values_list("question_id", flat=True)
-        )
-        if digest
-        else set()
+    questions_qs = EventQnaQuestion.objects.using(read_db).filter(
+        session_id=session.pk,
+        status__in=selected_statuses,
     )
+    if digest and check_votes:
+        questions_qs = questions_qs.annotate(
+            _participant_voted=Exists(
+                EventQnaVote.objects.using(read_db).filter(
+                    question_id=OuterRef("pk"),
+                    participant_digest=digest,
+                )
+            )
+        )
+    raw = list(questions_qs.order_by())
     ordered = _rank_questions(
         raw,
-        sort=sort or session.default_sort,
+        sort=effective_sort,
         answered_placement=session.answered_placement,
     )
-    items = [
-        serialize_question(
-            question, participant=participant, voted=question.question_id in voted_ids
-        )
-        for question in ordered
-    ]
     counts = {
         "visible": sum(question.status == EventQnaQuestion.Status.VISIBLE for question in raw),
         "answered": sum(question.status == EventQnaQuestion.Status.ANSWERED for question in raw),
@@ -1038,7 +1076,6 @@ def list_questions(
     # open; placement and the effective sort decide the ordering the ETag
     # vouches for, which matters because one client reuses its validator
     # across sort selections.
-    effective_sort = sort or session.default_sort
     digest_builder = hashlib.sha256()
     digest_builder.update(
         f"{session.state}:{session.revision}:{session.answered_placement}:"
@@ -1046,7 +1083,21 @@ def list_questions(
     )
     for question in ordered:
         digest_builder.update(_question_digest(question).encode("utf-8"))
-    return items, counts, f'W/"{digest_builder.hexdigest()[:20]}"', session
+    etag = f'W/"{digest_builder.hexdigest()[:20]}"'
+    if if_none_match is not None and if_none_match == etag:
+        return [], counts, etag, session
+    now = timezone.now()
+    items = [
+        serialize_question(
+            question,
+            participant=participant,
+            voted=bool(getattr(question, "_participant_voted", False)),
+            participant_hash=digest,
+            now=now,
+        )
+        for question in ordered
+    ]
+    return items, counts, etag, session
 
 
 def create_cohost(
@@ -1438,6 +1489,7 @@ def serialize_session(
             sort=session.default_sort,
             expected_session=str(session.pk),
             using=using,
+            session=session,
         )
         result.update({"items": items, "counts": counts, "etag": etag})
     return result
