@@ -108,7 +108,11 @@ def test_deliver_ops_email_falls_back_to_msmtp_alerts_sender() -> None:
     res = deliver_ops_email(
         alert_kind="prod_deploy_lag",
         subject="[DTC website] prod lag > 15m",
-        summary="prod lags main",
+        summary=(
+            "prod <lags> main\n"
+            "Run: https://github.com/DataTalksClub/website/actions/runs/1\n\n"
+            "Second paragraph."
+        ),
         idempotency_key="lag:1",
         api_key="",
         msmtp_ssh_host="contabo-a",
@@ -120,6 +124,9 @@ def test_deliver_ops_email_falls_back_to_msmtp_alerts_sender() -> None:
     assert calls and "contabo-a" in calls[0]
     assert calls[0][-4:] == ["-f", "alerts@dtcdev.click", "--", OPS_ALERT_RECIPIENT]
     assert "From: DTC Alerts <alerts@dtcdev.click>" in inputs[0]
+    assert "multipart/alternative" in inputs[0]
+    assert "<p>prod &lt;lags&gt; main<br>Run: <a href=" in inputs[0]
+    assert "<p>Second paragraph.</p>" in inputs[0]
 
 
 def test_deliver_ops_email_surfaces_relay_http_error_detail() -> None:

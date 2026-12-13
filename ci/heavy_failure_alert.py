@@ -13,8 +13,10 @@ tracking issue so heavy regressions never go unnoticed or spam duplicate tickets
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,7 @@ import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from email.message import EmailMessage
 from pathlib import Path
 from typing import Any
 
@@ -112,6 +115,44 @@ def send_via_relay(
     return EmailResult(True, "relay", f"message_id={msg_id}")
 
 
+def _linkify_line(line: str) -> str:
+    url_re = re.compile(r'https?://[^\s<>"]+')
+    parts: list[str] = []
+    pos = 0
+    for match in url_re.finditer(line):
+        start, end = match.span()
+        if start > pos:
+            parts.append(html.escape(line[pos:start], quote=False))
+        url = match.group(0)
+        trailing = ""
+        while url and url[-1] in ".,;:!?)":
+            if url[-1] == ")" and url.count("(") >= url.count(")"):
+                break
+            trailing = url[-1] + trailing
+            url = url[:-1]
+        if url:
+            parts.append(
+                f'<a href="{html.escape(url, quote=True)}">{html.escape(url, quote=False)}</a>'
+            )
+        if trailing:
+            parts.append(html.escape(trailing, quote=False))
+        pos = end
+    if pos < len(line):
+        parts.append(html.escape(line[pos:], quote=False))
+    return "".join(parts)
+
+
+def plain_text_to_html(text: str) -> str:
+    normalized = (text or "").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    if not normalized.strip():
+        return "<p></p>"
+    paragraphs = re.split(r"\n[ \t]*\n+", normalized)
+    return "\n".join(
+        "<p>" + "<br>".join(_linkify_line(line) for line in para.split("\n")) + "</p>"
+        for para in paragraphs
+    )
+
+
 def send_via_msmtp(
     *,
     subject: str,
@@ -121,7 +162,13 @@ def send_via_msmtp(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> EmailResult:
     target = validate_ops_recipient(recipient)
-    mime = f"To: {target}\nFrom: {OPS_ALERT_SENDER}\nSubject: {subject}\n\n{body}\n"
+    msg = EmailMessage()
+    msg["To"] = target
+    msg["From"] = OPS_ALERT_SENDER
+    msg["Subject"] = subject
+    msg.set_content(body)
+    msg.add_alternative(plain_text_to_html(body), subtype="html")
+    mime = msg.as_string()
     cmd = (
         [
             "ssh",
