@@ -196,3 +196,16 @@ class FormatUserDatetimeTest(TestCase):
 
         self.assertEqual(summer, "GMT+02:00 Europe/Berlin")
         self.assertEqual(winter, "GMT+01:00 Europe/Berlin")
+
+    def test_anonymous_request_ignores_browser_timezone_cookie_for_shared_page_cache(self):
+        value = datetime(2026, 12, 14, 23, 59, 59, tzinfo=UTC)
+        anon_request = SimpleNamespace(
+            user=SimpleNamespace(is_authenticated=False, preferred_timezone=""),
+            COOKIES={"browser_timezone": "Asia%2FKolkata"},
+        )
+
+        self.assertEqual(
+            format_user_datetime(value, anon_request, fmt="%a %-d %b %Y, %H:%M"),
+            "Mon 14 Dec 2026, 23:59",
+        )
+        self.assertEqual(format_user_timezone(value, anon_request), "GMT+00:00 UTC")

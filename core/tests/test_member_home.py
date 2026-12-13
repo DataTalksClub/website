@@ -305,10 +305,9 @@ class MemberHomeStateTests(TestCase):
         self.assertIn("interactive-card", classes)
         self.assertIn("stretched-card-link", classes)
         self.assertNotIn("interactive-lift", classes)
-        self.assertIn('class="time-left"', body)
-        self.assertIn(".member-home-section .time-left:not(:empty)::before", body)
-        separator_rule = body.split(".member-home-section .time-left:not(:empty)::before", 1)[1]
-        self.assertIn('content: "· ";', separator_rule.split("}", 1)[0])
+        self.assertIn('class="deadline-stamp"', body)
+        self.assertIn('class="time-left time-left--inline"', body)
+        self.assertNotIn(".member-home-section .time-left:not(:empty)::before", body)
 
     def test_a_cohort_that_has_not_started_reads_as_registered_and_not_yet_open(self):
         family = make_family("upcoming-zoomcamp", "Upcoming Zoomcamp")

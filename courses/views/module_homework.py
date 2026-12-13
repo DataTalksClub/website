@@ -1469,7 +1469,9 @@ def _render_module_homework_get(
     if found.mode == LIVE and found.submission is not None:
         saved_at = found.submission.submitted_at
         if saved_at is not None:
-            stamp = timezone.localtime(saved_at).strftime("%b %-d, %Y, %H:%M %Z")
+            from accounts.services.timezones import format_user_datetime
+
+            stamp = format_user_datetime(saved_at, request)
             submission_recorded_message = (
                 f"Last saved {stamp}. You can update your answers until the deadline."
             )

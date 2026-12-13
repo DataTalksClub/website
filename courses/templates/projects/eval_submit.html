@@ -125,8 +125,10 @@
     <div class="spec">
       <dt class="mono-label">deadline</dt>
       <dd>
-        <strong>{{ project.peer_review_due_date|user_datetime:request }}</strong>
-        <span class="time-left" data-deadline="{{ project.peer_review_due_date|date:"c" }}" data-prefix="false"></span>
+        <strong><time datetime="{{ project.peer_review_due_date|date:'c' }}" data-local-deadline="datetime" title="{{ project.peer_review_due_date|user_timezone:request }}">{{ project.peer_review_due_date|user_datetime:request }}</time></strong>
+        {% if project.state != "CO" %}
+          <span class="time-left" data-deadline="{{ project.peer_review_due_date|date:"c" }}" data-prefix="false"></span>
+        {% endif %}
       </dd>
     </div>
     <div class="spec">

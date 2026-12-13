@@ -85,7 +85,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/courses/_lesson_video_styles.html": 1,
     "courses/templates/courses/_module_rail_styles.html": 12,
     "courses/templates/courses/_submission_page.html": 3,
-    "courses/templates/courses/course.html": 4,
+    "courses/templates/courses/course.html": 3,
     "courses/templates/courses/course_list.html": 2,
     "courses/templates/courses/dashboard.html": 8,
     "courses/templates/courses/enrollment.html": 3,
@@ -101,7 +101,7 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/courses/user_wrapped.html": 5,
     "courses/templates/courses/wrapped.html": 6,
     "courses/templates/homework/stats.html": 9,
-    "courses/templates/projects/_base.html": 10,
+    "courses/templates/projects/_base.html": 9,
     "surveys/templates/surveys/take.html": 1,
     "templates/core/home.html": 5,
     "templates/core/member_home.html": 4,
@@ -180,8 +180,11 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # override is folded into this global tone).  The member-stories strip
     # keeps one desktop-width track below the three-up tier and both bands
     # share one under-row footer (owner, 2026-12-11; +85 B minified,
-    # +7 B gzipped).
-    "design-system.css": (85_900, 16_250),
+    # +7 B gzipped).  Shared `.time-left` countdown and inline separator rules
+    # moved here out of course.html, homework.html, projects/_base.html and
+    # _submission_page.html so module, lesson and course landing schedules
+    # share them too (intake a16729d4, #731: +530 B minified, +127 B gzipped).
+    "design-system.css": (86_600, 16_450),
     # Module homework page and anchored lesson questions (embedded homework).
     # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
     "embedded-homework.css": (4400, 1200),

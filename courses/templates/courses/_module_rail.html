@@ -1,4 +1,4 @@
-{% load curriculum_titles %}
+{% load curriculum_titles custom_filters %}
 {% comment %}
   Shared module rail, included by the module and unit pages.
 
@@ -103,8 +103,18 @@
       <span class="read-indicator rail-homework-mark" aria-hidden="true">HW</span>
       <span class="rail-unit-title">{{ module.terminal_homework.title|unit_display_title }}</span>
     </a>
-    {% if module_rail_homework_state %}
-      <p class="rail-unit-status">{% include "courses/_homework_state_pill.html" with homework_state=module_rail_homework_state score=None %}</p>
+    {% if module_rail_homework_state or module.terminal_homework.due_date %}
+      <p class="rail-unit-status">
+        {% if module_rail_homework_state %}
+          {% include "courses/_homework_state_pill.html" with homework_state=module_rail_homework_state score=None %}
+        {% endif %}
+        {% if module.terminal_homework.due_date %}
+          <span class="rail-unit-due">{% if module.terminal_homework.state == "OP" %}due{% else %}closed{% endif %} <time datetime="{{ module.terminal_homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ module.terminal_homework.due_date|user_timezone:request }}">{{ module.terminal_homework.due_date|user_deadline:request }}</time></span>
+          {% if module.terminal_homework.state == "OP" and not module.terminal_homework.is_scored %}
+            <span class="time-left" data-deadline="{{ module.terminal_homework.due_date|date:'c' }}" data-past-tone="muted"></span>
+          {% endif %}
+        {% endif %}
+      </p>
     {% endif %}
   {% endif %}
 

@@ -210,35 +210,6 @@
         margin-bottom: var(--space-5);
       }
 
-      /* The live countdown `time_left.js` writes into a deadline line.  It is
-         the same page-local treatment the course page gives it: token-driven
-         tones that survive both themes, and no box at all before the script
-         has run.  The words always say the state, so colour only reinforces. */
-      .time-left {
-        display: block;
-        font-family: var(--font-sans);
-        font-size: 0.78rem;
-        font-variant-numeric: tabular-nums;
-      }
-
-      .time-left:empty {
-        display: none;
-      }
-
-      .time-left--normal {
-        color: var(--muted);
-      }
-
-      .time-left--warning {
-        color: var(--olive);
-        font-weight: 700;
-      }
-
-      .time-left--overdue {
-        color: var(--ink);
-        font-weight: 700;
-      }
-
   {% block extra_styles %}
   {% endblock %}
 {% endblock %}

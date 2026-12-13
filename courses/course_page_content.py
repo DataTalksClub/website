@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from datetime import date, datetime, time
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 from django.urls import reverse
@@ -20,7 +20,7 @@ from django.utils import timezone
 from django.utils.html import linebreaks
 from django.utils.safestring import mark_safe
 
-from accounts.services.timezones import format_user_datetime
+from accounts.services.timezones import format_user_datetime, format_user_timezone
 from courses.models import SharedModule
 from courses.services.module_numbering import module_display_title, module_number
 
@@ -211,6 +211,7 @@ class FamilyProjectAttempt:
     url: str = ""
     submission_due: Any = None
     peer_review_due: Any = None
+    countdown_active: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -366,6 +367,7 @@ def _project_group_row(
             url=url,
             submission_due=getattr(project, "submission_due_date", None),
             peer_review_due=getattr(project, "peer_review_due_date", None),
+            countdown_active=getattr(project, "state", "") != "CO",
         )
         for project, url in zip(projects, urls, strict=True)
     )
@@ -716,6 +718,7 @@ class CourseSection:
     html: Any = ""
     rows: tuple[Any, ...] = ()
     subline: str = ""
+    has_timestamps: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -791,6 +794,9 @@ class ProgramUnit:
     # False for an empty closed shell (no questions): its date still orders
     # the row but is no deadline anyone can meet, so none is shown.
     show_due: bool = True
+    # False once an assignment is closed or scored: keep its full localized
+    # timestamp without a live countdown.
+    countdown_active: bool = True
     # The module's own teaching range (first day, last day) when it has no
     # homework deadline to show: a homework-less module still says when it runs.
     span: tuple[date, date] | None = None
@@ -808,6 +814,9 @@ class ScheduleDate:
     # A teaching range ("21–27 Dec"), never a deadline: read as "Dates", and
     # never the "Next deadline".
     is_range: bool = False
+    # Actual timestamp instant + viewer timezone label when backed by a datetime.
+    timestamp_iso: str = ""
+    timezone_label: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -901,6 +910,22 @@ def _first_project_due(project: FamilySyllabusRow):
     )
 
 
+def _first_project_attempt(project: FamilySyllabusRow) -> FamilyProjectAttempt | None:
+    return next(
+        (attempt for attempt in project.attempts if attempt.submission_due),
+        None,
+    )
+
+
+def _timestamp_fields(value: Any, viewer: Any = None) -> tuple[str, str]:
+    """Return ``(timestamp_iso, timezone_label)`` when ``value`` is a ``datetime``."""
+
+    if not isinstance(value, datetime):
+        return "", ""
+    aware = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    return aware.isoformat(), format_user_timezone(aware, viewer)
+
+
 def _ordered_program(
     modules: Sequence[ProgramUnit],
     extra_homework: Sequence[ProgramUnit],
@@ -953,6 +978,7 @@ def family_program_schedule(
     *,
     cohort=None,
     today: date | None = None,
+    now: datetime | None = None,
     modules: Sequence[ProgramUnit] = (),
     extra_homework: Sequence[ProgramUnit] = (),
     projects: Sequence[FamilySyllabusRow] = (),
@@ -979,6 +1005,14 @@ def family_program_schedule(
         or (cohort.end_date is not None and cohort.end_date < today)
     )
 
+    def is_past_value(value) -> bool:
+        if over:
+            return True
+        if now is not None and isinstance(value, datetime):
+            return _is_past_moment(value, now)
+        day = _as_date(value)
+        return day is not None and day < today
+
     def stamp(label: str, value) -> ScheduleDate | None:
         day = _as_date(value)
         if day is None:
@@ -986,22 +1020,43 @@ def family_program_schedule(
         return ScheduleDate(
             label=label,
             text=schedule_date(day, base_year=base_year),
-            past=over or day < today,
+            past=is_past_value(value),
         )
 
-    rows: list[tuple[ProgramScheduleRow, list[date]]] = []
+    def deadline_stamp(label: str, value, *, countdown: bool = True) -> ScheduleDate | None:
+        day = _as_date(value)
+        if day is None:
+            return None
+        past = is_past_value(value)
+        if isinstance(value, datetime):
+            ts_iso, tz_label = _timestamp_fields(value)
+            return ScheduleDate(
+                label=label,
+                text=_cohort_deadline_text(value, None),
+                past=past,
+                deadline_iso=ts_iso if (not over and countdown) else "",
+                timestamp_iso=ts_iso,
+                timezone_label=tz_label,
+            )
+        return ScheduleDate(
+            label=label,
+            text=schedule_date(day, base_year=base_year),
+            past=past,
+        )
+
+    rows: list[tuple[ProgramScheduleRow, list[bool]]] = []
     if dated:
         start = stamp("", cohort.start_date)
         rows.append(
             (
                 ProgramScheduleRow(kind="milestone", title="Course starts", when=start),
-                [cohort.start_date],
+                [is_past_value(cohort.start_date)],
             )
         )
     for kind, item, number in _ordered_program(modules, extra_homework, projects):
         if kind == "project":
             attempts: list[ScheduleAttempt] = []
-            days: list[date] = []
+            past_flags: list[bool] = []
             if dated:
                 several = len(item.attempts) > 1
                 for attempt in item.attempts:
@@ -1013,13 +1068,10 @@ def family_program_schedule(
                         )
                         if chip is not None
                     )
-                    days += [
-                        day
-                        for day in (
-                            _as_date(attempt.submission_due),
-                            _as_date(attempt.peer_review_due),
-                        )
-                        if day is not None
+                    past_flags += [
+                        is_past_value(raw)
+                        for raw in (attempt.submission_due, attempt.peer_review_due)
+                        if _as_date(raw) is not None
                     ]
                     attempts.append(
                         ScheduleAttempt(
@@ -1028,7 +1080,9 @@ def family_program_schedule(
                             dates=chips,
                         )
                     )
-            first = _as_date(_first_project_due(item))
+            first_attempt = _first_project_attempt(item)
+            first_raw = first_attempt.submission_due if first_attempt is not None else None
+            first = _as_date(first_raw)
             rows.append(
                 (
                     ProgramScheduleRow(
@@ -1040,14 +1094,25 @@ def family_program_schedule(
                         summary=item.summary,
                         brief_url=item.brief_url,
                         when_label="Project" if dated and first else "",
-                        when=stamp("Project", first) if dated else None,
+                        when=(
+                            deadline_stamp(
+                                "Project",
+                                first_raw,
+                                countdown=bool(
+                                    first_attempt is None or first_attempt.countdown_active
+                                ),
+                            )
+                            if dated
+                            else None
+                        ),
                         attempts=tuple(attempts),
                     ),
-                    days,
+                    past_flags,
                 )
             )
             continue
-        due = _as_date(item.due) if dated and item.show_due else None
+        raw_due = item.due if dated and item.show_due else None
+        due = _as_date(raw_due)
         if kind == "module" and dated and not due and item.span:
             first, last = item.span
             rows.append(
@@ -1082,9 +1147,13 @@ def family_program_schedule(
                     url=item.url,
                     summary=item.summary,
                     when_label="Homework due" if due else "",
-                    when=stamp("Homework due", due) if due else None,
+                    when=(
+                        deadline_stamp("Homework due", raw_due, countdown=item.countdown_active)
+                        if due
+                        else None
+                    ),
                 ),
-                [due] if due else [],
+                [is_past_value(raw_due)] if due else [],
             )
         )
     if dated and cohort.end_date:
@@ -1093,7 +1162,7 @@ def family_program_schedule(
                 ProgramScheduleRow(
                     kind="milestone", title="Course ends", when=stamp("", cohort.end_date)
                 ),
-                [cohort.end_date],
+                [is_past_value(cohort.end_date)],
             )
         )
     if not rows:
@@ -1102,16 +1171,20 @@ def family_program_schedule(
     next_index = None
     if dated and not over:
         next_index = next(
-            (index for index, (_row, days) in enumerate(rows) if any(day >= today for day in days)),
+            (
+                index
+                for index, (_row, past_flags) in enumerate(rows)
+                if any(not flag for flag in past_flags)
+            ),
             None,
         )
     final = tuple(
         replace(
             row,
             is_next=index == next_index,
-            done=row.done or (bool(days) and (over or all(day < today for day in days))),
+            done=row.done or (bool(past_flags) and (over or all(past_flags))),
         )
-        for index, (row, days) in enumerate(rows)
+        for index, (row, past_flags) in enumerate(rows)
     )
 
     tools_line = ", ".join(tools)
@@ -1132,12 +1205,14 @@ def family_program_schedule(
         )
     else:
         subline = tools_line
+    has_timestamps = any(bool(row.when and row.when.timestamp_iso) for row in final)
     return CourseSection(
         heading="Program and schedule" if dated else "Program",
         slug="course-program",
         kind=PROGRAM_SCHEDULE_KIND,
         rows=final,
         subline=subline,
+        has_timestamps=has_timestamps,
     )
 
 
@@ -1199,6 +1274,7 @@ def family_course_sections(
     overview: str = "",
     schedule_cohort=None,
     today: date | None = None,
+    now: datetime | None = None,
     modules: Sequence[ProgramUnit] = (),
     extra_homework: Sequence[ProgramUnit] = (),
     projects: Sequence[FamilySyllabusRow] = (),
@@ -1229,6 +1305,7 @@ def family_course_sections(
     program = family_program_schedule(
         cohort=schedule_cohort,
         today=today,
+        now=now,
         modules=modules,
         extra_homework=extra_homework,
         projects=projects,
@@ -1310,6 +1387,7 @@ def _cohort_project_row(
 
     note = "Completed" if project.state == "CO" and is_authenticated else ""
     past = _is_past_moment(due, now) if due is not None else False
+    ts_iso, tz_label = _timestamp_fields(due, viewer) if due is not None else ("", "")
     when = (
         ScheduleDate(
             label="",
@@ -1317,6 +1395,8 @@ def _cohort_project_row(
             past=past,
             deadline_iso=deadline_iso,
             note=note,
+            timestamp_iso=ts_iso,
+            timezone_label=tz_label,
         )
         if due is not None
         else None
@@ -1374,12 +1454,15 @@ def cohort_module_schedule_rows(
                 )
                 if hw.due_date is not None:
                     past = _is_past_moment(hw.due_date, now)
+                    ts_iso, tz_label = _timestamp_fields(hw.due_date, viewer)
                     when = ScheduleDate(
                         label="",
                         text=_cohort_deadline_text(hw.due_date, viewer),
                         past=past,
                         deadline_iso=deadline_iso,
                         note=note,
+                        timestamp_iso=ts_iso,
+                        timezone_label=tz_label,
                     )
             rows.append(
                 ProgramScheduleRow(
@@ -1459,6 +1542,9 @@ def cohort_homework_schedule_rows(
             else ""
         )
         past = _is_past_moment(hw.due_date, now) if hw.due_date is not None else False
+        ts_iso, tz_label = (
+            _timestamp_fields(hw.due_date, viewer) if hw.due_date is not None else ("", "")
+        )
         when = (
             ScheduleDate(
                 label="",
@@ -1466,6 +1552,8 @@ def cohort_homework_schedule_rows(
                 past=past,
                 deadline_iso=deadline_iso,
                 note=note,
+                timestamp_iso=ts_iso,
+                timezone_label=tz_label,
             )
             if hw.due_date is not None
             else None

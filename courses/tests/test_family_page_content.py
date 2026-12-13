@@ -670,6 +670,97 @@ class FamilyProgramScheduleTests(SimpleTestCase):
         )
         self.assertLess(titles.index("Capstone Project"), titles.index("Course ends"))
 
+    def test_datetime_deadlines_carry_full_timestamp_and_active_countdown_iso(self):
+        from datetime import UTC, datetime
+
+        cohort = SimpleNamespace(
+            identifier="2026",
+            start_date=date(2026, 11, 16),
+            end_date=date(2027, 2, 5),
+            finished=False,
+        )
+        hw2_due = datetime(2026, 12, 14, 23, 59, 59, tzinfo=UTC)
+        closed_due = datetime(2026, 12, 11, 23, 59, 59, tzinfo=UTC)
+        project_due = datetime(2027, 1, 15, 23, 59, 59, tzinfo=UTC)
+        section = family_program_schedule(
+            cohort=cohort,
+            today=date(2026, 12, 13),
+            modules=(
+                ProgramUnit("Module 1", due=closed_due, number="1", countdown_active=False),
+                ProgramUnit("Module 2", due=hw2_due, number="2", countdown_active=True),
+            ),
+            projects=(
+                FamilySyllabusRow(
+                    index="",
+                    title="Capstone Project",
+                    is_project=True,
+                    attempts=(
+                        FamilyProjectAttempt(
+                            title="Capstone Project",
+                            url="/p/capstone",
+                            submission_due=project_due,
+                            countdown_active=True,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assert section is not None
+        self.assertTrue(section.has_timestamps)
+
+        by_title = {row.title: row for row in section.rows}
+        # Milestone bare dates stay calendar days without timestamp_iso or countdown.
+        self.assertEqual(by_title["Course starts"].when.text, "Mon 16 Nov")
+        self.assertEqual(by_title["Course starts"].when.timestamp_iso, "")
+        self.assertEqual(by_title["Course starts"].when.deadline_iso, "")
+
+        # Closed/scored homework keeps its full timestamp for timezone localization
+        # without an active countdown.
+        self.assertEqual(by_title["Module 1"].when.text, "Fri 11 Dec 2026, 23:59")
+        self.assertEqual(by_title["Module 1"].when.timestamp_iso, closed_due.isoformat())
+        self.assertEqual(by_title["Module 1"].when.deadline_iso, "")
+
+        # Open homework and active project carry both timestamp_iso and deadline_iso.
+        self.assertEqual(by_title["Module 2"].when.text, "Mon 14 Dec 2026, 23:59")
+        self.assertEqual(by_title["Module 2"].when.timestamp_iso, hw2_due.isoformat())
+        self.assertEqual(by_title["Module 2"].when.deadline_iso, hw2_due.isoformat())
+        self.assertEqual(by_title["Capstone Project"].when.text, "Fri 15 Jan 2027, 23:59")
+        self.assertEqual(by_title["Capstone Project"].when.timestamp_iso, project_due.isoformat())
+        self.assertEqual(by_title["Capstone Project"].when.deadline_iso, project_due.isoformat())
+
+    def test_same_day_passed_datetime_advances_next_deadline(self):
+        from datetime import UTC, datetime
+
+        cohort = SimpleNamespace(
+            identifier="2026",
+            start_date=date(2026, 11, 16),
+            end_date=date(2027, 2, 5),
+            finished=False,
+        )
+        section = family_program_schedule(
+            cohort=cohort,
+            today=date(2026, 12, 13),
+            now=datetime(2026, 12, 13, 15, 0, tzinfo=UTC),
+            modules=(
+                ProgramUnit(
+                    "Module 1",
+                    due=datetime(2026, 12, 13, 12, 0, tzinfo=UTC),
+                    number="1",
+                ),
+                ProgramUnit(
+                    "Module 2",
+                    due=datetime(2026, 12, 15, 20, 59, tzinfo=UTC),
+                    number="2",
+                ),
+            ),
+        )
+        assert section is not None
+        by_title = {row.title: row for row in section.rows}
+        self.assertTrue(by_title["Module 1"].done)
+        self.assertTrue(by_title["Module 1"].when.past)
+        self.assertFalse(by_title["Module 1"].is_next)
+        self.assertTrue(by_title["Module 2"].is_next)
+
 
 class FamilyCourseFactsTests(SimpleTestCase):
     def test_every_fact_is_read_from_a_record(self):

@@ -71,8 +71,7 @@
               </p>
             {% elif card.progress or card.next_deadline %}
               <p class="mono-note">
-                {% if card.progress %}{{ card.progress.submitted }} of {{ card.progress.total }} modules submitted{% endif %}{% if card.progress and card.next_deadline %} · {% endif %}{% if card.next_deadline %}Next deadline {{ card.next_deadline.due|user_datetime:request }}
-                  <span class="time-left" data-deadline="{{ card.next_deadline.due|date:"c" }}" data-past-tone="muted"></span>{% endif %}
+                {% if card.progress %}{{ card.progress.submitted }} of {{ card.progress.total }} modules submitted{% endif %}{% if card.progress and card.next_deadline %} · {% endif %}{% if card.next_deadline %}<span class="deadline-stamp">Next deadline <time datetime="{{ card.next_deadline.due|date:'c' }}" data-local-deadline="datetime" title="{{ card.next_deadline.due|user_timezone:request }}">{{ card.next_deadline.due|user_datetime:request }}</time></span> <span class="time-left time-left--inline" data-deadline="{{ card.next_deadline.due|date:"c" }}" data-past-tone="muted"></span>{% endif %}
               </p>
             {% endif %}
           </div>

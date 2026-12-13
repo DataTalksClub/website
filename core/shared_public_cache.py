@@ -89,7 +89,7 @@ from core.page_cache import (
 logger = logging.getLogger(__name__)
 
 #: Bump when the shape of any cached value changes.
-SHARED_PUBLIC_CACHE_VERSION = 1
+SHARED_PUBLIC_CACHE_VERSION = 2
 
 #: Default lifetime; generation bumps make most entries die much earlier.
 SHARED_PUBLIC_CACHE_TTL_SECONDS = 3600

@@ -22,12 +22,9 @@ COURSES_DIR = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = COURSES_DIR.parent
 DESIGN_SYSTEM = REPOSITORY_ROOT / "core/static/core/css/design-system.css"
 CODE_BLOCK_SCRIPT = REPOSITORY_ROOT / "core/static/core/code_blocks.js"
-# The pages that render the countdown `time_left.js` writes its status class into.
-DEADLINE_PAGES = (
-    REPOSITORY_ROOT / "courses/templates/courses/course.html",
-    REPOSITORY_ROOT / "courses/templates/homework/homework.html",
-    REPOSITORY_ROOT / "courses/templates/projects/_base.html",
-)
+# The shared design system stylesheet defines the countdown status classes once
+# for every page that loads `time_left.js`.
+DEADLINE_PAGES = (DESIGN_SYSTEM,)
 # Custom properties the dark palette deliberately does not restate: some carry no
 # colour at all, and the rest are single-value marks documented in the partial
 # itself.  The three --drawn-circle values are border-radii, not colours: the

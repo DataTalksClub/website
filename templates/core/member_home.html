@@ -274,15 +274,6 @@
         z-index: 3;
       }
 
-      /* The countdown (time_left.js) follows the deadline it counts down to
-         on the same line, so it gets the line's own " · " separator; it only
-         appears once the script has written the text. */
-      .member-home-section .time-left:not(:empty)::before {
-        color: var(--muted);
-        content: "· ";
-        font-weight: 400;
-      }
-
       .finished-course-row .finished-course-actions,
       .finished-course-actions {
         align-items: center;

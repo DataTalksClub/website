@@ -74,8 +74,10 @@
   {% endcomment %}
   <div class="homework-facts">
     <p class="submission-meta" data-testid="homework-meta">
-      <span class="submission-meta-due homework-deadline">Due <time datetime="{{ homework.due_date|date:"c" }}" title="{{ homework.due_date|user_timezone:request }}">{{ homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ homework.due_date|user_timezone:request }})</span></time></span>
-      <span class="time-left" data-deadline="{{ homework.due_date|date:"c" }}" data-prefix="false"></span>
+      <span class="submission-meta-due homework-deadline">Due <time datetime="{{ homework.due_date|date:"c" }}" data-local-deadline="schedule" title="{{ homework.due_date|user_timezone:request }}">{{ homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ homework.due_date|user_timezone:request }})</span></time></span>
+      {% if homework.state == "OP" and not homework.is_scored %}
+        <span class="time-left" data-deadline="{{ homework.due_date|date:"c" }}" data-prefix="false"></span>
+      {% endif %}
       {% if not registration_wall_blocked %}
         {% if stepper.homework_state %}
           {% include "homework/_fact_status.html" with learner_state=stepper.homework_state %}
@@ -269,31 +271,6 @@
     .submission-hero .breadcrumbs li:nth-child(3):nth-last-child(2) {
       flex-shrink: 0;
     }
-  }
-
-  .time-left {
-    display: block;
-    font-family: var(--font-sans);
-    font-size: 0.78rem;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .time-left:empty {
-    display: none;
-  }
-
-  .time-left--normal {
-    color: var(--muted);
-  }
-
-  .time-left--warning {
-    color: var(--olive);
-    font-weight: 700;
-  }
-
-  .time-left--overdue {
-    color: var(--ink);
-    font-weight: 700;
   }
 
   /* Questions read as units through space and a subtle divider, never heavy boxes. */

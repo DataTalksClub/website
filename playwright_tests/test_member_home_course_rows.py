@@ -131,7 +131,10 @@ def test_a_hovered_course_row_does_not_move_or_turn_into_a_card(page: Page, live
     assert link.evaluate("node => node.matches(':focus-visible')")
     assert float(link.evaluate("node => parseFloat(getComputedStyle(node).outlineWidth)")) >= 2
 
-    # "… 00:59 · 5 days 2 hours left": the countdown gets the line's separator.
-    countdown = first.locator(".time-left")
+    # "… 00:59 · 5 days 2 hours left": inline countdown with trailing separator on .deadline-stamp.
+    countdown = first.locator(".time-left.time-left--inline")
     expect(countdown).to_have_text(re.compile(r"^\d+ (days?|hours?|minutes?)\b.* left$"))
-    assert countdown.evaluate("node => getComputedStyle(node, '::before').content") == '"· "'
+    assert countdown.evaluate("node => getComputedStyle(node).display") == "inline"
+    assert "·" in first.locator(".deadline-stamp").evaluate(
+        "node => getComputedStyle(node, '::after').content"
+    )

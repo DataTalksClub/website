@@ -1,5 +1,5 @@
 {% extends "courses/shared_lesson.html" %}
-{% load breadcrumbs seo static design_system %}
+{% load breadcrumbs seo static design_system custom_filters %}
 {% comment %}
   The cohort-free module homework page (courses.views.module_homework), shown in
   the module rail like a lesson and split into subparts/steps (Introduction,
@@ -30,7 +30,14 @@
             <span>{{ embedded_rows|length }} question{{ embedded_rows|length|pluralize }}</span>
             {% if embedded_mode == "live" or embedded_mode == "blocked" or embedded_mode == "public" and homework.state == "OP" %}
               <span>{{ embedded.cohort.identifier }} cohort</span>
-              <span>Due {{ homework.due_date|date:"M j, Y" }}</span>
+              {% if homework.due_date %}
+                <span class="eh-meta-due"><span class="deadline-stamp">Due <time datetime="{{ homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ homework.due_date|user_timezone:request }}">{{ homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ homework.due_date|user_timezone:request }})</span></time></span>{% if homework.state == "OP" and not homework.is_scored %} <span class="time-left time-left--inline" data-deadline="{{ homework.due_date|date:'c' }}"></span>{% endif %}</span>
+                {% if user.is_authenticated %}
+                  <span>in your <a class="band-link" href="{% url 'account_settings' %}#display-preferences-section">account timezone</a></span>
+                {% else %}
+                  <span>in your timezone</span>
+                {% endif %}
+              {% endif %}
             {% endif %}
             {% if homework_github_url %}
               <a class="band-link" href="{{ homework_github_url }}" target="_blank" rel="noopener noreferrer">View&nbsp;on&nbsp;GitHub</a>
@@ -246,6 +253,7 @@
 {% endblock %}
 
 {% block page_scripts %}
+  {{ block.super }}
   {% if embedded_editable %}
     <script src="{% static 'embedded_homework.js' %}" defer></script>
   {% endif %}

@@ -180,35 +180,6 @@
         text-align: center;
       }
 
-      /* The countdown text is written by time_left.js, so it sits beside the
-         deadline it counts down to and simply does not appear without
-         JavaScript.  Its three tones are token-driven here so they survive both
-         themes; the words always say the state, so colour only reinforces. */
-      .time-left {
-        display: block;
-        font-family: var(--font-sans);
-        font-size: 0.78rem;
-        font-variant-numeric: tabular-nums;
-      }
-
-      .time-left:empty {
-        display: none;
-      }
-
-      .time-left--normal {
-        color: var(--muted);
-      }
-
-      .time-left--warning {
-        color: var(--olive);
-        font-weight: 700;
-      }
-
-      .time-left--overdue {
-        color: var(--ink);
-        font-weight: 700;
-      }
-
       .course-empty {
         text-align: center;
       }

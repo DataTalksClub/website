@@ -4742,6 +4742,51 @@ html.has-consent-banner :is(body > .site-footer, body:not(:has(> .site-footer)))
   color: var(--muted);
 }
 
+/* Shared live deadline countdown (`courses/static/time_left.js`) and trailing
+   inline separator so a wrapped line never begins with "·". */
+.time-left {
+  display: block;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.time-left:empty {
+  display: none;
+}
+
+.time-left--inline,
+.submission-meta .time-left {
+  display: inline;
+  font-size: inherit;
+}
+
+.deadline-stamp:has(+ .time-left--inline:not(:empty))::after,
+.submission-meta-due:has(+ .time-left:not(:empty))::after {
+  color: var(--muted);
+  content: "\00a0\00b7";
+  font-weight: 400;
+}
+
+.time-left--normal {
+  color: var(--muted);
+}
+
+.time-left--warning {
+  color: var(--olive);
+  font-weight: 700;
+}
+
+.time-left--overdue {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.schedule-timezone-note {
+  color: var(--muted);
+  font-size: 0.88rem;
+  margin: var(--space-3) 0 0;
+}
+
 @container steps (min-width: 36rem) {
   .steps-schedule > .steps-item {
     grid-template-columns: var(--steps-badge) minmax(0, 1fr) minmax(var(--timeline-day-col), auto);

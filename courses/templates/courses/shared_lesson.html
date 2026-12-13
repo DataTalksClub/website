@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo design_system %}
+{% load breadcrumbs seo static design_system %}
 
 {% block document_title %}{{ lesson_document_title }}{% endblock %}
 
@@ -114,4 +114,8 @@
           {% include "courses/_shared_module_rail.html" with current_lesson=lesson %}
         </div>
       </section>
+{% endblock %}
+
+{% block page_scripts %}
+  <script src="{% static 'time_left.js' %}" defer></script>
 {% endblock %}

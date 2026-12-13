@@ -1275,3 +1275,28 @@ class ModuleHomeworkReadAndCacheBudgetTests(EmbeddedHomeworkTestCase):
         self.assertEqual(self._non_auth_queries(captured), [])
         self.assertEqual(len(submitted_calls), 1, submitted_calls)
         anon_get_many.assert_not_called()
+
+    def test_module_homework_renders_localized_deadline_and_countdown_hooks(self) -> None:
+        from datetime import UTC, datetime
+
+        instant = datetime(2026, 12, 14, 23, 59, 59, tzinfo=UTC)
+        self.homework.due_date = instant
+        self.homework.state = "OP"
+        self.homework.save(update_fields=["due_date", "state"])
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        anon_body = self.client.get(self.homework_page()).content.decode()
+        self.assertIn('data-local-deadline="schedule"', anon_body)
+        self.assertIn(f'data-deadline="{instant.isoformat()}"', anon_body)
+        self.assertIn("Mon 14 Dec 2026, 23:59", anon_body)
+        self.assertIn("in your timezone", anon_body)
+        self.assertIn("time_left.js", anon_body)
+
+        self.learner.preferred_timezone = "Asia/Kolkata"
+        self.learner.save(update_fields=["preferred_timezone"])
+        self.client.force_login(self.learner)
+        signed_in_body = self.client.get(self.homework_page()).content.decode()
+        self.assertIn("Tue 15 Dec 2026, 05:29", signed_in_body)
+        self.assertIn("GMT+05:30 Asia/Kolkata", signed_in_body)
+        self.assertIn("account timezone", signed_in_body)

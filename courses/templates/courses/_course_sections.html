@@ -59,6 +59,9 @@
       </dl>
     {% elif section.kind == "program_schedule" %}
       {% include "courses/_syllabus_timeline.html" with steps=section.rows heading_level=3 %}
+      {% if section.has_timestamps %}
+        <p class="schedule-timezone-note">All deadlines are shown in your timezone.</p>
+      {% endif %}
     {% elif section.kind == "features" %}
       {% steps %}
         {% for row in section.rows %}

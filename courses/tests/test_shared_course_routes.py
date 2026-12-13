@@ -187,12 +187,60 @@ class SharedRouteTests(SharedWorldTestCase):
         self.assertContains(response, "practice, not graded")
 
     def test_running_cohort_names_its_homework_deadline(self) -> None:
+        from datetime import UTC, datetime
+
         self.run_cohort()
+        instant = datetime(2026, 12, 14, 23, 59, 59, tzinfo=UTC)
+        self.homework.due_date = instant
+        self.homework.state = "OP"
+        self.homework.save(update_fields=["due_date", "state"])
+
         response = self.client.get(self.module_url())
+        body = response.content.decode()
 
         self.assertFalse(response.context["rail_self_paced"])
         self.assertContains(response, self.homework.title)
         self.assertContains(response, "2026 cohort")
+        self.assertIn('data-local-deadline="schedule"', body)
+        self.assertIn(f'data-deadline="{instant.isoformat()}"', body)
+        self.assertIn("Mon 14 Dec 2026, 23:59", body)
+        self.assertIn("Deadlines are shown in your timezone.", body)
+        self.assertIn("time_left.js", body)
+
+        # Lesson page rail carries the same localized timestamp and countdown hook.
+        lesson_resp = self.client.get(self.lesson_url())
+        lesson_body = lesson_resp.content.decode()
+        self.assertIn('data-local-deadline="schedule"', lesson_body)
+        self.assertIn(f'data-deadline="{instant.isoformat()}"', lesson_body)
+        self.assertIn("time_left.js", lesson_body)
+
+        # Signed-in learners receive server-rendered timestamps in preferred_timezone.
+        from django.contrib.auth import get_user_model
+
+        user = get_user_model().objects.create_user(
+            username="tz-module@example.invalid",
+            email="tz-module@example.invalid",
+            password="test-password-123",
+            preferred_timezone="Asia/Kolkata",
+        )
+        self.client.force_login(user)
+        kolkata_body = self.client.get(self.module_url()).content.decode()
+        self.assertIn("Tue 15 Dec 2026, 05:29", kolkata_body)
+        self.assertIn("GMT+05:30 Asia/Kolkata", kolkata_body)
+
+        user.preferred_timezone = "Europe/Berlin"
+        user.save(update_fields=["preferred_timezone"])
+        berlin_body = self.client.get(self.module_url()).content.decode()
+        self.assertIn("Tue 15 Dec 2026, 00:59", berlin_body)
+        self.assertIn("GMT+01:00 Europe/Berlin", berlin_body)
+
+        # Closed homework keeps its localized timestamp but drops the live countdown.
+        self.homework.state = "CL"
+        self.homework.save(update_fields=["state"])
+        closed_body = self.client.get(self.module_url()).content.decode()
+        self.assertIn("homework closed", closed_body)
+        self.assertIn("Tue 15 Dec 2026, 00:59", closed_body)
+        self.assertNotIn(f'data-deadline="{instant.isoformat()}"', closed_body)
 
     def test_shared_lesson_page_renders_and_links_siblings(self) -> None:
         SharedLesson.objects.create(

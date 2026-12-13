@@ -211,7 +211,8 @@ def format_user_datetime(
         value = value.replace(tzinfo=UTC)
 
     user = getattr(viewer, "user", viewer)
-    browser_timezone = browser_timezone_name(viewer)
+    is_anonymous_request = getattr(user, "is_authenticated", None) is False
+    browser_timezone = "" if is_anonymous_request else browser_timezone_name(viewer)
     timezone_name = user_timezone_name(user, browser_timezone)
     timezone_info = ZoneInfo(timezone_name)
     localized = value.astimezone(timezone_info)
@@ -234,7 +235,9 @@ def format_user_timezone(value: datetime, viewer=None) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
     user = getattr(viewer, "user", viewer)
-    timezone_name = user_timezone_name(user, browser_timezone_name(viewer))
+    is_anonymous_request = getattr(user, "is_authenticated", None) is False
+    browser_timezone = "" if is_anonymous_request else browser_timezone_name(viewer)
+    timezone_name = user_timezone_name(user, browser_timezone)
     offset = value.astimezone(ZoneInfo(timezone_name)).utcoffset()
     if offset is None:
         return timezone_name

@@ -153,6 +153,19 @@ class HomeworkPageStructureTests(HomeworkDetailViewTestBase):
             '<code class="inline-code">&lt;script&gt;x&lt;/script&gt;</code>',
         )
 
+    def test_closed_or_scored_classic_homework_omits_countdown(self) -> None:
+        open_header = self.header_html(self.get_homework_response())
+        self.assertIn('data-local-deadline="schedule"', open_header)
+        self.assertIn('class="time-left"', open_header)
+
+        for closed_state in ("CL", "SC"):
+            with self.subTest(state=closed_state):
+                self.homework.state = closed_state
+                self.homework.save(update_fields=["state"])
+                header = self.header_html(self.get_homework_response())
+                self.assertIn('data-local-deadline="schedule"', header)
+                self.assertNotIn('class="time-left"', header)
+
 
 class HomeworkModuleTrailTests(HomeworkDetailViewTestBase):
     def add_module(self):

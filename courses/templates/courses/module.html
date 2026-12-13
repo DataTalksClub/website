@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load breadcrumbs seo static curriculum_titles %}
+{% load breadcrumbs seo static curriculum_titles custom_filters %}
 
 {% block document_title %}{{ module.title }} — {{ cohort.title }} — DataTalks.Club{% endblock %}
 
@@ -202,7 +202,13 @@
               <div class="card homework-card">
                 <div class="homework-card-copy">
                   <h3>{{ module.terminal_homework.title }}</h3>
-                  <p>Complete the homework after working through the lessons.</p>
+                  {% if module.terminal_homework.due_date %}
+                    <p>
+                      <span class="deadline-stamp">{% if module.terminal_homework.state == "OP" %}Due{% else %}Closed{% endif %} <time datetime="{{ module.terminal_homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ module.terminal_homework.due_date|user_timezone:request }}">{{ module.terminal_homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ module.terminal_homework.due_date|user_timezone:request }})</span></time></span>{% if module.terminal_homework.state == "OP" and not module.terminal_homework.is_scored %} <span class="time-left time-left--inline" data-deadline="{{ module.terminal_homework.due_date|date:'c' }}"></span>{% endif %}
+                    </p>
+                  {% else %}
+                    <p>Complete the homework after working through the lessons.</p>
+                  {% endif %}
                 </div>
                 {% url 'cohort_homework' course_family.slug cohort.identifier module.terminal_homework.slug as homework_url %}
                 {% include "core/_button.html" with href=homework_url label="Open homework" variant="primary" compact=True %}
@@ -212,4 +218,8 @@
           {% include "courses/_module_rail.html" %}
         </div>
       </section>
+{% endblock %}
+
+{% block page_scripts %}
+    <script src="{% static 'time_left.js' %}" defer></script>
 {% endblock %}

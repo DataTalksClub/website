@@ -1724,6 +1724,15 @@ def _family_program_inputs(
                     url=reverse("shared_module", args=[family.slug, module.slug]),
                     due=homework.due_date if homework is not None else None,
                     number=str(number),
+                    countdown_active=bool(
+                        homework is not None
+                        and homework.state != HomeworkState.CLOSED.value
+                        and not (
+                            homework.is_scored()
+                            if callable(homework.is_scored)
+                            else bool(homework.is_scored)
+                        )
+                    ),
                     span=span,
                 )
             )
@@ -1741,6 +1750,14 @@ def _family_program_inputs(
                     homework.state == HomeworkState.CLOSED.value
                     and homework.pk not in with_questions
                 ),
+                countdown_active=(
+                    homework.state != HomeworkState.CLOSED.value
+                    and not (
+                        homework.is_scored()
+                        if callable(homework.is_scored)
+                        else bool(homework.is_scored)
+                    )
+                ),
             )
             for homework in unclaimed
             for row in family_syllabus_rows([homework])
@@ -1748,7 +1765,19 @@ def _family_program_inputs(
     else:
         # The public overview carries no links into a cohort's LMS pages.
         modules = [
-            ProgramUnit(title=row.title, summary=row.summary, due=homework.due_date)
+            ProgramUnit(
+                title=row.title,
+                summary=row.summary,
+                due=homework.due_date,
+                countdown_active=(
+                    homework.state != HomeworkState.CLOSED.value
+                    and not (
+                        homework.is_scored()
+                        if callable(homework.is_scored)
+                        else bool(homework.is_scored)
+                    )
+                ),
+            )
             for homework in homeworks
             for row in family_syllabus_rows([homework])
         ]
@@ -2371,6 +2400,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             overview=overview,
             schedule_cohort=schedule_cohort,
             today=today,
+            now=now_instant if timezone.localdate(now_instant := timezone.now()) == today else None,
             modules=program_modules,
             extra_homework=program_extra_homework,
             projects=program_projects,
