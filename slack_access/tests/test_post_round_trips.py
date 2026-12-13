@@ -19,7 +19,8 @@ from unittest.mock import patch
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.db.models.signals import post_save
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -27,7 +28,14 @@ from django.utils import timezone
 from courses.models.learner_profile import LearnerProfile
 from slack_access import services
 from slack_access.invitation_delivery import mint_invite
-from slack_access.models import ActionBucket, Application, Decision, Membership, MonitorState
+from slack_access.models import (
+    ActionBucket,
+    Application,
+    Decision,
+    LinkedInEvidence,
+    Membership,
+    MonitorState,
+)
 from slack_access.rate_limits import (
     LIMIT,
     PURGE_HANDLER,
@@ -337,3 +345,216 @@ class SlackPostRoundTripTests(TestCase):
 
     def test_limit_constant_unchanged(self):
         self.assertEqual(LIMIT, 30)
+
+
+#: Intake 5bb75133: ``POST /community/slack/`` did 4-5 primary statements
+#: (p95 1409 ms). Each applicant button now spends the graph lock, the locked
+#: request read and one write: on PostgreSQL the request (or evidence)
+#: ``UPDATE`` and its ``Decision`` ``INSERT`` are one data-modifying ``WITH``,
+#: and the shared-links save writes the profile, the request snapshot and the
+#: links in one statement. Elsewhere (the SQLite harness) the writes stay the
+#: ordinary ORM sequence. Production's read-your-own-writes cookie adds its
+#: ``pg_current_wal_lsn()`` read (``core.db_router``), not counted here.
+BUTTON_PRIMARY_BUDGET = 3
+
+
+def _button_budget(sequential_extra):
+    return BUTTON_PRIMARY_BUDGET + (0 if services.combined_writes() else sequential_extra)
+
+
+@override_settings(
+    SLACK_INVITE_URL="https://join.slack.com/t/synthetic/shared_invite/test",
+    SLACK_WORKSPACE_ID="TPOSTRT1",
+)
+class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        MonitorState.objects.get_or_create(key="graph")
+        self.applicant = get_user_model().objects.create_user(
+            username="button-applicant", email="dev+button-applicant@dtcdev.click"
+        )
+        EmailAddress.objects.create(
+            user=self.applicant, email=self.applicant.email, verified=True, primary=True
+        )
+        self.application = services.apply(self.applicant)
+        self.url = reverse("slack-access:application")
+        self.client.force_login(self.applicant)
+        self.client.get(self.url)  # Warms per-process caches, like production workers.
+        self.saved = []
+        post_save.connect(self._record_save, weak=False, dispatch_uid="button-primary-saves")
+        self.addCleanup(post_save.disconnect, dispatch_uid="button-primary-saves")
+
+    def _record_save(self, sender, instance, created, **kwargs):
+        if sender in {Application, Decision, LinkedInEvidence, LearnerProfile}:
+            self.saved.append((sender.__name__, created))
+
+    def _post(self, data):
+        from accounts.tests.test_signin_phases import routed_statements
+
+        self.client.cookies.pop("_dtc_rw", None)
+        self.saved.clear()
+        with (
+            patch("slack_access.rate_limits._admit_redis", return_value=True),
+            patch("core.db_router.primary_wal_lsn", return_value=None),
+            routed_statements() as routed,
+        ):
+            response = self.client.post(self.url, data)
+        primary = [
+            sql
+            for sql in routed.primary
+            if sql.strip().upper() not in {"BEGIN", "COMMIT"}
+            and not sql.startswith(("SAVEPOINT", "RELEASE"))
+        ]
+        return response, primary, routed
+
+    def _approved(self, *, source="", issued_at=None):
+        mint_invite(self.application)
+        Application.objects.filter(pk=self.application.pk).update(
+            state=Application.State.APPROVED,
+            approval_source=source,
+            **({"redirect_issued_at": issued_at} if issued_at else {}),
+        )
+
+    def _decisions(self):
+        return list(
+            Decision.objects.filter(application=self.application)
+            .order_by("pk")
+            .values_list("action", "actor_id")
+        )
+
+    def test_redeem_is_three_primary_statements(self):
+        self._approved()
+        response, primary, routed = self._post({"action": "redeem"})
+        self.assertRedirects(
+            response,
+            "https://join.slack.com/t/synthetic/shared_invite/test",
+            fetch_redirect_response=False,
+        )
+        self.assertLessEqual(len(primary), _button_budget(1), routed.describe())
+        application = Application.objects.get(pk=self.application.pk)
+        self.assertIsNotNone(application.redirect_consumed_at)
+        self.assertEqual(application.redirect_digest, "")
+        self.assertEqual(self._decisions()[-1], ("redeem", self.applicant.pk))
+        self.assertEqual(self.saved, [("Application", False), ("Decision", True)])
+
+    def test_linkedin_submit_is_three_primary_statements(self):
+        post_url = "https://www.linkedin.com/posts/ada_activity-1234567890"
+        response, primary, routed = self._post({"action": "linkedin", "post_url": post_url})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(primary), _button_budget(1), routed.describe())
+        evidence = LinkedInEvidence.objects.get(application=self.application)
+        self.assertEqual(evidence.status, LinkedInEvidence.Status.SUBMITTED)
+        self.assertEqual(evidence.post_url, post_url)
+        self.assertEqual(evidence.profile_url, "")
+        self.assertIsNotNone(evidence.submitted_at)
+        self.assertEqual(self._decisions()[-1], ("linkedin_submit", self.applicant.pk))
+        self.assertEqual(self.saved, [("LinkedInEvidence", False), ("Decision", True)])
+        # A repeated submission appends nothing and writes nothing.
+        response, primary, routed = self._post({"action": "linkedin", "post_url": post_url})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertEqual([action for action, _ in self._decisions()].count("linkedin_submit"), 1)
+
+    def test_reissue_of_an_expired_invite_is_three_primary_statements(self):
+        self._approved(issued_at=timezone.now() - timedelta(days=2))
+        before = Application.objects.get(pk=self.application.pk).redirect_digest
+        response, primary, routed = self._post({"action": "reissue"})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(primary), _button_budget(1), routed.describe())
+        application = Application.objects.get(pk=self.application.pk)
+        self.assertNotEqual(application.redirect_digest, before)
+        self.assertEqual(application.invite_status(), "active")
+        self.assertEqual(self._decisions()[-1], ("reissue", self.applicant.pk))
+
+    def test_manual_renewal_is_three_primary_statements(self):
+        self._approved(
+            source=Application.VOUCH_APPROVAL, issued_at=timezone.now() - timedelta(days=2)
+        )
+        response, primary, routed = self._post({"action": "manual_renewal"})
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(primary), _button_budget(1), routed.describe())
+        application = Application.objects.get(pk=self.application.pk)
+        self.assertEqual(application.state, Application.State.PENDING)
+        self.assertEqual(application.redirect_digest, "")
+        self.assertEqual(self._decisions()[-1], ("request_vouch_renewal", self.applicant.pk))
+
+    def test_shared_links_save_is_three_primary_statements(self):
+        from slack_access.models import SharedLink
+
+        # A historical kind the editor no longer shows survives every save.
+        SharedLink.objects.create(
+            application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
+        )
+        answers = {
+            "action": "shared_links",
+            "public_profile_consent": "on",
+            "display_name": "Ada L",
+            "about_me": "Data engineer",
+            "github_url": "https://github.com/ada",
+            "x_url": "@ada",
+        }
+        response, primary, routed = self._post(answers)
+        self.assertEqual(response.status_code, 302)
+        # Off PostgreSQL: the profile insert, request update and link insert.
+        self.assertLessEqual(len(primary), _button_budget(2), routed.describe())
+        self.assertEqual(
+            sorted(
+                SharedLink.objects.filter(application=self.application).values_list("kind", "url")
+            ),
+            [
+                ("github", "https://github.com/ada"),
+                ("slack", "https://slack.example/"),
+                ("x", "https://x.com/ada"),
+            ],
+        )
+        application = Application.objects.get(pk=self.application.pk)
+        self.assertEqual(
+            (application.vouch_display_name, application.vouch_bio), ("Ada L", "Data engineer")
+        )
+        self.assertIsNotNone(application.vouch_profile_consented_at)
+        profile = LearnerProfile.objects.get(user=self.applicant)
+        self.assertEqual(profile.about_me, "Data engineer")
+        self.assertEqual(profile.github_url, "https://github.com/ada")
+        self.assertIn(("LearnerProfile", True), self.saved)
+        # Replacing the links: an emptied slot leaves the request (the
+        # profile keeps it), and the existing profile is updated in place.
+        response, primary, routed = self._post(
+            {
+                "action": "shared_links",
+                "public_profile_consent": "on",
+                "display_name": "Ada L",
+                "about_me": "Analytics engineer",
+                "linkedin_url": "https://www.linkedin.com/in/ada/",
+            }
+        )
+        self.assertEqual(response.status_code, 302)
+        # Off PostgreSQL: the profile update, request update, delete and insert.
+        self.assertLessEqual(len(primary), _button_budget(3), routed.describe())
+        self.assertEqual(
+            sorted(
+                SharedLink.objects.filter(application=self.application).values_list("kind", "url")
+            ),
+            [("linkedin", "https://www.linkedin.com/in/ada/"), ("slack", "https://slack.example/")],
+        )
+        profile = LearnerProfile.objects.get(user=self.applicant)
+        self.assertEqual(profile.about_me, "Analytics engineer")
+        self.assertEqual(profile.linkedin_url, "https://www.linkedin.com/in/ada/")
+        self.assertEqual(profile.github_url, "https://github.com/ada")
+        self.assertIn(("LearnerProfile", False), self.saved)
+
+    def test_shared_links_refusals_keep_their_errors(self):
+        Application.objects.filter(pk=self.application.pk).update(state=Application.State.REJECTED)
+        response, primary, _routed = self._post(
+            {
+                "action": "shared_links",
+                "public_profile_consent": "on",
+                "display_name": "Ada",
+                "about_me": "Bio",
+            }
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse([sql for sql in primary if not sql.startswith("SELECT")])
+        with self.assertRaisesMessage(Exception, "Confirm which profile information"):
+            services.save_shared_links(self.applicant, {"about_me": "Bio"})

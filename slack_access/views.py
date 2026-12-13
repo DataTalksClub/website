@@ -92,7 +92,7 @@ def application(request):
             raise PermissionDenied("This request no longer shows a profile to members.")
         links_form = _links_form(request, current, data=request.POST)
         if links_form.is_valid():
-            shared_links.save(request.user, links_form.profile_answers())
+            services.save_shared_links(request.user, links_form.profile_answers())
             return _links_saved("slack-access:application")
         return _application_page(request, current, links_form=links_form)
     if action == "redeem":
@@ -104,9 +104,7 @@ def application(request):
             error, status = str(exc), 403
         except ValueError as exc:
             error, status = str(exc), 503
-        return _application_page(
-            request, _own_application(request.user), error=error, status=status
-        )
+        return _application_page(request, error=error, status=status)
     if action == "reissue":
         services.reissue(request.user)
         return redirect("slack-access:application")
@@ -122,26 +120,59 @@ def application(request):
             services.submit_linkedin(request.user, **linkedin_form.cleaned_data)
             return redirect("slack-access:application")
         # Like the questionnaire, an invalid form re-renders with its errors.
-        return _application_page(
-            request, _own_application(request.user), linkedin_form=linkedin_form
-        )
-    current = _own_application(request.user)
-    if (
-        current is None
-        and current_member(request.user) is None
+        return _application_page(request, linkedin_form=linkedin_form)
+    # The page itself (a GET, or a stray questionnaire POST). Every read,
+    # the request row included, sits inside the caught-up block: a request
+    # that already wrote re-reads from the standby once it has replayed the
+    # write, instead of pinning these reads to the remote primary. A request
+    # that never wrote reads the standby anyway, so the block is inert.
+    with caught_up_replica_reads():
+        return _application_view(request)
+
+
+def _entry_member_state(request):
+    """The member state ``/community/slack/``'s entry already read, or ``None``.
+
+    The entry (``onboarding.views.slack_entry``) decides each GET with
+    ``member_state(user)``, which stays on the user object for the request,
+    so asking again costs no statement and answers whether a request or a
+    completed Slack signup exists. A POST never had it read; an account
+    without an address has no meaningful state.
+    """
+
+    if request.method not in {"GET", "HEAD"} or not (request.user.email or "").strip():
+        return None
+    from onboarding.services import member_state
+
+    return member_state(request.user)
+
+
+def _application_view(request):
+    user = request.user
+    state = _entry_member_state(request)
+    # A member the entry already found without a request skips the row read.
+    current = (
+        None if state is not None and not state.has_slack_application else _own_application(user)
+    )
+    if current is None and current_member(user) is None:
         # A completed Slack signup that could not open a request (a revoked
         # account) keeps this page's own explanation instead of a loop.
-        and not PendingIntent.objects.filter(
-            user=request.user, action="slack", completed_at__isnull=False
-        ).exists()
-    ):
-        # The Slack form lives only on /slack (intake 2955fb98, ac_revision 4):
-        # without a request, this page (and a stray questionnaire POST) sends
-        # the person to the Join Slack section with the link's own context.
-        from onboarding.slack_join import redirect_to_join
+        completed_signup = (
+            state.has_completed_slack_intent
+            if state is not None
+            else PendingIntent.objects.filter(
+                user=user, action="slack", completed_at__isnull=False
+            ).exists()
+        )
+        if not completed_signup:
+            # The Slack form lives only on /slack (intake 2955fb98, ac_revision
+            # 4): without a request, this page (and a stray questionnaire POST)
+            # sends the person to the Join Slack section with the link's own
+            # context.
+            from onboarding.slack_join import redirect_to_join
 
-        return redirect_to_join(request.GET)
-    return _application_page(request, current)
+            return redirect_to_join(request.GET)
+    return _application_render(request, current)
 
 
 def _own_application(user):
@@ -213,13 +244,20 @@ def _links_saved(page):
     return redirect(f"{reverse(page)}?links=saved#vouch-links")
 
 
+#: ``_application_page`` reads the caller's request inside its caught-up block.
+_LOAD = object()
+
+
 def _application_page(
-    request, current, *, linkedin_form=None, error="", status=200, links_form=None
+    request, current=_LOAD, *, linkedin_form=None, error="", status=200, links_form=None
 ):
-    # After a refused POST the rate-counter write pins the rest of the request
-    # to the primary; the page re-reads from the standby once it has replayed
-    # it. A plain GET never wrote, so this is inert.
+    # After a refused POST (a rolled-back write) the rest of the request reads
+    # the primary; the page, its request row included, re-reads from the
+    # standby once it has replayed the write. A plain GET never wrote, so this
+    # is inert.
     with caught_up_replica_reads():
+        if current is _LOAD:
+            current = _own_application(request.user)
         return _application_render(
             request,
             current,
@@ -322,7 +360,7 @@ def appeal(request):
             raise PermissionDenied("Unsupported appeal action.")
         links_form = _links_form(request, application, data=request.POST)
         if links_form.is_valid():
-            shared_links.save(request.user, links_form.profile_answers())
+            services.save_shared_links(request.user, links_form.profile_answers())
             return _links_saved("slack-access:appeal")
     elif action == "linkedin_code":
         services.linkedin_code(request.user)

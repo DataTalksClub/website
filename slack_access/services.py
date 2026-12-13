@@ -10,8 +10,10 @@ from community_base.config.crypto import decrypt, encrypt
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
-from django.db import connection, transaction
-from django.db.models import Exists, F, OuterRef, Subquery, Value
+from django.db import DatabaseError, connection, transaction
+from django.db.models import Exists, F, OuterRef, Q, Subquery, Value
+from django.db.models.signals import post_save, pre_save
+from django.db.models.sql import UpdateQuery
 from django.utils import timezone
 
 from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES, identity_state_eligible
@@ -22,7 +24,7 @@ from management_auth.models import APIPrincipal
 from management_auth.services import principal_has_permission
 
 from . import graph, moderator_decisions
-from .invitation_delivery import invite_digest, issue_invite, mint_invite
+from .invitation_delivery import invite_digest, issue_invite
 from .models import (
     Application,
     Decision,
@@ -46,6 +48,188 @@ def _lock():
     except MonitorState.DoesNotExist:
         MonitorState.objects.get_or_create(key="graph")
         MonitorState.objects.select_for_update().get(key="graph")
+
+
+def combined_writes():
+    """Whether several writes can be one data-modifying ``WITH`` statement.
+
+    PostgreSQL (the deployed engine) runs them; SQLite (tests, local runs)
+    keeps the ordinary ORM sequence, as ``request_details.submit`` does.
+    """
+
+    return transaction.get_connection().vendor == "postgresql"
+
+
+def _save_with_decision(instance, update_fields, *, application, actor, action):
+    """``instance.save(update_fields=...)`` plus its ``Decision`` row.
+
+    On PostgreSQL the two writes are one statement (a data-modifying ``WITH``
+    whose ``INSERT`` selects the application id from the ``UPDATE``), so an
+    applicant's button POST spends three primary round trips -- the graph
+    lock, the locked read and this write -- instead of four. Elsewhere
+    (SQLite tests, local runs) it is the ordinary save and create. The ORM's
+    ``pre_save``/``post_save`` signals are sent for both rows either way, so the
+    cache invalidators that listen to every write still run.
+    """
+
+    if not combined_writes():
+        instance.save(update_fields=update_fields)
+        Decision.objects.create(application=application, actor=actor, action=action)
+        return
+    from .application_writes import _insert_from
+
+    model = type(instance)
+    alias = connection.alias
+    quote = connection.ops.quote_name
+    update_fields = frozenset(update_fields)
+    pre_save.send(
+        sender=model,
+        instance=instance,
+        raw=False,
+        using=alias,
+        update_fields=update_fields,
+    )
+    fields = [model._meta.get_field(name) for name in sorted(update_fields)]
+    query = UpdateQuery(model)
+    query.add_q(Q(pk=instance.pk))
+    query.add_update_fields([(field, None, field.pre_save(instance, False)) for field in fields])
+    update_sql, update_params = query.get_compiler(using=alias).as_sql()
+    reference = (
+        model._meta.pk.column
+        if model is Application
+        else model._meta.get_field("application").column
+    )
+    decision = Decision(application_id=application.pk, actor=actor, action=action)
+    pre_save.send(sender=Decision, instance=decision, raw=False, using=alias, update_fields=None)
+    insert_sql, insert_params = _insert_from(
+        decision, source="updated", references={"application_id": "application_ref"}
+    )
+    sql = (
+        f"WITH updated AS ({update_sql} RETURNING {quote(reference)} AS application_ref) "
+        f"{insert_sql} RETURNING {quote(Decision._meta.pk.column)}"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(sql, [*update_params, *insert_params])
+        row = cursor.fetchone()
+    if row is None:
+        # The row is held under the graph lock, so this matches ``save()``'s
+        # own refusal for a vanished row.
+        raise DatabaseError("Save with update_fields did not affect any rows.")
+    decision.pk = row[0]
+    decision._state.adding = False
+    decision._state.db = alias
+    post_save.send(
+        sender=model,
+        instance=instance,
+        created=False,
+        update_fields=update_fields,
+        raw=False,
+        using=alias,
+    )
+    post_save.send(
+        sender=Decision,
+        instance=decision,
+        created=True,
+        update_fields=None,
+        raw=False,
+        using=alias,
+    )
+
+
+def save_shared_links(user, values):
+    """``shared_links.save``: the owner's vouch profile, with fewer primary round trips.
+
+    Same checks, order and errors. On PostgreSQL the profile write, the
+    request's snapshot update and the link rewrite are one data-modifying
+    ``WITH`` (the profile half is ``application_writes``' upsert), so the POST
+    spends the graph lock, the locked read and that statement instead of up to
+    six. The link ``DELETE`` and ``INSERT`` share one snapshot, so the delete
+    never sees the rows the same statement inserts. Elsewhere it is
+    ``shared_links.save`` itself.
+    """
+
+    from . import shared_links
+
+    if not combined_writes():
+        return shared_links.save(user, values)
+    bio = values.get("about_me")
+    if (
+        values.get(shared_links.CONSENT_FIELD) is not True
+        or not isinstance(bio, str)
+        or not bio.strip()
+    ):
+        raise PermissionDenied("Confirm which profile information members can see.")
+    with transaction.atomic():
+        _lock()
+        application = _locked_application_with_standing(user)
+        if application is None or not shared_links.awaiting(application):
+            raise PermissionDenied("This request no longer shows a profile to members.")
+        _check_annotated_standing(
+            user, application, allow_banned=application.state != Application.State.PENDING
+        )
+        return _write_shared_profile(user, application, bio, values)
+
+
+def _write_shared_profile(user, application, bio, values):
+    from courses.models.learner_profile import LearnerProfile
+
+    from . import shared_links
+    from .application_writes import _profile_writes, _restore_profile
+    from .models import SharedLink
+
+    alias = connection.alias
+    quote = connection.ops.quote_name
+    # An empty slot keeps the stored profile field, as in ``shared_links.save``.
+    profile_values = {field: value for field, value in values.items() if value}
+    profile_sql, profile_params = _profile_writes(user, profile_values)
+    update = UpdateQuery(Application)
+    update.add_q(Q(pk=application.pk))
+    update.add_update_values(shared_links._profile_fields(bio, values))
+    app_sql, app_params = update.get_compiler(using=alias).as_sql()
+    link_table = quote(SharedLink._meta.db_table)
+    link_application = quote(SharedLink._meta.get_field("application").column)
+    link_kind = quote(SharedLink._meta.get_field("kind").column)
+    link_url = quote(SharedLink._meta.get_field("url").column)
+    # Only the kinds the editor shows: older requests' historical kinds stay.
+    kinds = [str(kind) for kind in shared_links._LINK_FIELDS.values()]
+    links = shared_links.submitted_links(values)
+    link_sql = ""
+    if links:
+        rows = ", ".join(["(%s, %s)"] * len(links))
+        link_sql = (
+            f", linked AS (INSERT INTO {link_table} ({link_application}, {link_kind}, {link_url}) "
+            f"SELECT app.id, link.kind, link.url FROM app CROSS JOIN (VALUES {rows}) "
+            "AS link(kind, url))"
+        )
+    profile_table = quote(LearnerProfile._meta.db_table)
+    profile_fields = LearnerProfile._meta.concrete_fields
+    profile_columns = ", ".join(f"saved_profile.{quote(field.column)}" for field in profile_fields)
+    sql = (
+        "WITH opened AS (SELECT %s AS user_id, "
+        f"EXISTS(SELECT 1 FROM {profile_table} WHERE user_id = %s) AS prior_profile), "
+        f"app AS ({app_sql} RETURNING {quote(Application._meta.pk.column)} AS id), "
+        f"removed AS (DELETE FROM {link_table} WHERE {link_application} = %s "
+        f"AND {link_kind} IN ({', '.join(['%s'] * len(kinds))})){link_sql}, "
+        f"{profile_sql}, "
+        "saved_profile AS (SELECT FALSE AS created, updated_profile.* FROM updated_profile "
+        "UNION ALL SELECT TRUE, inserted_profile.* FROM inserted_profile) "
+        f"SELECT opened.prior_profile, saved_profile.created, {profile_columns} "
+        "FROM opened LEFT JOIN saved_profile ON TRUE"
+    )
+    params = [
+        user.pk,
+        user.pk,
+        *app_params,
+        application.pk,
+        *kinds,
+        *[str(value) for link in links for value in link],
+        *profile_params,
+    ]
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        row = cursor.fetchone()
+    _restore_profile(user, profile_values, row, [field.attname for field in profile_fields])
+    return len(links)
 
 
 def _standing_fields(email):
@@ -746,8 +930,21 @@ def submit_linkedin(user, *, post_url, profile_url=""):
     evidence.submitted_at = timezone.now()
     evidence.reviewed_by = None
     evidence.reviewed_at = None
-    evidence.save()
-    Decision.objects.create(application=application, actor=user, action="linkedin_submit")
+    _save_with_decision(
+        evidence,
+        [
+            "profile_url",
+            "post_url",
+            "status",
+            "issue",
+            "submitted_at",
+            "reviewed_by",
+            "reviewed_at",
+        ],
+        application=application,
+        actor=user,
+        action="linkedin_submit",
+    )
     return evidence
 
 
@@ -846,8 +1043,13 @@ def request_manual_renewal(user):
         raise PermissionDenied("This applicant has already joined Slack.")
     application.state = Application.State.PENDING
     application.redirect_digest = ""
-    application.save(update_fields=["state", "redirect_digest"])
-    Decision.objects.create(application=application, actor=user, action="request_vouch_renewal")
+    _save_with_decision(
+        application,
+        ["state", "redirect_digest"],
+        application=application,
+        actor=user,
+        action="request_vouch_renewal",
+    )
     return application
 
 
@@ -869,8 +1071,16 @@ def reissue(user):
     if status == "used":
         raise PermissionDenied("This invitation was already used.")
     if status == "expired":
-        mint_invite(application)
-        Decision.objects.create(application=application, actor=user, action="reissue")
+        # ``mint_invite``'s fields, saved with the decision in one statement.
+        application.redirect_digest = invite_digest(secrets.token_urlsafe(32))
+        application.redirect_issued_at = timezone.now()
+        _save_with_decision(
+            application,
+            ["redirect_digest", "redirect_issued_at"],
+            application=application,
+            actor=user,
+            action="reissue",
+        )
     return application
 
 
@@ -888,8 +1098,13 @@ def _consume(application, user, *, digest=None):
         target = destination()  # Fail closed, without consuming, when unconfigured.
     application.redirect_consumed_at = timezone.now()
     application.redirect_digest = ""
-    application.save(update_fields=["redirect_consumed_at", "redirect_digest"])
-    Decision.objects.create(application=application, actor=user, action="redeem")
+    _save_with_decision(
+        application,
+        ["redirect_consumed_at", "redirect_digest"],
+        application=application,
+        actor=user,
+        action="redeem",
+    )
     return target
 
 

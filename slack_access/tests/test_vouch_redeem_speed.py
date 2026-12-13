@@ -35,17 +35,20 @@ pins the route names the integration coordinator adds to
 by another worker).
 """
 
+from contextlib import nullcontext
 from unittest.mock import MagicMock, patch
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.tests.test_signin_phases import routed_statements
+from core.runtime_config import reset_runtime_settings_cache, runtime_setting_snapshot
 from slack_access import rate_limits, services
 from slack_access.models import ActionBucket, Application, Membership, MonitorState, RosterMember
 from slack_access.views import STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES
@@ -497,3 +500,196 @@ class ApplyLockSplitTests(TestCase):
 
     def _describe(self, ctx):
         return f"{len(ctx)} queries:\n" + "\n".join(q["sql"][:160] for q in ctx.captured_queries)
+
+
+def _after_auth(routed):
+    """Statements after the session and user reads, without transaction control."""
+
+    return [
+        (alias, sql)
+        for alias, sql in routed.statements
+        if sql.strip().upper() not in {"BEGIN", "COMMIT"}
+        and not sql.startswith(("SAVEPOINT", "RELEASE"))
+        and '"django_session"' not in sql
+        and not sql.startswith('SELECT "accounts_user"."id", "accounts_user"."password"')
+        # Page chrome a warm worker serves from its process caches.
+        and not any(table in sql for table in ('"cb_config_setting"', '"core_operationalsetting"'))
+    ]
+
+
+@override_settings(SLACK_INVITE_URL=ENV_URL, SLACK_WORKSPACE_ID="TSPEEDWS1")
+class RequestPageStandbyTests(TransactionTestCase):
+    """``GET /community/slack/`` reads the standby, in three statements at most.
+
+    Prod (3 h): p95 571 ms, max 1001 ms with six statements, five of them on
+    the primary: ``_own_application`` ran before the page's caught-up block,
+    so a request that had written read its request row (and everything after
+    it) from the remote primary, and a member without a request paid separate
+    request, membership, completed-signup and ban reads. Outside a test
+    transaction, like production, ``current_member`` is memoized per request.
+    """
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        reset_runtime_settings_cache()
+        runtime_setting_snapshot()
+        MonitorState.objects.get_or_create(key="graph")
+        self.applicant = _person("rp-applicant")
+        self.member_user = _person("rp-member")
+        self.member = Membership.objects.create(user=self.member_user, slack_user_id="URP0001")
+        RosterMember.objects.create(
+            workspace_id="TSPEEDWS1",
+            slack_user_id="URP0001",
+            membership=self.member,
+            slack_state=RosterMember.SlackState.ACTIVE,
+            baseline_validated=True,
+            state_source="roster",
+            state_recorded_at=timezone.now(),
+        )
+
+    def _get(self, user, *, lsn=None, around=nullcontext):
+        url = reverse("slack-access:application")
+        self.client.force_login(user)
+        self.client.get(url)  # Warms per-process caches, like production workers.
+        self.client.cookies.pop("_dtc_rw", None)
+        with (
+            patch("core.db_router.primary_wal_lsn", return_value=lsn),
+            patch("core.db_router.replica_has_replayed", return_value=True),
+            around(),
+            routed_statements() as routed,
+        ):
+            response = self.client.get(url)
+        return response, routed
+
+    def test_pending_request_reads_two_standby_statements(self):
+        services.apply(self.applicant)
+        response, routed = self._get(self.applicant)
+        self.assertContains(response, "Option 1: ask a member to vouch for you")
+        statements = _after_auth(routed)
+        # The entry's member state and the request row (evidence joined, ban,
+        # membership and shared-link flags annotated).
+        self.assertLessEqual(len(statements), 2, routed.describe())
+        self.assertEqual([sql for alias, sql in routed.statements if alias == "primary"], [])
+
+    def test_member_without_a_request_skips_the_request_row(self):
+        response, routed = self._get(self.member_user)
+        self.assertContains(response, "datatalks-club.slack.com")
+        statements = _after_auth(routed)
+        # The entry already found no request: its member state and the
+        # (memoized) roster check answer the page; no request row read.
+        self.assertLessEqual(len(statements), 2, routed.describe())
+        self.assertFalse(
+            [sql for _alias, sql in statements if '"slack_access_application"."id"' in sql],
+            routed.describe(),
+        )
+        self.assertEqual([sql for alias, sql in statements if alias == "primary"], [])
+
+    def test_completed_signup_without_a_request_stays_within_three_statements(self):
+        from onboarding.models import PendingIntent
+
+        PendingIntent.objects.create(
+            user=self.applicant,
+            action="slack",
+            email=self.applicant.email,
+            completed_at=timezone.now(),
+            expires_at=timezone.now(),
+        )
+        response, routed = self._get(self.applicant)
+        self.assertEqual(response.status_code, 200)
+        statements = _after_auth(routed)
+        # Member state (which carries the completed signup), the roster
+        # check and the website-ban flag: no PendingIntent or request read.
+        self.assertLessEqual(len(statements), 3, routed.describe())
+        self.assertFalse(
+            [sql for _alias, sql in statements if '"onboarding_pendingintent"."id"' in sql],
+            routed.describe(),
+        )
+        self.assertEqual([sql for alias, sql in statements if alias == "primary"], [])
+
+    def test_without_a_request_or_signup_the_page_still_leads_to_the_join_form(self):
+        response, _routed = self._get(_person("rp-stranger"))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/slack?join=1#join")
+
+    def test_request_row_rides_the_caught_up_standby_after_a_write(self):
+        """A GET that already wrote reads its request row from the caught-up standby."""
+
+        from onboarding import services as onboarding_services
+
+        services.apply(self.applicant)
+        member_state = onboarding_services.member_state
+        wrote: list[bool] = []
+
+        def write_then_read(user, **kwargs):
+            # Any write earlier in the request (here: before the entry's
+            # member-state read) pins the reads after it to the primary.
+            if not wrote:
+                wrote.append(True)
+                MonitorState.objects.filter(key="graph").update(baseline_at=None)
+            return member_state(user, **kwargs)
+
+        response, routed = self._get(
+            self.applicant,
+            lsn="0/16B3748",
+            around=lambda: patch.object(onboarding_services, "member_state", write_then_read),
+        )
+        self.assertEqual(wrote, [True])
+        self.assertContains(response, "Option 1: ask a member to vouch for you")
+        primary = [sql for alias, sql in _after_auth(routed) if alias == "primary"]
+        reads = [sql for alias, sql in _after_auth(routed) if alias == "standby"]
+        self.assertTrue(
+            any(sql.startswith('SELECT "slack_access_application"."id"') for sql in reads),
+            routed.describe(),
+        )
+        # Only the injected write and the entry's own read that followed it
+        # (``onboarding`` is outside the page's block) touch the primary.
+        self.assertFalse(
+            [sql for sql in primary if '"slack_access_application"."id"' in sql],
+            routed.describe(),
+        )
+        self.assertLessEqual(len(primary), 2, routed.describe())
+
+    def test_refused_redeem_rerenders_from_the_caught_up_standby(self):
+        """The error page's request row is read inside the caught-up block too."""
+
+        from slack_access import views
+
+        services.apply(self.applicant)
+        url = reverse("slack-access:application")
+        self.client.force_login(self.applicant)
+        self.client.get(url)
+        self.client.cookies.pop("_dtc_rw", None)
+        inside = []
+        own_application = views._own_application
+        block = views.caught_up_replica_reads
+
+        def recording_block():
+            from contextlib import contextmanager
+
+            @contextmanager
+            def wrapped():
+                inside.append(True)
+                try:
+                    with block():
+                        yield
+                finally:
+                    inside.pop()
+
+            return wrapped()
+
+        seen = []
+
+        def recording_own_application(user):
+            seen.append(bool(inside))
+            return own_application(user)
+
+        with (
+            patch.object(rate_limits, "_admit_redis", return_value=True),
+            patch.object(views, "caught_up_replica_reads", recording_block),
+            patch.object(views, "_own_application", recording_own_application),
+        ):
+            response = self.client.post(url, {"action": "redeem"})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(seen, [True])
