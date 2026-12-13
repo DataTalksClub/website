@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import timedelta
+from typing import Any
 from unittest import mock
 
 from community_base.homework_steps.models import HomeworkDraft
@@ -14,13 +16,19 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 from django.utils import timezone
 
-from core.page_cache import reset_page_cache_state
+from core.page_cache import (
+    force_sync_render,
+    invalidate_anonymous_page_cache,
+    reset_page_cache_state,
+)
 from courses.models import (
     Cohort,
     CohortSharedModule,
     DeliveryMode,
     Enrollment,
     Homework,
+    Project,
+    ProjectState,
     Question,
     Submission,
 )
@@ -33,7 +41,13 @@ from courses.services.module_homework import (
 from courses.services.module_homework import (
     homework_sections as build_homework_sections,
 )
-from courses.tests.test_homework_project_page_reads import _app_queries, _reads_of
+from courses.tests.test_homework_project_page_reads import (
+    _app_queries,
+    _drop_local_ttl_caches,
+    _drop_process_caches,
+    _reads_of,
+    primary_routing,
+)
 from courses.tests.test_shared_course_routes import SharedWorldTestCase
 
 FREE_FORM_KEY = "SECRET-ANSWER-7731"
@@ -986,3 +1000,257 @@ class CurrentCohortRedirectTests(EmbeddedHomeworkTestCase):
         draft.refresh_from_db()
 
         self.assertEqual(draft.answers, {"q1": "opt-b"})
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class ModuleHomeworkReadAndCacheBudgetTests(EmbeddedHomeworkTestCase):
+    """Budgets for anonymous stepped module-homework hits and warm signed-in renders."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        self.homework.instructions_markdown = (
+            "Intro words.\n\n### Question 1: Pick one\n\nPick it.\n\n"
+            "- Option alpha\n- Option beta\n- Option gamma\n\n"
+            "### Question 2: Magic\n\nType it.\n\n## Learning in Public\n\nShare here.\n"
+        )
+        self.homework.save()
+        # Unplaced cohort projects exist on live cohorts in production and must
+        # not trigger per-request PeerReview queries on module-homework renders.
+        Project.objects.create(
+            course=self.cohort_2026,
+            slug="unplaced-capstone",
+            title="Capstone",
+            submission_due_date=timezone.now() + timedelta(days=14),
+            peer_review_due_date=timezone.now() + timedelta(days=21),
+            state=ProjectState.COLLECTING_SUBMISSIONS.value,
+        )
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    @staticmethod
+    def _non_auth_queries(captured: CaptureQueriesContext) -> list[str]:
+        return [
+            sql
+            for sql in _app_queries(captured)
+            if 'FROM "accounts_user"' not in sql and 'FROM "django_session"' not in sql
+        ]
+
+    def test_repeat_anonymous_stepped_module_homework_hits_page_cache_and_invalidates(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        step_url = self.homework_step_page(self.key(self.choice))
+        self.assertEqual(resolve(step_url).url_name, "cohort_homework")
+
+        first = self.client.get(step_url)
+        self.assertEqual(first.status_code, 200)
+        self.assertNotEqual(first.headers.get("X-Page-Cache"), "HIT")
+        self.assertNotIn(FREE_FORM_KEY, first.content.decode())
+
+        default_backend = caches["default"]
+        with (
+            mock.patch.object(default_backend, "get_many") as default_get_many,
+            mock.patch.object(default_backend, "get") as default_get,
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            second = self.client.get(step_url)
+
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(primary, [])
+        self.assertEqual(_app_queries(captured), [])
+        default_get_many.assert_not_called()
+        default_get.assert_not_called()
+        self.assertEqual(second.content, first.content)
+
+        self.choice.possible_answers = "Option alpha\nOption delta\nOption gamma"
+        self.choice.save()
+        invalidate_anonymous_page_cache(reason="courses.question", family="courses")
+        with force_sync_render():
+            refreshed = self.client.get(step_url)
+        self.assertEqual(refreshed.status_code, 200)
+        self.assertContains(refreshed, "Option delta")
+
+    def test_worker_cold_anonymous_stepped_miss_skips_homework_404_query_and_batches_reads(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        step_url = self.homework_step_page(self.key(self.choice))
+        self.client.get(self.homework_page())  # warm shared bundle + chrome
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        default_backend = caches["default"]
+        default_calls: list[list[str]] = []
+        original_get_many = default_backend.get_many
+
+        def spy_get_many(keys: Iterable[str], *args: Any, **kwargs: Any) -> Any:
+            default_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch("core.page_cache.lookup_candidates", return_value=None),
+            mock.patch.object(default_backend, "get_many", spy_get_many),
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(step_url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(primary, [])
+        queries = _app_queries(captured)
+        self.assertEqual(queries, [])
+        self.assertEqual(_reads_of(queries, "courses_homework"), 0)
+        self.assertEqual(len(default_calls), 1, default_calls)
+        batched = default_calls[0]
+        self.assertTrue(any("module_homework_bundle" in key for key in batched), batched)
+        self.assertTrue(any("site-announcement" in key for key in batched), batched)
+        self.assertTrue(any("site-primary-navigation" in key for key in batched), batched)
+
+    def test_worker_cold_signed_in_step_through_runs_zero_course_queries_and_one_default_batch(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+        self.client.get(self.homework_page())  # warm bundle + LearnerState + chrome
+
+        default_backend = caches["default"]
+        anon_backend = caches["anonymous_pages"]
+        original_get_many = default_backend.get_many
+        step_urls = (
+            self.homework_page(),
+            self.homework_step_page(self.key(self.choice)),
+            self.homework_step_page(self.key(self.free_form)),
+            self.homework_step_page("review"),
+        )
+        for url in step_urls:
+            _drop_process_caches()
+            _drop_local_ttl_caches()
+            default_calls: list[list[str]] = []
+
+            def spy_get_many(
+                keys: Iterable[str],
+                *args: Any,
+                _sink: list[list[str]] = default_calls,
+                **kwargs: Any,
+            ) -> Any:
+                _sink.append(list(keys))
+                return original_get_many(keys, *args, **kwargs)
+
+            with (
+                mock.patch.object(default_backend, "get_many", spy_get_many),
+                mock.patch.object(anon_backend, "get_many") as anon_get_many,
+                mock.patch.object(anon_backend, "get") as anon_get,
+                mock.patch.object(anon_backend, "set") as anon_set,
+                mock.patch.object(anon_backend, "set_many") as anon_set_many,
+                primary_routing() as primary,
+                CaptureQueriesContext(connection) as captured,
+            ):
+                response = self.client.get(url)
+
+            self.assertEqual(response.status_code, 200, url)
+            self.assertEqual(primary, [], url)
+            self.assertEqual(self._non_auth_queries(captured), [], url)
+            self.assertEqual(len(default_calls), 1, (url, default_calls))
+            batched = default_calls[0]
+            self.assertTrue(any("module_homework_bundle" in key for key in batched), batched)
+            self.assertTrue(any("learner-state:" in key for key in batched), batched)
+            anon_get_many.assert_not_called()
+            anon_get.assert_not_called()
+            anon_set.assert_not_called()
+            anon_set_many.assert_not_called()
+
+    def test_worker_cold_signed_in_submitted_and_practice_modes_run_zero_course_queries(
+        self,
+    ) -> None:
+        from django.core.cache import caches
+
+        default_backend = caches["default"]
+        anon_backend = caches["anonymous_pages"]
+
+        # 1. Practice mode (unenrolled signed-in reader with an upcoming live cohort).
+        Cohort.objects.create(
+            course=self.course,
+            slug="llm-zoomcamp-2029",
+            title="LLM Zoomcamp 2029",
+            identifier="2029",
+            year=2029,
+            curriculum_format="shared",
+            delivery_mode=DeliveryMode.LIVE,
+            start_date=timezone.localdate() + timedelta(days=30),
+        )
+        self.homework.state = HomeworkState.SCORED.value
+        self.homework.save()
+        self.client.force_login(self.learner)
+        self.client.get(self.homework_page())
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        practice_calls: list[list[str]] = []
+        original_get_many = default_backend.get_many
+
+        def spy_practice(keys: Iterable[str], *args: Any, **kwargs: Any) -> Any:
+            practice_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch.object(default_backend, "get_many", spy_practice),
+            mock.patch.object(anon_backend, "get_many") as anon_get_many,
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            practice_resp = self.client.get(self.homework_page())
+
+        self.assertEqual(practice_resp.status_code, 200)
+        self.assertEqual(practice_resp.context["embedded_mode"], "practice")
+        self.assertEqual(primary, [])
+        self.assertEqual(self._non_auth_queries(captured), [])
+        self.assertEqual(len(practice_calls), 1, practice_calls)
+        anon_get_many.assert_not_called()
+
+        # 2. Submitted scored mode (enrolled learner with recorded submission + answers).
+        enrollment = Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=enrollment,
+        )
+        Answer.objects.create(
+            submission=submission,
+            question=self.choice,
+            answer_text="2",
+            is_correct=True,
+        )
+        self.client.get(self.homework_page())
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        submitted_calls: list[list[str]] = []
+
+        def spy_submitted(keys: Iterable[str], *args: Any, **kwargs: Any) -> Any:
+            submitted_calls.append(list(keys))
+            return original_get_many(keys, *args, **kwargs)
+
+        with (
+            mock.patch.object(default_backend, "get_many", spy_submitted),
+            mock.patch.object(anon_backend, "get_many") as anon_get_many,
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            submitted_resp = self.client.get(self.homework_page())
+
+        self.assertEqual(submitted_resp.status_code, 200)
+        self.assertEqual(submitted_resp.context["embedded_mode"], "submitted")
+        self.assertEqual(primary, [])
+        self.assertEqual(self._non_auth_queries(captured), [])
+        self.assertEqual(len(submitted_calls), 1, submitted_calls)
+        anon_get_many.assert_not_called()

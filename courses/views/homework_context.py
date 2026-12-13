@@ -1,14 +1,19 @@
+from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from typing import Any
 
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection
+from django.db.models import Count, Q
+from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
+from core import ttl_cache
 from core.ttl_cache import SharedTTLCache
-from courses.models.cohort import Cohort, Enrollment, User
+from courses.models.cohort import Cohort, DeliveryMode, Enrollment, RegistrationCampaign, User
 from courses.models.homework import (
     Answer,
     AnswerTypes,
@@ -17,15 +22,25 @@ from courses.models.homework import (
     Submission,
 )
 from courses.models.homework_solution import HomeworkSolution
-from courses.models.shared_curriculum import CohortSharedModule, SharedLesson
+from courses.models.project import Project, ProjectState
+from courses.models.shared_curriculum import (
+    CohortSharedModule,
+    SharedLesson,
+    SharedLessonReadState,
+    SharedModule,
+)
 from courses.registration_wall import registration_wall_context
+from courses.services.attempt_flow import LearnerAttempts, learner_attempts
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
     RAIL_MODULE_DEFERRED_FIELDS,
+    CourseRail,
+    RailModule,
 )
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
+from courses.services.module_numbering import module_number
 from courses.services.registration_campaigns import active_campaign_for_cohort
 from courses.views.homework_answers import ANY_ANSWER_NOTE, process_question_options
 from courses.views.url_utils import cohort_url
@@ -56,13 +71,26 @@ class HomeworkDetailObjects:
     #: bodies the rail never draws stay deferred.
     shared_lessons: list[SharedLesson] = field(default_factory=list)
     solution_publication: tuple[bool, object] | None = None
+    #: Viewer-independent campaign, rail outline modules, module-placed projects,
+    #: self-paced family flag, and precomputed paths/public questions so neither
+    #: anonymous misses nor signed-in GETs touch ``anonymous_pages`` manifests
+    #: or repeat ``reverse()`` / option formatting per request.
+    registration_campaign: RegistrationCampaign | None = None
+    rail_modules: tuple[SharedModule, ...] = ()
+    module_projects: tuple[Project, ...] = ()
+    family_runs_self_paced: bool = False
+    instructions_url: str = ""
+    solution_url_path: str = ""
+    canonical_homework_url: str = ""
+    terminal_module: Any = None
+    public_answers: tuple[tuple[Question, dict[str, Any]], ...] = ()
 
 
 @dataclass(frozen=True)
 class AuthenticatedHomeworkContext:
     context: dict
     submission: Submission | None
-    enrollment: Enrollment
+    enrollment: Enrollment | None
     #: The submission's answers, read once and shared by the page render and
     #: the learner state (``None`` when there is no submission to read).
     answers: list[Answer] | None = None
@@ -102,17 +130,7 @@ def homework_instructions_url(
 
 
 def homework_terminal_module(homework: Homework):
-    """Return the legacy module this homework closes, or None otherwise.
-
-    ``Module.terminal_homework`` is a one-to-one, so the reverse accessor
-    raises rather than returning ``None`` for a cohort that publishes no
-    ``Module`` at all -- which is every cohort except a
-    ``curriculum_format=modules`` one; a flat/legacy cohort and a
-    ``curriculum_format=shared`` cohort both land here. The page uses this
-    for the module crumb and the back-to-module link, both of which must
-    simply disappear there in favour of the shared-curriculum equivalent
-    (see :func:`homework_shared_module_placement`).
-    """
+    """Return the legacy module this homework closes, or None otherwise."""
 
     try:
         return homework.terminal_module
@@ -123,21 +141,7 @@ def homework_terminal_module(homework: Homework):
 def homework_shared_module_placement(
     homework: Homework, *, defer_module_body: bool = False
 ) -> CohortSharedModule | None:
-    """Return the shared-curriculum module placement this homework closes.
-
-    A ``curriculum_format=shared`` cohort never creates a legacy ``Module``
-    row (see :func:`homework_terminal_module`), so its module context lives
-    instead on the ``CohortSharedModule`` placement that names this homework
-    as the module's terminal homework. A homework can be the terminal
-    homework of at most one placement, since a placement's terminal homework
-    must belong to the placement's own cohort and a homework belongs to one
-    cohort.
-
-    ``defer_module_body`` leaves the shared module's wide overview columns
-    out of the row: the homework page only draws the module's slug, title
-    and number, so a cached placement neither transfers nor unpickles them
-    on every read.
-    """
+    """Return the shared-curriculum module placement this homework closes."""
 
     placements = CohortSharedModule.objects.filter(terminal_homework=homework).select_related(
         "shared_module",
@@ -152,11 +156,9 @@ def homework_shared_module_placement(
 
 
 #: A homework page's viewer-independent reads (the cohort, the homework, its
-#: questions and the module it closes) live in the shared cache (Redis in
-#: production), so a learner stepping through questions does not pay six
-#: round trips to the primary per request for rows that change only on a
-#: content sync.  Any write to these models replaces the generation for every
-#: worker at once; the TTL only bounds writes that send no ``post_save``.
+#: questions, the module it closes, its active campaign, and its rail outline)
+#: live in the shared cache (Redis in production), so a learner or an anonymous
+#: miss renders with one batched ``default.get_many`` round trip.
 _HOMEWORK_PAGE_TTL_SECONDS = 300.0
 
 _HOMEWORK_OBJECTS_CACHE: SharedTTLCache[
@@ -172,12 +174,13 @@ _HOMEWORK_OBJECTS_CACHE: SharedTTLCache[
             "courses.homeworksolution",
             "courses.question",
             "courses.module",
-            # The placement, its lessons and the solution publication ride in
-            # this entry (see ``homework_detail_objects``).
+            "courses.registrationcampaign",
             "courses.cohortsharedmodule",
             "courses.sharedmodule",
             "courses.sharedcurriculum",
             "courses.sharedlesson",
+            "courses.project",
+            "cb_coursework.reviewcriteriaset",
         }
     ),
 )
@@ -197,35 +200,307 @@ def _solution_published(publication: tuple[bool, object] | None) -> bool:
     return bool(published) or (publish_at is not None and publish_at <= timezone.now())
 
 
+def batch_homework_default_reads(
+    entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]],
+    *,
+    user: Any = None,
+) -> None:
+    """Batch homework shared entries, ``LearnerState``, and lapsed chrome in one ``get_many``.
+
+    On a worker whose 5 s process-local chrome caches have lapsed, a render
+    would otherwise issue separate ``default.get_many`` round trips for the
+    homework entry, ``LearnerState``, and ``site_context`` (announcement +
+    primary navigation).  Piggybacking all of them onto one ``default.get_many``
+    collapses warm and worker-cold Redis reads into a single round trip.
+    """
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None:
+        return
+
+    prefetched = memo.get(ttl_cache._PREFETCH_MEMO_KEY)
+    already_held = prefetched if isinstance(prefetched, dict) else {}
+
+    ordered_keys: list[str] = []
+    seen_keys: set[str] = set()
+    pairs: list[tuple[str, str]] = []
+    asked_announcement = False
+    asked_navigation = False
+
+    def _add_key(name: str) -> None:
+        if name not in seen_keys:
+            seen_keys.add(name)
+            ordered_keys.append(name)
+
+    def _enqueue_pair(cache_obj: SharedTTLCache[Any, Any], cache_key: Hashable) -> bool:
+        gen_key = cache_obj._generation_key()
+        entry_key = cache_obj._entry_key(cache_key)
+        pair = (gen_key, entry_key)
+        if pair in already_held:
+            return False
+        _add_key(gen_key)
+        _add_key(entry_key)
+        pairs.append(pair)
+        return True
+
+    for cache_obj, cache_key in entries:
+        _enqueue_pair(cache_obj, cache_key)
+
+    try:
+        from core.navigation import navigation_shared_read
+        from core.site_settings import announcement_shared_read
+
+        ann = announcement_shared_read()
+        if ann is not None and _enqueue_pair(ann[0], ann[1]):
+            asked_announcement = True
+        nav = navigation_shared_read()
+        if nav is not None and _enqueue_pair(nav[0], nav[1]):
+            asked_navigation = True
+    except Exception:
+        pass
+
+    learner_keys: tuple[str, str, str] | None = None
+    if (
+        user is not None
+        and getattr(user, "is_authenticated", False)
+        and getattr(user, "pk", None) is not None
+    ):
+        try:
+            from core.db_router import request_has_written
+            from courses.services import learner_state as ls
+
+            if (
+                ls.learner_value_active()
+                and ls.built_learner_state(user) is None
+                and not request_has_written()
+            ):
+                u_key = ls._user_stamp_key(user.pk)
+                e_key = ls._email_stamp_key(ls._normalized_email(user))
+                s_key = ls._entry_key(user.pk)
+                _add_key(u_key)
+                _add_key(e_key)
+                _add_key(s_key)
+                learner_keys = (u_key, e_key, s_key)
+        except Exception:
+            learner_keys = None
+
+    if not ordered_keys:
+        return
+
+    try:
+        found = SharedTTLCache._backend().get_many(ordered_keys)
+    except Exception:
+        return
+
+    if pairs:
+        held = memo.setdefault(ttl_cache._PREFETCH_MEMO_KEY, {})
+        for gen_key, entry_key in pairs:
+            held[(gen_key, entry_key)] = {
+                name: found[name] for name in (gen_key, entry_key) if name in found
+            }
+
+    def _pair_hit(cache_obj: Any, cache_key: Any) -> bool:
+        gen_key = cache_obj._generation_key()
+        entry_key = cache_obj._entry_key(cache_key)
+        raw_entry = found.get(entry_key)
+        return (
+            isinstance(raw_entry, tuple)
+            and len(raw_entry) == 3
+            and raw_entry[0] == (found.get(gen_key) or "")
+        )
+
+    if asked_announcement:
+        try:
+            from core.site_settings import _ANNOUNCEMENT_SHARED_CACHE, public_announcement
+
+            if _pair_hit(_ANNOUNCEMENT_SHARED_CACHE, "default"):
+                public_announcement()
+        except Exception:
+            pass
+
+    if asked_navigation:
+        try:
+            from core.navigation import _NAVIGATION_SHARED_CACHE, public_primary_navigation
+
+            if _pair_hit(_NAVIGATION_SHARED_CACHE, "default"):
+                public_primary_navigation()
+        except Exception:
+            pass
+
+    if learner_keys is not None:
+        try:
+            from courses.services import learner_state as ls
+
+            u_key, e_key, s_key = learner_keys
+            raw_learner = found.get(s_key)
+            if (
+                isinstance(raw_learner, dict)
+                and raw_learner.get("user_id") == user.pk
+                and raw_learner.get("user_stamp") == found.get(u_key)
+                and raw_learner.get("email_stamp") == found.get(e_key)
+                and isinstance(raw_learner.get("state"), ls.LearnerState)
+            ):
+                memo[ls._MEMO_KEY] = raw_learner["state"]
+        except Exception:
+            pass
+
+
+def has_prefetched_shared_hit(cache_obj: SharedTTLCache[Any, Any], cache_key: Hashable) -> bool:
+    """Whether ``batch_homework_default_reads`` prefetched a live hit for ``cache_key``."""
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None:
+        return False
+    held = memo.get(ttl_cache._PREFETCH_MEMO_KEY)
+    if not isinstance(held, dict):
+        return False
+    gen_key = cache_obj._generation_key()
+    entry_key = cache_obj._entry_key(cache_key)
+    pair_data = held.get((gen_key, entry_key))
+    if not isinstance(pair_data, dict):
+        return False
+    entry = pair_data.get(entry_key)
+    generation = pair_data.get(gen_key) or ""
+    return (
+        isinstance(entry, tuple)
+        and len(entry) == 3
+        and entry[0] == generation
+        and entry[1] == repr(cache_key)
+    )
+
+
+def build_rail_from_modules(
+    user: Any,
+    module: SharedModule | None,
+    modules: Sequence[SharedModule],
+    *,
+    course_slug: str | None = None,
+) -> CourseRail:
+    """Build ``CourseRail`` from already-cached ``modules`` without touching ``anonymous_pages``."""
+
+    if module is None:
+        return CourseRail()
+    resolved_course_slug = course_slug or module.curriculum.course.slug
+    signed_in = bool(getattr(user, "is_authenticated", False))
+    read_ids: frozenset[int] = frozenset()
+    read_by_module: dict[int, int] = {}
+    if signed_in:
+        from courses.services.learner_state import learner_read_lessons, learner_value_active
+
+        if learner_value_active():
+            module_ids = {item.pk for item in modules}
+            held = learner_read_lessons(user)
+            pairs = [
+                (lesson_id, mod_id) for lesson_id, mod_id in held.items() if mod_id in module_ids
+            ]
+            read_ids = frozenset(lesson_id for lesson_id, _ in pairs)
+            for _, mod_id in pairs:
+                read_by_module[mod_id] = read_by_module.get(mod_id, 0) + 1
+        else:
+            rows = SharedLessonReadState.objects.filter(
+                user=user,
+                shared_lesson__module__curriculum_id=module.curriculum_id,
+                shared_lesson__published=True,
+                shared_lesson__retired_at__isnull=True,
+            ).values_list("shared_lesson_id", "shared_lesson__module_id")
+            read_ids = frozenset(lesson_id for lesson_id, _ in rows)
+            for _, mod_id in rows:
+                read_by_module[mod_id] = read_by_module.get(mod_id, 0) + 1
+    items = [
+        RailModule(
+            module=item,
+            number=module_number(item.slug, index) or index,
+            url=f"/courses/{resolved_course_slug}/{item.slug}",
+            lesson_count=item.lesson_count,  # type: ignore[attr-defined]
+            read_count=read_by_module.get(item.pk, 0),
+            is_current=item.pk == module.pk,
+        )
+        for index, item in enumerate(modules, start=1)
+    ]
+    return CourseRail(
+        modules=items,
+        lesson_total=sum(item.lesson_count for item in items),
+        read_lesson_ids=read_ids,
+        signed_in=signed_in,
+    )
+
+
+def prime_module_rail_attempts(
+    request: HttpRequest,
+    cohort: Cohort | None,
+    module_projects: Sequence[Project],
+) -> None:
+    """Seed ``request._rail_cohort_attempts`` from ``module_projects``.
+
+    ``courses/_shared_module_rail.html`` only renders ``{% rail_attempts module rail_co %}``
+    (``unplaced=False``).  When a module places no projects (nearly every
+    homework module in production), seeding an empty ``LearnerAttempts`` avoids
+    both the ``cohort-projects`` shared-cache lookup and the two ``PeerReview``
+    SQL queries ``learner_attempts`` would otherwise run for unplaced cohort
+    projects and then discard.
+    """
+
+    if cohort is None:
+        return
+    user = getattr(request, "user", None)
+    user_id = getattr(user, "pk", None) if getattr(user, "is_authenticated", False) else None
+    key = (cohort.pk, user_id)
+    cache_map = getattr(request, "_rail_cohort_attempts", None)
+    if cache_map is None:
+        cache_map = {}
+        request._rail_cohort_attempts = cache_map  # type: ignore[attr-defined]
+    if key in cache_map:
+        return
+    if not module_projects:
+        cache_map[key] = LearnerAttempts(projects=[], submissions={}, assigned={}, phases={})
+    else:
+        cache_map[key] = learner_attempts(user, cohort, list(module_projects))
+
+
+def _copy_public_answers(
+    public_answers: Sequence[tuple[Question, dict[str, Any]]],
+) -> list[tuple[Question, dict[str, Any]]]:
+    copied: list[tuple[Question, dict[str, Any]]] = []
+    for question, processed in public_answers:
+        if "options" in processed:
+            copied.append((question, {"options": [dict(opt) for opt in processed["options"]]}))
+        else:
+            copied.append((question, dict(processed)))
+    return copied
+
+
 def homework_navigation_context(
     course: Cohort,
     homework: Homework,
     detail: HomeworkDetailObjects | None = None,
 ) -> dict[str, object]:
-    """Provide the module/breadcrumb context this homework is reached through.
-
-    ``detail`` is the cached page objects the view already holds; without it
-    the entry is read here (one shared round trip, usually a hit).
-    """
+    """Provide the module/breadcrumb context this homework is reached through."""
 
     if detail is None:
         detail = homework_detail_objects(course.course.slug, homework.slug, course.identifier)
     shared_placement = detail.placement
     shared_homework_module = shared_placement.shared_module if shared_placement else None
     shared_homework_module_lessons = detail.shared_lessons
+    solution_url = (
+        detail.solution_url_path
+        or cohort_url(course, "cohort_homework_solution", homework_slug=homework.slug)
+        if _solution_published(detail.solution_publication)
+        else ""
+    )
     return {
-        "solution_url": (
-            cohort_url(course, "cohort_homework_solution", homework_slug=homework.slug)
-            if _solution_published(detail.solution_publication)
-            else ""
+        "solution_url": solution_url,
+        "instructions_url": detail.instructions_url or homework_instructions_url(course, homework),
+        "homework_module": (
+            detail.terminal_module
+            if detail.terminal_module is not None
+            else homework_terminal_module(homework)
         ),
-        "instructions_url": homework_instructions_url(course, homework),
-        "homework_module": homework_terminal_module(homework),
         "shared_homework_module": shared_homework_module,
         "shared_homework_module_lessons": shared_homework_module_lessons,
-        # A closed shared-curriculum cohort is a legacy workspace: the
-        # current edition's lesson rail is not its own, and the page keeps
-        # the classic one-page form (Cohort.legacy_workspace).
         "legacy_workspace": course.legacy_workspace,
     }
 
@@ -239,7 +514,10 @@ def homework_detail_build_context_not_authenticated(
     # Correct answers are login-only on every homework page: a signed-out
     # visitor (and every cached public copy) sees the questions and their
     # options, never which option is right or the expected free-form answer.
-    question_answers = public_question_answers(questions, scored=homework.is_scored())
+    if detail is not None and detail.public_answers:
+        question_answers = _copy_public_answers(detail.public_answers)
+    else:
+        question_answers = public_question_answers(questions, scored=homework.is_scored())
     accepting_submissions = homework_accepting_submissions(homework)
     context = {
         "course": course,
@@ -254,7 +532,9 @@ def homework_detail_build_context_not_authenticated(
     }
     context.update(homework_navigation_context(course, homework, detail))
     context.update(registration_wall_context(course, AnonymousUser()))
-    context["registration_campaign"] = active_campaign_for_cohort(course)
+    context["registration_campaign"] = (
+        detail.registration_campaign if detail is not None else active_campaign_for_cohort(course)
+    )
 
     return context
 
@@ -262,11 +542,7 @@ def homework_detail_build_context_not_authenticated(
 def public_question_answers(
     questions: list[Question], *, scored: bool = False
 ) -> list[tuple[Question, dict]]:
-    """Each question with its options and no answer key, for a signed-out page.
-
-    A scored free-form question that accepts any answer still says so: that
-    note is not an answer key.
-    """
+    """Each question with its options and no answer key, for a signed-out page."""
 
     question_answers = []
     for question in questions:
@@ -357,7 +633,27 @@ def homework_detail_objects(
     course_slug: str,
     homework_slug: str,
     cohort_identifier: str | int | None = None,
-):
+    *,
+    user: Any = None,
+    extra_entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]] = (),
+    short_circuit_if_hit: Callable[[], bool] | None = None,
+) -> HomeworkDetailObjects:
+    scope = _savepoint_scope()
+    cache_key = (
+        course_slug,
+        "" if cohort_identifier is None else str(cohort_identifier),
+        homework_slug,
+        scope,
+    )
+    batch_homework_default_reads(
+        [(_HOMEWORK_OBJECTS_CACHE, cache_key), *extra_entries],
+        user=user,
+    )
+    if short_circuit_if_hit is not None and short_circuit_if_hit():
+        from django.http import Http404
+
+        raise Http404
+
     def compute() -> HomeworkDetailObjects:
         lookup: dict[str, object] = {"slug": homework_slug}
         if cohort_identifier is None:
@@ -371,13 +667,6 @@ def homework_detail_objects(
         )
         course = homework.course
         questions = list(Question.objects.filter(homework=homework).order_by("id"))
-        # Everything else the page draws from these rows rides in the same
-        # entry: the placement this homework closes (so the embedded-homework
-        # redirect, the navigation rows and the module rail reuse it instead
-        # of querying ``courses_cohortsharedmodule`` per request), the
-        # placement module's published lessons and the solution's publication.
-        # One shared round trip per GET; a 404 raises out of ``compute`` and
-        # is never cached, so module-step fallthrough URLs pay nothing extra.
         placement = homework_shared_module_placement(homework, defer_module_body=True)
         shared_module = placement.shared_module if placement is not None else None
         shared_lessons = (
@@ -394,25 +683,66 @@ def homework_detail_objects(
             .values_list("published", "publish_at")
             .first()
         )
+        solution_pub = tuple(solution) if solution is not None else None
+        registration_campaign = (
+            RegistrationCampaign.objects.filter(current_course=course, is_active=True)
+            .order_by("id")
+            .first()
+        )
+        family_runs_self_paced = course.delivery_mode == DeliveryMode.SELF_PACED or (
+            Cohort.objects.filter(
+                course_id=course.course_id,
+                delivery_mode=DeliveryMode.SELF_PACED,
+            ).exists()
+            if course.course_id is not None
+            else False
+        )
+        rail_modules: tuple[SharedModule, ...] = ()
+        module_projects: tuple[Project, ...] = ()
+        if shared_module is not None and not course.legacy_workspace:
+            published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
+            rail_modules = tuple(
+                SharedModule.objects.filter(
+                    curriculum_id=shared_module.curriculum_id,
+                    published=True,
+                    retired_at__isnull=True,
+                )
+                .defer(*RAIL_MODULE_DEFERRED_FIELDS)
+                .annotate(lesson_count=Count("lessons", filter=published_lessons))
+                .order_by("position", "id")
+            )
+            module_projects = tuple(
+                Project.objects.filter(course=course, shared_module_id=shared_module.pk)
+                .exclude(state=ProjectState.CLOSED.value)
+                .select_related("course__course", "criteria_set")
+                .order_by("submission_due_date", "pk")
+            )
+        canonical_hw_url = cohort_url(course, "cohort_homework", homework_slug=homework.slug)
+        solution_url_path = (
+            cohort_url(course, "cohort_homework_solution", homework_slug=homework.slug)
+            if solution_pub is not None
+            else ""
+        )
         return HomeworkDetailObjects(
             course=course,
             homework=homework,
             questions=questions,
             placement=placement,
             shared_lessons=shared_lessons,
-            solution_publication=tuple(solution) if solution is not None else None,
+            solution_publication=solution_pub,
+            registration_campaign=registration_campaign,
+            rail_modules=rail_modules,
+            module_projects=module_projects,
+            family_runs_self_paced=family_runs_self_paced,
+            instructions_url=homework_instructions_url(course, homework),
+            solution_url_path=solution_url_path,
+            canonical_homework_url=canonical_hw_url,
+            terminal_module=homework_terminal_module(homework),
+            public_answers=tuple(public_question_answers(questions, scored=homework.is_scored())),
         )
 
     # A 404 raises out of ``compute`` and is never cached.
-    return _HOMEWORK_OBJECTS_CACHE.get_or_compute(
-        (
-            course_slug,
-            "" if cohort_identifier is None else str(cohort_identifier),
-            homework_slug,
-            _savepoint_scope(),
-        ),
-        compute,
-    )
+    return _HOMEWORK_OBJECTS_CACHE.get_or_compute(cache_key, compute)
 
 
 def authenticated_homework_context(
@@ -441,9 +771,6 @@ def authenticated_homework_context(
                 student=user,
             ).first()
     if create_enrollment:
-        # Only the authorized mutation path (an actual POST submission) may
-        # create the enrollment it submits against.  A GET/HEAD render, a
-        # copied URL, or a context preference never enrolls the reader.
         enrollment, _ = enroll_learner(user, course)
     elif use_value:
         from courses.services.learner_state import learner_enrollments
@@ -465,8 +792,6 @@ def authenticated_homework_context(
 
             answers = list(learner_answers(user).get(submission.pk, ()))
         else:
-            # One read shared by the page render and the learner state below;
-            # the questions are already in hand, so no select_related is needed.
             answers = list(Answer.objects.filter(submission=submission))
     context_data = HomeworkDetailContextData(
         course=course,
@@ -481,7 +806,9 @@ def authenticated_homework_context(
         detail=detail,
     )
     context.update(registration_wall_context(course, user))
-    context["registration_campaign"] = active_campaign_for_cohort(course)
+    context["registration_campaign"] = (
+        detail.registration_campaign if detail is not None else active_campaign_for_cohort(course)
+    )
     if context["registration_wall_blocked"]:
         context["disabled"] = True
     return AuthenticatedHomeworkContext(
@@ -493,19 +820,7 @@ def authenticated_homework_context(
 
 
 def _request_enrollment(user: User, course: Cohort) -> tuple[bool, Enrollment | None]:
-    """The reader's enrollment for ``course`` when this request already read it.
-
-    The view calls ``practice_notice`` before this context, which reads the
-    viewer's enrollments through ``viewer_state.viewer_enrollments`` (memoized
-    per request) whenever the family runs a self-paced edition.  Reading the
-    same row again here would query ``courses_enrollment`` twice per GET, so
-    reuse the memoized rows when they are already in hand: the snapshot holds
-    every enrollment of the reader, so a warmed memo answers "none" too, with
-    no query at all.  Only a warmed memo is consulted (``False``): filling it
-    here would read every enrollment of the reader for families that never
-    needed them.  A GET never enrolls, so the snapshot cannot go stale
-    mid-request.
-    """
+    """The reader's enrollment for ``course`` when this request already read it."""
 
     from core.request_cache import current_memo
 

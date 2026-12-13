@@ -23,9 +23,7 @@
 {% block header_attributes %}aria-labelledby="homework-heading"{% endblock %}
 
 {% block page_header %}
-        {% url 'course_list' as course_list_url %}
-        {% url 'course_family' course_family.slug as course_family_url %}
-        {% breadcrumbs "Courses" course_list_url course_family.title course_family_url module.title module_url %}
+        {% breadcrumbs "Courses" "/courses" course_family.title course_family_url module.title module_url %}
         <div class="unit-hero-inner">
           <h1 id="homework-heading">{{ homework.title }}</h1>
           <p class="mono-note eh-meta">
@@ -48,8 +46,8 @@
             {% for message in messages %}
               {% include "core/_callout.html" with tone="info" role="status" message=message %}
             {% endfor %}
-            {% url 'login' as login_url %}
             {% if embedded_mode == "public" %}
+              {% url 'login' as login_url %}
               {% if homework.state == "OP" %}
                 {% include "core/_callout.html" with tone="info" title="Log in to submit this homework." message="Answers are saved only for signed-in learners." button_url=login_url|add:"?next="|add:active_step.url button_label="Log in to submit" button_variant="primary" %}
               {% else %}
@@ -64,7 +62,7 @@
                 </p>
                 {% if archive_cohort and archive_homework %}
                   <p>
-                    <a class="band-link" href="{% url 'cohort_homework' course_family.slug archive_cohort.identifier archive_homework.slug %}?homework_view=classic" data-testid="archive-link">{{ archive_cohort.identifier }} cohort archive: homework with answers →</a>
+                    <a class="band-link" href="{{ archive_homework_url }}" data-testid="archive-link">{{ archive_cohort.identifier }} cohort archive: homework with answers →</a>
                   </p>
                 {% endif %}
               </div>
