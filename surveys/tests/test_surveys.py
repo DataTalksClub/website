@@ -1,8 +1,10 @@
 import uuid
+from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.studio_test_support import make_studio_user
 from surveys import services
@@ -92,6 +94,75 @@ class DefinitionTests(TestCase):
         answers, _ = clean_submission(DEFINITION, Post({"q_role": "ds", "q_other_text": "leak"}))
         self.assertNotIn("other_text", answers)
 
+    def test_any_branch_can_come_from_either_visible_choice_question(self):
+        definition = {
+            "questions": [
+                {
+                    **DEFINITION["questions"][0],
+                    "options": [
+                        *DEFINITION["questions"][0]["options"],
+                        {"value": "none", "label": "Neither"},
+                    ],
+                },
+                {
+                    **DEFINITION["questions"][2],
+                    "show_if": {"question": "role", "equals": ["other"]},
+                },
+                {
+                    **DEFINITION["questions"][4],
+                    "min": 0,
+                    "show_if_any": [
+                        {"question": "role", "equals": ["ds"]},
+                        {"question": "tools", "equals": ["a"]},
+                    ],
+                },
+            ]
+        }
+        self.assertEqual(validate_definition(definition), [])
+
+        for role, tools in (("ds", []), ("other", ["a"])):
+            with self.subTest(role=role):
+                answers, errors = clean_submission(
+                    definition, Post({"q_role": role, "q_tools": tools, "q_years": "0"})
+                )
+                self.assertEqual(errors, {})
+                self.assertEqual(answers["years"], 0)
+
+        answers, errors = clean_submission(
+            definition, Post({"q_role": "other", "q_tools": ["b"], "q_years": "-1"})
+        )
+        self.assertNotIn("years", answers)
+        self.assertEqual(errors, {})
+        self.assertEqual(
+            clean_submission(
+                definition, Post({"q_role": "none", "q_tools": ["a"], "q_years": "-1"})
+            ),
+            ({"role": "none"}, {}),
+        )
+        answers, errors = clean_submission(
+            definition, Post({"q_role": "ds", "q_tools": ["a"], "q_years": "-1"})
+        )
+        self.assertNotIn("tools", answers)
+        self.assertNotIn("years", answers)
+        self.assertIn("years", errors)
+        self.assertEqual(
+            clean_submission(DEFINITION, Post({"q_role": "ds", "q_years": "-1"}))[0]["years"],
+            -1,
+        )
+
+    def test_invalid_any_branch_conditions_are_reported(self):
+        for condition in ([], [{}], [{"question": "tools", "equals": [{}]}]):
+            with self.subTest(condition=condition):
+                problems = validate_definition(
+                    {
+                        "questions": [
+                            DEFINITION["questions"][2],
+                            {**DEFINITION["questions"][4], "show_if_any": condition},
+                        ]
+                    }
+                )
+                self.assertTrue(any("show_if_any" in problem for problem in problems))
+
     def test_value_validation(self):
         _, errors = clean_submission(
             DEFINITION,
@@ -133,6 +204,76 @@ class PublicFlowTests(TestCase):
         response = SurveyResponse.objects.get()
         self.assertEqual(response.answers, {"role": "ds", "tools": ["a", "b"], "mood": 4})
         self.assertEqual(response.contact_email, "")
+
+    def test_form_submission_stays_on_the_version_it_rendered(self):
+        original = services.publish(self.survey)
+        form = self.client.get(self.url())
+        self.assertContains(form, 'type="hidden" name="survey_version"')
+        fields = {
+            "submission_token": str(form.context["token"]),
+            "survey_version": form.context["version_marker"],
+        }
+        services.save_draft(self.survey, self._expanded_definition())
+        latest = services.publish(self.survey)
+
+        invalid = self.client.post(self.url(), {**fields, "q_role": "ds", "q_years": "abc"})
+        self.assertContains(invalid, "Enter a whole number.", status_code=400)
+        self.assertNotContains(invalid, "New required question", status_code=400)
+        self.assertEqual(invalid.context["version_marker"], fields["survey_version"])
+        self.assertEqual(str(invalid.context["token"]), fields["submission_token"])
+
+        wrong_token = self.client.post(
+            self.url(), {**fields, "submission_token": str(uuid.uuid4()), "q_role": "ds"}
+        )
+        self.assertContains(wrong_token, "Reopen the survey and try again.", status_code=400)
+        self.assertFalse(SurveyResponse.objects.exists())
+        self.assertEqual(self.client.post(self.url(), {**fields, "q_role": "ds"}).status_code, 200)
+        self.assertEqual(SurveyResponse.objects.get().version, original)
+
+        current = self.client.get(self.url())
+        self.assertContains(current, "New required question")
+        data = {
+            "submission_token": str(current.context["token"]),
+            "survey_version": current.context["version_marker"],
+            "q_role": "ds",
+            "q_new_detail": "Present",
+        }
+        self.assertEqual(self.client.post(self.url(), data).status_code, 200)
+        self.assertTrue(SurveyResponse.objects.filter(version=latest).exists())
+
+    def test_legacy_unmarked_transition_applies_only_during_2026_edition_cutover(self):
+        self.survey.slug = "community-survey-2026"
+        self.survey.save(update_fields=["slug"])
+        url = reverse("surveys:take", args=[self.survey.slug])
+        original = services.publish(self.survey)
+        original.number = 7
+        original.save(update_fields=["number"])
+        services.save_draft(self.survey, self._expanded_definition())
+        latest = services.publish(self.survey)
+        data = {"submission_token": str(uuid.uuid4()), "q_role": "ds"}
+
+        tampered = self.client.post(url, {**data, "survey_version": "tampered"})
+        self.assertContains(tampered, "Reopen the survey and try again.", status_code=400)
+        self.assertFalse(SurveyResponse.objects.exists())
+        self.assertEqual(self.client.post(url, data).status_code, 200)
+        self.assertEqual(SurveyResponse.objects.get().version, original)
+
+        self.survey.versions.filter(pk=latest.pk).update(
+            published_at=timezone.now() - timedelta(days=2)
+        )
+        after_cutover = self.client.post(url, {**data, "submission_token": str(uuid.uuid4())})
+        self.assertContains(after_cutover, "New required question", status_code=400)
+        self.assertEqual(SurveyResponse.objects.count(), 1)
+
+    @staticmethod
+    def _expanded_definition():
+        new_question = {
+            "id": "new_detail",
+            "type": "text",
+            "prompt": "New required question?",
+            "required": True,
+        }
+        return {**DEFINITION, "questions": [*DEFINITION["questions"], new_question]}
 
     def test_members_only_survey_requires_sign_in_before_opening_or_submitting(self):
         self.survey.requires_account = True

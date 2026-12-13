@@ -112,6 +112,20 @@ class EngineTests(TestCase):
             self.assertEqual(set(statuses), {ALREADY_APPLIED}, patch)
             self.assertEqual(again, patched)
 
+    def test_replace_questions_reorders_and_removes_with_exact_guard(self):
+        before = BASE["questions"]
+        after = [before[1], before[0], *before[3:]]
+        patch = {"operation": "replace_questions", "before": before, "after": after}
+        updated, statuses = apply_patch(BASE, patch)
+        self.assertEqual(statuses, [APPLIED])
+        self.assertEqual(updated["questions"], after)
+        self.assertEqual(apply_patch(updated, patch), (updated, [ALREADY_APPLIED]))
+        drifted = copy.deepcopy(BASE)
+        drifted["questions"][1]["prompt"] = "Edited before publication"
+        with self.assertRaises(PatchError) as raised:
+            apply_patch(drifted, patch)
+        self.assertEqual(raised.exception.code, "patch_conflict")
+
     def test_the_input_definition_is_never_changed(self):
         before = copy.deepcopy(BASE)
         apply_patch(BASE, REPLACE)

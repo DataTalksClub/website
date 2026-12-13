@@ -74,6 +74,72 @@ def test_respondent_submits_through_the_browser(page: Page, live_server) -> None
     assert SurveyResponse.objects.get().answers == {"country": "Germany", "role": "ds"}
 
 
+def test_survey_any_branch_respects_hidden_dependencies(page: Page, live_server) -> None:
+    survey = services.create_survey(slug="browser-branches", title="Branching survey")
+    services.save_draft(
+        survey,
+        {
+            **DEFINITION,
+            "questions": [
+                *DEFINITION["questions"],
+                {
+                    "id": "projects",
+                    "prompt": "Do you use AI in projects?",
+                    "type": "single",
+                    "show_if": {"question": "role", "equals": ["other"]},
+                    "options": [{"value": "yes", "label": "Yes"}],
+                },
+                {
+                    "id": "personal",
+                    "prompt": "Do you use AI at home?",
+                    "type": "single",
+                    "options": [{"value": "yes", "label": "At home"}],
+                },
+                {
+                    "id": "usage",
+                    "prompt": "How many projects use it?",
+                    "type": "number",
+                    "min": 0,
+                    "section": "Your AI projects",
+                    "show_if_any": [
+                        {"question": "projects", "equals": ["yes"]},
+                        {"question": "personal", "equals": ["yes"]},
+                    ],
+                },
+            ],
+        },
+    )
+    services.publish(survey)
+    page.goto(f"{live_server.url}{reverse('surveys:take', args=[survey.slug])}")
+    _dismiss_consent(page)
+    _choose_country(page, "Germ", "Germany")
+
+    projects = page.get_by_role("heading", name="Your AI projects")
+    usage = page.locator("#q_usage")
+    expect(projects).to_be_hidden()
+    page.get_by_label("Other", exact=True).check()
+    page.get_by_label("Yes", exact=True).check()
+    expect(projects).to_be_visible()
+    expect(usage).to_have_attribute("min", "0")
+    usage.fill("2")
+
+    page.get_by_label("DS", exact=True).check()
+    expect(projects).to_be_hidden()
+    expect(usage).to_be_hidden()
+    page.get_by_label("At home", exact=True).check()
+    expect(projects).to_be_visible()
+    expect(usage).to_have_value("2")
+    page.get_by_role("button", name="Submit answers").click()
+
+    expect(page.get_by_text("Synthetic thanks.")).to_be_visible()
+    assert SurveyResponse.objects.get().answers == {
+        "country": "Germany",
+        "role": "ds",
+        "personal": "yes",
+        "usage": 2,
+    }
+
+
 def test_guest_signs_in_and_requests_a_certificate_in_the_same_browser(
     page: Page, live_server
 ) -> None:

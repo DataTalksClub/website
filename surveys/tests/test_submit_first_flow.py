@@ -54,8 +54,23 @@ class SubmitFirstSurveyTests(TestCase):
         thanks = self.client.get(self.thanks_url)
         self.assertContains(thanks, "Your answers are saved.")
         self.assertContains(thanks, "Create a free account")
+        self.assertEqual(thanks.context["certificate_preview"]["name"], "Community member")
         self.assertNotContains(thanks, "Private edit link")
         self.assertNotContains(thanks, str(response.share_id))
+        self.assertFalse(EmailDelivery.objects.filter(purpose=respondents.PURPOSE_TREE).exists())
+
+    def test_member_thank_you_prefills_the_private_preview_without_issuing(self):
+        user = User.objects.create_user(username="saved-member", email="saved@example.test")
+        profile = ensure_learner_profile(user)
+        profile.certificate_name = "Member Profile Name"
+        profile.save(update_fields=["certificate_name"])
+        self.client.force_login(user)
+
+        response = self.submit()
+        thanks = self.client.get(self.thanks_url)
+        self.assertEqual(thanks.context["certificate_preview"]["name"], "Member Profile Name")
+        self.assertEqual(response.user, user)
+        self.assertFalse(response.certificate_requested)
         self.assertFalse(EmailDelivery.objects.filter(purpose=respondents.PURPOSE_TREE).exists())
 
     def test_guest_can_choose_signup_without_putting_an_identifier_in_the_url(self):
@@ -97,13 +112,32 @@ class SubmitFirstSurveyTests(TestCase):
 
         with self.captureOnCommitCallbacks(execute=True):
             claimed = self.client.get(self.claim_url)
-        self.assertEqual(claimed.status_code, 200)
+        self.assertContains(claimed, "Sample Member")
+        self.assertContains(claimed, "Yes, send my certificate")
+        self.assertFalse(EmailDelivery.objects.filter(purpose=respondents.PURPOSE_TREE).exists())
         response.refresh_from_db()
         self.assertEqual(response.user, user)
         self.assertTrue(response.certificate_requested)
+        self.assertIsNone(response.certificate_name_confirmed_at)
         self.assertEqual(ensure_learner_profile(user).country, "Germany")
+        self.client.post(
+            self.claim_url,
+            {"destination": "confirm_name", "previewed_name": "Stale name"},
+        )
+        self.assertFalse(EmailDelivery.objects.filter(purpose=respondents.PURPOSE_TREE).exists())
+        self.client.post(
+            self.claim_url,
+            {
+                "destination": "confirm_name",
+                "previewed_name": "Sample Member",
+                "name": "Ignored name",
+            },
+        )
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(self.client.get(self.claim_url).status_code, 200)
+        response.refresh_from_db()
+        self.assertIsNotNone(response.certificate_name_confirmed_at)
+        self.assertEqual(response.certificate_name, "Sample Member")
         self.assertEqual(EmailDelivery.objects.filter(purpose=respondents.PURPOSE_TREE).count(), 1)
 
     def test_share_page_invites_visitors_with_an_ordinary_survey_link(self):
@@ -121,6 +155,20 @@ class SubmitFirstSurveyTests(TestCase):
         self.client.force_login(user)
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(self.client.get(self.claim_url).status_code, 200)
+        self.assertEqual(Client().get(tree_page).status_code, 404)
+        self.client.post(
+            self.claim_url, {"destination": "confirm_name", "previewed_name": "Sample Member"}
+        )
+        response.refresh_from_db()
+        named_pdf_url = respondents.certificate_url(response)
+        named_png_url = respondents.certificate_url(response, preview=True)
         page = Client().get(tree_page)
+        self.assertNotContains(page, "Sample Member")
+        self.assertNotContains(page, named_pdf_url)
         self.assertContains(page, "Do you want to plant a tree with us?")
+        for private_page in (self.client.get(self.claim_url), self.client.get(tree_page)):
+            self.assertContains(private_page, "Sample Member")
+            self.assertContains(private_page, named_pdf_url)
+            self.assertContains(private_page, named_png_url)
+            self.assertIn("no-store", private_page["Cache-Control"])
         self.assertContains(page, f'href="{self.take_url}">Take part in our survey</a>')

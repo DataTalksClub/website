@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.models import User
+from accounts.navigation import login_url_for_path
 from courses.models.learner_profile import ensure_learner_profile
 from surveys import respondents, services
 from surveys.models import SurveyResponse
@@ -44,7 +45,7 @@ class SubmitFirstCertificateDeliveryTests(TestCase):
     def test_password_signup_then_confirmation_in_a_different_browser(self):
         self.set_session_claim()
         signup = self.client.get(self.signup_url, {"next": self.claim_url})
-        self.assertContains(signup, "Full name")
+        self.assertContains(signup, 'name="survey_certificate_name"')
 
         submitted = self.client.post(
             self.signup_url,
@@ -59,7 +60,9 @@ class SubmitFirstCertificateDeliveryTests(TestCase):
         self.assertIn(reverse("account_email_verification_sent"), submitted["Location"])
         verification = self.client.get(submitted["Location"])
         self.assertContains(verification, "One last step: verify your email")
-        self.assertContains(verification, "we’ll send you your tree planting certificate")
+        self.assertContains(
+            verification, "you can confirm the name on your tree planting certificate"
+        )
         self.assertIn(respondents.CERTIFICATE_CLAIM_SESSION_KEY, self.client.session)
         self.response.refresh_from_db()
         user = self.response.user
@@ -75,10 +78,27 @@ class SubmitFirstCertificateDeliveryTests(TestCase):
         address = EmailAddress.objects.get(user=user, email=user.email)
         confirmation = reverse("account_confirm_email", args=[EmailConfirmationHMAC(address).key])
         with self.captureOnCommitCallbacks(execute=True):
-            self.assertEqual(alternate.post(confirmation).status_code, 302)
-
+            verified = alternate.post(confirmation, {"next": self.claim_url})
+        self.assertRedirects(
+            verified, login_url_for_path(self.claim_url), fetch_redirect_response=False
+        )
         address.refresh_from_db()
         self.assertTrue(address.verified)
+        self.assertFalse(self.deliveries.exists())
+
+        alternate.force_login(user)
+        preview = alternate.get(self.claim_url)
+        self.assertContains(preview, "Riley Member")
+        self.assertContains(preview, "Yes, send my certificate")
+        self.assertEqual(preview["Referrer-Policy"], "strict-origin")
+        self.assertIn("no-store", preview["Cache-Control"])
+        self.assertFalse(self.deliveries.exists())
+        self.assertContains(
+            alternate.post(
+                self.claim_url, {"destination": "confirm_name", "previewed_name": "Riley Member"}
+            ),
+            "We’ll email your tree planting certificate.",
+        )
         self.assertEqual(self.deliveries.get().recipient_email, user.email)
         self.response.refresh_from_db()
         self.assertEqual(self.response.certificate_name, "Riley Member")
@@ -94,15 +114,20 @@ class SubmitFirstCertificateDeliveryTests(TestCase):
 
     def test_signup_name_field_requires_matching_unexpired_browser_intent(self):
         self.assertNotContains(
-            self.client.get(self.signup_url, {"next": self.claim_url}), "Full name"
+            self.client.get(self.signup_url, {"next": self.claim_url}),
+            'name="survey_certificate_name"',
         )
         self.set_session_claim()
-        self.assertNotContains(self.client.get(self.signup_url, {"next": "/courses/"}), "Full name")
+        self.assertNotContains(
+            self.client.get(self.signup_url, {"next": "/courses/"}),
+            'name="survey_certificate_name"',
+        )
 
         self.response.submitted_at = timezone.now() - 2 * respondents.CERTIFICATE_CLAIM_MAX_AGE
         self.response.save(update_fields=["submitted_at"])
         self.assertNotContains(
-            self.client.get(self.signup_url, {"next": self.claim_url}), "Full name"
+            self.client.get(self.signup_url, {"next": self.claim_url}),
+            'name="survey_certificate_name"',
         )
 
     def test_other_verified_address_does_not_authorize_delivery(self):
@@ -117,6 +142,11 @@ class SubmitFirstCertificateDeliveryTests(TestCase):
                 user=user, email="other@example.test", verified=True
             )
             self.assertTrue(respondents.attach_guest_response(self.response.pk, user, True))
+            self.assertTrue(
+                respondents.confirm_account_certificate_name(
+                    self.response.pk, user, previewed_name="Jordan Member"
+                )
+            )
         self.assertEqual(respondents.verified_account_address(user), "")
         self.assertFalse(self.deliveries.exists())
 
@@ -132,13 +162,46 @@ class SubmitFirstCertificateDeliveryTests(TestCase):
             self.assertTrue(respondents.attach_guest_response(self.response.pk, user, True))
         self.assertFalse(self.deliveries.exists())
 
-        profile = ensure_learner_profile(user)
-        profile.certificate_name = "Morgan Member"
-        profile.save(update_fields=["certificate_name"])
-        self.assertTrue(respondents.request_account_certificate(self.response.pk, user))
+        self.client.force_login(user)
+        self.assertContains(self.client.get(self.claim_url), "Add my name")
+        invalid = self.client.post(self.claim_url, {"destination": "update_name", "name": "  "})
+        self.assertContains(invalid, "This field is required.")
+        self.assertFalse(self.deliveries.exists())
+        issued = self.client.post(
+            self.claim_url, {"destination": "update_name", "name": "  Morgan   Member "}
+        )
+        self.assertContains(issued, "We’ll email your tree planting certificate.")
         self.response.refresh_from_db()
         self.assertTrue(respondents.certificate_issued(self.response))
         self.assertEqual(self.response.certificate_name, "Morgan Member")
+        self.assertEqual(ensure_learner_profile(user).certificate_name, "Morgan Member")
+
+        self.client.post(self.claim_url, {"destination": "update_name", "name": "Do not replace"})
+        self.response.refresh_from_db()
+        self.assertEqual(self.response.certificate_name, "Morgan Member")
+        self.assertEqual(ensure_learner_profile(user).certificate_name, "Morgan Member")
+        self.assertEqual(self.deliveries.count(), 1)
+
+    def test_other_account_cannot_read_or_confirm_private_preview(self):
+        owner = User.objects.create_user(username="owner", email="owner@example.test")
+        intruder = User.objects.create_user(username="intruder", email="intruder@example.test")
+        profile = ensure_learner_profile(owner)
+        profile.certificate_name = "Private Owner Name"
+        profile.save(update_fields=["certificate_name"])
+        self.assertTrue(respondents.attach_guest_response(self.response.pk, owner, True))
+        self.set_session_claim()
+        self.client.force_login(intruder)
+        for response in (
+            self.client.get(self.claim_url),
+            self.client.post(
+                self.claim_url, {"destination": "update_name", "name": "Different account"}
+            ),
+        ):
+            self.assertNotContains(response, "Private Owner Name", status_code=302)
+        self.response.refresh_from_db()
+        self.assertIsNone(self.response.certificate_name_confirmed_at)
+        self.assertEqual(ensure_learner_profile(owner).certificate_name, "Private Owner Name")
+        self.assertFalse(self.deliveries.exists())
 
     def test_legacy_certificate_stays_accessible_after_survey_policy_changes(self):
         user = User.objects.create_user(username="legacy-member", email="legacy@example.test")

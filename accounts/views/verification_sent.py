@@ -191,6 +191,7 @@ def verification_sent(request: HttpRequest) -> HttpResponse:
     context = {
         "email": email,
         "survey_certificate": survey_certificate,
+        "survey_certificate_name_confirmed": survey_certificate and account_recovery,
         "survey_verification_sent": bool(state.get("sent_at")),
         "kind": kind,
         "account_recovery": account_recovery,
@@ -401,6 +402,23 @@ class SiteConfirmEmailView(_AllauthConfirmEmailView):
         if response:
             return response
         self.logout_other_user(self.object)
+        next_url = self.get_next_url()
+        if next_url and not self.request.user.is_authenticated:
+            from django.urls import Resolver404, resolve
+
+            from accounts.navigation import login_url_for_path
+            from surveys.respondents import pending_account_certificate
+
+            try:
+                match = resolve(next_url)
+            except Resolver404:
+                match = None
+            if (
+                match is not None
+                and match.view_name == "surveys:request-certificate"
+                and pending_account_certificate(email_address.user, match.kwargs["slug"])
+            ):
+                return redirect(login_url_for_path(next_url))
         return self.respond(True)
 
 

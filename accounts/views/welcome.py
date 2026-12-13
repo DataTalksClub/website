@@ -149,7 +149,7 @@ def _profile_review_rows(profile) -> list[tuple[str, str]]:
 
     years = dict(YEARS_EXPERIENCE_CHOICES).get(profile.years_experience or "", "")
     rows = [
-        ("Full name", profile.certificate_name or ""),
+        ("Name", profile.certificate_name or ""),
         ("Country", profile.country or ""),
         ("Role", registration_role_label(profile.registration_role)),
         ("Company", profile.company_name or ""),

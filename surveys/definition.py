@@ -7,9 +7,12 @@ A definition is plain JSON::
                     "required": true, "options": [{"value": "ds", "label": "..."}],
                     "show_if": {"question": "other_q", "equals": ["x"]}}]}
 
-Types: single, multiple, text, long_text, scale, number. ``show_if`` may only
-refer to an earlier single/multiple question, so branching is acyclic.
-Answers to hidden questions are discarded, never stored.
+Types: single, multiple, text, long_text, scale, number. ``show_if`` is one
+branch condition. ``show_if_any`` is a list of conditions in the same format,
+and shows the question when at least one matches. Conditions may only refer
+to earlier single/multiple questions, so branching is acyclic. Answers to
+hidden questions are discarded, never stored. A number question can set an
+integer ``min``, such as zero for a count.
 
 A single question may take its options from a shared site list instead of
 listing them: ``{"type": "single", "options_source": "countries"}`` is the
@@ -66,6 +69,7 @@ PROFILE_FIELDS: dict[str, frozenset[str] | None] = {
     "years_experience": frozenset({"lt1", "1_3", "3_6", "6plus"}),
 }
 MAX_LONG_TEXT = 4000
+MAX_NUMBER = 10**9
 _ID = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 COUNTRIES_SOURCE = "countries"
 OPTION_SOURCES = (COUNTRIES_SOURCE,)
@@ -213,18 +217,40 @@ def validate_definition(definition: Any) -> list[str]:
             lo, hi = question.get("min", 1), question.get("max", 5)
             if not (isinstance(lo, int) and isinstance(hi, int) and 0 <= lo < hi <= 10):
                 problems.append(f"{label}: scale needs integer min < max within 0-10.")
-        show_if = question.get("show_if")
-        if show_if is not None:
-            source = seen.get(str(show_if.get("question"))) if isinstance(show_if, dict) else None
-            equals = show_if.get("equals") if isinstance(show_if, dict) else None
-            if source is None or source.get("type") not in CHOICE_TYPES:
-                problems.append(f"{label}: show_if must refer to an earlier choice question.")
-            else:
-                allowed = {o.get("value") for o in source.get("options", [])}
-                if not isinstance(equals, list) or not equals or not set(equals) <= allowed:
-                    problems.append(f"{label}: show_if equals must list that question's values.")
+        if qtype == "number" and "min" in question:
+            minimum = question["min"]
+            if type(minimum) is not int or abs(minimum) > MAX_NUMBER:
+                problems.append(f"{label}: number min must be an integer within ±{MAX_NUMBER}.")
+        problems += _branch_problems(label, question, seen)
         seen.setdefault(qid, question)
     problems += _contact_problems(definition.get("contact"))
+    return problems
+
+
+def _branch_problems(label, question, earlier):
+    single = question.get("show_if")
+    alternatives = question.get("show_if_any")
+    if single is not None and alternatives is not None:
+        return [f"{label}: use either show_if or show_if_any."]
+    if alternatives is not None and not (isinstance(alternatives, list) and alternatives):
+        return [f"{label}: show_if_any must be a non-empty list of conditions."]
+
+    key = "show_if_any" if alternatives is not None else "show_if"
+    problems = []
+    for condition in branch_conditions(question):
+        qid = condition.get("question") if isinstance(condition, dict) else None
+        source = earlier.get(qid) if isinstance(qid, str) else None
+        if source is None or source.get("type") not in CHOICE_TYPES:
+            problems.append(f"{label}: {key} must refer to an earlier choice question.")
+            continue
+        allowed = [
+            option.get("value")
+            for option in source.get("options") or []
+            if isinstance(option, dict)
+        ]
+        equals = condition.get("equals")
+        if not isinstance(equals, list) or not equals or not all(v in allowed for v in equals):
+            problems.append(f"{label}: {key} equals must list that question's values.")
     return problems
 
 
@@ -279,11 +305,21 @@ def _selected(answers: Mapping[str, Any], qid: str) -> set[str]:
     return {value} if isinstance(value, str) else set()
 
 
+def branch_conditions(question: Mapping[str, Any]) -> list[dict]:
+    """The conditions that can make a branched question visible."""
+    if question.get("show_if_any") is not None:
+        return question["show_if_any"]
+    if question.get("show_if") is not None:
+        return [question["show_if"]]
+    return []
+
+
 def is_visible(question: Mapping[str, Any], answers: Mapping[str, Any]) -> bool:
-    show_if = question.get("show_if")
-    if not show_if:
-        return True
-    return bool(_selected(answers, show_if["question"]) & set(show_if["equals"]))
+    conditions = branch_conditions(question)
+    return not conditions or any(
+        _selected(answers, condition["question"]) & set(condition["equals"])
+        for condition in conditions
+    )
 
 
 def clean_submission(definition: Mapping[str, Any], post: Any) -> tuple[dict, dict[str, str]]:
@@ -380,7 +416,12 @@ def _clean_value(question: Mapping[str, Any], qtype: str, raw: Any) -> tuple[Any
         number = int(raw.strip())
     except ValueError:
         return None, "Enter a whole number."
-    return (number, "") if abs(number) <= 10**9 else (None, "That number is too large.")
+    if abs(number) > MAX_NUMBER:
+        return None, "That number is too large."
+    minimum = question.get("min")
+    if minimum is not None and number < minimum:
+        return None, f"Enter a whole number of at least {minimum}."
+    return number, ""
 
 
 def tally(

@@ -3,6 +3,28 @@
  * Loaded through {% design_system_css "survey-claim" %}.
  * -------------------------------------------------------------------------- */
 
+.survey-claim-preview {
+  align-items: center;
+  display: grid;
+  gap: var(--space-head);
+}
+
+@media (min-width: 48rem) {
+  .survey-claim-preview:has(.cert-frame) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 47.99rem) {
+  main:has(.survey-claim-preview) .band-cream {
+    padding-block: var(--space-head);
+  }
+
+  main:has(.survey-claim-preview) .text-page-read {
+    padding-block-start: var(--space-head);
+  }
+}
+
 .survey-claim-form {
   align-items: flex-start;
   display: flex;
@@ -24,4 +46,37 @@
 
 .survey-tree-links {
   margin-top: var(--space-3);
+}
+
+.survey-certificate-confirmation {
+  margin-top: var(--space-stack);
+}
+
+.survey-certificate-confirmation > p {
+  margin-block-end: var(--space-inline);
+}
+
+.survey-certificate-confirmation:has(.survey-name-edit[open]) .survey-confirm-name {
+  display: none;
+}
+
+.survey-name-edit {
+  margin-top: var(--space-inline);
+}
+
+.survey-name-edit summary {
+  color: var(--indigo);
+  cursor: pointer;
+  min-height: 2.75rem;
+  padding-block: var(--space-3);
+  text-decoration: underline;
+  width: fit-content;
+}
+
+.survey-name-edit .cmp-form {
+  margin-block-start: var(--space-inline);
+}
+
+.survey-name-edit .cta {
+  justify-self: start;
 }

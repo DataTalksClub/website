@@ -153,16 +153,16 @@ CERTIFICATE_PREVIEW = Canvas(
     filename="datatalks-club-tree-certificate.png",
 )
 #: Bumped when the certificate artwork changes, so a cached older PDF is not served.
-CERTIFICATE_DESIGN = "4"
+CERTIFICATE_DESIGN = "5"
 #: The made-up recipient of the public sample: never a real person's name.
 SAMPLE_CERTIFICATE_NAME = "Alex Morgan"
 
 
-def certificate_context(response: SurveyResponse) -> dict[str, Any]:
-    """The full recipient name and date for the privately issued certificate."""
+def certificate_context(response: SurveyResponse, *, name: str | None = None) -> dict[str, Any]:
+    """The full recipient name and date for the private certificate."""
 
     return {
-        "name": response.certificate_name,
+        "name": response.certificate_name if name is None else name,
         "date_label": f"{response.submitted_at:%-d %B %Y}",
     }
 

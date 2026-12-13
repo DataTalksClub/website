@@ -117,7 +117,7 @@ class SiteSignupForm(_QuietPasswordFieldsMixin, allauth_forms.SignupForm):
         if respondents.profile_full_name(getattr(request, "user", None)):
             return
         self.fields["survey_certificate_name"] = forms.CharField(
-            label="Full name",
+            label="Name",
             max_length=respondents.MAX_CERTIFICATE_NAME,
             widget=forms.TextInput(attrs={"autocomplete": "name"}),
         )
@@ -344,7 +344,7 @@ class AccountSettingsForm(forms.ModelForm):
     certificate_name = forms.CharField(
         required=False,
         max_length=255,
-        label="Certificate name",
+        label="Name",
         help_text="Used for certificates across your course enrollments.",
         widget=CERTIFICATE_NAME_WIDGET,
     )
@@ -599,7 +599,7 @@ class AboutYouForm(forms.ModelForm):
             "about_me",
         ]
         labels = {
-            "certificate_name": "Full name",
+            "certificate_name": "Name",
             "country": "Country",
             "registration_role": "Role",
             "company_name": "Company",

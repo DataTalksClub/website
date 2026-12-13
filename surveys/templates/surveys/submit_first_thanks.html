@@ -6,7 +6,7 @@
   {% design_system_css "survey-claim" %}
 {% endblock %}
 {% block page_styles %}
-  {% if state == "requested" and tree %}
+  {% if certificate_preview or state == "requested" and tree %}
     {% include "surveys/_certificate_styles.html" %}
   {% endif %}
 {% endblock %}
@@ -15,19 +15,50 @@
   {% if state == "guest" or state == "member" %}Thank you for taking the survey. We’ll plant a tree for your response.{% endif %}
 {% endblock %}
 {% block content %}
-  {% if state == "guest" %}
-    <form method="post" action="{{ claim_path }}" class="survey-claim-form">
-      {% csrf_token %}
-      <input type="hidden" name="response" value="{{ response_id }}">
-      {% include "core/_button.html" with tag="button" type="submit" name="destination" value="signup" label="Create a free account to get your certificate" variant="primary" %}
-      <p>Already have an account? {% include "core/_button.html" with tag="button" type="submit" name="destination" value="login" label="Sign in" variant="text" classes="survey-sign-in" %}</p>
-    </form>
-  {% elif state == "member" %}
-    <form method="post" action="{{ claim_path }}" class="survey-claim-form">
-      {% csrf_token %}
-      <input type="hidden" name="response" value="{{ response_id }}">
-      {% include "core/_button.html" with tag="button" type="submit" name="destination" value="certificate" label="Get my tree planting certificate" variant="primary" %}
-    </form>
+  {% if state == "guest" or state == "member" %}
+    <div class="survey-claim-preview">
+      {% if certificate_preview %}
+        {% include "surveys/_certificate.html" with certificate=certificate_preview %}
+      {% endif %}
+      <form method="post" action="{{ claim_path }}" class="survey-claim-form">
+        {% csrf_token %}
+        <input type="hidden" name="response" value="{{ response_id }}">
+        {% if state == "guest" %}
+          {% include "core/_button.html" with tag="button" type="submit" name="destination" value="signup" label="Create a free account to get your certificate" variant="primary" %}
+          <p>Already have an account? {% include "core/_button.html" with tag="button" type="submit" name="destination" value="login" label="Sign in" variant="text" classes="survey-sign-in" %}</p>
+        {% else %}
+          {% include "core/_button.html" with tag="button" type="submit" name="destination" value="certificate" label="Get my tree planting certificate" variant="primary" %}
+        {% endif %}
+      </form>
+    </div>
+  {% elif state == "confirm_name" %}
+    {% include "surveys/_certificate.html" with certificate=certificate_preview %}
+    <div class="survey-certificate-confirmation">
+      {% if certificate_preview.name %}
+        <p>Is this the name you’d like on your certificate?</p>
+        <form method="post" action="{{ certificate_request_url }}" class="survey-claim-form survey-confirm-name">
+          {% csrf_token %}
+          <input type="hidden" name="previewed_name" value="{{ certificate_preview.name }}">
+          {% include "core/_button.html" with tag="button" type="submit" name="destination" value="confirm_name" label="Yes, send my certificate" variant="primary" %}
+        </form>
+      {% endif %}
+      {% with name=certificate_name_form.name %}
+        <details class="survey-name-edit"{% if name.errors or not certificate_preview.name %} open{% endif %}>
+          <summary>{% if certificate_preview.name %}Update my name{% else %}Add my name{% endif %}</summary>
+          <form method="post" action="{{ certificate_request_url }}" class="cmp-form">
+            {% csrf_token %}
+            <div class="field">
+              <label class="field-label" for="{{ name.id_for_label }}">{{ name.label }}</label>
+              {{ name }}
+              {% for error in name.errors %}
+                {% include "forms/_field_error.html" with error_id=name.id_for_label|add:"_error" message=error %}
+              {% endfor %}
+            </div>
+            {% include "core/_button.html" with tag="button" type="submit" name="destination" value="update_name" label="Save name and send certificate" variant="primary" %}
+          </form>
+        </details>
+      {% endwith %}
+    </div>
   {% elif state == "verify" %}
     <h2>Verify your email address</h2>
     {% if verification_sent %}

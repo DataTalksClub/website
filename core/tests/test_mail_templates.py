@@ -543,6 +543,8 @@ class ButtonTests(SimpleTestCase):
         self.assertIn(f'<a href="{pdf}"><img src="{png}"', rendered.body_html)
         self.assertIn("Download your certificate (PDF)", rendered.body_html)
         self.assertIn("Download your certificate (PDF)", rendered.plain_text)
+        self.assertNotIn("PDF to keep", rendered.body_html)
+        self.assertNotIn("PDF to keep", rendered.plain_text)
 
         older_delivery = render_delivery(delivery, {**context, "certificate_url": pdf})
         self.assertIn("Download your certificate (PDF)", older_delivery.body_html)

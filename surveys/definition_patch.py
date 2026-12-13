@@ -22,6 +22,8 @@ Supported shapes (one per patch file, or several under ``changes``):
     Insert one option before another option of a question.
 ``changes`` with ``option_value`` + ``field`` + ``before`` + ``after``
     Change one field (for example the label) of one option.
+``operation: replace_questions`` + ``before`` + ``after``
+    Replace the question list when an approved revision reorders or removes questions.
 ``definition_field`` (``intro`` or ``thanks``) + ``before`` + ``after``
     Change the survey's intro or thank-you text.
 """
@@ -77,6 +79,16 @@ def _apply(definition: dict, operation: Mapping[str, Any]) -> str:
     if "definition_field" in operation:
         return _change_definition_field(definition, operation)
     questions = definition["questions"]
+    if operation.get("operation") == "replace_questions":
+        before, after = operation.get("before"), operation.get("after")
+        if not isinstance(before, list) or not isinstance(after, list):
+            raise PatchError("patch_unsupported")
+        if questions == after:
+            return ALREADY_APPLIED
+        if questions != before:
+            raise PatchError("patch_conflict")
+        definition["questions"] = copy.deepcopy(after)
+        return APPLIED
     if "replace_question_id" in operation:
         return _replace(questions, operation)
     if operation.get("operation") == "insert_option_before":

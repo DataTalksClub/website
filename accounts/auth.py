@@ -1719,7 +1719,7 @@ class AccountAdapter(DefaultAccountAdapter):
                 target.startswith(reverse("login_popup_done"))
                 or destination.fragment == "register"
                 or slack_join
-                or (survey_claim is not None and respondents.profile_full_name(user))
+                or survey_claim is not None
             ):
                 redirect_url = target
             else:

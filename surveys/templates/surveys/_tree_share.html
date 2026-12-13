@@ -13,7 +13,7 @@
   <a href="https://x.com/intent/post?url={{ tree_urls.page|urlencode:'' }}&amp;text={{ 'DataTalks.Club will plant a tree for my survey response.'|urlencode:'' }}" rel="noopener" target="_blank">X</a>{% if not standalone_tree_page %} ·
   <a href="{{ tree_urls.page }}">link to your tree</a>{% endif %}.
   Download:
-  <a href="{{ tree_urls.png }}" download>picture</a> ·
+  <a href="{{ certificate_image_download_url|default:tree_urls.png }}" download>picture</a> ·
   <a href="{{ tree_urls.square }}" download>square picture</a> ·
-  <a href="{{ tree_urls.pdf }}" download>PDF</a>.
+  <a href="{{ certificate_download_url|default:tree_urls.pdf }}" download>PDF</a>.
 </p>

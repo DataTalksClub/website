@@ -22,7 +22,7 @@ Here is your certificate:
 [Download your certificate (PDF)]({{ certificate_url }})
 {% endif %}
 
-Share it with your network: [your tree page]({{ tree_page_url }}) · [square picture]({{ tree_square_url }}) · [PDF to keep]({{ tree_pdf_url }}).
+Share it with your network: [your tree page]({{ tree_page_url }}) · [square picture]({{ tree_square_url }}).
 {% if edit_url %}
 
 If you want to update your answers, [sign in to edit your response]({{ edit_url }}).

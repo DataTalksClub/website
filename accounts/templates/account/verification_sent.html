@@ -62,8 +62,10 @@
 {% block auth_content %}
   <div class="verify-body">
     <p>
-      {% if survey_certificate %}
+      {% if survey_certificate_name_confirmed %}
       Once you verify your email, we’ll send you your tree planting certificate.
+      {% elif survey_certificate %}
+      Once you verify your email, you can confirm the name on your tree planting certificate.
       {% elif account_recovery %}
       Open the link in the verification email and confirm your address to continue.
       {% else %}

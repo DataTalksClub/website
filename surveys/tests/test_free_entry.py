@@ -251,8 +251,9 @@ class SectionAndContactTests(TestCase):
         body = self.client.get(self.url).content.decode()
         self.assertIn('<h2 class="survey-section-title">Your work</h2>', body)
         self.assertIn(
-            '<h2 class="survey-section-title" data-show-if="q_areas" data-show-values="de">'
-            "Data engineering</h2>",
+            '<h2 class="survey-section-title" data-show-if="'
+            '[{&quot;question&quot;: &quot;areas&quot;, &quot;equals&quot;: [&quot;de&quot;]}]"'
+            " hidden>Data engineering</h2>",
             body,
         )
 

@@ -111,7 +111,7 @@ def apply_profile_answers(user, definition, answers: dict, *, only_blank: bool) 
 def profile_full_name(user) -> str:
     """The name a signed-in respondent's certificate carries, or "".
 
-    The profile's "Full name" (``LearnerProfile.certificate_name``, the name the
+    The profile's "Name" (``LearnerProfile.certificate_name``, the name the
     site prints on every certificate), else the account's first and last name
     (``get_full_name``).  Never the username or the address.
     """
@@ -268,6 +268,7 @@ def certificate_claim_response(request, target=None, *, user=None) -> SurveyResp
         pk=response_id,
         version__survey__slug=slug,
         version__survey__account_after_submit=True,
+        edit_token_digest__isnull=True,
         submitted_at__gte=timezone.now() - CERTIFICATE_CLAIM_MAX_AGE,
         contact_email="",
     ).first()
@@ -276,6 +277,25 @@ def certificate_claim_response(request, target=None, *, user=None) -> SurveyResp
     if response.user_id is None and response.confirmed_at is None:
         return response
     return response if user is not None and response.user_id == user.pk else None
+
+
+def pending_account_certificate(user, slug):
+    """Find a recent pending request after authentication on another device."""
+    if not getattr(user, "pk", None):
+        return None
+    return (
+        SurveyResponse.objects.select_related("version__survey")
+        .filter(
+            user_id=user.pk,
+            version__survey__slug=slug,
+            version__survey__account_after_submit=True,
+            edit_token_digest__isnull=True,
+            certificate_requested=True,
+            certificate_name_confirmed_at__isnull=True,
+            submitted_at__gte=timezone.now() - CERTIFICATE_CLAIM_MAX_AGE,
+        )
+        .first()
+    )
 
 
 def certificate_issued(response: SurveyResponse) -> bool:
@@ -292,45 +312,79 @@ def certificate_issued(response: SurveyResponse) -> bool:
 
 def _queue_verified_certificate(response, user) -> bool:
     """Queue once while holding the response lock."""
+    if not response.certificate_name_confirmed_at or not response.certificate_name:
+        return False
     if certificate_issued(response):
         return True
     address = verified_account_address(user)
-    name = response.certificate_name or profile_full_name(user)
-    if not (address and name):
+    if not address:
         return False
-    if response.certificate_name != name:
-        response.certificate_name = name
-        response.save(update_fields=["certificate_name"])
     send_tree_email(response, to=address, user=user, confirm_url="", confirm_note="")
     return True
 
 
-@transaction.atomic
-def request_account_certificate(response_id, user) -> bool:
-    """Record an owned response's request even while the account awaits verification."""
-    if not getattr(user, "pk", None):
-        return False
-    response = (
+def _locked_owned_response(response_id, user):
+    user_id = getattr(user, "pk", None)
+    if user_id is None:
+        return None
+    return (
         SurveyResponse.objects.select_for_update(of=("self",))
         .select_related("version__survey")
         .filter(
             pk=response_id,
-            user=user,
+            user_id=user_id,
             version__survey__account_after_submit=True,
             edit_token_digest__isnull=True,
         )
         .first()
     )
+
+
+def _queue_when_ready(response, user):
+    if response.certificate_name_confirmed_at and not _queue_verified_certificate(response, user):
+        # Recheck once our request is visible if verification raced its creation.
+        transaction.on_commit(
+            partial(queue_pending_certificates, user.pk, response.pk), robust=True
+        )
+
+
+@transaction.atomic
+def request_account_certificate(response_id, user) -> bool:
+    """Record intent, then queue if the owner has confirmed the name and email."""
+    response = _locked_owned_response(response_id, user)
     if response is None:
         return False
     if not response.certificate_requested:
         response.certificate_requested = True
         response.save(update_fields=["certificate_requested"])
-    if not _queue_verified_certificate(response, user):
-        # Recheck once our request is visible if verification raced its creation.
-        transaction.on_commit(
-            partial(queue_pending_certificates, user.pk, response.pk), robust=True
-        )
+    _queue_when_ready(response, user)
+    return True
+
+
+@transaction.atomic
+def confirm_account_certificate_name(response_id, user, *, name=None, previewed_name=None) -> bool:
+    """Confirm the profile name, optionally updating it before issuing."""
+    response = _locked_owned_response(response_id, user)
+    if response is None or not response.certificate_requested:
+        return False
+    if response.certificate_name_confirmed_at or certificate_issued(response):
+        _queue_when_ready(response, user)
+        return True
+    profile = ensure_learner_profile(user)
+    if name is None:
+        name = profile_full_name(user)
+        if name != previewed_name:
+            return False
+    name = " ".join(name.split())
+    if not 0 < len(name) <= MAX_CERTIFICATE_NAME:
+        return False
+    if profile.certificate_name != name:
+        profile.certificate_name = name
+        profile.save(update_fields=["certificate_name"])
+    response.certificate_name = name
+    response.certificate_name_confirmed_at = timezone.now()
+    response.save(update_fields=["certificate_name", "certificate_name_confirmed_at"])
+    _queue_when_ready(response, user)
     return True
 
 
@@ -339,11 +393,12 @@ def queue_pending_certificates(user_id, response_id=None) -> None:
     """Issue pending named certificates when the account can receive them."""
     responses = (
         SurveyResponse.objects.select_for_update(of=("self",))
-        .select_related("version__survey", "user", "user__learner_profile")
+        .select_related("version__survey", "user")
         .filter(
             user_id=user_id,
             user__is_active=True,
             certificate_requested=True,
+            certificate_name_confirmed_at__isnull=False,
             version__survey__account_after_submit=True,
             edit_token_digest__isnull=True,
         )
@@ -383,7 +438,8 @@ def attach_guest_response(response_id, user, certificate: bool) -> bool:
         return False
     response.confirmed_at = timezone.now()
     response.certificate_requested = certificate
-    response.certificate_name = profile_full_name(user) if certificate else ""
+    if not submit_first:
+        response.certificate_name = profile_full_name(user) if certificate else ""
     response.save(update_fields=["confirmed_at", "certificate_requested", "certificate_name"])
     after_submit(response, user)
     return True

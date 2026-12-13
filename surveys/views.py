@@ -7,13 +7,16 @@ site. The browser session authorizes attaching the response to an account.
 Earlier surveys can still issue one-time private edit links.
 """
 
+import json
 import uuid
 from datetime import timedelta
 from urllib.parse import urlencode
 
+from django import forms
 from django.contrib.auth import login
+from django.core import signing
 from django.db import transaction
-from django.http import Http404, HttpResponse, HttpResponsePermanentRedirect
+from django.http import Http404, HttpResponse, HttpResponseBadRequest, HttpResponsePermanentRedirect
 from django.http.request import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -30,6 +33,7 @@ from core.countries import country_combobox_widget
 
 from . import respondents, services, tree
 from .definition import (
+    branch_conditions,
     clean_submission,
     exclusive_values,
     is_country_question,
@@ -41,6 +45,7 @@ from .definition import (
 from .models import COMMUNITY_SERIES, Survey, SurveyResponse
 
 PUBLIC_MIN_COUNT = 5
+VERSION_MARKER_SALT = "surveys.take-version"
 CONTINUATION_MAX_AGE = timedelta(days=1)
 CONTINUATION_SESSION_KEY = "survey-continuations"
 SUBMIT_FIRST_SESSION_KEY = "survey-last-submission"
@@ -101,9 +106,25 @@ def _form_questions(definition, posted, errors, known=None):
     """
     known = known or {}
     rows = []
-    answers: dict[str, list[str]] = {}
+    sources = {
+        condition["question"]
+        for question in definition["questions"]
+        for condition in branch_conditions(question)
+    }
+    branch_inputs = posted
+    if branch_inputs is None:
+        branch_inputs = QueryDict(mutable=True)
+        for qid, value in known.items():
+            branch_inputs[f"q_{qid}"] = value
+    answers, _ = clean_submission(definition, branch_inputs)
     for question in definition["questions"]:
         key = f"q_{question['id']}"
+        conditions = [
+            {"question": source, "known_match": known[source] in condition["equals"]}
+            if (source := condition["question"]) in known
+            else condition
+            for condition in branch_conditions(question)
+        ]
         if question["type"] == "multiple":
             selected = set(posted.getlist(key)) if posted is not None else set()
         else:
@@ -131,6 +152,8 @@ def _form_questions(definition, posted, errors, known=None):
                 "country": country,
                 "suggest": suggest,
                 "known": question["id"] in known,
+                "branch_source": question["id"] in sources,
+                "branch_conditions": json.dumps(conditions) if conditions else "",
                 "exclusive": exclusive_values(question),
                 "specify_value": "" if posted is None else posted.get(f"{key}_specify", ""),
                 "suggestions": [o["value"] for o in question["options"]] if suggest else [],
@@ -140,11 +163,9 @@ def _form_questions(definition, posted, errors, known=None):
                 "scale_values": list(range(question.get("min", 1), question.get("max", 5) + 1))
                 if question["type"] == "scale"
                 else [],
-                "visible": is_visible(question, answers) if posted is not None else True,
+                "visible": is_visible(question, answers),
             }
         )
-        if posted is not None and selected - {""}:
-            answers[question["id"]] = sorted(selected - {""})
     return rows
 
 
@@ -195,6 +216,36 @@ def render_form(request, survey, definition, *, posted, errors, known=None, **ex
     return _private(render(request, "surveys/take.html", context, status=status))
 
 
+def _version_marker(version, token):
+    return signing.dumps(
+        [str(version.survey_id), version.number, str(token)], salt=VERSION_MARKER_SALT
+    )
+
+
+def _submitted_version(survey, live_version, posted):
+    marker = posted.get("survey_version")
+    if marker is None:
+        # The 2026–2027 survey was already open before version markers existed.
+        # Let any form opened before the v8 publication finish against v7.
+        if (
+            survey.slug == "community-survey-2026"
+            and live_version.number == 8
+            and timezone.now() - live_version.published_at < timedelta(days=1)
+        ):
+            return survey.versions.filter(number=7).first() or live_version
+        return live_version
+
+    try:
+        survey_id, number, token = signing.loads(marker, salt=VERSION_MARKER_SALT)
+    except signing.BadSignature:
+        return None
+    if survey_id != str(survey.pk) or token != posted.get("submission_token"):
+        return None
+    if number == live_version.number:
+        return live_version
+    return survey.versions.filter(number=number).first()
+
+
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def take(request, slug):
@@ -204,7 +255,6 @@ def take(request, slug):
         raise Http404
     if survey.status == Survey.Status.CLOSED:
         return render(request, "surveys/closed.html", {"survey": survey})
-    definition = version.definition
     user = request.user if request.user.is_authenticated else None
     if survey.requires_account and not survey.account_after_submit and user is None:
         return _private(
@@ -213,7 +263,7 @@ def take(request, slug):
                 "surveys/take.html",
                 {
                     "survey": survey,
-                    "definition": definition,
+                    "definition": version.definition,
                     "certificate_sample": tree.sample_certificate_context(),
                     "account_required": True,
                     "sign_in_url": login_url_for_path(request.path),
@@ -221,8 +271,15 @@ def take(request, slug):
                 status=403 if request.method == "POST" else 200,
             )
         )
+    if request.method == "POST":
+        version = _submitted_version(survey, version, request.POST)
+        if version is None:
+            return _private(HttpResponseBadRequest("Reopen the survey and try again."))
+
+    definition = version.definition
     known = respondents.known_profile_answers(definition, user)
     if request.method != "POST":
+        token = uuid.uuid4()
         return render_form(
             request,
             survey,
@@ -230,7 +287,8 @@ def take(request, slug):
             posted=None,
             errors={},
             known=known,
-            token=uuid.uuid4(),
+            token=token,
+            version_marker=_version_marker(version, token),
             **_respondent_context(request, user, offer_account=not survey.account_after_submit),
         )
     posted = request.POST.copy()
@@ -262,6 +320,7 @@ def take(request, slug):
             errors=errors,
             known=known,
             token=token,
+            version_marker=posted.get("survey_version") or _version_marker(version, token),
             **_respondent_context(
                 request, user, posted, offer_account=not survey.account_after_submit
             ),
@@ -339,8 +398,8 @@ def _submission_reference(response):
     return {"slug": response.version.survey.slug, "response_id": str(response.pk)}
 
 
-def _session_response(request, survey):
-    reference = request.session.get(SUBMIT_FIRST_SESSION_KEY)
+def _session_response(request, survey, *, key=SUBMIT_FIRST_SESSION_KEY):
+    reference = request.session.get(key)
     if not isinstance(reference, dict) or reference.get("slug") != survey.slug:
         return None
     try:
@@ -367,6 +426,11 @@ def _session_response(request, survey):
 
 def _render_submit_first(request, survey, state, response=None, **extra):
     claim_path = reverse("surveys:request-certificate", args=[survey.slug])
+    if response is not None and state in ("guest", "member"):
+        name = respondents.profile_full_name(request.user) if state == "member" else ""
+        extra["certificate_preview"] = tree.certificate_context(
+            response, name=name or "Community member"
+        )
     return _private(
         render(
             request,
@@ -382,6 +446,70 @@ def _render_submit_first(request, survey, state, response=None, **extra):
     )
 
 
+class _CertificateNameForm(forms.Form):
+    name = forms.CharField(
+        label="Name",
+        max_length=respondents.MAX_CERTIFICATE_NAME,
+        widget=forms.TextInput(attrs={"autocomplete": "name", "class": "field-input"}),
+    )
+
+    def clean_name(self):
+        return " ".join(self.cleaned_data["name"].split())
+
+
+def _certificate_name_page(request, survey, response, profile_name, form=None):
+    if form is None:
+        form = _CertificateNameForm(initial={"name": profile_name})
+    if form.errors:
+        field = form["name"]
+        field.field.widget.attrs["aria-describedby"] = f"{field.id_for_label}_error"
+    return _render_submit_first(
+        request,
+        survey,
+        "confirm_name",
+        response,
+        certificate_name_form=form,
+        certificate_preview=tree.certificate_context(response, name=profile_name),
+        certificate_request_url=request.path,
+    )
+
+
+def _begin_certificate_request(request, survey, response, destination):
+    if response is None or request.POST.get("response") != str(response.pk):
+        return _private(redirect("surveys:thanks", slug=survey.slug))
+    if request.user.is_authenticated and destination == "certificate":
+        request.session[respondents.CERTIFICATE_CLAIM_SESSION_KEY] = _submission_reference(response)
+        return None
+    if not request.user.is_authenticated and destination in ("signup", "login"):
+        request.session[respondents.CERTIFICATE_CLAIM_SESSION_KEY] = _submission_reference(response)
+        links = _auth_links(request.path)
+        return _private(
+            redirect(links["sign_up_url" if destination == "signup" else "sign_in_url"])
+        )
+    raise Http404
+
+
+def _continuation_response(request, survey, response):
+    if not request.user.is_authenticated or request.method == "HEAD":
+        return None
+    key = respondents.CERTIFICATE_CLAIM_SESSION_KEY
+    claim = request.session.get(key)
+    if response is not None and claim == _submission_reference(response):
+        return response
+    if claim is not None:
+        claimed = _session_response(request, survey, key=key)
+        if claimed is not None and claimed.user_id == request.user.pk:
+            return claimed
+
+    pending = respondents.pending_account_certificate(request.user, survey.slug)
+    if pending is None:
+        return None
+    if request.method == "GET":
+        request.session[key] = _submission_reference(pending)
+        return pending
+    return pending if claim == _submission_reference(pending) else None
+
+
 @never_cache
 @require_http_methods(["GET", "HEAD", "POST"])
 def request_certificate(request, slug):
@@ -391,31 +519,17 @@ def request_certificate(request, slug):
     if survey.status == Survey.Status.DRAFT:
         raise Http404
     response = _session_response(request, survey)
-    if response is None:
-        return _private(redirect("surveys:thanks", slug=slug))
-
-    if request.method == "POST":
-        if request.POST.get("response") != str(response.pk):
+    destination = request.POST.get("destination")
+    if request.method == "POST" and destination in ("certificate", "signup", "login"):
+        start_response = _begin_certificate_request(request, survey, response, destination)
+        if start_response is not None:
+            return start_response
+    else:
+        response = _continuation_response(request, survey, response)
+        if response is None:
             return _private(redirect("surveys:thanks", slug=slug))
-        destination = request.POST.get("destination")
-        if not request.user.is_authenticated and destination in ("signup", "login"):
-            request.session[respondents.CERTIFICATE_CLAIM_SESSION_KEY] = _submission_reference(
-                response
-            )
-            links = _auth_links(request.path)
-            return _private(
-                redirect(links["sign_up_url" if destination == "signup" else "sign_in_url"])
-            )
-        if not request.user.is_authenticated or destination != "certificate":
+        if request.method == "POST" and destination not in ("confirm_name", "update_name"):
             raise Http404
-        request.session[respondents.CERTIFICATE_CLAIM_SESSION_KEY] = _submission_reference(response)
-    elif (
-        request.method == "HEAD"
-        or not request.user.is_authenticated
-        or request.session.get(respondents.CERTIFICATE_CLAIM_SESSION_KEY)
-        != _submission_reference(response)
-    ):
-        return _private(redirect("surveys:thanks", slug=slug))
 
     user = request.user
     if response.user_id is None:
@@ -424,32 +538,63 @@ def request_certificate(request, slug):
         requested = respondents.request_account_certificate(response.pk, user)
     if not requested:
         raise Http404
-
-    first_request = not response.certificate_requested
     response.refresh_from_db()
+
+    address = respondents.account_address(user)
+    first_confirmation = response.certificate_name_confirmed_at is None
+    if first_confirmation and not respondents.certificate_issued(response):
+        if not address:
+            return _render_submit_first(request, survey, "unavailable", response)
+        profile_name = respondents.profile_full_name(user)
+        if destination == "update_name":
+            form = _CertificateNameForm(request.POST)
+            if not form.is_valid():
+                return _certificate_name_page(request, survey, response, profile_name, form)
+            confirmed = respondents.confirm_account_certificate_name(
+                response.pk, user, name=form.cleaned_data["name"]
+            )
+        elif destination == "confirm_name":
+            confirmed = respondents.confirm_account_certificate_name(
+                response.pk, user, previewed_name=request.POST.get("previewed_name", "")
+            )
+        else:
+            return _certificate_name_page(request, survey, response, profile_name)
+        if not confirmed:
+            return _certificate_name_page(
+                request, survey, response, respondents.profile_full_name(user)
+            )
+        response.refresh_from_db()
+
     if respondents.certificate_issued(response):
         return _render_submit_first(
-            request, survey, "requested", response, **_tree_page_context(response)
+            request,
+            survey,
+            "requested",
+            response,
+            **_tree_page_context(response),
+            **_owner_certificate_context(response),
         )
-    address = respondents.account_address(user)
     if not address:
         return _render_submit_first(request, survey, "unavailable", response)
     if respondents.verified_account_address(user):
-        if not respondents.profile_full_name(user):
-            profile_url = reverse("account_welcome")
-            return _private(redirect(f"{profile_url}?{urlencode({'next': request.path})}"))
         return _render_submit_first(request, survey, "requested", response)
 
     verify_url = reverse("account_email_verification_sent")
     query = urlencode({"verify": "account", "next": request.path})
-    if first_request:
+    sent = False
+    if first_confirmation:
         email_address = email_address_for_verification(user, address)
         if not email_address.verified:
             email_address.send_confirmation(request, signup=True)
             remember_verification_sent(request, email=address, next_url=request.path)
-        return _private(redirect(f"{verify_url}?{query}"))
+            sent = True
     return _render_submit_first(
-        request, survey, "verify", response, verify_url=f"{verify_url}?{query}"
+        request,
+        survey,
+        "verify",
+        response,
+        verify_url=f"{verify_url}?{query}",
+        verification_sent=sent,
     )
 
 
@@ -486,6 +631,16 @@ def _tree_page_context(response: SurveyResponse | None) -> dict:
     if response is None or response.share_id is None:
         return {}
     return {"tree": tree.tree_context(response), "tree_urls": tree.tree_urls(response)}
+
+
+def _owner_certificate_context(response: SurveyResponse) -> dict:
+    if not response.certificate_name:
+        return {}
+    return {
+        "display_certificate": tree.certificate_context(response),
+        "certificate_download_url": respondents.certificate_url(response),
+        "certificate_image_download_url": respondents.certificate_url(response, preview=True),
+    }
 
 
 @never_cache
@@ -756,9 +911,8 @@ def tree_page(request, slug, share_id):
         and request.user.is_authenticated
         and response.user_id == request.user.pk
     )
-    context["display_certificate"] = (
-        tree.certificate_context(response) if is_certificate_owner else context["tree"]
-    )
+    if is_certificate_owner:
+        context.update(_owner_certificate_context(response))
     page = render(
         request,
         "surveys/tree.html",
@@ -773,7 +927,7 @@ def tree_page(request, slug, share_id):
         },
     )
     page["X-Robots-Tag"] = "noindex"
-    return page
+    return _private(page) if is_certificate_owner else page
 
 
 @never_cache

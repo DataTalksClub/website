@@ -24,7 +24,7 @@ def attach_survey_response_at_signup(sender, request, user, sociallogin=None, **
 def issue_survey_certificate_for_verified_address(
     sender, instance, created=False, update_fields=None, raw=False, using=None, **kwargs
 ):
-    # New verified signups can issue the certificate when their response is attached.
+    # New verified signups complete the name step in the survey continuation.
     if (
         raw
         or created
