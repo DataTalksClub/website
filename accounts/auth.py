@@ -285,6 +285,9 @@ def _address_claimed_by_any_account(email: str) -> bool:
 
 def _candidate_users_for_verified_emails(
     emails: tuple[str, ...],
+    *,
+    provider: str = "",
+    uid: str = "",
 ) -> tuple[dict[int, Any], dict[int, str]]:
     """Accounts that claim any address in ``emails``, however this site came to hold them.
 
@@ -350,10 +353,22 @@ def _candidate_users_for_verified_emails(
     if not candidate_pks:
         return {}, {}
 
-    users = User.objects.select_related("identity").filter(pk__in=candidate_pks).order_by("pk")
+    user_qs = User.objects.select_related("identity").filter(pk__in=candidate_pks).order_by("pk")
+    if provider and uid:
+        sibling_account = SocialAccount.objects.filter(
+            provider=provider,
+            user_id=OuterRef("pk"),
+        ).exclude(uid=uid)
+        user_qs = user_qs.annotate(
+            _dtc_has_provider_uid_conflict=Exists(sibling_account),
+        )
+    users = user_qs
     candidates_by_id: dict[int, Any] = {}
     matched_email_by_id: dict[int, str] = {}
     for user in users:
+        if provider and uid:
+            user._dtc_conflict_provider = provider  # type: ignore[attr-defined]
+            user._dtc_conflict_uid = uid  # type: ignore[attr-defined]
         verified_matches = verified_emails_by_user.get(user.pk, set())
         account_email = _account_email(user)
         account_match = (
@@ -715,6 +730,14 @@ def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
         and hasattr(account, "_dtc_has_provider_uid_conflict")
     ):
         return bool(account._dtc_has_provider_uid_conflict)
+    # First-link sign-ins annotate the same EXISTS probe onto the candidate
+    # user lookup when ``user`` was not absorbed into another survivor.
+    if (
+        hasattr(user, "_dtc_has_provider_uid_conflict")
+        and getattr(user, "_dtc_conflict_provider", "") == provider
+        and getattr(user, "_dtc_conflict_uid", "") == uid
+    ):
+        return bool(user._dtc_has_provider_uid_conflict)
     # One indexed probe: does this account hold another identity at the
     # provider?  The other direction -- this provider identity held by another
     # account -- needs no query: (provider, uid) is unique, and the lookup
@@ -1046,9 +1069,10 @@ PROVIDER_KEEPWARM_URLS = (
 #: (``accounts.github_oauth``) and one warm ``api.github.com`` connection left
 #: the second call a fresh TCP and TLS handshake (intake 3ce11420).
 PROVIDER_KEEPWARM_CONNECTIONS = {"api.github.com": 2}
-#: Seconds between keep-warm rounds, drawn uniformly per round so the workers
-#: of both replicas do not fire together.
-PROVIDER_KEEPWARM_INTERVAL = (60.0, 90.0)
+#: Seconds between keep-warm rounds, drawn uniformly per round under typical
+#: 60 s upstream idle connection timeouts so the pooled TCP+TLS sockets stay
+#: warm while workers of both replicas do not fire together.
+PROVIDER_KEEPWARM_INTERVAL = (35.0, 50.0)
 
 _keepwarm_lock = threading.Lock()
 _keepwarm_thread: threading.Thread | None = None
@@ -1210,6 +1234,23 @@ def _stable_extra_data(data: object) -> object:
     return data
 
 
+def lookup_socialaccount_with_conflict(provider: str, uid: str) -> SocialAccount | None:
+    """Load ``(provider, uid)`` with its user, identity state, and conflict flag."""
+
+    sibling_account = SocialAccount.objects.filter(
+        provider=OuterRef("provider"),
+        user_id=OuterRef("user_id"),
+    ).exclude(uid=OuterRef("uid"))
+    try:
+        return (
+            SocialAccount.objects.select_related("user", "user__identity")
+            .annotate(_dtc_has_provider_uid_conflict=Exists(sibling_account))
+            .get(provider=provider, uid=uid)
+        )
+    except SocialAccount.DoesNotExist:
+        return None
+
+
 def _lookup_by_socialaccount(self: SocialLogin) -> bool:
     """``SocialLogin._lookup_by_socialaccount`` with one read and no write.
 
@@ -1225,18 +1266,17 @@ def _lookup_by_socialaccount(self: SocialLogin) -> bool:
     """
 
     assert not self.is_existing  # nosec
-    sibling_account = SocialAccount.objects.filter(
-        provider=OuterRef("provider"),
-        user_id=OuterRef("user_id"),
-    ).exclude(uid=OuterRef("uid"))
-    try:
-        account = (
-            SocialAccount.objects.select_related("user", "user__identity")
-            .annotate(_dtc_has_provider_uid_conflict=Exists(sibling_account))
-            .get(provider=self.account.provider, uid=self.account.uid)
-        )
-    except SocialAccount.DoesNotExist:
+    key = (self.account.provider, self.account.uid)
+    if getattr(self, "_dtc_preloaded_socialaccount_miss", None) == key:
         return False
+    preloaded = getattr(self, "_dtc_preloaded_socialaccount", None)
+    if preloaded is not None and (preloaded.provider, preloaded.uid) == key:
+        account = preloaded
+    else:
+        loaded = lookup_socialaccount_with_conflict(self.account.provider, self.account.uid)
+        if loaded is None:
+            return False
+        account = loaded
     incoming = self.account.extra_data
     changed = _stable_extra_data(account.extra_data) != _stable_extra_data(incoming)
     account.extra_data = incoming
@@ -1281,8 +1321,36 @@ def _save_looked_up_account(request: HttpRequest | None, sociallogin: SocialLogi
     )
 
 
+_allauth_process_auto_signup_email: Any = None
+
+
+def _process_auto_signup_email(request: HttpRequest, sociallogin: SocialLogin) -> tuple[bool, Any]:
+    """Skip allauth's redundant ``assess_unique_email`` on already-cleared sign-ups.
+
+    ``ConsolidatingSocialAccountAdapter.pre_social_login`` already proved on
+    the standby that no account or ``EmailAddress`` holds any address in
+    ``_dtc_unclaimed_emails`` (using indexed ``UPPER(email)`` lookups).
+    allauth's stock ``assess_unique_email`` would re-query ``EmailAddress``
+    and ``accounts_user`` with an unindexed ``email = %s`` sequential scan.
+    """
+
+    unclaimed = getattr(sociallogin, "_dtc_unclaimed_emails", None)
+    if unclaimed and sociallogin.email_addresses:
+        email = sociallogin.email_addresses[0].email
+        if email and email.lower() in unclaimed:
+            return True, None
+    return _allauth_process_auto_signup_email(request, sociallogin)
+
+
 def install_social_login_lookup() -> None:
     """Swap in the single-read lookup (``AccountsConfig.ready``); idempotent."""
+
+    from allauth.socialaccount.internal.flows import signup as social_signup_flows
+
+    global _allauth_process_auto_signup_email
+    if social_signup_flows.process_auto_signup_email is not _process_auto_signup_email:
+        _allauth_process_auto_signup_email = social_signup_flows.process_auto_signup_email
+        social_signup_flows.process_auto_signup_email = _process_auto_signup_email
 
     SocialLogin._lookup_by_socialaccount = _lookup_by_socialaccount  # type: ignore[method-assign]
     SocialLogin.is_existing = property(_is_existing)  # type: ignore[method-assign,assignment]
@@ -1472,7 +1540,12 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 reason="verified_email_required",
             )
 
-        candidates_by_id, matched_email_by_id = _candidate_users_for_verified_emails(emails)
+        account = getattr(sociallogin, "account", None)
+        candidates_by_id, matched_email_by_id = _candidate_users_for_verified_emails(
+            emails,
+            provider=getattr(account, "provider", "") or "",
+            uid=getattr(account, "uid", "") or "",
+        )
         candidate_ids = tuple(sorted(candidates_by_id))
         if not candidate_ids:
             # An address some account claims without proof (an unverified

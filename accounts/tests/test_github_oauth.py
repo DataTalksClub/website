@@ -1,16 +1,14 @@
-"""GitHub callback: profile and addresses fetched concurrently (intake 9faef1b6).
+"""GitHub callback: profile-first fetch that skips /user/emails on returning logins.
 
-The two GitHub API calls after the token exchange are independent, so the
-callback issues them at once.  These tests pin that the shadowing route is
-the one Django resolves, that both calls really overlap, that allauth's
-result and error handling are unchanged, and that the phase log counts the
-pair once, as the wall time the request waited.
+The callback fetches ``GET /user`` on the request thread via the pooled
+provider session, checks whether ``(provider, uid)`` is already linked, and
+skips ``GET /user/emails`` on returning logins.  New sign-ups and first-time
+links still fetch ``GET /user/emails`` on the same keep-alive connection.
 """
 
 from __future__ import annotations
 
 import re
-import threading
 import time
 from typing import Any
 from unittest.mock import patch
@@ -54,31 +52,37 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         self.assertEqual(path, "/accounts/github/login/callback/")
         self.assertIs(resolve(path).func, github_oauth.oauth2_callback)
 
-    def test_new_github_member_signs_in_with_both_calls_overlapping(self) -> None:
+    def test_new_github_member_signs_in_and_returning_login_skips_emails(self) -> None:
         routes = self.github_routes(
-            uid="9faef1b6-concurrent",
+            uid="9faef1b6-returning-skip",
             profile_email=None,
-            emails=(("concurrent-9faef1b6@example.com", True, True),),
+            emails=(("returning-skip@example.com", True, True),),
         )
-        barrier = threading.Barrier(2, timeout=5)
+        urls_called: list[str] = []
         plain_get = _FakeProviderSession.get
 
-        def get_after_barrier(
+        def recording_get(
             self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
         ) -> _FakeResponse:
-            barrier.wait()
+            urls_called.append(url)
             return plain_get(self, url, headers=headers, **kwargs)
 
-        with patch.object(_FakeProviderSession, "get", get_after_barrier):
+        with patch.object(_FakeProviderSession, "get", recording_get):
             client, _ = self.sign_in(provider="github", routes=routes)
-        self.assertFalse(barrier.broken)
-        user = User.objects.get(email="concurrent-9faef1b6@example.com")
-        self.assert_signed_in_as(client, user)
-        self.assertTrue(
-            SocialAccount.objects.filter(
-                provider="github", uid="9faef1b6-concurrent", user=user
-            ).exists()
-        )
+            self.assertEqual(urls_called, [GITHUB_PROFILE_URL, GITHUB_EMAILS_URL])
+
+            user = User.objects.get(email="returning-skip@example.com")
+            self.assert_signed_in_as(client, user)
+            self.assertTrue(
+                SocialAccount.objects.filter(
+                    provider="github", uid="9faef1b6-returning-skip", user=user
+                ).exists()
+            )
+
+            urls_called.clear()
+            returning_client, _ = self.sign_in(provider="github", routes=routes)
+            self.assert_signed_in_as(returning_client, user)
+            self.assertEqual(urls_called, [GITHUB_PROFILE_URL])
 
     def _complete(self, session: _FakeProviderSession) -> dict[str, Any]:
         request = RequestFactory().get("/accounts/github/login/callback/")
@@ -124,41 +128,104 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         with self.assertRaises(requests.HTTPError):
             self._complete(_StatusSession(routes, {GITHUB_EMAILS_URL: 500}))
 
-    def test_phase_log_counts_the_pair_once(self) -> None:
+    def test_phase_log_records_pooled_provider_calls(self) -> None:
+        from accounts.auth import _PooledProviderSession
+
         routes = self.github_routes(
             uid="46", profile_email=None, emails=(("b@example.com", True, True),)
         )
+
+        def fake_send(
+            _sess: _PooledProviderSession,
+            prep: requests.PreparedRequest,
+            **_kwargs: object,
+        ) -> requests.Response:
+            import json
+
+            resp = requests.Response()
+            resp.status_code = 200
+            resp.url = prep.url or ""
+            resp._content = json.dumps(routes[resp.url]).encode()
+            resp.headers["Content-Type"] = "application/json"
+            return resp
+
         phases = SignInPhases(started=0.0)
         token = _current.set(phases)
         try:
-            self._complete(_FakeProviderSession(routes))
+            request = RequestFactory().get("/accounts/github/login/callback/")
+            adapter = github_oauth.ConcurrentGitHubOAuth2Adapter(request=request)
+            with (
+                patch.object(_PooledProviderSession, "send", fake_send),
+                patch.object(
+                    type(adapter.get_provider()),
+                    "sociallogin_from_response",
+                    lambda *_a: type("Login", (), {})(),
+                ),
+            ):
+                adapter.complete_login(request, None, _Token())
         finally:
             _current.reset(token)
-        self.assertEqual(phases.counts.get("provider"), 1)
+        self.assertEqual(phases.counts.get("provider"), 2)
 
-    def test_access_log_ext_ms_counts_both_api_calls(self) -> None:
-        """The two calls run on pool threads, which carry no request measurement;
-        the request's ``ext_ms`` is the wall time it waited on them (intake
-        3ce11420: the access log missed about 400 ms per GitHub callback)."""
+    def test_access_log_ext_ms_counts_actual_request_thread_calls(self) -> None:
+        import io
+        import json
+        from urllib.parse import parse_qs, urlsplit
 
+        import urllib3
+        from allauth.socialaccount.providers.oauth2.client import OAuth2Client
+        from django.test import Client
+        from urllib3.connectionpool import HTTPConnectionPool
+
+        from accounts.tests.test_imported_account_social_matching import SYNTHETIC_ACCESS_TOKEN
+        from core import request_phases
         from core.tests.test_access_log_context import _render
 
         routes = self.github_routes(
             uid="47", profile_email=None, emails=(("c@example.com", True, True),)
         )
-        plain_get = _FakeProviderSession.get
 
-        def slow_get(
-            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
-        ) -> _FakeResponse:
-            # The address request outlasts the profile request so the
-            # assertion detects timing only the first future.
-            if url == GITHUB_EMAILS_URL:
+        def fake_urlopen(
+            pool: HTTPConnectionPool,
+            method: str,
+            url: str,
+            *args: object,
+            **kwargs: object,
+        ) -> urllib3.HTTPResponse:
+            del method, args, kwargs
+            full_url = f"https://{pool.host}{url}"
+            if full_url == GITHUB_EMAILS_URL:
                 time.sleep(0.08)
-            return plain_get(self, url, headers=headers, **kwargs)
+            body = json.dumps(routes[full_url]).encode()
+            return urllib3.HTTPResponse(
+                body=io.BytesIO(body),
+                status=200,
+                headers={"Content-Type": "application/json"},
+                preload_content=False,
+            )
 
-        with patch.object(_FakeProviderSession, "get", slow_get):
-            _, response = self.sign_in(provider="github", routes=routes, follow=False)
+        client = Client()
+        start = client.post("/accounts/github/login/")
+        self.assertEqual(start.status_code, 302)
+        state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
+
+        with (
+            patch.object(
+                OAuth2Client,
+                "get_access_token",
+                lambda *_a, **_kw: {"access_token": SYNTHETIC_ACCESS_TOKEN},
+            ),
+            patch.object(
+                HTTPConnectionPool,
+                "urlopen",
+                request_phases._timed_outermost(fake_urlopen, kind="ext"),
+            ),
+        ):
+            response = client.get(
+                "/accounts/github/login/callback/",
+                {"code": "synthetic-code", "state": state},
+                follow=False,
+            )
         self.assertEqual(response.status_code, 302)
         meta = {k: v for k, v in response.wsgi_request.META.items() if k.startswith("dtc.")}
         line = _render(meta, path=response.wsgi_request.path, status="302 Found")

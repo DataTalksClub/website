@@ -327,6 +327,53 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
         ]
         self.assertEqual(len(statements), 1, statements)
 
+    def test_oauth_signup_skips_unindexed_accounts_user_email_scan(self) -> None:
+        _, response, captured = self._callback_with_capture(
+            provider="github",
+            routes=self.github_routes(
+                uid="github-uid-signup-no-seqscan",
+                profile_email="signup.noseq@example.invalid",
+                emails=(("signup.noseq@example.invalid", True, True),),
+            ),
+        )
+        self.assertEqual(response.status_code, 302)
+        unindexed_user_email_selects = [
+            q["sql"]
+            for q in captured
+            if '"accounts_user"."email" =' in q["sql"]
+            and q["sql"].lstrip().upper().startswith("SELECT")
+        ]
+        self.assertEqual(unindexed_user_email_selects, [])
+
+    def test_first_link_annotates_provider_uid_conflict_on_candidate_lookup(self) -> None:
+        user = self.imported_user(email="firstlink.conflict@example.invalid")
+        client, response, captured = self._callback_with_capture(
+            provider="github",
+            routes=self.github_routes(
+                uid="github-uid-firstlink-annot",
+                profile_email="firstlink.conflict@example.invalid",
+                emails=(("firstlink.conflict@example.invalid", True, True),),
+            ),
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        standalone_conflict_selects = [
+            q["sql"]
+            for q in captured
+            if '"socialaccount_socialaccount"."provider"' in q["sql"]
+            and '"socialaccount_socialaccount"."user_id"' in q["sql"]
+            and "NOT" in q["sql"]
+            and "EXISTS" not in q["sql"]
+        ]
+        self.assertEqual(standalone_conflict_selects, [])
+
+    def test_keepwarm_interval_stays_under_typical_60s_idle_timeout(self) -> None:
+        from accounts.auth import PROVIDER_KEEPWARM_INTERVAL
+
+        low, high = PROVIDER_KEEPWARM_INTERVAL
+        self.assertGreater(low, 0.0)
+        self.assertLess(high, 60.0)
+
 
 class UserSessionTrackingTests(TestCase):
     def test_login_records_user_session_and_logout_removes_it(self) -> None:
