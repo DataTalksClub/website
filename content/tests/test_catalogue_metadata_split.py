@@ -315,8 +315,14 @@ class SyncedDocumentMetadataSplitTests(TestCase):
         self.assertContains(meta_response, "Deep Dive")
         self.assertContains(meta_response, "10 min")
         self.assertContains(meta_response, "20 min")
+        # A cold people-chip projection reads a few JSON keys of ``people`` rows;
+        # what this guards is a podcast row's full record, so only those count.
         podcast_record_queries = [
-            q["sql"] for q in ctx if "content_synceddocument" in q["sql"] and '"record"' in q["sql"]
+            q["sql"]
+            for q in ctx
+            if "content_synceddocument" in q["sql"]
+            and '"record"' in q["sql"]
+            and "'podcast'" in q["sql"]
         ]
         self.assertEqual(podcast_record_queries, [])
 

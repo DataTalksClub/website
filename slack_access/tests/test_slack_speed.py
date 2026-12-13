@@ -21,6 +21,7 @@ from django.urls import reverse
 
 from accounts.studio_test_support import authenticated_studio_client
 from core.db_router import _reads_replica_until_write
+from core.runtime_config import reset_runtime_settings_cache, runtime_setting_snapshot
 from slack_access import moderator_decisions
 from slack_access.existing_member import current_member
 from slack_access.models import Application, Membership, MonitorState, RosterMember
@@ -193,7 +194,12 @@ class SlackJoinRouteTests(TestCase):
         applicant = _person("joiner")
         MonitorState.objects.get_or_create(key="graph")
         client = authenticated_studio_client(applicant)
-        with self.assertNumQueries(22):
+        # The runtime-settings cache is process-wide, so what earlier tests in
+        # the same process left in it would change the count.  Prime it: the
+        # budget is the request's own SQL, not a settings cache refill.
+        reset_runtime_settings_cache()
+        runtime_setting_snapshot()
+        with self.assertNumQueries(20):
             response = client.post(
                 "/slack?join=1", {"about_me": "hello bio", "public_profile_consent": "on"}
             )

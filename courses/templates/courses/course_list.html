@@ -480,7 +480,11 @@
             <div class="hero-collage">
               {% for mascot in hero_collage %}
                 <a class="hero-collage-card interactive-card interactive-lift" href="{{ mascot.family_url }}">
-                  {% if mascot.illustration_html %}{{ mascot.illustration_html }}{% else %}{% include "core/_course_illustration.html" with family_slug=mascot.family_slug sizes="210px" only %}{% endif %}
+                  {% if mascot.illustration_html %}
+                    {{ mascot.illustration_html }}
+                  {% else %}
+                    {% include "core/_course_illustration.html" with family_slug=mascot.family_slug sizes="210px" only %}
+                  {% endif %}
                   <p class="hero-collage-caption">{{ mascot.title }}</p>
                 </a>
               {% endfor %}
@@ -544,7 +548,11 @@
                         photo: one consistent shape for every card, and a
                         quieter icon rather than a dominant banner.
                       {% endcomment %}
-                      {% if entry.illustration_html %}{{ entry.illustration_html }}{% else %}{% include "core/_course_illustration.html" with family_slug=entry.family.slug sizes="(max-width: 35.99rem) 72px, 96px" loading="lazy" only %}{% endif %}
+                      {% if entry.illustration_html %}
+                        {{ entry.illustration_html }}
+                      {% else %}
+                        {% include "core/_course_illustration.html" with family_slug=entry.family.slug sizes="(max-width: 35.99rem) 72px, 96px" loading="lazy" only %}
+                      {% endif %}
                     </div>
                     <div class="catalog-card-body">
                       <h3>
@@ -600,7 +608,11 @@
         <section class="courses-projects shell-breakout" aria-labelledby="courses-projects-heading">
           <div class="courses-projects-grid media-split">
             <div class="media-split-art" aria-hidden="true">
-              {% if projects_illustration_html %}{{ projects_illustration_html }}{% else %}{% include "core/_home_illustration.html" with variant="shipping" sizes="(max-width: 47.99rem) calc(100vw - 2rem), 416px" only %}{% endif %}
+              {% if projects_illustration_html %}
+                {{ projects_illustration_html }}
+              {% else %}
+                {% include "core/_home_illustration.html" with variant="shipping" sizes="(max-width: 47.99rem) calc(100vw - 2rem), 416px" only %}
+              {% endif %}
             </div>
             <div class="courses-projects-copy media-split-copy">
               <h2 id="courses-projects-heading">Learner projects</h2>

@@ -723,7 +723,17 @@ class EventDetailDesignSystemTests(StableEventClockTestCase):
             "kind_label": f"{base['type']} · Академия",
         }
 
-        with patch.object(public_views, "event_groups", lambda: EventGroups((tagged,), ())):
+        # ``/events`` reads its upcoming list through the cached hub value, not
+        # through ``event_groups``, so both seams are pinned to the tagged event.
+        hub = {
+            "upcoming": (tagged,),
+            "upcoming_groups": event_date_groups([tagged]),
+            "events_hub_sponsors": (),
+        }
+        with (
+            patch.object(public_views, "event_groups", lambda: EventGroups((tagged,), ())),
+            patch.object(public_views, "events_upcoming_hub_data", lambda: hub),
+        ):
             index_response = self.client.get("/events")
             detail_body = self.detail(tagged)
 

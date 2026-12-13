@@ -455,6 +455,7 @@ def _mapping() -> dict[
             "instructors": _STAYS,
             "progression": _STAYS,
             "outcome": _STAYS,
+            "hero_summary": _STAYS,
             "project_summary": _STAYS,
             # Site feedback 3.1: /courses catalogue facets are site-side too.
             "catalog_topic": _STAYS,

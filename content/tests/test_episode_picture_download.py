@@ -239,8 +239,11 @@ class EpisodePictureDownloadTests(TestCase):
         render.assert_not_called()
 
         with (
+            # Force the deferred (non-inline) admission so the patched
+            # ``admit_management`` is the call that decides the budget.
+            patch("management_api.authentication._can_inline_admit", return_value=False),
             patch(
-                "management_api.podcast_views.admit_management",
+                "management_api.authentication.admit_management",
                 side_effect=RateLimitExceeded(45),
             ),
             patch("content.speaker_pictures.render_png") as render,
