@@ -436,3 +436,70 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
             _tables(captured),
         )
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, repeat.cookies)
+
+    def test_home_dismiss_reads_auth_from_standby_and_uses_at_most_two_primary_sql(self) -> None:
+        from accounts.tests.test_signin_phases import routed_statements
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+
+        self.assertIn("dismiss_home_item", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
+
+        user = User.objects.create_user(
+            username="dismiss-standby@example.invalid",
+            email="dismiss-standby@example.invalid",
+            password="pw-123456789",
+            home_dismissals={"getting_started_skip_course": True},
+        )
+        self.client.force_login(user)
+
+        with (
+            mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+            mock.patch("core.db_router.replica_has_replayed", return_value=True),
+            routed_statements() as routed,
+        ):
+            response = self.client.post(
+                reverse("dismiss_home_item"), {"key": "getting_started_skip_profile"}
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+        primary = [sql for sql in routed.primary if sql.strip().upper() != "BEGIN"]
+        standby = [sql for alias, sql in routed.statements if alias == "standby"]
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertFalse(_touches(primary, "django_session"), routed.describe())
+        self.assertTrue(_touches(standby, "django_session"), routed.describe())
+        self.assertTrue(_touches(standby, "accounts_user"), routed.describe())
+
+        user.refresh_from_db()
+        self.assertEqual(
+            user.home_dismissals,
+            {
+                "getting_started_skip_course": True,
+                "getting_started_skip_profile": True,
+            },
+        )
+
+        # Repeat dismiss of an already-dismissed key and invalid key both do 0 primary SQL.
+        self.client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        with (
+            mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+            mock.patch("core.db_router.replica_has_replayed", return_value=True),
+            routed_statements() as repeat_routed,
+        ):
+            repeat = self.client.post(
+                reverse("dismiss_home_item"), {"key": "getting_started_skip_profile"}
+            )
+        self.assertEqual(repeat.status_code, 302)
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, repeat.cookies)
+        repeat_primary = [sql for sql in repeat_routed.primary if sql.strip().upper() != "BEGIN"]
+        self.assertEqual(repeat_primary, [], repeat_routed.describe())
+
+        with (
+            mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+            mock.patch("core.db_router.replica_has_replayed", return_value=True),
+            routed_statements() as invalid_routed,
+        ):
+            invalid = self.client.post(reverse("dismiss_home_item"), {"key": "not_a_real_key"})
+        self.assertEqual(invalid.status_code, 400)
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, invalid.cookies)
+        invalid_primary = [sql for sql in invalid_routed.primary if sql.strip().upper() != "BEGIN"]
+        self.assertEqual(invalid_primary, [], invalid_routed.describe())

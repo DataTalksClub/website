@@ -14,6 +14,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from accounts.home_dismissals import HOME_DISMISSAL_KEYS
+from accounts.models import User
 
 # The redirect is always a route name from this allowlist, never a
 # caller-supplied path: an arbitrary `next` here would be an open redirect on
@@ -36,6 +37,14 @@ def _course_return_path(request: HttpRequest) -> str:
     return path
 
 
+def _persist_home_dismissal(user: User, existing: dict[str, object], key: str) -> None:
+    """Persist ``key: True`` in ``user.home_dismissals`` with a single-statement UPDATE."""
+
+    dismissals = {**existing, key: True}
+    User.objects.filter(pk=user.pk).update(home_dismissals=dismissals)
+    user.home_dismissals = dismissals
+
+
 @login_required
 @require_POST
 def dismiss_home_item(request: HttpRequest) -> HttpResponse:
@@ -46,10 +55,7 @@ def dismiss_home_item(request: HttpRequest) -> HttpResponse:
     user = request.user
     existing = user.home_dismissals or {}
     if existing.get(key) is not True:
-        dismissals = dict(existing)
-        dismissals[key] = True
-        user.home_dismissals = dismissals
-        user.save(update_fields=["home_dismissals"])
+        _persist_home_dismissal(user, existing, key)
 
     target = request.POST.get("redirect_to", "home")
     if target not in REDIRECT_TARGETS:

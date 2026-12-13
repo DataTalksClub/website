@@ -371,6 +371,11 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # ``ensure_learner_profile`` and is re-read on the primary. The
         # member's own previous write pins them to the primary for 5 s.
         "account_settings",
+        # The home dismissal POST reads the session and the member from the
+        # standby before its single-statement ``UPDATE`` by ``pk`` on the
+        # primary; repeat or invalid POSTs perform 0 primary writes, and the
+        # member's own previous write pins them to the primary for 5 s.
+        "dismiss_home_item",
     }
 )
 
