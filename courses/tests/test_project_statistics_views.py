@@ -218,3 +218,69 @@ class ProjectStatisticsViewTestCase(TestCase):
             count=3,
         )
         self.assertContains(response, "10h")
+
+
+class ProjectStatisticsSpeedBudgetTests(TestCase):
+    """Query and cache-call budgets for the stats page (speed intake).
+
+    The anonymous page reads its cohort and project once (the shell reuses
+    the resolved cohort instead of re-reading it) and its statistics in a
+    single shared-cache round trip: the page dependency is what the lookup
+    read, not a second call.
+    """
+
+    def setUp(self):
+        self.client = Client()
+        self.admin_user = User.objects.create_user(
+            username="admin@test.com",
+            email="admin@test.com",
+            password="admin123",
+            is_staff=True,
+            is_superuser=True,
+        )
+        self.user = User.objects.create_user(**credentials)
+        self.course = Cohort.objects.create(
+            slug="test-course",
+            title="Test Course",
+            project_passing_score=10,
+        )
+        self.project = Project.objects.create(
+            course=self.course,
+            slug="test-project",
+            title="Test Project",
+            description="Test project description",
+            submission_due_date=timezone.now() + timedelta(days=1),
+            peer_review_due_date=timezone.now() + timedelta(days=2),
+            state=ProjectState.COMPLETED.value,
+        )
+
+    def _warm_stats_url(self):
+        case = ProjectStatisticsViewTestCase()
+        case.client, case.course, case.project, case.user = (
+            self.client,
+            self.course,
+            self.project,
+            self.user,
+        )
+        case.create_project_statistics_submission()
+        with patch_anonymous_statistics() as mock_calc:
+            case.mock_project_statistics(mock_calc)
+            self.assertEqual(self.client.get(case.project_statistics_url()).status_code, 200)
+            return case.project_statistics_url()
+
+    def test_warm_anonymous_stats_read_cohort_once_and_cache_once(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from test_support.cache_calls import count_cache_calls
+
+        url = self._warm_stats_url()
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        cohort_reads = [s for s in sql if 'WHERE ("courses_course_family"."slug"' in s]
+        self.assertEqual(len(cohort_reads), 1, sql)
+        stats_reads = [s for s in sql if '"courses_projectstatistics"' in s]
+        self.assertEqual(stats_reads, [], sql)
+        self.assertEqual(calls.total, 1, calls)

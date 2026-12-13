@@ -678,7 +678,8 @@
                     {% endwith %}
                   </td>
                   <td class="gallery-cell-words" data-label="Author">
-                    <a href="{% url 'cohort_leaderboard_score_breakdown' course_slug=submission.family.slug cohort_identifier=submission.cohort.identifier enrollment_id=submission.enrollment.id %}" rel="nofollow">
+                    {# Literal path, not {% url %}: this row renders up to 25 times a page and a reverse costs ~0.25 ms each (intake project-pages-speed). #}
+                    <a href="/courses/{{ submission.family.slug }}/{{ submission.cohort.identifier }}/leaderboard/{{ submission.enrollment.id }}/" rel="nofollow">
                       {{ submission.enrollment.public_display_name }}
                     </a>
                   </td>
@@ -727,7 +728,8 @@
                           {% elif submission.own %}
                             <span class="status-pill">Your project</span>
                           {% else %}
-                            <form method="post" action="{% url 'cohort_projects_eval_add' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug submission_id=submission.id %}" data-confirm-message="Are you sure you want to add this project to the list of projects you need to evaluate?">
+                            {# Literal path, not {% url %}: this form renders once per row (intake project-pages-speed). #}
+                            <form method="post" action="/courses/{{ course.course.slug }}/{{ course.identifier }}/project/{{ project.slug }}/eval/add/{{ submission.id }}/" data-confirm-message="Are you sure you want to add this project to the list of projects you need to evaluate?">
                               {% csrf_token %}
                               {% include "core/_button.html" with tag="button" type="submit" label="Review" variant="secondary" compact=True aria_label="Add to evaluation" %}
                             </form>

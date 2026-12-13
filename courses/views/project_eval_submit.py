@@ -229,6 +229,7 @@ def projects_eval_submit(
     project = get_object_or_404(
         Project, slug=project_slug, course=course
     )
+    request._resolved_cohort = course  # type: ignore[attr-defined]
     review = get_object_or_404(
         PeerReview.objects.select_related(
             "reviewer__student",

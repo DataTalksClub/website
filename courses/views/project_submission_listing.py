@@ -2,14 +2,17 @@ from typing import cast
 
 from django.contrib.auth import get_user_model
 from django.core.paginator import Page, Paginator
-from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models import Count, IntegerField, OuterRef, Subquery
+from django.db.models.functions import Coalesce
 
 from courses.models.cohort import resolve_leaderboard_display_name
 from courses.models.learner_profile import LearnerProfile
 from courses.models.project import (
+    PeerReview,
     PeerReviewState,
     ProjectState,
     ProjectSubmission,
+    ProjectVote,
 )
 from courses.views.project_submission_display import (
     ProjectSubmissionsDecorationData,
@@ -246,6 +249,27 @@ def project_submission_rows(project) -> list:
     return list(_project_submissions_queryset(project))
 
 
+def _count_subquery(model, link_field: str, **conditions):
+    """One scalar ``COUNT`` per outer submission, without joining the counted rows in.
+
+    The list query used to ``Count()`` votes and peer reviews over joins, which
+    multiplied every submission row by its reviews and votes and forced a
+    ``GROUP BY`` over the whole assignment before ``LIMIT`` could cut one page
+    (intake project-pages-speed: ~80 ms on the prod copy for 415 rows).  A
+    correlated subquery keeps the outer query one row per submission and runs
+    on the counted table's ``submission`` index only (~11 ms for the same rows).
+    """
+
+    counted = (
+        model.objects.filter(**{link_field: OuterRef("pk")}, **conditions)
+        .order_by()
+        .values(link_field)
+        .annotate(total=Count("pk"))
+        .values("total")
+    )
+    return Coalesce(Subquery(counted, output_field=IntegerField()), 0)
+
+
 def _project_submissions_queryset(project):
     submissions = ProjectSubmission.objects.filter(
         project=project,
@@ -257,11 +281,11 @@ def _project_submissions_queryset(project):
         "enrollment__student__learner_profile",
     )
     submissions = submissions.annotate(
-        vote_count=Count("votes", distinct=True),
-        review_count=Count(
-            "reviews_under_evaluation",
-            filter=Q(reviews_under_evaluation__state=PeerReviewState.SUBMITTED.value),
-            distinct=True,
+        vote_count=_count_subquery(ProjectVote, "submission"),
+        review_count=_count_subquery(
+            PeerReview,
+            "submission_under_evaluation",
+            state=PeerReviewState.SUBMITTED.value,
         ),
     )
 

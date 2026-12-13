@@ -175,3 +175,45 @@ class ProjectViewTestCase(ProjectViewTestBase):
             "Submission details",
             status_code=200,
         )
+
+
+class ProjectDetailSpeedBudgetTests(ProjectViewTestBase):
+    """Query, cache-call and render budgets for the detail page (speed intake).
+
+    The shell reuses the resolved cohort instead of re-reading it, and the
+    Markdown brief renders once per revision into the shared cache instead
+    of on every hit.
+    """
+
+    def test_anonymous_detail_reads_cohort_once(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.project_url())
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        cohort_reads = [s for s in sql if 'WHERE ("courses_course_family"."slug"' in s]
+        self.assertEqual(len(cohort_reads), 1, sql)
+
+    def test_project_description_renders_once_per_revision(self):
+        from unittest import mock
+
+        from courses.views import project_page_context
+
+        with mock.patch.object(
+            project_page_context,
+            "project_description_html",
+            wraps=project_page_context.project_description_html,
+        ) as rendered:
+            self.assertEqual(self.client.get(self.project_url()).status_code, 200)
+            self.assertEqual(self.client.get(self.project_url()).status_code, 200)
+        self.assertEqual(rendered.call_count, 1)
+
+    def test_revised_description_renders_again(self):
+        self.assertEqual(self.client.get(self.project_url()).status_code, 200)
+        self.project.description = "# Changed brief"
+        self.project.save()
+        response = self.client.get(self.project_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Changed brief", response.content.decode())

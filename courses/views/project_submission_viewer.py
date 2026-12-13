@@ -1,11 +1,7 @@
 from dataclasses import dataclass, field
 
-from courses.models.project import PeerReview, ProjectSubmission
-from courses.votes import (
-    PROJECT_VOTES_PER_PROJECT,
-    get_project_vote_counts,
-    get_voted_submission_ids,
-)
+from courses.models.project import PeerReview, ProjectSubmission, ProjectVote
+from courses.votes import PROJECT_VOTES_PER_PROJECT
 
 
 @dataclass
@@ -48,8 +44,26 @@ def project_viewer_state(project, course, user):
 
 
 def _project_viewer_vote_state(project, course, user):
-    voted_submission_ids = get_voted_submission_ids(user, course)
-    project_vote_counts = get_project_vote_counts(user, course)
+    if not user.is_authenticated:
+        return {
+            "voted_submission_ids": set(),
+            "project_vote_counts": {},
+            "project_votes_left": PROJECT_VOTES_PER_PROJECT,
+        }
+    # One read for both: the voted ids and the per-project counts derive from
+    # the same (submission, project) pairs, and the list page renders up to 25
+    # rows off them.  Two helpers in ``courses.votes`` keep serving the vote
+    # POST path, which needs only one half each.
+    pairs = list(
+        ProjectVote.objects.filter(
+            voter=user,
+            submission__project__course=course,
+        ).values_list("submission_id", "submission__project_id")
+    )
+    voted_submission_ids = {submission_id for submission_id, _ in pairs}
+    project_vote_counts: dict[int, int] = {}
+    for _, project_id in pairs:
+        project_vote_counts[project_id] = project_vote_counts.get(project_id, 0) + 1
     project_vote_count = project_vote_counts.get(project.id, 0)
     project_votes_left = max(
         PROJECT_VOTES_PER_PROJECT - project_vote_count,

@@ -33,17 +33,41 @@ def _anonymous_project_statistics(request, project):
     """Statistics for a signed-out visitor: no write, nothing sent to the primary.
 
     The rendered page joins the page cache, keyed on this cache's generation,
-    so the stored page is served only while the statistics are current.
+    so the stored page is served only while the statistics are current.  The
+    generation and the entry travel in one round trip: the dependency the page
+    keeps is exactly what the lookup read.
     """
 
+    cache = _PROJECT_STATS_CACHE
+    backend = cache._backend()
+    key = (project.pk, _savepoint_scope())
+    generation_key = cache._generation_key()
+    entry_key = cache._entry_key(key)
     try:
-        setattr(request, PAGE_DEPENDENCIES_ATTR, _PROJECT_STATS_CACHE.generation_dependency())
+        found = backend.get_many([generation_key, entry_key])
+    except Exception:  # A cache outage is a miss, never an error.
+        found = {}
+    dependency = {generation_key: found.get(generation_key)}
+    try:
+        setattr(request, PAGE_DEPENDENCIES_ATTR, dependency)
     except Exception:  # Unknown freshness: store nothing.
         setattr(request, PAGE_TTL_CAP_ATTR, 0)
-    return _PROJECT_STATS_CACHE.get_or_compute(
-        (project.pk, _savepoint_scope()),
-        lambda: stored_or_preview_project_statistics(project),
-    )
+        return stored_or_preview_project_statistics(project)
+    generation = found.get(generation_key) or ""
+    entry = found.get(entry_key)
+    if (
+        isinstance(entry, tuple)
+        and len(entry) == 3
+        and entry[0] == generation
+        and entry[1] == repr(key)
+    ):
+        return entry[2]
+    value = stored_or_preview_project_statistics(project)
+    try:
+        backend.set(entry_key, (generation, repr(key), value), cache.ttl_seconds)
+    except Exception:  # A cache outage must never fail the page.
+        pass
+    return value
 
 
 def _position(value, minimum, maximum):
@@ -106,6 +130,9 @@ def incomplete_project_statistics_response(request, course, project):
 def project_statistics(request, course_slug, project_slug, cohort_identifier=None):
     course = get_cohort_or_404(course_slug, cohort_identifier)
     project = get_object_or_404(Project, course=course, slug=project_slug)
+    # The shell's canonical-link context resolves the cohort from the request
+    # when it can, instead of re-reading it (1 SQL) for every stats render.
+    request._resolved_cohort = course  # type: ignore[attr-defined]
 
     if project.state != ProjectState.COMPLETED.value:
         return incomplete_project_statistics_response(

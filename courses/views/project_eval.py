@@ -87,6 +87,7 @@ def projects_eval_view(request, course_slug, project_slug, cohort_identifier=Non
     project = get_object_or_404(
         Project, course=course, slug=project_slug
     )
+    request._resolved_cohort = course  # type: ignore[attr-defined]
 
     user = request.user
     is_authenticated = user.is_authenticated

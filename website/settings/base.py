@@ -297,6 +297,22 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # submit is guarded the same way: its per-answer saves are
         # revision-checked UPDATEs and the submit re-reads the draft
         # (SELECT FOR UPDATE) and the submission on the primary.
+        # The project vote POST reads the shared scope and the submission
+        # before its first write, and its budget decision locks the project
+        # and recounts on the primary.  The peer-review add reads the
+        # session, cohort, project and both submissions before its
+        # get_or_create, which stays unique on (submission, reviewer); the
+        # submit and delete re-read their rows under lock on the primary
+        # (intake project-pages-speed).  The project submit POST itself stays
+        # on the primary: ``core.tests.test_db_router`` pins its path there.
+        "cohort_project_list",
+        "project_list",
+        "cohort_projects_eval_submit",
+        "projects_eval_submit",
+        "cohort_projects_eval_add",
+        "projects_eval_add",
+        "cohort_projects_eval_delete",
+        "projects_eval_delete",
         "update_timezone_preference",
         "google_login",
         "github_login",

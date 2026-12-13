@@ -258,6 +258,9 @@ def project_view(request, course_slug, project_slug, cohort_identifier=None):
         objects = project_page_objects(course_slug, project_slug, cohort_identifier)
         course = objects.course
         project = objects.project
+    # The shell's canonical-link context resolves the cohort from the request
+    # when it can, instead of re-reading it (1 SQL) for every project render.
+    request._resolved_cohort = course  # type: ignore[attr-defined]
 
     notice = practice_notice(request.user, course)
     if request.method == "POST":

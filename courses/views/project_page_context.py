@@ -1,10 +1,13 @@
+import hashlib
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 from community_base.coursework.deadlines import effective_deadline
 from django.utils import timezone
+from django.utils.safestring import mark_safe
 
 from accounts.services.timezones import format_user_datetime
+from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Enrollment, User
 from courses.models.project import (
     Project,
@@ -17,6 +20,34 @@ from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.project_description import project_description_html
 from courses.services.project_form_adapter import build_project_submission_form
 from courses.services.registration_campaigns import active_campaign_for_cohort
+from courses.views.homework_context import _savepoint_scope
+
+#: A project's rendered brief, shared across workers and viewers.  The brief
+#: is viewer-independent Markdown rendered on every project detail hit; a long
+#: brief costs milliseconds of CPU per render while its source changes only
+#: with a project write (which replaces the generation at once).  The key
+#: carries a digest of the rendered sources so an in-memory edit that has not
+#: been saved yet never reads another revision's HTML back (tests do this).
+_PROJECT_DESCRIPTION_CACHE: SharedTTLCache[tuple[str, tuple[str, ...]], str] = SharedTTLCache(
+    "courses.project_description_html",
+    ttl_seconds=3600.0,
+    invalidated_by_labels=frozenset({"courses.project"}),
+)
+
+
+def cached_project_description_html(project: Project):
+    """The project's brief as sanitized HTML, rendered at most once per revision."""
+
+    if project.pk is None:
+        return project_description_html(project)
+    digest = hashlib.sha256(
+        f"{project.description or ''}\x1f{project.instructions_url or ''}".encode()
+    ).hexdigest()[:16]
+    rendered = _PROJECT_DESCRIPTION_CACHE.get_or_compute(
+        (f"{project.pk}:{digest}", _savepoint_scope()),
+        lambda: str(project_description_html(project)),
+    )
+    return mark_safe(rendered)
 
 
 @dataclass(frozen=True)
@@ -42,7 +73,7 @@ def project_build_context(
         user_details = ProjectContextUserDetails(None, None, None)
     disable_learning_in_public = learning_in_public_disabled(user_details.enrollment)
 
-    description_html = project_description_html(project)
+    description_html = cached_project_description_html(project)
 
     return {
         "course": course,

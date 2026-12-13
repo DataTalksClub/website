@@ -91,6 +91,7 @@ def projects_eval_add(
     project = get_object_or_404(
         Project, course=course, slug=project_slug
     )
+    request._resolved_cohort = course  # type: ignore[attr-defined]
     result = _create_optional_peer_review_if_allowed(
         course,
         project,
@@ -134,6 +135,7 @@ def projects_eval_delete(
     project = get_object_or_404(
         Project, course=course, slug=project_slug
     )
+    request._resolved_cohort = course  # type: ignore[attr-defined]
 
     user = request.user
 

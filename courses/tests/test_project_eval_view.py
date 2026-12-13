@@ -257,3 +257,11 @@ class ProjectEvaluationViewTestCase(ProjectEvaluationTestBase):
             "Submission details",
             status_code=200,
         )
+
+    def test_eval_review_links_match_reverse_without_reversing(self):
+        # The per-review links are literal paths (no {% url %} per row);
+        # they must keep matching the named route (speed intake).
+        response = self.get_authenticated_eval_view()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.eval_submit_url())
