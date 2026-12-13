@@ -213,9 +213,10 @@ class SignInRoundTripBudgetTests(TransactionTestCase):
             )
 
         self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
-        # One transaction remains: the shared, serialized login rate limiter.
-        self.assertEqual(trips.commits, 1, trips.statements)
-        self.assertLessEqual(trips.total, 16, trips.statements)
+        # Shared login rate limiter runs in Redis/management_rate cache: zero
+        # transactions and only user/email reads plus the session write.
+        self.assertEqual(trips.commits, 0, trips.statements)
+        self.assertLessEqual(trips.total, 6, trips.statements)
         # One session write: the new row with its final data (intake 921b7eb3).
         session_statements = [sql for sql in trips.statements if "django_session" in sql]
         self.assertEqual(len(session_statements), 1, session_statements)

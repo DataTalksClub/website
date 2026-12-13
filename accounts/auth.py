@@ -502,6 +502,7 @@ def _activate_verified_identity(
     stamp_login: bool = False,
     browser_timezone: str = "",
     unclaimed_password_signup: bool | None = None,
+    preloaded: bool = False,
 ) -> Any:
     # The identity columns now live on the identity row, so the old
     # single-row compare-and-swap becomes two guarded updates inside one
@@ -518,13 +519,21 @@ def _activate_verified_identity(
     # empty ``last_login`` is part of that decision.  Likewise the caller
     # runs ``_has_unresolved_email_collision`` on the standby first: a race
     # that slips between that read and the guarded updates below fails
-    # closed, through the re-read state check here and the conditional
-    # unique constraint ``accounts_active_normalized_email_unique`` on the
-    # identity UPDATE.  The returned account is the row read here with the
-    # written values, not a second SELECT.
+    # closed, through the state check here, the compare-and-swap ``WHERE``
+    # clauses on both UPDATEs, and the conditional unique constraint
+    # ``accounts_active_normalized_email_unique`` on the identity UPDATE.
+    # When ``preloaded=True`` and the caller already fetched ``user`` with
+    # its ``identity`` row on the standby, skip the redundant primary SELECT
+    # and let the CAS UPDATEs verify freshness directly.  The returned
+    # account is the row with the written values, not a second SELECT.
     with transaction.atomic():
-        current = User.objects.select_related("identity").get(pk=user.pk)
-        current_state = identity_state_row(current)
+        preloaded_state = identity_state_row(user) if preloaded else None
+        if preloaded and preloaded_state is not None:
+            current = user
+            current_state = preloaded_state
+        else:
+            current = User.objects.select_related("identity").get(pk=user.pk)
+            current_state = identity_state_row(current)
         if current_state is not None and current_state.identity_state in {
             IdentityState.States.ABSORBED,
             IdentityState.States.QUARANTINED,
@@ -698,6 +707,14 @@ def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
     uid = getattr(account, "uid", "")
     if not provider or not uid:
         return True
+    # Returning sign-ins already annotated this exact EXISTS probe onto the
+    # SocialAccount lookup when ``user`` was not absorbed into another survivor.
+    if (
+        account is not None
+        and getattr(account, "user_id", None) == user.pk
+        and hasattr(account, "_dtc_has_provider_uid_conflict")
+    ):
+        return bool(account._dtc_has_provider_uid_conflict)
     # One indexed probe: does this account hold another identity at the
     # provider?  The other direction -- this provider identity held by another
     # account -- needs no query: (provider, uid) is unique, and the lookup
@@ -1208,9 +1225,15 @@ def _lookup_by_socialaccount(self: SocialLogin) -> bool:
     """
 
     assert not self.is_existing  # nosec
+    sibling_account = SocialAccount.objects.filter(
+        provider=OuterRef("provider"),
+        user_id=OuterRef("user_id"),
+    ).exclude(uid=OuterRef("uid"))
     try:
-        account = SocialAccount.objects.select_related("user", "user__identity").get(
-            provider=self.account.provider, uid=self.account.uid
+        account = (
+            SocialAccount.objects.select_related("user", "user__identity")
+            .annotate(_dtc_has_provider_uid_conflict=Exists(sibling_account))
+            .get(provider=self.account.provider, uid=self.account.uid)
         )
     except SocialAccount.DoesNotExist:
         return False
@@ -1560,6 +1583,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 stamp_login=True,
                 browser_timezone=browser_timezone_name(request) if request else "",
                 unclaimed_password_signup=unclaimed_password_signup,
+                preloaded=True,
             )
         except IntegrityError:
             if linked:

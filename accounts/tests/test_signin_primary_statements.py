@@ -34,7 +34,7 @@ from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.signals import social_account_added
 from django.contrib.auth.signals import user_logged_in
 from django.contrib.sessions.models import Session
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.db.models.signals import post_save
 from django.test import Client, TransactionTestCase
 
@@ -55,7 +55,7 @@ from course_management.observability.events import event_schema_version
 
 #: AC3 budgets minus production's LSN read.
 SIGNUP_PRIMARY = 7 - 1
-FIRST_LINK_PRIMARY = 9 - 1
+FIRST_LINK_PRIMARY = 8 - 1
 #: Without data-modifying ``WITH`` (SQLite) the deferred session write is the
 #: insert, the old row's delete and the UserSession insert in turn.
 SEQUENTIAL_EXTRA = 2
@@ -104,6 +104,7 @@ def _budget(primary_budget: int) -> int:
 class _SignInCase(TransactionTestCase):
     def setUp(self) -> None:
         cache.clear()
+        caches["management_rate"].clear()
         _sign_in_apps()
         # One sign-up warms the per-process provider-app and settings caches.
         warm = Client()
@@ -226,6 +227,71 @@ class SessionCycleTests(_SignInCase):
             self.assertEqual(len(writes), 1, routed.describe())
             self.assertIn("last_login", writes[0])
             self.assertFalse(_last_login_updates(routed), routed.describe())
+        # Shared rate counter runs in Redis/cache: no APIRate* SQL and no
+        # early primary-pinning of the user/email lookups.
+        self.assertFalse(
+            [sql for sql in routed.primary if "management_auth_api" in sql],
+            routed.describe(),
+        )
+        self.assertFalse(
+            [sql for sql in routed.primary if sql.startswith('SELECT "accounts_user"')],
+            routed.describe(),
+        )
+
+    def test_password_login_invalid_and_throttled_run_zero_primary_sql(self) -> None:
+        user = User.objects.create_user(
+            username="pw-invalid-921b",
+            email="pw-invalid-921b@example.invalid",
+            password=PASSWORD,
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        client = Client()
+        client.get("/accounts/login/")
+        with _caught_up_routing() as routed:
+            response = client.post(
+                "/accounts/login/",
+                {"login": "pw-invalid-921b@example.invalid", "password": "wrong-password"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(routed.primary, [], routed.describe())
+
+        # Exhaust the remaining 9 attempts in the 1-minute window; the 11th is 429 with 0 SQL.
+        for _ in range(9):
+            client.post(
+                "/accounts/login/",
+                {"login": "pw-invalid-921b@example.invalid", "password": "wrong-password"},
+            )
+        with _caught_up_routing() as routed:
+            throttled = client.post(
+                "/accounts/login/",
+                {"login": "pw-invalid-921b@example.invalid", "password": "wrong-password"},
+            )
+        self.assertEqual(throttled.status_code, 429)
+        self.assertEqual(routed.primary, [], routed.describe())
+
+    def test_password_login_falls_back_to_db_rate_limit_when_cache_unavailable(self) -> None:
+        from management_auth import rate_counters
+        from management_auth.models import APIRateAdmission
+
+        client = Client()
+        client.get("/accounts/login/")
+        with patch.object(
+            rate_counters,
+            "reserve",
+            side_effect=rate_counters.CounterUnavailable("redis down"),
+        ):
+            for _ in range(10):
+                response = client.post(
+                    "/accounts/login/",
+                    {"login": "fallback-921b@example.invalid", "password": "wrong-password"},
+                )
+                self.assertEqual(response.status_code, 200)
+            limited = client.post(
+                "/accounts/login/",
+                {"login": "fallback-921b@example.invalid", "password": "wrong-password"},
+            )
+        self.assertEqual(limited.status_code, 429)
+        self.assertEqual(APIRateAdmission.objects.count(), 10)
 
     def test_sessions_are_listed_and_revoked_through_user_session_rows(self) -> None:
         """Sign-out everywhere (first link, password rehash) finds every new session."""
