@@ -369,6 +369,9 @@ def spelled_count(value: int) -> str:
     return str(value)
 
 
+_BERLIN_TZ = ZoneInfo("Europe/Berlin")
+
+
 def event_time_display(starts_at: str) -> str:
     """Render an event start the way the design writes it: weekday, date, then time.
 
@@ -377,7 +380,7 @@ def event_time_display(starts_at: str) -> str:
     without changing those surfaces.
     """
 
-    local = datetime.fromisoformat(starts_at).astimezone(ZoneInfo("Europe/Berlin"))
+    local = datetime.fromisoformat(starts_at).astimezone(_BERLIN_TZ)
     return f"{local:%a}, {local:%b} {local.day}, {local:%Y} \u00b7 {local:%H:%M %Z}"
 
 

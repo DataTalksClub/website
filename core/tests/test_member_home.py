@@ -1213,3 +1213,28 @@ class AboutYouPageTests(TestCase):
         self.member.refresh_from_db()
         self.assertEqual(_profile_of(self.member).country, "United Kingdom")
         self.assertEqual(_profile_of(self.member).registration_role, "data_engineer")
+
+    def test_warm_member_home_cache_and_sql_budget(self):
+        """Signed-in warm GET / stays within tight SQL and cache-op budgets."""
+        from django.test import override_settings
+
+        from test_support.cache_calls import count_cache_calls
+
+        with override_settings(
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "member-warm-def",
+                },
+                "anonymous_pages": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "member-warm-anon",
+                },
+            }
+        ):
+            self.client.force_login(self.member)
+            self.client.get(reverse("home"))
+            with self.assertNumQueries(2), count_cache_calls() as cc:
+                response = self.client.get(reverse("home"))
+            self.assertEqual(response.status_code, 200)
+            self.assertLessEqual(cc.total, 2, cc)

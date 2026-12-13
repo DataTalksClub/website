@@ -47,6 +47,7 @@ from core.home_content import (
 )
 from core.navigation import group_primary_navigation, public_primary_navigation
 from core.newsletter import newsletter_outcome, queue_newsletter_subscription
+from core.shared_public_cache import SHARED_PUBLIC_CACHE_TTL_SECONDS, shared_public_value
 from core.site_settings import public_announcement
 from core.sponsors import public_home_sponsors, public_sponsors, public_supporter_history
 from courses.services.member_home import member_home_context
@@ -216,25 +217,11 @@ def _attach_member_home_paths(context: dict) -> None:
         )
 
 
-@require_safe
-def home(request: HttpRequest):
-    if request.user.is_authenticated:
-        # The member home (`_docs/design/specs/signed-in-home.md`).  No
-        # redirect: `/` branches on authentication in one view, and the
-        # authenticated branch never touches the CDN's anonymous cache
-        # (`core.middleware.ResponsePolicyMiddleware` already forces
-        # `Cache-Control: private, no-store` on every credential-bearing
-        # request, `/` included).
-        context = member_home_context(request)
-        _attach_member_home_paths(context)
-        return render(request, "core/member_home.html", context)
-    events_unavailable = False
-    try:
+def _build_anon_home_bundle(*, events: EventGroups | None = None) -> dict[str, Any]:
+    """Assemble the public homepage data bundle for shared public caching."""
+
+    if events is None:
         events = event_groups()
-    except OperationalError:
-        # The anonymous homepage is also the container's rendered liveness probe.
-        events = EventGroups(upcoming=(), recent=())
-        events_unavailable = True
     catalog = course_catalog()
     # An empty catalogue is a normal state, not a failure: content arrives by
     # ingest, and a database that has not been ingested yet still has a homepage.
@@ -259,34 +246,64 @@ def home(request: HttpRequest):
     # (``/about``): nothing when no record is published or the database is unreachable.
     tour_content = homepage_tour_page()
     podcast_card = hub_episode(podcast) if podcast else None
+    return {
+        "upcoming_events": upcoming,
+        "recent_events": events.recent[:1],
+        "featured_syllabus_path": featured_syllabus_path,
+        "featured_catalog_entry": featured_entry,
+        "featured_cohort_format": featured_entry.delivery_format if featured_entry else "",
+        "featured_cohort_summary": featured_entry.promo_summary if featured_entry else "",
+        "featured_build_items": featured_entry.build_items if featured_entry else (),
+        "catalog_courses": course_band(catalog, featured_entry),
+        "course_family_count": len(catalog),
+        "course_family_word": spelled_count(len(catalog)),
+        "member_stories": homepage_testimonials(),
+        "article": article,
+        "article_dateline": article_dateline(article) if article else "",
+        "podcast": podcast_card,
+        "wiki_topics": wiki_topics(),
+        "counts": catalogue.collection_counts(),
+        "sponsors": public_home_sponsors(),
+        "tour_content": tour_content,
+    }
+
+
+@require_safe
+def home(request: HttpRequest):
+    if request.user.is_authenticated:
+        # The member home (`_docs/design/specs/signed-in-home.md`).  No
+        # redirect: `/` branches on authentication in one view, and the
+        # authenticated branch never touches the CDN's anonymous cache
+        # (`core.middleware.ResponsePolicyMiddleware` already forces
+        # `Cache-Control: private, no-store` on every credential-bearing
+        # request, `/` included).
+        context = member_home_context(request)
+        _attach_member_home_paths(context)
+        return render(request, "core/member_home.html", context)
+    events_unavailable = False
+    try:
+        bundle = shared_public_value(
+            "home-anon-bundle",
+            _build_anon_home_bundle,
+            bucket=timezone.localtime().strftime("%Y-%m-%d-%H"),
+            ttl=SHARED_PUBLIC_CACHE_TTL_SECONDS,
+        )
+    except OperationalError:
+        # The anonymous homepage is also the container's rendered liveness probe.
+        events_unavailable = True
+        bundle = _build_anon_home_bundle(events=EventGroups(upcoming=(), recent=()))
+    podcast_card = bundle["podcast"]
     response = render(
         request,
         "core/home.html",
         {
+            **bundle,
             "canonical_url": "https://datatalks.club/",
             "hide_academy_cta": True,
             "hide_tour_cta": True,
-            "upcoming_events": upcoming,
-            "recent_events": events.recent[:1],
-            "featured_syllabus_path": featured_syllabus_path,
-            "featured_catalog_entry": featured_entry,
-            "featured_cohort_format": featured_entry.delivery_format if featured_entry else "",
-            "featured_cohort_summary": featured_entry.promo_summary if featured_entry else "",
-            "featured_build_items": featured_entry.build_items if featured_entry else (),
-            "catalog_courses": course_band(catalog, featured_entry),
-            "course_family_count": len(catalog),
-            "course_family_word": spelled_count(len(catalog)),
-            "member_stories": homepage_testimonials(),
-            "article": article,
-            "article_dateline": article_dateline(article) if article else "",
-            "podcast": podcast_card,
             "podcast_is_stale": bool(
                 podcast_card and podcast_is_stale(podcast_card.date, timezone.localdate())
             ),
-            "wiki_topics": wiki_topics(),
-            "counts": catalogue.collection_counts(),
-            "sponsors": public_home_sponsors(),
-            "tour_content": tour_content,
             "home_stages": HOME_STAGES,
         },
     )

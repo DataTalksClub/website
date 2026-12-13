@@ -656,7 +656,7 @@ _PUBLIC_SPONSORS_CACHE: MonotonicTTLCache[
 def resolve_public_sponsors(
     placement: str = SPONSOR_PLACEMENT_EVENTS_HUB,
     *,
-    using: str = "default",
+    using: str | None = None,
     require_featured_on_home: bool = False,
 ) -> tuple[JsonObject, ...]:
     """Return enabled active sponsors for one placement in position order.
@@ -669,18 +669,28 @@ def resolve_public_sponsors(
     if placement not in SPONSOR_PLACEMENTS:
         raise InvalidSponsor("sponsor placement is invalid")
 
-    from django.db import connections
+    from django.db import connections, router
 
-    savepoints = tuple(getattr(connections[using], "savepoint_ids", ()) or ())
+    read_db = using if using is not None else router.db_for_read(SponsorPlacementAssignment)
+    savepoints = tuple(getattr(connections[read_db], "savepoint_ids", ()) or ())
 
     def _load() -> tuple[JsonObject, ...]:
+        base_qs = (
+            SponsorPlacementAssignment.objects
+            if using is None
+            else SponsorPlacementAssignment.objects.using(using)
+        )
+        prefetch_qs = (
+            SponsorPlacementAssignment.objects
+            if using is None
+            else SponsorPlacementAssignment.objects.using(using)
+        )
         queryset = (
-            SponsorPlacementAssignment.objects.using(using)
-            .select_related("sponsor")
+            base_qs.select_related("sponsor")
             .prefetch_related(
                 Prefetch(
                     "sponsor__assignments",
-                    queryset=SponsorPlacementAssignment.objects.using(using).order_by(
+                    queryset=prefetch_qs.order_by(
                         "placement_key",
                         "position",
                         "id",
@@ -718,12 +728,12 @@ def resolve_public_sponsors(
         return tuple(resolved)
 
     return _PUBLIC_SPONSORS_CACHE.get_or_compute(
-        (placement, using, require_featured_on_home, savepoints),
+        (placement, read_db, require_featured_on_home, savepoints),
         _load,
     )
 
 
-def public_events_hub_sponsors(*, using: str = "default") -> tuple[JsonObject, ...]:
+def public_events_hub_sponsors(*, using: str | None = None) -> tuple[JsonObject, ...]:
     """Fail closed to no public sponsor section when resolution is unavailable."""
 
     try:
@@ -736,7 +746,7 @@ def public_events_hub_sponsors(*, using: str = "default") -> tuple[JsonObject, .
         return ()
 
 
-def public_sponsors(*, using: str = "default") -> tuple[JsonObject, ...]:
+def public_sponsors(*, using: str | None = None) -> tuple[JsonObject, ...]:
     """Return the full public-directory featured band: ``/sponsors`` and ``/about``.
 
     Every enabled, active sponsor in the ``public_directory`` placement, not
@@ -755,7 +765,7 @@ def public_sponsors(*, using: str = "default") -> tuple[JsonObject, ...]:
         return ()
 
 
-def public_home_sponsors(*, using: str = "default") -> tuple[JsonObject, ...]:
+def public_home_sponsors(*, using: str | None = None) -> tuple[JsonObject, ...]:
     """Return the homepage teaser: the current, long-term ``featured_on_home`` sponsors.
 
     A strict subset of :func:`public_sponsors` -- same placement, same
@@ -777,7 +787,7 @@ def public_home_sponsors(*, using: str = "default") -> tuple[JsonObject, ...]:
         return ()
 
 
-def public_supporter_history(*, using: str = "default") -> tuple[str, ...]:
+def public_supporter_history(*, using: str | None = None) -> tuple[str, ...]:
     """Every organization ever thanked publicly, active or archived, by name.
 
     ``/sponsors`` carries a second band beneath the featured directory: "With
@@ -797,9 +807,9 @@ def public_supporter_history(*, using: str = "default") -> tuple[str, ...]:
     """
 
     try:
+        qs = Sponsor.objects if using is None else Sponsor.objects.using(using)
         return tuple(
-            Sponsor.objects.using(using)
-            .filter(lifecycle__in=(Sponsor.Lifecycle.ACTIVE, Sponsor.Lifecycle.ARCHIVED))
+            qs.filter(lifecycle__in=(Sponsor.Lifecycle.ACTIVE, Sponsor.Lifecycle.ARCHIVED))
             .order_by(Lower("name"))
             .values_list("name", flat=True)
         )

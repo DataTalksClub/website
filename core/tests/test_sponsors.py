@@ -502,3 +502,29 @@ class SponsorConcurrencyTests(TransactionTestCase):
             1,
         )
         self.assertEqual(Sponsor.objects.get().revision, 2)
+
+
+class SponsorReadRouterTests(TestCase):
+    def test_public_sponsor_readers_consult_read_router_when_using_omitted(self) -> None:
+        from core.sponsors import _PUBLIC_SPONSORS_CACHE, public_supporter_history
+
+        _PUBLIC_SPONSORS_CACHE.clear()
+        with mock.patch("django.db.router.db_for_read", return_value="default") as db_for_read:
+            self.assertEqual(public_home_sponsors(), ())
+            self.assertEqual(public_sponsors(), ())
+            self.assertEqual(public_events_hub_sponsors(), ())
+            self.assertEqual(public_supporter_history(), ())
+        self.assertGreaterEqual(db_for_read.call_count, 4)
+
+    def test_public_sponsor_readers_honor_explicit_using_default(self) -> None:
+        from core.sponsors import _PUBLIC_SPONSORS_CACHE, public_supporter_history
+
+        _PUBLIC_SPONSORS_CACHE.clear()
+        with mock.patch(
+            "django.db.router.db_for_read",
+            side_effect=AssertionError("explicit using='default' should not call db_for_read"),
+        ):
+            self.assertEqual(public_home_sponsors(using="default"), ())
+            self.assertEqual(public_sponsors(using="default"), ())
+            self.assertEqual(public_events_hub_sponsors(using="default"), ())
+            self.assertEqual(public_supporter_history(using="default"), ())

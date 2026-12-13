@@ -2060,3 +2060,147 @@ class SignedInHomeBudgetTests(TestCase):
                 pathlib.Path(__file__).resolve().parents[2] / "templates" / "core" / name
             ).read_text(encoding="utf-8")
             self.assertNotIn("{% url", source, name)
+
+
+class HomeAnonBundleCacheTests(TestCase):
+    """Stamp-keyed shared public cache for the anonymous homepage data bundle."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        build_reviewed_catalog()
+
+    def test_anon_home_miss_and_session_bypass_serve_warm_bundle_with_zero_sql(self) -> None:
+        from django.core.cache import caches
+
+        from core.sponsors import _PUBLIC_SPONSORS_CACHE
+
+        with override_settings(
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "home-bundle-def",
+                },
+                "anonymous_pages": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "home-bundle-anon",
+                },
+            },
+            ANONYMOUS_PAGE_CACHE_ENABLED=True,
+        ):
+            caches["default"].clear()
+            caches["anonymous_pages"].clear()
+            _PUBLIC_SPONSORS_CACHE.clear()
+
+            # Cold miss populates the shared home-anon-bundle and the rendered page.
+            cold = self.client.get(reverse("home"))
+            self.assertEqual(cold.status_code, 200)
+
+            # Session cookie bypasses the rendered page cache, but still hits the
+            # stamp-keyed shared public bundle with zero view/home SQL (only
+            # SessionMiddleware's 1 session lookup).
+            self.client.cookies["sessionid"] = "anon-session-bypass"
+            with self.assertNumQueries(1), count_cache_calls() as cc:
+                bypass = self.client.get(reverse("home"))
+            self.assertEqual(bypass.status_code, 200)
+            self.assertLessEqual(cc.total, 4, cc)
+
+            # Clearing only the rendered page entry (leaving home-anon-bundle warm)
+            # also serves an anonymous page-cache miss with zero primary SQL.
+            self.client.cookies.pop("sessionid", None)
+            anon_cache = caches["anonymous_pages"]
+            for raw_key in list(getattr(anon_cache, "_cache", {}).keys()):
+                if ":core.views.home:" in raw_key or ":anon-page:zzz-stale-pending" in raw_key:
+                    anon_cache.delete(raw_key.split(":", 2)[2])
+            with self.assertNumQueries(0), count_cache_calls() as cc:
+                miss = self.client.get(reverse("home"))
+            self.assertEqual(miss.status_code, 200)
+            self.assertLessEqual(cc.total, 4, cc)
+
+    def test_anon_home_bundle_invalidates_on_sponsor_write(self) -> None:
+        import uuid
+
+        from django.core.cache import caches
+
+        from core.sponsors import (
+            _PUBLIC_SPONSORS_CACHE,
+            SPONSOR_PLACEMENT_PUBLIC_DIRECTORY,
+            create_sponsor,
+            update_sponsor,
+        )
+
+        created = create_sponsor(
+            payload={
+                "key": "bundle-partner",
+                "lifecycle": "active",
+                "name": "Bundle Partner Before",
+                "url": "https://example.com/bundle",
+                "tagline": "Before tagline",
+                "description": "Before description",
+                "logo_asset_key": "sponsors/bundle-partner.svg",
+                "featured_on_home": True,
+                "assignments": [
+                    {
+                        "placement": SPONSOR_PLACEMENT_PUBLIC_DIRECTORY,
+                        "position": 1,
+                        "enabled": True,
+                    }
+                ],
+            },
+            source="studio",
+            idempotency_key=str(uuid.uuid4()),
+            actor_ref="user:1",
+        )
+
+        with override_settings(
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "home-inv-def",
+                },
+                "anonymous_pages": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "home-inv-anon",
+                },
+            },
+            ANONYMOUS_PAGE_CACHE_ENABLED=True,
+        ):
+            caches["default"].clear()
+            caches["anonymous_pages"].clear()
+            _PUBLIC_SPONSORS_CACHE.clear()
+
+            self.client.cookies["sessionid"] = "anon-session-bypass"
+            first = self.client.get(reverse("home"))
+            self.assertContains(first, "Bundle Partner Before")
+
+            with self.captureOnCommitCallbacks(execute=True):
+                update_sponsor(
+                    sponsor_id=created.sponsor["id"],
+                    payload={
+                        "lifecycle": "active",
+                        "name": "Bundle Partner After",
+                        "url": "https://example.com/bundle",
+                        "tagline": "Before tagline",
+                        "description": "Before description",
+                        "logo_asset_key": "sponsors/bundle-partner.svg",
+                        "featured_on_home": True,
+                        "assignments": [
+                            {
+                                "placement": SPONSOR_PLACEMENT_PUBLIC_DIRECTORY,
+                                "position": 1,
+                                "enabled": True,
+                            }
+                        ],
+                    },
+                    expected_revision=created.sponsor["revision"],
+                    source="studio",
+                    idempotency_key=str(uuid.uuid4()),
+                    actor_ref="user:1",
+                )
+
+            anon_cache = caches["anonymous_pages"]
+            for raw_key in list(getattr(anon_cache, "_cache", {}).keys()):
+                if ":core.views.home:" in raw_key or ":anon-page:zzz-stale-pending" in raw_key:
+                    anon_cache.delete(raw_key.split(":", 2)[2])
+
+            second = self.client.get(reverse("home"))
+            self.assertContains(second, "Bundle Partner After")
