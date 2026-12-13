@@ -32,12 +32,13 @@ from typing import Any
 
 from community_base.events.models import Event
 from community_base.kernel.services import ServiceContext
-from django.db import transaction
+from django.conf import settings
+from django.db import connections, transaction
 from django.urls import reverse
 from django.utils import timezone
 
 from core.mail_context import site_url
-from events.lifecycle import has_ended, is_published
+from events.lifecycle import PUBLISHED_STATUSES, has_ended, is_published
 
 from . import dapier
 from .dapier import DapierError
@@ -503,12 +504,53 @@ def _cleanup(row: EventLivestream) -> None:
     row.prepared_for_start = row.prepared_at = None
 
 
+def _precheck_db() -> str:
+    """Use the local standby for read-only prechecks outside a transaction.
+
+    Inside ``POST /internal/jobs/run``, ``community_base.jobs.ingress`` has
+    already written to ``cb_jobs_jobintent`` on ``default``, which sets
+    ``core.db_router._wrote_in_request`` and makes ``replica_reads()`` inert.
+    Explicitly routing read-only idle prechecks to ``replica`` when outside an
+    atomic block keeps idle per-minute ticks at zero handler primary SQL.
+    """
+
+    if "replica" in settings.DATABASES and not connections["default"].in_atomic_block:
+        return "replica"
+    return "default"
+
+
+def _row_snapshot(row: EventLivestream) -> tuple[Any, ...]:
+    return (
+        row.state,
+        row.mode,
+        row.zoom_meeting_id,
+        row.zoom_meeting_created,
+        row.broadcast_id,
+        row.stream_id,
+        row.watch_url,
+        row.studio_url,
+        row.prepared_for_start,
+        row.prepared_at,
+        row.started_at,
+        row.live_at,
+        row.sent_at,
+        row.published_ref,
+        row.provider_ready,
+        row.attempts,
+        row.next_attempt_at,
+        row.last_error_code,
+        row.last_error_message,
+        row.last_error_at,
+    )
+
+
 def advance(row: EventLivestream, now: datetime) -> None:
     """Move one row as far as the clock and the providers allow; persist ids each step."""
 
     event = row.event
     if row.next_attempt_at and now < row.next_attempt_at:
         return
+    before = _row_snapshot(row)
     try:
         if row.mode == Mode.OFF or not is_published(event):
             target = State.OFF if row.mode == Mode.OFF else State.CANCELLED
@@ -561,12 +603,16 @@ def advance(row: EventLivestream, now: datetime) -> None:
     except DapierError as error:
         _record_error(row, error, now)
     finally:
-        row.save()
+        if _row_snapshot(row) != before:
+            row.save()
 
 
-def due_rows(now: datetime):
+def due_rows(now: datetime, *, using: str | None = None):
+    qs = EventLivestream.objects.all()
+    if using is not None:
+        qs = qs.using(using)
     return (
-        EventLivestream.objects.select_related("event")
+        qs.select_related("event")
         .filter(
             event__start_datetime__gte=now - HORIZON_PAST,
             event__start_datetime__lte=now + HORIZON_FUTURE,
@@ -574,6 +620,14 @@ def due_rows(now: datetime):
         .exclude(state__in=(State.SENT, State.FINISHED))
         .exclude(mode=Mode.OFF, broadcast_id="", stream_id="", state=State.OFF)
         .exclude(mode=Mode.MANUAL, state=State.MANUAL)
+        .exclude(
+            mode=Mode.AUTO,
+            state=State.WAITING,
+            broadcast_id="",
+            event__status__in=PUBLISHED_STATUSES,
+            event__start_datetime__gt=now + PREPARE_LEAD,
+        )
+        .exclude(next_attempt_at__gt=now)
         .order_by("event__start_datetime")
     )
 
@@ -582,8 +636,11 @@ def reconcile_due(now: datetime | None = None) -> int:
     """Advance every due row, each under its own row lock."""
 
     now = now or timezone.now()
+    pks = list(due_rows(now, using=_precheck_db()).values_list("pk", flat=True)[:200])
+    if not pks:
+        return 0
     advanced = 0
-    for pk in list(due_rows(now).values_list("pk", flat=True)[:200]):
+    for pk in pks:
         with transaction.atomic():
             row = (
                 EventLivestream.objects.select_for_update(skip_locked=True)

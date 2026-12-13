@@ -1,7 +1,8 @@
 import statistics
 from functools import partial
 
-from django.db import transaction
+from django.conf import settings
+from django.db import connections, transaction
 from django.db.models import F
 
 from core.ttl_cache import invalidate_ttl_caches_for_model
@@ -18,7 +19,6 @@ from .models.project import (
     ProjectStatistics,
     ProjectSubmission,
 )
-
 
 HOMEWORK_STAT_FIELDS = [
     "questions_score",
@@ -101,13 +101,9 @@ def _persist_field_stats(stats, calculated_stats, fields):
 
 def calculate_raw_homework_statistics(homework):
     # Single query to get all the fields we need, avoiding the N+1 problem
-    submission_rows = Submission.objects.filter(homework=homework).values(
-        *HOMEWORK_STAT_FIELDS
-    )
+    submission_rows = Submission.objects.filter(homework=homework).values(*HOMEWORK_STAT_FIELDS)
     submissions_data = list(submission_rows)
-    return _calculate_field_distributions(
-        submissions_data, HOMEWORK_STAT_FIELDS
-    )
+    return _calculate_field_distributions(submissions_data, HOMEWORK_STAT_FIELDS)
 
 
 def _stats_are_stale(stats, submissions):
@@ -162,9 +158,7 @@ def homework_statistics_preview(homework):
     # for the write database.
     stats = HomeworkStatistics(homework_id=homework.pk)
     HomeworkStatistics.homework.field.set_cached_value(stats, homework)
-    _persist_field_stats(
-        stats, calculate_raw_homework_statistics(homework), HOMEWORK_STAT_FIELDS
-    )
+    _persist_field_stats(stats, calculate_raw_homework_statistics(homework), HOMEWORK_STAT_FIELDS)
     return stats
 
 
@@ -188,10 +182,18 @@ def homeworks_needing_statistics():
     )
 
 
+def _precheck_db() -> str:
+    """Use the local standby for read-only prechecks outside a transaction."""
+
+    if "replica" in settings.DATABASES and not connections["default"].in_atomic_block:
+        return "replica"
+    return "default"
+
+
 def backfill_homework_statistics(limit=BACKFILL_LIMIT):
     """Store the missing or stale statistics rows; return how many were written."""
     written = 0
-    for homework in list(homeworks_needing_statistics()[:limit]):
+    for homework in list(homeworks_needing_statistics().using(_precheck_db())[:limit]):
         calculate_homework_statistics(homework, force=False)
         written += 1
     return written
@@ -199,15 +201,9 @@ def backfill_homework_statistics(limit=BACKFILL_LIMIT):
 
 def calculate_raw_project_statistics(project):
     # Single query to get all the fields we need, avoiding the N+1 problem
-    submission_rows = ProjectSubmission.objects.filter(
-        project=project
-    ).values(
-        *PROJECT_STAT_FIELDS
-    )
+    submission_rows = ProjectSubmission.objects.filter(project=project).values(*PROJECT_STAT_FIELDS)
     submissions_data = list(submission_rows)
-    return _calculate_field_distributions(
-        submissions_data, PROJECT_STAT_FIELDS
-    )
+    return _calculate_field_distributions(submissions_data, PROJECT_STAT_FIELDS)
 
 
 def project_statistics_preview(project):
@@ -218,9 +214,7 @@ def project_statistics_preview(project):
     """
     stats = ProjectStatistics(project_id=project.pk)
     ProjectStatistics.project.field.set_cached_value(stats, project)
-    _persist_field_stats(
-        stats, calculate_raw_project_statistics(project), PROJECT_STAT_FIELDS
-    )
+    _persist_field_stats(stats, calculate_raw_project_statistics(project), PROJECT_STAT_FIELDS)
     return stats
 
 
@@ -230,29 +224,21 @@ def stored_or_preview_project_statistics(project):
     Reads only: no ``get_or_create`` (a primary transaction on every GET).
     """
     stats = ProjectStatistics.objects.filter(project=project).first()
-    if stats is None or _stats_are_stale(
-        stats, ProjectSubmission.objects.filter(project=project)
-    ):
+    if stats is None or _stats_are_stale(stats, ProjectSubmission.objects.filter(project=project)):
         return project_statistics_preview(project)
     return stats
 
 
 def calculate_project_statistics(project, force=False):
     if project.state != ProjectState.COMPLETED.value:
-        raise ValueError(
-            f"Cannot calculate statistics for uncompleted project {project}"
-        )
+        raise ValueError(f"Cannot calculate statistics for uncompleted project {project}")
 
-    stats, created = ProjectStatistics.objects.get_or_create(
-        project=project
-    )
+    stats, created = ProjectStatistics.objects.get_or_create(project=project)
     submissions = ProjectSubmission.objects.filter(project=project)
 
     if force or created or _stats_are_stale(stats, submissions):
         calculated_stats = calculate_raw_project_statistics(project)
-        _persist_field_stats(
-            stats, calculated_stats, PROJECT_STAT_FIELDS
-        )
+        _persist_field_stats(stats, calculated_stats, PROJECT_STAT_FIELDS)
         stats.save()
 
     return stats

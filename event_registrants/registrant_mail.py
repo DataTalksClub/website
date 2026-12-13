@@ -421,21 +421,36 @@ class _DtcReminderAdapter:
         return not is_imported(registration)
 
 
-def _planning_events_queryset(now: datetime, horizon: datetime) -> Any:
+def _precheck_db() -> str:
+    """Use the local standby for read-only prechecks outside a transaction."""
+
+    from django.db import connections
+
+    if "replica" in settings.DATABASES and not connections["default"].in_atomic_block:
+        return "replica"
+    return "default"
+
+
+def _planning_events_queryset(now: datetime, horizon: datetime, *, using: str | None = None) -> Any:
     from community_base.events.models import Event
 
     from events.lifecycle import PUBLISHED_STATUSES
 
-    return Event.objects.select_related("operator_config").filter(
+    qs = Event.objects
+    if using is not None:
+        qs = qs.using(using)
+    return qs.select_related("operator_config").filter(
         status__in=PUBLISHED_STATUSES, start_datetime__gt=now, start_datetime__lte=horizon
     )
 
 
-def _due_event_intervals(now: datetime, horizon: datetime) -> dict[int, tuple[str, datetime]]:
+def _due_event_intervals(
+    now: datetime, horizon: datetime, *, using: str | None = None
+) -> dict[int, tuple[str, datetime]]:
     """Nearest due ``(interval_label, scheduled_for)`` per upcoming event in one query."""
 
     due_by_event: dict[int, tuple[str, datetime]] = {}
-    for event in _planning_events_queryset(now, horizon):
+    for event in _planning_events_queryset(now, horizon, using=using):
         due = [
             (label, delta)
             for label, delta in reminder_intervals(event).items()
@@ -449,7 +464,10 @@ def _due_event_intervals(now: datetime, horizon: datetime) -> dict[int, tuple[st
 
 
 def _missing_due_reminders(
-    due_by_event: dict[int, tuple[str, datetime]], *, seats: Any = None
+    due_by_event: dict[int, tuple[str, datetime]],
+    *,
+    seats: Any = None,
+    using: str | None = None,
 ) -> list[Any]:
     """Unsent ``EventReminder`` rows to create across all due events (one query per interval)."""
 
@@ -468,8 +486,11 @@ def _missing_due_reminders(
             registration_version=OuterRef("version"),
             interval=label,
         )
+        reg_manager = EventRegistration.objects
+        if using is not None:
+            reg_manager = reg_manager.using(using)
         qs = (
-            EventRegistration.objects.filter(
+            reg_manager.filter(
                 event_id__in=list(event_moments),
                 status=EventRegistration.Status.CONFIRMED,
             )
@@ -502,7 +523,9 @@ def _missing_due_reminders(
     return to_create
 
 
-def has_reminder_work(*, now: datetime | None = None, seats: Any = None) -> bool:
+def has_reminder_work(
+    *, now: datetime | None = None, seats: Any = None, using: str | None = None
+) -> bool:
     """Cheap read-only guard: any pending reminder or any due seat still missing one.
 
     Allows idle per-minute / 5-minute ticks inside ``POST /internal/jobs/run``
@@ -513,12 +536,15 @@ def has_reminder_work(*, now: datetime | None = None, seats: Any = None) -> bool
     from community_base.events.reminder_planning import PLANNING_HORIZON
 
     current = now or timezone.now()
-    if EventReminder.objects.filter(status=EventReminder.Status.PENDING).exists():
+    reminders = EventReminder.objects
+    if using is not None:
+        reminders = reminders.using(using)
+    if reminders.filter(status=EventReminder.Status.PENDING).exists():
         return True
-    due_by_event = _due_event_intervals(current, current + PLANNING_HORIZON)
+    due_by_event = _due_event_intervals(current, current + PLANNING_HORIZON, using=using)
     if not due_by_event:
         return False
-    return bool(_missing_due_reminders(due_by_event, seats=seats))
+    return bool(_missing_due_reminders(due_by_event, seats=seats, using=using))
 
 
 def reconcile_pending_reminders(*, now: datetime | None = None) -> tuple[int, int]:
@@ -601,15 +627,12 @@ def _claim_due_reminders_batched(*, now: datetime | None = None, limit: int = 50
 def plan_reminders_job(context: Any, payload: dict) -> None:
     from community_base.jobs.runner import PermanentJobError
 
-    from core.db_router import replica_reads
-
     del context
     if payload:
         raise PermanentJobError("invalid_event_reminder_plan_payload")
     now = timezone.now()
-    with replica_reads():
-        if not has_reminder_work(now=now):
-            return
+    if not has_reminder_work(now=now, using=_precheck_db()):
+        return
     with transaction.atomic():
         plan_due_reminders(now=now)
         queue_claimed_reminders(_claim_due_reminders_batched(now=now, limit=500))

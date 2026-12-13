@@ -190,10 +190,17 @@ def create_missing_invite_codes(limit: int = INVITE_CODE_SWEEP_LIMIT) -> int:
     least one side.
     """
 
-    confirmed = CourseRegistration.objects.filter(email_confirmed=True)
+    from django.db import connections
+
+    precheck_db = (
+        "replica"
+        if "replica" in settings.DATABASES and not connections["default"].in_atomic_block
+        else "default"
+    )
+    confirmed = CourseRegistration.objects.using(precheck_db).filter(email_confirmed=True)
     linked_ids = list(
         confirmed.filter(user_id__isnull=False)
-        .exclude(user_id__in=InviteCode.objects.values("user_id"))
+        .exclude(user_id__in=InviteCode.objects.using(precheck_db).values("user_id"))
         .values_list("user_id", flat=True)
         .distinct()
         .order_by("user_id")[:limit]
@@ -203,12 +210,15 @@ def create_missing_invite_codes(limit: int = INVITE_CODE_SWEEP_LIMIT) -> int:
     )
     email_ids = list(
         get_user_model()
-        .objects.filter(invite_code__isnull=True)
+        .objects.using(precheck_db)
+        .filter(invite_code__isnull=True)
         .filter(Exists(by_email))
         .order_by("pk")
         .values_list("pk", flat=True)[:limit]
     )
     user_ids = sorted(set(linked_ids) | set(email_ids))[:limit]
+    if not user_ids:
+        return 0
     InviteCode.objects.bulk_create(
         [InviteCode(user_id=user_id, code=_new_code()) for user_id in user_ids],
         batch_size=500,

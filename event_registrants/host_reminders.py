@@ -41,15 +41,24 @@ from typing import Any
 from community_base.events.models import Event, EventHost, EventRegistration
 from community_base.jobs import registry
 from community_base.jobs.runner import PermanentJobError
-from django.db import IntegrityError, transaction
+from django.conf import settings
+from django.db import IntegrityError, connections, transaction
 from django.db.models import Max, Q
 from django.utils import timezone
 
-from core.db_router import replica_reads
 from event_registrants import registrant_mail
 from event_registrants.models import DefaultEventHost, EventRegistrationMeta
 from events.lifecycle import PUBLISHED_STATUSES
 from events.publication import completeness_gaps
+
+
+def _precheck_db() -> str:
+    """Use the local standby for read-only prechecks outside a transaction."""
+
+    if "replica" in settings.DATABASES and not connections["default"].in_atomic_block:
+        return "replica"
+    return "default"
+
 
 PLAN_HANDLER = "event_registrants.plan_host_reminders"
 SCHEDULE_NAME = "event_registrants.plan_host_reminders.every_minute"
@@ -134,45 +143,48 @@ def assign_default_hosts(
     """
 
     now = timezone.now()
-    with replica_reads():
-        precheck_hosts = default_hosts(using=None) if hosts is None else hosts
-        if not precheck_hosts:
-            return 0
-        upcoming_precheck = Event.objects.filter(
-            status__in=PUBLISHED_STATUSES, start_datetime__gt=now
-        )
-        if event_id is not None:
-            upcoming_precheck = upcoming_precheck.filter(pk=event_id)
-        ids = set(upcoming_precheck.values_list("pk", flat=True))
-        if not ids:
-            return 0
-        # One statement per relation for all hosts, not one per host: the
-        # per-minute planner runs inside POST /internal/jobs/run.  Filter
-        # registrations to the default hosts in SQL so PostgreSQL uses the
-        # (event_id, user_id) / (event_id, normalized_email) indexes instead
-        # of transferring every attendee of every upcoming event every minute.
-        linked_by_event: dict[int, set[int]] = {}
-        for event_pk, host_pk in EventHost.objects.filter(
-            event_id__in=ids, role="host"
-        ).values_list("event_id", "host_id"):
-            linked_by_event.setdefault(event_pk, set()).add(host_pk)
-        seated_by_user: dict[int, set[int]] = {}
-        seated_by_email: dict[str, set[int]] = {}
-        eligible = [default for default in precheck_hosts if _can_hold_seat(default)]
-        if eligible:
-            wanted_users = {default.email_address.user_id for default in eligible}
-            wanted_emails = {default.email_address.email.strip().lower() for default in eligible}
-            host_seat_filter = Q(user_id__in=wanted_users) | Q(normalized_email__in=wanted_emails)
-            for event_pk, user_id, email in (
-                EventRegistration.objects.filter(event_id__in=ids)
-                .filter(host_seat_filter)
-                .values_list("event_id", "user_id", "normalized_email")
-            ):
-                if user_id in wanted_users:
-                    seated_by_user.setdefault(user_id, set()).add(event_pk)
-                normalized = (email or "").lower()
-                if normalized in wanted_emails:
-                    seated_by_email.setdefault(normalized, set()).add(event_pk)
+    precheck_db = _precheck_db()
+    precheck_hosts = default_hosts(using=precheck_db) if hosts is None else hosts
+    if not precheck_hosts:
+        return 0
+    upcoming_precheck = Event.objects.using(precheck_db).filter(
+        status__in=PUBLISHED_STATUSES, start_datetime__gt=now
+    )
+    if event_id is not None:
+        upcoming_precheck = upcoming_precheck.filter(pk=event_id)
+    ids = set(upcoming_precheck.values_list("pk", flat=True))
+    if not ids:
+        return 0
+    # One statement per relation for all hosts, not one per host: the
+    # per-minute planner runs inside POST /internal/jobs/run.  Filter
+    # registrations to the default hosts in SQL so PostgreSQL uses the
+    # (event_id, user_id) / (event_id, normalized_email) indexes instead
+    # of transferring every attendee of every upcoming event every minute.
+    linked_by_event: dict[int, set[int]] = {}
+    for event_pk, host_pk in (
+        EventHost.objects.using(precheck_db)
+        .filter(event_id__in=ids, role="host")
+        .values_list("event_id", "host_id")
+    ):
+        linked_by_event.setdefault(event_pk, set()).add(host_pk)
+    seated_by_user: dict[int, set[int]] = {}
+    seated_by_email: dict[str, set[int]] = {}
+    eligible = [default for default in precheck_hosts if _can_hold_seat(default)]
+    if eligible:
+        wanted_users = {default.email_address.user_id for default in eligible}
+        wanted_emails = {default.email_address.email.strip().lower() for default in eligible}
+        host_seat_filter = Q(user_id__in=wanted_users) | Q(normalized_email__in=wanted_emails)
+        for event_pk, user_id, email in (
+            EventRegistration.objects.using(precheck_db)
+            .filter(event_id__in=ids)
+            .filter(host_seat_filter)
+            .values_list("event_id", "user_id", "normalized_email")
+        ):
+            if user_id in wanted_users:
+                seated_by_user.setdefault(user_id, set()).add(event_pk)
+            normalized = (email or "").lower()
+            if normalized in wanted_emails:
+                seated_by_email.setdefault(normalized, set()).add(event_pk)
     host_ids = {default.host_id for default in precheck_hosts}
     todo: set[int] = set()
     for event_pk in ids:
@@ -215,16 +227,15 @@ def assign_default_hosts(
 def plan_host_reminders(*, now=None) -> int:
     """Assign hosts, then plan, claim and queue the hosts' due reminders."""
 
-    with replica_reads():
-        precheck_hosts = default_hosts(using=None)
+    precheck_db = _precheck_db()
+    precheck_hosts = default_hosts(using=precheck_db)
     assign_default_hosts(hosts=precheck_hosts)
     precheck_seats = host_seats(precheck_hosts)
     if precheck_seats is None:
         return 0
     current = now or timezone.now()
-    with replica_reads():
-        if not registrant_mail.has_reminder_work(now=current, seats=precheck_seats):
-            return 0
+    if not registrant_mail.has_reminder_work(now=current, seats=precheck_seats, using=precheck_db):
+        return 0
     with transaction.atomic():
         seats = host_seats(default_hosts(using="default"))
         if seats is None:

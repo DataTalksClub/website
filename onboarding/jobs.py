@@ -251,8 +251,22 @@ def run_send_followup(context: JobContext, payload: JobPayload) -> None:
 @register_handler(PURGE_HANDLER)
 def run_purge_expired(context: JobContext, payload: JobPayload) -> None:
     del context, payload
-    from .services import purge_expired
+    from django.conf import settings
+    from django.db import connections
+    from django.utils import timezone
 
+    from .models import PendingIntent
+    from .services import PURGE_AFTER, purge_expired
+
+    if "replica" in settings.DATABASES and not connections["default"].in_atomic_block:
+        cutoff = timezone.now() - PURGE_AFTER
+        if (
+            not PendingIntent.objects.using("replica")
+            .filter(completed_at__isnull=True, expires_at__lt=cutoff)
+            .exists()
+        ):
+            logger.info("onboarding_intents_purged", extra={"deleted": 0})
+            return
     deleted = purge_expired()
     logger.info("onboarding_intents_purged", extra={"deleted": deleted})
 

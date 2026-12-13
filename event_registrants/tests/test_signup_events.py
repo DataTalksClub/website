@@ -561,3 +561,87 @@ class StudioSignupEventsPageTests(SignupEventsBase):
         self.client.force_login(self.operator)
         page = self.client.get(reverse("studio_courses_course", args=[self.cohort.slug]))
         self.assertContains(page, self.url)
+
+
+class CohortSignupEventsBudgetTests(SignupEventsBase):
+    """Pin O(1) SQL and cache budgets for multi-event cohort_signup_events jobs."""
+
+    def test_batched_multi_event_signup_stays_within_sql_and_cache_budget(self):
+        from django.core.cache import caches
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from courses.models.cohort import CourseRegistration
+
+        # Add two more upcoming series sessions (4 upcoming linked events total).
+        extra_events = []
+        for idx in (7, 8):
+            ev = make_event(f"Flow Zoomcamp session {idx}", days=30 + idx * 7)
+            self._in_series(ev, idx)
+            extra_events.append(ev)
+        account = self.member("batch-budget@example.com")
+        registration = CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=account,
+            name="Batch Learner",
+            email=account.email,
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+            status=CourseRegistration.Status.APPROVED,
+        )
+
+        default_cache = caches["default"]
+        cache_writes: list[str] = []
+
+        def _wrap(name, orig):
+            def _wrapped(*args, **kwargs):
+                cache_writes.append(name)
+                return orig(*args, **kwargs)
+
+            return _wrapped
+
+        with (
+            patch.object(default_cache, "set", side_effect=_wrap("set", default_cache.set)),
+            patch.object(
+                default_cache, "set_many", side_effect=_wrap("set_many", default_cache.set_many)
+            ),
+            patch.object(
+                default_cache, "delete", side_effect=_wrap("delete", default_cache.delete)
+            ),
+            patch.object(
+                default_cache,
+                "delete_many",
+                side_effect=_wrap("delete_many", default_cache.delete_many),
+            ),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            signup_events.run_signup_events_job(None, {"registration_id": registration.pk})
+
+        expected_pks = {self.kickoff.pk, self.session.pk, *(e.pk for e in extra_events)}
+        self.assertEqual(self.seat_events(account), expected_pks)
+        self.assertEqual(
+            EventRegistrationMeta.objects.filter(registration__user=account).count(), 4
+        )
+        self.assertEqual(self.event_mails("batch-budget@example.com").count(), 1)
+        # Batched locking, bulk_create (seats + meta), and one confirmation mail
+        # stay O(1) across 4 events (24 total including send_package_mail + test
+        # savepoints) instead of ~56+ per-event queries and ~60+ cache calls.
+        self.assertLessEqual(len(queries), 24, [q["sql"] for q in queries])
+        self.assertLessEqual(len(cache_writes), 10, cache_writes)
+
+    def test_precheck_db_uses_replica_outside_atomic_even_after_ingress_write(self):
+        from django.conf import settings
+        from django.db import connections
+
+        from core.db_router import _wrote_in_request
+
+        token = _wrote_in_request.set(True)
+        try:
+            with (
+                patch.dict(settings.DATABASES, {"replica": settings.DATABASES["default"]}),
+                patch.object(connections["default"], "in_atomic_block", False),
+            ):
+                self.assertEqual(signup_events._precheck_db(), "replica")
+        finally:
+            _wrote_in_request.reset(token)

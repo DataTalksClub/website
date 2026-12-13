@@ -458,10 +458,19 @@ def sync(*, client: ModeratorClient | None = None, now: datetime | None = None) 
     client = _client(client)
     if client is None:
         return counts
+    from django.conf import settings as django_settings
+    from django.db import connections
+
+    precheck_db = (
+        "replica"
+        if "replica" in django_settings.DATABASES and not connections["default"].in_atomic_block
+        else "default"
+    )
     now = now or timezone.now()
     stale = now - RETRY_AFTER
     pending = (
-        MemberJoinEvent.objects.filter(
+        MemberJoinEvent.objects.using(precheck_db)
+        .filter(
             enforcement=Enforcement.ENQUEUED,
             moderator_id="",
             enforcement_requested_at__lte=stale,
@@ -471,7 +480,8 @@ def sync(*, client: ModeratorClient | None = None, now: datetime | None = None) 
         .values_list("pk", flat=True)[:SYNC_BATCH]
     )
     approved = (
-        JoinFlowAppeal.objects.filter(
+        JoinFlowAppeal.objects.using(precheck_db)
+        .filter(
             state=JoinFlowAppeal.State.APPROVED,
             reinstatement_requested_at__isnull=True,
             decided_at__lte=stale,
@@ -480,9 +490,8 @@ def sync(*, client: ModeratorClient | None = None, now: datetime | None = None) 
         .values_list("pk", flat=True)[:SYNC_BATCH]
     )
     open_items = (
-        MemberJoinEvent.objects.filter(
-            suspension__in=[JoinSuspension.REQUESTED, JoinSuspension.REINSTATING]
-        )
+        MemberJoinEvent.objects.using(precheck_db)
+        .filter(suspension__in=[JoinSuspension.REQUESTED, JoinSuspension.REINSTATING])
         .exclude(moderator_id="")
         .order_by("last_polled_at", "pk")
         .values_list("pk", flat=True)[:SYNC_BATCH]

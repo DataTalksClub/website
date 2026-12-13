@@ -656,3 +656,43 @@ class AcademySessionSenderTests(RegistrantMailTestCase):
         delivery = registrant_mail.send_registration_confirmed(registration)
         self.assertEqual(delivery.sender_id, "")
         self.assertEqual(delivery.transport_options, {})
+
+
+class ScheduledJobStandbyPrecheckTests(TestCase):
+    """Verify idle prechecks route to standby even after POST /internal/jobs/run ingress writes."""
+
+    def test_precheck_helpers_route_to_replica_after_ingress_write(self) -> None:
+        from unittest.mock import patch
+
+        from django.conf import settings
+        from django.db import connections
+
+        from accounts.services import newsletter_sync_health
+        from core.db_router import _wrote_in_request
+        from courses import assignment_statistics
+        from event_registrants import host_reminders
+
+        token = _wrote_in_request.set(True)
+        try:
+            with (
+                patch.dict(settings.DATABASES, {"replica": settings.DATABASES["default"]}),
+                patch.object(connections["default"], "in_atomic_block", False),
+            ):
+                self.assertEqual(host_reminders._precheck_db(), "replica")
+                self.assertEqual(registrant_mail._precheck_db(), "replica")
+                self.assertEqual(assignment_statistics._precheck_db(), "replica")
+                self.assertEqual(newsletter_sync_health._precheck_db(), "replica")
+        finally:
+            _wrote_in_request.reset(token)
+
+    def test_idle_plan_reminders_job_performs_only_read_prechecks(self) -> None:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as queries:
+            registrant_mail.plan_reminders_job(None, {})
+
+        self.assertLessEqual(len(queries), 2, [q["sql"] for q in queries])
+        for query in queries:
+            sql = query["sql"].lstrip().upper()
+            self.assertTrue(sql.startswith("SELECT"), sql)

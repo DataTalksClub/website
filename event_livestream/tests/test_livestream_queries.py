@@ -96,3 +96,49 @@ class LivestreamReadBudgetTests(TestCase):
         self.assertEqual(response.status_code, 404)
         # Four auth reads plus the single LEFT OUTER JOIN read.
         self.assertLessEqual(len(queries), 5)
+
+
+class LivestreamReconcileIdleBudgetTests(TestCase):
+    """Pin zero primary writes on idle per-minute livestream reconcile ticks."""
+
+    def test_waiting_row_before_prepare_window_does_no_writes_or_locks(self) -> None:
+        from event_livestream.services import advance, reconcile_due
+
+        event = make_event("Future Livestream Event", days=5)
+        row = EventLivestream.objects.create(
+            event=event,
+            mode=EventLivestream.Mode.AUTO,
+            state=EventLivestream.State.WAITING,
+        )
+
+        with CaptureQueriesContext(connection) as queries:
+            advanced = reconcile_due()
+
+        self.assertEqual(advanced, 0)
+        self.assertEqual(len(queries), 1, [q["sql"] for q in queries])
+        self.assertNotIn("UPDATE", queries[0]["sql"].upper())
+        self.assertNotIn("FOR UPDATE", queries[0]["sql"].upper())
+
+        # Direct advance() on an unchanged waiting row also performs zero writes.
+        with CaptureQueriesContext(connection) as advance_queries:
+            advance(row, timezone.now())
+        self.assertEqual(len(advance_queries), 0, [q["sql"] for q in advance_queries])
+
+    def test_precheck_db_routes_to_replica_after_job_ingress_write(self) -> None:
+        from unittest.mock import patch
+
+        from django.conf import settings
+        from django.db import connections
+
+        from core.db_router import _wrote_in_request
+        from event_livestream.services import _precheck_db
+
+        token = _wrote_in_request.set(True)
+        try:
+            with (
+                patch.dict(settings.DATABASES, {"replica": settings.DATABASES["default"]}),
+                patch.object(connections["default"], "in_atomic_block", False),
+            ):
+                self.assertEqual(_precheck_db(), "replica")
+        finally:
+            _wrote_in_request.reset(token)

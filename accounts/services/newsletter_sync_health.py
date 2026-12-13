@@ -117,13 +117,26 @@ def ops_recipient() -> str:
     return recipient
 
 
-def stuck_push_jobs(now) -> int:
+def _precheck_db() -> str:
+    """Use the local standby for read-only health checks outside a transaction."""
+
+    from django.db import connections
+
+    if "replica" in settings.DATABASES and not connections["default"].in_atomic_block:
+        return "replica"
+    return "default"
+
+
+def stuck_push_jobs(now, *, using: str | None = None) -> int:
     from community_base.jobs.models import JobIntent
 
     Status = JobIntent.Status
     cutoff = now - STUCK_AFTER
+    qs = JobIntent.objects
+    if using is not None:
+        qs = qs.using(using)
     return (
-        JobIntent.objects.filter(handler__in=PUSH_HANDLERS, created_at__lt=cutoff)
+        qs.filter(handler__in=PUSH_HANDLERS, created_at__lt=cutoff)
         .filter(
             Q(status__in=[Status.PENDING, Status.SUBMITTED, Status.RUNNING, Status.FAILED])
             | Q(status=Status.DEAD, updated_at__gte=now - DEAD_LOOKBACK)
@@ -138,9 +151,11 @@ def sync_problems(now=None) -> dict[str, int]:
     from accounts.models import NewsletterReconcileRun
 
     now = now or timezone.now()
-    problems = {"stuck_push_jobs": stuck_push_jobs(now)}
+    db = _precheck_db()
+    problems = {"stuck_push_jobs": stuck_push_jobs(now, using=db)}
     latest = (
-        NewsletterReconcileRun.objects.filter(status=NewsletterReconcileRun.Status.FINISHED)
+        NewsletterReconcileRun.objects.using(db)
+        .filter(status=NewsletterReconcileRun.Status.FINISHED)
         .order_by("-started_at", "-id")
         .first()
     )
@@ -148,9 +163,13 @@ def sync_problems(now=None) -> dict[str, int]:
         problems["reconcile_missing"] = 1
     else:
         problems["unsynced_opted_in_older_than_24h"] = int(latest.counts.get("remaining_stale", 0))
-    failed = NewsletterReconcileRun.objects.filter(
-        status=NewsletterReconcileRun.Status.FAILED, started_at__gte=now - RECONCILE_MAX_AGE
-    ).count()
+    failed = (
+        NewsletterReconcileRun.objects.using(db)
+        .filter(
+            status=NewsletterReconcileRun.Status.FAILED, started_at__gte=now - RECONCILE_MAX_AGE
+        )
+        .count()
+    )
     problems["reconcile_failed_runs"] = failed
     return {key: value for key, value in problems.items() if value}
 
@@ -222,9 +241,11 @@ def transactional_problems(now=None, *, lookback: timedelta | None = None) -> di
     now = now or timezone.now()
     window = lookback or TRANSACTIONAL_LOOKBACK
     cutoff = now - window
+    db = _precheck_db()
 
     dead_deliveries = (
-        EmailDelivery.objects.filter(
+        EmailDelivery.objects.using(db)
+        .filter(
             state=EmailDelivery.State.DEAD,
             reason_code__in=sorted(TRANSACTIONAL_DEAD_REASONS),
             updated_at__gte=cutoff,
@@ -237,11 +258,14 @@ def transactional_problems(now=None, *, lookback: timedelta | None = None) -> di
     # the transactional signal: exclude them so a dead Relay does not make
     # the alerter page itself in a loop.  Drop NULL job ids first: a single
     # NULL in a NOT IN subquery would suppress every row.
-    ops_delivery_job_ids = EmailDelivery.objects.filter(
-        purpose=PURPOSE_OPS_ALERT, job_id__isnull=False
-    ).values_list("job_id", flat=True)
+    ops_delivery_job_ids = (
+        EmailDelivery.objects.using(db)
+        .filter(purpose=PURPOSE_OPS_ALERT, job_id__isnull=False)
+        .values_list("job_id", flat=True)
+    )
     failed_jobs = (
-        JobIntent.objects.filter(
+        JobIntent.objects.using(db)
+        .filter(
             handler__in=TRANSACTIONAL_JOB_HANDLERS,
             last_error__in=sorted(TRANSACTIONAL_SUBMIT_ERRORS),
             updated_at__gte=cutoff,

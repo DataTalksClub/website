@@ -48,12 +48,41 @@ from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import RetryableJobError
 from community_base.kernel.access import can_access
-from django.db import IntegrityError, transaction
+from django.conf import settings
+from django.db import IntegrityError, connections, transaction
 from django.db.models import Q
 from django.utils import timezone
 
 from event_registrants.models import CohortSignupEvents, EventRegistrationMeta
 from events.lifecycle import is_published
+
+
+def _precheck_db() -> str:
+    """Use the local standby for read-only prechecks outside a transaction."""
+
+    if "replica" in settings.DATABASES and not connections["default"].in_atomic_block:
+        return "replica"
+    return "default"
+
+
+def _invalidate_event_registration_caches() -> None:
+    """One batched cache invalidation for a bulk ``EventRegistration`` insert.
+
+    ``EventRegistration.objects.bulk_create`` skips per-row ``post_save``
+    signals, which otherwise fire ~15 Redis calls per seat across
+    ``EventRegistration`` and ``EventRegistrationMeta``.  Calling the cache
+    hooks once after the bulk insert preserves exact invalidation semantics in
+    O(1) cache round trips.
+    """
+
+    from core.page_cache import note_model_write
+    from core.ttl_cache import invalidate_ttl_caches_for_model
+    from events.queries import invalidate_event_record_caches
+
+    invalidate_event_record_caches()
+    invalidate_ttl_caches_for_model(EventRegistration)
+    note_model_write(EventRegistration)
+
 
 logger = logging.getLogger(__name__)
 
@@ -122,7 +151,7 @@ def event_accepts_signup_seat(event: Event, user: Any, *, now=None) -> bool:
     return True
 
 
-def linked_events(link: CohortSignupEvents | None) -> list[Event]:
+def linked_events(link: CohortSignupEvents | None, *, using: str | None = None) -> list[Event]:
     """Every event the link names (kickoff first, then the series), each once."""
 
     if link is None:
@@ -134,10 +163,11 @@ def linked_events(link: CohortSignupEvents | None) -> list[Event]:
         query |= Q(event_series_id=link.event_series_id)
     if not query:
         return []
+    events_qs = Event.objects
+    if using is not None:
+        events_qs = events_qs.using(using)
     fetched = list(
-        Event.objects.select_related("operator_config")
-        .filter(query)
-        .order_by("start_datetime", "pk")
+        events_qs.select_related("operator_config").filter(query).order_by("start_datetime", "pk")
     )
     events: dict[int, Event] = {}
     if link.kickoff_event_id:
@@ -164,10 +194,13 @@ def upcoming_linked_events(link: CohortSignupEvents | None, *, now=None) -> list
     )
 
 
-def cohort_link(cohort_id: int | None) -> CohortSignupEvents | None:
+def cohort_link(cohort_id: int | None, *, using: str | None = None) -> CohortSignupEvents | None:
     if not cohort_id:
         return None
-    return CohortSignupEvents.objects.filter(cohort_id=cohort_id).first()
+    qs = CohortSignupEvents.objects.all()
+    if using is not None:
+        qs = qs.using(using)
+    return qs.filter(cohort_id=cohort_id).first()
 
 
 # --- the seat ---------------------------------------------------------------------
@@ -228,6 +261,149 @@ def _create_seat(event: Event, user: Any, registration_id: int, now) -> tuple[st
     return "registered", seat
 
 
+_DEFAULT_HOLDS_SEAT = _holds_seat
+_DEFAULT_CREATE_SEAT = _create_seat
+
+
+def _create_seats_batched(
+    events: list[Event],
+    user: Any,
+    registration_id: int,
+    now,
+    result: SignupEventsResult,
+) -> list[EventRegistration]:
+    """Lock, validate and bulk-insert all pending seats in one transaction.
+
+    Replaces N per-event savepoint + lock + exists + create + meta + ~15-cache
+    loops with one ``SELECT ... FOR UPDATE``, one existing-seat check, one
+    grouped capacity count (if any event is capped), one ``bulk_create`` per
+    table, and one batched cache invalidation.
+    """
+
+    from django.db.models import Count
+
+    from events.registration_rules import is_gated
+
+    email = (user.email or "").strip()
+    normalized_email = email.lower()
+    if not normalized_email:
+        for event in events:
+            result.skipped.append(event.pk)
+        return []
+
+    display_name = (user.get_full_name() or user.username or "").strip()[:200]
+    ordered_pks = [event.pk for event in events]
+    with transaction.atomic():
+        locked_by_pk = {
+            locked.pk: locked
+            for locked in (
+                Event.objects.select_for_update(of=("self",))
+                .select_related("operator_config")
+                .filter(pk__in=ordered_pks)
+                .order_by("pk")
+            )
+        }
+        locked_ids = list(locked_by_pk)
+        existing_ids: set[int] = set()
+        if locked_ids:
+            existing_ids = set(
+                EventRegistration.objects.filter(event_id__in=locked_ids)
+                .filter(Q(user=user) | Q(normalized_email=normalized_email))
+                .values_list("event_id", flat=True)
+            )
+        capped_locked_ids = [
+            pk
+            for pk, locked in locked_by_pk.items()
+            if locked.max_participants and pk not in existing_ids
+        ]
+        taken_by_pk: dict[int, int] = {}
+        if capped_locked_ids:
+            taken_by_pk = dict(
+                EventRegistration.objects.filter(
+                    event_id__in=capped_locked_ids, status__in=ACTIVE_SEAT_STATUSES
+                )
+                .values("event_id")
+                .annotate(seats=Count("pk"))
+                .values_list("event_id", "seats")
+            )
+
+        to_create: list[EventRegistration] = []
+        for event in events:
+            locked = locked_by_pk.get(event.pk)
+            if (
+                locked is None
+                or not is_published(locked)
+                or locked.start_datetime <= now
+                or not can_access(user, locked)
+                or is_gated(locked)
+            ):
+                result.skipped.append(event.pk)
+                continue
+            if locked.pk in existing_ids:
+                result.existing.append(locked.pk)
+                continue
+            if locked.max_participants and taken_by_pk.get(locked.pk, 0) >= locked.max_participants:
+                result.skipped.append(locked.pk)
+                continue
+            to_create.append(
+                EventRegistration(
+                    event=locked,
+                    user=user,
+                    original_email=email,
+                    normalized_email=normalized_email,
+                    display_name=display_name,
+                    status=EventRegistration.Status.CONFIRMED,
+                    verified_at=now,
+                    acquisition_metadata={
+                        "source": SEAT_SOURCE,
+                        "course_registration_id": registration_id,
+                    },
+                )
+            )
+
+        if not to_create:
+            return []
+
+        EventRegistration.objects.bulk_create(to_create, ignore_conflicts=True)
+        requested_ids = [row.event_id for row in to_create]
+        created_by_event: dict[int, EventRegistration] = {}
+        for seat in (
+            EventRegistration.objects.select_related("event", "user")
+            .filter(
+                event_id__in=requested_ids,
+                user=user,
+                status=EventRegistration.Status.CONFIRMED,
+                verified_at=now,
+            )
+            .order_by("event__start_datetime", "event_id")
+        ):
+            meta = seat.acquisition_metadata or {}
+            if (
+                meta.get("source") == SEAT_SOURCE
+                and meta.get("course_registration_id") == registration_id
+            ):
+                created_by_event[seat.event_id] = seat
+
+        new_seats: list[EventRegistration] = []
+        for event_id in requested_ids:
+            seat = created_by_event.get(event_id)
+            if seat is None:
+                result.existing.append(event_id)
+            else:
+                result.registered.append(event_id)
+                new_seats.append(seat)
+
+        if new_seats:
+            EventRegistrationMeta.objects.bulk_create(
+                [EventRegistrationMeta(registration=seat) for seat in new_seats],
+                ignore_conflicts=True,
+            )
+            _send_one_confirmation(new_seats[0], registration_id)
+            result.mailed = new_seats[0].event_id
+            _invalidate_event_registration_caches()
+        return new_seats
+
+
 def _send_one_confirmation(seat: Any, registration_id: int) -> None:
     """The normal event confirmation, once per course registration."""
 
@@ -269,6 +445,7 @@ def register_signup_events(
     from courses.models.cohort import CourseRegistration
 
     now = now or timezone.now()
+    precheck_db = _precheck_db()
     registration = (
         CourseRegistration.objects.select_related("user").filter(pk=registration_id).first()
     )
@@ -279,11 +456,11 @@ def register_signup_events(
     user = registration.user
     if user is None or not getattr(user, "is_active", True):
         return SignupEventsResult(reason="no_account")
-    link = cohort_link(registration.course_id)
+    link = cohort_link(registration.course_id, using=precheck_db)
     if link is None:
         return SignupEventsResult(reason="no_linked_events")
     result = SignupEventsResult(reason="done")
-    events = linked_events(link)
+    events = linked_events(link, using=precheck_db)
     if signup_cutoff is not None:
         events = [
             event
@@ -338,7 +515,8 @@ def register_signup_events(
     held_ids: set[int] = set()
     if event_ids and email:
         held_ids = set(
-            EventRegistration.objects.filter(event_id__in=event_ids)
+            EventRegistration.objects.using(precheck_db)
+            .filter(event_id__in=event_ids)
             .filter(Q(user=user) | Q(normalized_email=email))
             .values_list("event_id", flat=True)
         )
@@ -348,20 +526,34 @@ def register_signup_events(
         from django.db.models import Count
 
         taken = dict(
-            EventRegistration.objects.filter(
-                event_id__in=capped_ids, status__in=ACTIVE_SEAT_STATUSES
-            )
+            EventRegistration.objects.using(precheck_db)
+            .filter(event_id__in=capped_ids, status__in=ACTIVE_SEAT_STATUSES)
             .values("event_id")
             .annotate(seats=Count("pk"))
             .values_list("event_id", "seats")
         )
-    for event in sorted(candidates, key=lambda item: (item.start_datetime, item.pk)):
+    ordered_candidates = sorted(candidates, key=lambda item: (item.start_datetime, item.pk))
+    pending: list[Event] = []
+    for event in ordered_candidates:
         if event.pk in held_ids:
             result.existing.append(event.pk)
             continue
         if event.max_participants and taken.get(event.pk, 0) >= event.max_participants:
             result.skipped.append(event.pk)
             continue
+        pending.append(event)
+
+    use_batched = _create_seat is _DEFAULT_CREATE_SEAT and _holds_seat is _DEFAULT_HOLDS_SEAT
+    if pending and use_batched:
+        try:
+            _create_seats_batched(pending, user, registration.pk, now, result)
+            pending = []
+        except Exception:
+            logger.exception(
+                "cohort_signup_events_batch_fallback",
+                extra={"registration_id": registration.pk},
+            )
+    for event in pending:
         try:
             outcome, seat = _create_seat(event, user, registration.pk, now)
         except Exception:
@@ -461,8 +653,7 @@ def run_signup_events_job(context: JobContext, payload: JobPayload) -> None:
     cutoff = None
     if context is not None:
         cutoff = JobIntent.objects.values_list("created_at", flat=True).get(pk=context.job_id)
-    with transaction.atomic():
-        result = register_signup_events(registration_id, signup_cutoff=cutoff)
+    result = register_signup_events(registration_id, signup_cutoff=cutoff)
     if result.failed:
         raise RetryableJobError("cohort_signup_events_failed")
 

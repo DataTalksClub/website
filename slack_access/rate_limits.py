@@ -169,8 +169,15 @@ def purge_expired(*, now=None):
     window, exactly as a stale row would have.
     """
 
+    from django.conf import settings as django_settings
+    from django.db import connections
+
     current = now or timezone.now()
-    return ActionBucket.objects.filter(window_started_at__lt=current - RETENTION)._raw_delete(
+    cutoff = current - RETENTION
+    if "replica" in django_settings.DATABASES and not connections["default"].in_atomic_block:
+        if not ActionBucket.objects.using("replica").filter(window_started_at__lt=cutoff).exists():
+            return 0
+    return ActionBucket.objects.filter(window_started_at__lt=cutoff)._raw_delete(
         router.db_for_write(ActionBucket)
     )
 
