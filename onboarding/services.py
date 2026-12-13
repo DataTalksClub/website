@@ -982,7 +982,7 @@ def resend(intent: PendingIntent, now: datetime | None = None, *, from_link: boo
         token = _issue_token(current, now)
         current.save(update_fields=["token_hash", "expires_at", "send_count", "last_sent_at"])
         _send_verify_mail(current, token)
-    intent.token_hash = current.token_hash
+    # Keep caller's token_hash untouched so stale-token snapshots cannot bypass token checks.
     intent.expires_at = current.expires_at
     intent.send_count = current.send_count
     intent.last_sent_at = current.last_sent_at
