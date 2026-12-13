@@ -131,8 +131,8 @@ class CourseProjectSubmissionsViewBase(TestCase):
         submissions_count = len(submissions)
         self.assertEqual(submissions_count, 2)
         submissions_by_project = {submission.project: submission for submission in submissions}
-        self.assertEqual(submissions_by_project[self.completed_project].display_score, 85)
-        self.assertEqual(submissions_by_project[self.open_project].display_score, -1)
+        self.assertEqual(submissions_by_project[self.completed_project].score_label, "85 pts")
+        self.assertEqual(submissions_by_project[self.open_project].score_label, "")
 
     def assert_leaderboard_link(self, response):
         leaderboard_url = reverse(
@@ -152,12 +152,12 @@ class CourseProjectSubmissionsViewBase(TestCase):
 
     def assert_evaluated_submission(self, submission):
         self.assertEqual(submission.project, self.completed_project)
-        self.assertEqual(submission.display_score, 85)
+        self.assertEqual(submission.score_label, "85 pts")
         self.assertEqual(submission.enrollment.student, self.user)
 
     def assert_open_submission(self, submission):
         self.assertEqual(submission.project, self.open_project)
-        self.assertEqual(submission.display_score, -1)
+        self.assertEqual(submission.score_label, "")
         self.assertEqual(submission.enrollment.student, self.user)
 
 

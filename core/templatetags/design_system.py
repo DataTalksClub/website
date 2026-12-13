@@ -78,6 +78,7 @@ FEATURE_STYLESHEETS: dict[str, str] = {
     "embedded-homework": "core/css/embedded-homework.css",
     "downloads": "core/css/downloads.css",
     "public-catalog": "core/css/public-catalog.css",
+    "survey-claim": "core/css/survey-claim.css",
 }
 
 

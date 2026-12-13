@@ -188,6 +188,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "surveys.views.confirm": PRIVATE_DYNAMIC,
     # The certificate link in the respondent's own email carries a private token.
     "surveys.views.certificate": PRIVATE_DYNAMIC,
+    "surveys.views.request_certificate": PRIVATE_DYNAMIC,
     "surveys.views.tree_page": PRIVATE_DYNAMIC,
     # A respondent's tree picture or PDF: the same bytes for everyone, no query.
     "surveys.views.tree_file": EDITORIAL_DETAIL,
