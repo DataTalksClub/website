@@ -14,10 +14,13 @@ owns every query because every model it touches is courses-owned
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
+from typing import Any
 
-from django.db.models import Exists, OuterRef, Q
+from django.contrib.auth import get_user_model
+from django.db.models import Case, Count, Exists, IntegerField, OuterRef, Q, Value, When
 from django.urls import reverse
 from django.utils import timezone
 
@@ -30,18 +33,29 @@ from accounts.home_dismissals import (
 )
 from content.event_content import upcoming_events as next_upcoming_events
 from core.home_content import event_time_display
-from core.shared_public_cache import shared_public_value
+from core.shared_public_cache import (
+    CONTENT_VALUE_TTL_SECONDS,
+    COURSE_FAMILIES,
+    shared_public_value,
+)
 from course_management.mail_payloads import normalized_user_email
 from courses.course_page_content import SubmissionProgress
-from courses.models.cohort import Cohort, CourseRegistration, CurriculumFormat, Enrollment
+from courses.models.cohort import (
+    Cohort,
+    Course,
+    CourseRegistration,
+    CurriculumFormat,
+    DeliveryMode,
+    Enrollment,
+    RegistrationCampaign,
+)
 from courses.models.curriculum import Unit, UnitReadState
 from courses.models.homework import Homework, HomeworkState, Submission
 from courses.models.project import Project, ProjectState, ProjectSubmission
+from courses.models.shared_curriculum import SharedLessonReadState, SharedModule
 from courses.registration_wall import application_status
-from courses.services.course_catalog_cards import course_family_cards
-from courses.services.registration_campaigns import next_edition_campaigns_for_cohorts
+from courses.services.registration_campaigns import campaign_slug_in_registration_url
 from courses.services.viewer_state import viewer_enrollments, viewer_registrations
-from courses.views.course_list import prepare_course_list_courses
 from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
 
 # The onboarding checklist's server-persisted keys are owned by ``accounts``
@@ -126,7 +140,364 @@ class CourseApplication:
     status: str
     status_label: str
     url: str
-    family_id: int | None = None
+    family_id: Any = None
+
+
+@dataclass(frozen=True, slots=True)
+class _HomeworkMeta:
+    id: int
+    course_id: int
+    slug: str
+    title: str
+    state: str
+    due_date: Any
+
+
+@dataclass(frozen=True, slots=True)
+class _ProjectMeta:
+    id: int
+    course_id: int
+    slug: str
+    title: str
+    state: str
+    submission_due_date: Any
+    peer_review_due_date: Any
+
+
+@dataclass(frozen=True, slots=True)
+class _UnitMeta:
+    id: int
+    module_slug: str
+    unit_slug: str
+
+
+@dataclass(frozen=True, slots=True)
+class _PublicHomeCatalogue:
+    """Viewer-independent course, campaign, curriculum and coursework structure for ``/``.
+
+    Kept in one ``prefetch=False`` shared-public entry keyed on ``COURSE_FAMILIES``
+    alone so signed-in ``GET /`` never pollutes the ``/`` path-prefetch manifest
+    with per-user cohort sets, curriculum ids or hourly discover buckets.
+    """
+
+    cohorts: tuple[Cohort, ...]
+    cohorts_by_id: dict[int, Cohort]
+    cohort_urls: dict[int, str]
+    active_campaigns_by_slug: dict[str, RegistrationCampaign]
+    campaign_family_ids: dict[int, Any]
+    self_paced_family_ids: frozenset[Any]
+    curriculum_modules_by_family: dict[Any, tuple[tuple[int, int], ...]]
+    homeworks_by_cohort: dict[int, tuple[_HomeworkMeta, ...]]
+    projects_by_cohort: dict[int, tuple[_ProjectMeta, ...]]
+    units_by_cohort: dict[int, tuple[_UnitMeta, ...]]
+
+
+@dataclass(slots=True)
+class _LearnerActivity:
+    submitted_hw_ids: set[int]
+    submitted_project_ids: set[int]
+    handed_in_project_ids: set[int]
+    read_unit_ids: set[int]
+    read_lessons_by_module: dict[int, int]
+    slack_joined: bool | None
+
+
+def _build_public_catalogue() -> _PublicHomeCatalogue:
+    cohorts = tuple(Cohort.objects.select_related("course").order_by("-id"))
+    cohorts_by_id = {c.id: c for c in cohorts}
+    cohort_urls = {c.id: cohort_url(c) for c in cohorts}
+    family_ids_by_slug = dict(Course.objects.values_list("slug", "id"))
+
+    url_family_by_slug: dict[str, Any] = {}
+    for cohort in reversed(cohorts):
+        if cohort.course_id is not None:
+            url_slug = campaign_slug_in_registration_url(cohort.registration_url)
+            if url_slug:
+                url_family_by_slug.setdefault(url_slug, cohort.course_id)
+
+    active_campaigns_by_slug: dict[str, RegistrationCampaign] = {}
+    campaign_family_ids: dict[int, Any] = {}
+    for campaign in RegistrationCampaign.objects.order_by("id"):
+        if campaign.current_course_id is not None:
+            promoted = cohorts_by_id.get(campaign.current_course_id)
+            if promoted is not None:
+                campaign.current_course = promoted
+            fam_id = promoted.course_id if promoted is not None else None
+        else:
+            fam_id = None
+        if fam_id is None:
+            fam_id = url_family_by_slug.get(campaign.slug) or family_ids_by_slug.get(campaign.slug)
+        campaign_family_ids[campaign.id] = fam_id
+        if campaign.is_active:
+            active_campaigns_by_slug.setdefault(campaign.slug, campaign)
+
+    self_paced_family_ids = frozenset(
+        c.course_id
+        for c in cohorts
+        if c.course_id is not None
+        and c.delivery_mode == DeliveryMode.SELF_PACED
+        and c.visible
+        and not c.finished
+    )
+
+    published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
+    raw_modules: dict[Any, list[tuple[int, int]]] = {}
+    for family_id, module_id, lesson_count in (
+        SharedModule.objects.filter(published=True, retired_at__isnull=True)
+        .annotate(lesson_count=Count("lessons", filter=published_lessons))
+        .order_by("position", "id")
+        .values_list("curriculum__course_id", "id", "lesson_count")
+    ):
+        raw_modules.setdefault(family_id, []).append((module_id, lesson_count))
+
+    raw_homeworks: dict[int, list[_HomeworkMeta]] = {}
+    for hw_id, course_id, slug, title, state, due_date in Homework.objects.order_by(
+        "due_date", "id"
+    ).values_list("id", "course_id", "slug", "title", "state", "due_date"):
+        raw_homeworks.setdefault(course_id, []).append(
+            _HomeworkMeta(hw_id, course_id, slug, title, state, due_date)
+        )
+
+    raw_projects: dict[int, list[_ProjectMeta]] = {}
+    for (
+        proj_id,
+        course_id,
+        slug,
+        title,
+        state,
+        sub_due,
+        peer_due,
+    ) in Project.objects.order_by("id").values_list(
+        "id",
+        "course_id",
+        "slug",
+        "title",
+        "state",
+        "submission_due_date",
+        "peer_review_due_date",
+    ):
+        raw_projects.setdefault(course_id, []).append(
+            _ProjectMeta(proj_id, course_id, slug, title, state, sub_due, peer_due)
+        )
+
+    raw_units: dict[int, list[_UnitMeta]] = {}
+    for unit_id, cohort_id, mod_slug, unit_slug in Unit.objects.order_by(
+        "module__cohort_id", "module__position", "position"
+    ).values_list("id", "module__cohort_id", "module__slug", "slug"):
+        raw_units.setdefault(cohort_id, []).append(_UnitMeta(unit_id, mod_slug, unit_slug))
+
+    return _PublicHomeCatalogue(
+        cohorts=cohorts,
+        cohorts_by_id=cohorts_by_id,
+        cohort_urls=cohort_urls,
+        active_campaigns_by_slug=active_campaigns_by_slug,
+        campaign_family_ids=campaign_family_ids,
+        self_paced_family_ids=self_paced_family_ids,
+        curriculum_modules_by_family={k: tuple(v) for k, v in raw_modules.items()},
+        homeworks_by_cohort={k: tuple(v) for k, v in raw_homeworks.items()},
+        projects_by_cohort={k: tuple(v) for k, v in raw_projects.items()},
+        units_by_cohort={k: tuple(v) for k, v in raw_units.items()},
+    )
+
+
+def _public_home_catalogue() -> _PublicHomeCatalogue:
+    from core.request_cache import current_memo, memoized
+
+    def _load() -> _PublicHomeCatalogue:
+        return shared_public_value(
+            "member-home-catalogue",
+            _build_public_catalogue,
+            ttl=CONTENT_VALUE_TTL_SECONDS,
+            prefetch=False,
+            families=COURSE_FAMILIES,
+            own_generation=COURSE_FAMILIES,
+        )
+
+    if current_memo() is None:
+        return _load()
+    return memoized("courses.member_home.public_catalogue", _load)
+
+
+def _warm_learner_state_if_cached(user: Any) -> Any:
+    """Return ``user``'s ``LearnerState`` when already warm in Redis/memo, else ``None``.
+
+    Never triggers ``_build_state`` (which reads answers, drafts and invite
+    codes the member home never uses), so a cold miss stays lean while a member
+    arriving from a course/cohort/lesson page reuses their warm state in one
+    ``get_many`` with zero duplicate learner SQL.
+    """
+
+    if not getattr(user, "is_authenticated", False) or getattr(user, "pk", None) is None:
+        return None
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+    from courses.services import learner_state as ls
+
+    if not ls.learner_value_active() or request_has_written():
+        return None
+    built = ls.built_learner_state(user)
+    if built is not None:
+        return built
+    memo = current_memo()
+    if memo is None:
+        return None
+    email = ls._normalized_email(user)
+    user_key = ls._user_stamp_key(user.pk)
+    email_key = ls._email_stamp_key(email)
+    entry_key = ls._entry_key(user.pk)
+    try:
+        found = ls._backend().get_many([user_key, email_key, entry_key])
+    except Exception:
+        return None
+    entry = found.get(entry_key)
+    if (
+        isinstance(entry, dict)
+        and entry.get("user_id") == user.pk
+        and entry.get("user_stamp") == found.get(user_key)
+        and entry.get("email_stamp") == found.get(email_key)
+        and isinstance(entry.get("state"), ls.LearnerState)
+    ):
+        state = entry["state"]
+        memo[ls._MEMO_KEY] = state
+        return state
+    return None
+
+
+def _load_learner_activity(
+    user: Any,
+    *,
+    need_hw: bool,
+    need_proj: bool,
+    need_units: bool,
+    need_lessons: bool,
+    need_slack: bool,
+    warm_state: Any = None,
+) -> _LearnerActivity:
+    """Fetch all required per-member activity flags in at most one SQL statement."""
+
+    submitted_hw_ids: set[int] = set()
+    submitted_project_ids: set[int] = set()
+    handed_in_project_ids: set[int] = set()
+    read_unit_ids: set[int] = set()
+    read_lessons_by_module: dict[int, int] = {}
+    slack_joined: bool | None = None
+
+    if warm_state is not None:
+        if need_hw:
+            submitted_hw_ids = set(warm_state.submissions)
+            need_hw = False
+        if need_proj:
+            held_projects = warm_state.project_submissions
+            if not held_projects:
+                need_proj = False
+            elif all(not ps.volunteer_review_only for ps in held_projects.values()):
+                submitted_project_ids = set(held_projects)
+                handed_in_project_ids = set(held_projects)
+                need_proj = False
+        if need_units:
+            read_unit_ids = set(warm_state.read_units)
+            need_units = False
+        if need_lessons:
+            for mod_id in warm_state.read_lessons.values():
+                read_lessons_by_module[mod_id] = read_lessons_by_module.get(mod_id, 0) + 1
+            need_lessons = False
+        if need_slack:
+            slack_joined = bool(warm_state.slack_joined)
+            need_slack = False
+
+    branches: list[Any] = []
+    if need_hw:
+        branches.append(
+            Submission.objects.filter(student=user)
+            .order_by()
+            .annotate(
+                _kind=Value(1, output_field=IntegerField()),
+                _flag=Value(1, output_field=IntegerField()),
+            )
+            .values_list("_kind", "homework_id", "_flag")
+        )
+    if need_proj:
+        branches.append(
+            ProjectSubmission.objects.filter(student=user)
+            .order_by()
+            .annotate(
+                _kind=Value(2, output_field=IntegerField()),
+                _flag=Case(
+                    When(volunteer_review_only=True, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+            )
+            .values_list("_kind", "project_id", "_flag")
+        )
+    if need_units:
+        branches.append(
+            UnitReadState.objects.filter(user=user)
+            .order_by()
+            .annotate(
+                _kind=Value(3, output_field=IntegerField()),
+                _flag=Value(1, output_field=IntegerField()),
+            )
+            .values_list("_kind", "unit_id", "_flag")
+        )
+    if need_lessons:
+        branches.append(
+            SharedLessonReadState.objects.filter(
+                user=user,
+                shared_lesson__published=True,
+                shared_lesson__retired_at__isnull=True,
+            )
+            .order_by()
+            .annotate(
+                _kind=Value(4, output_field=IntegerField()),
+                _flag=Value(1, output_field=IntegerField()),
+            )
+            .values_list("_kind", "shared_lesson__module_id", "_flag")
+        )
+    if need_slack:
+        slack_joined = False
+        branches.append(
+            get_user_model()
+            ._default_manager.filter(pk=user.pk)
+            .filter(
+                Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
+                | Q(application__state__in=("pending", "approved", "joined"))
+            )
+            .order_by()
+            .annotate(
+                _kind=Value(5, output_field=IntegerField()),
+                _val=Value(1, output_field=IntegerField()),
+                _flag=Value(1, output_field=IntegerField()),
+            )
+            .values_list("_kind", "_val", "_flag")
+        )
+
+    if branches:
+        combined = branches[0] if len(branches) == 1 else branches[0].union(*branches[1:], all=True)
+        for kind, item_id, flag in combined:
+            if kind == 1:
+                submitted_hw_ids.add(int(item_id))
+            elif kind == 2:
+                pid = int(item_id)
+                submitted_project_ids.add(pid)
+                if flag:
+                    handed_in_project_ids.add(pid)
+            elif kind == 3:
+                read_unit_ids.add(int(item_id))
+            elif kind == 4:
+                mid = int(item_id)
+                read_lessons_by_module[mid] = read_lessons_by_module.get(mid, 0) + 1
+            elif kind == 5:
+                slack_joined = True
+
+    return _LearnerActivity(
+        submitted_hw_ids=submitted_hw_ids,
+        submitted_project_ids=submitted_project_ids,
+        handed_in_project_ids=handed_in_project_ids,
+        read_unit_ids=read_unit_ids,
+        read_lessons_by_module=read_lessons_by_module,
+        slack_joined=slack_joined,
+    )
 
 
 APPLICATION_STATUS_LABELS = {
@@ -146,7 +517,13 @@ def is_open_application(registration: CourseRegistration) -> bool:
     return application_status(registration) in APPLICATION_STATUS_LABELS
 
 
-def course_applications(user, enrolled_cohort_ids: set[int]) -> list[CourseApplication]:
+def course_applications(
+    user,
+    enrolled_cohort_ids: set[int],
+    *,
+    registrations: list[CourseRegistration] | None = None,
+    catalogue: _PublicHomeCatalogue | None = None,
+) -> list[CourseApplication]:
     """The member's open applications, newest first, for the "Your courses" block.
 
     An unconfirmed row waits in the confirm-your-email block instead.  A stale
@@ -155,8 +532,9 @@ def course_applications(user, enrolled_cohort_ids: set[int]) -> list[CourseAppli
     application.
     """
 
+    rows = viewer_registrations(user) if registrations is None else registrations
     applications: list[CourseApplication] = []
-    for row in viewer_registrations(user):
+    for row in rows:
         if not row.email_confirmed or not is_open_application(row):
             continue
         cohort = row.course
@@ -170,13 +548,23 @@ def course_applications(user, enrolled_cohort_ids: set[int]) -> list[CourseAppli
             url = (
                 reverse("course_family", args=[family.slug])
                 if family is not None and family.visible
-                else cohort_url(cohort)
+                else (
+                    catalogue.cohort_urls.get(cohort.pk) or cohort_url(cohort)
+                    if catalogue is not None
+                    else cohort_url(cohort)
+                )
             )
         else:
             if not row.campaign.is_active:
                 continue
             title = row.campaign.title
-            current = row.campaign.current_course
+            current_id = row.campaign.current_course_id
+            if current_id is None:
+                current = None
+            elif catalogue is not None:
+                current = catalogue.cohorts_by_id.get(current_id)
+            else:
+                current = row.campaign.current_course
             family_id = current.course_id if current is not None else None
             cohort_label = row.campaign.edition_label or "Next cohort"
             url = reverse("registration_campaign", args=[row.campaign.slug])
@@ -218,32 +606,52 @@ def my_cohorts(user) -> list[Cohort]:
         return _load()
     # The member home reads its cohorts for the cards, the checklist and the
     # applications; one memo entry serves the whole request instead of
-    # re-deriving the union (and re-reading its shared cohorts value).
+    # re-deriving the union.
     return memoized(f"courses.member_home.cohorts:{user.pk}", _load)
 
 
-def _my_cohorts_from_viewer(user) -> list[Cohort]:
-    """The union from the request's viewer snapshots (no new queries)."""
+def _my_cohorts_from_viewer(
+    user,
+    *,
+    catalogue: _PublicHomeCatalogue | None = None,
+    enrollments_list: list[Any] | None = None,
+    registrations: list[CourseRegistration] | None = None,
+) -> list[Cohort]:
+    """The union from the request's viewer snapshots and shared catalogue."""
 
-    enrollments_list = viewer_enrollments(user)
-    by_id: dict[int, Cohort] = {e.course_id: e.course for e in enrollments_list}
-    missing_ids = {
-        r.course_id
-        for r in viewer_registrations(user)
-        if r.course_id and r.course_id not in by_id and not is_open_application(r)
-    }
+    resolved_enrollments = (
+        viewer_enrollments(user) if enrollments_list is None else enrollments_list
+    )
+    resolved_registrations = viewer_registrations(user) if registrations is None else registrations
+    by_id: dict[int, Cohort] = {}
+    for enrollment in resolved_enrollments:
+        cohort = getattr(enrollment, "course", None)
+        if isinstance(cohort, Cohort):
+            by_id[enrollment.course_id] = cohort
+        elif catalogue is not None and enrollment.course_id in catalogue.cohorts_by_id:
+            by_id[enrollment.course_id] = catalogue.cohorts_by_id[enrollment.course_id]
+    missing_ids: set[int] = set()
+    for r in resolved_registrations:
+        if not r.course_id or r.course_id in by_id or is_open_application(r):
+            continue
+        loaded_cohort = r._state.fields_cache.get("course")
+        if isinstance(loaded_cohort, Cohort) and "course" in loaded_cohort._state.fields_cache:
+            by_id[r.course_id] = loaded_cohort
+        else:
+            missing_ids.add(r.course_id)
     if missing_ids:
-        # Cohort and family rows are public; only which ids to ask for is
-        # the viewer's, and the key carries nothing but those ids.
-        wanted = tuple(sorted(missing_ids))
-        for cohort in shared_public_value(
-            "member-home-cohorts",
-            lambda: list(Cohort.objects.filter(id__in=wanted).select_related("course")),
-            parts=wanted,
-        ):
-            by_id[cohort.id] = cohort
+        cat = _public_home_catalogue() if catalogue is None else catalogue
+        still_missing: list[int] = []
+        for cid in sorted(missing_ids):
+            found = cat.cohorts_by_id.get(cid)
+            if found is not None:
+                by_id[cid] = found
+            else:
+                still_missing.append(cid)
+        if still_missing:
+            for cohort in Cohort.objects.filter(id__in=still_missing).select_related("course"):
+                by_id[cohort.id] = cohort
     else:
-        # Ensure ``cohort.course`` is available without lazy queries.
         missing_family_ids = [c.id for c in by_id.values() if not c.course_id]
         if missing_family_ids:
             for cohort in Cohort.objects.filter(id__in=missing_family_ids).select_related("course"):
@@ -272,52 +680,63 @@ def _my_cohorts_live(user) -> list[Cohort]:
     )
 
 
-def resume_targets_for_cohorts(user, cohorts: list[Cohort]) -> dict[int, tuple[str, str]]:
-    """Batch ``resume_target`` across ``cohorts`` in at most two queries."""
+def resume_targets_for_cohorts(
+    user,
+    cohorts: list[Cohort],
+    *,
+    catalogue: _PublicHomeCatalogue | None = None,
+    read_unit_ids: set[int] | None = None,
+) -> dict[int, tuple[str, str]]:
+    """Batch ``resume_target`` across ``cohorts`` using the shared unit structure."""
 
+    cat = _public_home_catalogue() if catalogue is None else catalogue
     targets: dict[int, tuple[str, str]] = {}
     module_cohorts = [c for c in cohorts if c.curriculum_format == CurriculumFormat.MODULES]
     for cohort in cohorts:
         if cohort.curriculum_format != CurriculumFormat.MODULES:
-            targets[cohort.id] = ("Open course", cohort_url(cohort))
+            targets[cohort.id] = (
+                "Open course",
+                cat.cohort_urls.get(cohort.id) or cohort_url(cohort),
+            )
     if not module_cohorts:
         return targets
 
-    cohort_by_id = {c.id: c for c in module_cohorts}
-    next_unit_by_cohort: dict[int, Unit] = {}
-    unread_units = (
-        Unit.objects.filter(module__cohort_id__in=cohort_by_id)
-        .select_related("module")
-        .annotate(is_read=Exists(UnitReadState.objects.filter(user=user, unit_id=OuterRef("pk"))))
-        .filter(is_read=False)
-        .order_by("module__cohort_id", "module__position", "position")
-    )
-    for unit in unread_units:
-        cid = unit.module.cohort_id
-        if cid not in next_unit_by_cohort:
-            next_unit_by_cohort[cid] = unit
+    all_unit_ids = [
+        unit.id for cohort in module_cohorts for unit in cat.units_by_cohort.get(cohort.id, ())
+    ]
+    if not all_unit_ids:
+        for cohort in module_cohorts:
+            targets[cohort.id] = (
+                "Open course",
+                cat.cohort_urls.get(cohort.id) or cohort_url(cohort),
+            )
+        return targets
 
-    read_cohort_ids: set[int] = set()
-    if next_unit_by_cohort:
-        read_cohort_ids = set(
-            UnitReadState.objects.filter(user=user, unit__module__cohort_id__in=next_unit_by_cohort)
-            .values_list("unit__module__cohort_id", flat=True)
-            .distinct()
+    if read_unit_ids is None:
+        read_ids = set(
+            UnitReadState.objects.filter(user=user, unit_id__in=all_unit_ids).values_list(
+                "unit_id", flat=True
+            )
         )
+    else:
+        read_ids = read_unit_ids
 
-    for cid, cohort in cohort_by_id.items():
-        next_unit = next_unit_by_cohort.get(cid)
+    for cohort in module_cohorts:
+        cid = cohort.id
+        units = cat.units_by_cohort.get(cid, ())
+        next_unit = next((u for u in units if u.id not in read_ids), None)
         if next_unit is None:
-            targets[cid] = ("Open course", cohort_url(cohort))
+            targets[cid] = ("Open course", cat.cohort_urls.get(cid) or cohort_url(cohort))
         else:
-            label = "Continue" if cid in read_cohort_ids else "Start course"
+            any_read = any(u.id in read_ids for u in units)
+            label = "Continue" if any_read else "Start course"
             unit_url = reverse(
                 "cohort_unit",
                 kwargs={
                     "course_slug": cohort.course.slug,
                     "cohort_identifier": cohort.identifier,
-                    "module_slug": next_unit.module.slug,
-                    "unit_slug": next_unit.slug,
+                    "module_slug": next_unit.module_slug,
+                    "unit_slug": next_unit.unit_slug,
                 },
             )
             targets[cid] = (label, unit_url)
@@ -365,107 +784,108 @@ class CohortCoursework:
     progress: SubmissionProgress | None
 
 
-def coursework_for_cohorts(user, cohorts: list[Cohort], now) -> dict[int, CohortCoursework]:
-    """Every active cohort's actionable deadlines (§4) and submitted-module count, in two queries.
+def coursework_for_cohorts(
+    user,
+    cohorts: list[Cohort],
+    now,
+    *,
+    catalogue: _PublicHomeCatalogue | None = None,
+    submitted_hw_ids: set[int] | None = None,
+    submitted_project_ids: set[int] | None = None,
+    handed_in_project_ids: set[int] | None = None,
+) -> dict[int, CohortCoursework]:
+    """Every active cohort's actionable deadlines (§4) and submitted-module count.
 
-    The deadlines are state-filtered like the reminders
-    (``courses/deadline_reminder_queries.py``): open homework not yet
-    submitted, projects collecting submissions the learner has not handed in
-    (a volunteer-review-only entry is not a submission), and projects in peer
-    review.  The progress is the cohort page's own count
-    (``courses.course_page_content.submission_progress``): every homework and
-    project is a module, submitted when the learner has any submission for it.
-
-    One homework query and one project query cover every cohort, with the
-    learner's submissions as ``Exists`` annotations, so the page costs the same
-    however many cohorts, homeworks and projects the member has.
+    Homework and project structure comes from the shared public catalogue; the
+    learner's own submission state is supplied by ``_load_learner_activity`` (or
+    read in one batched query when called standalone).
     """
 
     by_id = {cohort.id: cohort for cohort in cohorts}
+    if not by_id:
+        return {}
+    cat = _public_home_catalogue() if catalogue is None else catalogue
+    has_hw = any(cat.homeworks_by_cohort.get(cid) for cid in by_id)
+    has_proj = any(cat.projects_by_cohort.get(cid) for cid in by_id)
+
+    if submitted_hw_ids is None or submitted_project_ids is None or handed_in_project_ids is None:
+        activity = _load_learner_activity(
+            user,
+            need_hw=has_hw and submitted_hw_ids is None,
+            need_proj=has_proj and (submitted_project_ids is None or handed_in_project_ids is None),
+            need_units=False,
+            need_lessons=False,
+            need_slack=False,
+        )
+        hw_done = activity.submitted_hw_ids if submitted_hw_ids is None else submitted_hw_ids
+        proj_done = (
+            activity.submitted_project_ids
+            if submitted_project_ids is None
+            else submitted_project_ids
+        )
+        proj_handed_in = (
+            activity.handed_in_project_ids
+            if handed_in_project_ids is None
+            else handed_in_project_ids
+        )
+    else:
+        hw_done = submitted_hw_ids
+        proj_done = submitted_project_ids
+        proj_handed_in = handed_in_project_ids
+
     totals = dict.fromkeys(by_id, 0)
     submitted = dict.fromkeys(by_id, 0)
     deadlines: dict[int, list[DeadlineItem]] = {cohort_id: [] for cohort_id in by_id}
-    if not by_id:
-        return {}
     url_kwargs = {cohort_id: canonical_cohort_url_kwargs(c) for cohort_id, c in by_id.items()}
 
-    homeworks = (
-        Homework.objects.filter(course_id__in=by_id)
-        .annotate(
-            learner_submitted=Exists(
-                Submission.objects.filter(student=user, homework_id=OuterRef("pk"))
-            )
-        )
-        .only("id", "course_id", "slug", "title", "state", "due_date")
-        .order_by("due_date", "id")
-    )
-    for homework in homeworks:
-        cohort_id = homework.course_id
-        totals[cohort_id] += 1
-        if homework.learner_submitted:
-            submitted[cohort_id] += 1
-        elif homework.state == HomeworkState.OPEN.value and homework.due_date >= now:
-            deadlines[cohort_id].append(
-                DeadlineItem(
-                    due=homework.due_date,
-                    title=homework.title,
-                    url=reverse(
-                        "cohort_homework",
-                        kwargs={**url_kwargs[cohort_id], "homework_slug": homework.slug},
-                    ),
-                    cohort_title=by_id[cohort_id].title,
+    for cohort_id, cohort in by_id.items():
+        for homework in cat.homeworks_by_cohort.get(cohort_id, ()):
+            totals[cohort_id] += 1
+            if homework.id in hw_done:
+                submitted[cohort_id] += 1
+            elif homework.state == HomeworkState.OPEN.value and homework.due_date >= now:
+                deadlines[cohort_id].append(
+                    DeadlineItem(
+                        due=homework.due_date,
+                        title=homework.title,
+                        url=reverse(
+                            "cohort_homework",
+                            kwargs={**url_kwargs[cohort_id], "homework_slug": homework.slug},
+                        ),
+                        cohort_title=cohort.title,
+                    )
                 )
-            )
 
-    learner_submissions = ProjectSubmission.objects.filter(student=user, project_id=OuterRef("pk"))
-    projects = (
-        Project.objects.filter(course_id__in=by_id)
-        .annotate(
-            learner_submitted=Exists(learner_submissions),
-            learner_handed_in=Exists(learner_submissions.filter(volunteer_review_only=False)),
-        )
-        .only(
-            "id",
-            "course_id",
-            "slug",
-            "title",
-            "state",
-            "submission_due_date",
-            "peer_review_due_date",
-        )
-        .order_by("id")
-    )
-    for project in projects:
-        cohort_id = project.course_id
-        totals[cohort_id] += 1
-        if project.learner_submitted:
-            submitted[cohort_id] += 1
-        kwargs = {**url_kwargs[cohort_id], "project_slug": project.slug}
-        if (
-            project.state == ProjectState.COLLECTING_SUBMISSIONS.value
-            and project.submission_due_date >= now
-            and not project.learner_handed_in
-        ):
-            deadlines[cohort_id].append(
-                DeadlineItem(
-                    due=project.submission_due_date,
-                    title=project.title,
-                    url=reverse("cohort_project", kwargs=kwargs),
-                    cohort_title=by_id[cohort_id].title,
+        for project in cat.projects_by_cohort.get(cohort_id, ()):
+            totals[cohort_id] += 1
+            if project.id in proj_done:
+                submitted[cohort_id] += 1
+            kwargs = {**url_kwargs[cohort_id], "project_slug": project.slug}
+            if (
+                project.state == ProjectState.COLLECTING_SUBMISSIONS.value
+                and project.submission_due_date >= now
+                and project.id not in proj_handed_in
+            ):
+                deadlines[cohort_id].append(
+                    DeadlineItem(
+                        due=project.submission_due_date,
+                        title=project.title,
+                        url=reverse("cohort_project", kwargs=kwargs),
+                        cohort_title=cohort.title,
+                    )
                 )
-            )
-        elif (
-            project.state == ProjectState.PEER_REVIEWING.value
-            and project.peer_review_due_date >= now
-        ):
-            deadlines[cohort_id].append(
-                DeadlineItem(
-                    due=project.peer_review_due_date,
-                    title=project.title,
-                    url=reverse("cohort_projects_eval", kwargs=kwargs),
-                    cohort_title=by_id[cohort_id].title,
+            elif (
+                project.state == ProjectState.PEER_REVIEWING.value
+                and project.peer_review_due_date >= now
+            ):
+                deadlines[cohort_id].append(
+                    DeadlineItem(
+                        due=project.peer_review_due_date,
+                        title=project.title,
+                        url=reverse("cohort_projects_eval", kwargs=kwargs),
+                        cohort_title=cohort.title,
+                    )
                 )
-            )
 
     result: dict[int, CohortCoursework] = {}
     for cohort_id in by_id:
@@ -484,6 +904,25 @@ def coursework_for_cohorts(user, cohorts: list[Cohort], now) -> dict[int, Cohort
     return result
 
 
+def _next_edition_campaigns(
+    finished_cohorts: list[Cohort],
+    catalogue: _PublicHomeCatalogue,
+) -> dict[int, RegistrationCampaign]:
+    """Resolve ``next_edition_campaigns_for_cohorts`` in memory from ``catalogue``."""
+
+    if not finished_cohorts:
+        return {}
+    result: dict[int, RegistrationCampaign] = {}
+    for cohort in finished_cohorts:
+        slug = campaign_slug_in_registration_url(cohort.registration_url)
+        if not slug:
+            continue
+        campaign = catalogue.active_campaigns_by_slug.get(slug)
+        if campaign is not None and campaign.current_course_id != cohort.id:
+            result[cohort.id] = campaign
+    return result
+
+
 def _active_cohort_card(
     user,
     cohort: Cohort,
@@ -491,12 +930,13 @@ def _active_cohort_card(
     coursework: CohortCoursework,
     *,
     cta: tuple[str, str] | None = None,
+    course_url: str | None = None,
 ) -> CohortCard:
     cta_label, cta_url = cta if cta is not None else resume_target(user, cohort)
     deadlines = coursework.deadlines
     return CohortCard(
         cohort=cohort,
-        course_url=cohort_url(cohort),
+        course_url=course_url or cohort_url(cohort),
         kind="active",
         progress=coursework.progress if has_enrollment else None,
         next_deadline=deadlines[0] if deadlines else None,
@@ -505,16 +945,26 @@ def _active_cohort_card(
     )
 
 
-def _upcoming_cohort_card(has_enrollment: bool, cohort: Cohort) -> CohortCard:
+def _upcoming_cohort_card(
+    has_enrollment: bool,
+    cohort: Cohort,
+    *,
+    course_url: str | None = None,
+) -> CohortCard:
+    del has_enrollment
     return CohortCard(
         cohort=cohort,
-        course_url=cohort_url(cohort),
+        course_url=course_url or cohort_url(cohort),
         kind="upcoming",
     )
 
 
 def _finished_cohort_card(
-    cohort: Cohort, enrollment: Enrollment | None, next_edition_campaign
+    cohort: Cohort,
+    enrollment: Any | None,
+    next_edition_campaign,
+    *,
+    course_url: str | None = None,
 ) -> CohortCard:
     total_score = None
     certificate_url = None
@@ -523,7 +973,7 @@ def _finished_cohort_card(
         certificate_url = enrollment.certificate_url
     return CohortCard(
         cohort=cohort,
-        course_url=cohort_url(cohort),
+        course_url=course_url or cohort_url(cohort),
         kind="finished",
         total_score=total_score,
         certificate_url=certificate_url,
@@ -531,84 +981,170 @@ def _finished_cohort_card(
     )
 
 
-def _attach_self_paced(user, active_cards, finished_cards, cohorts) -> None:
+def _attach_self_paced(
+    user,
+    active_cards: list[CohortCard],
+    finished_cards: list[CohortCard],
+    cohorts: list[Cohort],
+    *,
+    catalogue: _PublicHomeCatalogue | None = None,
+    registrations: list[CourseRegistration] | None = None,
+    read_lessons_by_module: dict[int, int] | None = None,
+) -> None:
     """Self-paced rows and the finished cards' "continue self-paced" offer (2026-12-09)."""
 
-    from courses.models.cohort import DeliveryMode
-    from courses.services import self_paced
+    del cohorts
+    from courses.services.self_paced import SelfPacedCard
 
-    self_paced_families = set()
-    for card in active_cards:
-        if card.cohort.delivery_mode == DeliveryMode.SELF_PACED:
-            card.self_paced = self_paced.self_paced_card(user, card.cohort)
-            self_paced_families.add(card.cohort.course_id)
-    candidates = [
-        card
-        for card in finished_cards
-        if card.next_edition_campaign is not None
-        and card.next_edition_campaign.current_course_id is None
-        and not card.certificate_url
-        and card.cohort.course_id not in self_paced_families
+    cat = _public_home_catalogue() if catalogue is None else catalogue
+    paced_cards = [
+        card for card in active_cards if card.cohort.delivery_mode == DeliveryMode.SELF_PACED
     ]
-    if not candidates:
-        return
-    # One read for every candidate family, whatever the member holds.
-    offering = self_paced.families_with_self_paced_cohort(
-        {card.cohort.course_id for card in candidates}
-    )
-    for card in candidates:
-        card.offers_self_paced = card.cohort.course_id in offering
+    self_paced_families = {card.cohort.course_id for card in paced_cards}
+
+    if paced_cards:
+        resolved_regs = viewer_registrations(user) if registrations is None else registrations
+        if read_lessons_by_module is None:
+            need_lessons = any(
+                cat.curriculum_modules_by_family.get(card.cohort.course_id) for card in paced_cards
+            )
+            lesson_counts = _load_learner_activity(
+                user,
+                need_hw=False,
+                need_proj=False,
+                need_units=False,
+                need_lessons=need_lessons,
+                need_slack=False,
+            ).read_lessons_by_module
+        else:
+            lesson_counts = read_lessons_by_module
+
+        for card in paced_cards:
+            family_id = card.cohort.course_id
+            modules = (
+                cat.curriculum_modules_by_family.get(family_id, ()) if family_id is not None else ()
+            )
+            done = sum(
+                1
+                for mod_id, lesson_count in modules
+                if lesson_count and lesson_counts.get(mod_id, 0) >= lesson_count
+            )
+            total = len(modules)
+            registration = None
+            if family_id is not None:
+                for row in resolved_regs:
+                    if row.campaign_id is None:
+                        continue
+                    if cat.campaign_family_ids.get(row.campaign_id) == family_id:
+                        registration = row
+                        break
+            rolled_into = None
+            if registration is not None and registration.course_id and registration.rolled_over_at:
+                rolled_into = registration.course
+            card.self_paced = SelfPacedCard(
+                modules_done=done,
+                modules_total=total,
+                registration_id=registration.pk if registration is not None else None,
+                rollover=bool(registration is not None and registration.rollover),
+                rolled_into=rolled_into,
+            )
+
+    for card in finished_cards:
+        if (
+            card.next_edition_campaign is not None
+            and card.next_edition_campaign.current_course_id is None
+            and not card.certificate_url
+            and card.cohort.course_id not in self_paced_families
+        ):
+            card.offers_self_paced = card.cohort.course_id in cat.self_paced_family_ids
 
 
 @dataclass(frozen=True)
 class _PublicDiscoverCandidate:
     """One catalogue family card as every viewer sees it (no viewer state)."""
 
-    family_id: int
+    family_id: Any
     title: str
     cohort_year: int
     start_date: date | None
     url: str
 
 
-def _public_discover_candidates() -> tuple[_PublicDiscoverCandidate, ...]:
-    """Active, then open-registration family cards, identical for every viewer."""
-
-    course_groups = prepare_course_list_courses(
-        None,
-        prefetch_assignments=False,
-        include_user_state=False,
-    )
-    cards = course_family_cards(course_groups)
-    ordered = [card for card in cards if card.status in ("active", "open_registration")]
-    ordered.sort(key=lambda card: 0 if card.status == "active" else 1)
-    return tuple(
-        _PublicDiscoverCandidate(
-            family_id=card.family.id,
-            title=card.title,
-            cohort_year=card.cohort.year,
-            start_date=card.cohort.start_date,
-            url=cohort_url(card.cohort),
-        )
-        for card in ordered
+def _discover_recency_key(cohort: Cohort) -> tuple[int, date, date, int]:
+    return (
+        cohort.year,
+        cohort.start_date or date.min,
+        cohort.end_date or date.min,
+        cohort.id,
     )
 
 
-def discover_cards(user, exclude_family_ids: set, limit: int) -> list[DiscoverCard]:
+def _discover_candidates_from_catalogue(
+    catalogue: _PublicHomeCatalogue,
+    today: date,
+) -> list[_PublicDiscoverCandidate]:
+    """Active, then open-registration family cards, derived in memory from ``catalogue``."""
+
+    cohorts_by_family: dict[Any, list[Cohort]] = defaultdict(list)
+    for cohort in catalogue.cohorts:
+        if cohort.visible and cohort.course_id is not None and cohort.course.visible:
+            cohorts_by_family[cohort.course_id].append(cohort)
+
+    active_candidates: list[_PublicDiscoverCandidate] = []
+    open_candidates: list[_PublicDiscoverCandidate] = []
+    for family_id, family_cohorts in cohorts_by_family.items():
+        active: list[Cohort] = []
+        open_reg: list[Cohort] = []
+        for cohort in family_cohorts:
+            kind = classify_cohort(cohort, today)
+            if kind == "active":
+                active.append(cohort)
+            elif kind == "upcoming":
+                open_reg.append(cohort)
+        if active:
+            rep = max(active, key=_discover_recency_key)
+            active_candidates.append(
+                _PublicDiscoverCandidate(
+                    family_id=family_id,
+                    title=rep.course.title,
+                    cohort_year=rep.year,
+                    start_date=rep.start_date,
+                    url=catalogue.cohort_urls.get(rep.id) or cohort_url(rep),
+                )
+            )
+        elif open_reg:
+            rep = max(open_reg, key=_discover_recency_key)
+            open_candidates.append(
+                _PublicDiscoverCandidate(
+                    family_id=family_id,
+                    title=rep.course.title,
+                    cohort_year=rep.year,
+                    start_date=rep.start_date,
+                    url=catalogue.cohort_urls.get(rep.id) or cohort_url(rep),
+                )
+            )
+    return active_candidates + open_candidates
+
+
+def discover_cards(
+    user,
+    exclude_family_ids: set,
+    limit: int,
+    *,
+    catalogue: _PublicHomeCatalogue | None = None,
+    today: date | None = None,
+) -> list[DiscoverCard]:
     """Catalogue cards for families the user has no cohort in (§5): active first, then open.
 
-    The catalogue itself is public, so it comes from the shared cache (one
-    entry per page-cache generation and hour, because a cohort's status moves
-    with the clock); only the viewer's own families are filtered out here.
+    Derived from the shared public ``_PublicHomeCatalogue`` (``prefetch=False``)
+    so no hourly keys enter ``/``'s prefetch manifest and no per-cohort count
+    subqueries or ``CohortBuildItem`` prefetches run.
     """
 
     del user
-    candidates = shared_public_value(
-        "member-home-discover",
-        _public_discover_candidates,
-        bucket=timezone.now().strftime("%Y-%m-%dT%H"),
-    )
-    today = timezone.localdate()
+    cat = _public_home_catalogue() if catalogue is None else catalogue
+    resolved_today = timezone.localdate() if today is None else today
+    candidates = _discover_candidates_from_catalogue(cat, resolved_today)
     results: list[DiscoverCard] = []
     for candidate in candidates:
         if candidate.family_id in exclude_family_ids:
@@ -616,7 +1152,7 @@ def discover_cards(user, exclude_family_ids: set, limit: int) -> list[DiscoverCa
         if len(results) >= limit:
             break
         start_display = ""
-        if candidate.start_date and candidate.start_date > today:
+        if candidate.start_date and candidate.start_date > resolved_today:
             start = candidate.start_date
             start_display = f"{start:%B} {start.day}, {start:%Y}"
         results.append(
@@ -653,6 +1189,7 @@ def checklist_items(
     dismissals: dict,
     *,
     has_cohorts: bool | None = None,
+    slack_joined: bool | None = None,
 ) -> list[ChecklistItem]:
     from courses.views.cohort_setup import has_joined_or_requested_slack, slack_join_url
 
@@ -660,9 +1197,12 @@ def checklist_items(
     # Done when the member is in Slack or has asked to join through the site's
     # join flow -- never on the click of the link (owner 2026-12-09) -- or
     # when they skip it.
-    slack_complete = bool(dismissals.get(CHECKLIST_SKIP_SLACK)) or has_joined_or_requested_slack(
-        user
-    )
+    if dismissals.get(CHECKLIST_SKIP_SLACK):
+        slack_complete = True
+    elif slack_joined is not None:
+        slack_complete = slack_joined
+    else:
+        slack_complete = has_joined_or_requested_slack(user)
     profile_complete = profile_is_complete(user)
 
     # Slack is the last item (owner 2026-12-09).
@@ -702,7 +1242,11 @@ def checklist_items(
     return items
 
 
-def _unconfirmed_registrations(user) -> list[CourseRegistration]:
+def _unconfirmed_registrations(
+    user,
+    *,
+    registrations: list[CourseRegistration] | None = None,
+) -> list[CourseRegistration]:
     """The viewer's unconfirmed registrations, newest first.
 
     Inside a request the viewer's registrations are already loaded once
@@ -712,6 +1256,10 @@ def _unconfirmed_registrations(user) -> list[CourseRegistration]:
 
     from core.request_cache import current_memo
 
+    if registrations is not None and normalized_user_email(user):
+        rows = [row for row in registrations if not row.email_confirmed]
+        rows.sort(key=lambda row: row.created_at, reverse=True)
+        return rows
     if current_memo() is not None and normalized_user_email(user):
         rows = [row for row in viewer_registrations(user) if not row.email_confirmed]
         rows.sort(key=lambda row: row.created_at, reverse=True)
@@ -727,11 +1275,12 @@ def _unconfirmed_registrations(user) -> list[CourseRegistration]:
 
 
 def member_home_context(request) -> dict:
-    """The signed-in home's context, the member's own part cached for ~45 s.
+    """The signed-in home's context, cached per member in ``member_home_cache``.
 
     ``courses.services.member_home_cache`` keeps the per-member part and drops
     it on the member's own writes; the upcoming-events strip is public and is
-    read fresh (from its shared cache) on every request.
+    read fresh (from its shared cache, prefetched in the same ``get_many``) on
+    every request.
     """
 
     from courses.services.member_home_cache import cached_member_home_context
@@ -746,22 +1295,44 @@ def build_member_home_context(request) -> dict:
 
 
 def _member_context(request) -> dict:
+    from core.request_cache import current_memo
+
     user = request.user
     now = timezone.now()
     today = timezone.localdate(now)
     dismissals = user.home_dismissals or {}
+    memo = current_memo()
 
-    cohorts = my_cohorts(user)
-    from core.request_cache import current_memo
+    catalogue = _public_home_catalogue()
+    warm_state = _warm_learner_state_if_cached(user) if memo is not None else None
 
-    if current_memo() is not None:
+    registrations: list[CourseRegistration] | None = None
+    if memo is not None:
+        if warm_state is not None and all(
+            es.course_id in catalogue.cohorts_by_id for es in warm_state.enrollments
+        ):
+            enrollments_list: list[Any] = list(warm_state.enrollments)
+        else:
+            enrollments_list = viewer_enrollments(user)
+        if warm_state is not None and not warm_state.registrations:
+            registrations = []
+        else:
+            registrations = viewer_registrations(user)
+        cohorts = _my_cohorts_from_viewer(
+            user,
+            catalogue=catalogue,
+            enrollments_list=enrollments_list,
+            registrations=registrations,
+        )
+        memo[f"courses.member_home.cohorts:{user.pk}"] = cohorts
         cohort_id_set = {c.id for c in cohorts}
-        enrollments = {
+        enrollments: dict[int, Any] = {
             enrollment.course_id: enrollment
-            for enrollment in viewer_enrollments(user)
+            for enrollment in enrollments_list
             if enrollment.course_id in cohort_id_set
         }
     else:
+        cohorts = my_cohorts(user)
         enrollments = {
             enrollment.course_id: enrollment
             for enrollment in Enrollment.objects.filter(student=user, course__in=cohorts)
@@ -770,15 +1341,46 @@ def _member_context(request) -> dict:
     states = {cohort.id: classify_cohort(cohort, today) for cohort in cohorts}
     active_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "active"]
     finished_cohorts = [cohort for cohort in cohorts if states[cohort.id] == "finished"]
-    coursework = coursework_for_cohorts(user, active_cohorts, now)
-    # Which campaign promotes a finished edition's successor is public, keyed
-    # by the edition ids alone.
-    campaigns = shared_public_value(
-        "member-home-next-edition-campaigns",
-        lambda: next_edition_campaigns_for_cohorts(finished_cohorts),
-        parts=tuple(sorted(cohort.id for cohort in finished_cohorts)),
+
+    need_hw = any(catalogue.homeworks_by_cohort.get(c.id) for c in active_cohorts)
+    need_proj = any(catalogue.projects_by_cohort.get(c.id) for c in active_cohorts)
+    need_units = any(
+        c.curriculum_format == CurriculumFormat.MODULES and catalogue.units_by_cohort.get(c.id)
+        for c in active_cohorts
     )
-    resume_targets = resume_targets_for_cohorts(user, active_cohorts)
+    need_lessons = any(
+        c.delivery_mode == DeliveryMode.SELF_PACED
+        and catalogue.curriculum_modules_by_family.get(c.course_id)
+        for c in active_cohorts
+    )
+    need_slack = not bool(dismissals.get(CHECKLIST_SKIP_SLACK))
+
+    activity = _load_learner_activity(
+        user,
+        need_hw=need_hw,
+        need_proj=need_proj,
+        need_units=need_units,
+        need_lessons=need_lessons,
+        need_slack=need_slack,
+        warm_state=warm_state,
+    )
+
+    coursework = coursework_for_cohorts(
+        user,
+        active_cohorts,
+        now,
+        catalogue=catalogue,
+        submitted_hw_ids=activity.submitted_hw_ids,
+        submitted_project_ids=activity.submitted_project_ids,
+        handed_in_project_ids=activity.handed_in_project_ids,
+    )
+    campaigns = _next_edition_campaigns(finished_cohorts, catalogue)
+    resume_targets = resume_targets_for_cohorts(
+        user,
+        active_cohorts,
+        catalogue=catalogue,
+        read_unit_ids=activity.read_unit_ids,
+    )
 
     active_cards: list[CohortCard] = []
     upcoming_cards: list[CohortCard] = []
@@ -786,6 +1388,7 @@ def _member_context(request) -> dict:
     for cohort in cohorts:
         enrollment = enrollments.get(cohort.id)
         state = states[cohort.id]
+        c_url = catalogue.cohort_urls.get(cohort.id) or cohort_url(cohort)
         if state == "active":
             active_cards.append(
                 _active_cohort_card(
@@ -794,18 +1397,34 @@ def _member_context(request) -> dict:
                     enrollment is not None,
                     coursework[cohort.id],
                     cta=resume_targets.get(cohort.id),
+                    course_url=c_url,
                 )
             )
         elif state == "upcoming":
-            upcoming_cards.append(_upcoming_cohort_card(enrollment is not None, cohort))
+            upcoming_cards.append(
+                _upcoming_cohort_card(enrollment is not None, cohort, course_url=c_url)
+            )
         else:
             finished_cards.append(
-                _finished_cohort_card(cohort, enrollment, campaigns.get(cohort.id))
+                _finished_cohort_card(
+                    cohort,
+                    enrollment,
+                    campaigns.get(cohort.id),
+                    course_url=c_url,
+                )
             )
 
     # Newest first, matching the cohort page's own recency ordering.
     finished_cards.sort(key=lambda card: card.cohort.year, reverse=True)
-    _attach_self_paced(user, active_cards, finished_cards, cohorts)
+    _attach_self_paced(
+        user,
+        active_cards,
+        finished_cards,
+        cohorts,
+        catalogue=catalogue,
+        registrations=registrations,
+        read_lessons_by_module=activity.read_lessons_by_module,
+    )
 
     due_soon: list[DeadlineItem] = []
     if len(active_cards) >= 2:
@@ -817,7 +1436,12 @@ def _member_context(request) -> dict:
         due_soon.sort(key=lambda item: item.due)
         due_soon = due_soon[:DUE_SOON_CAP]
 
-    applications = course_applications(user, set(enrollments))
+    applications = course_applications(
+        user,
+        set(enrollments),
+        registrations=registrations,
+        catalogue=catalogue,
+    )
     if cohorts or applications:
         state = "state_2" if active_cards or upcoming_cards or applications else "state_3"
     else:
@@ -827,14 +1451,25 @@ def _member_context(request) -> dict:
     # A course the member has applied to is not one to discover again.
     family_ids |= {a.family_id for a in applications if a.family_id is not None}
     discover_limit = DISCOVER_CAP_STATE_1 if state == "state_1" else DISCOVER_CAP_OTHER_STATES
-    discover = discover_cards(user, family_ids, discover_limit)
+    discover = discover_cards(
+        user,
+        family_ids,
+        discover_limit,
+        catalogue=catalogue,
+        today=today,
+    )
 
     # An application counts as having picked a course for the checklist.
-    checklist = checklist_items(user, dismissals, has_cohorts=bool(cohorts or applications))
+    checklist = checklist_items(
+        user,
+        dismissals,
+        has_cohorts=bool(cohorts or applications),
+        slack_joined=activity.slack_joined,
+    )
     checklist_complete = all(item.complete for item in checklist)
     checklist_dismissed = bool(dismissals.get(CHECKLIST_DISMISSED))
 
-    unconfirmed_registrations = _unconfirmed_registrations(user)
+    unconfirmed_registrations = _unconfirmed_registrations(user, registrations=registrations)
 
     return {
         "member_home_state": state,

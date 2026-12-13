@@ -1676,10 +1676,11 @@ class SignedInHomeBudgetTests(TestCase):
 
     #: Warm signed-in render budget (this environment: LocMem default cache,
     #: DatabaseCache-backed anonymous pages).  Production counts Redis round
-    #: trips instead of statements, but the same reads are what must stay
-    #: bounded: the session, the account, the member entry and the strip.
-    SQL_BUDGET = 3
-    CACHE_BUDGET = 4
+    #: trips instead of statements, and ``cached_member_home_context`` batches
+    #: the structure token, member entry, upcoming-events strip and site chrome
+    #: into one ``default.get_many`` call even on a cold worker process.
+    SQL_BUDGET = 2
+    CACHE_BUDGET = 1
 
     def setUp(self):
         build_reviewed_catalog()
@@ -1796,8 +1797,16 @@ class SignedInHomeBudgetTests(TestCase):
         for _ in range(3):
             self.assertEqual(self.client.get(reverse("home")).status_code, 200)
 
+    def _clear_process_local_caches(self):
+        from core.ttl_cache import MonotonicTTLCache, TieredTTLCache, _registered_caches
+
+        for registered in _registered_caches:
+            if isinstance(registered, (MonotonicTTLCache, TieredTTLCache)):
+                registered.clear()
+
     def test_warm_signed_in_home_stays_within_budget(self):
         self._warm()
+        self._clear_process_local_caches()
         with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
             response = self.client.get(reverse("home"))
         self.assertEqual(response.status_code, 200)
@@ -1812,6 +1821,197 @@ class SignedInHomeBudgetTests(TestCase):
         )
         self.assertLessEqual(len(captured), self.SQL_BUDGET, sql)
         self.assertLessEqual(calls.total, self.CACHE_BUDGET, calls)
+        self.assertEqual(calls.calls, ["default.get_many"], calls)
+
+    def test_signed_in_home_never_churns_the_root_prefetch_manifest(self):
+        from django.core.cache import caches
+
+        from core.shared_public_cache import _manifest_key
+        from courses.models import (
+            CourseRegistration,
+            Enrollment,
+            RegistrationCampaign,
+            SharedCurriculum,
+            SharedLesson,
+            SharedLessonReadState,
+            SharedModule,
+        )
+        from courses.models.cohort import Course as Family
+
+        User = get_user_model()
+        members = []
+        for index in range(2):
+            member = User.objects.create_user(
+                username=f"home-churn-{index}",
+                email=f"home-churn-{index}@example.com",
+            )
+            fin_family = Family.objects.create(
+                slug=f"churn-fin-{index}",
+                title=f"Churn Finished {index}",
+            )
+            fin_cohort = Cohort.objects.create(
+                course=fin_family,
+                slug=f"churn-fin-{index}-2024",
+                identifier="2024",
+                year=2024,
+                title=f"Churn Finished {index} 2024",
+                start_date=date(2024, 1, 8),
+                end_date=date(2024, 4, 1),
+                finished=True,
+                visible=True,
+                registration_url=f"https://courses.datatalks.club/register/churn-fin-{index}/",
+            )
+            Enrollment.objects.create(student=member, course=fin_cohort)
+            RegistrationCampaign.objects.create(
+                slug=f"churn-fin-{index}",
+                title=fin_family.title,
+                current_course=None,
+            )
+
+            reg_family = Family.objects.create(
+                slug=f"churn-reg-{index}",
+                title=f"Churn Reg {index}",
+            )
+            reg_cohort = Cohort.objects.create(
+                course=reg_family,
+                slug=f"churn-reg-{index}-2026",
+                identifier="2026",
+                year=2026,
+                title=f"Churn Reg {index} 2026",
+                start_date=timezone.localdate() + timedelta(days=14),
+                registration_url=f"https://courses.datatalks.club/register/churn-reg-{index}/",
+                visible=True,
+            )
+            reg_campaign = RegistrationCampaign.objects.create(
+                slug=f"churn-reg-{index}",
+                title=reg_family.title,
+                current_course=reg_cohort,
+            )
+            CourseRegistration.objects.create(
+                campaign=reg_campaign,
+                course=reg_cohort,
+                user=member,
+                email=member.email,
+                email_normalized=member.email.lower(),
+                name=f"Churn {index}",
+                country="DE",
+                role=CourseRegistration.Role.DATA_ENGINEER,
+                email_confirmed=True,
+                email_confirmation_confirmed_at=timezone.now(),
+            )
+
+            paced_family = Family.objects.create(
+                slug=f"churn-paced-{index}",
+                title=f"Churn Paced {index}",
+            )
+            curriculum = SharedCurriculum.objects.create(course=paced_family, parser_version="v1")
+            smod = SharedModule.objects.create(
+                curriculum=curriculum,
+                position=0,
+                slug="01-intro",
+                title="Intro",
+            )
+            slesson = SharedLesson.objects.create(
+                module=smod,
+                position=0,
+                slug="01-welcome",
+                title="Welcome",
+            )
+            SharedLessonReadState.objects.create(user=member, shared_lesson=slesson)
+            paced_cohort = Cohort.objects.create(
+                course=paced_family,
+                slug=f"churn-paced-{index}-2026",
+                identifier="2026",
+                year=2026,
+                title=f"Churn Paced {index} 2026",
+                start_date=date(2026, 1, 8),
+                visible=True,
+            )
+            Cohort.objects.filter(pk=paced_cohort.pk).update(delivery_mode="self_paced")
+            Enrollment.objects.create(student=member, course=paced_cohort)
+            paced_campaign = RegistrationCampaign.objects.create(
+                slug=f"churn-paced-{index}",
+                title=paced_family.title,
+                current_course=None,
+            )
+            CourseRegistration.objects.create(
+                campaign=paced_campaign,
+                course=None,
+                user=member,
+                email=member.email,
+                email_normalized=member.email.lower(),
+                name=f"Churn {index}",
+                country="DE",
+                role=CourseRegistration.Role.DATA_ENGINEER,
+                email_confirmed=True,
+                email_confirmation_confirmed_at=timezone.now(),
+                rollover=True,
+            )
+            members.append(member)
+
+        caches["anonymous_pages"].clear()
+        caches["default"].clear()
+        self._warm()
+
+        for index, member in enumerate(members):
+            other_client = Client()
+            other_client.force_login(member)
+            self._clear_process_local_caches()
+            with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+                response = other_client.get(reverse("home"))
+            self.assertEqual(response.status_code, 200)
+            self.assertContains(response, f"Churn Paced {index}")
+            app_sql = [
+                q["sql"]
+                for q in captured.captured_queries
+                if "django_anonymous_page_cache" not in q["sql"]
+            ]
+            self.assertLessEqual(len(app_sql), 5, app_sql)
+            self.assertLessEqual(calls.total, 5, calls)
+
+        manifest = caches["anonymous_pages"].get(_manifest_key("/"))
+        manifest_keys = manifest.get("keys", []) if isinstance(manifest, dict) else []
+        self.assertEqual(manifest_keys, [])
+
+    def test_cold_member_home_reuses_warm_learner_state(self):
+        from core.request_cache import READ_PATH_MEMO_KEY, bind_request_memo, reset_request_memo
+        from courses.services.learner_state import get_learner_state
+        from courses.services.member_home_cache import forget_member_home
+
+        self._warm()
+        token = bind_request_memo()
+        try:
+            from core.request_cache import current_memo
+
+            memo = current_memo()
+            assert memo is not None
+            memo[READ_PATH_MEMO_KEY] = "/courses/llm-zoomcamp"
+            self.assertIsNotNone(get_learner_state(self.user))
+        finally:
+            reset_request_memo(token)
+
+        forget_member_home(self.user.pk)
+        self._clear_process_local_caches()
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        app_sql = [
+            q["sql"]
+            for q in captured.captured_queries
+            if "django_anonymous_page_cache" not in q["sql"]
+        ]
+        self.assertFalse(
+            [
+                s
+                for s in app_sql
+                if 'FROM "courses_enrollment"' in s
+                or 'FROM "courses_submission"' in s
+                or 'FROM "courses_sharedlessonreadstate"' in s
+            ],
+            app_sql,
+        )
+        self.assertLessEqual(len(app_sql), 3, app_sql)
+        self.assertLessEqual(calls.total, 5, calls)
 
     def test_static_paths_match_the_urlconf(self):
         from core.views import (

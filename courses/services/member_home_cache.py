@@ -254,23 +254,188 @@ def _note(outcome: str) -> None:
     logger.info("member_home_context", extra={"member_home_cache": outcome})
 
 
+def _resolve_generation(
+    raw_generation: Any,
+    *,
+    backend: Any,
+) -> str | None:
+    """Resolve the structure generation from a prefetched value, seeding once when enabled."""
+
+    if isinstance(raw_generation, str) and raw_generation:
+        return raw_generation
+    from core.page_cache import family_generation
+
+    generation = family_generation(_families())
+    if generation is not None and _enabled():
+        try:
+            backend.add(
+                _STRUCTURE_GENERATION_KEY,
+                generation,
+                _STRUCTURE_GENERATION_TTL_SECONDS,
+            )
+        except Exception:
+            logger.warning("member home structure generation seed failed", exc_info=True)
+    return generation
+
+
+def _collect_request_shared_reads(
+    memo: dict[Any, Any],
+    now: Any,
+) -> tuple[list[str], list[tuple[str, str]], bool, bool]:
+    """SharedTTLCache keys to piggyback onto ``GET /``'s ``default.get_many`` call.
+
+    On a quiet worker whose 5 s process-local ``MonotonicTTLCache`` /
+    ``TieredTTLCache`` copies have lapsed, ``upcoming_events()`` and
+    ``site_context`` would otherwise pay two extra Redis ``get_many`` round
+    trips after the member entry lookup.  Fetching their pairs in the same
+    ``default.get_many`` collapses all warm ``GET /`` Redis reads into one
+    round trip.
+    """
+
+    from time import monotonic as _monotonic
+
+    from core.ttl_cache import _PREFETCH_MEMO_KEY
+
+    prefetched = memo.get(_PREFETCH_MEMO_KEY)
+    already_held = prefetched if isinstance(prefetched, dict) else {}
+
+    extra_keys: list[str] = []
+    pairs: list[tuple[str, str]] = []
+    asked_announcement = False
+    asked_navigation = False
+
+    def _enqueue(cache_obj: Any, cache_key: Any) -> bool:
+        gen_key = cache_obj._generation_key()
+        entry_key = cache_obj._entry_key(cache_key)
+        pair = (gen_key, entry_key)
+        if pair in already_held:
+            return False
+        extra_keys.extend(pair)
+        pairs.append(pair)
+        return True
+
+    try:
+        from events.queries import _UPCOMING_RECORDS_CACHE
+
+        current = timezone.make_aware(now) if timezone.is_naive(now) else now
+        bucket = current.replace(minute=0, second=0, microsecond=0).isoformat()
+        with _UPCOMING_RECORDS_CACHE._lock:
+            local_entry = _UPCOMING_RECORDS_CACHE._entries.get(bucket)
+        if local_entry is None or _monotonic() >= local_entry[0]:
+            _enqueue(_UPCOMING_RECORDS_CACHE._shared, bucket)
+    except Exception:
+        pass
+
+    try:
+        from core.navigation import navigation_shared_read
+        from core.site_settings import announcement_shared_read
+
+        ann = announcement_shared_read()
+        if ann is not None and _enqueue(ann[0], ann[1]):
+            asked_announcement = True
+        nav = navigation_shared_read()
+        if nav is not None and _enqueue(nav[0], nav[1]):
+            asked_navigation = True
+    except Exception:
+        pass
+
+    return extra_keys, pairs, asked_announcement, asked_navigation
+
+
+def _deposit_request_shared_reads(
+    memo: dict[Any, Any],
+    found: dict[str, Any],
+    pairs: list[tuple[str, str]],
+    *,
+    asked_announcement: bool,
+    asked_navigation: bool,
+) -> None:
+    """Populate ``core.ttl_cache``'s prefetch memo and warm hit chrome caches."""
+
+    if not pairs:
+        return
+    from core.ttl_cache import _PREFETCH_MEMO_KEY
+
+    held = memo.setdefault(_PREFETCH_MEMO_KEY, {})
+    for gen_key, entry_key in pairs:
+        held[(gen_key, entry_key)] = {
+            name: found[name] for name in (gen_key, entry_key) if name in found
+        }
+
+    def _pair_hit(cache_obj: Any, cache_key: Any) -> bool:
+        gen_key = cache_obj._generation_key()
+        entry_key = cache_obj._entry_key(cache_key)
+        raw_entry = found.get(entry_key)
+        return (
+            isinstance(raw_entry, tuple)
+            and len(raw_entry) == 3
+            and raw_entry[0] == (found.get(gen_key) or "")
+        )
+
+    # Warm the 5 s local chrome caches when their shared entries hit so
+    # ``site_context`` sees ``holds("default") == True`` and skips its own
+    # ``prefetch_shared_entries`` round trip without ever triggering cold DB
+    # queries here on a shared miss.
+    if asked_announcement:
+        try:
+            from core.site_settings import _ANNOUNCEMENT_SHARED_CACHE, public_announcement
+
+            if _pair_hit(_ANNOUNCEMENT_SHARED_CACHE, "default"):
+                public_announcement()
+        except Exception:
+            pass
+    if asked_navigation:
+        try:
+            from core.navigation import _NAVIGATION_SHARED_CACHE, public_primary_navigation
+
+            if _pair_hit(_NAVIGATION_SHARED_CACHE, "default"):
+                public_primary_navigation()
+        except Exception:
+            pass
+
+
 def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     """``build()`` for ``user``, served from the member's entry while it is current."""
 
     ttl = _ttl()
     if ttl <= 0 or getattr(user, "pk", None) is None:
         return build()
-    stamp = _stamp()
-    if stamp is None:
-        return build()
+    from core.request_cache import READ_PATH_MEMO_KEY, current_memo
+
+    now = timezone.now()
     key = member_home_key(user.pk)
     fingerprint = _fingerprint(user)
     backend = _backend()
+    memo = current_memo()
+    in_read_request = isinstance(memo, dict) and memo.get(READ_PATH_MEMO_KEY) is not None
+
+    extra_keys: list[str] = []
+    pairs: list[tuple[str, str]] = []
+    asked_ann = False
+    asked_nav = False
+    if in_read_request and memo is not None:
+        extra_keys, pairs, asked_ann, asked_nav = _collect_request_shared_reads(memo, now)
+
     try:
-        entry = backend.get(key)
+        found = backend.get_many([_STRUCTURE_GENERATION_KEY, key, *extra_keys])
     except Exception:
         logger.warning("member home cache read failed", exc_info=True)
-        entry = None
+        found = {}
+
+    if in_read_request and memo is not None and pairs:
+        _deposit_request_shared_reads(
+            memo,
+            found,
+            pairs,
+            asked_announcement=asked_ann,
+            asked_navigation=asked_nav,
+        )
+
+    generation = _resolve_generation(found.get(_STRUCTURE_GENERATION_KEY), backend=backend)
+    if generation is None:
+        return build()
+    stamp = (_shape_scope(), generation, now.strftime("%Y-%m-%dT%H"))
+    entry = found.get(key)
     if (
         isinstance(entry, dict)
         and entry.get("user") == user.pk
