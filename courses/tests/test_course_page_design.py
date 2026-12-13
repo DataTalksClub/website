@@ -13,6 +13,7 @@ from pathlib import Path
 from datetime import UTC, date
 
 from django.contrib.auth import get_user_model
+from django.test import SimpleTestCase
 from django.urls import reverse
 
 from accounts.studio_test_support import grant_studio_role
@@ -36,6 +37,27 @@ from courses.views.course_primary_action import cohort_primary_action
 from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
 DESIGN_SYSTEM_CSS = Path(__file__).resolve().parents[2] / "core/static/core/css/design-system.css"
+COURSE_TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "courses" / "course.html"
+
+
+class CoursePageSectionSourceTests(SimpleTestCase):
+    """The cohort page draws Homework first and a second Projects section.
+
+    Pure source read, so the fast owner-behaviour gate can run it without a
+    test DB: a rollback that drops either list must fail before reaching main.
+    """
+
+    def test_homework_comes_first_and_projects_come_second(self) -> None:
+        source = COURSE_TEMPLATE.read_text(encoding="utf-8")
+        homework = source.index('id="homework-heading">Homework</h2>')
+        projects = source.index('id="projects-heading">Projects</h2>')
+        self.assertLess(homework, projects)
+
+    def test_both_sections_share_the_syllabus_timeline(self) -> None:
+        source = COURSE_TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn("courses/_syllabus_timeline.html", source)
+        self.assertIn("cohort_homework_steps", source)
+        self.assertIn("cohort_project_steps", source)
 
 
 class CoursePageEditorialContentTests(CourseDetailViewTestBase):

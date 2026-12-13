@@ -120,6 +120,14 @@ class AcademyInlineAllowlistTests(SimpleTestCase):
             with self.subTest(path=path):
                 self.assertIsNone(academy_inline_utm_content(path))
 
+    def test_the_shell_head_has_no_academy_banner(self) -> None:
+        # The top announcement strip is gone everywhere: the shared shell head
+        # must not include the retired banner partial or its class.  Pure
+        # source read, so the fast owner-behaviour gate can run it without a DB.
+        head = Path("templates/core/_site_shell_head.html").read_text(encoding="utf-8")
+        self.assertNotIn("_academy_banner.html", head)
+        self.assertNotIn("academy-banner", head)
+
     def test_the_excluded_trees_win_over_an_allowlist_entry(self) -> None:
         mistakes = {"/academy/": "x", "/academy/ai-engineering/": "x", "/accounts/login/": "x"}
         with mock.patch.dict(ACADEMY_INLINE_LINK_PATHS, mistakes):
@@ -135,11 +143,6 @@ class AcademyInlineNoteTests(TestCase):
         return render_to_string(
             "core/_academy_inline_note.html", {"request": RequestFactory().get(path)}
         )
-
-    def test_the_shell_head_has_no_academy_banner(self) -> None:
-        head = Path("templates/core/_site_shell_head.html").read_text(encoding="utf-8")
-        self.assertNotIn("_academy_banner.html", head)
-        self.assertNotIn("academy-banner", head)
 
     def test_the_inline_note_is_drawn_on_every_allowlisted_path(self) -> None:
         for path, utm_content in EXPANSION_TABLE.items():

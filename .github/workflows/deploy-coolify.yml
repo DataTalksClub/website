@@ -238,6 +238,13 @@ jobs:
       # certified however it reached main.
       - name: Copy lint
         run: uv run python scripts/ci.py copy-lint
+      # The fast protected owner-behaviour suite the pre-push gate runs on a
+      # direct push to main (HTML/CSS event-art, lossless WebP illustrations,
+      # no Academy top banner, noindex/sitemap rules, registration panel
+      # shrink/wrap, cohort Projects section).  The label list lives in
+      # scripts/prepush_gate.py; scripts/ci.py test-owner-behaviour runs it.
+      - name: Owner-behaviour protected tests
+        run: uv run python scripts/ci.py test-owner-behaviour
       - name: Core CI & deploy contract tests
         run: |
           mapfile -t contracts < <(uv run python -m ci.core_test_gate --pytest-contracts)

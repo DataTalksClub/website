@@ -795,6 +795,7 @@ TASKS: Final = {
     "course-platform-sync",
     "test",
     "test-django-full",
+    "test-owner-behaviour",
     "test-ci",
     "verification-plan",
     "verification-run",
@@ -1095,6 +1096,21 @@ def _run_test_task(task: str, *, profile: str | None = None) -> int:
         )
     elif task == "test-content":
         _run(_python("manage.py", "test", "content.tests"), environment=_test_environment())
+    elif task == "test-owner-behaviour":
+        # The fast protected owner-behaviour suite the pre-push gate runs on
+        # every direct push to main (rollback audit, intake d8a1f745 /
+        # t4312u).  The label list lives in scripts/prepush_gate.py so the
+        # gate, this task and CI can never drift apart.  When this file runs
+        # as ``python scripts/ci.py`` only scripts/ is on sys.path, so the
+        # project root is added exactly like scripts/prepush_gate.py does.
+        if str(PROJECT_ROOT) not in sys.path:
+            sys.path.insert(0, str(PROJECT_ROOT))
+        from scripts.prepush_gate import PROTECTED_BEHAVIOUR_TESTS
+
+        _run(
+            _python("manage.py", "test", "--noinput", *PROTECTED_BEHAVIOUR_TESTS),
+            environment=_test_environment(),
+        )
     elif task == "test-course-platform-sync":
         _run(_pytest("scripts/tests/test_sync_course_platform.py", "-q"))
     elif task == "test-ci":
@@ -1455,6 +1471,7 @@ def _run_task(task: str, *, profile: str | None = None) -> int:
         "test-core",
         "test",
         "test-django-full",
+        "test-owner-behaviour",
         "test-content",
         "test-course-platform-sync",
         "test-ci",

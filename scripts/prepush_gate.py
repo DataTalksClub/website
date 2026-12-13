@@ -22,6 +22,7 @@ for UI work before pushing.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Sequence
@@ -54,6 +55,41 @@ CI_TASKS = (
     "database-portability-check",
 )
 
+#: Standing owner decisions a direct push to main must never silently roll
+#: back (rollback audit, intake d8a1f745 / t4312u).  Every label is
+#: ``SimpleTestCase``-only, so the whole list runs with no test-DB setup in
+#: well under ten seconds.  ``scripts/ci.py test-owner-behaviour`` runs this
+#: exact list, and the ``deploy-coolify.yml`` ``test`` job runs that task on
+#: every push, so CI enforces the same list the gate runs locally.
+PROTECTED_BEHAVIOUR_TESTS: tuple[str, ...] = (
+    # HTML/CSS event-art headline and size rules for the speaker tile.
+    "content.tests.test_event_art.ArtHeadlineTests",
+    # Lossless WebP illustration masters and their responsive variants.
+    "core.tests.test_illustration_assets",
+    # No Academy top banner: the shell head plus the inline-note allowlist.
+    "core.tests.test_academy_banner.AcademyInlineAllowlistTests",
+    # Sitemap index contract (locations, canonical shape, no unsafe XML).
+    "content.tests.test_sitemap_contract",
+    # Cohort pages stay noindex; family/module/lesson pages stay indexable.
+    "core.tests.test_cohort_robots",
+    # Registration panel grid items may shrink and wrap (WCAG 1.4.12).
+    "courses.tests.test_course_page_partials.CoursePagePartialSourceTests",
+    # The cohort page draws Homework first and a second Projects section.
+    "courses.tests.test_course_page_design.CoursePageSectionSourceTests",
+)
+
+#: A push to main that deletes or re-adds a line another commit touched in
+#: this window must name that commit in a ``Supersedes: <sha>`` trailer
+#: instead of silently rolling it back.
+ROLLBACK_WINDOW = "48.hours.ago"
+
+#: Upper bound on ``git log -S`` probes per push, so a huge diff cannot turn
+#: the rollback check into a slow scan.
+MAX_ROLLBACK_PROBES = 60
+
+#: ``Supersedes: <sha>`` trailers, full or abbreviated SHAs, one per line.
+SUPERSEDES_TRAILER_RE = re.compile(r"(?im)^Supersedes:\s*([0-9a-f]{7,40})\s*$")
+
 #: The deploy-coolify.yml ``Lint and Django checks`` step, verbatim.
 DEPLOY_STEP_COMMANDS = (
     ("uv", "run", "ruff", "check", "."),
@@ -84,11 +120,22 @@ class Check:
     environment: dict[str, str] | None = None
 
 
+def protected_behaviour_check() -> Check:
+    """The fast standing-owner-decisions Django suite (``PROTECTED_BEHAVIOUR_TESTS``)."""
+
+    return Check(
+        "owner-behaviour: protected standing decisions",
+        ("uv", "run", "python", "scripts/ci.py", "test-owner-behaviour"),
+        DEPLOY_STEP_ENVIRONMENT,
+    )
+
+
 def checks() -> list[Check]:
     items = [
         Check(f"deploy step: {' '.join(command[2:])}", command, DEPLOY_STEP_ENVIRONMENT)
         for command in DEPLOY_STEP_COMMANDS
     ]
+    items.append(protected_behaviour_check())
     items.extend(
         Check(f"quality: {task}", ("uv", "run", "python", "scripts/ci.py", task))
         for task in CI_TASKS
@@ -129,6 +176,161 @@ def verify_pushed_tree(pushed_shas: Sequence[str], *, git: Callable[..., str] = 
     if git("status", "--porcelain", "--untracked-files=no"):
         return "uncommitted tracked changes: commit or revert them so the gate verifies the push"
     return None
+
+
+def merge_commit_error(pushed_shas: Sequence[str], *, git: Callable[..., str] = _git) -> str | None:
+    """Why a pushed SHA is a merge commit, or ``None`` when the push is linear."""
+
+    merges = [
+        sha for sha in pushed_shas if len(git("rev-list", "--parents", "-n", "1", sha).split()) > 2
+    ]
+    if not merges:
+        return None
+    shown = ", ".join(sha[:12] for sha in merges)
+    return (
+        f"push to main contains merge commit(s) {shown}: never merge into main, "
+        "rebase onto the latest origin/main and push the linear history instead"
+    )
+
+
+def base_sync_error(pushed_shas: Sequence[str], *, git: Callable[..., str] = _git) -> str | None:
+    """Why the push is not rebased on the latest ``origin/main``, or ``None``."""
+
+    try:
+        git("fetch", "origin")
+    except subprocess.CalledProcessError as error:
+        return f"cannot fetch origin to verify the push is rebased: {error}"
+    try:
+        for sha in pushed_shas:
+            git("merge-base", "--is-ancestor", "origin/main", sha)
+    except subprocess.CalledProcessError:
+        return (
+            "push to main is not rebased on the latest origin/main: run "
+            "git fetch origin && git rebase origin/main, then push again"
+        )
+    return None
+
+
+def _is_nontrivial_removed(line: str) -> bool:
+    """Whether a removed line is worth a rollback check.
+
+    Blank lines, lone brackets and other short fragments revert all the time
+    during rebases; the audit's clobbers removed real rules and guards.
+    """
+
+    stripped = line.strip()
+    return len(stripped) >= 8 and any(character.isalnum() for character in stripped)
+
+
+def _removed_lines(diff: str) -> dict[str, list[str]]:
+    """Map each file in a unified diff to its non-trivial removed lines."""
+
+    removed: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            b_path = line.split(" ")[-1]
+            current = b_path[2:] if b_path.startswith("b/") else b_path
+        elif current is not None and line.startswith("-") and not line.startswith("---"):
+            content = line[1:]
+            if _is_nontrivial_removed(content):
+                removed.setdefault(current, []).append(content)
+    return {path: lines for path, lines in removed.items() if lines}
+
+
+def _supersedes_trailers(message: str) -> list[str]:
+    return [match.group(1).lower() for match in SUPERSEDES_TRAILER_RE.finditer(message)]
+
+
+def rollback_conflict_error(
+    pushed_shas: Sequence[str], *, git: Callable[..., str] = _git
+) -> str | None:
+    """Why the push reverses another recent commit, or ``None`` when it does not.
+
+    The pushed range (``origin/main`` to the pushed tip, after the base-sync
+    guard fetched) is diffed as a whole, so a reversal in an intermediate
+    commit is caught too.  A push that deletes or re-adds a non-trivial line
+    another commit touched in the last 48 hours must name that commit in a
+    ``Supersedes: <sha>`` trailer; otherwise the push is blocked as a
+    suspected accidental rollback.  Commits in the push itself never conflict
+    with each other.
+    """
+
+    try:
+        if git("rev-parse", "--is-shallow-repository").strip() == "true":
+            print(
+                "pre-push gate: shallow clone cannot see 48h of history: "
+                "skipping the rollback check",
+                file=sys.stderr,
+            )
+            return None
+    except subprocess.CalledProcessError as error:
+        print(
+            f"pre-push gate: cannot inspect history ({error}): skipping the rollback check",
+            file=sys.stderr,
+        )
+        return None
+    pushed_set = set(pushed_shas)
+    try:
+        trailers = {
+            trailer
+            for sha in pushed_shas
+            for trailer in _supersedes_trailers(git("log", "--format=%B", "-n", "1", sha))
+        }
+        # The whole pushed range in one diff: the base-sync guard fetched, so
+        # origin/main is the pre-push main and this is exactly the push.
+        removed = _removed_lines(git("diff", "--unified=0", "origin/main", pushed_shas[-1]))
+    except subprocess.CalledProcessError as error:
+        print(
+            f"pre-push gate: cannot read the push diff ({error}): skipping the rollback check",
+            file=sys.stderr,
+        )
+        return None
+    conflicts: dict[str, list[str]] = {}
+    probed = 0
+    truncated = False
+    for path, lines in removed.items():
+        for line in dict.fromkeys(lines):
+            if probed >= MAX_ROLLBACK_PROBES:
+                truncated = True
+                break
+            probed += 1
+            try:
+                recent = git(
+                    "log",
+                    "--format=%H",
+                    f"--since={ROLLBACK_WINDOW}",
+                    f"-S{line}",
+                    "--",
+                    path,
+                ).split()
+            except subprocess.CalledProcessError as error:
+                print(
+                    f"pre-push gate: history probe failed ({error}): skipping one line",
+                    file=sys.stderr,
+                )
+                continue
+            for other in recent:
+                if other in pushed_set:
+                    continue
+                if any(other.startswith(trailer) for trailer in trailers):
+                    continue
+                conflicts.setdefault(other, []).append(f"{path}: {line.strip()[:80]}")
+        if truncated:
+            break
+    if not conflicts:
+        return None
+    details = "; ".join(
+        f"{sha[:12]} ({'; '.join(sorted(set(sites))[:2])})"
+        for sha, sites in sorted(conflicts.items())[:3]
+    )
+    if truncated:
+        details += f"; probed the first {MAX_ROLLBACK_PROBES} removed lines only"
+    return (
+        "push to main reverses lines touched in the last 48h by "
+        f"{details}: if the reversal is intended, add a 'Supersedes: <sha>' "
+        "trailer naming each reversed commit to the push's commit message(s)"
+    )
 
 
 def run_checks(
@@ -191,6 +393,11 @@ def _gate(pushed: Sequence[str], *, manual: bool) -> int:
     if problem is not None:
         print(f"pre-push gate BLOCKED the push to main: {problem}", file=sys.stderr)
         return 1
+    for guard in (merge_commit_error, base_sync_error, rollback_conflict_error):
+        problem = guard(pushed)
+        if problem is not None:
+            print(f"pre-push gate BLOCKED the push to main: {problem}", file=sys.stderr)
+            return 1
     failed = run_checks(checks())
     contract = quality_contract_error()
     if contract is not None:
