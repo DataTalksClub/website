@@ -1622,6 +1622,42 @@ class SignedInFamilyBudgetTests(TestCase):
         self.assertLessEqual(len(captured), self.SQL_BUDGET, sql)
         self.assertLessEqual(calls.total, self.CACHE_BUDGET, calls)
 
+    def test_registered_panel_reuses_shared_campaigns_on_a_cold_worker(self):
+        from core.ttl_cache import MonotonicTTLCache, TieredTTLCache, _registered_caches
+
+        # A registered learner without an enrollment sees the completed panel.
+        Enrollment.objects.filter(student=self.user, course=self.cohort).delete()
+        suggested_family = Course.objects.create(slug="budget-suggested", title="Budget Suggested")
+        suggested = RegistrationCampaign.objects.create(
+            slug="budget-suggested",
+            title=suggested_family.title,
+            current_course=make_cohort(
+                suggested_family, 2026, start_date=timezone.localdate() + timedelta(days=30)
+            ),
+        )
+        self.campaign.suggested_campaigns.add(suggested)
+        self._warm()
+
+        for registered_cache in _registered_caches:
+            if isinstance(registered_cache, (MonotonicTTLCache, TieredTTLCache)):
+                registered_cache.clear()
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.url)
+
+        self.assertEqual(response.context["registration_state"], "done")
+        self.assertIn(
+            suggested.pk,
+            [item.campaign.pk for item in response.context["registration_also_open"]],
+        )
+        sql = [query["sql"] for query in captured.captured_queries]
+        for statement in sql:
+            self.assertNotIn('"courses_registrationcampaign_suggested_campaigns"', statement)
+            self.assertFalse(
+                'FROM "courses_courseregistration"' in statement and "COUNT(" in statement,
+                statement,
+            )
+
     def test_viewer_snapshot_costs_two_statements_once(self):
         from core.request_cache import bind_request_memo, reset_request_memo
 

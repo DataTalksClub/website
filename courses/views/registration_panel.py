@@ -431,7 +431,7 @@ def _panel_state_unpreset(request, campaign) -> PanelState:
     return PanelState("new_visitor", register_heading(campaign), form, flash=flash)
 
 
-def _state_sentence(campaign, signup_count, intent: str = "") -> str:
+def _state_sentence(campaign, intent: str = "") -> str:
     """The one sentence under the section heading, or ``""`` with nothing to say.
 
     With no cohort open the form's intent names what happens next.  Otherwise
@@ -440,7 +440,7 @@ def _state_sentence(campaign, signup_count, intent: str = "") -> str:
     2026-12-10).
     """
 
-    from courses.course_state import course_date
+    from courses.services.registration_counts import public_course_registration_count
 
     if intent in INTENT_SENTENCES:
         return INTENT_SENTENCES[intent]
@@ -451,19 +451,15 @@ def _state_sentence(campaign, signup_count, intent: str = "") -> str:
     parts = []
     cohort = campaign.current_course
     if cohort is not None and cohort.start_date:
-        if campaign_requires_approval(campaign):
-            # An application course keeps its curated wording as it is.
-            parts.append(
-                f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
-            )
-        else:
-            parts.append(f"Starts {course_date(cohort.start_date)}")
-    if signup_count:
-        parts.append(f"{signup_count:,} registered")
+        parts.append(
+            f"Starts {cohort.start_date:%b} {cohort.start_date.day}, {cohort.start_date.year}"
+        )
+    public_count = public_course_registration_count(campaign)
+    if public_count is not None and public_count.count:
+        parts.append(f"{public_count.count:,} registered")
     if not parts:
         return ""
-    parts.append("free" if campaign_requires_approval(campaign) else "Free")
-    return " · ".join(parts)
+    return " · ".join([*parts, "free"])
 
 
 def _submit_label(campaign, form) -> str:
@@ -496,8 +492,6 @@ def registration_panel_context(
     state offers "Start module 1" there.
     """
 
-    from courses.services.registration_counts import public_course_registration_count
-
     panel = _panel_state_unpreset(request, campaign)
     form_state = panel.state in {"new_visitor", "member", "anonymous_form"}
     approval = campaign_requires_approval(campaign)
@@ -509,8 +503,6 @@ def registration_panel_context(
         panel.heading = INTENT_LABELS[intent] if intent_driven else form_heading
     form = panel.form
     user = request.user
-    public_count = public_course_registration_count(campaign)
-    signup_count = public_count.count if public_count is not None else None
     registration = panel.registration
     also_open = _also_open(campaign, registration, user) if registration else []
     cross_sell.record_impression(request, campaign, also_open)
@@ -526,8 +518,8 @@ def registration_panel_context(
         "campaign": campaign,
         "registration_state": panel.state,
         "registration_heading": panel.heading,
-        "registration_state_sentence": _state_sentence(
-            campaign, signup_count, intent if form_state else ""
+        "registration_state_sentence": (
+            _state_sentence(campaign, intent if form_state else "") if panel.state != "done" else ""
         ),
         # Set when the heading and sentence follow the form's intent: the
         # copy courses/registration.js swaps in for ``#register-<intent>``.

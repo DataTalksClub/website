@@ -27,6 +27,7 @@ from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 
+from core.shared_public_cache import COURSE_FAMILIES, shared_public_value
 from core.ttl_cache import MonotonicTTLCache
 from course_management.mail_payloads import normalized_email, normalized_user_email
 from course_management.observability import record_event
@@ -163,12 +164,6 @@ _CROSS_SELL_CANDIDATES_CACHE: MonotonicTTLCache[tuple[str, ...], list[Registrati
         ),
     )
 )
-_CROSS_SELL_CURATED_CACHE: MonotonicTTLCache[tuple[int, tuple[str, ...]], set[int]] = (
-    MonotonicTTLCache(
-        ttl_seconds=60.0,
-        invalidated_by_labels=frozenset({"courses.registrationcampaign"}),
-    )
-)
 
 
 def _savepoint_scope() -> tuple[str, ...]:
@@ -197,9 +192,15 @@ def _active_campaign_candidates() -> list[RegistrationCampaign]:
 
 
 def _curated_campaign_ids(source_campaign: RegistrationCampaign) -> set[int]:
-    return _CROSS_SELL_CURATED_CACHE.get_or_compute(
-        (source_campaign.pk, _savepoint_scope()),
+    # The source campaign is fixed by the page. Read these public IDs in the
+    # same manifest batch as the active campaigns and the family context.
+    return shared_public_value(
+        "cross-sell-curated-campaign-ids",
         lambda: set(source_campaign.suggested_campaigns.values_list("pk", flat=True)),
+        parts=(source_campaign.pk,),
+        families=COURSE_FAMILIES,
+        own_generation=COURSE_FAMILIES,
+        ttl=60,
     )
 
 
