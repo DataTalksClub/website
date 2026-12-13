@@ -478,8 +478,9 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
             },
         )
 
-        # Repeat dismiss of an already-dismissed key and invalid key both do 0 primary SQL.
-        self.client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        # With the pin cookie retained and standby replayed, repeat dismiss and invalid
+        # key both do 0 primary SQL.
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, self.client.cookies)
         with (
             mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
             mock.patch("core.db_router.replica_has_replayed", return_value=True),
@@ -503,3 +504,23 @@ class SmallAccountsPostBudgetsTests(TransactionTestCase):
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, invalid.cookies)
         invalid_primary = [sql for sql in invalid_routed.primary if sql.strip().upper() != "BEGIN"]
         self.assertEqual(invalid_primary, [], invalid_routed.describe())
+
+        # While standby replay is pending (replica_has_replayed=False), the retained
+        # pin cookie intentionally keeps auth reads on primary (read-your-own-writes),
+        # while repeat/invalid POSTs still perform zero writes.
+        with (
+            mock.patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+            mock.patch("core.db_router.replica_has_replayed", return_value=False),
+            routed_statements() as pinned_repeat_routed,
+        ):
+            pinned_repeat = self.client.post(
+                reverse("dismiss_home_item"), {"key": "getting_started_skip_profile"}
+            )
+        self.assertEqual(pinned_repeat.status_code, 302)
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, pinned_repeat.cookies)
+        pinned_primary = [
+            sql for sql in pinned_repeat_routed.primary if sql.strip().upper() != "BEGIN"
+        ]
+        self.assertFalse(
+            _touches(pinned_primary, 'UPDATE "accounts_user"'), pinned_repeat_routed.describe()
+        )
