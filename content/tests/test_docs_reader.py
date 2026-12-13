@@ -54,6 +54,9 @@ def _clear_docs_caches() -> None:
     from test_support.cache_clearing import clear_all_read_caches
 
     clear_all_read_caches()
+    from content.docs_presentation import _cached_hub
+
+    _cached_hub.cache_clear()
 
 
 class DocsReadModelTests(TestCase):

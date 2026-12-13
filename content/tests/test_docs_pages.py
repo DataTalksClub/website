@@ -199,6 +199,13 @@ class DocsHubTests(TestCase):
             for index, title in enumerate(titles)
         )
         with patch("core.home_content.course_catalog", return_value=catalog):
+            # The family-slug map is cached across renders (request memo plus a
+            # short process-local TTL with write invalidation); a stubbed
+            # catalogue only takes effect past that layer.
+            from content.docs_presentation import _SLUGS_CACHE, _cached_hub
+
+            _SLUGS_CACHE.clear()
+            _cached_hub.cache_clear()
             families = docs_hub(tree).families
         self.assertEqual(
             [guide.family_slug for guide in families],

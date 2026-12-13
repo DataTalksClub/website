@@ -14,12 +14,28 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from django.core.exceptions import ImproperlyConfigured
+
+from core.ttl_cache import MonotonicTTLCache
+
 from .docs_reader import (
     DocsNavigationItem,
     DocsNavigationTree,
     docs_breadcrumbs,
+    docs_navigation_tree,
     docs_pages,
     docs_sync_stamp,
+)
+
+#: The course-family drawings the hub cards show, keyed by course title. The
+#: hub used to rebuild the whole course catalogue on every render -- correlated
+#: count subqueries over cohorts plus a project-count pass -- for a map of at
+#: most a dozen entries. The map is request-memoized and held process-locally
+#: for a minute; a course write clears it at once through the model-write
+#: registry, so a renamed course never keeps its old drawing past the publish.
+_SLUGS_CACHE: MonotonicTTLCache[str, dict[str, str]] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_apps=frozenset({"courses"}),
 )
 
 _PRIMARY_HEADING = re.compile(
@@ -524,12 +540,21 @@ def _title_key(title: str) -> str:
     return " ".join(word[:-1] if len(word) > 3 and word.endswith("s") else word for word in words)
 
 
-def _illustration_slugs() -> dict[str, str]:
-    """Map a course title to the family slug its drawing is filed under."""
-
+def _build_illustration_slugs() -> dict[str, str]:
     from core.home_content import course_catalog
 
     return {_title_key(course.title): course.family for course in course_catalog()}
+
+
+def _illustration_slugs() -> dict[str, str]:
+    """Map a course title to the family slug its drawing is filed under."""
+
+    from core.request_cache import memoized
+
+    return memoized(
+        "content.docs_presentation.illustration_slugs",
+        lambda: _SLUGS_CACHE.get_or_compute("slugs", _build_illustration_slugs),
+    )
 
 
 def _guide_entry(
@@ -572,11 +597,28 @@ def _area_rows(tree: DocsNavigationTree, path: str) -> tuple[DocsNavigationItem,
     return area.children if area is not None else ()
 
 
-def docs_hub(tree: DocsNavigationTree) -> DocsHub:
-    """Group every documentation page into the chapters the hub draws."""
+@lru_cache(maxsize=4)
+def _cached_hub(
+    stamp: tuple[int, str],
+    paths: tuple[str, ...],
+    slugs_fingerprint: tuple[tuple[str, str], ...],
+) -> DocsHub:
+    """The hub chapters for the current tree, rebuilt at most once per state.
+
+    The hub walks every page (counts, one-line summaries) and used to do it on
+    every render -- ~25 ms on the small reference fixture, more on the real
+    105-page corpus -- while the inputs only move when the docs stamp, the tree
+    shape, or the course map moves. The key carries all three, so a sync, a
+    hierarchy edit, or a course rename rebuilds instead of serving stale cards.
+    """
+
+    return _build_hub(docs_navigation_tree(), dict(slugs_fingerprint))
+
+
+def _build_hub(tree: DocsNavigationTree, slugs: Mapping[str, str]) -> DocsHub:
+    """Group documentation pages into the chapters the hub draws."""
 
     families, support = docs_home_course_groups(tree)
-    slugs = _illustration_slugs()
     courses = tree.by_path.get("/docs/courses/")
     listed = tuple(courses.page.get("hub_card_pages") or ()) if courses is not None else ()
     return DocsHub(
@@ -590,6 +632,28 @@ def docs_hub(tree: DocsNavigationTree) -> DocsHub:
         community=tuple(_guide_entry(row, slugs) for row in _area_rows(tree, "/docs/general/")),
         activities=tuple(_guide_entry(row, slugs) for row in _area_rows(tree, "/docs/activities/")),
     )
+
+
+def docs_hub(tree: DocsNavigationTree) -> DocsHub:
+    """Group every documentation page into the chapters the hub draws.
+
+    The live tree's hub rides the stamp-keyed cache; a synthetic tree (tests
+    exercising the grouping) builds directly, so the grouping stays a pure
+    function of the tree it is handed.
+    """
+
+    try:
+        current = docs_navigation_tree()
+    except ImproperlyConfigured:
+        return _build_hub(tree, _illustration_slugs())
+    if current is not None and tree is current:
+        slugs = _illustration_slugs()
+        return _cached_hub(
+            docs_sync_stamp(),
+            tuple(item.public_path for item in tree.preorder),
+            tuple(sorted(slugs.items())),
+        )
+    return _build_hub(tree, _illustration_slugs())
 
 
 _START_HERE_HEADING = re.compile(

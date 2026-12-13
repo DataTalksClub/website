@@ -176,8 +176,42 @@ def _published_pages():
     return hierarchy.published_pages(SECTION_DOCS).filter(source_id__in=source_ids)
 
 
+def _is_enabled_source_row(row: KnowledgeBasePage) -> bool:
+    """Whether one fetched row belongs to the enabled documentation source.
+
+    The corpus scan reads every published documentation row in one query (the
+    package hierarchy resolves parent links over the unfiltered set, so a page
+    nested under a draft still nests instead of vanishing); the read model only
+    publishes the enabled source's rows. The source comes from the same scan
+    via ``select_related``, never a second query.
+    """
+
+    source = row.source
+    return source is not None and source.slug == DOCS_ENGINE_SOURCE_SLUG and bool(source.is_enabled)
+
+
+def _docs_corpus_rows() -> tuple[tuple[KnowledgeBasePage, ...], tuple[KnowledgeBasePage, ...]]:
+    """All published docs rows and the enabled-source subset, read once per request.
+
+    ``_docs_state`` and ``_docs_tree`` used to scan the full corpus (bodies and
+    stored HTML included) once each, plus the package hierarchy scanned it a
+    third time. One request-memoized scan serves every reader in the request;
+    the stamp-keyed ``lru_cache`` entries stay the cross-request authority, so
+    outside a request this behaves exactly as before (one live scan per call).
+    """
+
+    from core.request_cache import memoized
+
+    def read() -> tuple[tuple[KnowledgeBasePage, ...], tuple[KnowledgeBasePage, ...]]:
+        rows = tuple(hierarchy.published_pages(SECTION_DOCS).select_related("source"))
+        return rows, tuple(row for row in rows if _is_enabled_source_row(row))
+
+    return memoized("content.docs_reader.corpus_rows", read)
+
+
 def _published_records() -> tuple[list[KnowledgeBasePage], dict[int, dict[str, Any]]]:
-    rows = list(_published_pages())
+    _all_rows, enabled_rows = _docs_corpus_rows()
+    rows = list(enabled_rows)
     by_pk = {page.pk: page for page in rows}
     return rows, {page.pk: _page_record(page, by_pk) for page in rows}
 
@@ -208,42 +242,55 @@ def _docs_state(stamp: tuple[int, str]) -> dict[str, Any]:
 def _docs_tree(stamp: tuple[int, str]) -> DocsNavigationTree | None:
     """Turn the package's validated hierarchy into the tree the templates read.
 
-    ``community_base.knowledge_base.hierarchy`` resolves and validates the
-    parent links; this only re-expresses the result in the record shape the
-    documentation templates and ``content.docs_presentation`` read, keyed by
-    public path. A corpus with no root page has no tree, which is what an
-    un-synced database is.
+    The tree is built from the request's single corpus scan, running the same
+    resolution the package's ``hierarchy.navigation_tree`` runs (unpublished or
+    foreign-source parents fall back to top level, siblings order by
+    ``(nav_order, title, slug)``, self-parents and cycles raise before any tree
+    is returned) instead of scanning the corpus again for the package call. A
+    corpus with no root page has no tree, which is what an un-synced database
+    is.
     """
 
     if not stamp[0]:
         return None
-    _rows, records = _published_records()
-    package_tree = hierarchy.navigation_tree(SECTION_DOCS)
+    all_rows, enabled_rows = _docs_corpus_rows()
+    by_pk = {row.pk: row for row in enabled_rows}
+    records = {row.pk: _page_record(row, by_pk) for row in enabled_rows}
+    _detect_corpus_cycles(all_rows)
+    known_ids = {row.pk for row in all_rows}
+    children_by_parent: dict[int | None, list[KnowledgeBasePage]] = {}
+    for row in all_rows:
+        parent_id = row.parent_id if row.parent_id in known_ids else None
+        children_by_parent.setdefault(parent_id, []).append(row)
+    for children in children_by_parent.values():
+        children.sort(key=lambda row: (row.nav_order, row.title.casefold(), row.slug))
     # A page the enabled source does not publish is not in the read model, so it
     # is not in the tree either.
-    roots = [item for item in package_tree.roots if item.page.pk in records]
-    root_item = next(
-        (item for item in roots if records[item.page.pk]["public_path"] == DOCS_ROOT_PATH),
+    roots = [row for row in children_by_parent.get(None, ()) if row.pk in records]
+    root_row = next(
+        (row for row in roots if records[row.pk]["public_path"] == DOCS_ROOT_PATH),
         None,
     )
-    if root_item is None:
+    if root_row is None:
         return None
     if len(roots) != 1:
-        stray = next(item for item in roots if item is not root_item)
-        raise _navigation_error("orphan", str(records[stray.page.pk]["source_path"]))
+        stray = next(row for row in roots if row is not root_row)
+        raise _navigation_error("orphan", str(records[stray.pk]["source_path"]))
 
     by_path: dict[str, DocsNavigationItem] = {}
 
-    def build(item) -> DocsNavigationItem:
-        record = records[item.page.pk]
+    def build(row: KnowledgeBasePage) -> DocsNavigationItem:
+        record = records[row.pk]
         built = DocsNavigationItem(
             page=MappingProxyType(dict(record)),
-            children=tuple(build(child) for child in item.children if child.page.pk in records),
+            children=tuple(
+                build(child) for child in children_by_parent.get(row.pk, ()) if child.pk in records
+            ),
         )
         by_path[str(record["public_path"])] = built
         return built
 
-    root = build(root_item)
+    root = build(root_row)
     preorder: list[DocsNavigationItem] = []
 
     def visit(item: DocsNavigationItem) -> None:
@@ -259,6 +306,37 @@ def _docs_tree(stamp: tuple[int, str]) -> DocsNavigationTree | None:
         documents=ordered[1:],
         by_path=MappingProxyType(dict(by_path)),
     )
+
+
+def _detect_corpus_cycles(rows: tuple[KnowledgeBasePage, ...]) -> None:
+    """Refuse every parent cycle in already-fetched rows, as the package does.
+
+    ``community_base.knowledge_base.hierarchy._detect_cycles`` re-reads the
+    offending row to name it; the slug is already on the fetched row here, so
+    the refusal costs no second query. Cycles only exist after unvalidated
+    writes, so this path never runs on a healthy corpus.
+    """
+
+    parent_ids = {row.pk: row.parent_id for row in rows if row.parent_id is not None}
+    by_slug = {row.pk: row.slug for row in rows}
+    resolved: set[int] = set()
+    for start_id in parent_ids:
+        if start_id in resolved:
+            continue
+        chain: list[int] = []
+        positions: dict[int, int] = {}
+        current: int | None = start_id
+        while current is not None and current in parent_ids:
+            if current in resolved:
+                break
+            if current in positions:
+                raise ImproperlyConfigured(
+                    f"Knowledge base hierarchy parent_cycle: {by_slug[current]}"
+                )
+            positions[current] = len(chain)
+            chain.append(current)
+            current = parent_ids[current]
+        resolved.update(chain)
 
 
 def _asset_file(source_path: str) -> Path | None:
