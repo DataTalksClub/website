@@ -403,6 +403,103 @@ class SignedInLessonStatementTests(SharedWorldTestCase):
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class LessonBundleMetaTests(SharedWorldTestCase):
+    """The lesson bundle carries its rendered meta, and the view reuses it.
+
+    The lesson body (leading heading stripped, Notes removed, images
+    optimized), the head description and the document title are pure functions
+    of the stored rows: building them once in the shared ``_lesson_bundle``
+    instead of re-parsing the HTML on every request.  The view also builds the
+    course rail itself so the template tag reuses it instead of rebuilding the
+    rail inside the outermost render.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def test_bundle_precomputes_meta_matching_the_helpers(self) -> None:
+        from courses.services.lesson_page_meta import (
+            lesson_body_html,
+            lesson_description,
+            lesson_document_title,
+        )
+        from courses.views.shared_course import _lesson_bundle
+
+        bundle = _lesson_bundle(self.course.slug, self.module.slug, self.lesson.slug)
+        assert bundle is not None
+        lesson, _siblings, body_html, description, document_title = bundle
+        self.assertEqual(body_html, lesson_body_html(lesson.rendered_html, lesson.title))
+        self.assertEqual(
+            description,
+            lesson_description(
+                lesson.rendered_html,
+                fallback=lesson.summary
+                or (
+                    f"{lesson.title}: a lesson of "
+                    f"{lesson.module.display_title} in {lesson.module.curriculum.course.title}."
+                ),
+            ),
+        )
+        self.assertEqual(
+            document_title,
+            lesson_document_title(lesson, lesson.module, lesson.module.curriculum.course),
+        )
+
+    def test_lesson_view_passes_rail_and_precomputed_meta(self) -> None:
+        from courses.views.shared_course import _lesson_bundle
+
+        response = self.client.get(self.lesson_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("rail", response.context)
+        self.assertIsNotNone(response.context["rail"])
+        bundle = _lesson_bundle(self.course.slug, self.module.slug, self.lesson.slug)
+        assert bundle is not None
+        _lesson, _siblings, body_html, description, document_title = bundle
+        # The view reuses the bundle's precomputed meta (the body is empty
+        # here: the fixture's HTML is a lone heading matching the title).
+        self.assertEqual(response.context["lesson_html"], body_html)
+        self.assertEqual(response.context["lesson_description"], description)
+        self.assertEqual(response.context["lesson_document_title"], document_title)
+        # The curriculum's one module is the rail's current row.
+        self.assertEqual(len(response.context["rail"].modules), 1)
+        self.assertTrue(response.context["rail"].modules[0].is_current)
+
+    def test_anchored_lesson_reads_enrollments_once(self) -> None:
+        from courses.models import Question
+
+        Question.objects.create(
+            homework=self.homework,
+            text="Anchored?",
+            question_type="FF",
+            lesson=self.lesson,
+        )
+        member = get_user_model().objects.create_user(username="anchored-reader")
+        from courses.models import Enrollment
+
+        Enrollment.objects.create(student=member, course=self.cohort_2026)
+        self.client.force_login(member)
+        path = self.lesson_url()
+        self.client.get(path)  # warm the shared values
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200, path)
+        statements = _app_statements(captured)
+        enrollment_reads = sum("courses_enrollment" in sql for sql in statements)
+        # The delivery context reads the reader's enrollments; the anchored
+        # homework lookup reuses them (via viewer_enrollments' request memo)
+        # instead of reading the table a third time.  The practice notice
+        # shares the same memoized rows, so an anchored lesson costs at most
+        # the context read plus the viewer memo's one fill.
+        self.assertLessEqual(enrollment_reads, 2, statements)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class CohortQueryTests(SharedWorldTestCase):
     """AC4: ``?cohort=`` lesson and module URLs are served the bare page from the cache."""
 

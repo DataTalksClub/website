@@ -299,15 +299,18 @@ def embedded_homework(
     module: SharedModule,
     *,
     enrich: bool = True,
+    enrollments=None,
 ) -> EmbeddedHomework | None:
     """Resolve the reader's homework for ``module``; ``None`` when there is none.
 
     ``enrich=False`` skips the rendered instruction sections: a form POST
     redirects without rendering, so it needs the rows but never their
-    prompts.
+    prompts.  ``enrollments`` reuses the caller's already-loaded reader
+    enrollments (the lesson page resolves them for its delivery context), so
+    a lesson with anchored questions does not read them twice.
     """
 
-    found = _embedded_homework(request, course, module)
+    found = _embedded_homework(request, course, module, enrollments=enrollments)
     if found is None:
         return None
     if not enrich:
@@ -332,9 +335,12 @@ def _embedded_homework(
     request: HttpRequest,
     course: Course,
     module: SharedModule,
+    *,
+    enrollments=None,
 ) -> EmbeddedHomework | None:
     user = request.user
-    enrollments = reader_enrollments(user, course)
+    if enrollments is None:
+        enrollments = reader_enrollments(user, course)
     placement = module_homework_placement(course, module, enrollments)
     if placement is None:
         return None
@@ -946,12 +952,17 @@ def lesson_embedded_questions(
     module: SharedModule,
     lesson: SharedLesson,
     homework: Homework | None = None,
+    *,
+    enrollments=None,
 ) -> dict[str, object]:
     """The anchored-question block of one lesson page, or nothing.
 
     Only the questions of the reader's homework that the course repository
     anchored to this lesson, and never a running cohort's open homework on a
-    course that answers on the cohort page.
+    course that answers on the cohort page.  ``enrollments`` reuses the
+    caller's already-loaded reader enrollments (the lesson page resolves them
+    for its delivery context), so a lesson with anchored questions does not
+    read them twice.
     """
 
     # A cheap check first (the cached public questions of the homework the
@@ -959,15 +970,15 @@ def lesson_embedded_questions(
     # lesson with no anchored question never seeds a draft or reads the
     # reader's enrollments and submission.
     if homework is None:
-        placement = module_homework_placement(
-            course, module, reader_enrollments(request.user, course)
-        )
+        if enrollments is None:
+            enrollments = reader_enrollments(request.user, course)
+        placement = module_homework_placement(course, module, enrollments)
         homework = placement.terminal_homework if placement is not None else None
     if homework is None:
         return {}
     if not any(question.lesson_id == lesson.pk for question in public_questions(homework)):
         return {}
-    found = embedded_homework(request, course, module)
+    found = embedded_homework(request, course, module, enrollments=enrollments)
     if found is None or _answered_on_cohort_page(course, found):
         return {}
     rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]

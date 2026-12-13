@@ -98,14 +98,19 @@ def _published_module(course: Course, module_slug: str) -> SharedModule | None:
 
 def _lesson_bundle(
     course_slug: str, module_slug: str, lesson_slug: str
-) -> tuple[SharedLesson, list[SharedLesson]] | None:
-    """The published lesson (with module, curriculum, course) and its siblings.
+) -> tuple[SharedLesson, list[SharedLesson], str, str, str] | None:
+    """The published lesson (with module, curriculum, course), its siblings, and its meta.
 
     The same for every reader, so it is read from the shared cache; ``None``
     when no visible published lesson matches (a 404).
+
+    The rendered body (without a repeated leading heading and legacy Notes,
+    with optimized images), the head description and the document title are
+    pure functions of the stored rows, so they are built once here instead of
+    re-parsing the lesson HTML on every request (auth and anon misses alike).
     """
 
-    def build() -> tuple[SharedLesson, list[SharedLesson]] | None:
+    def build() -> tuple[SharedLesson, list[SharedLesson], str, str, str] | None:
         lesson = (
             SharedLesson.objects.filter(
                 module__curriculum__course__slug=course_slug,
@@ -129,7 +134,16 @@ def _lesson_bundle(
             .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
             .order_by("position", "id")
         )
-        return lesson, siblings
+        module = lesson.module
+        course = module.curriculum.course
+        body_html = lesson_body_html(lesson.rendered_html, lesson.title)
+        description = lesson_description(
+            lesson.rendered_html,
+            fallback=lesson.summary
+            or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
+        )
+        document_title = lesson_document_title(lesson, module, course)
+        return lesson, siblings, body_html, description, document_title
 
     # Course content: a lesson edit or sync bumps the courses family, which
     # re-keys it, so it may outlive the hour (intake fa3ac061).
@@ -462,7 +476,7 @@ def shared_lesson_view(
     bundle = _lesson_bundle(course_slug, module_slug, lesson_slug)
     if bundle is None:
         raise Http404("No published lesson matches the given path.")
-    lesson, siblings = bundle
+    lesson, siblings, lesson_html, lesson_description_text, lesson_title = bundle
     module = lesson.module
     course = module.curriculum.course
     context = _apply_context(request, course)
@@ -485,6 +499,11 @@ def shared_lesson_view(
     # The rail shows the same homework row as the module page does.
     delivery = _rail_delivery(course, module, panel)
     rail_homework = delivery.homework
+    # Build the rail in the view (as the module page does) so the template's
+    # ``course_rail_outline`` tag reuses it instead of rebuilding the rail --
+    # its read-marks query, shared-curriculum lookup and per-module reverses --
+    # inside the outermost template render.
+    rail = course_rail(request.user, module)
     module_path = reverse(
         "shared_module",
         kwargs={"course_slug": course.slug, "module_slug": module.slug},
@@ -515,13 +534,10 @@ def shared_lesson_view(
             "course_family": course,
             "module": module,
             "lesson": lesson,
-            "lesson_document_title": lesson_document_title(lesson, module, course),
-            "lesson_description": lesson_description(
-                lesson.rendered_html,
-                fallback=lesson.summary
-                or f"{lesson.title}: a lesson of {module.display_title} in {course.title}.",
-            ),
-            "lesson_html": lesson_body_html(lesson.rendered_html, lesson.title),
+            "rail": rail,
+            "lesson_document_title": lesson_title,
+            "lesson_description": lesson_description_text,
+            "lesson_html": lesson_html,
             "video_embed_url": video_embed_url,
             "video_watch_url": video_watch_url,
             "lesson_edit_url": shared_lesson_edit_url(
@@ -548,19 +564,30 @@ def shared_lesson_view(
             "rail_self_paced": delivery.self_paced,
             "canonical_url": canonical_url,
             **panel,
-            **_lesson_homework_context(request, course, module, lesson, rail_homework),
+            **_lesson_homework_context(request, course, module, lesson, rail_homework, context),
         },
     )
 
 
-def _lesson_homework_context(request, course, module, lesson, rail_homework):
+def _lesson_homework_context(request, course, module, lesson, rail_homework, context=None):
     """The questions of the module's homework that are anchored to this lesson."""
 
     if rail_homework is None:
         return {}
+    from courses.services.module_homework import ReaderEnrollments
     from courses.views.module_homework import lesson_embedded_questions
 
-    return dict(lesson_embedded_questions(request, course, module, lesson, rail_homework))
+    enrollments = None
+    if context is not None:
+        # The delivery context already read every enrollment of the reader in
+        # this course: hand them to the embedded-homework lookup instead of
+        # reading the same rows a second time via viewer_enrollments.
+        enrollments = ReaderEnrollments(by_cohort=dict(context.enrollments))
+    return dict(
+        lesson_embedded_questions(
+            request, course, module, lesson, rail_homework, enrollments=enrollments
+        )
+    )
 
 
 def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: str):
