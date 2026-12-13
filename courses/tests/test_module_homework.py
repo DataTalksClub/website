@@ -11,7 +11,7 @@ from community_base.homework_steps.models import HomeworkDraft
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection
-from django.test import override_settings
+from django.test import TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import resolve, reverse
 from django.utils import timezone
@@ -366,7 +366,7 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
                 )
                 for sql in queries
             ),
-            1,
+            0,
             queries,
         )
 
@@ -1446,3 +1446,156 @@ class ModuleHomeworkReadAndCacheBudgetTests(EmbeddedHomeworkTestCase):
         self.assertLessEqual(len(primary_sql), 8, primary_sql)
         self.assertLessEqual(len(cache_calls), 7, cache_calls)
         self.assertEqual(cache_calls.count("set_many"), 1, cache_calls)
+
+
+class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
+    """Verify POST submit primary SQL and cache calls under production autocommit + router."""
+
+    def setUp(self) -> None:
+        from courses.models import Course, QuestionTypes, SharedCurriculum, SharedModule
+
+        self.learner = get_user_model().objects.create_user(
+            username="autocommit-learner",
+            email="autocommit-learner@example.com",
+            password="pw",
+        )
+        self.course = Course.objects.create(
+            slug="auto-zoomcamp",
+            title="Auto Zoomcamp",
+            embedded_homework=True,
+        )
+        self.cohort = Cohort.objects.create(
+            course=self.course,
+            slug="auto-zoomcamp-2026",
+            title="Auto Zoomcamp 2026",
+            description="x",
+            year=2026,
+            start_date=timezone.localdate() - timedelta(days=5),
+            end_date=timezone.localdate() + timedelta(days=30),
+        )
+        self.curriculum = SharedCurriculum.objects.create(course=self.course)
+        self.module = SharedModule.objects.create(
+            curriculum=self.curriculum,
+            slug="week-1",
+            title="Week 1",
+            position=1,
+            published=True,
+        )
+        self.homework = Homework.objects.create(
+            course=self.cohort,
+            slug="hw1",
+            title="Homework 1",
+            due_date=timezone.now() + timedelta(days=7),
+            homework_url_field=False,
+            learning_in_public_cap=0,
+        )
+        CohortSharedModule.objects.create(
+            cohort=self.cohort,
+            shared_module=self.module,
+            terminal_homework=self.homework,
+            position=1,
+        )
+        self.choice = Question.objects.create(
+            homework=self.homework,
+            text="Pick one",
+            question_type=QuestionTypes.MULTIPLE_CHOICE.value,
+            possible_answers="A\nB",
+            correct_answer="2",
+        )
+        self.free_form = Question.objects.create(
+            homework=self.homework,
+            text="Explain",
+            question_type=QuestionTypes.FREE_FORM.value,
+            correct_answer=FREE_FORM_KEY,
+        )
+        Enrollment.objects.create(student=self.learner, course=self.cohort)
+
+    def _page_url(self) -> str:
+        from courses.services.module_homework import module_homework_path
+
+        return module_homework_path(self.course, self.module)
+
+    def _save_url(self, qkey: str) -> str:
+        return reverse(
+            "embedded_homework_answer",
+            kwargs={"homework_id": self.homework.pk, "question_key": qkey},
+        )
+
+    def _run_submit_and_measure(self, *, seeded: bool) -> tuple[list[str], list[str]]:
+        from django.conf import settings
+        from django.test import override_settings
+
+        from accounts.tests.test_signin_phases import routed_statements
+        from test_support.cache_calls import count_cache_calls
+
+        client = self.client_class()
+        client.force_login(self.learner)
+        page = client.get(self._page_url())
+        draft = page.context["embedded_draft"]
+        k1 = f"q-{self.choice.pk}"
+        k2 = f"q-{self.free_form.pk}"
+        if seeded:
+            from courses.views.homework_steps import assignment_key
+
+            HomeworkDraft.objects.create(
+                user=self.learner,
+                assignment_key=assignment_key(self.homework),
+                token=draft.token,
+                revision=1,
+                answers={k1: "2"},
+                final_fields={},
+                saved_at=timezone.now() - timedelta(seconds=10),
+            )
+        submit = {
+            "draft_token": str(draft.token),
+            "intent": "submit",
+            f"present-{k1}": "1",
+            f"answer-{k1}": "2",
+            f"present-{k2}": "1",
+            f"answer-{k2}": FREE_FORM_KEY,
+        }
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+        # In production, OperationalSetting / cb_config_setting are warm in-process.
+        from courses.views.url_utils import absolute_public_base_url
+
+        absolute_public_base_url("/")
+        relay = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+        with (
+            override_settings(COMMUNITY_BASE=relay),
+            routed_statements() as statements,
+            count_cache_calls() as cache_calls,
+        ):
+            response = client.post(self._page_url(), submit)
+        self.assertEqual(response.status_code, 302)
+        primary = [
+            sql
+            for sql in statements.primary
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+            and not sql.startswith('UPDATE "courses_homework" SET "id" = "courses_homework"."id"')
+            and "core_operationalsetting" not in sql
+            and "cb_config_setting" not in sql
+        ]
+        default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
+        return primary, default_ops
+
+    def test_seeded_and_unseeded_autocommit_submit_within_primary_and_cache_budgets(self) -> None:
+        from community_base.jobs.models import JobIntent
+
+        from courses.views.homework_confirmation import HOMEWORK_CONFIRMATION_HANDLER
+
+        primary_unseeded, cache_unseeded = self._run_submit_and_measure(seeded=False)
+        self.assertEqual(
+            Submission.objects.filter(homework=self.homework, student=self.learner).count(),
+            1,
+        )
+        self.assertLessEqual(len(primary_unseeded), 7, primary_unseeded)
+        self.assertLessEqual(len(cache_unseeded), 7, cache_unseeded)
+        self.assertEqual(
+            JobIntent.objects.filter(handler=HOMEWORK_CONFIRMATION_HANDLER).count(),
+            1,
+        )
+
+        primary_seeded, cache_seeded = self._run_submit_and_measure(seeded=True)
+        self.assertLessEqual(len(primary_seeded), 7, primary_seeded)
+        self.assertLessEqual(len(cache_seeded), 7, cache_seeded)

@@ -19,6 +19,9 @@ from courses.views.submission_formatting import (
 )
 from courses.views.url_utils import absolute_url_with_fallback, canonical_cohort_url_kwargs
 
+HOMEWORK_CONFIRMATION_HANDLER = "courses.homework-submission-confirmation"
+HOMEWORK_CONFIRMATION_MAX_ATTEMPTS = 10
+
 
 @dataclass(frozen=True)
 class HomeworkConfirmationEmailData:
@@ -165,3 +168,66 @@ def homework_confirmation_idempotency_key(submission: Submission) -> str:
         str(submission.id),
         submission.submitted_at.isoformat(),
     )
+
+
+def _register_handler() -> None:
+    import logging
+    from urllib.parse import urlunsplit
+
+    from community_base.jobs.registry import JobContext, JobPayload, register_handler
+    from community_base.jobs.runner import RetryableJobError
+
+    logger = logging.getLogger(__name__)
+
+    @register_handler(HOMEWORK_CONFIRMATION_HANDLER)
+    def dispatch_homework_confirmation(context: JobContext, payload: JobPayload) -> None:
+        del context
+        submission_id = payload.get("submission_id")
+        scheme = payload.get("update_scheme")
+        netloc = payload.get("update_netloc")
+        path = payload.get("update_path")
+        if not isinstance(submission_id, int) or isinstance(submission_id, bool):
+            raise ValueError("invalid_submission_id")
+        if (
+            not isinstance(scheme, str)
+            or not scheme
+            or not isinstance(netloc, str)
+            or not netloc
+            or not isinstance(path, str)
+            or not path
+        ):
+            raise ValueError("invalid_update_url")
+        update_url = urlunsplit((scheme, netloc, path, "", ""))
+
+        submission = (
+            Submission.objects.select_related(
+                "student",
+                "homework",
+                "homework__course",
+                "homework__course__course",
+            )
+            .filter(pk=submission_id)
+            .first()
+        )
+        if submission is None or not submission.student.email:
+            return
+
+        try:
+            send_homework_confirmation_email(
+                HomeworkConfirmationEmailData(
+                    user=submission.student,
+                    course=submission.homework.course,
+                    homework=submission.homework,
+                    submission=submission,
+                    update_url=update_url,
+                )
+            )
+        except Exception:
+            logger.error(
+                "homework_confirmation_send_failed",
+                extra={"submission_id": submission_id},
+            )
+            raise RetryableJobError("homework_confirmation_send_failed") from None
+
+
+_register_handler()

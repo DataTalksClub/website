@@ -926,7 +926,7 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
 
         self.assertEqual(_reads_of(queries, "courses_cohortsharedmodule"), 1, queries)
         course_queries = [sql for sql in queries if '"courses_' in sql]
-        self.assertLessEqual(len(course_queries), 4, course_queries)
+        self.assertLessEqual(len(course_queries), 3, course_queries)
 
     def test_viewer_independent_rows_share_one_round_trip(self) -> None:
         """Objects, placement, lessons and solution publication are one shared entry."""

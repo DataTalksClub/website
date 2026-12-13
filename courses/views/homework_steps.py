@@ -374,6 +374,7 @@ def save_draft_form(
     posted_answers: Mapping[str, str | list[str]],
     posted_fields: dict[str, str] | None,
     bump_learner: bool = True,
+    persist: bool = True,
 ) -> HomeworkDraft:
     """Apply the same revisions and validation order as individual field saves.
 
@@ -403,31 +404,37 @@ def save_draft_form(
     finally:
         if revision != draft.revision:
             saved_at = timezone.now()
-            if draft.pk is None:
-                try:
-                    created = HomeworkDraft.objects.create(
-                        user=user,
-                        assignment_key=assignment.key,
-                        token=draft.token,
-                        revision=revision,
+            if persist:
+                if draft.pk is None:
+                    try:
+                        created = HomeworkDraft.objects.create(
+                            user=user,
+                            assignment_key=assignment.key,
+                            token=draft.token,
+                            revision=revision,
+                            answers=answers,
+                            final_fields=fields,
+                            saved_at=saved_at,
+                        )
+                    except IntegrityError as error:
+                        raise DraftConflict from error
+                    draft.pk = created.pk
+                else:
+                    updated = HomeworkDraft.objects.filter(
+                        pk=draft.pk, revision=draft.revision, token=draft.token
+                    ).update(
                         answers=answers,
                         final_fields=fields,
+                        revision=revision,
                         saved_at=saved_at,
                     )
-                except IntegrityError as error:
-                    raise DraftConflict from error
-                draft.pk = created.pk
-            else:
-                updated = HomeworkDraft.objects.filter(
-                    pk=draft.pk, revision=draft.revision, token=draft.token
-                ).update(answers=answers, final_fields=fields, revision=revision, saved_at=saved_at)
-                if not updated:
-                    raise DraftConflict
+                    if not updated:
+                        raise DraftConflict
             draft.answers = answers
             draft.final_fields = fields
             draft.revision = revision
             draft.saved_at = saved_at
-            if bump_learner:
+            if persist and bump_learner:
                 bump_learner_for_user(user)
     return draft
 

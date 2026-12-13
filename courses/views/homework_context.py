@@ -667,6 +667,70 @@ def homework_detail_build_context_authenticated(
     return context
 
 
+_RAIL_MODULE_FIELDS = tuple(
+    field.attname
+    for field in SharedModule._meta.concrete_fields
+    if field.name not in RAIL_MODULE_DEFERRED_FIELDS
+)
+_NAV_LESSON_FIELDS = tuple(
+    field.attname
+    for field in SharedLesson._meta.concrete_fields
+    if field.name not in NAVIGATION_LESSON_DEFERRED_FIELDS
+)
+
+
+def _rail_modules_and_lessons(
+    curriculum_id: int,
+    target_module_id: int,
+    *,
+    need_lessons: bool,
+) -> tuple[tuple[SharedModule, ...], list[SharedLesson]]:
+    """Fetch rail modules (with ``lesson_count``) and target module lessons in one query."""
+
+    rows = (
+        SharedModule.objects.filter(
+            curriculum_id=curriculum_id,
+            published=True,
+            retired_at__isnull=True,
+        )
+        .values(
+            *_RAIL_MODULE_FIELDS,
+            *(f"lessons__{name}" for name in _NAV_LESSON_FIELDS),
+        )
+        .order_by("position", "id", "lessons__position", "lessons__id")
+    )
+    modules_by_id: dict[int, SharedModule] = {}
+    lesson_counts: dict[int, int] = {}
+    lessons: list[SharedLesson] = []
+    seen_lesson_ids: set[int] = set()
+    for row in rows:
+        mod_id = row["id"]
+        if mod_id not in modules_by_id:
+            modules_by_id[mod_id] = SharedModule.from_db(
+                "default",
+                _RAIL_MODULE_FIELDS,
+                [row[name] for name in _RAIL_MODULE_FIELDS],
+            )
+            lesson_counts[mod_id] = 0
+        lesson_id = row["lessons__id"]
+        if lesson_id is None or lesson_id in seen_lesson_ids:
+            continue
+        seen_lesson_ids.add(lesson_id)
+        if row["lessons__published"] and row["lessons__retired_at"] is None:
+            lesson_counts[mod_id] += 1
+            if need_lessons and mod_id == target_module_id:
+                lessons.append(
+                    SharedLesson.from_db(
+                        "default",
+                        _NAV_LESSON_FIELDS,
+                        [row[f"lessons__{name}"] for name in _NAV_LESSON_FIELDS],
+                    )
+                )
+    for mod_id, mod in modules_by_id.items():
+        mod.lesson_count = lesson_counts[mod_id]  # type: ignore[attr-defined]
+    return tuple(modules_by_id.values()), lessons
+
+
 def homework_detail_objects(
     course_slug: str,
     homework_slug: str,
@@ -770,15 +834,6 @@ def homework_detail_objects(
         course = homework.course
         questions = list(Question.objects.filter(homework=homework).order_by("id"))
         shared_module = placement.shared_module if placement is not None else None
-        shared_lessons = (
-            list(
-                SharedLesson.objects.filter(module=shared_module, published=True)
-                .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
-                .order_by("position", "id")
-            )
-            if shared_module is not None and has_shared_lessons
-            else []
-        )
         solution_pub = (
             (bool(sol_published), sol_publish_at)
             if sol_published is not None or sol_publish_at is not None
@@ -797,16 +852,10 @@ def homework_detail_objects(
         rail_modules: tuple[SharedModule, ...] = ()
         module_projects: tuple[Project, ...] = ()
         if shared_module is not None and not course.legacy_workspace:
-            published_lessons = Q(lessons__published=True, lessons__retired_at__isnull=True)
-            rail_modules = tuple(
-                SharedModule.objects.filter(
-                    curriculum_id=shared_module.curriculum_id,
-                    published=True,
-                    retired_at__isnull=True,
-                )
-                .defer(*RAIL_MODULE_DEFERRED_FIELDS)
-                .annotate(lesson_count=Count("lessons", filter=published_lessons))
-                .order_by("position", "id")
+            rail_modules, shared_lessons = _rail_modules_and_lessons(
+                shared_module.curriculum_id,
+                shared_module.pk,
+                need_lessons=has_shared_lessons,
             )
             if has_module_projects:
                 module_projects = tuple(
@@ -815,6 +864,16 @@ def homework_detail_objects(
                     .select_related("course__course", "criteria_set")
                     .order_by("submission_due_date", "pk")
                 )
+        else:
+            shared_lessons = (
+                list(
+                    SharedLesson.objects.filter(module=shared_module, published=True)
+                    .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
+                    .order_by("position", "id")
+                )
+                if shared_module is not None and has_shared_lessons
+                else []
+            )
         canonical_hw_url = cohort_url(course, "cohort_homework", homework_slug=homework.slug)
         solution_url_path = (
             cohort_url(course, "cohort_homework_solution", homework_slug=homework.slug)

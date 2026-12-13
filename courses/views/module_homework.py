@@ -36,15 +36,15 @@ from community_base.homework_steps.services import (
     _bounded,
     find_draft,
     save_answer,
-    submit_draft,
     validate_answer,
     validate_assignment,
+    validate_final_field,
 )
 from community_base.homework_steps.types import Assignment, QuestionResult
 from community_base.homework_steps.types import Question as StepQuestion
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, router
+from django.db import IntegrityError, router, transaction
 from django.db.models import Count, Q
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
@@ -1720,6 +1720,7 @@ def _save_posted(
     draft: HomeworkDraft,
     *,
     bump_learner: bool = True,
+    persist: bool = True,
 ) -> HomeworkDraft:
     posted_answers: dict[str, str | list[str]] = {}
     questions = assignment.questions
@@ -1748,6 +1749,7 @@ def _save_posted(
         posted_answers=posted_answers,
         posted_fields=posted_fields,
         bump_learner=bump_learner,
+        persist=persist,
     )
 
 
@@ -1758,6 +1760,45 @@ def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
         extra_tags="homework",
     )
     return redirect(destination)
+
+
+def _submit_embedded_draft(
+    request: HttpRequest,
+    assignment: Assignment,
+    adapter: DtcHomeworkStepsAdapter,
+    draft: HomeworkDraft,
+    *,
+    original_revision: int,
+    original_token: uuid.UUID,
+) -> Any:
+    """Validate and submit ``draft`` in one transaction without throwaway draft writes."""
+
+    with transaction.atomic():
+        if draft.pk is not None:
+            deleted, _ = HomeworkDraft.objects.filter(
+                pk=draft.pk,
+                revision=original_revision,
+                token=original_token,
+            ).delete()
+            if not deleted:
+                raise DraftConflict
+        eligibility = adapter.eligibility(request, assignment)
+        if not eligibility.read or not eligibility.submit or assignment.availability != "open":
+            raise ValidationError(eligibility.reason or "Homework is closed.")
+        questions = {question.key: question for question in assignment.questions}
+        if set(draft.answers) - questions.keys():
+            raise ValidationError("An answer no longer belongs to this homework.")
+        for key, answer in draft.answers.items():
+            validate_answer(questions[key], answer)
+        fields = {field.key: field for field in assignment.final_fields}
+        if set(draft.final_fields) - fields.keys():
+            raise ValidationError("A field no longer belongs to this homework.")
+        for key, field in fields.items():
+            validate_final_field(field, draft.final_fields.get(key, ""), require=True)
+        result = adapter.submit(request, assignment, dict(draft.answers), dict(draft.final_fields))
+        if result is None:
+            raise ValidationError("Submission was not accepted.")
+        return result
 
 
 def _submit(
@@ -1785,12 +1826,15 @@ def _submit(
         return redirect(page)
     if request.POST.get("draft_token", "") != str(found.draft.token):
         return _changed_elsewhere(request, page)
+    original_revision = found.draft.revision
+    original_token = found.draft.token
     try:
         draft = _save_posted(
             request,
             found.assignment,
             found.draft,
             bump_learner=(intent != "submit"),
+            persist=(intent != "submit"),
         )
         if intent != "submit":
             questions = found.assignment.questions
@@ -1801,11 +1845,6 @@ def _submit(
                 return redirect(module_homework_step_path(found.course, found.module, next_step))
             messages.success(request, "Your answers are saved.", extra_tags="homework")
             return redirect(_return_path(request, page))
-        if draft.pk is None:
-            try:
-                draft.save()
-            except IntegrityError as error:
-                raise DraftConflict from error
         adapter = DtcHomeworkStepsAdapter(
             found.cohort,
             found.homework,
@@ -1813,8 +1852,13 @@ def _submit(
             enrollment=found.enrollment if isinstance(found.enrollment, Enrollment) else None,
         )
         with coalesce_learner_invalidation():
-            result = submit_draft(
-                request, found.assignment, adapter, revision=draft.revision, token=draft.token
+            result = _submit_embedded_draft(
+                request,
+                found.assignment,
+                adapter,
+                draft,
+                original_revision=original_revision,
+                original_token=original_token,
             )
     except DraftConflict:
         if intent == "submit":
@@ -1822,6 +1866,19 @@ def _submit(
         return _changed_elsewhere(request, page)
     except ValidationError as error:
         if intent == "submit":
+            if found.draft.revision != original_revision:
+                if found.draft.pk is None:
+                    found.draft.saved_at = found.draft.saved_at or timezone.now()
+                    found.draft.save()
+                else:
+                    HomeworkDraft.objects.filter(
+                        pk=found.draft.pk, revision=original_revision, token=original_token
+                    ).update(
+                        answers=found.draft.answers,
+                        final_fields=found.draft.final_fields,
+                        revision=found.draft.revision,
+                        saved_at=found.draft.saved_at or timezone.now(),
+                    )
             bump_learner_for_user(request.user)
         for message in error.messages:
             messages.error(request, message, extra_tags="homework")

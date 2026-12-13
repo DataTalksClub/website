@@ -1,6 +1,8 @@
+import logging
 from copy import copy
 from dataclasses import dataclass
 from functools import partial
+from urllib.parse import urlsplit
 
 from django.contrib import messages
 from django.db import transaction
@@ -18,9 +20,13 @@ from courses.models.homework import (
 )
 from courses.registration_wall import require_registration_approval
 from courses.services.enrollment import enroll_learner
+from courses.services.registration_flow import insert_job_intent_once
 from courses.views.homework_confirmation import (
+    HOMEWORK_CONFIRMATION_HANDLER,
+    HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
     HomeworkConfirmationEmailData,
     build_homework_update_url,
+    homework_confirmation_idempotency_key,
     send_homework_confirmation_email,
 )
 from courses.views.homework_submission_fields import (
@@ -89,8 +95,13 @@ def save_homework_answers(submission, questions, answers_dict, *, invalidate_lea
         bump_learner_state(user_ids=[submission.student_id])
 
 
+logger = logging.getLogger(__name__)
+
+
 def register_homework_submission_callbacks(data, submission):
     user = data.request.user
+    if not getattr(user, "email", ""):
+        return
     update_url = build_homework_update_url(
         data.request,
         data.course,
@@ -103,11 +114,29 @@ def register_homework_submission_callbacks(data, submission):
         submission=submission,
         update_url=update_url,
     )
-    email_callback = partial(
-        send_homework_confirmation_email,
-        confirmation_data,
-    )
-    transaction.on_commit(email_callback)
+    try:
+        split_url = urlsplit(update_url)
+        insert_job_intent_once(
+            HOMEWORK_CONFIRMATION_HANDLER,
+            homework_confirmation_idempotency_key(submission),
+            {
+                "submission_id": submission.pk,
+                "update_scheme": split_url.scheme,
+                "update_netloc": split_url.netloc,
+                "update_path": split_url.path,
+            },
+            max_attempts=HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
+        )
+    except Exception:
+        logger.exception(
+            "homework_confirmation_dispatch_failed",
+            extra={"submission_id": submission.pk},
+        )
+        email_callback = partial(
+            send_homework_confirmation_email,
+            confirmation_data,
+        )
+        transaction.on_commit(email_callback)
 
 
 def homework_submission_success_response(request, course, homework):

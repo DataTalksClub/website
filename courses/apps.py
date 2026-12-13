@@ -19,6 +19,7 @@ class CoursesConfig(AppConfig):
             repo_status_jobs,
             scoring_jobs,
         )
+        from courses.views import homework_confirmation  # noqa: F401
         from courses.services.email_verification import on_account_email_confirmed
         from courses.services.learner_state import connect_learner_state_invalidation
         from courses.services.member_home_cache import connect_member_home_invalidation

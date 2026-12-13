@@ -382,7 +382,7 @@ def _build_state(user: Any, email: str) -> LearnerState:
     """Read every row the value holds for ``user`` (a cold miss costs ~10 statements)."""
 
     from courses.models.cohort import CourseRegistration, Enrollment
-    from courses.models.homework import Answer, Submission
+    from courses.models.homework import Submission
     from courses.models.project import ProjectSubmission
 
     enrollments = tuple(
@@ -490,10 +490,10 @@ def _build_state(user: Any, email: str) -> LearnerState:
     )
     invite_code, slack_joined = _read_invite_and_slack(user)
     submissions: dict[int, SubmissionSnapshot] = {}
-    answers: dict[int, tuple[AnswerSnapshot, ...]] = {}
-    submission_rows = list(
+    by_submission: dict[int, list[AnswerSnapshot]] = {}
+    submission_rows = (
         Submission.objects.filter(student=user)
-        .only(
+        .values(
             "id",
             "homework_id",
             "student_id",
@@ -508,44 +508,48 @@ def _build_state(user: Any, email: str) -> LearnerState:
             "problems_comments",
             "faq_contribution_url",
             "learning_in_public_links",
+            "answer__id",
+            "answer__question_id",
+            "answer__answer_text",
+            "answer__is_correct",
         )
-        .order_by("id")
+        .order_by("id", "answer__id")
     )
+    seen_answers: set[int] = set()
     for row in submission_rows:
+        sid = row["id"]
         submissions.setdefault(
-            row.homework_id,
+            row["homework_id"],
             SubmissionSnapshot(
-                id=row.pk,
-                homework_id=row.homework_id,
-                student_id=row.student_id,
-                submitted_at=row.submitted_at,
-                total_score=row.total_score,
-                questions_score=row.questions_score,
-                faq_score=row.faq_score,
-                learning_in_public_score=row.learning_in_public_score,
-                homework_link=row.homework_link,
-                time_spent_lectures=row.time_spent_lectures,
-                time_spent_homework=row.time_spent_homework,
-                problems_comments=row.problems_comments or "",
-                faq_contribution_url=row.faq_contribution_url,
-                learning_in_public_links=row.learning_in_public_links,
+                id=sid,
+                homework_id=row["homework_id"],
+                student_id=row["student_id"],
+                submitted_at=row["submitted_at"],
+                total_score=row["total_score"],
+                questions_score=row["questions_score"],
+                faq_score=row["faq_score"],
+                learning_in_public_score=row["learning_in_public_score"],
+                homework_link=row["homework_link"],
+                time_spent_lectures=row["time_spent_lectures"],
+                time_spent_homework=row["time_spent_homework"],
+                problems_comments=row["problems_comments"] or "",
+                faq_contribution_url=row["faq_contribution_url"],
+                learning_in_public_links=row["learning_in_public_links"],
             ),
         )
-    if submission_rows:
-        by_submission: dict[int, list[AnswerSnapshot]] = {}
-        for answer in (
-            Answer.objects.filter(submission__in=[row.pk for row in submission_rows])
-            .only("id", "submission_id", "question_id", "answer_text", "is_correct")
-            .order_by("id")
-        ):
-            by_submission.setdefault(answer.submission_id, []).append(
+        answer_id = row["answer__id"]
+        if answer_id is not None and answer_id not in seen_answers:
+            seen_answers.add(answer_id)
+            by_submission.setdefault(sid, []).append(
                 AnswerSnapshot(
-                    question_id=answer.question_id,
-                    answer_text=answer.answer_text,
-                    is_correct=answer.is_correct,
+                    question_id=row["answer__question_id"],
+                    answer_text=row["answer__answer_text"],
+                    is_correct=row["answer__is_correct"],
                 )
             )
-        answers = {sid: tuple(rows) for sid, rows in by_submission.items()}
+    answers: dict[int, tuple[AnswerSnapshot, ...]] = {
+        sid: tuple(rows) for sid, rows in by_submission.items()
+    }
     project_submissions = {
         row.project_id: ProjectSubmissionSnapshot(
             id=row.pk,
