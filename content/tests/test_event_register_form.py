@@ -214,14 +214,21 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         from unittest.mock import patch
 
         from community_base.events.models import EventRegistration
+        from community_base.jobs.models import JobIntent
         from community_base.mail.models import EmailDelivery
         from django.conf import settings
+        from django.core.cache import caches
         from django.db import connection
         from django.test import Client, override_settings
         from django.test.utils import CaptureQueriesContext
 
         from accounts.models import User
+        from content.public_views import EVENT_REGISTRATION_SESSION_KEY
         from event_registrants.models import EventRegistrationMeta
+        from event_registrants.registrant_mail import (
+            CONFIRMED_HANDLER,
+            registration_confirmed_job,
+        )
 
         relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
         warm_user = User.objects.create_user(
@@ -245,6 +252,17 @@ class EventRegisterPostQueryBudgetTests(TestCase):
 
         for address in ("warm_u@example.com", "auth_u@example.com"):
             EmailVerification.objects.create(email_normalized=address, confirmed_at=timezone.now())
+
+        default_cache = caches["default"]
+        cache_writes: list[str] = []
+
+        def _wrap(name, orig):
+            def _wrapped(*args, **kwargs):
+                cache_writes.append(name)
+                return orig(*args, **kwargs)
+
+            return _wrapped
+
         with (
             override_settings(COMMUNITY_BASE=relay_cfg),
             patch("community_base.jobs.backends.relay.submit_async", return_value=True),
@@ -255,7 +273,21 @@ class EventRegisterPostQueryBudgetTests(TestCase):
 
             client = Client()
             client.force_login(answered_member(user))
-            with CaptureQueriesContext(connection) as ctx:
+            with (
+                patch.object(default_cache, "set", side_effect=_wrap("set", default_cache.set)),
+                patch.object(
+                    default_cache, "set_many", side_effect=_wrap("set_many", default_cache.set_many)
+                ),
+                patch.object(
+                    default_cache, "delete", side_effect=_wrap("delete", default_cache.delete)
+                ),
+                patch.object(
+                    default_cache,
+                    "delete_many",
+                    side_effect=_wrap("delete_many", default_cache.delete_many),
+                ),
+                CaptureQueriesContext(connection) as ctx,
+            ):
                 response = client.post(self.url, {})
 
             # Replay must remain idempotent and send no second confirmation email.
@@ -266,18 +298,116 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             response["Location"], f"/events/{self.event.public_id}/{self.event.slug}?registered=ok"
         )
         self.assertEqual(replay.status_code, 302)
-        self.assertLessEqual(len(ctx), 18, msg=f"Expected <= 18 queries, got {len(ctx)}")
+        non_savepoint = [
+            q for q in ctx if not q["sql"].startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+        ]
+        # 4 pre-write reads (routed to replica in prod) + 5 primary writes/locks
+        # + 1 EmailVerification claim (skipped on replica when confirmed).
+        self.assertLessEqual(
+            len(non_savepoint), 10, msg=f"Expected <= 10 SQL, got {len(non_savepoint)}"
+        )
+        self.assertLessEqual(
+            len(cache_writes), 3, msg=f"Expected <= 3 cache ops, got {cache_writes}"
+        )
+        self.assertNotIn(EVENT_REGISTRATION_SESSION_KEY, client.session)
 
         reg = EventRegistration.objects.get(event=self.event, normalized_email="auth_u@example.com")
         self.assertEqual(reg.status, EventRegistration.Status.CONFIRMED)
         self.assertEqual(reg.user_id, user.pk)
         self.assertTrue(EventRegistrationMeta.objects.filter(registration=reg).exists())
+
+        intents = list(
+            JobIntent.objects.filter(
+                handler=CONFIRMED_HANDLER, payload__registration_id=str(reg.pk)
+            )
+        )
+        self.assertEqual(len(intents), 1)
+        registration_confirmed_job(None, intents[0].payload)
         self.assertEqual(
             EmailDelivery.objects.filter(
                 purpose="event-registration-confirmed", recipient_email="auth_u@example.com"
             ).count(),
             1,
         )
+
+    def test_public_event_register_uses_replica_until_write_and_skips_claim_when_confirmed(
+        self,
+    ) -> None:
+        from unittest.mock import patch
+
+        from django.conf import settings
+        from django.db import connections, router
+        from django.http import HttpResponse
+        from django.test import RequestFactory, override_settings
+        from django.utils import timezone
+
+        from accounts.models import User
+        from core import db_router
+        from core.db_router import PrimaryReplicaRouter, ReadReplicaMiddleware
+        from courses.models.email_verification import EmailVerification
+        from courses.services import email_verification
+        from events.registration import _can_precheck_email_on_replica, register_seat
+
+        self.assertIn("public-event-register", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
+
+        dbs = {
+            "default": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"},
+            "replica": {"ENGINE": "django.db.backends.sqlite3", "NAME": ":memory:"},
+        }
+        router_instance = PrimaryReplicaRouter()
+        observed: list[str] = []
+
+        def fake_view(_request):
+            observed.append(router_instance.db_for_read(EmailVerification))
+            db_router._wrote_in_request.set(True)
+            observed.append(router_instance.db_for_read(EmailVerification))
+            return HttpResponse("", status=302)
+
+        with (
+            override_settings(DATABASES=dbs),
+            patch.object(connections["default"], "in_atomic_block", False),
+            patch.object(db_router, "primary_wal_lsn", return_value="16/B374D848"),
+        ):
+            response = ReadReplicaMiddleware(fake_view)(RequestFactory().post(self.url))
+
+        self.assertEqual(observed, ["replica", "default"])
+        self.assertIn(db_router.READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+
+        # When replica precheck sees a confirmed EmailVerification, register_seat
+        # skips email_verification.claim() on the primary and still confirms the seat.
+        user = User.objects.create_user(
+            username="rep_u", email="rep_u@example.com", password="pw", newsletter_subscribed=True
+        )
+        EmailVerification.objects.create(
+            email_normalized="rep_u@example.com", confirmed_at=timezone.now()
+        )
+        orig_db_for_read = router.db_for_read
+
+        def replica_for_ev(model, **hints):
+            if model is EmailVerification:
+                return "replica"
+            return orig_db_for_read(model, **hints)
+
+        with (
+            patch.object(connections["default"], "in_atomic_block", False),
+            patch.object(router, "db_for_read", side_effect=replica_for_ev),
+        ):
+            self.assertTrue(_can_precheck_email_on_replica())
+
+        with (
+            patch("events.registration._can_precheck_email_on_replica", return_value=True),
+            patch.object(email_verification, "claim", wraps=email_verification.claim) as claim_spy,
+        ):
+            seat = register_seat(
+                self.event,
+                account=user,
+                email=user.email,
+                display_name="Rep User",
+                newsletter_consent=False,
+                defer_confirmed_mail=True,
+            )
+        self.assertTrue(seat.confirmed)
+        claim_spy.assert_not_called()
 
     def test_published_version_cache_invalidates_on_save(self) -> None:
         from core.mail_templates import published_version

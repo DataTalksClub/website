@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode
 
 from django.conf import settings
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, connections, router, transaction
 from django.utils import timezone
 
 from events.lifecycle import (
@@ -113,6 +113,14 @@ def send_seat_verification(
     return True
 
 
+def _can_precheck_email_on_replica() -> bool:
+    if connections[DEFAULT_DB_ALIAS].in_atomic_block:
+        return False
+    from courses.models.email_verification import EmailVerification
+
+    return router.db_for_read(EmailVerification) == "replica"
+
+
 def register_seat(
     identity,
     *,
@@ -123,6 +131,7 @@ def register_seat(
     company: str = "",
     sponsor_consent: bool | None = None,
     member_newsletter_opt_in: bool = True,
+    defer_confirmed_mail: bool = False,
     now=None,
 ) -> Seat:
     """Seat ``account`` at ``identity`` under ``email`` (its own address).
@@ -142,7 +151,10 @@ def register_seat(
     from courses.services import email_verification
     from event_registrants.models import EventOperatorConfig, EventRegistrationMeta
     from event_registrants.newsletter_contacts import queue_event_newsletter_consent
-    from event_registrants.registrant_mail import send_registration_confirmed
+    from event_registrants.registrant_mail import (
+        queue_registration_confirmed,
+        send_registration_confirmed,
+    )
     from events.identity import canonical_detail_path
 
     now = now or timezone.now()
@@ -155,12 +167,23 @@ def register_seat(
         config = None
     Status = EventRegistration.Status
     consent_required = newsletter_consent
+    address_confirmed = False
+    if _can_precheck_email_on_replica():
+        from courses.models.email_verification import EmailVerification
+
+        # Confirmed addresses never unconfirm, so a replica hit avoids
+        # taking the address upsert lock on the primary.
+        address_confirmed = EmailVerification.objects.filter(
+            email_normalized=normalized_email,
+            confirmed_at__isnull=False,
+        ).exists()
     with transaction.atomic():
-        _address, decision = email_verification.claim(normalized_email, now)
-        address_confirmed = decision == email_verification.CONFIRMED
-        if not address_confirmed and decision == email_verification.AWAITING:
-            # The seat's own link goes out: stamp it as the latest request.
-            email_verification.note_requested(_address, now)
+        if not address_confirmed:
+            _address, decision = email_verification.claim(normalized_email, now)
+            address_confirmed = decision == email_verification.CONFIRMED
+            if not address_confirmed and decision == email_verification.AWAITING:
+                # The seat's own link goes out: stamp it as the latest request.
+                email_verification.note_requested(_address, now)
         consent: bool | None = True if consent_required else None
         consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
         initial_status = Status.CONFIRMED if address_confirmed else Status.PENDING_VERIFICATION
@@ -231,7 +254,9 @@ def register_seat(
             "sponsor_sharing_consented_at": now if sharing is not None else None,
         }
         if created:
-            EventRegistrationMeta.objects.create(registration=registration, **meta_defaults)
+            EventRegistrationMeta.objects.bulk_create(
+                [EventRegistrationMeta(registration=registration, **meta_defaults)]
+            )
         else:
             # The outer transaction still holds the row locks. Skip the
             # update_or_create savepoint and any write for unchanged answers.
@@ -258,10 +283,15 @@ def register_seat(
                 # email (an email + password account already clicked its
                 # verification link and is active at once).
                 record_signup_email_choice(account, subscribe=True, source="event registration")
-            send_registration_confirmed(registration)
-        # A confirmed seat with the box ticked is newsletter consent; Relay is
-        # told after commit (once per registration version).
-        queue_event_newsletter_consent(registration)
+            if defer_confirmed_mail and settings.COMMUNITY_BASE.get("JOBS_BACKEND") == "relay":
+                queue_registration_confirmed(registration)
+            else:
+                send_registration_confirmed(registration)
+                queue_event_newsletter_consent(registration)
+        else:
+            # A confirmed seat with the box ticked is newsletter consent; Relay is
+            # told after commit (once per registration version).
+            queue_event_newsletter_consent(registration)
     return Seat(registration, created, confirmed_before)
 
 

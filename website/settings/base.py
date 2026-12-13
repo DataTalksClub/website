@@ -349,6 +349,12 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # the ``user_id`` unique constraint and is re-read on the primary in
         # ``accounts.views.welcome._save_welcome_form``.
         "account_welcome",
+        # The single-event registration POST reads the session, the member,
+        # the event, the onboarding check and confirmed-email precheck from the
+        # standby before its first primary write; ``register_seat`` locks and
+        # enforces ``(event, normalized_email)`` uniqueness on the primary
+        # inside ``transaction.atomic()``.
+        "public-event-register",
         # The series registration POST reads the series, the member state and
         # the newsletter checks before its first write (the standing row and
         # the batched seats, all inside one transaction, which stays on the

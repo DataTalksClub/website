@@ -822,12 +822,17 @@ _by_path_cache: dict[
 ] = {}
 
 
-def invalidate_event_record_caches(*_args: Any, **_kwargs: Any) -> None:
+def invalidate_event_record_caches(*_args: Any, **kwargs: Any) -> None:
     """Clear the short-TTL caches for upcoming and path-indexed event records."""
 
     with _short_cache_lock:
         _by_path_cache.clear()
-    _UPCOMING_RECORDS_CACHE.invalidate_for_write()
+    # ``core.apps`` already invalidates ``_UPCOMING_RECORDS_CACHE`` for models
+    # in its ``invalidated_by_apps`` set on ``post_save``/``post_delete``; skip
+    # the duplicate shared-cache write when called from those signals.
+    sender = kwargs.get("sender")
+    if sender is None or not _UPCOMING_RECORDS_CACHE.matches_model(sender):
+        _UPCOMING_RECORDS_CACHE.invalidate_for_write()
 
 
 def upcoming_event_records(now: datetime) -> tuple[dict[str, Any], ...]:
