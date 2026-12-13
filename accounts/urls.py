@@ -1,4 +1,4 @@
-from django.urls import path, re_path
+from django.urls import path
 
 from accounts import github_oauth
 from accounts.views.account_settings import account_settings
@@ -26,8 +26,8 @@ urlpatterns = [
     path("welcome/", welcome, name="account_welcome"),
     path("profile/review/", profile_review, name="account_profile_review"),
     path("confirm-email/", verification_sent, name="account_email_verification_sent"),
-    re_path(
-        r"^confirm-email/(?P<key>[-:\w]+)/$",
+    path(
+        "confirm-email/<str:key>/",
         confirm_email,
         name="account_confirm_email",
     ),
