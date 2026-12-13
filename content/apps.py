@@ -3,6 +3,26 @@ from django.core.checks import Error, Warning, register
 from django.core.exceptions import ImproperlyConfigured
 
 
+def _s3_credentials_available() -> bool:
+    """Whether the ambient boto3 chain can resolve AWS credentials.
+
+    Offline and redacted: no network call, no secret material. A deployed
+    ``s3`` workload with no resolvable credentials answers every recorded
+    image with a fail-closed ``502`` and fails every content-sync media
+    upload with ``store-unavailable``, so the deploy check names it loudly
+    instead of leaving staging or production silently imageless.
+    """
+
+    try:
+        import boto3  # type: ignore[import-untyped]
+    except ImportError:
+        return False
+    try:
+        return boto3.session.Session().get_credentials() is not None
+    except Exception:
+        return False
+
+
 @register()
 def public_media_store_check(app_configs, **kwargs):
     """Fail closed on a deployable media-store configuration that cannot serve.
@@ -49,6 +69,19 @@ def public_media_store_check(app_configs, **kwargs):
                     "The public media object store bucket is not configured.",
                     id="content.E005",
                     hint="Set PUBLIC_MEDIA_S3_BUCKET for the deployed environment.",
+                )
+            ]
+        if not _s3_credentials_available():
+            return [
+                Error(
+                    "The public media object store is configured but no AWS "
+                    "credentials can be resolved in this environment.",
+                    id="content.E006",
+                    hint="Provide the media reader's AWS_ACCESS_KEY_ID and "
+                    "AWS_SECRET_ACCESS_KEY (plus AWS_SESSION_TOKEN when the "
+                    "role needs one) to the deployed workload; without them "
+                    "every /images/ request and every content-sync media "
+                    "upload fails with store-unavailable.",
                 )
             ]
         return []

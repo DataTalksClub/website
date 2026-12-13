@@ -461,7 +461,31 @@ class MediaStoreSystemCheckTests(TestCase):
                     PUBLIC_MEDIA_STORE_BACKEND="s3",
                     PUBLIC_MEDIA_S3_BUCKET="release-assets",
                 ):
-                    self.assertEqual(public_media_store_check(None), [])
+                    with patch("content.apps._s3_credentials_available", return_value=True):
+                        self.assertEqual(public_media_store_check(None), [])
+
+    def test_a_deployed_object_store_without_credentials_is_an_error(self) -> None:
+        from content.apps import public_media_store_check
+
+        # Staging 2026-12-02 (intake 686d0110): the deployed workload named the
+        # bucket but carried no AWS credentials, so every media upload failed
+        # with store-unavailable and no media row was ever published. The
+        # deploy check names that configuration loudly instead of leaving the
+        # site silently imageless.
+        for environment in ("development", "production"):
+            with self.subTest(environment=environment):
+                with override_settings(
+                    ENVIRONMENT=environment,
+                    PUBLIC_MEDIA_STORE_BACKEND="s3",
+                    PUBLIC_MEDIA_S3_BUCKET="release-assets",
+                ):
+                    with patch("content.apps._s3_credentials_available", return_value=False):
+                        self.assertEqual(
+                            [error.id for error in public_media_store_check(None)],
+                            ["content.E006"],
+                        )
+                    with patch("content.apps._s3_credentials_available", return_value=True):
+                        self.assertEqual(public_media_store_check(None), [])
 
     def test_the_deployed_task_definition_wires_the_published_bucket(self) -> None:
         from deploy.task_definitions import FIXED_NONSECRET_ENVIRONMENT
