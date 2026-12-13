@@ -2404,6 +2404,124 @@
         ],
         "type": "object"
       },
+      "PrivacyErasureApply": {
+        "additionalProperties": false,
+        "properties": {
+          "certificates_handled": {
+            "default": false,
+            "type": "boolean"
+          },
+          "confirmed": {
+            "const": true
+          },
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "preview_token": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "preview_token",
+          "confirmed"
+        ],
+        "type": "object"
+      },
+      "PrivacyErasureInspect": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 254,
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "preview",
+              "verify"
+            ]
+          }
+        },
+        "required": [
+          "email",
+          "mode"
+        ],
+        "type": "object"
+      },
+      "PrivacyErasureInspection": {
+        "additionalProperties": false,
+        "oneOf": [
+          {
+            "required": [
+              "preview_token",
+              "certificate_references"
+            ]
+          },
+          {
+            "required": [
+              "verified"
+            ]
+          }
+        ],
+        "properties": {
+          "certificate_references": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "counts": {
+            "additionalProperties": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "preview_token": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope": {
+            "const": "website_database"
+          },
+          "verified": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope",
+          "counts"
+        ],
+        "type": "object"
+      },
+      "PrivacyErasureResult": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted_counts": {
+            "additionalProperties": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "type": "object"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "scope": {
+            "const": "website_database"
+          }
+        },
+        "required": [
+          "scope",
+          "deleted_counts",
+          "replayed"
+        ],
+        "type": "object"
+      },
       "ProjectEnrichmentImportRequest": {
         "additionalProperties": false,
         "properties": {
@@ -16305,6 +16423,322 @@
         "x-django-permission": "core.change_site_navigation",
         "x-idempotency": "required",
         "x-rate-class": "write",
+        "x-rate-cost": 1
+      }
+    },
+    "/privacy/erasure/apply": {
+      "post": {
+        "operationId": "admin.privacy.erasure.apply",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 512,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyErasureApply"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyErasureResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "privacy.erasure.apply"
+            ]
+          }
+        ],
+        "summary": "Erase one address's website records after preview and confirmation",
+        "x-audit-action": "privacy.erasure.apply",
+        "x-capability-key": "privacy.erasure.apply",
+        "x-concurrency": "none",
+        "x-django-permission": "accounts.erase_website_records",
+        "x-idempotency": "required",
+        "x-rate-class": "write",
+        "x-rate-cost": 1
+      }
+    },
+    "/privacy/erasure/inspect": {
+      "post": {
+        "operationId": "admin.privacy.erasure.inspect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PrivacyErasureInspect"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrivacyErasureInspection"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "privacy.erasure.inspect"
+            ]
+          }
+        ],
+        "summary": "Preview or verify an exact address's website records",
+        "x-audit-action": "privacy.erasure.inspect",
+        "x-capability-key": "privacy.erasure.inspect",
+        "x-concurrency": "none",
+        "x-django-permission": "accounts.erase_website_records",
+        "x-idempotency": "optional",
+        "x-rate-class": "read",
         "x-rate-cost": 1
       }
     },

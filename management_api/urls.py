@@ -16,6 +16,7 @@ from . import (
     launch_views,
     peer_review_views,
     podcast_views,
+    privacy_views,
     project_enrichment_views,
     project_repo_views,
     resource_views,
@@ -413,6 +414,12 @@ event_series_item.management_capability_views = {  # type: ignore[attr-defined]
 
 
 urlpatterns = [
+    path(
+        "privacy/erasure/inspect",
+        privacy_views.erasure_inspect,
+        name="admin-privacy-erasure-inspect",
+    ),
+    path("privacy/erasure/apply", privacy_views.erasure_apply, name="admin-privacy-erasure-apply"),
     path("slack/applications", slack_api.application_list, name="admin-slack-applications"),
     path(
         "slack/applications/<uuid:application_id>/review",

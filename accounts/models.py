@@ -104,6 +104,7 @@ class User(AbstractUser):
     # constraint, on ``accounts_ext.IdentityState`` (plan issue D3.1).
 
     class Meta(AbstractUser.Meta):
+        permissions = (("erase_website_records", "Can erase website records by exact email"),)
         # The shared physical name (playbook P7). accounts.0009 moves the
         # table, and the two auto-created M2M through tables, onto it.
         db_table = "accounts_user"
