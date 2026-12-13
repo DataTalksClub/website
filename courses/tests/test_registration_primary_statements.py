@@ -750,20 +750,28 @@ class RegistrationGetPostCostTests(TransactionTestCase):
     def test_confirmed_member_post_with_signup_events_coalesces_job_intents(self) -> None:
         import uuid
 
-        from community_base.events.models import Event
+        from community_base.events.models import Event, EventHost, Host
 
         from event_registrants.models import CohortSignupEvents
+        from events.identity import encode_event_tags
 
         cohort = Cohort.objects.get(slug="cost-zoomcamp-2027")
-        event = Event.objects.create(
-            content_id=uuid.uuid4(),
-            public_id=9510,
-            slug="cost-kickoff-2027",
-            title="Cost Kickoff",
-            start_datetime=timezone.now() + timedelta(days=30),
-            status="upcoming",
-            description="Kickoff session.",
-        )
+        with transaction.atomic():
+            event = Event.objects.create(
+                content_id=uuid.uuid4(),
+                public_id=9510,
+                slug="cost-kickoff-2027",
+                title="Cost Kickoff",
+                start_datetime=timezone.now() + timedelta(days=30),
+                status="upcoming",
+                description="Kickoff session.",
+                tags=encode_event_tags(event_type="webinar", season=None, episode=None),
+            )
+            EventHost.objects.create(
+                event=event,
+                host=Host.objects.create(name="Jane Doe", slug="cost-kickoff-speaker"),
+                role="speaker",
+            )
         CohortSignupEvents.objects.create(cohort=cohort, kickoff_event=event)
 
         warm_account = self._member("warm-events@example.com")
