@@ -181,6 +181,91 @@ class RegistrationPostBudgetTests(_RegistrationPostCase):
         # The measured POST is the address's first contact again.
         EmailVerification.objects.all().delete()
 
+    def test_confirmed_member_post_registers_at_once_within_budget(self):
+        """A confirmed address registers at once, with no follow-up writes.
+
+        The member's second course (or any address an earlier link confirmed)
+        takes the CONFIRMED branch of ``save_member_registration``: the
+        heaviest registration POST (opt-in write, signup-event intent,
+        registered mail).  Two of its primary statements were redundant and
+        are pinned away here:
+
+        * the row was INSERTed unconfirmed and flipped with an UPDATE; the
+          flags now ride in the INSERT, as the onboarding confirm path's
+          rows already do (``register_confirmed_address``);
+        * the newsletter check re-read ``account_emailaddress`` although the
+          POST's questionnaire check (``member_state``, memoized on the user)
+          already proved the address verified.  The social-account rule
+          still runs, since ``member_state`` does not cover it.
+        """
+
+        from courses.services import email_verification
+
+        account = self._member(email="latfix-confirmed2@example.com")
+        self._post_once_to_warm_the_campaign_cache(account)
+        # The member never decided on the newsletter: the box is required
+        # and ticked below, so the POST records the opt-in.
+        account.newsletter_subscribed = False
+        account.save(update_fields=["newsletter_subscribed"])
+        email_verification.confirm_address(
+            "latfix-confirmed2@example.com",
+            method=email_verification.EmailVerification.Method.PENDING_LINK,
+        )
+        client = Client()
+        client.force_login(answered_member(account))
+        with (
+            override_settings(COMMUNITY_BASE=self._relay()),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+        ):
+            with (
+                CaptureQueriesContext(connection) as ctx,
+                self.captureOnCommitCallbacks(execute=True),
+            ):
+                response = client.post(
+                    self.action, {"page": self.page, "accepted_newsletter": "on"}
+                )
+        self.assertEqual(response.status_code, 302)
+        # Two primary statements fewer than before the fix: the confirmed
+        # flags ride in the INSERT (no follow-up UPDATE) and the newsletter
+        # check reuses the questionnaire check's verified-address read.
+        self.assertLessEqual(len(ctx), 20, msg=f"Expected <= 20 queries, got {len(ctx)}")
+        sqls = [q["sql"] for q in ctx.captured_queries]
+        # The confirmed flags ride in the INSERT: no follow-up UPDATE.
+        self.assertFalse([q for q in sqls if q.startswith('UPDATE "courses_courseregistration"')])
+        # One verified-address read (the questionnaire check's): the
+        # newsletter opt-in reuses it instead of reading the table again.
+        self.assertEqual(
+            len([q for q in sqls if '"account_emailaddress"' in q]),
+            1,
+            msg=[q for q in sqls if '"account_emailaddress"' in q],
+        )
+        # The social-account rule still runs: a social-only account is not
+        # activated by a ticked box.
+        self.assertEqual(len([q for q in sqls if '"socialaccount_socialaccount"' in q]), 1)
+        registration = CourseRegistration.objects.get()
+        self.assertEqual(registration.user, account)
+        self.assertTrue(registration.email_confirmed)
+        self.assertIsNotNone(registration.email_confirmation_confirmed_at)
+        self.assertEqual(registration.status, CourseRegistration.Status.APPROVED)
+        account.refresh_from_db()
+        # An email + password account with a verified address is active at
+        # once (the 2026-11-26 rule).
+        self.assertTrue(account.newsletter_subscribed)
+        created = JobIntent.objects.get(handler=REGISTRATION_CREATED_HANDLER)
+        self.assertEqual(
+            created.payload, {"registration_id": registration.pk, "kind": "registered"}
+        )
+        self._run(created)
+        self._run(created)  # a Relay retry sends nothing twice
+        self.assertEqual(
+            EmailDelivery.objects.filter(
+                template_key="course-registered",
+                recipient_email="latfix-confirmed2@example.com",
+            ).count(),
+            1,
+        )
+        self.assertEqual(JobIntent.objects.filter(handler=CONTACTS_HANDLER).count(), 1)
+
     def test_warm_member_post_stays_within_budget_and_sends_confirmation(self):
         account = self._member()
         client = Client()

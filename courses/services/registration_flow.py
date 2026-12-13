@@ -449,8 +449,14 @@ def save_member_registration(form, request=None, *, source: str = ""):
                 form.instance = _reopened_instance(form, previous)
                 generation = str(int(now.timestamp()))
             # The token rides in the INSERT: one primary round trip fewer
-            # than a separate UPDATE (intake 488a5ac3).
-            registration = form.save(before_insert=partial(_before_member_insert, source=source))
+            # than a separate UPDATE (intake 488a5ac3); a confirmed address
+            # rides along the same way instead of a follow-up UPDATE.
+            confirmed = decision == email_verification.CONFIRMED
+            registration = form.save(
+                before_insert=partial(
+                    _before_member_insert, source=source, confirmed=confirmed, now=now
+                )
+            )
             self_paced.apply_intent(registration, intent)
             if decision == email_verification.CONFIRMED:
                 after_registration_created(registration, confirmed=True, generation=generation)
@@ -506,10 +512,20 @@ def confirm_at_once(registration, now) -> None:
     queue_signup_events(registration, stage="confirmed")
 
 
-def _before_member_insert(registration, *, source: str = "") -> None:
+def _before_member_insert(
+    registration, *, source: str = "", confirmed: bool = False, now=None
+) -> None:
     from courses.registration_confirmation import issue_confirmation_token
 
     issue_confirmation_token(registration, save=False)
+    if confirmed:
+        # The address is already proven: the row is born confirmed, as the
+        # onboarding confirm path's rows are
+        # (``register_confirmed_address``), instead of an INSERT followed by
+        # an UPDATE.  ``mark_registration_confirmed`` in
+        # ``after_registration_created`` then finds nothing to do.
+        registration.email_confirmed = True
+        registration.email_confirmation_confirmed_at = now or timezone.now()
     if source:
         registration.source = source
 
@@ -566,7 +582,40 @@ def _member_newsletter_opt_in(user) -> None:
 
     from accounts.services.newsletter_consent import record_signup_email_choice
 
-    record_signup_email_choice(user, subscribe=True, source=COURSE_REGISTRATION_SOURCE)
+    record_signup_email_choice(
+        user,
+        subscribe=True,
+        source=COURSE_REGISTRATION_SOURCE,
+        already_confirmed=_verified_address_prewrite(user),
+    )
+
+
+def _verified_address_prewrite(user) -> bool | None:
+    """The newsletter ``already_confirmed`` read, free when the panel ran first.
+
+    The registration POST's questionnaire check (``member_state``, memoized on
+    the user for the rest of the request) already read whether this account's
+    address is verified; reuse that instead of a second
+    ``account_emailaddress`` round trip on the primary.  ``None`` when the
+    cached verdict cannot stand in (the address the two checks would judge
+    differently, or no cached check because the caller skipped the panel), so
+    the choice computes it as before.
+    """
+
+    from onboarding.services import member_state
+
+    email = user.email or ""
+    if email != email.strip():
+        return None
+    try:
+        verified = member_state(user).email_verified
+    except Exception:
+        return None
+    if not verified or not user.has_usable_password():
+        return False
+    from allauth.socialaccount.models import SocialAccount
+
+    return not SocialAccount.objects.filter(user=user).exists()
 
 
 def confirm_registration_newsletter(registration, now=None) -> bool:
