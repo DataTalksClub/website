@@ -501,7 +501,19 @@ class SignInPhaseLogTests(TestCase):
         session_key = self.client.session.session_key
         for secret in ("phase.log", "example.invalid", PASSWORD, session_key):
             self.assertNotIn(secret, message)
-        self.assertNotIn("user", message)
+        # Table names (accounts_user, accounts_usersession) legitimately
+        # contain "user" now that the tail attribution logs fingerprints;
+        # what must not leak is a user id or address: every field is either
+        # a number or an operation.table shape.
+        self.assertNotIn("user=", message)
+        for part in message.split()[3:]:
+            if part.startswith("slow_fp="):
+                self.assertRegex(part, r"^[a-z_]+=[a-z0-9_.|]*$")
+                continue
+            if part.startswith("slow_ms="):
+                self.assertRegex(part, r"^[a-z_]+=[\d.,]*$")
+                continue
+            self.assertRegex(part, r"^[a-z_]+=\d+(\.\d+)?$")
 
     def test_other_requests_are_not_measured(self) -> None:
         with patch("accounts.signin_phases.logger") as phase_logger:
