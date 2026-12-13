@@ -31,7 +31,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, Q, Value
+from django.db.models import Exists, OuterRef, Q, Value
 
 from .models import MemberJoinEvent, Membership, RosterMember
 
@@ -93,6 +93,14 @@ def current_member(user: Any) -> Membership | None:
                     identity_state__in=IDENTITY_ELIGIBLE_STATES
                 )
             ),
+            _conflicting_join=Exists(
+                MemberJoinEvent.objects.filter(
+                    workspace_id=workspace, slack_user_id=OuterRef("slack_user_id")
+                ).filter(
+                    Q(identity_ambiguous=True)
+                    | (Q(matched_user__isnull=False) & ~Q(matched_user_id=user.pk))
+                )
+            ),
         )
         .select_related("roster_account")
         .first()
@@ -102,17 +110,10 @@ def current_member(user: Any) -> Membership | None:
         or not user.is_active
         or not member._email_ok
         or member._bad_state
+        or member._conflicting_join
         or member.roster_account.slack_user_id != member.slack_user_id
     ):
         member = None
-    else:
-        conflicting = MemberJoinEvent.objects.filter(
-            workspace_id=workspace, slack_user_id=member.slack_user_id
-        ).filter(
-            Q(identity_ambiguous=True) | (Q(matched_user__isnull=False) & ~Q(matched_user=user))
-        )
-        if conflicting.exists():
-            member = None
     if not transaction.get_connection().in_atomic_block:
         setattr(user, _CACHE_ATTR, member)
     return member

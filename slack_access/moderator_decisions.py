@@ -3,6 +3,7 @@
 import uuid
 
 from django.core.exceptions import PermissionDenied
+from django.db.models import Exists, OuterRef
 from django.utils import timezone
 
 from .decision_delivery import notify_applicant, notify_linkedin_correction
@@ -16,20 +17,31 @@ DEFAULT_DECLINE_REASON = (
 
 
 def confirmed_memberships():
-    return Membership.objects.filter(present=True, banned_at__isnull=True).exclude(
-        roster_account__slack_state=RosterMember.SlackState.DEACTIVATED
+    return Membership.objects.filter(present=True, banned_at__isnull=True).filter(
+        ~Exists(
+            RosterMember.objects.filter(
+                membership_id=OuterRef("pk"),
+                slack_state=RosterMember.SlackState.DEACTIVATED,
+            )
+        )
     )
 
 
-def review_queue_context(result):
+def review_queue_context(result, *, preloaded=None):
     from .request_details import review_profiles
 
     rows = result["applications"]
-    # One batched read for the whole queue: the name, company, bio and links
-    # all come from the same per-user info, so a 50-row page costs two
-    # statements, not two per row batch (profile_links re-reads the same
-    # rows when called separately).
-    info = review_profiles([row["user_id"] for row in rows])
+    if preloaded is not None:
+        info = preloaded["profiles"]
+        confirmed_user_ids = preloaded["confirmed_user_ids"]
+    else:
+        # One batched read for the whole queue: the name, company, bio and links
+        # all come from the same per-user info, so a 50-row page costs two
+        # statements, not two per row batch (profile_links re-reads the same
+        # rows when called separately).
+        info = review_profiles([row["user_id"] for row in rows])
+        members = confirmed_memberships().filter(user_id__in=[row["user_id"] for row in rows])
+        confirmed_user_ids = set(members.values_list("user_id", flat=True))
     # The profile step's bio, name, company and links (intake 2955fb98) beside
     # the LinkedIn evidence the queue shows; the removed columns are never read.
     applications = [
@@ -42,10 +54,9 @@ def review_queue_context(result):
         }
         for row in rows
     ]
-    members = confirmed_memberships().filter(user_id__in=[row["user_id"] for row in applications])
     return {
         "applications": applications,
-        "confirmed_user_ids": set(members.values_list("user_id", flat=True)),
+        "confirmed_user_ids": confirmed_user_ids,
         "decline_reason_max_length": MAX_DECLINE_REASON_LENGTH,
         "next_after": result["next_after"],
         "idempotency_key": uuid.uuid4(),

@@ -68,9 +68,53 @@ class SlackSpeedReviewTests(TestCase):
             Application.objects.create(user=_person(f"listed{index}"))
         self._review_queries()  # Warms per-process caches, like production workers.
         client = authenticated_studio_client(self.reviewer)
-        with self.assertNumQueries(19):
+        with self.assertNumQueries(14):
             response = client.get(reverse("studio:slack-review"))
         self.assertEqual(response.status_code, 200)
+
+    def test_review_reuses_preloaded_profiles_and_confirmed_memberships(self):
+        from django.utils import timezone
+
+        from courses.models.learner_profile import LearnerProfile
+        from slack_access import request_details
+
+        applicant = _person("preloaded0")
+        applicant.first_name = "Ada"
+        applicant.last_name = "Lovelace"
+        applicant.save(update_fields=["first_name", "last_name"])
+        LearnerProfile.objects.create(
+            user=applicant,
+            about_me="Analytical engine bio",
+            company_name="Babbage Labs",
+            linkedin_url="https://www.linkedin.com/in/adalovelace/",
+        )
+        Application.objects.create(user=applicant)
+        membership = Membership.objects.create(user=applicant, slack_user_id="UPRELOAD1")
+        RosterMember.objects.create(
+            workspace_id="TSPEEDTEST1",
+            slack_user_id="UPRELOAD1",
+            membership=membership,
+            slack_state=RosterMember.SlackState.ACTIVE,
+            baseline_validated=True,
+            state_source="roster",
+            state_recorded_at=timezone.now(),
+        )
+        client = authenticated_studio_client(self.reviewer)
+        with patch.object(
+            request_details, "review_profiles", wraps=request_details.review_profiles
+        ) as profiles:
+            response = client.get(reverse("studio:slack-review"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(profiles.call_count, 0)
+        self.assertContains(response, "Ada Lovelace")
+        self.assertContains(response, "Babbage Labs")
+        self.assertContains(response, "Analytical engine bio")
+        self.assertContains(response, "Slack membership is on record.")
+
+    def test_confirmed_memberships_avoids_not_in_subquery(self):
+        sql = str(moderator_decisions.confirmed_memberships().query)
+        self.assertIn("NOT EXISTS", sql.upper())
+        self.assertNotIn("NOT (", sql.upper().split("WHERE", 1)[-1].replace("NOT EXISTS", ""))
 
     def test_review_query_count_is_flat_in_queue_size(self):
         Application.objects.create(user=_person("flat0"))
@@ -123,7 +167,7 @@ class CurrentMemberCostTests(TransactionTestCase):
             state_source="roster",
             state_recorded_at=timezone.now(),
         )
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(1):
             self.assertEqual(current_member(user), membership)
         # The request's own repeat (the panel pre-check, then the service
         # check) costs nothing outside a transaction.
@@ -149,12 +193,29 @@ class SlackJoinRouteTests(TestCase):
         applicant = _person("joiner")
         MonitorState.objects.get_or_create(key="graph")
         client = authenticated_studio_client(applicant)
-        with self.assertNumQueries(23):
+        with self.assertNumQueries(22):
             response = client.post(
                 "/slack?join=1", {"about_me": "hello bio", "public_profile_consent": "on"}
             )
         self.assertEqual(response.status_code, 302)
         self.assertTrue(Application.objects.filter(user=applicant).exists())
+
+    def test_rate_limit_admit_does_not_pin_subsequent_reads_to_primary(self):
+        from core.db_router import _mark_writes, _wrote_in_request
+        from slack_access.rate_limits import admit
+
+        applicant = _person("rl-pin")
+        token = _wrote_in_request.set(False)
+        try:
+            with connection.execute_wrapper(_mark_writes):
+                admit(applicant.pk)
+            self.assertFalse(_wrote_in_request.get())
+            _wrote_in_request.set(True)
+            with connection.execute_wrapper(_mark_writes):
+                admit(applicant.pk)
+            self.assertTrue(_wrote_in_request.get())
+        finally:
+            _wrote_in_request.reset(token)
 
     def test_join_get_within_budget(self):
         applicant = _person("landing")

@@ -45,6 +45,7 @@ from typing import Any
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
@@ -269,12 +270,10 @@ class IngestResult:
 
 
 def _existing(report: JoinReport) -> MemberJoinEvent | None:
-    return (
-        MemberJoinEvent.objects.filter(event_id=report.event_id).first()
-        or MemberJoinEvent.objects.filter(
-            workspace_id=report.workspace_id, slack_user_id=report.slack_user_id
-        ).first()
-    )
+    return MemberJoinEvent.objects.filter(
+        Q(event_id=report.event_id)
+        | Q(workspace_id=report.workspace_id, slack_user_id=report.slack_user_id)
+    ).first()
 
 
 def _redelivered(join: MemberJoinEvent) -> MemberJoinEvent:

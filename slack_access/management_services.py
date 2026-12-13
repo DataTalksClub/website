@@ -1,21 +1,48 @@
 """Shared, authorized management services for the HTML and JSON adapters."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
 from community_base.kernel.services import ServiceContext
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 
 from core.audit import AuditWriteContext, record_audit_event
 from core.idempotency import execute_idempotent, hash_idempotency_key
 from core.models import AuditEvent
 from management_auth.models import APIPrincipal
 
-from . import services
-from .models import Application, JoinObservation, LinkedInEvidence, MonitorState
+from . import request_details, services
+from .models import Application, JoinObservation, LinkedInEvidence, MonitorState, RosterMember
+
+_review_queue_preloaded: ContextVar[dict[str, Any] | None] = ContextVar(
+    "slack_review_queue_preloaded", default=None
+)
+
+
+@contextmanager
+def capture_review_queue_preloaded() -> Iterator[dict[str, Any]]:
+    """Capture per-row profile and membership data from ``list_applications``.
+
+    Studio's review view needs the applicant's name, company, links and
+    confirmed-membership flag alongside the schema-constrained list response.
+    Capturing them from the same ``select_related`` query avoids three extra
+    queries in ``review_queue_context`` without changing the API schema.
+    """
+
+    sink: dict[str, Any] = {"profiles": {}, "confirmed_user_ids": set()}
+    token = _review_queue_preloaded.set(sink)
+    try:
+        yield sink
+    finally:
+        _review_queue_preloaded.reset(token)
 
 
 @dataclass
@@ -31,10 +58,36 @@ class SlackManagementError(ValueError):
 def _actor(context: ServiceContext, *, ban=False, permission=None):
     reference = context.actor_ref or ""
     kind, _, identifier = reference.partition(":")
+    effective_permission = permission or (
+        "slack_access.ban_members" if ban else "slack_access.review_applications"
+    )
     actor: Any
     try:
         if kind == "user":
-            actor = get_user_model().objects.get(pk=int(identifier))
+            app_label, codename = effective_permission.split(".", 1)
+            actor = (
+                get_user_model()
+                .objects.select_related("identity")
+                .annotate(
+                    _direct_perm=Exists(
+                        Permission.objects.filter(
+                            user=OuterRef("pk"),
+                            content_type__app_label=app_label,
+                            codename=codename,
+                        )
+                    ),
+                    _group_perm=Exists(
+                        Permission.objects.filter(
+                            group__user=OuterRef("pk"),
+                            content_type__app_label=app_label,
+                            codename=codename,
+                        )
+                    ),
+                )
+                .get(pk=int(identifier))
+            )
+            actor._explicit_perm_checked = effective_permission
+            actor._has_explicit_perm = bool(actor._direct_perm or actor._group_perm)
         elif kind == "api_principal":
             actor = APIPrincipal.objects.select_related("user").get(pk=identifier)
         else:
@@ -175,6 +228,43 @@ def _command(action, payload, context, actor, command):
     return {**result.value, "replayed": result.replayed}
 
 
+def _populate_queue_preloaded(sink: dict[str, Any], rows: list[Application]) -> None:
+    profiles: dict[int, dict[str, Any]] = {}
+    confirmed_user_ids: set[int] = set()
+    for row in rows:
+        user = getattr(row, "user", None)
+        profile = getattr(user, "learner_profile", None) if user is not None else None
+        full_name = ""
+        if user is not None and hasattr(user, "get_full_name"):
+            full_name = (user.get_full_name() or "").strip()
+        bio = str(getattr(profile, "about_me", "") or "").strip()
+        company = str(getattr(profile, "company_name", "") or "").strip()
+        links = [
+            (label, url)
+            for name, label in request_details.LINK_LABELS
+            if (url := str(getattr(profile, name, "") or "").strip()).startswith(
+                ("http://", "https://")
+            )
+        ]
+        profiles[row.user_id] = {
+            "bio": bio,
+            "name": full_name,
+            "company": company,
+            "links": links,
+        }
+        membership = getattr(user, "slack_membership", None) if user is not None else None
+        roster = getattr(membership, "roster_account", None) if membership is not None else None
+        if (
+            membership is not None
+            and membership.present
+            and membership.banned_at is None
+            and getattr(roster, "slack_state", None) != RosterMember.SlackState.DEACTIVATED
+        ):
+            confirmed_user_ids.add(row.user_id)
+    sink["profiles"] = profiles
+    sink["confirmed_user_ids"] = confirmed_user_ids
+
+
 def list_applications(payload, *, context: ServiceContext):
     actor = _actor(context)
     _payload(payload, {"after", "limit", "state"})
@@ -182,14 +272,21 @@ def list_applications(payload, *, context: ServiceContext):
     state = payload.get("state", Application.State.PENDING)
     if not isinstance(state, str) or state not in Application.State.values:
         raise SlackManagementError(400, "invalid_state", "Choose a documented application state.")
+    sink = _review_queue_preloaded.get()
+    relations = ["sponsor", "linkedin_evidence", "user__learner_profile"]
+    if sink is not None:
+        relations.append("user__slack_membership__roster_account")
     rows = list(
         Application.objects.filter(pk__gt=after, state=state)
-        .select_related("sponsor", "linkedin_evidence", "user__learner_profile")
+        .select_related(*relations)
         .order_by("pk")[: limit + 1]
     )
-    _audit("slack.applications.list", context, actor, metadata={"row_count": min(len(rows), limit)})
+    page_rows = rows[:limit]
+    if sink is not None:
+        _populate_queue_preloaded(sink, page_rows)
+    _audit("slack.applications.list", context, actor, metadata={"row_count": len(page_rows)})
     return {
-        "applications": [_detailed(row) for row in rows[:limit]],
+        "applications": [_detailed(row) for row in page_rows],
         "next_after": rows[limit - 1].pk if len(rows) > limit else None,
     }
 

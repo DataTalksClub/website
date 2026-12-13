@@ -15,7 +15,7 @@ from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import audit_capability_denial, capability_required
 
-from .management_services import SlackManagementError
+from .management_services import SlackManagementError, capture_review_queue_preloaded
 from .models import Application, Suspension
 from .moderator_decisions import review_queue_context
 from .rate_limits import business_rate
@@ -99,14 +99,19 @@ def review(request):
     # the standby again once it has replayed the session touch, and the queue
     # context and render ride it again once it has replayed the audit row.
     try:
-        with caught_up_replica_reads():
-            result = _invoke(
-                request, "slack.applications.list", {"state": "pending", **request.GET.dict()}
-            )
+        with capture_review_queue_preloaded() as preloaded:
+            with caught_up_replica_reads():
+                result = _invoke(
+                    request, "slack.applications.list", {"state": "pending", **request.GET.dict()}
+                )
     except SlackManagementError as error:
         return _error(error, request)
     with caught_up_replica_reads():
-        return render(request, "slack_access/review.html", review_queue_context(result))
+        return render(
+            request,
+            "slack_access/review.html",
+            review_queue_context(result, preloaded=preloaded),
+        )
 
 
 @private

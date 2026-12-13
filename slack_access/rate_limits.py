@@ -12,6 +12,8 @@ from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from core.db_router import _wrote_in_request
+
 from .models import ActionBucket
 
 LIMIT = 30
@@ -67,9 +69,18 @@ def admit(user_id, *, now=None):
         "RETURNING hits, window_started_at"
     )
     params = [subject, started, expired_at, expired_at, LIMIT, LIMIT + 1]
-    with connection.cursor() as cursor:
-        cursor.execute(upsert, params)
-        hits, window_started_at = cursor.fetchone()
+    # Nothing in the request reads ActionBucket after admit(), so this rate
+    # counter write must not pin subsequent pre-write or error-render reads
+    # (e.g. POST /slack?join=1) to the remote primary. Any real domain write
+    # later in the request still sets _wrote_in_request as normal.
+    prior_wrote = _wrote_in_request.get()
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(upsert, params)
+            hits, window_started_at = cursor.fetchone()
+    finally:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
     if hits > LIMIT:
         remaining = (
             _aware(window_started_at) + timedelta(seconds=WINDOW_SECONDS) - current

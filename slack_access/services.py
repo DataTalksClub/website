@@ -9,7 +9,7 @@ from community_base.config.crypto import decrypt, encrypt
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Exists, OuterRef, Value
 from django.utils import timezone
 
@@ -184,12 +184,12 @@ def reviewer(user, *, ban=False, permission=None):
         ):
             raise PermissionDenied("Slack review permission is required.")
         return
-    if (
-        not user.is_active
-        or not user.is_staff
-        or not identity_state_eligible(user)
-        or not has_explicit_permission(user, permission)
-    ):
+    has_perm = (
+        bool(getattr(user, "_has_explicit_perm", False))
+        if getattr(user, "_explicit_perm_checked", None) == permission
+        else has_explicit_permission(user, permission)
+    )
+    if not user.is_active or not user.is_staff or not identity_state_eligible(user) or not has_perm:
         raise PermissionDenied("Slack review permission is required.")
 
 
@@ -334,7 +334,9 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
             return existing, False
     # A current member never enters the queue: no request, decision,
     # evidence, invite or email (read-only roster check, intake 2955fb98).
-    if current_member(user) is not None:
+    # ``_standing`` already checked for any present Membership row; when
+    # none exists, ``current_member`` is guaranteed to return ``None``.
+    if standing["present_member"] and current_member(user) is not None:
         raise AlreadyInSlack("You are already in DataTalks.Club Slack.")
     # Phase 2 (under the lock): recheck what guards the writes, then write
     # atomically. Every Application is created here, so a plain
@@ -366,12 +368,19 @@ def _sponsor_or_refuse(sponsor, user, *, locked):
     if sponsor is None:
         return None
     rows = Membership.objects.select_for_update() if locked else Membership.objects
-    sponsor = rows.get(pk=sponsor.pk)
+    sponsor = rows.annotate(
+        _deactivated=Exists(
+            RosterMember.objects.filter(
+                membership_id=OuterRef("pk"),
+                slack_state=RosterMember.SlackState.DEACTIVATED,
+            )
+        )
+    ).get(pk=sponsor.pk)
     if (
         sponsor.banned_at
         or not sponsor.present
         or sponsor.user_id == user.pk
-        or _suspended_in_slack(sponsor.pk)
+        or sponsor._deactivated
     ):
         raise PermissionDenied("Invalid sponsor.")
     return sponsor
@@ -455,6 +464,10 @@ LINKEDIN_URL_MAX = 500
 _CODE_ATTEMPTS = 8
 
 
+def _draw_code():
+    return "DTC-" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LENGTH))
+
+
 def _new_code():
     """A random code that no request holds yet; it reveals nothing about row counts.
 
@@ -463,10 +476,55 @@ def _new_code():
     """
 
     for _ in range(_CODE_ATTEMPTS):
-        code = "DTC-" + "".join(secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LENGTH))
+        code = _draw_code()
         if not LinkedInEvidence.objects.filter(code=code).exists():
             return code
     return code
+
+
+def _create_evidence(application):
+    """Insert a fresh LinkedInEvidence row in one statement without a pre-SELECT.
+
+    Uses ``INSERT ... ON CONFLICT (code) DO NOTHING RETURNING id`` (portable
+    across PostgreSQL and SQLite) so the 1-in-2.8-million code collision check
+    never costs a primary round trip or a savepoint inside the graph lock.
+    """
+
+    ops = connection.ops
+    table = ops.quote_name(LinkedInEvidence._meta.db_table)
+    now = timezone.now()
+    adapted_now = ops.adapt_datetimefield_value(now)
+    sql = (
+        f"INSERT INTO {table} "
+        "(application_id, code, profile_url, post_url, status, issue, "
+        "submitted_at, reviewed_by_id, reviewed_at, created_at) "
+        "VALUES (%s, %s, '', '', %s, '', NULL, NULL, NULL, %s) "
+        "ON CONFLICT (code) DO NOTHING RETURNING id"
+    )
+    status = LinkedInEvidence.Status.AWAITING
+    for _ in range(_CODE_ATTEMPTS):
+        code = _draw_code()
+        with connection.cursor() as cursor:
+            cursor.execute(sql, [application.pk, code, status, adapted_now])
+            row = cursor.fetchone()
+        if row is not None:
+            evidence = LinkedInEvidence(
+                pk=row[0],
+                application=application,
+                code=code,
+                profile_url="",
+                post_url="",
+                status=status,
+                issue="",
+                submitted_at=None,
+                reviewed_by_id=None,
+                reviewed_at=None,
+                created_at=now,
+            )
+            evidence._state.adding = False
+            evidence._state.db = connection.alias
+            return evidence
+    return LinkedInEvidence.objects.create(application=application, code=_new_code())
 
 
 def _evidence(application, *, new=False):
@@ -478,7 +536,7 @@ def _evidence(application, *, new=False):
         )
         if evidence is not None:
             return evidence
-    return LinkedInEvidence.objects.create(application=application, code=_new_code())
+    return _create_evidence(application)
 
 
 def clean_linkedin_url(value, *, kind):

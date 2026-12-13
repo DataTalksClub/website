@@ -319,20 +319,21 @@ class ApplyLockSplitTests(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             application = services.apply(self.applicant)
         self.assertEqual(application.state, Application.State.PENDING)
-        # Lock, locked request recheck, request, decision, code check,
-        # evidence: the standing, membership and idempotency reads ran
-        # before the lock and cost no statement of their own (the standing
-        # aggregate carries the idempotency flag).
-        self.assertEqual(len(_inside_lock(ctx)), 6, self._describe(ctx))
-        self.assertLessEqual(len(ctx), 10, self._describe(ctx))
+        # Lock, locked request recheck, request, decision, evidence upsert:
+        # standing runs before the lock, skips current_member when
+        # present_member is False, and evidence inserts via ON CONFLICT
+        # without a pre-SELECT.
+        self.assertEqual(len(_inside_lock(ctx)), 5, self._describe(ctx))
+        self.assertLessEqual(len(ctx), 8, self._describe(ctx))
 
     def test_new_apply_with_sponsor_holds_the_lock_for_eight_statements(self):
         with CaptureQueriesContext(connection) as ctx:
             application = services.apply(self.applicant, sponsor=self.sponsor)
         self.assertEqual(application.sponsor_id, self.sponsor.pk)
-        # As above, plus the locked sponsor recheck and its suspension read.
-        self.assertEqual(len(_inside_lock(ctx)), 8, self._describe(ctx))
-        self.assertLessEqual(len(ctx), 14, self._describe(ctx))
+        # As above, plus the locked sponsor recheck (with deactivated
+        # roster status folded in via Exists).
+        self.assertEqual(len(_inside_lock(ctx)), 6, self._describe(ctx))
+        self.assertLessEqual(len(ctx), 10, self._describe(ctx))
 
     def test_repeat_apply_takes_no_lock(self):
         first = services.apply(self.applicant)
