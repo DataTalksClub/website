@@ -291,3 +291,36 @@ class HomeworkStatsPerHomeworkTests(HomeworkDetailViewTestBase):
         self.assertEqual(response.context["stats"].median_total_score, 9.5)
         self.assertEqual(refresh_stale_pending().refreshed, 1)
         self.assertTrue(self._stored(self.other))
+
+    def test_a_stale_row_serves_the_stored_snapshot_without_recomputing(self) -> None:
+        # Submissions arriving after the backfill stored the row must not
+        # trigger a full recompute on every page miss: the stored row is
+        # already a self-consistent snapshot (its header totals match its
+        # answer groups over the same submissions), and the worker refreshes
+        # it within minutes anyway. Recomputing aggregates over thousands of
+        # submissions on every miss cost ~200 ms of database time in
+        # production and threw the result away.
+        from core.page_cache import force_sync_render
+
+        stored = HomeworkStatistics.objects.get(homework=self.homework)
+        stored_total = stored.total_submissions
+        late_learner = User.objects.create_user(username="stats-late-learner", password="x")
+        late_enrollment = Enrollment.objects.create(student=late_learner, course=self.course)
+        Submission.objects.create(
+            homework=self.homework, student=late_learner, enrollment=late_enrollment
+        )
+        HOMEWORK_STATS_PAGE_CACHE.bump(self.homework.pk)
+        with (
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+            force_sync_render(),
+        ):
+            response = self.client.get(self.stats_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(response.context["stats"].total_submissions, stored_total)
+        queries = _app_queries(captured)
+        self.assertEqual([sql for sql in queries if '"courses_answer"' in sql], [])
+        self.assertEqual([sql for sql in queries if '"courses_submission"' in sql], [])
+        self.assertEqual(primary, [])

@@ -2,8 +2,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from django.contrib import messages
-from django.db.models import Count, OuterRef, Subquery
-from django.db.models.functions import Coalesce
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -13,7 +11,7 @@ from core.seo import PRODUCTION_CANONICAL_HOST
 from courses.assignment_statistics import homework_statistics_preview
 from courses.homework_question_stats import QuestionStat, homework_question_stats
 from courses.models.cohort import Cohort
-from courses.models.homework import Homework, HomeworkStatistics, Question, Submission
+from courses.models.homework import Homework, HomeworkStatistics, Question
 from courses.versioned_cache import HOMEWORK_STATS_PAGE_CACHE
 from courses.views.homework_context import _savepoint_scope, homework_detail_objects
 from courses.views.url_utils import canonical_cohort_url_kwargs
@@ -47,12 +45,15 @@ def homework_stats_page_entry(
 ) -> tuple[HomeworkStatsPageData, dict]:
     """The page's statistics, read without a single write (intake 5dc7f3e2).
 
-    A homework with no statistics row yet, or one written before its
-    submissions arrived ("0 submissions" over a breakdown counting 969),
-    shows the row computed in memory from its submissions; the worker stores
-    it (``courses.homework_statistics_jobs``), and that write bumps this
-    homework's version.  The first view used to create the row on the
-    primary inside the GET.
+    A homework with no statistics row yet shows the row computed in memory
+    from its submissions; the worker stores it
+    (``courses.homework_statistics_jobs``), and that write bumps this
+    homework's version.  A stored row is shown as-is, even when submissions
+    arrived after the backfill stored it: the header totals and the question
+    breakdown stay consistent with each other, and the worker refreshes the
+    row (and the version) within minutes.  Recomputing on every page miss
+    instead cost a full aggregate scan per miss and threw it away.  The first
+    view used to create the row on the primary inside the GET.
 
     Returns the data and the page-cache dependency read before it was built:
     the homework's own version (``courses.versioned_cache``), so a write
@@ -60,26 +61,22 @@ def homework_stats_page_entry(
     """
 
     def compute() -> HomeworkStatsPageData:
-        # The row and its homework's current submission count in one statement.
-        submissions = (
-            Submission.objects.filter(homework_id=OuterRef("homework_id"))
-            .order_by()
-            .values("homework_id")
-            .annotate(count=Count("id"))
-            .values("count")
-        )
-        stats = (
-            HomeworkStatistics.objects.filter(homework=homework)
-            .annotate(current_submissions=Coalesce(Subquery(submissions), 0))
-            .first()
-        )
-        if stats is None or stats.total_submissions != stats.current_submissions:
+        # The stored row is a self-consistent snapshot: its header totals
+        # were computed from the same submissions its answer groups break
+        # down.  Submissions arriving after the backfill must not trigger a
+        # full recompute on every page miss -- the aggregates over thousands
+        # of submissions (and their Python quantiles) are discarded work the
+        # worker repeats within minutes when it stores the fresh row anyway.
+        # Only a homework with no row yet computes in memory.
+        stats = HomeworkStatistics.objects.filter(homework=homework).first()
+        if stats is None:
             stats = homework_statistics_preview(homework)
+            groups = None
+        else:
+            groups = stats.answer_groups
         page_data = HomeworkStatsPageData(
             stats=stats,
-            question_stats=homework_question_stats(
-                homework, questions=questions, groups=stats.answer_groups
-            ),
+            question_stats=homework_question_stats(homework, questions=questions, groups=groups),
         )
         if any(stat.answer_key_unavailable for stat in page_data.question_stats):
             raise _DegradedStatistics(page_data)

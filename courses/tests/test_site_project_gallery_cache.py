@@ -217,6 +217,62 @@ class SiteGalleryAnonymousPageCacheTests(GalleryDatasetTestBase):
             self.assertTrue(PRIVATE <= _directives(response), response.get("Cache-Control"))
         self.assertEqual(hits, [False, True])
 
+    def test_warm_shared_miss_batches_shared_reads_without_individual_gets(self):
+        # A page-cache miss whose shared values are already warm (another
+        # page of the same selection) must not read them one GET each: the
+        # constant keys ride the path manifest, the per-selection keys one
+        # explicit get_many. Production, Dec 2026: ~8 Redis round trips on
+        # every anonymous miss of this route.
+        from unittest import mock
+
+        from django.core.cache import caches
+
+        base = reverse("all_projects")
+        self.client.get(base)  # warms the selection's shared values
+        backend = caches["anonymous_pages"]
+        get_many_calls: list[int] = []
+        get_calls: list[str] = []
+        real_get_many = backend.get_many
+        real_get = backend.get
+
+        def counting_get_many(keys, *args, **kwargs):
+            get_many_calls.append(len(keys))
+            return real_get_many(keys, *args, **kwargs)
+
+        def counting_get(key, *args, **kwargs):
+            get_calls.append(str(key))
+            return real_get(key, *args, **kwargs)
+
+        with (
+            mock.patch.object(backend, "get_many", counting_get_many),
+            mock.patch.object(backend, "get", counting_get),
+        ):
+            response = self.client.get(f"{base}?page=2")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotEqual(response.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(get_calls, [])
+        # Page lookup, path manifest values, one selection batch: nothing else.
+        self.assertLessEqual(len(get_many_calls), 3, get_many_calls)
+
+    def test_per_selection_values_stay_off_the_path_manifest(self):
+        # The facet options and the page below vary by the query string, so
+        # listing them would churn the path's prefetch manifest on a
+        # crawler's walk (every selection adds its own keys, evicting the
+        # constant ones). They ride the explicit selection batch instead.
+        from django.core.cache import caches
+
+        from core.shared_public_cache import _manifest_key
+
+        base = reverse("all_projects")
+        for query in ("", "?page=2", "?course=de-zoomcamp", "?course=de-zoomcamp&cohort=2025"):
+            self.client.get(base + query)
+        manifest = caches["anonymous_pages"].get(_manifest_key(base))
+        keys = manifest.get("keys", []) if isinstance(manifest, dict) else []
+        for key in keys:
+            self.assertNotIn(":project-gallery-facet-options:", key)
+            self.assertNotIn(":project-gallery-page:", key)
+            self.assertNotIn(":project-gallery-pks:", key)
+
 
 @override_settings(
     ALLOWED_HOSTS=["datatalks.club"],

@@ -414,6 +414,10 @@ def _facet_filters(submissions, filters, scope, selected, *, family) -> list[dic
         build,
         parts=(family.pk if family is not None else "", scope, _gallery_selectors(filters)),
         ttl=GALLERY_INDEX_TTL_SECONDS,
+        # Keyed by the selection, like the ordered pks and the page below:
+        # one more key in the selection's explicit batch, never a manifest
+        # entry a crawler's walk would churn.
+        prefetch=False,
     )
     return [{**item, "selected": selected.get(item["param"], "")} for item in shown]
 
@@ -531,13 +535,16 @@ def _build_assignment_max_scores() -> dict[int, int | None]:
     return scored
 
 
-def assignment_max_scores() -> dict[int, int | None]:
+def assignment_max_scores(prefetch: bool = True) -> dict[int, int | None]:
     """Every assignment's rubric maximum, as one small shared value.
 
     A gallery page used to read one ``project-max-score`` value per
     assignment on it -- up to 25 sequential shared reads on every page-cache
     miss. This is the same map in one value, so a build reads it once (and a
-    warm request prefetches it with the page's other values).
+    warm request prefetches it with the page's other values). ``prefetch``
+    mirrors ``shared_public_value``: the site gallery reads it with ``False``
+    so it rides the selection's explicit batch instead of churning the
+    path's manifest; every other reader keeps the manifest default.
     """
 
     return shared_public_value(
@@ -545,6 +552,7 @@ def assignment_max_scores() -> dict[int, int | None]:
         _build_assignment_max_scores,
         parts=(),
         ttl=GALLERY_INDEX_TTL_SECONDS,
+        prefetch=prefetch,
         own_generation=_COURSE_ROWS_GENERATION,
     )
 
@@ -592,7 +600,9 @@ def repo_unavailable(submission, enrichment: ProjectRepoEnrichment | None) -> bo
     return bool(enrichment is not None and enrichment.is_unavailable)
 
 
-def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
+def decorate_gallery_rows(
+    submissions, family=None, cohort=None, project=None, *, prefetch_max_scores: bool = True
+):
     slugs: dict[str, ProjectRepoEnrichment | None] = {}
     # One shared read for every row's score label, not one per assignment:
     # a page of mixed assignments used to make a sequential shared read each.
@@ -603,7 +613,12 @@ def decorate_gallery_rows(submissions, family=None, cohort=None, project=None):
         and (project if project is not None else submission.project).results_final
         for submission in submissions
     )
-    max_scores: dict[int, int | None] = dict(assignment_max_scores()) if wants_labels else {}
+    # The site gallery primes this value in the selection's explicit batch
+    # (``_prefetch_gallery_selection``); an assignment's own list and the
+    # family page's gallery band keep the manifest default.
+    max_scores: dict[int, int | None] = (
+        dict(assignment_max_scores(prefetch=prefetch_max_scores)) if wants_labels else {}
+    )
     for submission in submissions:
         submission.cohort = cohort or submission.project.course
         submission.family = family or submission.cohort.course
@@ -1193,6 +1208,7 @@ def _render_gallery(
                 cohort=cohort,
                 filters=filters,
                 facets=facets,
+                facet_scope=facet_scope,
                 raw_page=request.GET.get("page"),
             )
         indexed_pks = None
@@ -1264,6 +1280,10 @@ def _render_gallery(
 
     # Clickable facet pills on each row: toggle the facet while preserving active
     # filters; course-specific facets also scope to the row's course when none is picked.
+    # The link depends only on the chip and the row's course, not the row
+    # itself, so identical chips share one built link per request instead of
+    # re-encoding the same query once per row carrying it.
+    link_cache: dict[tuple, dict[str, object]] = {}
     for row in submissions_page.object_list:
         links: list[dict[str, object]] = []
         row_family = getattr(row, "family", None)
@@ -1275,31 +1295,34 @@ def _render_gallery(
                 row_family_slug if not is_universal else ""
             )
             effective_scope = scope_for_family(effective_course) if effective_course else ""
-            if not project_gallery_facets.valid_value(key, value, effective_scope):
-                links.append({"label": label, "url": "", "active": False})
-                continue
-            is_active = active_facets_map.get(key) == value
-            next_query = {**full_query}
-            if effective_course and "course" not in next_query:
-                next_query["course"] = effective_course
-            if is_active:
-                next_query.pop(key, None)
-            else:
-                next_query[key] = value
-            # Keep course-specific facets only if they stay valid for the target scope.
-            cleaned_query = {
-                k: v
-                for k, v in next_query.items()
-                if k in GALLERY_FILTER_KEYS
-                or project_gallery_facets.valid_value(k, v, effective_scope or row_scope)
-            }
-            links.append(
-                {
-                    "label": label,
-                    "url": _with_query(scope_path, cleaned_query),
-                    "active": is_active,
-                }
-            )
+            cache_key = (key, value, effective_course, row_scope, active_facets_map.get(key))
+            cached = link_cache.get(cache_key)
+            if cached is None:
+                if not project_gallery_facets.valid_value(key, value, effective_scope):
+                    cached = {"label": label, "url": "", "active": False}
+                else:
+                    is_active = active_facets_map.get(key) == value
+                    next_query = {**full_query}
+                    if effective_course and "course" not in next_query:
+                        next_query["course"] = effective_course
+                    if is_active:
+                        next_query.pop(key, None)
+                    else:
+                        next_query[key] = value
+                    # Keep course-specific facets only if they stay valid for the target scope.
+                    cleaned_query = {
+                        k: v
+                        for k, v in next_query.items()
+                        if k in GALLERY_FILTER_KEYS
+                        or project_gallery_facets.valid_value(k, v, effective_scope or row_scope)
+                    }
+                    cached = {
+                        "label": label,
+                        "url": _with_query(scope_path, cleaned_query),
+                        "active": is_active,
+                    }
+                link_cache[cache_key] = cached
+            links.append(cached)
         row.facet_links = links
 
     context.update(
@@ -1394,15 +1417,17 @@ def _prefetch_gallery_selection(
     cohort,
     filters,
     facets: dict[str, str],
+    facet_scope: str,
     raw_page,
 ) -> None:
     """Fetch this selection's shared values in one round trip (no-op on failure).
 
     Every spec mirrors a ``shared_public_value(..., prefetch=False)`` read the
     render below makes (``_course_index``, ``_index_selection``,
-    ``_ordered_gallery_pks``, ``_shared_gallery_page``): same names, parts and
-    generations, with a same-file builder so the scope digest matches.  A key
-    the render never reads costs only its absence from one ``get_many``.
+    ``_facet_filters``, ``assignment_max_scores``, ``_ordered_gallery_pks``,
+    ``_shared_gallery_page``): same names, parts and generations, with a
+    same-file builder so the scope digest matches.  A key the render never
+    reads costs only its absence from one ``get_many``.
     """
 
     selectors = _gallery_selectors(filters)
@@ -1434,6 +1459,29 @@ def _prefetch_gallery_selection(
                 None,
             )
         )
+        # The facet options vary by the query too, so they ride the same
+        # batch instead of joining (and churning) the path's manifest.
+        specs.append(
+            (
+                "project-gallery-facet-options",
+                (family_part, facet_scope, selectors),
+                "",
+                _gallery_selectors,
+                None,
+                None,
+            )
+        )
+    # The score labels read one small map, not one value per assignment.
+    specs.append(
+        (
+            "project-max-scores",
+            (),
+            "",
+            _gallery_selectors,
+            None,
+            _COURSE_ROWS_GENERATION,
+        )
+    )
     specs.append(
         (
             "project-gallery-page",
@@ -1585,7 +1633,8 @@ def _shared_gallery_page(
         page_ids = list(page.object_list)
         found = _hydrate_gallery_page(page_ids) if page_ids else {}
         rows = [found[pk] for pk in page_ids if pk in found]
-        decorate_gallery_rows(rows, family, cohort)
+        # The selection's explicit batch primed the score map above.
+        decorate_gallery_rows(rows, family, cohort, prefetch_max_scores=False)
         return page.number, len(ordered), rows
 
     if request.META.get(PAGE_CACHE_ENVIRON_KEY) == "miss":
