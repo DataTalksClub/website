@@ -6,12 +6,13 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponseRedirect
+from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 
+from core.db_router import caught_up_replica_reads
 from onboarding.models import PendingIntent
 
 from . import appeals, request_details, services, shared_links
@@ -56,6 +57,25 @@ def _invite_sponsor(token):
         return Membership.objects.get(pk=pk, banned_at__isnull=True)
     except (signing.BadSignature, Membership.DoesNotExist, ValueError, TypeError):
         raise PermissionDenied("This member invitation is unavailable.") from None
+
+
+#: Standby-safe pre-write reads, for the integration coordinator. GETs on
+#: these routes already read from the standby via the replica middleware;
+#: POST render reads after the rate-counter write ride it via
+#: ``caught_up_replica_reads`` in this module. Adding these names to
+#: ``DB_REPLICA_UNTIL_WRITE_URL_NAMES`` (``website/settings/base.py``, owned
+#: by another worker) only moves *unauthenticated* POST pre-reads, because
+#: ``business_rate.admit`` writes before the view runs and pins authenticated
+#: POSTs to the primary by design; every mutation re-reads its row under the
+#: graph lock on the primary, so a lagging read costs work, never correctness.
+STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES = frozenset(
+    {
+        "slack-access:vouch",
+        "slack-access:redeem",
+        "slack-access:application",
+        "slack-access:invite",
+    }
+)
 
 
 @private
@@ -166,6 +186,23 @@ def _links_saved(page):
 
 
 def _application_page(
+    request, current, *, linkedin_form=None, error="", status=200, links_form=None
+):
+    # After a refused POST the rate-counter write pins the rest of the request
+    # to the primary; the page re-reads from the standby once it has replayed
+    # it. A plain GET never wrote, so this is inert.
+    with caught_up_replica_reads():
+        return _application_render(
+            request,
+            current,
+            linkedin_form=linkedin_form,
+            error=error,
+            status=status,
+            links_form=links_form,
+        )
+
+
+def _application_render(
     request, current, *, linkedin_form=None, error="", status=200, links_form=None
 ):
     # A current Slack member with no request (or one still pending) sees
@@ -321,70 +358,99 @@ def _vouch_block_reason(user):
 @business_rate
 @require_http_methods(["GET", "HEAD", "POST"])
 def vouch(request, key):
-    current = get_object_or_404(Application, vouch_key=key)
-    is_appeal = current.state == Application.State.BANNED and services.appealing(current)
-    form_class = KnownMemberVouchForm if is_appeal else VouchForm
-    form = form_class(request.POST or None)
-    acknowledgement = form.fields["acknowledge"]
-    acknowledgement.help_text = ""
-    acknowledgement.error_messages["required"] = "Check the box before you vouch."
-    confirmed = False
+    # A valid POST vouches through the service's own locked read: the view's
+    # pre-read only decided the form labels, so the success path skips it and
+    # an anonymous POST is refused before any database read.
     if request.method == "POST":
         if not request.user.is_authenticated:
             raise PermissionDenied("Sign in to vouch.")
+        form = VouchForm(request.POST)
+        _tune_acknowledgement(form)
         if form.is_valid():
-            current = services.vouch(request.user, key)
-            confirmed = True
-    waiting = (
-        not confirmed
-        and not current.sponsor_id
-        and (current.state == Application.State.PENDING or is_appeal)
-    )
-    own_view = request.user.is_authenticated and request.user.pk == current.user_id
-    signed_in_voucher = waiting and request.user.is_authenticated and not own_view
-    block_reason = _vouch_block_reason(request.user) if signed_in_voucher else ""
-    can_vouch = signed_in_voucher and not block_reason
-    can_view_profile = waiting and (own_view or can_vouch)
-    verify_vouch_email_url = (
-        reverse(
-            "account_email_verification_sent",
-            query={"verify": "account", "next": request.path},
+            try:
+                current = services.vouch(request.user, key)
+            except Application.DoesNotExist:
+                raise Http404("This Slack request does not exist.") from None
+            return _vouch_response(
+                request,
+                current,
+                form,
+                confirmed=True,
+                is_appeal=current.state == Application.State.BANNED and services.appealing(current),
+            )
+        current = get_object_or_404(Application, vouch_key=key)
+        is_appeal = current.state == Application.State.BANNED and services.appealing(current)
+        form = (KnownMemberVouchForm if is_appeal else VouchForm)(request.POST)
+        _tune_acknowledgement(form)
+        return _vouch_response(request, current, form, confirmed=False, is_appeal=is_appeal)
+    current = get_object_or_404(Application, vouch_key=key)
+    is_appeal = current.state == Application.State.BANNED and services.appealing(current)
+    form_class = KnownMemberVouchForm if is_appeal else VouchForm
+    form = form_class(None)
+    _tune_acknowledgement(form)
+    return _vouch_response(request, current, form, confirmed=False, is_appeal=is_appeal)
+
+
+def _tune_acknowledgement(form):
+    acknowledgement = form.fields["acknowledge"]
+    acknowledgement.help_text = ""
+    acknowledgement.error_messages["required"] = "Check the box before you vouch."
+
+
+def _vouch_response(request, current, form, *, confirmed, is_appeal):
+    # After a POST the rate-counter write pins the rest of the request to the
+    # primary; the render only re-reads once the standby has replayed it.
+    with caught_up_replica_reads():
+        waiting = (
+            not confirmed
+            and not current.sponsor_id
+            and (current.state == Application.State.PENDING or is_appeal)
         )
-        if block_reason == "email"
-        else ""
-    )
-    profile_shared = can_view_profile and current.vouch_profile_consented_at is not None
-    return render(
-        request,
-        "slack_access/vouch.html",
-        {
-            "form": form,
-            "warning": KNOWN_MEMBER_VOUCH_WARNING if is_appeal else VOUCH_WARNING,
-            "confirmed": confirmed,
-            "is_appeal": is_appeal,
-            "waiting": waiting,
-            "can_vouch": can_vouch,
-            "block_reason": block_reason,
-            "show_email_confirm_banner": False,
-            "verify_vouch_email_url": verify_vouch_email_url,
-            "automatic_approval": current.state == Application.State.APPROVED
-            and current.approval_source == Application.VOUCH_APPROVAL,
-            "applicant_id": current.user_id,
-            "requested_at": current.created_at,
-            "own_view": own_view,
-            "can_view_profile": can_view_profile,
-            "profile_shared": profile_shared,
-            "applicant_name": current.vouch_display_name if profile_shared else "",
-            "applicant_bio": current.vouch_bio if profile_shared else "",
-            "applicant_links": shared_links.listed(current) if can_view_profile else [],
-            "links_edit_url": (
-                reverse("slack-access:appeal" if is_appeal else "slack-access:application")
-                + "?edit_profile=1#vouch-links"
-                if own_view and can_view_profile
-                else ""
-            ),
-        },
-    )
+        own_view = request.user.is_authenticated and request.user.pk == current.user_id
+        signed_in_voucher = waiting and request.user.is_authenticated and not own_view
+        block_reason = _vouch_block_reason(request.user) if signed_in_voucher else ""
+        can_vouch = signed_in_voucher and not block_reason
+        can_view_profile = waiting and (own_view or can_vouch)
+        verify_vouch_email_url = (
+            reverse(
+                "account_email_verification_sent",
+                query={"verify": "account", "next": request.path},
+            )
+            if block_reason == "email"
+            else ""
+        )
+        profile_shared = can_view_profile and current.vouch_profile_consented_at is not None
+        return render(
+            request,
+            "slack_access/vouch.html",
+            {
+                "form": form,
+                "warning": KNOWN_MEMBER_VOUCH_WARNING if is_appeal else VOUCH_WARNING,
+                "confirmed": confirmed,
+                "is_appeal": is_appeal,
+                "waiting": waiting,
+                "can_vouch": can_vouch,
+                "block_reason": block_reason,
+                "show_email_confirm_banner": False,
+                "verify_vouch_email_url": verify_vouch_email_url,
+                "automatic_approval": current.state == Application.State.APPROVED
+                and current.approval_source == Application.VOUCH_APPROVAL,
+                "applicant_id": current.user_id,
+                "requested_at": current.created_at,
+                "own_view": own_view,
+                "can_view_profile": can_view_profile,
+                "profile_shared": profile_shared,
+                "applicant_name": current.vouch_display_name if profile_shared else "",
+                "applicant_bio": current.vouch_bio if profile_shared else "",
+                "applicant_links": shared_links.listed(current) if can_view_profile else [],
+                "links_edit_url": (
+                    reverse("slack-access:appeal" if is_appeal else "slack-access:application")
+                    + "?edit_profile=1#vouch-links"
+                    if own_view and can_view_profile
+                    else ""
+                ),
+            },
+        )
 
 
 @private
@@ -431,4 +497,8 @@ def redeem(request, token):
         except ValueError:
             error = "Slack invitation is temporarily unavailable. Please try again later."
             status = 503
-    return render(request, "slack_access/redeem.html", {"error": error}, status=status)
+    # A refused POST already wrote the rate-counter row, which pins the rest
+    # of the request to the primary; the confirm page re-reads from the
+    # standby once it has replayed it. A plain GET never wrote, so this is inert.
+    with caught_up_replica_reads():
+        return render(request, "slack_access/redeem.html", {"error": error}, status=status)

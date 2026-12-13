@@ -10,12 +10,11 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Value
 from django.utils import timezone
 
 from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES, identity_state_eligible
 from accounts.identity_values import normalize_account_email
-from accounts.services.email_verification import is_account_email_verified
 from accounts.studio_authorization import has_explicit_permission
 from accounts_ext.models import IdentityState
 from management_auth.models import APIPrincipal
@@ -48,12 +47,58 @@ def _lock():
         MonitorState.objects.select_for_update().get(key="graph")
 
 
+def _standing(user):
+    """One-statement verified/banned/identity/joined standing for ``user``.
+
+    Folds identity eligibility into the verified/banned aggregate: reading it
+    in Python (``identity_state_eligible``) costs a round trip whenever the
+    user object does not carry the identity row, e.g. an applicant joined by
+    the vouch/redeem services. A missing identity row reads as eligible (the
+    legacy default), exactly like ``identity_state_of``; only a row outside
+    the eligible states disqualifies. Same order and errors as the helpers
+    below; the returned flags let callers reuse the joined-membership answer
+    without another read.
+    """
+
+    # Mirrors accounts.services.email_verification.is_account_email_verified.
+    if getattr(user, "pk", None) is None:
+        return {"verified": False, "banned": False, "bad_identity": False, "present_member": False}
+    email = normalize_account_email(getattr(user, "email", None))
+    row = (
+        get_user_model()
+        .objects.filter(pk=user.pk)
+        .values(
+            verified=Exists(
+                EmailAddress.objects.filter(user=OuterRef("pk"), email__iexact=email, verified=True)
+            )
+            if email is not None
+            else Value(False),
+            banned_member=Exists(
+                Membership.objects.filter(user=OuterRef("pk"), banned_at__isnull=False)
+            ),
+            banned_application=Exists(
+                Application.objects.filter(user=OuterRef("pk"), state=Application.State.BANNED)
+            ),
+            present_member=Exists(Membership.objects.filter(user=OuterRef("pk"), present=True)),
+            bad_identity=Exists(
+                IdentityState.objects.filter(user=OuterRef("pk")).exclude(
+                    identity_state__in=IDENTITY_ELIGIBLE_STATES
+                )
+            ),
+        )
+        .first()
+    )
+    return {
+        "verified": bool(row and row["verified"]),
+        "banned": bool(row and (row["banned_member"] or row["banned_application"])),
+        "bad_identity": bool(row and row["bad_identity"]),
+        "present_member": bool(row and row["present_member"]),
+    }
+
+
 def _verified(user):
-    if (
-        not user.is_active
-        or not identity_state_eligible(user)
-        or not is_account_email_verified(user, user.email)
-    ):
+    standing = _standing(user)
+    if not user.is_active or standing["bad_identity"] or not standing["verified"]:
         raise PermissionDenied("A verified active account is required.")
 
 
@@ -91,34 +136,18 @@ def _verified_unbanned(user):
     checks (verified email, banned membership, banned application); on the
     WireGuard link to the primary that is ~30 ms per request (intake
     1c6399a0). Same checks, same order, same errors as the two helpers.
+    Returns the standing flags so callers (the vouch join check) reuse the
+    joined-membership answer without another read.
     """
 
-    if not user.is_active or not identity_state_eligible(user):
+    standing = _standing(user)
+    if not user.is_active or standing["bad_identity"]:
         raise PermissionDenied("A verified active account is required.")
-    # Mirrors accounts.services.email_verification.is_account_email_verified.
-    email = normalize_account_email(user.email) if getattr(user, "pk", None) else None
-    if email is None:
+    if not standing["verified"]:
         raise UnverifiedAccountEmail("A verified active account is required.")
-    standing = (
-        get_user_model()
-        .objects.filter(pk=user.pk)
-        .values(
-            verified=Exists(
-                EmailAddress.objects.filter(user=OuterRef("pk"), email__iexact=email, verified=True)
-            ),
-            banned_member=Exists(
-                Membership.objects.filter(user=OuterRef("pk"), banned_at__isnull=False)
-            ),
-            banned_application=Exists(
-                Application.objects.filter(user=OuterRef("pk"), state=Application.State.BANNED)
-            ),
-        )
-        .first()
-    )
-    if not standing or not standing["verified"]:
-        raise UnverifiedAccountEmail("A verified active account is required.")
-    if standing["banned_member"] or standing["banned_application"]:
+    if standing["banned"]:
         raise PermissionDenied("Slack access has been revoked.")
+    return standing
 
 
 def _unbanned(user):
@@ -204,12 +233,49 @@ def _evidence_application(user):
 
 
 def active_member(user):
+    """The caller's current membership, or the precise reason there is none.
+
+    One statement on the success path: the verified/banned tail rides the
+    membership lookup as annotations, exactly like ``current_member``. A
+    missing or ineligible row falls back to ``_verified_unbanned`` so the
+    error (unverified email, revoked access, no membership) and its order
+    stay exactly as before.
+    """
+
+    member = (
+        moderator_decisions.confirmed_memberships()
+        .filter(user=user, suspension="")
+        .annotate(
+            _email_ok=Exists(
+                EmailAddress.objects.filter(
+                    user=OuterRef("user_id"),
+                    email__iexact=normalize_account_email(getattr(user, "email", None)),
+                    verified=True,
+                )
+            ),
+            _bad_identity=Exists(
+                IdentityState.objects.filter(user=OuterRef("user_id")).exclude(
+                    identity_state__in=IDENTITY_ELIGIBLE_STATES
+                )
+            ),
+            _banned_application=Exists(
+                Application.objects.filter(user=OuterRef("user_id"), state=Application.State.BANNED)
+            ),
+        )
+        .select_related("roster_account")
+        .first()
+    )
+    if (
+        member is not None
+        and user.is_active
+        and member._email_ok
+        and not member._bad_identity
+        and not member._banned_application
+    ):
+        return member
     _verified_unbanned(user)
-    # One query: a member whose Slack account is recorded as deactivated cannot vouch.
-    member = moderator_decisions.confirmed_memberships().filter(user=user, suspension="").first()
-    if member is None:
-        raise ActiveSlackMembershipRequired("Verified Slack membership is required.")
-    return member
+    # Verified and unbanned, so the account simply has no current membership.
+    raise ActiveSlackMembershipRequired("Verified Slack membership is required.")
 
 
 class AlreadyInSlack(PermissionDenied):
@@ -294,8 +360,9 @@ def vouch(user, key):
     if is_appeal:
         application.save(update_fields=["sponsor"])
         return application
-    _verified_unbanned(application.user)
-    moderator_decisions.require_not_joined(application)
+    applicant_standing = _verified_unbanned(application.user)
+    if application.joined_at or applicant_standing["present_member"]:
+        raise PermissionDenied("This applicant has already joined Slack.")
     moderator_decisions.record_approval(application, user, source=Application.VOUCH_APPROVAL)
     issue_invite(application)
     return application
