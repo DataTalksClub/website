@@ -91,6 +91,7 @@ def submit(
     sponsor: Any = None,
     fill_only: bool = False,
     vouch_answers: Mapping[str, Any] | None = None,
+    new_only: bool = False,
 ) -> Any:
     """Open (or resume) the Slack request and complete the profile, in one transaction.
 
@@ -105,7 +106,12 @@ def submit(
     if not transaction.get_connection().in_atomic_block:
         with transaction.atomic():
             return submit(
-                user, values, sponsor=sponsor, fill_only=fill_only, vouch_answers=vouch_answers
+                user,
+                values,
+                sponsor=sponsor,
+                fill_only=fill_only,
+                vouch_answers=vouch_answers,
+                new_only=new_only,
             )
     # Inside the caller's transaction (the onboarding engine's): no savepoint
     # pair. ``apply_in_transaction`` raises its refusals before any write, so
@@ -117,8 +123,26 @@ def submit(
         if vouch_answers is not None and sponsor is None
         else {}
     )
+    if (
+        new_only
+        and not fill_only
+        and vouch_answers is not None
+        and transaction.get_connection().vendor == "postgresql"
+    ):
+        from .application_writes import create_with_profile
+
+        application = create_with_profile(user, values, sponsor, profile_fields, vouch_answers)
+        if application is not None:
+            return application
+        if sponsor is not None:
+            # A stale standby candidate may have stopped being an inviting
+            # member. Treat an unusable invitation as an unsponsored request,
+            # as the primary lookup would have before we took the graph lock.
+            sponsor = services.invite_sponsor(sponsor.pk, user.pk)
+            if sponsor is None:
+                profile_fields = shared_links.submitted_profile_fields(vouch_answers)
     application, created = services.apply_in_transaction(
-        user, sponsor=sponsor, vouch_profile_fields=profile_fields
+        user, sponsor=sponsor, vouch_profile_fields=profile_fields, new_only=new_only
     )
     save_profile(user, values, fill_only=fill_only)
     if vouch_answers is not None and profile_fields:

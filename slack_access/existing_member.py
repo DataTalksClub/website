@@ -31,26 +31,50 @@ from typing import Any
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Exists, OuterRef, Q, Value
+from django.db.models import Exists, F, OuterRef, Q, Value
 
 from .models import MemberJoinEvent, Membership, RosterMember
 
 #: The community workspace's normal web address (no invite, no token).
 WORKSPACE_URL = "https://datatalks-club.slack.com/"
 
-#: Per-request memo of ``current_member`` on the user object. The Join Slack
-#: POST asks twice per request (the panel's pre-check, then the application's
-#: own check inside its transaction); the second answer must be free.
+#: Per-request memo of ``current_member`` on the user object.
 _CACHE_ATTR = "_slack_current_member"
+
+
+def trusted_memberships(user_id):
+    """Current roster matches, before checking the linked account's standing."""
+    workspace = getattr(settings, "SLACK_WORKSPACE_ID", "")
+    if not workspace:
+        return Membership.objects.none()
+    conflicting_join = MemberJoinEvent.objects.filter(
+        workspace_id=workspace, slack_user_id=OuterRef("slack_user_id")
+    ).filter(
+        Q(identity_ambiguous=True)
+        | (Q(matched_user__isnull=False) & ~Q(matched_user_id=OuterRef("user_id")))
+    )
+    return Membership.objects.filter(
+        ~Exists(conflicting_join),
+        user_id=user_id,
+        present=True,
+        banned_at__isnull=True,
+        suspension="",
+        roster_account__workspace_id=workspace,
+        roster_account__slack_user_id=F("slack_user_id"),
+        roster_account__slack_state=RosterMember.SlackState.ACTIVE,
+        roster_account__baseline_validated=True,
+    )
 
 
 def current_member(user: Any) -> Membership | None:
     """This account's current, trusted Slack membership, or ``None``."""
 
-    if user is None or not getattr(user, "is_authenticated", False) or not user.pk:
-        return None
-    workspace = getattr(settings, "SLACK_WORKSPACE_ID", "")
-    if not workspace:
+    if (
+        user is None
+        or not getattr(user, "is_authenticated", False)
+        or not user.pk
+        or not getattr(settings, "SLACK_WORKSPACE_ID", "")
+    ):
         return None
     # Inside a transaction (the application's own check) always read fresh: a
     # membership committed after the request's earlier pre-check must be seen.
@@ -71,15 +95,7 @@ def current_member(user: Any) -> Membership | None:
     # disqualifies.
     email = normalize_account_email(getattr(user, "email", None))
     member = (
-        Membership.objects.filter(
-            user=user,
-            present=True,
-            banned_at__isnull=True,
-            suspension="",
-            roster_account__workspace_id=workspace,
-            roster_account__slack_state=RosterMember.SlackState.ACTIVE,
-            roster_account__baseline_validated=True,
-        )
+        trusted_memberships(user.pk)
         .annotate(
             _email_ok=(
                 Exists(
@@ -93,26 +109,11 @@ def current_member(user: Any) -> Membership | None:
                     identity_state__in=IDENTITY_ELIGIBLE_STATES
                 )
             ),
-            _conflicting_join=Exists(
-                MemberJoinEvent.objects.filter(
-                    workspace_id=workspace, slack_user_id=OuterRef("slack_user_id")
-                ).filter(
-                    Q(identity_ambiguous=True)
-                    | (Q(matched_user__isnull=False) & ~Q(matched_user_id=user.pk))
-                )
-            ),
         )
         .select_related("roster_account")
         .first()
     )
-    if (
-        member is None
-        or not user.is_active
-        or not member._email_ok
-        or member._bad_state
-        or member._conflicting_join
-        or member.roster_account.slack_user_id != member.slack_user_id
-    ):
+    if member is None or not user.is_active or not member._email_ok or member._bad_state:
         member = None
     if not transaction.get_connection().in_atomic_block:
         setattr(user, _CACHE_ATTR, member)

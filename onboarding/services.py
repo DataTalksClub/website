@@ -42,7 +42,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -158,6 +158,9 @@ class MemberState:
     has_email_registrations: bool = True
     has_slack_application: bool = False
     has_completed_slack_intent: bool = False
+    slack_application_state: str | None = None
+    in_slack: bool | None = None
+    asks_slack_newsletter: bool = False
 
     @property
     def has_bio(self) -> bool:
@@ -184,7 +187,7 @@ _MEMBER_STATE_ATTR = "_onboarding_member_state"
 _NO_MEMBER = MemberState(email_verified=False, address_confirmed=False)
 
 
-def member_state(user: Any) -> MemberState:
+def member_state(user: Any, *, slack_join: Literal["panel", "submit"] | None = None) -> MemberState:
     """The member's profile, verified account address and confirmed address.
 
     One read for the questionnaire's ``member_can_reuse`` and
@@ -198,78 +201,137 @@ def member_state(user: Any) -> MemberState:
     ``_save_profile_step`` drops it.
     """
 
-    if user is None or not getattr(user, "pk", None) or not (user.email or "").strip():
+    if user is None or not getattr(user, "pk", None):
+        return _NO_MEMBER
+    email = (user.email or "").strip()
+    if not email and not slack_join:
         return _NO_MEMBER
     cached = getattr(user, _MEMBER_STATE_ATTR, None)
-    if isinstance(cached, MemberState):
+    if isinstance(cached, MemberState) and (not slack_join or cached.in_slack is not None):
         return cached
     from allauth.socialaccount.models import SocialAccount
     from django.contrib.auth import get_user_model
 
     from courses.models.cohort import CourseRegistration, Enrollment
     from courses.models.email_verification import EmailVerification
-    from courses.models.learner_profile import LearnerProfile
+    from courses.models.learner_profile import LearnerProfile, learner_profile_for
     from slack_access.models import Application
 
-    email = user.email.strip()
     email_norm = normalized(email)
-    row = (
-        get_user_model()
-        .objects.filter(pk=user.pk)
-        .select_related("learner_profile")
-        .annotate(
-            _ob_verified=Exists(
-                EmailAddress.objects.filter(
-                    user_id=OuterRef("pk"), email__iexact=email, verified=True
-                )
-            ),
-            _ob_confirmed=Exists(
+    completion_fields: dict[str, Any] = {}
+    if slack_join != "panel":
+        completion_fields = {
+            "_ob_confirmed": Exists(
                 EmailVerification.objects.filter(
                     email_normalized=email_norm, confirmed_at__isnull=False
                 )
             ),
-            _ob_social=Exists(
-                SocialAccount.objects.filter(user_id=OuterRef("pk")),
-            ),
-            _ob_enrolled=Exists(
-                Enrollment.objects.filter(student_id=OuterRef("pk")),
-            ),
-            _ob_user_reg=Exists(
-                CourseRegistration.objects.filter(user_id=OuterRef("pk")),
-            ),
-            _ob_email_reg=Exists(
-                CourseRegistration.objects.filter(email_normalized=email_norm),
-            ),
-            _ob_slack_app=Exists(
-                Application.objects.filter(user_id=OuterRef("pk")),
-            ),
-            _ob_slack_pi=Exists(
-                PendingIntent.objects.filter(
-                    user_id=OuterRef("pk"), action="slack", completed_at__isnull=False
-                ),
-            ),
+            "_ob_social": Exists(SocialAccount.objects.filter(user_id=OuterRef("pk"))),
+            "_ob_enrolled": Exists(Enrollment.objects.filter(student_id=OuterRef("pk"))),
+            "_ob_user_reg": Exists(CourseRegistration.objects.filter(user_id=OuterRef("pk"))),
+            "_ob_email_reg": Exists(CourseRegistration.objects.filter(email_normalized=email_norm)),
+        }
+    applications = Application.objects.filter(user_id=OuterRef("pk"))
+    slack_fields: dict[str, Any] = {"_ob_slack_app": Exists(applications)}
+    if slack_join:
+        from community_base.events.models import EventRegistration
+
+        from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES
+        from accounts_ext.models import IdentityState
+        from slack_access.existing_member import trusted_memberships
+
+        # Same consent history as has_newsletter_decision(), without loading the
+        # viewer's registration rows to answer a yes/no question.
+        ask = bool(
+            newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_OFF
+            and user.newsletter_preference_changed_at is None
         )
-        .first()
-    )
+        slack_fields = {
+            "_ob_slack_state": Subquery(applications.values("state")[:1]),
+            "_ob_slack_roster": Exists(trusted_memberships(OuterRef("pk"))),
+            "_ob_bad_identity": Exists(
+                IdentityState.objects.filter(user_id=OuterRef("pk")).exclude(
+                    identity_state__in=IDENTITY_ELIGIBLE_STATES
+                )
+            ),
+            "_ob_newsletter_history": (
+                Exists(
+                    CourseRegistration.objects.filter(
+                        Q(user_id=OuterRef("pk"))
+                        | (Q(email_normalized=email_norm) if email_norm else Q()),
+                        accepted_newsletter=True,
+                    )
+                )
+                | Exists(
+                    EventRegistration.objects.filter(
+                        Q(user_id=OuterRef("pk"))
+                        | (Q(normalized_email=email_norm) if email_norm else Q()),
+                        newsletter_consent=True,
+                    )
+                )
+                if ask
+                else Value(True)
+            ),
+        }
+    users = get_user_model().objects.filter(pk=user.pk)
+    profile_cached = bool(slack_join and LearnerProfile.user.field.remote_field.is_cached(user))
+    if not profile_cached:
+        users = users.select_related("learner_profile")
+    if slack_join:
+        selected = ("pk", "is_active") if profile_cached else ("pk", "is_active", "learner_profile")
+        users = users.only(*selected)
+    row: Any = users.annotate(
+        _ob_verified=(
+            Exists(
+                EmailAddress.objects.filter(
+                    user_id=OuterRef("pk"), email__iexact=email, verified=True
+                )
+            )
+            if email
+            else Value(False)
+        ),
+        _ob_slack_pi=Exists(
+            PendingIntent.objects.filter(
+                user_id=OuterRef("pk"), action="slack", completed_at__isnull=False
+            ),
+        ),
+        **completion_fields,
+        **slack_fields,
+    ).first()
     if row is None:
         return _NO_MEMBER
-    try:
-        profile = row.learner_profile
-    except LearnerProfile.DoesNotExist:
-        profile = None
-    LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
+    profile = learner_profile_for(user if profile_cached else row)
+    if not profile_cached:
+        if slack_join and profile is not None:
+            profile.user = user
+        LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
     state = MemberState(
         email_verified=bool(row._ob_verified),
-        address_confirmed=bool(row._ob_confirmed),
+        address_confirmed=bool(getattr(row, "_ob_confirmed", False)),
         profile=profile,
-        has_social=bool(row._ob_social),
-        has_enrollments=bool(row._ob_enrolled),
-        has_user_registrations=bool(row._ob_user_reg),
-        has_email_registrations=bool(row._ob_email_reg),
-        has_slack_application=bool(row._ob_slack_app),
+        has_social=bool(getattr(row, "_ob_social", False)),
+        has_enrollments=bool(getattr(row, "_ob_enrolled", True)),
+        has_user_registrations=bool(getattr(row, "_ob_user_reg", True)),
+        has_email_registrations=bool(getattr(row, "_ob_email_reg", True)),
+        has_slack_application=(
+            row._ob_slack_state is not None if slack_join else bool(row._ob_slack_app)
+        ),
         has_completed_slack_intent=bool(row._ob_slack_pi),
+        slack_application_state=row._ob_slack_state if slack_join else None,
+        in_slack=(
+            bool(
+                row.is_active
+                and row._ob_verified
+                and not row._ob_bad_identity
+                and row._ob_slack_roster
+            )
+            if slack_join
+            else None
+        ),
+        asks_slack_newsletter=bool(slack_join and not row._ob_newsletter_history),
     )
-    setattr(user, _MEMBER_STATE_ATTR, state)
+    if slack_join != "panel":
+        setattr(user, _MEMBER_STATE_ATTR, state)
     return state
 
 

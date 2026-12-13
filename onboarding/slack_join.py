@@ -28,8 +28,6 @@ from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
-from accounts.services import newsletter_consent
-
 from . import services
 from .forms import SlackEntranceForm
 from .partner_codes import remembered_code_value, usable_code
@@ -80,20 +78,14 @@ def _signed_in(request: HttpRequest) -> Any:
     return request.user if request.user.is_authenticated else None
 
 
-def _asks_newsletter(user: Any) -> bool:
-    if newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_ACTIVE:
-        return False
-    return newsletter_consent.registration_asks_newsletter(user)
-
-
-def _form(request: HttpRequest, user: Any, data: Any = None) -> SlackEntranceForm:
+def _form(user: Any, state: services.MemberState, data: Any = None) -> SlackEntranceForm:
     from slack_access.shared_links import account_initial
 
     return SlackEntranceForm(
         data,
         initial=account_initial(user),
         ask_email=False,
-        ask_newsletter=_asks_newsletter(user),
+        ask_newsletter=state.asks_slack_newsletter,
     )
 
 
@@ -115,7 +107,7 @@ def _start_context(request: HttpRequest, source: Any) -> dict[str, str]:
 def join_panel(request: HttpRequest, *, form: SlackEntranceForm | None = None) -> dict[str, Any]:
     """The panel's context for this viewer; every value is private to them."""
 
-    from slack_access.existing_member import WORKSPACE_URL, current_member
+    from slack_access.existing_member import WORKSPACE_URL
     from slack_access.forms import PROFILE_STEP_TITLE
     from slack_access.models import Application
 
@@ -128,24 +120,21 @@ def join_panel(request: HttpRequest, *, form: SlackEntranceForm | None = None) -
             "login_url": f"{reverse('account_login')}?{urlencode({'next': back})}",
             "signup_url": f"{reverse('account_signup')}?{urlencode({'next': back})}",
         }
-    state = services.member_state(user)
-    application = (
-        Application.objects.filter(user=user).first() if state.has_slack_application else None
-    )
-    if current_member(user) is not None and (
-        application is None or application.state == Application.State.PENDING
-    ):
+    state = services.member_state(user, slack_join="panel")
+    if state.in_slack and state.slack_application_state in (None, Application.State.PENDING):
         return {"state": "member", "workspace_url": WORKSPACE_URL}
-    if application is not None or state.has_completed_slack_intent:
+    if state.has_slack_application or state.has_completed_slack_intent:
         return {
             "state": "application",
-            "application": application,
+            "application_status": dict(Application.State.choices).get(
+                state.slack_application_state or "", state.slack_application_state
+            ),
             "request_url": reverse("slack-access:application"),
         }
     context = _start_context(request, request.POST if request.method == "POST" else request.GET)
     return {
         "state": "form",
-        "form": form if form is not None else _form(request, user),
+        "form": form if form is not None else _form(user, state),
         "action": join_url(),
         "hidden": {
             name: value
@@ -172,7 +161,7 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     gets the account-verification link first.
     """
 
-    from slack_access.existing_member import current_member
+    from slack_access.services import ApplicationAlreadyExists
 
     from .views import OUTCOME_ENVIRON_KEY, _finish, _remember
 
@@ -181,10 +170,10 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
         back = join_url(carried_query(request.POST))
         login = f"{reverse('account_login')}?{urlencode({'next': back})}"
         return _private(HttpResponseRedirect(login))
-    state = services.member_state(user)
-    if state.has_slack_application or current_member(user) is not None:
+    state = services.member_state(user, slack_join="submit")
+    if state.has_slack_application or state.in_slack:
         return redirect_to_join(request.POST)
-    form = _form(request, user, request.POST)
+    form = _form(user, state, request.POST)
     if not form.is_valid():
         return form
     cleaned = form.cleaned_data
@@ -198,6 +187,8 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
             context=_start_context(request, request.POST),
             newsletter=cleaned.get("newsletter") is True,
         )
+    except ApplicationAlreadyExists:
+        return redirect_to_join(request.POST)
     except services.IntentError as error:
         from .views import _INTENT_ERRORS
 
@@ -207,10 +198,10 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
         form.add_error(None, error)
         return form
     intent = result.intent
-    _remember(request, intent)
     if intent.completed_at is not None:
         request.META[OUTCOME_ENVIRON_KEY] = "at_once"
         return _private(_finish(request, intent))
+    _remember(request, intent)
     if result.confirmation_queued:
         request.META[OUTCOME_ENVIRON_KEY] = "link_queued"
     return _private(HttpResponseRedirect(reverse("onboarding:sent", args=[intent.public_id])))

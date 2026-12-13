@@ -216,9 +216,7 @@ def initial(application: Application, user: Any) -> dict[str, str]:
     }
 
 
-def _write_links(
-    application: Application, values: Mapping[str, Any], *, replace_existing: bool
-) -> int:
+def submitted_links(values: Mapping[str, Any]) -> list[tuple[SharedLink.Kind, str]]:
     links = []
     for field, kind in _LINK_FIELDS.items():
         value = values.get(field)
@@ -228,7 +226,17 @@ def _write_links(
             url = _CLEANERS[field](value)
         except ValueError:
             continue
-        links.append(SharedLink(application=application, kind=kind, url=url))
+        links.append((kind, url))
+    return links
+
+
+def _write_links(
+    application: Application, values: Mapping[str, Any], *, replace_existing: bool
+) -> int:
+    links = [
+        SharedLink(application=application, kind=kind, url=url)
+        for kind, url in submitted_links(values)
+    ]
     if replace_existing and getattr(application, "_has_shared_links", True):
         _shared_rows(application)._raw_delete(router.db_for_write(SharedLink))
     if links:

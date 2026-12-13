@@ -199,11 +199,13 @@ class SlackJoinRouteTests(TestCase):
         # budget is the request's own SQL, not a settings cache refill.
         reset_runtime_settings_cache()
         runtime_setting_snapshot()
-        with self.assertNumQueries(20):
+        # This TestCase includes savepoints and the database rate-limit fallback.
+        with CaptureQueriesContext(connection) as ctx:
             response = client.post(
                 "/slack?join=1", {"about_me": "hello bio", "public_profile_consent": "on"}
             )
         self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(ctx), 15)
         self.assertTrue(Application.objects.filter(user=applicant).exists())
 
     def test_rate_limit_admit_does_not_pin_subsequent_reads_to_primary(self):

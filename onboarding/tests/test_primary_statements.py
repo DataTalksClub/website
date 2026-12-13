@@ -32,6 +32,7 @@ from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
 from django.conf import settings
 from django.core.cache import cache
+from django.core.signing import dumps
 from django.db import close_old_connections, connection, connections, transaction
 from django.http import HttpResponse
 from django.test import Client, RequestFactory, TestCase, TransactionTestCase, override_settings
@@ -52,7 +53,16 @@ from event_registrants.signup_events import HANDLER as SIGNUP_EVENTS_HANDLER
 from onboarding import jobs, services
 from onboarding.models import PendingIntent
 from onboarding.views import OUTCOME_ENVIRON_KEY
-from slack_access.models import Application, MonitorState
+from slack_access.models import (
+    Application,
+    Decision,
+    LinkedInEvidence,
+    Membership,
+    MonitorState,
+    RosterMember,
+    SharedLink,
+    Suspension,
+)
 
 ANSWERS = {"about_me": "Synthetic data"}
 #: The Join Slack form on /slack (AC revisions 4-5) asks only the profile.
@@ -63,9 +73,11 @@ CONFIRM_LINK = re.compile(r"/onboarding/confirm/([^/]+)/")
 #: AC1: a confirming course request at most 24 on the primary; Slack 20.
 CONFIRM_COURSE_BUDGET = 24
 CONFIRM_SLACK_BUDGET = 20
-#: AC2: a submit that mails the link at most 9; a Slack submit completing at once 20.
+#: AC2: a submit that mails the link at most 9.
 SUBMIT_MAILS_LINK_BUDGET = 9
-SUBMIT_SLACK_AT_ONCE_BUDGET = 20
+#: Wave 21: graph lock, Slack writes, intent, follow-up, and WAL position.
+SUBMIT_SLACK_AT_ONCE_BUDGET = 5
+SUBMIT_SLACK_TOTAL_BUDGET = 8
 FOLLOWUP_HANDLER = jobs.FOLLOWUP_HANDLER
 
 
@@ -221,27 +233,149 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assert_no_purge(primary)
 
     def test_slack_member_submit_completes_at_once(self) -> None:
-        email = _address("slack-member")
-        client = Client()
-        client.force_login(self.member(email))
-        response, routed = self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
-        self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
-        primary = _real(routed.primary)
-        self.assertLessEqual(len(primary), SUBMIT_SLACK_AT_ONCE_BUDGET, routed.describe())
-        self.assert_no_purge(primary)
-        intent = PendingIntent.objects.get(email_normalized=email)
-        self.assertIsNotNone(intent.completed_at)
-        self.assertEqual(Application.objects.filter(user__email=email).count(), 1)
-        # AC4: the follow-up is one job row written with the intent, and
-        # nothing of the mail runs while the Slack graph lock is held.
-        self.assertEqual(
-            JobIntent.objects.filter(
-                handler=FOLLOWUP_HANDLER, payload={"intent_id": intent.pk}
-            ).count(),
-            1,
+        sponsor = Membership.objects.create(
+            user=self.member(_address("slack-inviter")),
+            slack_user_id="USLACKSPEED",
         )
-        self.assert_lock_not_held_across_mail(primary)
+        for case in ("new", "saved", "invited"):
+            with self.subTest(case=case):
+                existing_profile = case == "saved"
+                user = self.member(_address(f"slack-member-{case}"))
+                if existing_profile:
+                    LearnerProfile.objects.create(
+                        user=user,
+                        about_me="Old bio",
+                        country="Germany",
+                        github_url="https://github.com/slack-synthetic",
+                    )
+                client = Client()
+                client.force_login(user)
+                data = {
+                    **SLACK_PROFILE,
+                    "linkedin_url": "https://www.linkedin.com/in/synthetic-join",
+                    "github_url": "",
+                }
+                if case == "invited":
+                    data["invite"] = dumps(sponsor.pk, salt="slack-member-invite")
+                # Production normally admits through Redis. The database
+                # fallback has its own one-statement regression test.
+                with patch("slack_access.rate_limits._admit_redis", return_value=True):
+                    response, routed = self.routed(client, SLACK_JOIN, data)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
+                primary = _real(routed.primary)
+                self.assertLessEqual(len(primary), SUBMIT_SLACK_AT_ONCE_BUDGET, routed.describe())
+                self.assertLessEqual(
+                    len(_real([sql for _, sql in routed.statements])),
+                    SUBMIT_SLACK_TOTAL_BUDGET + (case == "invited"),
+                    routed.describe(),
+                )
+                self.assert_no_purge(primary)
+                intent = PendingIntent.objects.get(user=user)
+                self.assertIsNotNone(intent.completed_at)
+                application = Application.objects.get(user=user)
+                self.assertEqual(application.sponsor_id, sponsor.pk if case == "invited" else None)
+                self.assertEqual(Decision.objects.get(application=application).action, "apply")
+                self.assertTrue(LinkedInEvidence.objects.get(application=application).code)
+                self.assertEqual(
+                    list(
+                        SharedLink.objects.filter(application=application).values_list(
+                            "kind", flat=True
+                        )
+                    ),
+                    [] if case == "invited" else ["linkedin"],
+                )
+                profile = LearnerProfile.objects.get(user=user)
+                self.assertEqual(profile.about_me, SLACK_PROFILE["about_me"])
+                self.assertEqual(profile.linkedin_url, data["linkedin_url"])
+                self.assertFalse(profile.github_url)
+                self.assertEqual(profile.country, "Germany" if existing_profile else "")
+                self.assertEqual(
+                    JobIntent.objects.filter(
+                        handler=FOLLOWUP_HANDLER, payload={"intent_id": intent.pk}
+                    ).count(),
+                    1,
+                )
+                self.assert_lock_not_held_across_mail(primary)
+
+    @override_settings(SLACK_WORKSPACE_ID="TSPEEDJOIN")
+    def test_slack_join_read_budget(self) -> None:
+        user = self.member(_address("slack-get"))
+        client = Client()
+        client.force_login(user)
+        record = {"title": "Synthetic Slack", "lead": "Join", "public_path": "/slack"}
+        with patch("content.review_views.catalogue.slack_page", return_value=record):
+            client.get(SLACK_JOIN)  # Warm page chrome and template loading.
+            with routed_statements() as routed:
+                response = client.get(SLACK_JOIN)
+        self.assertContains(response, 'data-slack-join="form"')
+        # With the landing record stubbed: the session, user and panel state.
+        self.assertLessEqual(len(routed.statements), 4, routed.describe())
+        self.assertFalse(routed.primary, routed.describe())
+
+    def test_slack_repeat_after_a_stale_precheck_does_not_repeat_side_effects(self) -> None:
+        from slack_access.services import apply
+
+        user = self.member(_address("slack-stale-repeat"))
+        application = apply(user)
+        client = Client()
+        client.force_login(user)
+        with (
+            patch.object(services, "member_state", return_value=services.MemberState(True, False)),
+            patch("slack_access.rate_limits._admit_redis", return_value=True),
+        ):
+            response, _ = self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
+        self.assertEqual(response["Location"], SLACK_JOIN + "#join")
+        self.assertFalse(PendingIntent.objects.filter(user=user).exists())
+        self.assertFalse(LearnerProfile.objects.filter(user=user).exists())
+        self.assertEqual(Decision.objects.filter(application=application).count(), 1)
+
+    @override_settings(SLACK_WORKSPACE_ID="TSPEEDJOIN")
+    def test_slack_standby_precheck_cannot_override_new_primary_standing(self) -> None:
+        from slack_access import services as slack_services
+
+        lock = slack_services._lock
+        for mode in ("revoked", "suspended", "member", "unverified", "inactive"):
+            with self.subTest(mode=mode):
+                user = self.member(_address(f"slack-stale-{mode}"))
+                client = Client()
+                client.force_login(user)
+                if mode in {"revoked", "suspended", "member"}:
+                    membership = Membership.objects.create(
+                        user=user,
+                        slack_user_id=f"U-{mode}",
+                        banned_at=timezone.now() if mode != "member" else None,
+                        suspension=Suspension.JOIN_FLOW if mode == "suspended" else "",
+                    )
+                    RosterMember.objects.create(
+                        workspace_id="TSPEEDJOIN",
+                        slack_user_id=membership.slack_user_id,
+                        membership=membership,
+                        slack_state=RosterMember.SlackState.ACTIVE,
+                        baseline_validated=True,
+                        state_source="roster",
+                        state_recorded_at=timezone.now(),
+                    )
+                elif mode == "unverified":
+                    EmailAddress.objects.filter(user=user).update(verified=False)
+
+                def lock_after_account_change(inactive=mode == "inactive", user_id=user.pk):
+                    if inactive:
+                        User.objects.filter(pk=user_id).update(is_active=False)
+                    lock()
+
+                with (
+                    patch.object(
+                        services, "member_state", return_value=services.MemberState(True, False)
+                    ),
+                    patch("slack_access.rate_limits._admit_redis", return_value=True),
+                    patch.object(slack_services, "_lock", side_effect=lock_after_account_change),
+                ):
+                    response, _ = self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
+                self.assertFalse(Application.objects.filter(user=user).exists())
+                self.assertFalse(LearnerProfile.objects.filter(user=user).exists())
 
     def assert_lock_not_held_across_mail(self, primary: list[str]) -> None:
         locked = next(

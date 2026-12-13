@@ -11,7 +11,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import connection, transaction
-from django.db.models import Exists, OuterRef, Subquery, Value
+from django.db.models import Exists, F, OuterRef, Subquery, Value
 from django.utils import timezone
 
 from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES, identity_state_eligible
@@ -48,7 +48,31 @@ def _lock():
         MonitorState.objects.select_for_update().get(key="graph")
 
 
-def _standing(user):
+def _standing_fields(email):
+    """The account checks shared by standing reads and guarded application writes."""
+    return {
+        "verified": (
+            Exists(
+                EmailAddress.objects.filter(user=OuterRef("pk"), email__iexact=email, verified=True)
+            )
+            if email is not None
+            else Value(False)
+        ),
+        "banned_member": Exists(
+            Membership.objects.filter(user=OuterRef("pk"), banned_at__isnull=False)
+        ),
+        "banned_application": Exists(
+            Application.objects.filter(user=OuterRef("pk"), state=Application.State.BANNED)
+        ),
+        "bad_identity": Exists(
+            IdentityState.objects.filter(user=OuterRef("pk")).exclude(
+                identity_state__in=IDENTITY_ELIGIBLE_STATES
+            )
+        ),
+    }
+
+
+def _standing(user, *, include_trusted_membership=False):
     """One-statement verified/banned/identity/joined/application standing for ``user``.
 
     Folds identity eligibility into the verified/banned aggregate: reading it
@@ -65,50 +89,48 @@ def _standing(user):
     # Mirrors accounts.services.email_verification.is_account_email_verified.
     if getattr(user, "pk", None) is None:
         return {
+            "active": False,
             "verified": False,
             "banned": False,
             "bad_identity": False,
             "present_member": False,
             "has_application": False,
+            "trusted_member": False,
         }
+    from .existing_member import trusted_memberships
+
     email = normalize_account_email(getattr(user, "email", None))
     row = (
         get_user_model()
         .objects.filter(pk=user.pk)
         .values(
-            verified=Exists(
-                EmailAddress.objects.filter(user=OuterRef("pk"), email__iexact=email, verified=True)
-            )
-            if email is not None
-            else Value(False),
-            banned_member=Exists(
-                Membership.objects.filter(user=OuterRef("pk"), banned_at__isnull=False)
-            ),
-            banned_application=Exists(
-                Application.objects.filter(user=OuterRef("pk"), state=Application.State.BANNED)
-            ),
+            **_standing_fields(email),
+            active=F("is_active"),
+            current_email=F("email"),
             present_member=Exists(Membership.objects.filter(user=OuterRef("pk"), present=True)),
-            bad_identity=Exists(
-                IdentityState.objects.filter(user=OuterRef("pk")).exclude(
-                    identity_state__in=IDENTITY_ELIGIBLE_STATES
-                )
-            ),
             has_application=Exists(Application.objects.filter(user=OuterRef("pk"))),
+            trusted_member=Exists(trusted_memberships(OuterRef("pk")))
+            if include_trusted_membership
+            else Value(False),
         )
         .first()
     )
     return {
-        "verified": bool(row and row["verified"]),
+        "active": bool(row and row["active"]),
+        "verified": bool(
+            row and row["verified"] and normalize_account_email(row["current_email"]) == email
+        ),
         "banned": bool(row and (row["banned_member"] or row["banned_application"])),
         "bad_identity": bool(row and row["bad_identity"]),
         "present_member": bool(row and row["present_member"]),
         "has_application": bool(row and row["has_application"]),
+        "trusted_member": bool(row and row["trusted_member"]),
     }
 
 
 def _verified(user):
     standing = _standing(user)
-    if not user.is_active or standing["bad_identity"] or not standing["verified"]:
+    if not standing["active"] or standing["bad_identity"] or not standing["verified"]:
         raise PermissionDenied("A verified active account is required.")
 
 
@@ -139,7 +161,7 @@ class ActiveSlackMembershipRequired(PermissionDenied):
     """The account has no active, linked membership in the workspace."""
 
 
-def _verified_unbanned(user):
+def _verified_unbanned(user, *, include_trusted_membership=False):
     """``_verified`` then ``_unbanned`` in one database read.
 
     Each member POST paid three sequential primary round trips for these
@@ -150,8 +172,8 @@ def _verified_unbanned(user):
     joined-membership answer without another read.
     """
 
-    standing = _standing(user)
-    if not user.is_active or standing["bad_identity"]:
+    standing = _standing(user, include_trusted_membership=include_trusted_membership)
+    if not standing["active"] or standing["bad_identity"]:
         raise PermissionDenied("A verified active account is required.")
     if not standing["verified"]:
         raise UnverifiedAccountEmail("A verified active account is required.")
@@ -364,6 +386,10 @@ class AlreadyInSlack(PermissionDenied):
     """The account is already a current member of the workspace (intake 2955fb98)."""
 
 
+class ApplicationAlreadyExists(Exception):
+    """A replay of the landing form lost the race to an existing application."""
+
+
 @transaction.atomic
 def apply(user, *, sponsor=None):
     """Create or resume the account's one application; it always starts pending.
@@ -377,7 +403,7 @@ def apply(user, *, sponsor=None):
     return application
 
 
-def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
+def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None, new_only=False):
     """Return the application and whether it was created, under the graph lock.
 
     A current Slack member is refused with ``AlreadyInSlack``. Policy errors
@@ -387,11 +413,9 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
     The read-only prechecks (verified/banned standing, sponsor, idempotency,
     membership) run before the graph lock, so a refusal or a repeat submit
     returns without holding it. The lock then covers only the minimal
-    authoritative recheck -- the request row under ``SELECT ... FOR UPDATE``
-    and the sponsor row under lock -- plus the atomic writes. A ban or join
-    landing between the precheck and the writes cannot approve anything by
-    itself: vouching, staff review and redemption re-verify the applicant
-    under the same lock.
+    authoritative checks and the writes. The fresh standing query sees a ban
+    or join that committed while the lock was contended. The sponsor row is
+    also locked before a new request can store it.
     """
     from .existing_member import current_member
 
@@ -404,6 +428,8 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
     if standing["has_application"]:
         existing = Application.objects.filter(user=user).first()
         if existing is not None:
+            if new_only:
+                raise ApplicationAlreadyExists
             return existing, False
     # A current member never enters the queue: no request, decision,
     # evidence, invite or email (read-only roster check, intake 2955fb98).
@@ -415,8 +441,18 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
     # atomically. Every Application is created here, so a plain
     # read-then-insert cannot race and needs no savepoint pair.
     _lock()
-    application = Application.objects.select_for_update().filter(user=user).first()
+    # This statement starts after acquiring the lock, so it sees bans and
+    # joins that committed while we waited. Existing requests still get
+    # their own row lock before returning to a caller that may update them.
+    standing = _verified_unbanned(user, include_trusted_membership=True)
+    application = (
+        Application.objects.select_for_update().filter(user=user).first()
+        if standing["has_application"]
+        else None
+    )
     if application is None:
+        if standing["trusted_member"]:
+            raise AlreadyInSlack("You are already in DataTalks.Club Slack.")
         sponsor = _sponsor_or_refuse(sponsor, user, locked=True)
         application = Application.objects.create(
             user=user,
@@ -426,7 +462,30 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
         Decision.objects.create(application=application, actor=user, action="apply")
         _evidence(application, new=True)
         return application, True
+    if new_only:
+        raise ApplicationAlreadyExists
     return application, False
+
+
+def invite_sponsor(sponsor_id, user_id):
+    """Resolve the member named by a signed invitation, if still usable."""
+    return (
+        Membership.objects.filter(pk=sponsor_id, present=True, banned_at__isnull=True)
+        .exclude(user_id=user_id)
+        .first()
+    )
+
+
+def _sponsor_rows(*, locked=False):
+    rows = Membership.objects.select_for_update() if locked else Membership.objects
+    return rows.annotate(
+        _deactivated=Exists(
+            RosterMember.objects.filter(
+                membership_id=OuterRef("pk"),
+                slack_state=RosterMember.SlackState.DEACTIVATED,
+            )
+        )
+    )
 
 
 def _sponsor_or_refuse(sponsor, user, *, locked):
@@ -440,15 +499,7 @@ def _sponsor_or_refuse(sponsor, user, *, locked):
 
     if sponsor is None:
         return None
-    rows = Membership.objects.select_for_update() if locked else Membership.objects
-    sponsor = rows.annotate(
-        _deactivated=Exists(
-            RosterMember.objects.filter(
-                membership_id=OuterRef("pk"),
-                slack_state=RosterMember.SlackState.DEACTIVATED,
-            )
-        )
-    ).get(pk=sponsor.pk)
+    sponsor = _sponsor_rows(locked=locked).get(pk=sponsor.pk)
     if (
         sponsor.banned_at
         or not sponsor.present

@@ -445,7 +445,7 @@ class ApplyLockSplitTests(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             application = services.apply(self.applicant)
         self.assertEqual(application.state, Application.State.PENDING)
-        # Lock, locked request recheck, request, decision, evidence upsert:
+        # Lock, fresh standing and request check, request, decision, evidence upsert:
         # standing runs before the lock, skips current_member when
         # present_member is False, and evidence inserts via ON CONFLICT
         # without a pre-SELECT.

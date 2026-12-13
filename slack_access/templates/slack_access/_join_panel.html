@@ -21,8 +21,8 @@
   {% elif panel.state == "application" %}
     <div class="slack-join-copy">
       <h2 id="slack-join-heading">Your Slack request</h2>
-      {% if panel.application %}
-        <p><strong>Status: {{ panel.application.get_state_display }}</strong></p>
+      {% if panel.application_status %}
+        <p><strong>Status: {{ panel.application_status }}</strong></p>
       {% endif %}
       <p>You already have a request, so there is nothing new to fill in. Your request page shows its status and what to do next.</p>
     </div>
@@ -35,7 +35,9 @@
     </header>
     <form method="post" action="{{ panel.action }}" class="cmp-form" novalidate data-onboarding-form="slack">
       {% csrf_token %}
-      {% include "accessibility/error_summary.html" with form=panel.form error_only_field="public_profile_consent" %}
+      {% if panel.form.is_bound %}
+        {% include "accessibility/error_summary.html" with form=panel.form error_only_field="public_profile_consent" only %}
+      {% endif %}
       {% for name, value in panel.hidden.items %}
         <input type="hidden" name="{{ name }}" value="{{ value }}">
       {% endfor %}
@@ -47,7 +49,7 @@
       {% endif %}
       <div class="cmp-form-fields">
         {% for field in panel.form %}
-          {% include "onboarding/_field.html" with field=field %}
+          {% include "onboarding/_field.html" with field=field only %}
         {% endfor %}
       </div>
       <div class="cmp-form-actions">

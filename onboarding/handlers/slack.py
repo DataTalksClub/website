@@ -38,16 +38,15 @@ MESSAGES = {
 def _sponsor(token: object, user: Any) -> Any:
     """The inviting member, or None: an unusable invitation leaves the plain request."""
 
-    from slack_access.models import Membership
+    from slack_access.services import invite_sponsor
 
     if not isinstance(token, str) or not token:
         return None
     try:
         pk = signing.loads(token, salt=INVITE_SALT, max_age=INVITE_MAX_AGE_SECONDS)
-        member = Membership.objects.get(pk=pk, banned_at__isnull=True, present=True)
-    except (signing.BadSignature, Membership.DoesNotExist, ValueError, TypeError):
+        return invite_sponsor(pk, user.pk)
+    except (signing.BadSignature, ValueError, TypeError):
         return None
-    return None if member.user_id == user.pk else member
 
 
 def _legacy_bio(intent: PendingIntent) -> str:
@@ -80,6 +79,16 @@ class SlackHandler(HandlerBase):
             raise ValidationError("This member invitation is not valid.")
         return {"invite": invite}
 
+    def prepare(self, intent: PendingIntent) -> None:
+        # A fresh signed-in intent can resolve its invitation on the standby.
+        # The primary still locks and validates the candidate before saving it.
+        if (
+            intent.pk is None
+            and intent.user_id is not None
+            and (invite := intent.context.get("invite"))
+        ):
+            intent._slack_sponsor = _sponsor(invite, intent.user)  # type: ignore[attr-defined]
+
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from slack_access import request_details
         from slack_access import services as slack_services
@@ -87,7 +96,10 @@ class SlackHandler(HandlerBase):
         from slack_access.models import Application
 
         url = reverse("slack-access:application")
-        sponsor = _sponsor((intent.context or {}).get("invite"), user)
+        # Retry a standby miss on the primary in case replay is behind.
+        sponsor = getattr(intent, "_slack_sponsor", None) or _sponsor(
+            (intent.context or {}).get("invite"), user
+        )
         profile = {
             name: value
             for name, value in (intent.answers or {}).items()
@@ -111,6 +123,7 @@ class SlackHandler(HandlerBase):
                     sponsor=sponsor,
                     fill_only=not signed_in,
                     vouch_answers=intent.answers if signed_in else None,
+                    new_only=signed_in and intent.pk is None,
                 )
             else:
                 if current_member(user) is not None:
