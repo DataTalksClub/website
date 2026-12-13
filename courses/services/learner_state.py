@@ -48,7 +48,7 @@ class EnrollmentSnapshot:
 
     id: int
     course_id: int
-    family_id: int | None
+    family_id: Any | None
     delivery_mode: str
     visible: bool
     year: int | None
@@ -355,13 +355,15 @@ def _build_state(user: Any, email: str) -> LearnerState:
             user_id=row.user_id,
             campaign_id=row.campaign_id,
             course_id=row.course_id,
-            course_slug=row.course.slug if row.course_id else "",
-            course_title=row.course.title if row.course_id else "",
-            course_identifier=row.course.identifier if row.course_id else "",
+            course_slug=row.course.slug if row.course is not None else "",
+            course_title=row.course.title if row.course is not None else "",
+            course_identifier=row.course.identifier if row.course is not None else "",
             course_requires_approval=bool(
-                row.course_id and row.course.requires_registration_approval
+                row.course is not None and row.course.requires_registration_approval
             ),
-            family_slug=row.course.course.slug if row.course_id and row.course.course_id else "",
+            family_slug=(
+                row.course.course.slug if row.course is not None and row.course.course_id else ""
+            ),
             campaign_slug=row.campaign.slug,
             campaign_title=row.campaign.title,
             campaign_current_course_id=row.campaign.current_course_id,

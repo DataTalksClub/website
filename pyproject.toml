@@ -647,6 +647,9 @@ module = [
     "courses.versioned_cache",
     "courses.tests.test_homework_stats_per_homework",
     "courses.tests.test_project_list_page_cache",
+    # One shared read of a learner's rows (intake 4f405218).
+    "courses.services.learner_state",
+    "courses.tests.test_learner_state",
     # Operator cohort package-mail preview and explicit test-send (intake 07d53653).
     "course_management.package_mail_preview",
     "api.views.course_package_mail",

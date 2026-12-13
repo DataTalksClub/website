@@ -130,6 +130,11 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/versioned_cache.py",
     "courses/tests/test_homework_stats_per_homework.py",
     "courses/tests/test_project_list_page_cache.py",
+    # One shared read of a learner's rows for the course, cohort, lesson and
+    # homework pages (intake 4f405218): enrollments, registrations, invite
+    # code, Slack flag, submissions, answers, drafts and read lessons.
+    "courses/services/learner_state.py",
+    "courses/tests/test_learner_state.py",
     # Project gallery: a folder inside a repository is the project (links, titles, staff API).
     "courses/services/project_gallery_links.py",
     "courses/tests/test_project_gallery_links.py",

@@ -204,8 +204,8 @@ class LearnerStateBudgetTests(TestCase):
         self.assertEqual(_scrub(self.client.get(self.cohort_url()).content), _scrub(warm_cohort))
 
     def test_cold_build_reads_each_learner_table_at_most_once(self) -> None:
-        from courses.services.learner_state import _build_state
         from course_management.mail_payloads import normalized_user_email
+        from courses.services.learner_state import _build_state
 
         with CaptureQueriesContext(connection) as captured:
             _build_state(self.learner, normalized_user_email(self.learner))
@@ -417,6 +417,7 @@ class LearnerStateInvalidationTests(TestCase):
         from community_base.homework_steps.services import save_answer
         from community_base.homework_steps.types import Assignment, Option
         from community_base.homework_steps.types import Question as StepQuestion
+
         from courses.views.homework_steps import question_key
 
         Enrollment.objects.create(student=self.learner, course=self.cohort)
