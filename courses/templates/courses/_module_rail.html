@@ -109,7 +109,7 @@
           {% include "courses/_homework_state_pill.html" with homework_state=module_rail_homework_state score=None %}
         {% endif %}
         {% if module.terminal_homework.due_date %}
-          <span class="rail-unit-due">{% if module.terminal_homework.state == "OP" %}due{% else %}closed{% endif %} <time datetime="{{ module.terminal_homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ module.terminal_homework.due_date|user_timezone:request }}">{{ module.terminal_homework.due_date|user_deadline:request }}</time></span>
+          <span class="rail-unit-due">{% if module.terminal_homework.state == "OP" %}due{% else %}closed{% endif %} <time datetime="{{ module.terminal_homework.due_date|date:'c' }}" data-local-deadline="schedule" title="{{ module.terminal_homework.due_date|user_timezone:request }}">{{ module.terminal_homework.due_date|user_deadline:request }}<span class="sr-only"> ({{ module.terminal_homework.due_date|user_timezone:request }})</span></time></span>
           {% if module.terminal_homework.state == "OP" and not module.terminal_homework.is_scored %}
             <span class="time-left" data-deadline="{{ module.terminal_homework.due_date|date:'c' }}" data-past-tone="muted"></span>
           {% endif %}

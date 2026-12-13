@@ -9,7 +9,7 @@ index -- where the rail is the page's own subject rather than chrome beside a
 long read -- is left alone.
 """
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -105,6 +105,20 @@ class ModuleRailCollapseTests(TestCase):
         self.assertEqual(html.count('id="module-rail"'), 1)
         self.assertEqual(html.count('aria-controls="module-rail"'), 2)
         self.assertIn('aria-labelledby="module-navigation-heading"', html)
+
+    def test_the_lesson_rail_deadline_includes_its_timezone_before_localization(self):
+        self.homework.due_date = datetime(2026, 7, 6, 14, 30, tzinfo=UTC)
+        self.homework.save(update_fields=["due_date"])
+
+        response = self.client.get(self.unit_url())
+
+        self.assertContains(
+            response,
+            '<time datetime="2026-07-06T14:30:00+00:00" data-local-deadline="schedule"'
+            ' title="GMT+00:00 UTC">Mon 6 Jul 2026, 14:30'
+            '<span class="sr-only"> (GMT+00:00 UTC)</span></time>',
+            html=True,
+        )
 
     def test_each_half_declares_the_state_a_reader_can_see(self):
         html = self.client.get(self.unit_url()).content.decode()
