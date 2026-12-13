@@ -44,7 +44,7 @@ from community_base.homework_steps.types import Assignment, QuestionResult
 from community_base.homework_steps.types import Question as StepQuestion
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import router
+from django.db import IntegrityError, router
 from django.db.models import Count, Q
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
@@ -81,6 +81,8 @@ from courses.services.learner_state import (
     DraftSnapshot,
     EnrollmentSnapshot,
     SubmissionSnapshot,
+    bump_learner_for_user,
+    coalesce_learner_invalidation,
 )
 from courses.services.module_homework import (
     _FENCED_CODE_RE,
@@ -799,6 +801,7 @@ def draft_for_first_write(
     token: uuid.UUID,
     *,
     initial_answer: tuple[StepQuestion, str | list[str]] | None = None,
+    assume_missing: bool = False,
 ) -> tuple[HomeworkDraft, bool]:
     """Seed a draft, folding a valid first autosave into the insert."""
 
@@ -815,9 +818,19 @@ def draft_for_first_write(
             pass
         else:
             defaults.update(answers=updated, revision=1)
-    draft, created = HomeworkDraft.objects.get_or_create(
-        user=user, assignment_key=assignment.key, defaults=defaults
-    )
+    if assume_missing:
+        try:
+            draft = HomeworkDraft.objects.create(
+                user=user, assignment_key=assignment.key, **defaults
+            )
+            created = True
+        except IntegrityError:
+            draft = HomeworkDraft.objects.get(user=user, assignment_key=assignment.key)
+            created = False
+    else:
+        draft, created = HomeworkDraft.objects.get_or_create(
+            user=user, assignment_key=assignment.key, defaults=defaults
+        )
     return draft, created and "revision" in defaults
 
 
@@ -1536,6 +1549,18 @@ def _render_module_homework_get(
     )
 
 
+def _module_for_post(course_slug: str, module_slug: str) -> tuple[Course, SharedModule]:
+    cache_obj, cache_key = module_homework_bundle_cache_entry(course_slug, module_slug)
+    batch_homework_default_reads([(cache_obj, cache_key)])
+    if has_prefetched_shared_hit(cache_obj, cache_key):
+        bundle = cache_obj.get_or_compute(
+            cache_key,
+            lambda: _module_homework_bundle(course_slug, module_slug),
+        )
+        return bundle.course, bundle.module
+    return _module_or_404(course_slug, module_slug)
+
+
 def module_homework_view(
     request: HttpRequest,
     course_slug: str,
@@ -1546,17 +1571,18 @@ def module_homework_view(
         bundle = _module_homework_bundle(course_slug, module_slug, user=request.user)
         return _render_module_homework_get(request, bundle, homework_step=homework_step)
 
-    course, module = _module_or_404(course_slug, module_slug)
+    course, module = _module_for_post(course_slug, module_slug)
     if request.user.is_authenticated:
         request.private_response_required = True  # type: ignore[attr-defined]
-    found = _module_homework_for_write(request, course, module)
-    if found is None:
-        raise Http404("This module sets no homework.")
-    if _answered_on_cohort_page(course, found):
-        return redirect(
-            "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
-        )
-    return _submit(request, found)
+    with coalesce_learner_invalidation():
+        found = _module_homework_for_write(request, course, module)
+        if found is None:
+            raise Http404("This module sets no homework.")
+        if _answered_on_cohort_page(course, found):
+            return redirect(
+                "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
+            )
+        return _submit(request, found)
 
 
 def _write_answer_mode(
@@ -1593,10 +1619,17 @@ def _seed_live_draft(
     token: uuid.UUID,
     *,
     initial_answer: tuple[StepQuestion, str | list[str]] | None = None,
+    assume_missing: bool = False,
 ) -> tuple[HomeworkDraft, bool]:
     submission = Submission.objects.filter(homework=homework, student=user).first()
     seed = _live_assignment(placement, homework, questions, submission, enrollment)
-    return draft_for_first_write(user, seed, token, initial_answer=initial_answer)
+    return draft_for_first_write(
+        user,
+        seed,
+        token,
+        initial_answer=initial_answer,
+        assume_missing=assume_missing,
+    )
 
 
 def _module_homework_for_write(
@@ -1616,7 +1649,14 @@ def _module_homework_for_write(
         homework.course = cohort
     enrollment = enrollments.by_cohort.get(placement.cohort_id)
     mode = _write_answer_mode(user, placement, homework, enrollments)
-    found = EmbeddedHomework(course=course, module=module, placement=placement, mode=mode, rows=[])
+    found = EmbeddedHomework(
+        course=course,
+        module=module,
+        placement=placement,
+        mode=mode,
+        rows=[],
+        enrollment=enrollment,
+    )
     if mode not in EDITABLE_MODES or _answered_on_cohort_page(course, found):
         return found
     if mode == PRACTICE:
@@ -1632,7 +1672,15 @@ def _module_homework_for_write(
         if token is None:
             draft = _unsaved_draft(user, assignment)
         else:
-            draft, _ = _seed_live_draft(user, placement, homework, full, enrollment, token)
+            draft, _ = _seed_live_draft(
+                user,
+                placement,
+                homework,
+                full,
+                enrollment,
+                token,
+                assume_missing=True,
+            )
     found.assignment = assignment
     found.draft = draft
     found.full_questions = full
@@ -1655,7 +1703,11 @@ def _assignment_has_public_links(assignment: Assignment) -> bool:
 
 
 def _save_posted(
-    request: HttpRequest, assignment: Assignment, draft: HomeworkDraft
+    request: HttpRequest,
+    assignment: Assignment,
+    draft: HomeworkDraft,
+    *,
+    bump_learner: bool = True,
 ) -> HomeworkDraft:
     posted_answers: dict[str, str | list[str]] = {}
     questions = assignment.questions
@@ -1678,7 +1730,12 @@ def _save_posted(
         else None
     )
     return save_draft_form(
-        request.user, assignment, draft, posted_answers=posted_answers, posted_fields=posted_fields
+        request.user,
+        assignment,
+        draft,
+        posted_answers=posted_answers,
+        posted_fields=posted_fields,
+        bump_learner=bump_learner,
     )
 
 
@@ -1717,7 +1774,12 @@ def _submit(
     if request.POST.get("draft_token", "") != str(found.draft.token):
         return _changed_elsewhere(request, page)
     try:
-        draft = _save_posted(request, found.assignment, found.draft)
+        draft = _save_posted(
+            request,
+            found.assignment,
+            found.draft,
+            bump_learner=(intent != "submit"),
+        )
         if intent != "submit":
             questions = found.assignment.questions
             if _assignment_has_public_links(found.assignment):
@@ -1728,14 +1790,22 @@ def _submit(
             messages.success(request, "Your answers are saved.", extra_tags="homework")
             return redirect(_return_path(request, page))
         adapter = DtcHomeworkStepsAdapter(
-            found.cohort, found.homework, found.full_questions or _full_questions(found.homework)
+            found.cohort,
+            found.homework,
+            found.full_questions or _full_questions(found.homework),
+            enrollment=found.enrollment if isinstance(found.enrollment, Enrollment) else None,
         )
-        result = submit_draft(
-            request, found.assignment, adapter, revision=draft.revision, token=draft.token
-        )
+        with coalesce_learner_invalidation():
+            result = submit_draft(
+                request, found.assignment, adapter, revision=draft.revision, token=draft.token
+            )
     except DraftConflict:
+        if intent == "submit":
+            bump_learner_for_user(request.user)
         return _changed_elsewhere(request, page)
     except ValidationError as error:
+        if intent == "submit":
+            bump_learner_for_user(request.user)
         for message in error.messages:
             messages.error(request, message, extra_tags="homework")
         return redirect(page)

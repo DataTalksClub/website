@@ -1,4 +1,5 @@
 import json
+import uuid
 
 from django.core.cache import cache
 from django.db.models import Case, F, IntegerField, TextField, Value, When
@@ -26,7 +27,7 @@ def _profile_version_key(user_id: int) -> str:
 
 
 def _bump_version(key: str) -> None:
-    cache.set(key, cache.get(key, 1) + 1, None)
+    cache.set(key, uuid.uuid4().hex, None)
 
 
 def invalidate_enrollment_breakdown_cache(enrollment_id: int | None) -> None:

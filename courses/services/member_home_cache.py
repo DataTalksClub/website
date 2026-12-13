@@ -471,6 +471,43 @@ def forget_member_home(user_id: Any) -> None:
     if user_id is None or is_request_created_user(user_id):
         return
 
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is not None:
+        dropped = memo.setdefault("_member_home_dropped", set())
+        if user_id not in dropped:
+            dropped.add(user_id)
+            try:
+                _backend().delete(member_home_key(user_id))
+            except Exception:
+                logger.warning("member home cache delete failed", exc_info=True)
+        if transaction.get_connection().in_atomic_block:
+            pending = memo.get("_member_home_on_commit")
+            if not isinstance(pending, dict):
+                pending = {"user_ids": set(), "scheduled": False}
+                memo["_member_home_on_commit"] = pending
+            pending["user_ids"].add(user_id)
+            if not pending["scheduled"]:
+                pending["scheduled"] = True
+
+                def _flush_on_commit() -> None:
+                    pending["scheduled"] = False
+                    commit_ids = list(pending["user_ids"])
+                    pending["user_ids"].clear()
+                    if not commit_ids:
+                        return
+                    try:
+                        if len(commit_ids) == 1:
+                            _backend().delete(member_home_key(commit_ids[0]))
+                        else:
+                            _backend().delete_many([member_home_key(uid) for uid in commit_ids])
+                    except Exception:
+                        logger.warning("member home cache delete failed", exc_info=True)
+
+                transaction.on_commit(_flush_on_commit)
+        return
+
     def drop() -> None:
         try:
             _backend().delete(member_home_key(user_id))

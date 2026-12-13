@@ -367,7 +367,12 @@ def homework_view(
 
     may_dispatch_module_step = cohort_identifier is not None and homework_step is None
     checked_dispatched_page_cache = False
-    if may_dispatch_module_step and not str(cohort_identifier).isdigit():
+    if (
+        may_dispatch_module_step
+        and request.method == "GET"
+        and not request.user.is_authenticated
+        and not str(cohort_identifier).isdigit()
+    ):
         checked_dispatched_page_cache = True
         cached_step = _try_dispatched_module_step_page_cache(request)
         if cached_step is not None:

@@ -16,8 +16,11 @@ row held, every writer that must bump a stamp, and how each is covered.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -273,6 +276,41 @@ def _backend() -> Any:
     return caches["default"]
 
 
+_IN_FLIGHT_INVALIDATION: contextvars.ContextVar[tuple[set[int], set[str]] | None] = (
+    contextvars.ContextVar("_IN_FLIGHT_INVALIDATION", default=None)
+)
+
+
+@contextlib.contextmanager
+def coalesce_learner_invalidation() -> Iterator[None]:
+    """Batch multiple ``bump_learner_state`` calls in one write flow into a single cache update."""
+
+    if _IN_FLIGHT_INVALIDATION.get() is not None:
+        yield
+        return
+    bucket: tuple[set[int], set[str]] = (set(), set())
+    token = _IN_FLIGHT_INVALIDATION.set(bucket)
+    try:
+        yield
+    finally:
+        _IN_FLIGHT_INVALIDATION.reset(token)
+        ids, mails = bucket
+        if ids or mails:
+            bump_learner_state(user_ids=ids, emails=mails)
+
+
+def _flush_stamp_mapping(ids: set[int], mails: set[str]) -> None:
+    try:
+        backend = _backend()
+        mapping = {
+            **{_user_stamp_key(uid): uuid.uuid4().hex for uid in ids},
+            **{_email_stamp_key(mail): uuid.uuid4().hex for mail in mails},
+        }
+        backend.set_many(mapping, _LEARNER_STAMP_TIMEOUT)
+    except Exception:
+        logger.warning("learner state stamp bump failed", exc_info=True)
+
+
 def bump_learner_state(
     *,
     user_ids: Any = (),
@@ -291,21 +329,40 @@ def bump_learner_state(
     if not ids and not mails:
         return
 
-    def _bump() -> None:
-        try:
-            backend = _backend()
-            mapping = {
-                **{_user_stamp_key(uid): uuid.uuid4().hex for uid in ids},
-                **{_email_stamp_key(mail): uuid.uuid4().hex for mail in mails},
-            }
-            backend.set_many(mapping, _LEARNER_STAMP_TIMEOUT)
-        except Exception:
-            logger.warning("learner state stamp bump failed", exc_info=True)
+    bucket = _IN_FLIGHT_INVALIDATION.get()
+    if bucket is not None:
+        bucket[0].update(ids)
+        bucket[1].update(mails)
+        return
 
-    _bump()
+    _flush_stamp_mapping(ids, mails)
     try:
         if transaction.get_connection().in_atomic_block:
-            transaction.on_commit(_bump)
+            from core.request_cache import current_memo
+
+            memo = current_memo()
+            if memo is not None:
+                pending = memo.get("_learner_state_on_commit")
+                if not isinstance(pending, dict):
+                    pending = {"user_ids": set(), "emails": set(), "scheduled": False}
+                    memo["_learner_state_on_commit"] = pending
+                pending["user_ids"].update(ids)
+                pending["emails"].update(mails)
+                if not pending["scheduled"]:
+                    pending["scheduled"] = True
+
+                    def _flush_on_commit() -> None:
+                        pending["scheduled"] = False
+                        commit_ids = set(pending["user_ids"])
+                        commit_mails = set(pending["emails"])
+                        pending["user_ids"].clear()
+                        pending["emails"].clear()
+                        if commit_ids or commit_mails:
+                            _flush_stamp_mapping(commit_ids, commit_mails)
+
+                    transaction.on_commit(_flush_on_commit)
+            else:
+                transaction.on_commit(lambda: _flush_stamp_mapping(ids, mails))
     except Exception:
         logger.warning("learner state stamp on-commit bump failed", exc_info=True)
 

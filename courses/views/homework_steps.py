@@ -373,6 +373,7 @@ def save_draft_form(
     *,
     posted_answers: Mapping[str, str | list[str]],
     posted_fields: dict[str, str] | None,
+    bump_learner: bool = True,
 ) -> HomeworkDraft:
     """Apply the same revisions and validation order as individual field saves.
 
@@ -411,16 +412,26 @@ def save_draft_form(
             draft.final_fields = fields
             draft.revision = revision
             draft.saved_at = saved_at
-            bump_learner_for_user(user)
+            if bump_learner:
+                bump_learner_for_user(user)
     return draft
 
 
 class DtcHomeworkStepsAdapter:
-    def __init__(self, course, homework, questions, *, wall_checked_clear: bool = False):
+    def __init__(
+        self,
+        course,
+        homework,
+        questions,
+        *,
+        wall_checked_clear: bool = False,
+        enrollment=None,
+    ):
         self.course = course
         self.homework = homework
         self.questions = questions
         self.wall_checked_clear = wall_checked_clear
+        self.enrollment = enrollment
         # The homework as eligibility re-read it inside the submit transaction.
         self._homework_read_in_transaction = None
 
@@ -510,9 +521,7 @@ class DtcHomeworkStepsAdapter:
             homework=current_homework,
             questions=self.questions,
             submission=submission,
-            # process_homework_submission enrolls through enroll_learner and
-            # never reads this; only the classic form's preview does.
-            enrollment=None,
+            enrollment=self.enrollment,
         )
         response = process_homework_submission(data)
         if response.status_code in (301, 302, 303):

@@ -6,7 +6,7 @@ from typing import Any
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q, Subquery
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -534,7 +534,7 @@ def homework_navigation_context(
         "instructions_url": detail.instructions_url or homework_instructions_url(course, homework),
         "homework_module": (
             detail.terminal_module
-            if detail.terminal_module is not None
+            if detail is not None
             else homework_terminal_module(homework)
         ),
         "shared_homework_module": shared_homework_module,
@@ -699,8 +699,17 @@ def homework_detail_objects(
         else:
             lookup["course__course__slug"] = course_slug
             lookup["course__identifier"] = str(cohort_identifier)
+        solution_qs = HomeworkSolution.objects.filter(homework_id=OuterRef("pk"))
+        self_paced_qs = Cohort.objects.filter(
+            course_id=OuterRef("course__course_id"),
+            delivery_mode=DeliveryMode.SELF_PACED,
+        )
         homework = get_object_or_404(
-            Homework.objects.select_related("course__course", "terminal_module"),
+            Homework.objects.select_related("course__course", "terminal_module").annotate(
+                _solution_published=Subquery(solution_qs.values("published")[:1]),
+                _solution_publish_at=Subquery(solution_qs.values("publish_at")[:1]),
+                _family_runs_self_paced=Exists(self_paced_qs),
+            ),
             **lookup,
         )
         course = homework.course
@@ -716,22 +725,22 @@ def homework_detail_objects(
             if shared_module is not None
             else []
         )
-        solution = (
-            HomeworkSolution.objects.filter(homework=homework)
-            .values_list("published", "publish_at")
-            .first()
+        sol_published = getattr(homework, "_solution_published", None)
+        sol_publish_at = getattr(homework, "_solution_publish_at", None)
+        solution_pub = (
+            (bool(sol_published), sol_publish_at)
+            if sol_published is not None or sol_publish_at is not None
+            else None
         )
-        solution_pub = tuple(solution) if solution is not None else None
         registration_campaign = (
             RegistrationCampaign.objects.filter(current_course=course, is_active=True)
             .order_by("id")
             .first()
+            if course.requires_registration_approval
+            else None
         )
         family_runs_self_paced = course.delivery_mode == DeliveryMode.SELF_PACED or (
-            Cohort.objects.filter(
-                course_id=course.course_id,
-                delivery_mode=DeliveryMode.SELF_PACED,
-            ).exists()
+            bool(getattr(homework, "_family_runs_self_paced", False))
             if course.course_id is not None
             else False
         )
