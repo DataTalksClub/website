@@ -144,7 +144,9 @@ def save_shared_links(user, values):
     ``WITH`` (the profile half is ``application_writes``' upsert), so the POST
     spends the graph lock, the locked read and that statement instead of up to
     six. The link ``DELETE`` and ``INSERT`` share one snapshot, so the delete
-    never sees the rows the same statement inserts. Elsewhere it is
+    never sees the rows the same statement inserts: it spares the submitted
+    pairs and the insert is ``ON CONFLICT DO NOTHING``, so re-saving a stored
+    link does not trip the unique constraint. Elsewhere it is
     ``shared_links.save`` itself.
     """
 
@@ -193,13 +195,22 @@ def _write_shared_profile(user, application, bio, values):
     # Only the kinds the editor shows: older requests' historical kinds stay.
     kinds = [str(kind) for kind in shared_links._LINK_FIELDS.values()]
     links = shared_links.submitted_links(values)
-    link_sql = ""
+    submitted_sql = link_sql = ""
+    keep_sql = ""
     if links:
         rows = ", ".join(["(%s, %s)"] * len(links))
+        # The DELETE and INSERT share one snapshot, so a submitted pair that is
+        # already stored must be neither deleted nor (re)inserted: the unique
+        # constraint is not deferrable and would see the old row.
+        submitted_sql = f"submitted(kind, url) AS (VALUES {rows}), "
+        keep_sql = (
+            " AND NOT EXISTS (SELECT 1 FROM submitted s "
+            f"WHERE s.kind = {link_table}.{link_kind} AND s.url = {link_table}.{link_url})"
+        )
         link_sql = (
             f", linked AS (INSERT INTO {link_table} ({link_application}, {link_kind}, {link_url}) "
-            f"SELECT app.id, link.kind, link.url FROM app CROSS JOIN (VALUES {rows}) "
-            "AS link(kind, url))"
+            "SELECT app.id, s.kind, s.url FROM app CROSS JOIN submitted s "
+            f"ON CONFLICT ({link_application}, {link_kind}, {link_url}) DO NOTHING)"
         )
     profile_table = quote(LearnerProfile._meta.db_table)
     profile_fields = LearnerProfile._meta.concrete_fields
@@ -207,9 +218,10 @@ def _write_shared_profile(user, application, bio, values):
     sql = (
         "WITH opened AS (SELECT %s AS user_id, "
         f"EXISTS(SELECT 1 FROM {profile_table} WHERE user_id = %s) AS prior_profile), "
+        f"{submitted_sql}"
         f"app AS ({app_sql} RETURNING {quote(Application._meta.pk.column)} AS id), "
         f"removed AS (DELETE FROM {link_table} WHERE {link_application} = %s "
-        f"AND {link_kind} IN ({', '.join(['%s'] * len(kinds))})){link_sql}, "
+        f"AND {link_kind} IN ({', '.join(['%s'] * len(kinds))}){keep_sql}){link_sql}, "
         f"{profile_sql}, "
         "saved_profile AS (SELECT FALSE AS created, updated_profile.* FROM updated_profile "
         "UNION ALL SELECT TRUE, inserted_profile.* FROM inserted_profile) "
@@ -219,10 +231,10 @@ def _write_shared_profile(user, application, bio, values):
     params = [
         user.pk,
         user.pk,
+        *[str(value) for link in links for value in link],
         *app_params,
         application.pk,
         *kinds,
-        *[str(value) for link in links for value in link],
         *profile_params,
     ]
     with connection.cursor() as cursor:

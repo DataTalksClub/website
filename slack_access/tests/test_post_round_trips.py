@@ -544,6 +544,76 @@ class ApplicationButtonPrimaryStatementTests(TransactionTestCase):
         self.assertEqual(profile.github_url, "https://github.com/ada")
         self.assertIn(("LearnerProfile", False), self.saved)
 
+    def _links(self):
+        from slack_access.models import SharedLink
+
+        return sorted(
+            SharedLink.objects.filter(application=self.application).values_list("kind", "url")
+        )
+
+    def _answers(self, **links):
+        return {
+            "action": "shared_links",
+            "public_profile_consent": "on",
+            "display_name": "Ada L",
+            "about_me": "Data engineer",
+            **links,
+        }
+
+    def test_resaving_unchanged_shared_links_succeeds(self):
+        """Re-posting stored links must not hit the unique constraint (PostgreSQL 500)."""
+        from slack_access.models import SharedLink
+
+        SharedLink.objects.create(
+            application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
+        )
+        answers = self._answers(github_url="https://github.com/ada", x_url="@ada")
+        for _ in range(3):
+            response, primary, routed = self._post(answers)
+            self.assertEqual(response.status_code, 302)
+            self.assertLessEqual(len(primary), _button_budget(3), routed.describe())
+            self.assertEqual(
+                self._links(),
+                [
+                    ("github", "https://github.com/ada"),
+                    ("slack", "https://slack.example/"),
+                    ("x", "https://x.com/ada"),
+                ],
+            )
+
+    def test_changing_one_shared_link_keeps_the_unchanged_ones(self):
+        from slack_access.models import SharedLink
+
+        SharedLink.objects.create(
+            application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
+        )
+        self._post(self._answers(github_url="https://github.com/ada", x_url="@ada"))
+        response, primary, routed = self._post(
+            self._answers(github_url="https://github.com/ada-new", x_url="@ada")
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(primary), _button_budget(3), routed.describe())
+        self.assertEqual(
+            self._links(),
+            [
+                ("github", "https://github.com/ada-new"),
+                ("slack", "https://slack.example/"),
+                ("x", "https://x.com/ada"),
+            ],
+        )
+
+    def test_clearing_shared_links_keeps_historical_kinds(self):
+        from slack_access.models import SharedLink
+
+        SharedLink.objects.create(
+            application=self.application, kind=SharedLink.Kind.SLACK, url="https://slack.example/"
+        )
+        self._post(self._answers(github_url="https://github.com/ada"))
+        response, primary, routed = self._post(self._answers())
+        self.assertEqual(response.status_code, 302)
+        self.assertLessEqual(len(primary), _button_budget(2), routed.describe())
+        self.assertEqual(self._links(), [("slack", "https://slack.example/")])
+
     def test_shared_links_refusals_keep_their_errors(self):
         Application.objects.filter(pk=self.application.pk).update(state=Application.State.REJECTED)
         response, primary, _routed = self._post(
