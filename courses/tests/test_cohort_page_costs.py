@@ -531,8 +531,9 @@ class SignedInCohortPageCostTests(CohortWorld):
 
     The cohort's public half is shared-cached; the learner's half is the two
     viewer snapshots, the homework submissions, the invite link and the setup
-    steps.  A second registration read (the invite check) and a lazy family
-    load (the invite URL) each cost a round trip per render.
+    steps.  The invite link is only read while "Your first steps" shows, and
+    the registration count only beside the registration button, so a learner
+    who is already in pays for neither.
     """
 
     #: Warm render budget, app statements only (the two page-cache table reads
@@ -610,3 +611,135 @@ class SignedInCohortPageCostTests(CohortWorld):
         self.assertEqual([s for s in sql if _is_write_sql(s)], [], sql)
         self.assertLessEqual(len(_app_queries(captured)), self.COHORT_BUDGET, sql)
         self.assertLessEqual(calls.total, 6, calls)
+
+    def test_enrolled_learner_reads_no_registration_count(self) -> None:
+        """The count is social proof beside the Register button, never beside a learner's way in."""
+
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["signup_count"])
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.cohort_url())
+        sql = _sql(captured)
+        plain_counts = [
+            s
+            for s in sql
+            if "COUNT" in s and 'FROM "courses_courseregistration"' in s and "referred_by" not in s
+        ]
+        self.assertEqual(plain_counts, [], sql)
+
+    def test_dismissed_setup_skips_the_invite_reads(self) -> None:
+        """No setup list, no invite link: the code and its count stay unread."""
+
+        self.learner.home_dismissals = {"course_setup_dismissed": True}
+        self.learner.save(update_fields=["home_dismissals"])
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["invite_link"])
+        self.assertIsNone(response.context["cohort_setup"])
+        sql = _sql(captured)
+        self.assertEqual([s for s in sql if 'FROM "courses_invitecode"' in s], [], sql)
+        self.assertEqual([s for s in sql if "COUNT(DISTINCT" in s and "referred_by" in s], [], sql)
+
+    def test_finished_setup_skips_the_invite_reads(self) -> None:
+        """Every step done hides the list, and the invite link with it."""
+
+        self.learner.home_dismissals = {
+            "getting_started_skip_slack": True,
+            "course_setup_youtube_done": True,
+            "course_setup_share_done": True,
+        }
+        self.learner.save(update_fields=["home_dismissals"])
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context["invite_link"])
+        self.assertIsNone(response.context["cohort_setup"])
+        sql = _sql(captured)
+        self.assertEqual([s for s in sql if 'FROM "courses_invitecode"' in s], [], sql)
+
+    def test_project_submissions_skip_the_reviewers_join_outside_peer_review(self) -> None:
+        """The reviewers aggregate only decides the peer-review badge."""
+
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        sql = _sql(captured)
+        submission_reads = [s for s in sql if 'FROM "courses_projectsubmission"' in s]
+        self.assertEqual(len(submission_reads), 1, sql)
+        self.assertNotIn("peerreview", submission_reads[0])
+        # Badges still resolve without the annotation.
+        projects = response.context["projects"]
+        self.assertTrue(projects)
+        for project in projects:
+            self.assertTrue(project.badge_state_name)
+
+    def test_peer_review_project_still_counts_reviews(self) -> None:
+        """A project in peer review keeps the reviewers join and its badge."""
+
+        from courses.models.project import ProjectState
+
+        project = Project.objects.create(
+            course=self.cohort,
+            slug="pr-project",
+            title="PR Project",
+            submission_due_date=timezone.now() - timedelta(days=1),
+            peer_review_due_date=timezone.now() + timedelta(days=7),
+            state=ProjectState.PEER_REVIEWING.value,
+        )
+        ProjectSubmission.objects.create(
+            project=project,
+            student=self.learner,
+            enrollment=self.enrollments[0],
+            github_link="https://github.com/example/pr",
+            commit_id="b" * 7,
+        )
+        self.assertEqual(self.client.get(self.cohort_url()).status_code, 200)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        sql = _sql(captured)
+        submission_reads = [s for s in sql if 'FROM "courses_projectsubmission"' in s]
+        self.assertEqual(len(submission_reads), 1, sql)
+        self.assertIn("peerreview", submission_reads[0])
+        row = next(p for p in response.context["projects"] if p.pk == project.pk)
+        self.assertEqual(row.badge_state_name, "Review")
+
+    def test_workspace_and_edition_links_come_precomputed(self) -> None:
+        """The tabs and the editions row render plain strings, not a {% url %} tag each."""
+
+        response = self.client.get(self.cohort_url())
+        self.assertEqual(response.status_code, 200)
+        for key in (
+            "cohort_leaderboard_url",
+            "cohort_referrals_url",
+            "cohort_dashboard_url",
+            "cohort_enrollment_url",
+            "cohort_calendar_url",
+            "project_submissions_url",
+        ):
+            self.assertTrue(response.context[key].startswith("/"), key)
+        family_slug = self.family.slug
+        identifier = self.cohort.identifier
+        self.assertEqual(
+            response.context["cohort_leaderboard_url"],
+            f"/courses/{family_slug}/{identifier}/leaderboard",
+        )
+        self.assertEqual(
+            response.context["cohort_calendar_url"],
+            f"/courses/{family_slug}/{identifier}/calendar.ics",
+        )
+        for edition in response.context["course_editions"]:
+            self.assertEqual(
+                edition.cohort_page_url,
+                f"/courses/{family_slug}/{edition.identifier}",
+            )
+        self.assertContains(
+            response,
+            f'href="/courses/{family_slug}/{identifier}/leaderboard"',
+        )

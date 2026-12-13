@@ -52,18 +52,27 @@ def projects_by_cohort_for_viewer(
     submissions_by_project: dict[int, list[ProjectSubmission]] = {}
     if user.is_authenticated and projects:
         by_id = {project.pk: project for project in projects}
-        for submission in ProjectSubmission.objects.filter(
+        # The reviewers join only decides the peer-review badge, so a cohort
+        # with no project in peer review skips the join entirely: the common
+        # render is one plain filter on the submissions table.
+        needs_review_counts = any(
+            project.state == ProjectState.PEER_REVIEWING.value for project in projects
+        )
+        submission_qs = ProjectSubmission.objects.filter(
             student=user,
             project_id__in=list(by_id),
-        ).annotate(
-            completed_reviews_count=Count(
-                "reviewers",
-                filter=Q(
-                    reviewers__optional=False,
-                    reviewers__state=PeerReviewState.SUBMITTED.value,
-                ),
+        )
+        if needs_review_counts:
+            submission_qs = submission_qs.annotate(
+                completed_reviews_count=Count(
+                    "reviewers",
+                    filter=Q(
+                        reviewers__optional=False,
+                        reviewers__state=PeerReviewState.SUBMITTED.value,
+                    ),
+                )
             )
-        ):
+        for submission in submission_qs:
             submission.project = by_id[submission.project_id]
             submissions_by_project.setdefault(submission.project_id, []).append(submission)
 

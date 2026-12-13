@@ -387,6 +387,37 @@ def _cohort_application_status(
     return application_status(row, campaign=registration_campaign, cohort=course)
 
 
+def _point_share_step_at_invite(data: CoursePageData, setup_context: dict, invite_link) -> None:
+    """Refresh the share step's URL onto the invite link without re-reading Slack.
+
+    The setup steps are built with no invite link (so a finished or dismissed
+    setup skips the invite reads entirely); when the list does show and the
+    reader does have a link, only the share step's action changes, and it is
+    pure string work from the same inputs ``cohort_setup_steps`` used.
+    """
+
+    setup = setup_context.get("cohort_setup")
+    steps = setup.get("steps") if setup is not None else None
+    if not steps:
+        return
+    for index, step in enumerate(steps):
+        if getattr(step, "key", "") != "share":
+            continue
+        from django.utils import timezone as tz
+
+        from courses.share_links import course_share_text, x_share_url
+
+        course = data.course
+        title = course.course.title if course.course_id else course.title
+        share_text = course_share_text(
+            course_title=title,
+            course_url=invite_link.url,
+            start_date=course.start_date,
+            today=tz.localdate(),
+        )
+        steps[index] = dataclasses.replace(step, action_url=x_share_url(share_text))
+
+
 def course_page_context(data: CoursePageData, *, request=None) -> dict:
     has_completed_course_projects = has_completed_projects(data.projects)
     modules = course_modules(data.homeworks, data.projects)
@@ -404,7 +435,6 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
         is_module_curriculum,
         curriculum_flow,
     )
-    signup_count = registered_learner_count(data.registration_campaign)
     public = data.public if data.public is not None else _cohort_public_values(data.course)
     materials_url, materials_on_platform = public["materials"]
     user_context = course_user_context(
@@ -452,6 +482,15 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
         public.get("registered_count", 0)
         if is_past_cohort and (primary_action is None or primary_action.kind != "register")
         else 0
+    )
+    # The registration count is social proof beside the registration button
+    # only; a learner who is already in sees no count, so no count is read
+    # for them.  A cold process still memoizes the one COUNT for the next
+    # render (courses/services/registration_counts.py).
+    signup_count = (
+        registered_learner_count(data.registration_campaign)
+        if primary_action is not None and primary_action.kind == "register"
+        else None
     )
     if is_self_paced_cohort and not curriculum_flow:
         # A self-paced edition places no modules of its own: its curriculum is
@@ -534,27 +573,57 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
     context["other_course_editions"] = [
         edition for edition in course_editions if edition.pk != data.course.pk
     ]
+    # The workspace navigation and the editions row name fixed cohort paths.
+    # Reversing them once here (instead of a {% url %} tag per pill per row)
+    # keeps one canonical route definition while the template renders plain
+    # strings.
+    family_slug = data.course.course.slug
+    cohort_identifier = data.course.identifier
+    context["cohort_leaderboard_url"] = f"/courses/{family_slug}/{cohort_identifier}/leaderboard"
+    context["cohort_referrals_url"] = f"/courses/{family_slug}/{cohort_identifier}/invite"
+    context["cohort_dashboard_url"] = f"/courses/{family_slug}/{cohort_identifier}/dashboard"
+    context["cohort_enrollment_url"] = f"/courses/{family_slug}/{cohort_identifier}/enrollment"
+    # The feed route carries its ``.ics`` suffix (``cohort_calendar``), so it
+    # is reversed once here rather than rebuilt by hand.
+    context["cohort_calendar_url"] = reverse(
+        "cohort_calendar", args=[family_slug, cohort_identifier]
+    )
+    context["project_submissions_url"] = (
+        f"/courses/projects?course={family_slug}&cohort={cohort_identifier}"
+    )
+    for edition in course_editions:
+        # Plain strings for the editions row (instead of a {% url %} tag per
+        # row): one canonical route definition, still rendered without a
+        # resolver pass per pill.
+        edition.cohort_page_url = f"/courses/{family_slug}/{edition.identifier}"
     context.update(user_context)
     context.update(wall_context)
     context["application_status"] = _cohort_application_status(
         data.user, data.course, data.registration_campaign, wall_context
     )
-    # The learner's personal invite link for this course, rendered by
-    # courses/_invite_link.html under the "Your first steps" list; None when
-    # there is nothing to invite to or the reader has no registration that can invite.
-    context["invite_link"] = invite_link_for_family(
+    # The learner's personal invite link only renders under "Your first steps"
+    # (courses/_cohort_setup.html), so it is only read while that list shows:
+    # a dismissed or finished setup skips the invite-code and invite-count
+    # reads entirely.  The share step's URL is refreshed onto the invite link
+    # below without re-reading the Slack state.
+    is_learner = user_context["has_enrollment"] or user_context["has_registration"]
+    setup_context = cohort_setup_context(
         data.user,
-        data.course.course,
-        cohorts=course_editions,
+        data.course,
+        is_learner=is_learner,
+        invite_link=None,
     )
-    context.update(
-        cohort_setup_context(
+    invite_link = None
+    if setup_context.get("cohort_setup") is not None:
+        invite_link = invite_link_for_family(
             data.user,
-            data.course,
-            is_learner=user_context["has_enrollment"] or user_context["has_registration"],
-            invite_link=context["invite_link"],
+            data.course.course,
+            cohorts=course_editions,
         )
-    )
+        if invite_link is not None:
+            _point_share_step_at_invite(data, setup_context, invite_link)
+    context["invite_link"] = invite_link
+    context.update(setup_context)
     # The submitted counts are this learner's own, so the bar is only drawn for the
     # signed-in learner whose enrolment produced them.
     context["submission_progress"] = (

@@ -70,8 +70,7 @@
       </ol>
       {% if invite_link %}
         <div class="panel panel-lavender checklist-invite">
-          {% url 'cohort_referrals' course.course.slug course.identifier as invite_page_url %}
-          {% include "courses/_invite_link.html" with invite_page_url=invite_page_url %}
+          {% include "courses/_invite_link.html" with invite_page_url=cohort_referrals_url %}
         </div>
       {% endif %}
     </div>
