@@ -189,6 +189,8 @@ class CourseHandler(HandlerBase):
         no_profile = learner_profile_for(user) is None
         from ..services import profile_step_values
 
+        raw_source = context.get(SOURCE_KEY)
+        source = raw_source if isinstance(raw_source, str) else ""
         completion = flow.register_confirmed_address(
             campaign,
             user,
@@ -201,6 +203,7 @@ class CourseHandler(HandlerBase):
             new_account=no_profile,
             apply_newsletter=False,
             profile_step=profile_step_values(intent),
+            source=source,
         )
         registration = completion.registration
         memo = current_memo()
@@ -211,8 +214,7 @@ class CourseHandler(HandlerBase):
                 url=f"{page}#register",
                 message=f"You're already registered for {title}.",
             )
-        source = context.get(SOURCE_KEY)
-        if isinstance(source, str) and source and registration.source != source:
+        if source and registration.source != source:
             registration.source = source
             registration.save(update_fields=["source"])
         attribute_remembered_invite(registration, context.get(INVITE_KEY))

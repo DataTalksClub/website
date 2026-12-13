@@ -322,6 +322,7 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # replayed yet is looked up again on the primary (intake 3ce11420).
         # Namespaced: another app's ``start`` or ``confirm`` is unaffected.
         "onboarding:start",
+        "onboarding:sent",
         "onboarding:confirm",
         # The Join Slack POST on /slack (route ``slack``) reads the session,
         # the member, the profile and the newsletter checks before its first

@@ -286,28 +286,51 @@ def queue_contacts_job(
 ) -> None:
     """Create the durable job; a failed enqueue never breaks the saved decision.
 
-    Call it from ``transaction.on_commit`` so a rolled-back decision is never
-    pushed.  The key makes a replay of the same decision a no-op.
+    When called inside an active transaction, writes the job intent in that
+    same transaction (joining any active ``batch_job_intents()`` batch and
+    avoiding a second ``BEGIN``/``COMMIT`` round trip).  When called outside a
+    transaction (e.g. from ``transaction.on_commit``), opens its own short
+    transaction.  The key makes a replay of the same decision a no-op.
     """
 
     from community_base.jobs.dispatch import hash_key
+    from django.db import connections
 
     from courses.services.registration_flow import insert_job_intent_once
 
+    check_cb = (
+        partial(_check_submission, hash_key(key), identifiers)
+        if get("JOBS_BACKEND") == "relay" and not get("RELAY_SUBMIT_ASYNC")
+        else None
+    )
     try:
+        if connections["default"].in_atomic_block:
+            insert_job_intent_once(
+                handler, key, payload, max_attempts=MAX_ATTEMPTS, after_submit=check_cb
+            )
+            return
         with transaction.atomic():
             # One INSERT ... ON CONFLICT DO NOTHING instead of a read, a
             # savepoint, the INSERT and a release (intake 3ce11420); the same
             # row, key and replay answer.
-            created = insert_job_intent_once(handler, key, payload, max_attempts=MAX_ATTEMPTS)
-            if created and get("JOBS_BACKEND") == "relay" and not get("RELAY_SUBMIT_ASYNC"):
-                # In synchronous submit mode, the package swallows scheduler
-                # submission errors and leaves a pending intent for its sweeper;
-                # surface that outcome too. In async mode, failures are logged
-                # and stamped by core.relay_diagnostics off the request thread.
-                transaction.on_commit(partial(_check_submission, hash_key(key), identifiers))
+            insert_job_intent_once(
+                handler, key, payload, max_attempts=MAX_ATTEMPTS, after_submit=check_cb
+            )
     except Exception as error:
         report_failure(identifiers, error)
+
+
+def _enqueue_contacts_job(
+    handler: str, key: str, payload: dict, identifiers: Mapping[str, int | str]
+) -> None:
+    """Enqueue in the active transaction when inside one, else after commit."""
+
+    from django.db import connections
+
+    if connections["default"].in_atomic_block:
+        queue_contacts_job(handler, key, payload, identifiers)
+        return
+    transaction.on_commit(partial(queue_contacts_job, handler, key, payload, identifiers))
 
 
 def _check_submission(key_hash: str, identifiers: Mapping[str, int | str]) -> None:
@@ -331,14 +354,11 @@ def queue_account_consent(user) -> None:
     if not user.newsletter_subscribed or user.newsletter_consented_at is None:
         return
     key = f"newsletter-consent:{user.pk}:{_stamp(user.newsletter_consented_at)}"
-    transaction.on_commit(
-        partial(
-            queue_contacts_job,
-            CONSENT_HANDLER,
-            key,
-            {"user_id": user.pk},
-            {"user_id": user.pk},
-        )
+    _enqueue_contacts_job(
+        CONSENT_HANDLER,
+        key,
+        {"user_id": user.pk},
+        {"user_id": user.pk},
     )
 
 
@@ -354,14 +374,11 @@ def queue_account_consent_checked(user) -> None:
     if not user.newsletter_subscribed or user.newsletter_consented_at is None:
         return
     key = f"newsletter-consent-checked:{user.pk}:{_stamp(user.newsletter_consented_at)}"
-    transaction.on_commit(
-        partial(
-            queue_contacts_job,
-            CHECKED_CONSENT_HANDLER,
-            key,
-            {"user_id": user.pk},
-            {"user_id": user.pk},
-        )
+    _enqueue_contacts_job(
+        CHECKED_CONSENT_HANDLER,
+        key,
+        {"user_id": user.pk},
+        {"user_id": user.pk},
     )
 
 
@@ -369,14 +386,11 @@ def queue_account_opt_out(user) -> None:
     """After commit: push the member's own account-page opt-out."""
 
     key = f"newsletter-opt-out:{user.pk}:{_stamp(timezone.now())}"
-    transaction.on_commit(
-        partial(
-            queue_contacts_job,
-            OPT_OUT_HANDLER,
-            key,
-            {"user_id": user.pk},
-            {"user_id": user.pk},
-        )
+    _enqueue_contacts_job(
+        OPT_OUT_HANDLER,
+        key,
+        {"user_id": user.pk},
+        {"user_id": user.pk},
     )
 
 

@@ -453,7 +453,12 @@ class ReplicaRouteNameTests(TestCase):
 
     def test_onboarding_routes_read_the_standby_until_they_write(self) -> None:
         factory = RequestFactory()
-        for url in ("/onboarding/newsletter/", "/onboarding/course/", "/onboarding/confirm/abc/"):
+        for url in (
+            "/onboarding/newsletter/",
+            "/onboarding/course/",
+            "/onboarding/confirm/abc/",
+            reverse("onboarding:sent", args=["00000000-0000-0000-0000-000000000000"]),
+        ):
             with self.subTest(url=url):
                 self.assertTrue(_reads_replica_until_write(factory.post(url)))
         # /onboarding/slack/ is retired (AC revision 5): no route, no standby.
@@ -464,12 +469,8 @@ class ReplicaRouteNameTests(TestCase):
         survey_confirm = reverse("surveys:confirm", args=["a-survey", "a-token"])
         self.assertTrue(survey_confirm.endswith("/confirm/a-token/"))
         self.assertFalse(_reads_replica_until_write(factory.post(survey_confirm)))
-        for url in (
-            reverse("onboarding:sent", args=["00000000-0000-0000-0000-000000000000"]),
-            reverse("onboarding:done", args=["00000000-0000-0000-0000-000000000000"]),
-        ):
-            with self.subTest(url=url):
-                self.assertFalse(_reads_replica_until_write(factory.post(url)))
+        done_url = reverse("onboarding:done", args=["00000000-0000-0000-0000-000000000000"])
+        self.assertFalse(_reads_replica_until_write(factory.post(done_url)))
 
     def test_another_apps_start_route_is_not_affected(self) -> None:
         urlconf = ModuleType("test_unrelated_onboarding_urls")

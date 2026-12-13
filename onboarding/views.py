@@ -63,9 +63,18 @@ def _remember(request: HttpRequest, intent: PendingIntent) -> None:
 def _owned(request: HttpRequest, public_id: Any) -> PendingIntent:
     """An intent this browser started or confirmed; anything else is a 404."""
 
+    from django.db import DEFAULT_DB_ALIAS
+
     if str(public_id) not in request.session.get(SESSION_INTENTS, []):
         raise Http404("Unknown request.")
     intent = PendingIntent.objects.filter(public_id=public_id).select_related("user").first()
+    if intent is None and services._reads_standby():
+        intent = (
+            PendingIntent.objects.using(DEFAULT_DB_ALIAS)
+            .filter(public_id=public_id)
+            .select_related("user")
+            .first()
+        )
     if intent is None:
         raise Http404("Unknown request.")
     return intent
@@ -278,8 +287,6 @@ def sent(request: HttpRequest, public_id: Any) -> HttpResponse:
         return redirect("onboarding:done", public_id=intent.public_id)
     try:
         status = services.resend(intent) if request.method == "POST" else ""
-        if status:
-            intent.refresh_from_db()
     except (services.IntentError, PendingIntent.DoesNotExist):
         raise Http404("Unknown request.") from None
     return render(
@@ -323,7 +330,9 @@ def confirm(request: HttpRequest, token: str) -> HttpResponse:
     if request.method != "POST":
         return _confirm_page(request, intent, "ready")
     try:
-        completion = services.complete_intent(intent, proven=True)
+        completion = services.complete_intent(
+            intent, proven=True, will_login=not request.user.is_authenticated
+        )
     except services.IntentError as error:
         if error.code == "invalid":
             return _confirm_page(request, None, "invalid", status=404)

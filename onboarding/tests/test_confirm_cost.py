@@ -58,30 +58,33 @@ ANSWERS = {"about_me": "Synthetic data"}
 SLACK_PROFILE = {"about_me": "Synthetic data", "public_profile_consent": "on"}
 SLACK_JOIN = "/slack?join=1"
 
-#: POST /onboarding/<action>/ that mails the link (SQLite; prod primary is 2 lower).
-SUBMIT_BUDGET = 9
+#: POST /onboarding/<action>/ that mails the link (SQLite; prod primary is 3 lower).
+SUBMIT_BUDGET = 8
 SUBMIT_CACHE_BUDGET = 0
+#: POST /onboarding/sent/<uuid>/ resend (SQLite; warm prod primary is 3).
+RESEND_BUDGET = 12
+RESEND_TOTAL_BUDGET = 15
 #: POST /onboarding/<action>/ completing at once for a verified+confirmed member.
-SUBMIT_AT_ONCE_BUDGET = 14
-SUBMIT_AT_ONCE_TOTAL_BUDGET = 18
+SUBMIT_AT_ONCE_BUDGET = 10
+SUBMIT_AT_ONCE_TOTAL_BUDGET = 14
 SUBMIT_AT_ONCE_CACHE_BUDGET = 2
 #: POST /onboarding/confirm/<token>/ (SQLite; includes 2 cold operational-setting
-#: reads + SQLite BEGINs; prod primary is 3-4 lower on PostgreSQL).
+#: reads + SQLite BEGIN; prod primary is 3-4 lower on PostgreSQL).
 #: Post-commit batched member-home retirement (one ``delete_many``) plus
 #: learner-state stamp retirement (one ``set_many``) = 2 cache calls for an
 #: existing account, and 0 cache calls when the click creates the account.
-CONFIRM_COURSE_BUDGET = 20
-CONFIRM_COURSE_TOTAL_BUDGET = 23
+CONFIRM_COURSE_BUDGET = 17
+CONFIRM_COURSE_TOTAL_BUDGET = 20
 CONFIRM_COURSE_CACHE_BUDGET = 0
-CONFIRM_MEMBER_BUDGET = 15
-CONFIRM_MEMBER_TOTAL_BUDGET = 19
+CONFIRM_MEMBER_BUDGET = 13
+CONFIRM_MEMBER_TOTAL_BUDGET = 17
 CONFIRM_MEMBER_CACHE_BUDGET = 2
-CONFIRM_EXISTING_VISITOR_BUDGET = 16
-CONFIRM_EXISTING_VISITOR_TOTAL_BUDGET = 19
+CONFIRM_EXISTING_VISITOR_BUDGET = 14
+CONFIRM_EXISTING_VISITOR_TOTAL_BUDGET = 17
 CONFIRM_EXISTING_VISITOR_CACHE_BUDGET = 2
-CONFIRM_SLACK_BUDGET = 23
+CONFIRM_SLACK_BUDGET = 21
 CONFIRM_SLACK_CACHE_BUDGET = 0
-CONFIRM_SLACK_MEMBER_BUDGET = 17
+CONFIRM_SLACK_MEMBER_BUDGET = 16
 CONFIRM_SLACK_MEMBER_CACHE_BUDGET = 2
 
 
@@ -231,16 +234,20 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
         self.assertLessEqual(len(routed.primary), CONFIRM_COURSE_BUDGET, routed.describe())
         self.assertLessEqual(len(routed.statements), CONFIRM_COURSE_TOTAL_BUDGET, routed.describe())
         self.assertLessEqual(calls.total, CONFIRM_COURSE_CACHE_BUDGET, repr(calls))
-        # Newsletter consent is folded into the new User INSERT (no follow-up UPDATE).
-        user_updates = [
-            sql
-            for sql in routed.primary
-            if sql.startswith('UPDATE "accounts_user"') and "newsletter_subscribed" in sql
-        ]
+        # Newsletter consent and initial last_login are folded into the new
+        # User INSERT (no follow-up UPDATE on accounts_user).
+        user_updates = [sql for sql in routed.primary if sql.startswith('UPDATE "accounts_user"')]
         self.assertEqual(user_updates, [], routed.describe())
+        # Registration and newsletter jobs are coalesced into one INSERT in one
+        # transaction (no second BEGIN/COMMIT transaction).
+        job_inserts = [sql for sql in routed.primary if '"cb_jobs_jobintent"' in sql]
+        self.assertEqual(len(job_inserts), 1, routed.describe())
+        begins = [sql for sql in routed.primary if sql.strip().upper() == "BEGIN"]
+        self.assertEqual(len(begins), 1, routed.describe())
         registration = CourseRegistration.objects.get(email_normalized=email)
         self.assertTrue(registration.email_confirmed)
         assert registration.user is not None
+        self.assertIsNotNone(registration.user.last_login)
         self.assertTrue(registration.user.newsletter_subscribed)
         self.assertEqual(
             LearnerProfile.objects.get(user=registration.user).about_me, ANSWERS["about_me"]
@@ -352,3 +359,31 @@ class OnboardingCostTests(_OnboardingCostHarness, TransactionTestCase):
         self.assertEqual(replay.status_code, 302)
         self.assertEqual(replay_routed.primary, [], replay_routed.describe())
         self.assertEqual(replay_calls.total, 0, repr(replay_calls))
+
+    def test_sent_resend_cost_and_no_mail_preselect(self) -> None:
+        from onboarding.models import PendingIntent
+
+        email = _address("resend-cost")
+        client = Client()
+        self.course_submit(client, email)
+        intent = PendingIntent.objects.get(email_normalized=email)
+        PendingIntent.objects.filter(pk=intent.pk).update(
+            last_sent_at=timezone.now() - timedelta(seconds=120)
+        )
+        client.cookies.pop("_dtc_rw", None)
+        response, routed, _calls = self.routed(
+            client, reverse("onboarding:sent", args=[intent.public_id]), {}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(routed.primary), RESEND_BUDGET, routed.describe())
+        self.assertLessEqual(len(routed.statements), RESEND_TOTAL_BUDGET, routed.describe())
+        # Session and initial intent lookup read the standby; no pre-SELECT on
+        # cb_mail_emaildelivery and no post-write refresh_from_db().
+        self.assertFalse(
+            [sql for sql in routed.primary if 'SELECT "cb_mail_emaildelivery"' in sql],
+            routed.describe(),
+        )
+        primary_intent_reads = [
+            sql for sql in routed.primary if sql.startswith('SELECT "onboarding_pendingintent"')
+        ]
+        self.assertEqual(len(primary_intent_reads), 1, routed.describe())

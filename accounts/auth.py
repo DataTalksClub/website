@@ -1305,6 +1305,13 @@ def update_last_login(
     as before.
     """
 
+    if getattr(user, "_dtc_last_login_written", False):
+        # Just inserted in this request with ``last_login`` already populated
+        # (e.g. onboarding confirm creating and immediately signing in a new
+        # account): avoid a redundant UPDATE on ``accounts_user`` right after
+        # the INSERT.
+        delattr(user, "_dtc_last_login_written")
+        return
     last_login = getattr(user, "last_login", None)
     if (
         getattr(request, "_dtc_social_signin", False)

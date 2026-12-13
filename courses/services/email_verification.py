@@ -56,15 +56,43 @@ def normalized(email: str) -> str:
 
 
 def lock_address(email: str) -> EmailVerification:
-    """The address's row, locked for this transaction (created when missing)."""
+    """The address's row, locked for this transaction (created when missing).
+
+    One statement (``INSERT ... ON CONFLICT DO UPDATE ... RETURNING``), matching
+    :func:`claim`: creates the row if missing, or takes the same row lock on
+    the existing row without a second round trip.
+    """
+
+    from django.db import connection
 
     email = normalized(email)
-    # Two statements whatever the state: the insert is a no-op for a known
-    # address and waits out a concurrent first insert; the read then locks.
-    EmailVerification.objects.bulk_create(
-        [EmailVerification(email_normalized=email)], ignore_conflicts=True
+    now = timezone.now()
+    ops = connection.ops
+    table = ops.quote_name(EmailVerification._meta.db_table)
+    stamped = ops.adapt_datetimefield_value(now)
+    upsert = (
+        f"INSERT INTO {table} "
+        "(email_normalized, requested_at, confirmed_at, confirmed_by, created_at, updated_at) "
+        "VALUES (%s, NULL, NULL, '', %s, %s) "
+        "ON CONFLICT (email_normalized) DO UPDATE SET "
+        f"email_normalized = {table}.email_normalized "
+        "RETURNING id, requested_at, confirmed_at, confirmed_by, created_at, updated_at"
     )
-    return EmailVerification.objects.select_for_update().get(email_normalized=email)
+    with connection.cursor() as cursor:
+        cursor.execute(upsert, [email, stamped, stamped])
+        pk, requested_at, confirmed_at, confirmed_by, created_at, updated_at = cursor.fetchone()
+    row = EmailVerification(
+        id=pk,
+        email_normalized=email,
+        requested_at=_aware(requested_at),
+        confirmed_at=_aware(confirmed_at),
+        confirmed_by=confirmed_by or "",
+        created_at=_aware(created_at),
+        updated_at=_aware(updated_at),
+    )
+    row._state.adding = False
+    row._state.db = "default"
+    return row
 
 
 def is_confirmed(email: str) -> bool:

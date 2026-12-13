@@ -154,6 +154,8 @@ class MemberState:
     #: registration transaction.
     has_social: bool = False
     has_enrollments: bool = False
+    has_user_registrations: bool = True
+    has_email_registrations: bool = True
     has_slack_application: bool = False
     has_completed_slack_intent: bool = False
 
@@ -204,12 +206,13 @@ def member_state(user: Any) -> MemberState:
     from allauth.socialaccount.models import SocialAccount
     from django.contrib.auth import get_user_model
 
-    from courses.models.cohort import Enrollment
+    from courses.models.cohort import CourseRegistration, Enrollment
     from courses.models.email_verification import EmailVerification
     from courses.models.learner_profile import LearnerProfile
     from slack_access.models import Application
 
     email = user.email.strip()
+    email_norm = normalized(email)
     row = (
         get_user_model()
         .objects.filter(pk=user.pk)
@@ -222,7 +225,7 @@ def member_state(user: Any) -> MemberState:
             ),
             _ob_confirmed=Exists(
                 EmailVerification.objects.filter(
-                    email_normalized=normalized(email), confirmed_at__isnull=False
+                    email_normalized=email_norm, confirmed_at__isnull=False
                 )
             ),
             _ob_social=Exists(
@@ -230,6 +233,12 @@ def member_state(user: Any) -> MemberState:
             ),
             _ob_enrolled=Exists(
                 Enrollment.objects.filter(student_id=OuterRef("pk")),
+            ),
+            _ob_user_reg=Exists(
+                CourseRegistration.objects.filter(user_id=OuterRef("pk")),
+            ),
+            _ob_email_reg=Exists(
+                CourseRegistration.objects.filter(email_normalized=email_norm),
             ),
             _ob_slack_app=Exists(
                 Application.objects.filter(user_id=OuterRef("pk")),
@@ -255,6 +264,8 @@ def member_state(user: Any) -> MemberState:
         profile=profile,
         has_social=bool(row._ob_social),
         has_enrollments=bool(row._ob_enrolled),
+        has_user_registrations=bool(row._ob_user_reg),
+        has_email_registrations=bool(row._ob_email_reg),
         has_slack_application=bool(row._ob_slack_app),
         has_completed_slack_intent=bool(row._ob_slack_pi),
     )
@@ -922,26 +933,59 @@ def _address_budget_left(email_normalized: str, now: datetime, *, exclude_pk: in
 def resend(intent: PendingIntent, now: datetime | None = None, *, from_link: bool = False) -> str:
     """Send a fresh link; return ``sent``, ``cooldown``, ``limit`` or ``done``."""
 
+    from core.mail_templates import published_version
+    from core.runtime_config import get_bool_setting
+
     now = now or timezone.now()
+    # Prime template version, dry-run flag, and handler description before the
+    # transaction so these configuration/catalog reads can still use the standby.
+    published_version(VERIFY_PURPOSE)
+    get_bool_setting("relay.transactional_dry_run")
+    action_title(intent)
+    since = now - timedelta(days=1)
     with transaction.atomic():
-        if from_link:
-            intent = _locked_link_intent(intent)
-        else:
-            current = PendingIntent.objects.select_for_update().filter(pk=intent.pk).first()
-            if current is None:
-                raise IntentError("invalid")
-            intent = current
-        if intent.completed_at is not None:
+        target_filter = (
+            Q(pk=intent.pk, token_hash=intent.token_hash) if from_link else Q(pk=intent.pk)
+        )
+        rows = list(
+            PendingIntent.objects.select_for_update()
+            .filter(email_normalized=intent.email_normalized)
+            .filter(target_filter | Q(last_sent_at__gte=since))
+            .order_by("pk")
+        )
+        current = next(
+            (
+                row
+                for row in rows
+                if row.pk == intent.pk and (not from_link or row.token_hash == intent.token_hash)
+            ),
+            None,
+        )
+        if current is None:
+            raise IntentError("invalid")
+        if current.completed_at is not None:
+            intent.completed_at = current.completed_at
             return DONE
-        if intent.send_count >= MAX_SENDS:
+        if current.send_count >= MAX_SENDS:
+            intent.send_count = current.send_count
             return LIMIT
-        if intent.last_sent_at and now - intent.last_sent_at < RESEND_COOLDOWN:
+        if current.last_sent_at and now - current.last_sent_at < RESEND_COOLDOWN:
+            intent.last_sent_at = current.last_sent_at
             return COOLDOWN
-        if not _address_budget_left(intent.email_normalized, now, exclude_pk=intent.pk):
+        recent_other = sum(
+            1
+            for row in rows
+            if row.pk != current.pk and row.last_sent_at is not None and row.last_sent_at >= since
+        )
+        if recent_other >= DAILY_ADDRESS_INTENTS:
             return LIMIT
-        token = _issue_token(intent, now)
-        intent.save()
-        _send_verify_mail(intent, token)
+        token = _issue_token(current, now)
+        current.save(update_fields=["token_hash", "expires_at", "send_count", "last_sent_at"])
+        _send_verify_mail(current, token)
+    intent.token_hash = current.token_hash
+    intent.expires_at = current.expires_at
+    intent.send_count = current.send_count
+    intent.last_sent_at = current.last_sent_at
     return SENT
 
 
@@ -1045,7 +1089,7 @@ def _mark_member_address_verified(user: Any, email: str) -> None:
 
 
 def _resolve_confirmed_email_account(
-    email: str, *, fold_newsletter: bool, now: datetime
+    email: str, *, fold_newsletter: bool, now: datetime, will_login: bool = False
 ) -> _ResolvedAccount:
     """Resolve or create the account for a proven address in minimal primary statements.
 
@@ -1163,7 +1207,11 @@ def _resolve_confirmed_email_account(
     new_user.set_unusable_password()
     if fold_newsletter:
         newsletter_consent._activate(new_user, now, NEWSLETTER_SOURCE)
+    if will_login:
+        new_user.last_login = now
     new_user.save()
+    if will_login:
+        new_user._dtc_last_login_written = True  # type: ignore[attr-defined]
     note_user_created_in_request(new_user.pk)
     EmailAddress.objects.create(user=new_user, email=norm, verified=True, primary=True)
     return _ResolvedAccount(
@@ -1176,7 +1224,12 @@ def _resolve_confirmed_email_account(
 
 
 def _resolve_account(
-    intent: PendingIntent, *, handler: ActionHandler, proven: bool, now: datetime
+    intent: PendingIntent,
+    *,
+    handler: ActionHandler,
+    proven: bool,
+    now: datetime,
+    will_login: bool = False,
 ) -> _ResolvedAccount:
     if intent.user_id is not None:
         user = intent.user
@@ -1192,7 +1245,11 @@ def _resolve_account(
             if hasattr(intent, "_ob_user_enrolled")
             else (state.has_enrollments if isinstance(state, MemberState) else True)
         )
-        has_user_regs = bool(getattr(intent, "_ob_user_reg", True))
+        has_user_regs = (
+            bool(getattr(intent, "_ob_user_reg", True))
+            if hasattr(intent, "_ob_user_reg")
+            else (state.has_user_registrations if isinstance(state, MemberState) else True)
+        )
         return _ResolvedAccount(
             user=user,
             created=False,
@@ -1204,7 +1261,10 @@ def _resolve_account(
         proven and intent.newsletter_consent and not handler.owns_newsletter_consent
     )
     return _resolve_confirmed_email_account(
-        intent.email_normalized, fold_newsletter=fold_newsletter, now=now
+        intent.email_normalized,
+        fold_newsletter=fold_newsletter,
+        now=now,
+        will_login=will_login,
     )
 
 
@@ -1378,7 +1438,11 @@ def _profile_and_registration_fastpaths(
 
 
 def complete_intent(
-    intent: PendingIntent, *, proven: bool = True, now: datetime | None = None
+    intent: PendingIntent,
+    *,
+    proven: bool = True,
+    now: datetime | None = None,
+    will_login: bool = False,
 ) -> Completion:
     """Run the requested action once; a repeat returns the first result.
 
@@ -1402,16 +1466,23 @@ def complete_intent(
             return Completion(intent, intent.user, False, True)
         if intent.expires_at <= now:
             raise IntentError("expired")
-        completion = _complete(intent, handler, proven=proven, now=now)
+        completion = _complete(intent, handler, proven=proven, now=now, will_login=will_login)
     if not completion.created_account:
         _flush_cache_batch()
     return completion
 
 
 def _complete(
-    intent: PendingIntent, handler: ActionHandler, *, proven: bool, now: datetime
+    intent: PendingIntent,
+    handler: ActionHandler,
+    *,
+    proven: bool,
+    now: datetime,
+    will_login: bool = False,
 ) -> Completion:
     """Complete an intent this transaction holds (locked, or created in it)."""
+
+    from courses.services.registration_flow import batch_job_intents
 
     if intent.user_id is not None:
         bound_user = intent.user
@@ -1420,71 +1491,80 @@ def _complete(
     _begin_cache_batch()
     cascaded_registrations = False
     try:
-        if proven:
-            cascaded = _confirm_address(intent, now)
-            cascaded_registrations = bool(cascaded.get("registrations") or cascaded.get("pendings"))
-            # The address row is locked by this transaction now; the handler
-            # does not lock it again.
-            intent.verified_at = now
-        else:
-            intent.verified_at = None
-        suppress_token = _suppress_all_cache.set(True)
-        try:
-            resolved = _resolve_account(intent, handler=handler, proven=proven, now=now)
-        finally:
-            _suppress_all_cache.reset(suppress_token)
-        user = resolved.user
-        created = resolved.created
-        if created:
-            _mark_new_user_skip(user.pk)
-            _note_new_account(user)
-        _apply_newsletter(
-            user,
-            intent,
-            handler,
-            proven=proven,
-            now=now,
-            newsletter_folded=resolved.newsletter_folded,
-        )
-        known_zero_regs = bool(
-            proven
-            and hasattr(intent, "_ob_email_reg")
-            and not getattr(intent, "_ob_email_reg", True)
-            and not resolved.has_user_registrations
-            and not cascaded_registrations
-            and normalized(getattr(user, "email", "") or "") == intent.email_normalized
-        )
-        with _profile_and_registration_fastpaths(
-            user,
-            created=created,
-            has_enrollments=resolved.has_enrollments,
-            seed_empty_registrations=known_zero_regs,
-        ):
-            result = handler.complete(user, intent)
-            _save_profile_step(user, intent)
-        intent.user = user
-        intent.completed_at = now
-        intent.result_url = result.url[:500]
-        intent.result_message = result.message[:500]
-        intent.entrance = {}
-        intent.answers = {}
-        if intent.pk is None:
-            intent.save()
-        else:
-            intent.save(
-                update_fields=[
-                    "user",
-                    "completed_at",
-                    "verified_at",
-                    "result_url",
-                    "result_message",
-                    "entrance",
-                    "answers",
-                ]
+        with batch_job_intents():
+            if proven:
+                cascaded = _confirm_address(intent, now)
+                cascaded_registrations = bool(
+                    cascaded.get("registrations") or cascaded.get("pendings")
+                )
+                # The address row is locked by this transaction now; the handler
+                # does not lock it again.
+                intent.verified_at = now
+            else:
+                intent.verified_at = None
+            suppress_token = _suppress_all_cache.set(True)
+            try:
+                resolved = _resolve_account(
+                    intent, handler=handler, proven=proven, now=now, will_login=will_login
+                )
+            finally:
+                _suppress_all_cache.reset(suppress_token)
+            user = resolved.user
+            created = resolved.created
+            if created:
+                _mark_new_user_skip(user.pk)
+                _note_new_account(user)
+            _apply_newsletter(
+                user,
+                intent,
+                handler,
+                proven=proven,
+                now=now,
+                newsletter_folded=resolved.newsletter_folded,
             )
-        run_partner_hooks(user, intent)
-        if result.followup:
-            _send_followup(intent)
+            member = getattr(user, _MEMBER_STATE_ATTR, None)
+            no_email_regs = (
+                (hasattr(intent, "_ob_email_reg") and not getattr(intent, "_ob_email_reg", True))
+                if proven
+                else (isinstance(member, MemberState) and not member.has_email_registrations)
+            )
+            known_zero_regs = bool(
+                no_email_regs
+                and not resolved.has_user_registrations
+                and not cascaded_registrations
+                and normalized(getattr(user, "email", "") or "") == intent.email_normalized
+            )
+            with _profile_and_registration_fastpaths(
+                user,
+                created=created,
+                has_enrollments=resolved.has_enrollments,
+                seed_empty_registrations=known_zero_regs,
+            ):
+                result = handler.complete(user, intent)
+                _save_profile_step(user, intent)
+            intent.user = user
+            intent.completed_at = now
+            intent.result_url = result.url[:500]
+            intent.result_message = result.message[:500]
+            intent.entrance = {}
+            intent.answers = {}
+            if intent.pk is None:
+                intent.save()
+            else:
+                intent.save(
+                    update_fields=[
+                        "user",
+                        "completed_at",
+                        "verified_at",
+                        "result_url",
+                        "result_message",
+                        "entrance",
+                        "answers",
+                    ]
+                )
+            run_partner_hooks(user, intent)
+            if result.followup:
+                _send_followup(intent)
     except Exception:
         _discard_cache_batch()
         raise

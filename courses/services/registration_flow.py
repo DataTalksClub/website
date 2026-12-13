@@ -29,9 +29,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import secrets
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
+from typing import Any
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -303,7 +307,111 @@ def dispatch_registration_created(registration, kind: str, generation: str = "")
         transaction.on_commit(partial(_send_created_effects, registration, kind, generation))
 
 
-def insert_job_intent_once(handler: str, key: str, payload: dict, *, max_attempts: int) -> bool:
+@dataclass
+class _PendingJobIntent:
+    intent: Any
+    after_submit: Callable[[], None] | None = None
+
+
+_job_intent_batch: ContextVar[list[_PendingJobIntent] | None] = ContextVar(
+    "courses.registration_flow.job_intent_batch", default=None
+)
+
+
+@contextmanager
+def batch_job_intents() -> Iterator[None]:
+    """Coalesce ``insert_job_intent_once`` writes inside one transaction into one SQL INSERT.
+
+    Must wrap work inside an active ``transaction.atomic()`` block.  Nested
+    calls share the outer batch so the single multi-row ``INSERT ... ON
+    CONFLICT DO NOTHING RETURNING`` runs right before the outer block exits.
+    """
+
+    existing = _job_intent_batch.get()
+    if existing is not None:
+        yield
+        return
+    batch: list[_PendingJobIntent] = []
+    token = _job_intent_batch.set(batch)
+    try:
+        yield
+        if batch:
+            _flush_job_intent_batch(batch)
+    finally:
+        _job_intent_batch.reset(token)
+
+
+def _flush_job_intent_batch(batch: list[_PendingJobIntent], *, using: str = "default") -> None:
+    from community_base.jobs.dispatch import DispatchConflict, _best_effort_submit
+    from community_base.jobs.models import JobIntent
+    from django.db import connections
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    intents = [item.intent for item in batch]
+    query = InsertQuery(JobIntent, on_conflict=OnConflict.IGNORE)
+    query.insert_values(JobIntent._meta.concrete_fields, intents)
+    connection = connections[using]
+    ((sql, params),) = query.get_compiler(using=using).as_sql()
+    pk_col = connection.ops.quote_name(JobIntent._meta.pk.column)
+    key_col = connection.ops.quote_name(JobIntent._meta.get_field("key_hash").column)
+    sql = f"{sql} RETURNING {pk_col}, {key_col}"
+    with connection.cursor() as cursor:
+        cursor.execute(sql, params)
+        returned_keys = {row[1] for row in cursor.fetchall()}
+
+    created_ids: list[object] = []
+    after_submits: list[Callable[[], None]] = []
+    missing_items: list[_PendingJobIntent] = []
+    for item in batch:
+        key_hash = item.intent.key_hash
+        if key_hash in returned_keys:
+            created_ids.append(item.intent.id)
+            if item.after_submit is not None:
+                after_submits.append(item.after_submit)
+        else:
+            missing_items.append(item)
+
+    if missing_items:
+        existing_by_key = {
+            row.key_hash: row
+            for row in JobIntent.objects.using(using).filter(
+                key_hash__in=[item.intent.key_hash for item in missing_items]
+            )
+        }
+        for item in missing_items:
+            intent = item.intent
+            existing = existing_by_key.get(intent.key_hash)
+            if existing is None:
+                continue
+            immutable = (existing.handler, existing.payload_hash, existing.max_attempts)
+            supplied = (
+                intent.handler,
+                intent.payload_hash,
+                intent.max_attempts,
+            )
+            if immutable != supplied:
+                raise DispatchConflict("deduplication key conflicts with an existing durable job")
+
+    if created_ids or after_submits:
+
+        def _submit_all() -> None:
+            for intent_id in created_ids:
+                _best_effort_submit(intent_id)
+            for callback in after_submits:
+                callback()
+
+        transaction.on_commit(_submit_all, using=using, robust=True)
+
+
+def insert_job_intent_once(
+    handler: str,
+    key: str,
+    payload: dict,
+    *,
+    max_attempts: int,
+    after_submit: Callable[[], None] | None = None,
+) -> bool:
     """``community_base.jobs.dispatch_after_commit`` in one primary statement.
 
     The stock dispatch spends six on the primary (a savepoint, a
@@ -314,6 +422,10 @@ def insert_job_intent_once(handler: str, key: str, payload: dict, *, max_attempt
     existing intent stands, and a key reused with a different handler,
     payload or attempt limit raises ``DispatchConflict``.  Returns whether
     this call wrote the intent.
+
+    When called inside :func:`batch_job_intents`, validated intents are
+    coalesced into one multi-row ``INSERT ... ON CONFLICT DO NOTHING
+    RETURNING`` right before the transaction commits.
 
     No savepoint: the caller's transaction is the registration's, so an
     intent the database refuses rolls the registration back with it rather
@@ -352,6 +464,22 @@ def insert_job_intent_once(handler: str, key: str, payload: dict, *, max_attempt
         available_at=timezone.now(),
         correlation_id=current_context().correlation_id or "",
     )
+    batch = _job_intent_batch.get()
+    if batch is not None:
+        for prior in batch:
+            if prior.intent.key_hash == intent.key_hash:
+                immutable = (
+                    prior.intent.handler,
+                    prior.intent.payload_hash,
+                    prior.intent.max_attempts,
+                )
+                if immutable != (intent.handler, intent.payload_hash, intent.max_attempts):
+                    raise DispatchConflict(
+                        "deduplication key conflicts with an existing durable job"
+                    )
+                return False
+        batch.append(_PendingJobIntent(intent=intent, after_submit=after_submit))
+        return True
     query = InsertQuery(JobIntent, on_conflict=OnConflict.IGNORE)
     query.insert_values(JobIntent._meta.concrete_fields, [intent])
     connection = connections[using]
@@ -367,7 +495,13 @@ def insert_job_intent_once(handler: str, key: str, payload: dict, *, max_attempt
             raise DispatchConflict("deduplication key conflicts with an existing durable job")
         return False
     intent_id = intent.id
-    transaction.on_commit(lambda: _best_effort_submit(intent_id), using=using, robust=True)
+
+    def _submit_one() -> None:
+        _best_effort_submit(intent_id)
+        if after_submit is not None:
+            after_submit()
+
+    transaction.on_commit(_submit_one, using=using, robust=True)
     return True
 
 
@@ -1100,6 +1234,7 @@ def register_confirmed_address(
     send_registered: bool = True,
     apply_newsletter: bool = True,
     profile_step: dict | None = None,
+    source: str = "",
 ) -> Completion:
     """Register ``user`` on ``campaign`` for an address a click just confirmed.
 
@@ -1143,7 +1278,9 @@ def register_confirmed_address(
     else:
         created_registration = registration is None
     if registration is None:
-        registration = _build_registration(campaign, user, email, payload, newsletter_ticked)
+        registration = _build_registration(
+            campaign, user, email, payload, newsletter_ticked, source=source
+        )
         registration.email_confirmed = True
         registration.email_confirmation_confirmed_at = now
         # The email, the contacts push and the public-count mark ride in
@@ -1178,7 +1315,9 @@ def _apply_payload(registration: CourseRegistration, payload: dict) -> None:
             setattr(registration, key, payload[key])
 
 
-def _build_registration(campaign, user, email, payload, newsletter_ticked) -> CourseRegistration:
+def _build_registration(
+    campaign, user, email, payload, newsletter_ticked, *, source: str = ""
+) -> CourseRegistration:
     from courses.models.learner_profile import learner_profile_for
 
     profile = learner_profile_for(user)
@@ -1212,4 +1351,6 @@ def _build_registration(campaign, user, email, payload, newsletter_ticked) -> Co
     _apply_payload(registration, payload)
     if "rollover" in payload:
         registration.rollover = payload["rollover"] is True
+    if source:
+        registration.source = source
     return registration
