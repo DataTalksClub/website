@@ -1,12 +1,21 @@
-"""Database-backed per-identity admission for Slack website mutations."""
+"""Per-identity admission for Slack website mutations.
+
+Uses an atomic Redis Lua fixed-window counter on ``CACHES["default"]`` when
+Redis is configured (0 primary-DB round trips), with a fail-closed fallback to
+the PostgreSQL ``ActionBucket`` upsert when Redis is unavailable or not
+configured (including tests and explicit ``now`` callers).
+"""
 
 import hashlib
+import logging
 import math
 from datetime import UTC, timedelta
 from functools import wraps
+from typing import Any
 
 from community_base.jobs import schedule
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
+from django.core.cache import caches
 from django.db import DatabaseError, connection, router
 from django.http import HttpResponse
 from django.utils import timezone
@@ -16,12 +25,74 @@ from core.db_router import _wrote_in_request
 
 from .models import ActionBucket
 
+logger = logging.getLogger(__name__)
+
 LIMIT = 30
 WINDOW_SECONDS = 60
 #: Counters idle this long are purged by the worker (``purge_expired``).
 RETENTION = timedelta(days=1)
 PURGE_HANDLER = "slack_access.rate-limit-purge"
 PURGE_SCHEDULE = "slack_access.rate-limit-purge"
+
+#: Atomic fixed-window counter matching ``ActionBucket`` semantics:
+#: a window older than ``WINDOW_SECONDS`` restarts at 1; a full window denies
+#: without extending ``started`` (``hits`` parks at ``LIMIT + 1``).
+_REDIS_ADMIT_SCRIPT = """
+local cur = tonumber(ARGV[1])
+local win = tonumber(ARGV[2])
+local lim = tonumber(ARGV[3])
+local ttl = tonumber(ARGV[4])
+local data = redis.call('HMGET', KEYS[1], 'started', 'hits')
+local started = tonumber(data[1])
+local hits = tonumber(data[2])
+if (not started) or (started <= cur - win) then
+  started = cur
+  hits = 1
+elseif hits >= lim then
+  hits = lim + 1
+else
+  hits = hits + 1
+end
+redis.call('HSET', KEYS[1], 'started', started, 'hits', hits)
+redis.call('EXPIRE', KEYS[1], ttl)
+return {hits, started}
+"""
+
+
+def _raw_redis_client_and_key(subject: str) -> tuple[Any, str] | None:
+    """Return ``(redis_client, namespaced_key)`` if ``CACHES["default"]`` is Redis-backed."""
+    backend = caches["default"]
+    get_client = getattr(getattr(backend, "_cache", None), "get_client", None)
+    if get_client is None:
+        return None
+    namespaced = backend.make_and_validate_key(f"slack-access:rl:{subject}")
+    return get_client(namespaced, write=True), namespaced
+
+
+def _admit_redis(subject: str, current) -> bool:
+    """Try atomic Redis admission. Return ``True`` if handled, ``False`` to fall back to DB."""
+    raw = _raw_redis_client_and_key(subject)
+    if raw is None:
+        return False
+    client, key = raw
+    now_ms = int(current.timestamp() * 1000)
+    win_ms = WINDOW_SECONDS * 1000
+    try:
+        hits, started_ms = client.eval(
+            _REDIS_ADMIT_SCRIPT, 1, key, now_ms, win_ms, LIMIT, WINDOW_SECONDS + 5
+        )
+    except Exception:
+        logger.warning(
+            "slack_access.rate_limits redis admit failed; falling back to database",
+            exc_info=True,
+        )
+        return False
+    hits = int(hits)
+    started_ms = int(started_ms)
+    if hits > LIMIT:
+        remaining = (started_ms + win_ms - now_ms) / 1000.0
+        raise AdmissionDenied(math.ceil(remaining))
+    return True
 
 
 class AdmissionDenied(RuntimeError):
@@ -53,6 +124,8 @@ def admit(user_id, *, now=None):
 
     current = now or timezone.now()
     subject = hashlib.sha256(f"slack-access:user:{user_id}".encode()).hexdigest()
+    if now is None and _admit_redis(subject, current):
+        return
     ops = connection.ops
     table = ops.quote_name(ActionBucket._meta.db_table)
     expired_at = ops.adapt_datetimefield_value(current - timedelta(seconds=WINDOW_SECONDS))

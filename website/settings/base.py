@@ -331,6 +331,18 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # lagging read only costs extra work, never a duplicate request or a
         # missed membership.
         "slack",
+        # The private Slack access POSTs read the session, user and any
+        # pre-validation state from the standby before their first primary
+        # write; every mutation re-reads its row under the graph lock on the
+        # primary, so a lagging read costs work, never correctness
+        # (``slack_access.views.STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES`` plus
+        # ``community-slack-entry``, which dispatches POST ``/community/slack/``
+        # straight to ``slack_access.views.application``).
+        "community-slack-entry",
+        "slack-access:application",
+        "slack-access:vouch",
+        "slack-access:redeem",
+        "slack-access:invite",
         # The welcome profile POST reads the session, the member, the profile
         # row and the newsletter checks before its first write (the profile
         # upsert); a profile row the standby has not replayed yet collides on

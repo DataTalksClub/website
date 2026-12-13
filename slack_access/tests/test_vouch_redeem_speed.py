@@ -35,7 +35,10 @@ pins the route names the integration coordinator adds to
 by another worker).
 """
 
+from unittest.mock import MagicMock, patch
+
 from allauth.account.models import EmailAddress
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import connection
 from django.test import TestCase, override_settings
@@ -43,8 +46,8 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from slack_access import services
-from slack_access.models import Application, Membership, MonitorState, RosterMember
+from slack_access import rate_limits, services
+from slack_access.models import ActionBucket, Application, Membership, MonitorState, RosterMember
 from slack_access.views import STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES
 
 ENV_URL = "https://join.slack.com/t/synthetic-env/shared_invite/staff-canary"
@@ -224,9 +227,129 @@ class VouchRedeemSpeedTests(TestCase):
             response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Option 1: ask a member to vouch for you")
-        # session, user, the onboarding entry's request check, the request
-        # row with its evidence and ban flag, and the vouch-links fold reads.
-        self.assertLessEqual(len(ctx), 7, self._describe(ctx))
+        # Non-member pending GET skips current_member() and SharedLink reads via
+        # _own_application() EXISTS annotations.
+        self.assertFalse(
+            any(
+                q["sql"].startswith('SELECT "slack_access_membership".')
+                for q in ctx.captured_queries
+            ),
+            self._describe(ctx),
+        )
+        self.assertFalse(
+            any(
+                q["sql"].startswith('SELECT "slack_access_sharedlink".')
+                for q in ctx.captured_queries
+            ),
+            self._describe(ctx),
+        )
+        self.assertLessEqual(len(ctx), 5, self._describe(ctx))
+
+    def test_consented_pending_application_without_links_skips_sharedlink_query(self):
+        application = self._apply(sponsor=False)
+        Application.objects.filter(pk=application.pk).update(
+            vouch_profile_consented_at=timezone.now(),
+            shared_links_saved_at=timezone.now(),
+            vouch_display_name="Ada",
+            vouch_bio="Data engineer",
+        )
+        url = reverse("slack-access:application")
+        self.client.force_login(self.applicant)
+        self.client.get(url)  # Warms per-process caches.
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(
+            any(
+                q["sql"].startswith('SELECT "slack_access_sharedlink".')
+                for q in ctx.captured_queries
+            ),
+            self._describe(ctx),
+        )
+        self.assertLessEqual(len(ctx), 5, self._describe(ctx))
+
+    def test_application_post_actions_within_primary_round_trip_budget(self):
+        """With Redis rate limiting + standby pre-reads, each POST action runs <=5 primary SQL."""
+        url = reverse("slack-access:application")
+
+        # 1. action=redeem (4 primary statements: lock, locked app+standing+dest, update, decision)
+        application = self._apply(sponsor=False)
+        services.vouch(self.sponsor_user, application.vouch_key)
+        self.client.force_login(self.applicant)
+        self.client.get(url)
+        with (
+            patch.object(rate_limits, "_admit_redis", return_value=True),
+            CaptureQueriesContext(connection) as ctx,
+        ):
+            response = self.client.post(url, {"action": "redeem"})
+        self.assertRedirects(response, ENV_URL, fetch_redirect_response=False)
+        non_auth_sql = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if not q["sql"].startswith(("SAVEPOINT", "RELEASE", "BEGIN", "COMMIT"))
+            and '"django_session"' not in q["sql"]
+            and not q["sql"].startswith('SELECT "accounts_user".')
+        ]
+        self.assertLessEqual(len(non_auth_sql), 4, self._describe(ctx))
+
+        # 2. action=linkedin (4 primary SQL: lock, locked app+standing+evidence, update, decision)
+        li_user = _person("vr-li-budget")
+        services.apply(li_user)
+        self.client.force_login(li_user)
+        self.client.get(url)
+        with (
+            patch.object(rate_limits, "_admit_redis", return_value=True),
+            CaptureQueriesContext(connection) as ctx,
+        ):
+            response = self.client.post(
+                url,
+                {
+                    "action": "linkedin",
+                    "post_url": "https://www.linkedin.com/posts/ada_activity-1234567890",
+                    "profile_url": "https://www.linkedin.com/in/ada-lovelace/",
+                },
+            )
+        self.assertEqual(response.status_code, 302)
+        non_auth_sql = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if not q["sql"].startswith(("SAVEPOINT", "RELEASE", "BEGIN", "COMMIT"))
+            and '"django_session"' not in q["sql"]
+            and not q["sql"].startswith('SELECT "accounts_user".')
+        ]
+        self.assertLessEqual(len(non_auth_sql), 4, self._describe(ctx))
+
+    def test_rate_limit_redis_path_and_fail_closed_db_fallback(self):
+        fake_client = MagicMock()
+        # 1. Under limit -> admitted via Redis with 0 DB queries
+        fake_client.eval.return_value = [1, int(timezone.now().timestamp() * 1000)]
+        with (
+            patch.object(rate_limits, "_raw_redis_client_and_key", return_value=(fake_client, "k")),
+            self.assertNumQueries(0),
+        ):
+            rate_limits.admit(self.applicant.pk)
+        fake_client.eval.assert_called_once()
+
+        # 2. Over limit -> raises AdmissionDenied with Retry-After, 0 DB queries
+        now_ms = int(timezone.now().timestamp() * 1000)
+        fake_client.eval.return_value = [rate_limits.LIMIT + 1, now_ms - 10_000]
+        with (
+            patch.object(rate_limits, "_raw_redis_client_and_key", return_value=(fake_client, "k")),
+            self.assertNumQueries(0),
+            self.assertRaises(rate_limits.AdmissionDenied) as denied,
+        ):
+            rate_limits.admit(self.applicant.pk)
+        self.assertGreaterEqual(denied.exception.retry_after, 49)
+        self.assertLessEqual(denied.exception.retry_after, 51)
+
+        # 3. Redis error -> falls back to PostgreSQL ActionBucket upsert (fail-closed)
+        fake_client.eval.side_effect = RuntimeError("redis down")
+        with (
+            patch.object(rate_limits, "_raw_redis_client_and_key", return_value=(fake_client, "k")),
+            self.assertNumQueries(1),
+        ):
+            rate_limits.admit(self.applicant.pk)
+        self.assertEqual(ActionBucket.objects.count(), 1)
 
     def test_standby_handoff_names(self):
         self.assertEqual(
@@ -239,6 +362,9 @@ class VouchRedeemSpeedTests(TestCase):
                     "slack-access:invite",
                 }
             ),
+        )
+        self.assertTrue(
+            STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES <= settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES
         )
         application = self._apply(sponsor=False)
         for name in STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES:

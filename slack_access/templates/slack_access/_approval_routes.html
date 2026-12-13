@@ -1,4 +1,4 @@
-{% comment %}
+{% load slack_access_forms %}{% comment %}
   The two ways a pending request gets approved (#670): a Slack member vouches,
   or the applicant proves ownership of a verified LinkedIn profile. The post
   template is the owner's exact text, with the request's one-time code on the
@@ -75,7 +75,7 @@
     {% include "accessibility/error_summary.html" with form=linkedin_form %}
     <p class="fineprint"><span class="a11y-required" aria-hidden="true">*</span> Required fields.</p>
     <div class="cmp-form-fields">
-      {% for field in linkedin_form %}{% include "slack_access/_field.html" with field=field %}{% endfor %}
+      {% render_slack_fields linkedin_form %}
     </div>
     <div class="cmp-form-actions">
       {% if evidence.status == 'mismatched' %}

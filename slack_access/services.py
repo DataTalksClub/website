@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from typing import Any
 from urllib.parse import urlsplit
 
 from allauth.account.models import EmailAddress
@@ -10,7 +11,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.db import connection, transaction
-from django.db.models import Exists, OuterRef, Value
+from django.db.models import Exists, OuterRef, Subquery, Value
 from django.utils import timezone
 
 from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES, identity_state_eligible
@@ -228,14 +229,86 @@ def appealing(application):
     )
 
 
+def _locked_application_with_standing(
+    user,
+    *,
+    select_evidence=False,
+    include_destination=False,
+    include_present_member=False,
+    include_has_shared_links=False,
+):
+    """Lock the caller's ``Application`` with verified/banned standing folded in.
+
+    One primary round trip instead of separate ``_verified_unbanned(user)`` +
+    ``Application`` (+ ``LinkedInEvidence`` / ``InviteDestination``) queries.
+    """
+    email = normalize_account_email(getattr(user, "email", None))
+    qs = Application.objects.filter(user=user)
+    if select_evidence:
+        qs = qs.select_for_update(of=("self",)).select_related("linkedin_evidence")
+    else:
+        qs = qs.select_for_update()
+    annotations: dict[str, Any] = {
+        "_email_ok": (
+            Exists(
+                EmailAddress.objects.filter(
+                    user=OuterRef("user_id"), email__iexact=email, verified=True
+                )
+            )
+            if email is not None
+            else Value(False)
+        ),
+        "_banned_member": Exists(
+            Membership.objects.filter(user=OuterRef("user_id"), banned_at__isnull=False)
+        ),
+        "_bad_identity": Exists(
+            IdentityState.objects.filter(user=OuterRef("user_id")).exclude(
+                identity_state__in=IDENTITY_ELIGIBLE_STATES
+            )
+        ),
+    }
+    if include_destination:
+        annotations["_destination_ciphertext"] = Subquery(
+            InviteDestination.objects.filter(key="slack-invite").values("ciphertext")[:1]
+        )
+    if include_present_member:
+        annotations["_present_member"] = Exists(
+            Membership.objects.filter(user=OuterRef("user_id"), present=True)
+        )
+    if include_has_shared_links:
+        from .shared_links import shared_rows_for_outer_ref
+
+        annotations["_has_shared_links"] = Exists(shared_rows_for_outer_ref())
+    return qs.annotate(**annotations).first()
+
+
+def _check_annotated_standing(user, application, *, allow_banned=False):
+    """Verify standing from annotations on ``application``, falling back for exact errors."""
+    if (
+        application is not None
+        and user.is_active
+        and application._email_ok
+        and not application._bad_identity
+        and (
+            allow_banned
+            or (not application._banned_member and application.state != Application.State.BANNED)
+        )
+    ):
+        return
+    if allow_banned:
+        _verified(user)
+    else:
+        _verified_unbanned(user)
+
+
 def _evidence_application(user):
     """The caller's pending request, or one under an open join-flow appeal."""
 
-    application = Application.objects.select_for_update().filter(user=user).first()
+    application = _locked_application_with_standing(user, select_evidence=True)
     if appealing(application):
-        _verified(user)
+        _check_annotated_standing(user, application, allow_banned=True)
         return application
-    _verified_unbanned(user)
+    _check_annotated_standing(user, application, allow_banned=False)
     if application is None or application.state != Application.State.PENDING:
         raise PermissionDenied("Only a pending request can use LinkedIn verification.")
     return application
@@ -531,6 +604,11 @@ def _evidence(application, *, new=False):
     """The application's evidence row, created with its one-time code once."""
 
     if not new:
+        if Application.linkedin_evidence.is_cached(application):
+            try:
+                return application.linkedin_evidence
+            except LinkedInEvidence.DoesNotExist:
+                return _create_evidence(application)
         evidence = (
             LinkedInEvidence.objects.select_for_update().filter(application=application).first()
         )
@@ -686,16 +764,20 @@ def review_linkedin(user, application_id, *, outcome, issue="", confirmed=False)
 # whose lifecycle is managed in Slack and whose value lives in ``InviteDestination``.
 
 
-def _own_application_for_update(user):
-    _verified_unbanned(user)
-    application = Application.objects.select_for_update().filter(user=user).first()
+def _own_application_for_update(user, *, include_destination=False, include_present_member=False):
+    application = _locked_application_with_standing(
+        user,
+        include_destination=include_destination,
+        include_present_member=include_present_member,
+    )
+    _check_annotated_standing(user, application, allow_banned=False)
     if application is None:
         raise PermissionDenied("No Slack application exists.")
     return application
 
 
-def _approved_application(user):
-    application = _own_application_for_update(user)
+def _approved_application(user, *, include_destination=False):
+    application = _own_application_for_update(user, include_destination=include_destination)
     if application.state != Application.State.APPROVED:
         raise PermissionDenied("This invitation is unavailable or already used.")
     return application
@@ -704,12 +786,13 @@ def _approved_application(user):
 @transaction.atomic
 def request_manual_renewal(user):
     _lock()
-    application = _own_application_for_update(user)
+    application = _own_application_for_update(user, include_present_member=True)
     if application.awaiting_manual_renewal:
         return application
     if not application.can_request_manual_renewal:
         raise PermissionDenied("Only an expired, unused vouch invitation can enter manual review.")
-    moderator_decisions.require_not_joined(application)
+    if application.joined_at or application._present_member:
+        raise PermissionDenied("This applicant has already joined Slack.")
     application.state = Application.State.PENDING
     application.redirect_digest = ""
     application.save(update_fields=["state", "redirect_digest"])
@@ -748,7 +831,10 @@ def _consume(application, user, *, digest=None):
         or application.invite_status() != "active"
     ):
         raise PermissionDenied("This invitation is unavailable, expired or already used.")
-    target = destination()  # Fail closed, without consuming, when unconfigured.
+    if hasattr(application, "_destination_ciphertext"):
+        target = _resolve_destination(application._destination_ciphertext)
+    else:
+        target = destination()  # Fail closed, without consuming, when unconfigured.
     application.redirect_consumed_at = timezone.now()
     application.redirect_digest = ""
     application.save(update_fields=["redirect_consumed_at", "redirect_digest"])
@@ -761,7 +847,7 @@ def redeem(user, token):
     """Consume the emailed invite: approval, ban, identity and expiry rechecked."""
 
     _lock()
-    application = _approved_application(user)
+    application = _approved_application(user, include_destination=True)
     return _consume(application, user, digest=invite_digest(token))
 
 
@@ -770,7 +856,7 @@ def redeem_current(user):
     """Consume the same invite from the signed-in request page."""
 
     _lock()
-    return _consume(_approved_application(user), user)
+    return _consume(_approved_application(user, include_destination=True), user)
 
 
 # --- The upstream Slack destination -------------------------------------------
@@ -794,6 +880,19 @@ def _valid_destination(value):
         return False
 
 
+def _resolve_destination(ciphertext):
+    if ciphertext is not None:
+        try:
+            value = decrypt(ciphertext)
+        except ImproperlyConfigured:
+            value = ""
+    else:
+        value = getattr(settings, "SLACK_INVITE_URL", "")
+    if not _valid_destination(value):
+        raise ValueError("Slack invitation is not configured. Please contact the community team.")
+    return value
+
+
 def destination():
     """The upstream Slack invite, resolved only at the server boundary.
 
@@ -803,16 +902,7 @@ def destination():
     """
 
     stored = InviteDestination.objects.filter(key="slack-invite").first()
-    if stored is not None:
-        try:
-            value = decrypt(stored.ciphertext)
-        except ImproperlyConfigured:
-            value = ""
-    else:
-        value = getattr(settings, "SLACK_INVITE_URL", "")
-    if not _valid_destination(value):
-        raise ValueError("Slack invitation is not configured. Please contact the community team.")
-    return value
+    return _resolve_destination(stored.ciphertext if stored is not None else None)
 
 
 def destination_status():

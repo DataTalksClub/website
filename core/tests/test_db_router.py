@@ -311,6 +311,41 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
                 self.assertEqual(observed, ["replica", "default"])
                 self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374D848")
 
+    def test_slack_access_posts_read_replica_until_their_first_write(self) -> None:
+        """Private Slack access POST routes read the standby before their first primary write."""
+        from django.conf import settings
+
+        from slack_access.views import STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES
+
+        self.assertTrue(
+            STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES <= settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES
+        )
+        for path in (
+            "/community/slack/",
+            "/community/slack/vouch/00000000-0000-0000-0000-000000000001/",
+            "/community/slack/redeem/sample-token/",
+            "/community/slack/invite/",
+        ):
+            with self.subTest(path=path):
+                observed: list[str] = []
+
+                def view(_request, observed=observed):
+                    observed.append(self.router.db_for_read(object))
+                    _execute_on_primary(
+                        'UPDATE "slack_access_application" SET "redirect_digest" = %s'
+                    )
+                    observed.append(self.router.db_for_read(object))
+                    return HttpResponse("", status=302)
+
+                with (
+                    override_settings(DATABASES=_databases_with_replica()),
+                    mock.patch.object(db_router, "primary_wal_lsn", return_value="16/B374D848"),
+                ):
+                    response = ReadReplicaMiddleware(view)(self.factory.post(path))
+
+                self.assertEqual(observed, ["replica", "default"])
+                self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374D848")
+
     def test_homework_step_post_after_a_write_waits_for_the_standby(self) -> None:
         for cookie, replayed, expected in (
             ("16-B374D848", True, ["replica"]),

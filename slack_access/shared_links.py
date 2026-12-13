@@ -9,7 +9,8 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.validators import URLValidator
-from django.db import transaction
+from django.db import router, transaction
+from django.db.models import OuterRef
 from django.utils import timezone
 
 from accounts.profile_links import clean_x_url
@@ -158,8 +159,15 @@ def _shared_rows(application: Application):
     return SharedLink.objects.filter(application=application, kind__in=_LINK_FIELDS.values())
 
 
+def shared_rows_for_outer_ref():
+    """Subquery queryset for ``Exists(...)`` on an ``Application`` query."""
+    return SharedLink.objects.filter(application_id=OuterRef("pk"), kind__in=_LINK_FIELDS.values())
+
+
 def listed(application: Application) -> list[dict[str, str]]:
-    if application.shared_links_saved_at is None:
+    if application.shared_links_saved_at is None or not getattr(
+        application, "_has_shared_links", True
+    ):
         return []
     rows = _shared_rows(application)
     if application.vouch_profile_consented_at is None:
@@ -195,7 +203,12 @@ def initial(application: Application, user: Any) -> dict[str, str]:
         if links := listed(application):
             values["linkedin_url"] = links[0]["url"]
         return values
-    urls = dict(_shared_rows(application).values_list("kind", "url"))
+    if application.shared_links_saved_at is None or not getattr(
+        application, "_has_shared_links", True
+    ):
+        urls: dict[str, str] = {}
+    else:
+        urls = dict(_shared_rows(application).values_list("kind", "url"))
     return {
         "display_name": application.vouch_display_name,
         "about_me": application.vouch_bio,
@@ -216,8 +229,8 @@ def _write_links(
         except ValueError:
             continue
         links.append(SharedLink(application=application, kind=kind, url=url))
-    if replace_existing:
-        _shared_rows(application).delete()
+    if replace_existing and getattr(application, "_has_shared_links", True):
+        _shared_rows(application)._raw_delete(router.db_for_write(SharedLink))
     if links:
         SharedLink.objects.bulk_create(links)
     return len(links)
@@ -253,13 +266,14 @@ def save(user: Any, values: Mapping[str, Any]) -> int:
         raise PermissionDenied("Confirm which profile information members can see.")
     with transaction.atomic():
         services._lock()
-        application = Application.objects.select_for_update().filter(user=user).first()
+        application = services._locked_application_with_standing(
+            user, include_has_shared_links=True
+        )
         if application is None or not awaiting(application):
             raise PermissionDenied("This request no longer shows a profile to members.")
-        if application.state == Application.State.PENDING:
-            services._verified_unbanned(user)
-        else:
-            services._verified(user)
+        services._check_annotated_standing(
+            user, application, allow_banned=application.state != Application.State.PENDING
+        )
         # An empty slot in the sharing editor removes it from the request.
         # A previously private link can also have an empty slot here.
         request_details.save_profile(

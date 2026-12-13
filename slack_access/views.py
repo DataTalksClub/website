@@ -60,15 +60,13 @@ def _invite_sponsor(token):
         raise PermissionDenied("This member invitation is unavailable.") from None
 
 
-#: Standby-safe pre-write reads, for the integration coordinator. GETs on
-#: these routes already read from the standby via the replica middleware;
-#: POST render reads after the rate-counter write ride it via
-#: ``caught_up_replica_reads`` in this module. Adding these names to
-#: ``DB_REPLICA_UNTIL_WRITE_URL_NAMES`` (``website/settings/base.py``, owned
-#: by another worker) only moves *unauthenticated* POST pre-reads, because
-#: ``business_rate.admit`` writes before the view runs and pins authenticated
-#: POSTs to the primary by design; every mutation re-reads its row under the
-#: graph lock on the primary, so a lagging read costs work, never correctness.
+#: Standby-safe pre-write reads, mirrored in ``DB_REPLICA_UNTIL_WRITE_URL_NAMES``
+#: (``website/settings/base.py``). GETs on these routes already read from the
+#: standby via the replica middleware, and POST pre-write reads (session, user,
+#: pre-validation reads) ride the standby until the first primary write;
+#: post-write renders ride it via ``caught_up_replica_reads`` in this module.
+#: Every mutation re-reads its row under the graph lock on the primary, so a
+#: lagging read costs work, never correctness.
 STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES = frozenset(
     {
         "slack-access:vouch",
@@ -147,14 +145,15 @@ def application(request):
 
 
 def _own_application(user):
-    """The caller's request, with its evidence row and banned-member flag.
+    """The caller's request, with its evidence row and membership/link flags.
 
     One statement: the LinkedIn evidence rides a ``LEFT OUTER JOIN`` (the
-    render would otherwise re-read it by application id) and the
-    website-ban check rides an ``EXISTS`` subquery (the render's
-    ``suspended`` flag would otherwise cost a second round trip). Callers
-    that only mutate (redeem, reissue) re-read under the graph lock anyway,
-    so the wider row costs them nothing extra.
+    render would otherwise re-read it by application id), the website-ban
+    check rides an ``EXISTS`` subquery, ``_has_present_membership`` lets the
+    render skip ``current_member()`` for non-members, and ``_has_shared_links``
+    lets ``shared_links.initial()`` skip reading ``SharedLink`` when the
+    request has none. Callers that only mutate (redeem, reissue) re-read under
+    the graph lock anyway, so the wider row costs them nothing extra.
     """
 
     return (
@@ -163,7 +162,16 @@ def _own_application(user):
         .annotate(
             _banned_member=Exists(
                 Membership.objects.filter(user=OuterRef("user_id"), banned_at__isnull=False)
-            )
+            ),
+            _has_present_membership=Exists(
+                Membership.objects.filter(
+                    user=OuterRef("user_id"),
+                    present=True,
+                    banned_at__isnull=True,
+                    suspension="",
+                )
+            ),
+            _has_shared_links=Exists(shared_links.shared_rows_for_outer_ref()),
         )
         .first()
     )
@@ -229,9 +237,11 @@ def _application_render(
     # workspace access instead of a questionnaire or the approval routes. A
     # declined, revoked, approved or joined request keeps its own page. Read
     # only: the request, the roster and the graph stay as they are.
-    if (current is None or current.state == Application.State.PENDING) and current_member(
-        request.user
-    ) is not None:
+    if (
+        (current is None or current.state == Application.State.PENDING)
+        and (current is None or getattr(current, "_has_present_membership", True))
+        and current_member(request.user) is not None
+    ):
         return render(
             request,
             "slack_access/already_member.html",

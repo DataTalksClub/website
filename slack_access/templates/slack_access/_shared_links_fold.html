@@ -1,4 +1,4 @@
-{% if links_form %}
+{% load slack_access_forms %}{% if links_form %}
   <details
     class="faq-fold"
     id="vouch-links"
@@ -22,9 +22,7 @@
       {% endif %}
       {% include "accessibility/error_summary.html" with form=links_form error_only_field="public_profile_consent" %}
       <div class="cmp-form-fields">
-        {% for field in links_form %}
-          {% include "onboarding/_field.html" with field=field %}
-        {% endfor %}
+        {% render_slack_fields links_form inline_checkbox=True %}
       </div>
       <div class="cmp-form-actions">
         {% include "core/_button.html" with tag="button" type="submit" label="Save vouch profile" variant="secondary" %}
