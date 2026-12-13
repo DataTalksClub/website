@@ -10,12 +10,16 @@
 # the request line carries the route template, not the concrete path.
 #
 # Usage, from any box with SSH to contabo-a:
-#   ssh contabo-a 'bash -s' < scripts/ops/response_times.sh [hourly|auth|split|paths] [window]
+#   ssh contabo-a 'bash -s' < scripts/ops/response_times.sh [hourly|auth|split|paths|pcache] [window]
 #   hourly  p50/p95/p99 + request count per hour         (default, window 24h)
 #   auth    the same, split by authenticated=true|false per hour
 #   split   p50/p95/p99 + count by authenticated over the whole window (window 1h);
 #           the hourly response-time report uses: split 1h
 #   paths   the 25 routes with the most total server time (window 1h)
+#   pcache  anonymous traffic (authenticated=false) per hour and pcache value:
+#           request count + p50/p95/p99, so hit vs miss ratio and latency come
+#           from one table (window 24h).  Intake 758f25b5 AC3 uses pcache 24h
+#           windows before and after the shared-cache cutover.
 # Output: one JSON object per row (VictoriaLogs jsonl).
 set -euo pipefail
 MODE=${1:-hourly}
@@ -46,6 +50,12 @@ case "$MODE" in
     Q="_time:${WINDOW:-1h} $BASE
 | stats by (method, path) count() requests, sum(ms) total_ms, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms
 | sort by (total_ms desc) | limit 25" ;;
-  *) echo "usage: response_times.sh [hourly|auth|split|paths] [window]" >&2; exit 64 ;;
+  pcache)
+    Q="_time:${WINDOW:-24h} $BASE $AUTHENTICATED
+| filter authenticated:in(false)
+| extract \" pcache=<pcache> \"
+| stats by (_time:1h, pcache) count() requests, quantile(0.5, ms) p50_ms, quantile(0.95, ms) p95_ms, quantile(0.99, ms) p99_ms
+| sort by (_time, pcache)" ;;
+  *) echo "usage: response_times.sh [hourly|auth|split|paths|pcache] [window]" >&2; exit 64 ;;
 esac
 curl -fsS "$VL" --data-urlencode "query=$Q"
