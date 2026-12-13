@@ -5,11 +5,13 @@ import signal
 import threading
 import time
 
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand
 from django.db import close_old_connections, connection
 
 from core import page_refresh_process
+from core.job_handoffs import poll_handoffs
 from core.safe_logging import safe_traceback
 from core.worker_healthcheck import touch_worker_heartbeat
 from core.worker_schedules import dispatch_due_schedules
@@ -40,18 +42,27 @@ class Command(BaseCommand):
         in_tick = False
         installed_handler = False
         previous_handler = None
+        stop_handoffs = threading.Event()
+        handoffs = None
         if threading.current_thread() is threading.main_thread():
             previous_handler = signal.getsignal(signal.SIGTERM)
 
             def _handle_sigterm(_signum, _frame):
                 nonlocal stop_requested
                 stop_requested = True
+                stop_handoffs.set()
                 if not in_tick:
                     raise SystemExit(0)
 
             signal.signal(signal.SIGTERM, _handle_sigterm)
             installed_handler = True
         try:
+            if getattr(settings, "RELAY_JOB_WORKER_HANDOFF", False):
+                poller = threading.Thread(
+                    target=poll_handoffs, args=(stop_handoffs,), name="relay-handoffs", daemon=True
+                )
+                poller.start()
+                handoffs = poller
             while not stop_requested:
                 in_tick = True
                 close_old_connections()
@@ -96,6 +107,9 @@ class Command(BaseCommand):
                     break
                 time.sleep(10)
         finally:
+            if handoffs is not None:
+                stop_handoffs.set()
+                handoffs.join(timeout=5)
             if installed_handler and previous_handler is not None:
                 signal.signal(signal.SIGTERM, previous_handler)
 

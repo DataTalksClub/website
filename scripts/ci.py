@@ -497,6 +497,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     # per request in the access log; new integration code.
     "core/request_phases.py",
     "core/tests/test_request_phases.py",
+    # Signed Relay callbacks acknowledge durable worker jobs within a fixed SQL budget.
+    "core/job_handoffs.py",
+    "core/jobs_ingress.py",
+    "core/tests/test_jobs_ingress.py",
     # Async scoring (intake 66c82804): scoring/notify handlers moved off the
     # request path onto jobs_worker; new integration code.
     "courses/scoring_jobs.py",

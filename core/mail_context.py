@@ -44,16 +44,16 @@ def greeting_name(user=None, *, name: object = "") -> str:
     neutral fallback keeps the greeting a sentence.
     """
 
-    candidates = [name]
+    text = str(name or "").strip()
+    if text:
+        return text
     if user is not None:
-        candidates.append(getattr(user, "first_name", ""))
+        first_name = str(getattr(user, "first_name", "") or "").strip()
+        if first_name:
+            return first_name
         get_full_name = getattr(user, "get_full_name", None)
         if callable(get_full_name):
-            candidates.append(get_full_name())
-    for candidate in candidates:
-        text = str(candidate or "").strip()
-        if text:
-            return text
+            return str(get_full_name() or "").strip() or FALLBACK_GREETING_NAME
     return FALLBACK_GREETING_NAME
 
 
@@ -69,15 +69,12 @@ def resolve_mail_context(*, delivery, context: Mapping[str, Any]) -> dict[str, A
     """
 
     resolved = dict(context)
-    resolved["user_name"] = greeting_name(
-        delivery.recipient_user, name=context.get("user_name", "")
-    )
-    for key, value in (
-        ("site_name", site_name()),
-        ("site_url", site_url()),
-    ):
-        if not resolved.get(key):
-            resolved[key] = value
+    supplied_name = str(resolved.get("user_name") or "").strip()
+    resolved["user_name"] = supplied_name or greeting_name(delivery.recipient_user)
+    if not resolved.get("site_name"):
+        resolved["site_name"] = site_name()
+    if not resolved.get("site_url"):
+        resolved["site_url"] = site_url()
     from core.mail_templates import UNCONFIRMED_BANNER_EXEMPT_PURPOSES
 
     if delivery.purpose not in UNCONFIRMED_BANNER_EXEMPT_PURPOSES and not resolved.get(

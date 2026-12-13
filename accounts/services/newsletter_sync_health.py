@@ -273,34 +273,16 @@ def transactional_problems(now=None, *, lookback: timedelta | None = None) -> di
         .exclude(pk__in=ops_delivery_job_ids)
         .count()
     )
-    # A submit failure leaves the intent PENDING with no external id and a
-    # persisted last_error (see core.relay_diagnostics): count those too, so
-    # a durable_job_submit_failed spike pages even before any job runs.
-    submit_stuck = (
-        JobIntent.objects.filter(
-            handler__in=TRANSACTIONAL_JOB_HANDLERS,
-            status__in=[JobIntent.Status.PENDING, JobIntent.Status.SUBMITTED],
-            last_error__in=sorted(TRANSACTIONAL_SUBMIT_ERRORS),
-            updated_at__gte=cutoff,
-        )
-        .exclude(pk__in=ops_delivery_job_ids)
-        .count()
-    )
-    # failed_jobs already includes PENDING/SUBMITTED rows above when they
-    # carry a submit error; keep the keys distinct for the ops summary.
+    # The job count includes pending submissions with an error as well as
+    # execution failures. Both use the same snapshot and count.
     problems = {
         "dead_deliveries": dead_deliveries,
         "failed_jobs": failed_jobs,
     }
-    # submit_stuck overlaps failed_jobs by construction; report it only when
-    # it adds information beyond the failed-jobs count.
-    extra_stuck = max(0, submit_stuck - failed_jobs)
-    if extra_stuck:
-        problems["submit_stuck"] = extra_stuck
     return {key: value for key, value in problems.items() if value}
 
 
-def transactional_alert_active(now=None) -> bool:
+def transactional_alert_active(now=None, *, using: str = "default") -> bool:
     """Whether a transactional burst alert is currently open (no recovery yet)."""
 
     from community_base.mail.models import EmailDelivery
@@ -310,11 +292,11 @@ def transactional_alert_active(now=None) -> bool:
         EmailDelivery.objects.filter(
             purpose=PURPOSE_OPS_ALERT,
         )
+        .using(using)
         .order_by("-created_at", "-id")
-        .values_list("context_data", flat=True)[:20]
+        .values_list("context_data__alert_kind", flat=True)[:20]
     )
-    for context in latest:
-        kind = context.get("alert_kind") if isinstance(context, dict) else None
+    for kind in latest:
         if kind == TRANSACTIONAL_ALERT_KIND:
             return True
         if kind == TRANSACTIONAL_RECOVERY_KIND:
@@ -332,7 +314,12 @@ def check_and_alert_transactional(now=None) -> dict[str, int]:
 
     now = now or timezone.now()
     problems = transactional_problems(now)
-    active = transactional_alert_active(now)
+    db = _precheck_db()
+    active = transactional_alert_active(now, using=db)
+    if db != "default" and bool(problems) != active:
+        # A stale standby can suggest a transition twice. Re-read the alert
+        # state on the writer before queueing a new notice.
+        active = transactional_alert_active(now)
     if problems and not active:
         send_ops_alert(
             TRANSACTIONAL_ALERT_KIND,
