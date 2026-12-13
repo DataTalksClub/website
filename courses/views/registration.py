@@ -27,7 +27,7 @@ from django.http import (
     JsonResponse,
 )
 from django.middleware.csrf import get_token
-from django.shortcuts import get_object_or_404, redirect, render
+from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -48,6 +48,7 @@ from courses.services.invite_links import remember_invite_visit
 from courses.services.registration_campaigns import hosting_family
 from courses.services.registration_counts import public_course_registration_count
 from courses.views.course_page_context import cohort_materials_link
+from courses.views.registration_form import NEXT_COHORT_DEFAULTS_ATTR, next_cohort_defaults
 from courses.views.registration_marketing import (
     application_notice_in_copy,
     registration_marketing,
@@ -106,20 +107,15 @@ def campaign_course_is_open(campaign: RegistrationCampaign) -> bool:
     )
 
 
-def _active_registration_campaign(campaign_slug: str) -> RegistrationCampaign:
-    return get_object_or_404(
-        RegistrationCampaign.objects.select_related("current_course", "current_course__course"),
-        slug=campaign_slug,
-        is_active=True,
-    )
-
-
 #: The POST's campaign row and the page hosting it, shared by every worker.
 #: A warm member POST read them from the standby in five statements (campaign,
 #: cohort scan, same-slug family, family editions, active campaigns) on every
 #: submit; one cache read replaces them (intake 86f46b12).  A write to a
 #: campaign, cohort or course replaces the generation at once, so a
 #: deactivated campaign or a moved cohort is seen by the next POST.
+#: The row also carries its form's "next cohort" defaults (six family reads
+#: per form for a campaign promoting no cohort otherwise), and the standalone
+#: GET renders from it instead of reading the campaign again.
 _POST_CAMPAIGN_CACHE: SharedTTLCache[str, tuple[RegistrationCampaign, str]] = SharedTTLCache(
     "courses.registration_post_campaign",
     ttl_seconds=300.0,
@@ -147,6 +143,8 @@ def _post_campaign_and_host_page(campaign_slug: str) -> tuple[RegistrationCampai
             )
             if campaign is None:
                 raise _InactiveCampaign
+            # Pickled with the row, so every cached copy skips the reads.
+            setattr(campaign, NEXT_COHORT_DEFAULTS_ATTR, next_cohort_defaults(campaign))
             return campaign, registration_page_path(campaign)
 
     try:
@@ -255,11 +253,12 @@ def registration_campaign_view(request: HttpRequest, campaign_slug: str) -> Http
         return response
 
     # The 301 target comes from the shared campaign cache (four standby reads
-    # otherwise, intake 59a84e14); only a standalone page reads the campaign.
-    redirect_response = _family_page_redirect(request, campaign_slug)
+    # otherwise, intake 59a84e14); the standalone page renders the same
+    # cached row instead of reading the campaign again.
+    campaign, host_page = _post_campaign_and_host_page(campaign_slug)
+    redirect_response = _host_page_redirect(request, campaign, host_page)
     if redirect_response is not None:
         return redirect_response
-    campaign = _active_registration_campaign(campaign_slug)
     cross_sell.remember_click(request, campaign)
     remember_invite_visit(request, campaign)
     return render(request, "courses/register.html", _standalone_context(request, campaign))
@@ -273,6 +272,14 @@ def _family_page_redirect(request: HttpRequest, campaign_slug: str) -> HttpRespo
     """
 
     campaign, host_page = _post_campaign_and_host_page(campaign_slug)
+    return _host_page_redirect(request, campaign, host_page)
+
+
+def _host_page_redirect(
+    request: HttpRequest, campaign: RegistrationCampaign, host_page: str
+) -> HttpResponse | None:
+    """The 301 to the hosting course page, ``None`` for a standalone campaign."""
+
     if host_page == reverse("registration_campaign", args=[campaign.slug]):
         return None
     cross_sell.remember_click(request, campaign)
