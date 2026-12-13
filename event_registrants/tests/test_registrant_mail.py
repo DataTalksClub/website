@@ -548,6 +548,8 @@ class ReminderTests(RegistrantMailTestCase):
     def test_planning_and_claiming_batch_across_registrants(self) -> None:
         """Planning, claiming and queueing stay O(1) in registrant and event count."""
 
+        # A published event's schedule determines whether it is upcoming.
+        Event.objects.filter(pk=self.event.pk).update(status="completed")
         for idx in range(8):
             self.seat(f"batch-{idx}@example.invalid")
         for idx in range(3):
@@ -577,6 +579,21 @@ class ReminderTests(RegistrantMailTestCase):
         self.assertEqual(JobIntent.objects.filter(handler=registrant_mail.SEND_HANDLER).count(), 8)
         with patch.object(timezone, "now", return_value=due_now), self.assertNumQueries(3):
             registrant_mail.plan_reminders_job(None, {})
+
+    def test_batched_claim_skips_a_reminder_after_the_event_starts(self) -> None:
+        self.seat("seat@example.invalid")
+        self.assertEqual(
+            registrant_mail.plan_due_reminders(now=self.starts_at - timedelta(minutes=19)), 1
+        )
+
+        self.assertEqual(
+            registrant_mail._claim_due_reminders_batched(now=self.starts_at + timedelta(minutes=1)),
+            [],
+        )
+
+        reminder = EventReminder.objects.get()
+        self.assertEqual(reminder.status, EventReminder.Status.SKIPPED)
+        self.assertEqual(reminder.reason, "event_inactive")
 
 
 class ImportSourceTests(TestCase):

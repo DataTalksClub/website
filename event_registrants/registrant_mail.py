@@ -560,6 +560,8 @@ def _claim_due_reminders_batched(*, now: datetime | None = None, limit: int = 50
 
     from community_base.events.models import EventRegistration, EventReminder
 
+    from events.lifecycle import UPCOMING, derived_status
+
     current = now or timezone.now()
     rows = list(
         EventReminder.objects.select_for_update(of=("self",))
@@ -578,7 +580,7 @@ def _claim_due_reminders_batched(*, now: datetime | None = None, limit: int = 50
             stale = "registration_version_changed"
         elif registration.status != EventRegistration.Status.CONFIRMED:
             stale = "registration_inactive"
-        elif event.status != "upcoming" or event.effective_end_datetime <= current:
+        elif derived_status(event, current) != UPCOMING:
             stale = "event_inactive"
         if stale:
             reminder.status = EventReminder.Status.SKIPPED
