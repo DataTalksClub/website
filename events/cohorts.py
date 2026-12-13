@@ -21,7 +21,7 @@ from typing import Any
 
 from community_base.events.models import Event
 from community_base.kernel.access import can_access
-from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db import DEFAULT_DB_ALIAS, router, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -439,7 +439,9 @@ def _attendee_link(event: Event, room: QnaRoom | None, user: Any = None) -> QnaL
 
 def attendee_qna_link(event: Event, *, user: Any = None) -> QnaLink | None:
     """The native link for this occurrence and a viewer entitled to attend it."""
-    return _attendee_link(event, resolve_qna_room(event), user)
+    return _attendee_link(
+        event, resolve_qna_room(event, using=router.db_for_read(EventQnaSession)), user
+    )
 
 
 def attendee_qna_links_for(event: Event) -> Callable[[Any], QnaLink | None]:
@@ -454,7 +456,7 @@ def public_qna_link(event: Event) -> QnaLink | None:
 
 def public_qna_links(events: list[Event]) -> dict[int, QnaLink | None]:
     """Batch adapter for the catalogue and Studio listings."""
-    rooms = resolve_qna_rooms(events)
+    rooms = resolve_qna_rooms(events, using=router.db_for_read(EventQnaSession))
     return {event.pk: _attendee_link(event, rooms[event.pk]) for event in events}
 
 

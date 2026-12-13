@@ -37,14 +37,11 @@ from community_base.events.models import (
 )
 from community_base.events.models import EventRegistration as NativeRegistration
 from django.db.models import (
-    BooleanField,
-    Case,
     Count,
     Max,
     Prefetch,
     Q,
     Value,
-    When,
 )
 
 from content.models import EventSource
@@ -64,7 +61,6 @@ from .identity import (
     EventIdentityNotFound,
     decode_display_tags,
     decode_event_tags,
-    host_profile_url,
 )
 from .lifecycle import PUBLISHED_STATUSES, is_published
 from .qna_links import is_retired_qna_url
@@ -110,10 +106,8 @@ def series_entry(event: Event) -> dict[str, Any] | None:
 def _qna_using() -> str:
     """The database alias Q&A resolution reads through.
 
-    ``events.cohorts.public_qna_links`` pins to ``"default"`` (the primary in
-    production); the admin list serves dozens of polls a day from automation,
-    so these helpers route through the read router instead -- the standby on a
-    safe ``GET`` that has not written, the primary otherwise.
+    The admin list serves dozens of polls a day from automation. Use the
+    standby on a safe ``GET`` that has not written, and the primary otherwise.
     """
 
     from django.db import router
@@ -175,14 +169,13 @@ def admin_qna_links(events: Iterable[Event]) -> dict[int, QnaLink | None]:
     return {event.pk: _attendee_link(event, rooms[event.pk]) for event in items}
 
 
-def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
+def _record(
+    event: Event, speaker_paths: dict[str, str], *, registration_count: int = 0
+) -> dict[str, Any]:
     event_type, season, episode = decode_event_tags(event.tags)
     public_path = f"/events/{event.public_id}/{event.slug}" if event.public_id is not None else ""
     config = _operator_config(event)
-    if "has_uploaded_banner" in event.__dict__:
-        has_uploaded_banner = bool(event.has_uploaded_banner)
-    else:
-        has_uploaded_banner = bool(config is not None and config.banner_object_key)
+    display_tags = decode_display_tags(event.tags)
     banner_object_key = config.banner_object_key if config is not None else ""
     return {
         "identity_id": str(event.content_id),
@@ -193,11 +186,9 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # A manifest-only row has no DTC type yet; the page treats "" as "no
         # type stated" rather than inventing one.
         "type": event_type or "",
-        "tags": list(decode_display_tags(event.tags)),
+        "tags": list(display_tags),
         # The quiet kind line on the page: the type, then any display tags.
-        "kind_label": " · ".join(
-            part for part in (event_type or "", *decode_display_tags(event.tags)) if part
-        ),
+        "kind_label": " · ".join(part for part in (event_type or "", *display_tags) if part),
         "starts_at": event.start_datetime.isoformat(),
         "ends_at": event.end_datetime.isoformat() if event.end_datetime is not None else "",
         "season": season,
@@ -215,7 +206,7 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
         # settings change never waits on this cached record.
         "platform": event.platform,
         "location": event.location,
-        "has_uploaded_banner": has_uploaded_banner,
+        "has_uploaded_banner": bool(banner_object_key),
         "banner_object_key": banner_object_key,
         "collect_company": bool(config is not None and config.collect_company),
         "sponsor_sharing_enabled": bool(config is not None and config.sponsor_sharing_enabled),
@@ -235,10 +226,11 @@ def _record(event: Event, *, registration_count: int = 0) -> dict[str, Any]:
                 "key": link.host.external_ref,
                 "name": link.host.name,
                 "host_id": link.host_id,
-                "public_path": host_profile_url(link.host),
+                "public_path": speaker_paths.get(link.host.external_ref, "")
+                if link.host.external_ref
+                else "",
             }
             for link in event.event_host_links.all()
-            if link.role != "host"
         ],
         "links": [
             {"label": entry.get("label", ""), "url": entry.get("url", "")}
@@ -342,7 +334,7 @@ def _registration_counts_by_event_id(event_ids: Iterable[Any]) -> dict[Any, int]
         for row in provider_rows.filter(event_id__in=ids)
         .order_by()
         .values("event_id")
-        .annotate(total=Count("id"))
+        .annotate(total=Count("*"))
     }
     native_rows = list(
         NativeRegistration.objects.filter(
@@ -355,9 +347,12 @@ def _registration_counts_by_event_id(event_ids: Iterable[Any]) -> dict[Any, int]
     if not native_rows:
         return counts
 
-    native_event_ids = {event_id for event_id, _, _ in native_rows}
-    emails = {email for _, email, _ in native_rows if email}
-    user_ids = {uid for _, _, uid in native_rows if uid is not None}
+    # An event with no eligible provider rows cannot have any duplicates.
+    # Skip its emails and user IDs before building the overlap query.
+    overlap_candidates = [row for row in native_rows if row[0] in counts]
+    native_event_ids = {event_id for event_id, _, _ in overlap_candidates}
+    emails = {email for _, email, _ in overlap_candidates if email}
+    user_ids = {uid for _, _, uid in overlap_candidates if uid is not None}
 
     provider_emails: set[tuple[Any, str]] = set()
     provider_users: set[tuple[Any, Any]] = set()
@@ -400,7 +395,19 @@ def _records_for_events(events: Iterable[Event]) -> tuple[dict[str, Any], ...]:
     if not event_list:
         return ()
     counts = _registration_counts_by_event_id([event.pk for event in event_list])
-    return tuple(_record(event, registration_count=counts.get(event.pk, 0)) for event in event_list)
+    paths = _speaker_paths()
+    return tuple(
+        _record(event, paths, registration_count=counts.get(event.pk, 0)) for event in event_list
+    )
+
+
+def _speaker_paths() -> dict[str, str]:
+    from content.catalogue import person_paths_by_slug
+    from core.request_cache import memoized
+
+    # Build the whole people index once per event batch and reuse it across
+    # the batch readers that run within the same request.
+    return memoized("events.queries.speaker_paths", person_paths_by_slug)
 
 
 def _published() -> Any:
@@ -412,21 +419,55 @@ def _published() -> Any:
             "cohort_link__cohort__course",
             "event_series",
         )
-        .annotate(
-            has_uploaded_banner=Case(
-                When(
-                    Q(operator_config__banner_object_key__isnull=False)
-                    & ~Q(operator_config__banner_object_key=""),
-                    then=Value(True),
-                ),
-                default=Value(False),
-                output_field=BooleanField(),
-            )
+        .only(
+            "content_id",
+            "public_id",
+            "slug",
+            "title",
+            "tags",
+            "start_datetime",
+            "end_datetime",
+            "description_html",
+            "description",
+            "platform",
+            "zoom_join_url",
+            "location",
+            "materials",
+            "source_repo",
+            "source_commit",
+            "source_path",
+            "series_position",
+            "source_identity__repository",
+            "source_identity__revision",
+            "source_identity__source_key",
+            "source_identity__source_path",
+            "source_identity__source_checksum",
+            "operator_config__banner_object_key",
+            "operator_config__collect_company",
+            "operator_config__sponsor_sharing_enabled",
+            "operator_config__sponsor_name",
+            "operator_config__registration_rule",
+            "operator_config__referral_campaign_id",
+            "operator_config__referral_cohort_id",
+            "operator_config__referral_threshold",
+            "cohort_link__hosts_cohort_qna",
+            "cohort_link__cohort__identifier",
+            "cohort_link__cohort__title",
+            "cohort_link__cohort__course__slug",
+            "event_series__is_active",
+            "event_series__slug",
+            "event_series__name",
+            "event_series__visibility",
         )
         .prefetch_related(
             Prefetch(
                 "event_host_links",
-                queryset=EventHost.objects.select_related("host").order_by("position", "pk"),
+                queryset=(
+                    EventHost.objects.exclude(role="host")
+                    .select_related("host")
+                    .only("event_id", "host__external_ref", "host__name")
+                    .order_by("position", "pk")
+                ),
             ),
             sponsor_links_prefetch(),
         )
@@ -453,7 +494,7 @@ def published_event_records() -> tuple[dict[str, Any], ...]:
 
 
 def _stamp_query(model: Any, field: str) -> Any:
-    """``COUNT(id), MAX(field)`` over the whole table, as a one-row queryset.
+    """``COUNT(*), MAX(field)`` over the whole table, as a one-row queryset.
 
     Grouped by nothing (a constant contributes no ``GROUP BY`` column), so the
     compiled SQL is a single aggregate row that :func:`_combined_stamps` can
@@ -464,7 +505,7 @@ def _stamp_query(model: Any, field: str) -> Any:
         model.objects.order_by()
         .annotate(_stamp_all=Value(1))
         .values("_stamp_all")
-        .annotate(total=Count("id"), latest=Max(field))
+        .annotate(total=Count("*"), latest=Max(field))
         .values("total", "latest")
     )
 
@@ -676,7 +717,8 @@ def _cached_base_records(
 
     del stamp
     events = list(_published().order_by("-start_datetime", "pk"))
-    return tuple((event.pk, _record(event)) for event in events)
+    paths = _speaker_paths() if events else {}
+    return tuple((event.pk, _record(event, paths)) for event in events)
 
 
 @lru_cache(maxsize=8)

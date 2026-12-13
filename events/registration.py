@@ -185,6 +185,7 @@ def register_seat(
         )
         registration.event = identity
         confirmed_before = not created and registration.status == Status.CONFIRMED
+        changed = False
         if not created and registration.status in {Status.CANCELLED, Status.EXPIRED}:
             clear_series_seat_source(registration)
             registration.version += 1
@@ -198,7 +199,7 @@ def register_seat(
             registration.newsletter_consent_version = consent_version
             registration.newsletter_consent_source = NEWSLETTER_SOURCE if consent else ""
             registration.newsletter_consented_at = now if consent else None
-            registration.save()
+            changed = True
         elif not created and registration.status == Status.PENDING_VERIFICATION:
             if address_confirmed:
                 registration.status = Status.CONFIRMED
@@ -207,16 +208,18 @@ def register_seat(
             else:
                 registration.display_name = display_name or registration.display_name
                 registration.verification_expires_at = expires_at
-            registration.save()
+            changed = True
         if not created and consent and not registration.newsletter_consent:
             registration.newsletter_consent = True
             registration.newsletter_consent_version = consent_version
             registration.newsletter_consent_source = NEWSLETTER_SOURCE
             registration.newsletter_consented_at = now
-            registration.save()
-        if registration.user_id is None:
+            changed = True
+        if registration.user_id is None and account is not None:
             registration.user = account
-            registration.save(update_fields=["user", "updated_at"])
+            changed = True
+        if changed:
+            registration.save()
 
         collect_company = config is not None and config.collect_company
         sharing = (
@@ -230,10 +233,20 @@ def register_seat(
         if created:
             EventRegistrationMeta.objects.create(registration=registration, **meta_defaults)
         else:
-            EventRegistrationMeta.objects.update_or_create(
+            # The outer transaction still holds the row locks. Skip the
+            # update_or_create savepoint and any write for unchanged answers.
+            meta, meta_created = EventRegistrationMeta.objects.select_for_update().get_or_create(
                 registration=registration,
                 defaults=meta_defaults,
             )
+            if not meta_created:
+                changed_fields = [
+                    name for name, value in meta_defaults.items() if getattr(meta, name) != value
+                ]
+                if changed_fields:
+                    for name in changed_fields:
+                        setattr(meta, name, meta_defaults[name])
+                    meta.save(update_fields=[*changed_fields, "updated_at"])
         if registration.status == Status.PENDING_VERIFICATION:
             # The only email before the click: the confirmation link.
             send_seat_verification(registration, identity, canonical, already_counted=created)

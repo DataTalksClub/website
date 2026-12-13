@@ -14,10 +14,13 @@ from __future__ import annotations
 from community_base.events.models import EventRegistration, EventReminder
 from community_base.mail.models import EmailDelivery
 from django.contrib.auth import get_user_model
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from courses.models.email_verification import EmailVerification
 from courses.services import email_verification
+from event_registrants.models import EventRegistrationMeta
 from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
 from onboarding.tests.helpers import answered_member
 
@@ -119,6 +122,34 @@ class FirstTouchTests(RegistrantMailTestCase):
         self.assertIn("registered=ok", response["Location"])
         self.assertEqual(self.seat_of(email).status, EventRegistration.Status.CONFIRMED)
         self.assertEqual(self.purposes(email), [registrant_mail_purpose()])
+
+    def test_confirmed_member_retry_writes_metadata_only_when_answers_change(self):
+        email = "confirmed-retry@example.invalid"
+        EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+        self.member(email, newsletter_subscribed=True)
+        config = self.event.operator_config
+        config.collect_company = True
+        config.save(update_fields=["collect_company"])
+        path = f"{self.path}/register"
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(path, {"company": "First company"})
+        seat = self.seat_of(email)
+        meta = EventRegistrationMeta.objects.get(registration=seat)
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.post(path, {"company": "First company"})
+        self.assertIn("registered=ok", response["Location"])
+        self.assertFalse(
+            any(
+                query["sql"].startswith('UPDATE "event_registrants_eventregistrationmeta"')
+                for query in captured.captured_queries
+            )
+        )
+        self.assertEqual(self.purposes(email), [registrant_mail_purpose()])
+
+        self.client.post(path, {"company": "New company"})
+        meta.refresh_from_db()
+        self.assertEqual(meta.company, "New company")
 
     def test_email_form_goes_to_the_onboarding_questionnaire_even_for_a_confirmed_address(self):
         # Typing an address proves nothing about who typed it (issue #670):
