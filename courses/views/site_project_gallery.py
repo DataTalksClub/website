@@ -3,6 +3,7 @@ import itertools
 import json
 import logging
 import pickle
+import sys
 import zlib
 from array import array
 from collections.abc import Callable
@@ -88,6 +89,7 @@ _SITE_FACETS_PARTS = ("site", "")
 _MAX_SCORES_NAME = "project-max-scores"
 _PAGE_NAME = "project-gallery-page"
 _PKS_NAME = "project-gallery-pks"
+_SITE_ROWS_NAME = "project-gallery-site-rows"
 
 
 class ProjectGalleryFilters(forms.Form):
@@ -812,6 +814,46 @@ def _unpack(blob: bytes) -> tuple:
     return cast(tuple, pickle.loads(zlib.decompress(blob)))
 
 
+def _pack_keys(values: list[int]) -> bytes:
+    """An ordered primary-key list as compressed byte planes of its deltas.
+
+    A gallery order clusters keys (one cohort's rows were submitted
+    together), so consecutive deltas are small: split into byte planes (every
+    low byte, then every high byte) they compress to about 60% of the plain
+    compressed array (site rows on the prod copy, 13 Dec 2026: 9.6 KB ->
+    5.7 KB), and decode as fast (C-level slicing and ``accumulate``).
+    """
+
+    if not values:
+        return b""
+    deltas = [values[0], *(values[i] - values[i - 1] for i in range(1, len(values)))]
+    bound = max(max(deltas), -min(deltas))
+    typecode = next(code for code in ("h", "i", "q") if bound < 1 << (8 * array(code).itemsize - 1))
+    packed = array(typecode, deltas)
+    if sys.byteorder != "little":
+        packed.byteswap()
+    raw = packed.tobytes()
+    size = packed.itemsize
+    return typecode.encode() + zlib.compress(b"".join(raw[i::size] for i in range(size)), 6)
+
+
+def _unpack_keys(blob: bytes) -> list[int]:
+    if not blob:
+        return []
+    typecode = chr(blob[0])
+    size = array(typecode).itemsize
+    planes = zlib.decompress(blob[1:])
+    count = len(planes) // size
+    raw = bytearray(len(planes))
+    for i in range(size):
+        raw[i::size] = planes[i * count : (i + 1) * count]
+    deltas = array(typecode)
+    deltas.frombytes(bytes(raw))
+    if sys.byteorder != "little":
+        deltas.byteswap()
+    return list(itertools.accumulate(deltas))
+
+
 def _int_array(values: list[int]) -> array:
     """The narrowest unsigned array that holds ``values`` (primary keys, codes)."""
 
@@ -1076,15 +1118,29 @@ class _GalleryBatch:
     course index).  Everything built is stored in one write when the view
     returns (``_store_gallery_batch``), so a miss whose course index, score
     map and course names are all cold is still four round trips: the page
-    lookup, the batch, this write and the page store.
+    lookup, the batch, this write and the page store.  Each value is pickled
+    when built (``blobs``), before the render can touch it, and the write is
+    one ``set_many_pickled`` (one Redis ``EVAL``): Django's ``set_many`` is a
+    ``MULTI``/``MSET``/``EXPIRE``.../``EXEC`` pipeline whose replies counted as
+    five or six cache operations on prod (intake f1569b00, ``cache_n=8..9``).
     """
 
-    __slots__ = ("absent", "built", "keys")
+    __slots__ = ("absent", "blobs", "built", "keys")
 
     def __init__(self, keys: dict[tuple, str], absent: set[str]) -> None:
         self.keys = keys
         self.absent = absent
         self.built: dict[str, object] = {}
+        self.blobs: dict[str, tuple[bytes, int]] = {}
+
+    def queue(self, key: str, value: object, ttl: int) -> None:
+        """Hand ``value`` out for the rest of the request and store it with the one write."""
+
+        self.built[key] = value
+        try:
+            self.blobs[key] = (pickle.dumps(value, pickle.HIGHEST_PROTOCOL), ttl)
+        except Exception:  # Not picklable: served this request, never stored.
+            logger.warning("project gallery shared value not picklable key=%s", key, exc_info=True)
 
 
 def _gallery_batch() -> _GalleryBatch | None:
@@ -1132,16 +1188,11 @@ def _unread_key(name: str, parts: tuple) -> str | None:
     return key
 
 
-def _build_unread(name: str, key: str, builder: Callable[[], object]) -> object:
-    """Build a value the batch missed (once per request) and queue it for the one write."""
-
-    batch = cast(_GalleryBatch, _gallery_batch())
-    if key not in batch.built:
-        note_shared_value(hit=False)
-        batch.built[key] = shared_public_cache._audited_build(
-            name, builder, shared_public_cache.value_families(builder, None)
-        )
-    return batch.built[key]
+def _audited_gallery_build[T](name: str, builder: Callable[[], T]) -> T:
+    note_shared_value(hit=False)
+    return shared_public_cache._audited_build(
+        name, builder, shared_public_cache.value_families(builder, None)
+    )
 
 
 def _batched_value[T](
@@ -1149,9 +1200,14 @@ def _batched_value[T](
     builder: Callable[[], T],
     *,
     parts: tuple = (),
+    ttl: int = GALLERY_INDEX_TTL_SECONDS,
     own_generation: tuple[str, ...] | None = None,
 ) -> T:
-    """``shared_public_value(..., prefetch=False)`` for a value the selection batch looked up."""
+    """``shared_public_value(..., prefetch=False)`` for a value the selection batch looked up.
+
+    One the batch did not find is built once per request and joins the
+    request's one write (``_store_gallery_batch``), never read again.
+    """
 
     key = _unread_key(name, parts)
     if key is None:
@@ -1159,23 +1215,35 @@ def _batched_value[T](
             name,
             builder,
             parts=parts,
-            ttl=GALLERY_INDEX_TTL_SECONDS,
+            ttl=ttl,
             prefetch=False,
             own_generation=own_generation,
         )
-    return cast(T, _build_unread(name, key, builder))
+    batch = cast(_GalleryBatch, _gallery_batch())
+    if key not in batch.built:
+        batch.queue(key, _audited_gallery_build(name, builder), ttl)
+    return cast(T, batch.built[key])
 
 
 def _store_gallery_batch() -> None:
-    """Store every value this request built in place of a batch miss: one write."""
+    """Store every value this request built in place of a batch miss: one round trip."""
 
     batch = _gallery_batch()
-    if batch is None or not batch.built:
+    if batch is None or not batch.blobs:
         return
-    values, batch.built = batch.built, {}
-    batch.absent.difference_update(values)
+    items, batch.blobs = batch.blobs, {}
+    batch.absent.difference_update(items)
     try:
-        shared_public_cache._backend().set_many(values, GALLERY_INDEX_TTL_SECONDS)
+        backend = shared_public_cache._backend()
+        write = getattr(backend, "set_many_pickled", None)
+        if callable(write):
+            write(items)
+            return
+        by_ttl: dict[int, dict[str, object]] = {}
+        for key, (blob, ttl) in items.items():
+            by_ttl.setdefault(ttl, {})[key] = pickle.loads(blob)
+        for ttl, values in by_ttl.items():
+            backend.set_many(values, ttl)
     except Exception:  # A cache backend outage must never fail a page.
         logger.warning("project gallery shared values store failed", exc_info=True)
 
@@ -1202,16 +1270,15 @@ def _course_index(course_slug: str) -> _CourseIndex | None:
         )
     batch = cast(_GalleryBatch, _gallery_batch())
     if key not in batch.built:
-        index, facets = cast(
-            tuple,
-            _build_unread(_COURSE_INDEX_NAME, key, lambda: _build_course_values(course_slug)),
+        index, facets = _audited_gallery_build(
+            _COURSE_INDEX_NAME, lambda: _build_course_values(course_slug)
         )
-        batch.built[key] = index
+        batch.queue(key, index, GALLERY_INDEX_TTL_SECONDS)
         facets_key = batch.keys.get((_COURSE_FACETS_NAME, parts))
-        if index is not None and facets_key is not None:
+        if index is not None and facets_key is not None and facets_key not in batch.built:
             # Built from the same row read: stored beside the index, so a
             # faceted selection under the course finds it too.
-            batch.built[facets_key] = facets
+            batch.queue(facets_key, facets, GALLERY_INDEX_TTL_SECONDS)
     return cast(_CourseIndex | None, batch.built[key])
 
 
@@ -1282,22 +1349,19 @@ def _select_from_index(
     return selected
 
 
-def _site_choice_rows(
-    eligible_submissions: Callable[[], QuerySet], *, prefetch: bool = True
-) -> list[dict]:
+def _site_choice_rows(eligible_submissions: Callable[[], QuerySet]) -> list[dict]:
     """The site's passed (course, cohort, project) facets: the Course select's options.
 
-    The unfiltered scope reads it from the path's manifest; a picked course
-    reads ``_site_course_pairs`` instead.
+    A site-wide selection reads it in the selection batch (never the path's
+    prefetch manifest, which every query string of the path shares); a
+    picked course reads ``_site_course_pairs`` instead.
     """
 
     return list(
-        shared_public_value(
+        _batched_value(
             _SITE_FACETS_NAME,
             lambda: _choice_rows(eligible_submissions()),
             parts=_SITE_FACETS_PARTS,
-            ttl=GALLERY_INDEX_TTL_SECONDS,
-            prefetch=prefetch,
         )
     )
 
@@ -1329,35 +1393,38 @@ def _site_rows(eligible_submissions: Callable[[], QuerySet]) -> tuple:
     """Every passed row's primary key in the default order, and its repository-gone flag.
 
     One value serves every unfaceted site-wide selection (each ``?page=N``,
-    with or without ``repos=available``), so it rides the path's prefetch
-    manifest like the site's select options: an unfiltered miss reads it in
-    the manifest's one ``get_many`` and, when it was cold, writes it back with
-    the stored page.  Shared for a minute, as the per-selection key list it
-    replaces was, so a new project shows within a minute.
+    with or without ``repos=available``).  Read in the selection batch, and
+    only by such a selection: on the path's prefetch manifest every faceted
+    miss fetched and unpickled its ~10 KB too (intake f1569b00).  Shared for
+    a minute, as the per-selection key list it replaces was, so a new project
+    shows within a minute.
     """
 
-    def build() -> bytes:
+    def build() -> tuple[bytes, bytes]:
         pks: list[int] = []
-        gone = bytearray()
+        gone: list[int] = []
         passed = eligible_submissions()
         ordered = passed.order_by(*passed.query.order_by, "pk")
-        for pk, repo_gone in ordered.values_list("pk", "repo_gone"):
+        for position, (pk, repo_gone) in enumerate(ordered.values_list("pk", "repo_gone")):
             pks.append(pk)
-            gone.append(1 if repo_gone else 0)
-        return _pack((_int_array(pks), bytes(gone)))
+            if repo_gone:
+                gone.append(position)
+        # The default order lists gone repositories last, so their positions
+        # are one run: a few bytes, where a flag per row took 5 KB.
+        return _pack_keys(pks), _pack_keys(gone)
 
-    return _unpack(
-        shared_public_value("project-gallery-site-rows", build, ttl=GALLERY_PKS_TTL_SECONDS)
-    )
+    pks, gone = _batched_value(_SITE_ROWS_NAME, build, ttl=GALLERY_PKS_TTL_SECONDS)
+    return _unpack_keys(pks), _unpack_keys(gone)
 
 
 def _select_site_rows(eligible_submissions: Callable[[], QuerySet], filters) -> list[int]:
     """``_apply_filters`` over the passed rows, for a selection without a course or facet."""
 
     pks, gone = _site_rows(eligible_submissions)
-    if filters.cleaned_data.get("repos") == "available":
-        return [pk for pk, flag in zip(pks, gone, strict=True) if not flag]
-    return list(pks)
+    if filters.cleaned_data.get("repos") == "available" and gone:
+        dropped = set(gone)
+        return [pk for position, pk in enumerate(pks) if position not in dropped]
+    return pks
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -1485,17 +1552,19 @@ def _render_gallery(
         # fraction of the site's full option rows (read in the selection batch).
         facet_rows = list(index.choices)
         course_pairs = _site_course_pairs(lambda: choice_submissions().filter(passed=True))
+    elif family is None and not selected_course:
+        # No course picked: the Cohort and Project selects stay empty, so the
+        # Course select's (slug, title) pairs are all the page needs -- the
+        # same 0.3 KB value a picked course reads, not the site's 5 KB rows.
+        facet_rows = []
+        course_pairs = _site_course_pairs(lambda: choice_submissions().filter(passed=True))
     elif family is None:
-        facet_rows = _site_choice_rows(
-            lambda: choice_submissions().filter(passed=True), prefetch=not selected_course
-        )
-        if selected_course:
-            facet_rows = [
-                *facet_rows,
-                *_choice_rows(
-                    choice_submissions().filter(project__course__course__slug=selected_course)
-                ),
-            ]
+        facet_rows = [
+            *_site_choice_rows(lambda: choice_submissions().filter(passed=True)),
+            *_choice_rows(
+                choice_submissions().filter(project__course__course__slug=selected_course)
+            ),
+        ]
     else:
         facet_rows = list(
             shared_public_value(
@@ -1578,7 +1647,7 @@ def _render_gallery(
             cohort=cohort,
             facets=facets,
             pks=selected_pks,
-            batched=bool(selected_course),
+            batched=family is None,
         )
         paginator = submissions_page.paginator
         requested_pages = request.GET.getlist("page")
@@ -1794,15 +1863,17 @@ def _prefetch_gallery_selection(request) -> None:
     Before anything else reads them: a picked course's packed index (which
     the scope check, the selects and every selection under the course read),
     its facet postings when the query names a facet, the site's course names
-    and the score map, plus the page value a signed-in reader shares and a
-    site-wide facet selection's key list.  A picked course's miss is then the
+    and the score map, plus the page value a signed-in reader shares; for a
+    site-wide selection, the site's course names, the score map and its
+    rows (the shared row list, or a facet selection's key list).  A picked course's miss is then the
     page lookup, this batch and the page store -- three Redis round trips --
     where it used to read the course's meta, the path manifest, a batch, the
     selection again and the 0.4 MB rows index one by one (``cache_n`` 7-13,
     12 Dec 2026).  A course whose index the batch did not find builds it (and
     its facets) and stores both in one write: four round trips, never a
-    second read of a key just found missing.  The unfiltered scope's constant
-    values ride the path's prefetch manifest instead.
+    second read of a key just found missing.  No gallery value rides the
+    path's prefetch manifest: it is shared by every query string of the path,
+    so each miss fetched values its selection never reads (intake f1569b00).
 
     Every spec mirrors a ``shared_public_value(..., prefetch=False)`` read
     the render below makes: same name, parts and generation, with a
@@ -1815,19 +1886,38 @@ def _prefetch_gallery_selection(request) -> None:
         return
     course, selectors, facets = speculated
     sorted_facets = tuple(sorted(facets.items()))
+    max_scores = (_MAX_SCORES_NAME, (), "", _speculative_selection, None, _COURSE_ROWS_GENERATION)
     specs: list[tuple] = []
     if course:
         specs += [
             _course_value_spec(_COURSE_INDEX_NAME, course),
             (_SITE_COURSES_NAME, (), "", _speculative_selection, None, None),
-            (_MAX_SCORES_NAME, (), "", _speculative_selection, None, _COURSE_ROWS_GENERATION),
+            max_scores,
         ]
         if facets:
             specs.append(_course_value_spec(_COURSE_FACETS_NAME, course))
-    elif facets:
-        specs.append(
-            (_PKS_NAME, ("", "", selectors, sorted_facets), "", _speculative_selection, None, None)
-        )
+    else:
+        # Site-wide: the course names, the score map and the selection's
+        # rows -- the one shared row list for an unfaceted page, a facet
+        # set's own key list otherwise.  Nothing rides the path's manifest,
+        # so a faceted page never fetches the unfaceted row list.
+        specs += [
+            (_SITE_COURSES_NAME, (), "", _speculative_selection, None, None),
+            max_scores,
+        ]
+        if facets:
+            specs.append(
+                (
+                    _PKS_NAME,
+                    ("", "", selectors, sorted_facets),
+                    "",
+                    _speculative_selection,
+                    None,
+                    None,
+                )
+            )
+        else:
+            specs.append((_SITE_ROWS_NAME, (), "", _speculative_selection, None, None))
     if request.META.get(PAGE_CACHE_ENVIRON_KEY) != "miss":
         # An anonymous miss builds its page directly and never reads this.
         raw_page = request.GET.get("page")
@@ -1890,25 +1980,32 @@ def _ordered_gallery_pks(
 
     Sorting the whole gallery (about 5,400 passed rows site-wide, each with a
     correlated ``repo_gone`` check) and counting it used to run on every page
-    of a walk through ``?page=N``; the ordered list is about 30 KB, so one
-    build serves every page of the same selection, and the count is its length.
-    Read on its own (``prefetch=False``): one path carries many filter sets.
+    of a walk through ``?page=N``; the ordered list is a few KB packed
+    (``_pack_keys``), so one build serves every page of the same selection, and
+    the count is its length.
+    Never on the path's manifest: one path carries many filter sets.  A
+    site-wide facet selection's list is looked up in the selection batch and,
+    when missing, built and stored with the request's one write.
     """
 
     facets = facets or {}
 
-    def build() -> list[int]:
+    def build() -> bytes:
         ordered = _apply_filters(submissions, filters)
         if not facets:
-            return list(ordered.values_list("pk", flat=True))
+            return _pack_keys(list(ordered.values_list("pk", flat=True)))
         # Facets belong to the project key (a folder's own key, never the
         # repository around it), which is computed from the submitted link.
         keys = project_gallery_facets.matching_project_keys(facets)
-        return [
-            pk for pk, link in ordered.values_list("pk", "github_link") if project_key(link) in keys
-        ]
+        return _pack_keys(
+            [
+                pk
+                for pk, link in ordered.values_list("pk", "github_link")
+                if project_key(link) in keys
+            ]
+        )
 
-    return shared_public_value(
+    packed = _batched_value(
         _PKS_NAME,
         build,
         parts=(
@@ -1918,8 +2015,8 @@ def _ordered_gallery_pks(
             tuple(sorted(facets.items())),
         ),
         ttl=GALLERY_PKS_TTL_SECONDS,
-        prefetch=False,
     )
+    return _unpack_keys(packed)
 
 
 #: Submission columns a gallery card never reads: wide text, the learner's
@@ -2036,8 +2133,7 @@ def _shared_gallery_page(
         page_ids = list(page.object_list)
         found = _hydrate_gallery_page(page_ids) if page_ids else {}
         rows = [found[pk] for pk in page_ids if pk in found]
-        # A picked course's batch primed the score map; the unfiltered
-        # scope reads it with the path's other constant values.
+        # The site gallery's selection batch looked the score map up.
         decorate_gallery_rows(rows, family, cohort, prefetch_max_scores=not batched)
         return page.number, len(ordered), rows
 

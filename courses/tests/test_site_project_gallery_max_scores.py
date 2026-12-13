@@ -170,11 +170,24 @@ class GalleryMaxScoresTests(TestCase):
             names.append(name)
             return real(name, builder, **kwargs)
 
-        with mock.patch.object(gallery_view, "shared_public_value", recording):
+        bulk_reads: list[bool] = []
+        real_bulk = gallery_view.assignment_max_scores
+
+        def recording_bulk(prefetch=True):
+            bulk_reads.append(prefetch)
+            return real_bulk(prefetch=prefetch)
+
+        with (
+            mock.patch.object(gallery_view, "shared_public_value", recording),
+            mock.patch.object(gallery_view, "assignment_max_scores", recording_bulk),
+        ):
             response = self.client.get(reverse("all_projects"))
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("project-max-score", names)
-        self.assertEqual(names.count("project-max-scores"), 1)
+        # One read of the bulk map, through the selection batch (intake
+        # f1569b00): never the path's manifest, never once per assignment.
+        self.assertEqual(bulk_reads, [False])
+        self.assertNotIn("project-max-scores", names)
         self.assertContains(response, "2 / 3")
         self.assertContains(response, "4 / 5")
         self.assertContains(response, "7 pts")

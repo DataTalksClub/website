@@ -822,3 +822,148 @@ class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
         )
         self.assertNotIn("get", counting.calls, counting.calls)
         self.assertTrue([key for key in counting.read_keys if ":project-gallery-page:" in key])
+
+
+class _PickledWriteBackend(_CountingBackend):
+    """The counting backend with prod's one-``EVAL`` ``set_many_pickled`` write."""
+
+    def set_many_pickled(self, items: dict[str, tuple[bytes, int]]) -> None:
+        self.calls.append("set_many_pickled")
+        for key, (blob, ttl) in items.items():
+            self.real.set(key, pickle.loads(blob), ttl)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SiteWideGalleryMissTests(PackedGalleryDatasetTestBase):
+    """Site-wide misses (no course) read one batch and never the path's manifest.
+
+    Intake f1569b00 at 328d3e7c: ``?cloud=gcp`` after the bare page made six
+    cache operations (``get_many`` x3, ``get``, ``set`` x2) -- the facet key
+    list in the batch, the path manifest's values (with the ~10 KB unfaceted
+    row list a faceted page ignores) in a second ``get_many``, then the key
+    list read again and stored on its own -- and a cold course miss's one
+    ``set_many`` was a Redis pipeline worth five or six operations.
+    """
+
+    _SITE_FACET_QUERIES = (
+        {"cloud": "gcp"},
+        {"practice": "docker", "page": "2"},
+        {"cloud": "gcp", "page": "2"},
+        {"cloud": "aws", "repos": "available"},
+    )
+
+    def _miss(self, query: dict[str, str], backend_class=_PickledWriteBackend):
+        counting = backend_class(shared_backend())
+        with (
+            mock.patch.object(page_cache, "_backend", lambda: counting),
+            mock.patch("core.shared_public_cache._backend", lambda: counting),
+        ):
+            response = self.client.get(reverse("all_projects"), query)
+        self.assertEqual(response.status_code, 200, query)
+        self.assertEqual(response.wsgi_request.META.get(PAGE_CACHE_ENVIRON_KEY), "miss", query)
+        return response, counting
+
+    def _uncached(self, query: dict[str, str]):
+        with mock.patch.object(site_project_gallery, "_prefetch_gallery_selection"):
+            return self.client.get(reverse("all_projects"), query)
+
+    def test_site_facet_misses_stay_within_four_round_trips_and_skip_the_row_list(self) -> None:
+        self.client.get(reverse("all_projects"))  # warms the bare page and its values
+        for query in self._SITE_FACET_QUERIES:
+            with self.subTest(query=query):
+                response, counting = self._miss(query)
+                # Page lookup, one batch, one write of the facet set's key
+                # list, the page store: never a second read of a key.
+                self.assertNotIn("get", counting.calls, counting.calls)
+                self.assertNotIn("set", counting.calls[:-1], counting.calls)
+                self.assertNotIn("set_many", counting.calls, counting.calls)
+                self.assertLessEqual(len(counting.calls), 4, counting.calls)
+                self.assertEqual(counting.calls[:2], ["get_many", "get_many"], counting.calls)
+                for name in (":project-gallery-site-rows:", ":project-gallery-course-index:"):
+                    self.assertFalse([key for key in counting.read_keys if name in key], name)
+                self.assertGreater(response.context["gallery_total"], 0, query)
+                # The same facet set's next page finds its key list: three.
+                if "page" not in query:
+                    _response, warm = self._miss({**query, "page": "1"})
+                    self.assertEqual(warm.calls[:2], ["get_many", "get_many"], warm.calls)
+                    self.assertEqual(len(warm.calls), 3, warm.calls)
+
+    def test_unfaceted_site_misses_read_the_row_list_but_no_facet_key_list(self) -> None:
+        self.client.get(reverse("all_projects"))
+        for query in ({"page": "2"}, {"repos": "available"}, {"repos": "available", "page": "3"}):
+            with self.subTest(query=query):
+                _response, counting = self._miss(query)
+                # Page lookup, one batch, the page store.
+                self.assertEqual(counting.calls[:2], ["get_many", "get_many"], counting.calls)
+                self.assertEqual(len(counting.calls), 3, counting.calls)
+                site_rows = [
+                    key for key in counting.read_keys if ":project-gallery-site-rows:" in key
+                ]
+                self.assertEqual(len(site_rows), 1, counting.read_keys)
+                self.assertFalse(
+                    [key for key in counting.read_keys if ":project-gallery-pks:" in key]
+                )
+
+    def test_a_cold_site_wide_miss_writes_every_built_value_in_one_eval(self) -> None:
+        # A course page seeds the generation tokens and the score map but not
+        # the site's select options, row list or any facet set's key list.
+        self.client.get(reverse("all_projects"), {"course": "de-zoomcamp"})
+        for query in ({"cloud": "gcp"}, {"page": "2"}):
+            with self.subTest(query=query):
+                _response, counting = self._miss(query)
+                # Page lookup, one batch, one EVAL of every built value, the page store.
+                self.assertEqual(
+                    counting.calls[:3], ["get_many", "get_many", "set_many_pickled"], counting.calls
+                )
+                self.assertEqual(len(counting.calls), 4, counting.calls)
+
+    def test_a_cold_course_miss_writes_its_values_in_one_eval_not_a_pipeline(self) -> None:
+        # Django's set_many is MULTI/MSET/EXPIRE.../EXEC on Redis: prod counted
+        # cache_n=8..9 for these misses at 328d3e7c.
+        self.client.get(reverse("all_projects"))
+        for query in (
+            {"course": "ml-zoomcamp", "page": "2"},
+            {"course": "de-zoomcamp", "cloud": "gcp", "page": "2"},
+        ):
+            with self.subTest(query=query):
+                _response, counting = self._miss(query)
+                # Page lookup, one batch, one EVAL of every built value, the page store.
+                self.assertEqual(
+                    counting.calls[:3], ["get_many", "get_many", "set_many_pickled"], counting.calls
+                )
+                # (A page past the selection's end renders privately: no page store.)
+                self.assertLessEqual(len(counting.calls), 4, counting.calls)
+                self.assertNotIn("set_many", counting.calls, counting.calls)
+
+    def test_site_wide_selections_render_what_the_unbatched_path_renders(self) -> None:
+        queries: tuple[dict[str, str], ...] = (
+            {},
+            {"page": "2"},
+            {"repos": "available"},
+            *self._SITE_FACET_QUERIES,
+            {"cloud": "gcp", "practice": "docker"},
+            {"cloud": "azure"},
+        )
+        for cold in (True, False):
+            for query in queries:
+                with self.subTest(query=query, cold=cold):
+                    if cold:
+                        reset_page_cache_state()
+                    batched = self.client.get(reverse("all_projects"), query)
+                    reset_page_cache_state()
+                    reference = self._uncached(query)
+                    self.assertEqual(batched.status_code, 200)
+                    self.assertEqual(reference.status_code, 200)
+                    self.assertEqual(batched.content, reference.content, query)
+
+    def test_values_built_before_the_render_are_stored_as_built(self) -> None:
+        # Pickled when built: decorating or linking the page's rows afterwards
+        # never leaks into the stored select options or key lists.
+        self.client.get(reverse("all_projects"), {"cloud": "gcp"})
+        reset_page_cache_state()
+        first = self.client.get(reverse("all_projects"), {"cloud": "gcp"})
+        second = self.client.get(reverse("all_projects"), {"cloud": "gcp", "page": "1"})
+        self.assertEqual(
+            [row.pk for row in first.context["submissions"]],
+            [row.pk for row in second.context["submissions"]],
+        )
