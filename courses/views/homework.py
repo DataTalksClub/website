@@ -16,11 +16,13 @@ from courses.models.homework import (
     Submission,
 )
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
+from courses.services.course_rail import course_rail
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.enrollment import enroll_learner
 from courses.services.module_homework import embedded_homework_enabled, module_homework_path
 from courses.services.self_paced import practice_notice
 from courses.views.homework_context import (
+    HomeworkDetailObjects,
     authenticated_homework_context,
     homework_detail_build_context_not_authenticated,
     homework_detail_objects,
@@ -54,6 +56,24 @@ class HomeworkRequestData:
     submission_loaded: bool = False
     draft: HomeworkDraft | None = None
     draft_loaded: bool = False
+    #: The cached page objects this request renders from. Carries the
+    #: shared-curriculum placement (``None`` for a flat/legacy cohort), the
+    #: module lessons and the solution publication.
+    detail: HomeworkDetailObjects | None = None
+
+
+def _homework_rail(request: HttpRequest, course: Cohort, placement):
+    """The module rail for the homework template, built once in the view.
+
+    ``courses/_shared_module_rail.html`` draws this rail through the
+    ``course_rail_outline`` tag, which reuses a ``rail`` already in the
+    context instead of rebuilding it -- its shared-curriculum lookup and
+    per-module reverses -- inside the outermost template render.
+    """
+
+    if placement is None or getattr(course, "legacy_workspace", False):
+        return None
+    return course_rail(request.user, placement.shared_module)
 
 
 def authenticated_homework_response(data: HomeworkRequestData):
@@ -66,6 +86,7 @@ def authenticated_homework_response(data: HomeworkRequestData):
         questions=data.questions,
         submission=data.submission,
         submission_loaded=data.submission_loaded,
+        detail=data.detail,
     )
 
     # Everything the state needs was read above: one Submission, one
@@ -82,6 +103,9 @@ def authenticated_homework_response(data: HomeworkRequestData):
         answers=authenticated_context.answers,
         draft=data.draft,
         draft_loaded=data.draft_loaded,
+    )
+    authenticated_context.context["rail"] = _homework_rail(
+        data.request, data.course, data.detail.placement if data.detail else None
     )
     response = render(
         data.request,
@@ -153,7 +177,9 @@ def stepper_shows_homework(user, homework) -> bool:
     )
 
 
-def embedded_homework_destination(request, course, homework, homework_step) -> str:
+def embedded_homework_destination(
+    request, course, homework, homework_step, placement=None, *, placement_loaded: bool = False
+) -> str:
     """The module homework page a current live cohort's homework page now lives at.
 
     On a course with embedded homework, every GET of a homework page (and of
@@ -163,6 +189,10 @@ def embedded_homework_destination(request, course, homework, homework_step) -> s
     classic page (read-only, with the learner's submission and answers), and
     so does ``?homework_view=classic`` (the practice archive link) and every
     POST.
+
+    ``placement`` is the homework's shared-curriculum placement when the
+    caller already holds it (the cached page objects); otherwise it is read
+    here.
     """
 
     if request.method != "GET" or request.GET.get("homework_view") == "classic":
@@ -172,7 +202,8 @@ def embedded_homework_destination(request, course, homework, homework_step) -> s
     family = course.course
     if not embedded_homework_enabled(family):
         return ""
-    placement = homework_shared_module_placement(homework)
+    if not placement_loaded:
+        placement = homework_shared_module_placement(homework)
     if placement is None:
         return ""
     return module_homework_path(family, placement.shared_module)
@@ -218,6 +249,10 @@ def homework_view(
 ):
     from django.http import Http404
 
+    # One shared entry holds every viewer-independent row (objects, placement,
+    # lessons, solution publication): a single round trip per GET, and a 404
+    # raises out of the compute before anything is stored, so the module-step
+    # fallthrough below pays nothing extra.
     try:
         detail_objects = homework_detail_objects(
             course_slug,
@@ -242,10 +277,13 @@ def homework_view(
     course = detail_objects.course
     homework = detail_objects.homework
     questions = detail_objects.questions
+    placement = detail_objects.placement
     request._resolved_cohort = course  # type: ignore[attr-defined]
     user = request.user
 
-    embedded_destination = embedded_homework_destination(request, course, homework, homework_step)
+    embedded_destination = embedded_homework_destination(
+        request, course, homework, homework_step, placement, placement_loaded=True
+    )
     if embedded_destination:
         return redirect(embedded_destination)
 
@@ -259,8 +297,12 @@ def homework_view(
     if not user.is_authenticated:
         _cap_page_cache_at_deadline(request, homework)
         context = homework_detail_build_context_not_authenticated(
-            course=course, homework=homework, questions=questions
+            course=course,
+            homework=homework,
+            questions=questions,
+            detail=detail_objects,
         )
+        context["rail"] = _homework_rail(request, course, placement)
         response = render(request, "homework/homework.html", context)
         return response
 
@@ -271,9 +313,13 @@ def homework_view(
         if request.method == "POST":
             return redirect(cohort_url(course, "cohort_homework", homework_slug=homework.slug))
         context = homework_detail_build_context_not_authenticated(
-            course=course, homework=homework, questions=questions
+            course=course,
+            homework=homework,
+            questions=questions,
+            detail=detail_objects,
         )
         context["practice_notice"] = notice
+        context["rail"] = _homework_rail(request, course, placement)
         return render(request, "homework/homework.html", context)
 
     is_step_post = request.method == "POST" and "assignment_key" in request.POST
@@ -289,6 +335,7 @@ def homework_view(
                 course=course,
                 homework=homework,
                 questions=questions,
+                detail=detail_objects,
             )
         )
     # The one-page form is the only homework page (owner, 2026-12-09: no step
@@ -311,6 +358,7 @@ def homework_view(
         submission_loaded=submission_loaded,
         draft=draft,
         draft_loaded=draft_loaded,
+        detail=detail_objects,
     )
     if use_stepper and not registration_wall_blocks_user(course, user):
         try:

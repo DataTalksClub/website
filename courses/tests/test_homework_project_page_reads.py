@@ -42,6 +42,8 @@ from courses.models import (
     Project,
     ProjectState,
     ProjectSubmission,
+    Question,
+    RegistrationCampaign,
     Submission,
     User,
 )
@@ -52,6 +54,7 @@ from courses.scoring import score_homework_submissions
 from courses.tests.homework_view_base import HomeworkDetailViewTestBase, credentials
 from courses.tests.project_view_base import ProjectViewTestBase
 from courses.tests.project_view_base import credentials as project_credentials
+from courses.tests.test_shared_course_routes import SharedWorldTestCase
 
 
 @contextmanager
@@ -589,7 +592,7 @@ class AnonymousProjectListSharedRowsTests(TestCase):
     def _anonymous_render(self) -> tuple[Any, list[str]]:
         # Bypass the whole-page cache so the view itself renders each time.
         with (
-            mock.patch("core.page_cache.lookup_key", return_value=None),
+            mock.patch("core.page_cache.lookup_candidates", return_value=None),
             CaptureQueriesContext(connection) as captured,
         ):
             response = self.client.get(self.list_url())
@@ -723,3 +726,135 @@ class AnonymousProjectStatsPageCacheTests(ProjectViewTestBase):
         self.client.logout()
         # The stored row's write replaced the generation: the next anonymous view re-renders.
         self.assertNotEqual(self.client.get(self.stats_url()).headers.get("X-Page-Cache"), "HIT")
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class HomeworkPageReadBudgetTests(SharedWorldTestCase):
+    """A cohort homework GET stays lean: one placement read, one shared round trip.
+
+    Intake (Dec 2026 production): ``auth=anon`` on
+    ``GET /courses/<course>/<cohort>/homework/<hw>`` paid ~15 Redis calls and
+    ~3 SQL without serving leanly from cache; ``auth=user`` paid ~12 SQL.  The
+    page now keeps every viewer-independent row (objects, placement, lessons,
+    solution publication) in one shared entry -- one round trip per GET --
+    instead of querying the placement per request and the navigation rows in
+    a second entry, leaves the module/lesson bodies it never draws out of the
+    cached rows, builds the module rail in the view (the template tag reuses
+    it), and reuses the request's viewer snapshot for the enrollment instead
+    of reading it twice.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+        self.learner = User.objects.create_user(username="hw-reader", password="x")
+        Question.objects.create(
+            homework=self.homework, text="Q?", question_type="FF", answer_type="ANY"
+        )
+        RegistrationCampaign.objects.create(
+            slug="hw-camp",
+            title="HW camp",
+            is_active=True,
+            current_course=self.cohort_2026,
+        )
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def homework_url(self) -> str:
+        return reverse(
+            "cohort_homework",
+            kwargs={
+                "course_slug": self.course.slug,
+                "cohort_identifier": self.cohort_2026.identifier,
+                "homework_slug": self.homework.slug,
+            },
+        )
+
+    def _anonymous_render(self) -> tuple[Any, list[str]]:
+        # Bypass the whole-page cache so the view itself renders each time.
+        with (
+            mock.patch("core.page_cache.lookup_candidates", return_value=None),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(self.homework_url())
+        self.assertEqual(response.status_code, 200)
+        return response, _app_queries(captured)
+
+    def test_cold_render_reads_the_placement_once(self) -> None:
+        """The redirect check, the navigation rows and the rail share one read."""
+
+        _, queries = self._anonymous_render()
+
+        self.assertEqual(_reads_of(queries, "courses_cohortsharedmodule"), 1, queries)
+
+    def test_viewer_independent_rows_share_one_round_trip(self) -> None:
+        """Objects, placement, lessons and solution publication are one shared entry."""
+
+        from django.core.cache import caches
+
+        backend = caches["default"]
+        calls: list[list[str]] = []
+        original = backend.get_many
+
+        def spy(keys: Any, *args: Any, **kwargs: Any) -> Any:
+            calls.append(list(keys))
+            return original(keys, *args, **kwargs)
+
+        with mock.patch.object(backend, "get_many", spy):
+            self._anonymous_render()
+
+        homework_batches = [keys for keys in calls if any("homework_page" in key for key in keys)]
+        self.assertEqual(len(homework_batches), 1, homework_batches)
+        self.assertTrue(
+            any("homework_page_objects" in key for key in homework_batches[0]),
+            homework_batches,
+        )
+
+    def test_warm_shared_render_needs_no_app_query(self) -> None:
+        """A miss with warm shared entries renders without touching the database.
+
+        This also pins the deferred module/lesson bodies: any template or rail
+        read of a deferred column would show up here as a lazy query.
+        """
+
+        self._anonymous_render()
+        _drop_process_caches()  # another worker: process copies gone, shared entries stay
+
+        _, queries = self._anonymous_render()
+
+        self.assertEqual(queries, [])
+
+    def test_signed_in_reads_enrollment_once_and_reuses_the_rail(self) -> None:
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+        self.client.get(self.homework_url())  # warm the shared entries
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.homework_url())
+
+        self.assertEqual(response.status_code, 200)
+        queries = _app_queries(captured)
+        self.assertEqual(_reads_of(queries, "courses_enrollment"), 1, queries)
+        self.assertEqual(_reads_of(queries, "courses_submission"), 1, queries)
+        self.assertEqual(_reads_of(queries, "cb_homework_steps_homeworkdraft"), 1, queries)
+        self.assertEqual(_reads_of(queries, "courses_question"), 0, queries)
+        rail = response.context["rail"]
+        self.assertIsNotNone(rail)
+        current = [module for module in rail.modules if module.is_current]
+        self.assertEqual([module.module.pk for module in current], [self.module.pk])
+
+    def test_repeat_anonymous_view_is_served_from_the_page_cache(self) -> None:
+        first = self.client.get(self.homework_url())
+        self.assertEqual(first.status_code, 200)
+        self.assertNotEqual(first.headers.get("X-Page-Cache"), "HIT")
+
+        with primary_routing() as primary, CaptureQueriesContext(connection) as captured:
+            second = self.client.get(self.homework_url())
+
+        self.assertEqual(second.headers.get("X-Page-Cache"), "HIT")
+        self.assertEqual(primary, [])
+        self.assertEqual(_app_queries(captured), [])
+        self.assertEqual(second.content, first.content)

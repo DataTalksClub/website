@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from django.contrib.auth.models import AnonymousUser
@@ -19,6 +19,10 @@ from courses.models.homework import (
 from courses.models.homework_solution import HomeworkSolution
 from courses.models.shared_curriculum import CohortSharedModule, SharedLesson
 from courses.registration_wall import registration_wall_context
+from courses.services.course_rail import (
+    NAVIGATION_LESSON_DEFERRED_FIELDS,
+    RAIL_MODULE_DEFERRED_FIELDS,
+)
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.enrollment import enroll_learner
 from courses.services.enrollment_flags import learning_in_public_disabled
@@ -41,6 +45,17 @@ class HomeworkDetailObjects:
     course: Cohort
     homework: Homework
     questions: list[Question]
+    #: The shared-curriculum placement this homework closes (``None`` for a
+    #: flat/legacy cohort). Read once inside the objects cache below so every
+    #: homework GET reuses it instead of querying the placement table per
+    #: request.
+    placement: CohortSharedModule | None = None
+    #: The placement module's published lessons and the homework solution's
+    #: ``(published, publish_at)``. Viewer-independent like the rest, so they
+    #: ride in the same entry: one shared round trip per GET, and the lesson
+    #: bodies the rail never draws stay deferred.
+    shared_lessons: list[SharedLesson] = field(default_factory=list)
+    solution_publication: tuple[bool, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -105,7 +120,9 @@ def homework_terminal_module(homework: Homework):
         return None
 
 
-def homework_shared_module_placement(homework: Homework) -> CohortSharedModule | None:
+def homework_shared_module_placement(
+    homework: Homework, *, defer_module_body: bool = False
+) -> CohortSharedModule | None:
     """Return the shared-curriculum module placement this homework closes.
 
     A ``curriculum_format=shared`` cohort never creates a legacy ``Module``
@@ -115,17 +132,23 @@ def homework_shared_module_placement(homework: Homework) -> CohortSharedModule |
     homework of at most one placement, since a placement's terminal homework
     must belong to the placement's own cohort and a homework belongs to one
     cohort.
+
+    ``defer_module_body`` leaves the shared module's wide overview columns
+    out of the row: the homework page only draws the module's slug, title
+    and number, so a cached placement neither transfers nor unpickles them
+    on every read.
     """
 
-    return (
-        CohortSharedModule.objects.filter(terminal_homework=homework)
-        .select_related(
-            "shared_module",
-            "shared_module__curriculum",
-            "shared_module__curriculum__course",
-        )
-        .first()
+    placements = CohortSharedModule.objects.filter(terminal_homework=homework).select_related(
+        "shared_module",
+        "shared_module__curriculum",
+        "shared_module__curriculum__course",
     )
+    if defer_module_body:
+        placements = placements.defer(
+            *(f"shared_module__{field}" for field in RAIL_MODULE_DEFERRED_FIELDS)
+        )
+    return placements.first()
 
 
 #: A homework page's viewer-independent reads (the cohort, the homework, its
@@ -146,26 +169,15 @@ _HOMEWORK_OBJECTS_CACHE: SharedTTLCache[
             "courses.course",
             "courses.cohort",
             "courses.homework",
+            "courses.homeworksolution",
             "courses.question",
             "courses.module",
-        }
-    ),
-)
-
-_HOMEWORK_NAVIGATION_CACHE: SharedTTLCache[
-    tuple[int, tuple[str, ...]], "HomeworkNavigationRows"
-] = SharedTTLCache(
-    "courses.homework_page_navigation",
-    ttl_seconds=_HOMEWORK_PAGE_TTL_SECONDS,
-    invalidated_by_labels=frozenset(
-        {
-            "courses.homework",
-            "courses.homeworksolution",
+            # The placement, its lessons and the solution publication ride in
+            # this entry (see ``homework_detail_objects``).
             "courses.cohortsharedmodule",
             "courses.sharedmodule",
             "courses.sharedcurriculum",
             "courses.sharedlesson",
-            "courses.course",
         }
     ),
 )
@@ -175,42 +187,6 @@ def _savepoint_scope() -> tuple[str, ...]:
     # Inside a test transaction a cached row must not outlive its savepoint.
     savepoints = getattr(connection, "savepoint_ids", None)
     return tuple(savepoints) if savepoints else ()
-
-
-@dataclass(frozen=True)
-class HomeworkNavigationRows:
-    shared_placement: CohortSharedModule | None
-    shared_lessons: list[SharedLesson]
-    #: ``(published, publish_at)`` of the homework's solution, or ``None``.
-    #: Publication is decided per request: ``publish_at`` passes on its own.
-    solution_publication: tuple[bool, object] | None
-
-
-def _homework_navigation_rows(homework: Homework) -> HomeworkNavigationRows:
-    def compute() -> HomeworkNavigationRows:
-        shared_placement = homework_shared_module_placement(homework)
-        shared_module = shared_placement.shared_module if shared_placement else None
-        shared_lessons = (
-            list(
-                SharedLesson.objects.filter(module=shared_module, published=True).order_by(
-                    "position", "id"
-                )
-            )
-            if shared_module
-            else []
-        )
-        solution = (
-            HomeworkSolution.objects.filter(homework=homework)
-            .values_list("published", "publish_at")
-            .first()
-        )
-        return HomeworkNavigationRows(
-            shared_placement=shared_placement,
-            shared_lessons=shared_lessons,
-            solution_publication=tuple(solution) if solution is not None else None,
-        )
-
-    return _HOMEWORK_NAVIGATION_CACHE.get_or_compute((homework.pk, _savepoint_scope()), compute)
 
 
 def _solution_published(publication: tuple[bool, object] | None) -> bool:
@@ -224,17 +200,23 @@ def _solution_published(publication: tuple[bool, object] | None) -> bool:
 def homework_navigation_context(
     course: Cohort,
     homework: Homework,
+    detail: HomeworkDetailObjects | None = None,
 ) -> dict[str, object]:
-    """Provide the module/breadcrumb context this homework is reached through."""
+    """Provide the module/breadcrumb context this homework is reached through.
 
-    rows = _homework_navigation_rows(homework)
-    shared_placement = rows.shared_placement
+    ``detail`` is the cached page objects the view already holds; without it
+    the entry is read here (one shared round trip, usually a hit).
+    """
+
+    if detail is None:
+        detail = homework_detail_objects(course.course.slug, homework.slug, course.identifier)
+    shared_placement = detail.placement
     shared_homework_module = shared_placement.shared_module if shared_placement else None
-    shared_homework_module_lessons = rows.shared_lessons
+    shared_homework_module_lessons = detail.shared_lessons
     return {
         "solution_url": (
             cohort_url(course, "cohort_homework_solution", homework_slug=homework.slug)
-            if _solution_published(rows.solution_publication)
+            if _solution_published(detail.solution_publication)
             else ""
         ),
         "instructions_url": homework_instructions_url(course, homework),
@@ -252,6 +234,7 @@ def homework_detail_build_context_not_authenticated(
     course: Cohort,
     homework: Homework,
     questions: list[Question],
+    detail: HomeworkDetailObjects | None = None,
 ) -> dict:
     # Correct answers are login-only on every homework page: a signed-out
     # visitor (and every cached public copy) sees the questions and their
@@ -269,7 +252,7 @@ def homework_detail_build_context_not_authenticated(
         "accepting_submissions": accepting_submissions,
         "deadline_passed": homework_deadline_passed(homework),
     }
-    context.update(homework_navigation_context(course, homework))
+    context.update(homework_navigation_context(course, homework, detail))
     context.update(registration_wall_context(course, AnonymousUser()))
     context["registration_campaign"] = active_campaign_for_cohort(course)
 
@@ -344,6 +327,7 @@ def homework_detail_build_context_authenticated(
     data,
     *,
     answers: list[Answer] | None = None,
+    detail: HomeworkDetailObjects | None = None,
 ) -> dict:
     question_answers = question_answers_for_submission(
         data.homework,
@@ -365,7 +349,7 @@ def homework_detail_build_context_authenticated(
         "disable_learning_in_public": disable_learning_in_public,
     }
     context.update(state_context)
-    context.update(homework_navigation_context(data.course, data.homework))
+    context.update(homework_navigation_context(data.course, data.homework, detail))
     return context
 
 
@@ -387,10 +371,36 @@ def homework_detail_objects(
         )
         course = homework.course
         questions = list(Question.objects.filter(homework=homework).order_by("id"))
+        # Everything else the page draws from these rows rides in the same
+        # entry: the placement this homework closes (so the embedded-homework
+        # redirect, the navigation rows and the module rail reuse it instead
+        # of querying ``courses_cohortsharedmodule`` per request), the
+        # placement module's published lessons and the solution's publication.
+        # One shared round trip per GET; a 404 raises out of ``compute`` and
+        # is never cached, so module-step fallthrough URLs pay nothing extra.
+        placement = homework_shared_module_placement(homework, defer_module_body=True)
+        shared_module = placement.shared_module if placement is not None else None
+        shared_lessons = (
+            list(
+                SharedLesson.objects.filter(module=shared_module, published=True)
+                .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
+                .order_by("position", "id")
+            )
+            if shared_module is not None
+            else []
+        )
+        solution = (
+            HomeworkSolution.objects.filter(homework=homework)
+            .values_list("published", "publish_at")
+            .first()
+        )
         return HomeworkDetailObjects(
             course=course,
             homework=homework,
             questions=questions,
+            placement=placement,
+            shared_lessons=shared_lessons,
+            solution_publication=tuple(solution) if solution is not None else None,
         )
 
     # A 404 raises out of ``compute`` and is never cached.
@@ -415,6 +425,7 @@ def authenticated_homework_context(
     submission: Submission | None = None,
     submission_loaded: bool = False,
     answers: list[Answer] | None = None,
+    detail: HomeworkDetailObjects | None = None,
 ):
     if not submission_loaded:
         submission = Submission.objects.filter(
@@ -427,10 +438,12 @@ def authenticated_homework_context(
         # copied URL, or a context preference never enrolls the reader.
         enrollment, _ = enroll_learner(user, course)
     else:
-        enrollment = Enrollment.objects.filter(
-            student=user,
-            course=course,
-        ).first()
+        hit, enrollment = _request_enrollment(user, course)
+        if not hit:
+            enrollment = Enrollment.objects.filter(
+                student=user,
+                course=course,
+            ).first()
     if answers is None and submission is not None:
         # One read shared by the page render and the learner state below;
         # the questions are already in hand, so no select_related is needed.
@@ -442,7 +455,11 @@ def authenticated_homework_context(
         submission=submission,
         enrollment=enrollment,
     )
-    context = homework_detail_build_context_authenticated(context_data, answers=answers)
+    context = homework_detail_build_context_authenticated(
+        context_data,
+        answers=answers,
+        detail=detail,
+    )
     context.update(registration_wall_context(course, user))
     context["registration_campaign"] = active_campaign_for_cohort(course)
     if context["registration_wall_blocked"]:
@@ -453,3 +470,29 @@ def authenticated_homework_context(
         enrollment=enrollment,
         answers=answers,
     )
+
+
+def _request_enrollment(user: User, course: Cohort) -> tuple[bool, Enrollment | None]:
+    """The reader's enrollment for ``course`` when this request already read it.
+
+    The view calls ``practice_notice`` before this context, which reads the
+    viewer's enrollments through ``viewer_state.viewer_enrollments`` (memoized
+    per request) whenever the family runs a self-paced edition.  Reading the
+    same row again here would query ``courses_enrollment`` twice per GET, so
+    reuse the memoized rows when they are already in hand: the snapshot holds
+    every enrollment of the reader, so a warmed memo answers "none" too, with
+    no query at all.  Only a warmed memo is consulted (``False``): filling it
+    here would read every enrollment of the reader for families that never
+    needed them.  A GET never enrolls, so the snapshot cannot go stale
+    mid-request.
+    """
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None or not getattr(user, "is_authenticated", False):
+        return False, None
+    key = f"courses.viewer_enrollments:{user.pk}"
+    if key not in memo:
+        return False, None
+    return True, next((row for row in memo[key] if row.course_id == course.pk), None)
