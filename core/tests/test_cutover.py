@@ -371,15 +371,15 @@ class ApexCutoverTests(TestCase):
         self.assertIn("stale-while-revalidate=300", cold["Cache-Control"])
         self.assertIn("stale-if-error=86400", cold["Cache-Control"])
         self.assertNotIn("X-Page-Cache", cold)
-        real = page_cache.cached_response
+        real = page_cache.cached_response_for_candidates
         hits = []
 
-        def recording(key, *args, **kwargs):
-            response = real(key, *args, **kwargs)
+        def recording(*args, **kwargs):
+            response = real(*args, **kwargs)
             hits.append(response is not None)
             return response
 
-        with patch.object(page_cache, "cached_response", recording):
+        with patch.object(page_cache, "cached_response_for_candidates", recording):
             apex = self.get("/")
             dev = self.get("/", "dev.datatalks.club")
         self.assertEqual(hits, [True, True])

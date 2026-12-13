@@ -663,7 +663,10 @@ class ProviderUidConflictTests(TestCase):
         self.assertFalse(_provider_uid_conflicts(_Login("uid-1"), member))
         with self.assertNumQueries(1):
             self.assertTrue(_provider_uid_conflicts(_Login("uid-2"), member))
-        self.assertTrue(_provider_uid_conflicts(_Login("uid-1"), other))
+        # The reverse direction (another account holding uid-1) is already
+        # ruled out by the unique (provider, uid) lookup before this check
+        # (commit 9cdd50a2), so _provider_uid_conflicts only probes user_id.
+        self.assertFalse(_provider_uid_conflicts(_Login("uid-1"), other))
         SocialAccount.objects.create(user=other, provider="google", uid="uid-1")
         self.assertFalse(
             _provider_uid_conflicts(

@@ -541,6 +541,8 @@ def prefetch_shared_public_many(
 
     from core.request_cache import current_memo
 
+    if not _enabled():
+        return
     items = list(specs)
     if not items:
         return
