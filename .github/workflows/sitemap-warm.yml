@@ -14,8 +14,8 @@ name: Warm Website Edge
 # 949f18e6), at most deploy.sitemap_warm.PATH_WARM_MAX_URLS of them, and the
 # summary logs how many were covered and skipped (intake 78b03d11); the
 # scheduled runs walk every sitemap URL.  They run at 03:23 and 11:23 UTC,
-# outside the web host's slow afternoon and evening (14:00-21:00 UTC; the
-# 17:23 pass ran inside them until intake e232976d).
+# outside the web host's slow afternoon and evening (14:00-21:00 UTC).
+# A delayed scheduled run skips the warm if it could overlap that window.
 
 on:
   schedule:
@@ -56,16 +56,34 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
+      EVENT_NAME: ${{ github.event_name }}
       REASON: ${{ inputs.reason || github.event_name }}
       VERIFY_SAMPLE: ${{ inputs.verify_sample || '250' }}
       PURGED_PATHS: ${{ inputs.paths || '' }}
     steps:
+      - name: Check the scheduled warming window
+        id: schedule_window
+        run: |
+          set -euo pipefail
+          # Keep the entire 45-minute job budget outside the slow window.
+          # A scheduled caller can still request a scoped post-invalidation warm.
+          if [[ "$EVENT_NAME" == schedule && -z "$PURGED_PATHS" ]]; then
+            utc_time="$(date -u +%H%M)"
+            if (( 10#$utc_time >= 1315 && 10#$utc_time < 2100 )); then
+              echo "Skipped the scheduled sitemap warm to avoid 14:00-21:00 UTC." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "allowed=true" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.schedule_window.outputs.allowed == 'true'
         with:
           sparse-checkout: deploy
           sparse-checkout-cone-mode: true
 
       - name: Fetch every sitemap URL, then a sample again
+        if: steps.schedule_window.outputs.allowed == 'true'
         run: |
           set -euo pipefail
           report="$(python3 -m deploy.sitemap_warm --rate 3 --verify-sample "${VERIFY_SAMPLE}" --max-seconds 2400 --paths "${PURGED_PATHS}")"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -136,6 +137,50 @@ def test_workflows_warm_after_each_refresh_and_twice_a_day() -> None:
     assert invalidate["id"] == "invalidation"
     assert "wait invalidation-completed" in invalidate["run"]
     assert "invalidated=true" in invalidate["run"]
+
+
+@pytest.mark.parametrize(
+    ("event", "utc_time", "purged_paths", "skipped"),
+    [
+        ("schedule", "0323", "", False),
+        ("schedule", "1123", "", False),
+        ("schedule", "1314", "", False),
+        ("schedule", "1315", "", True),
+        ("schedule", "1758", "", True),
+        ("schedule", "2059", "", True),
+        ("schedule", "2100", "", False),
+        ("schedule", "1758", '["/books"]', False),
+        ("workflow_dispatch", "1758", "", False),
+        ("workflow_run", "1758", "", False),
+    ],
+)
+def test_scheduled_warm_skips_when_a_late_start_could_overlap_slow_hours(
+    tmp_path: Path, event: str, utc_time: str, purged_paths: str, skipped: bool
+) -> None:
+    job = workflow("sitemap-warm.yml")["jobs"]["warm"]
+    assert job["timeout-minutes"] == 45
+    guard, checkout, warm_step = job["steps"]
+    assert checkout["if"] == warm_step["if"] == "steps.schedule_window.outputs.allowed == 'true'"
+    summary = tmp_path / "summary"
+    output = tmp_path / "output"
+    result = subprocess.run(
+        ["bash", "-c", 'date() { echo "$MOCK_UTC_TIME"; };\n' + guard["run"]],
+        env={
+            "EVENT_NAME": event,
+            "MOCK_UTC_TIME": utc_time,
+            "PURGED_PATHS": purged_paths,
+            "GITHUB_STEP_SUMMARY": str(summary),
+            "GITHUB_OUTPUT": str(output),
+        },
+        check=False,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    if skipped:
+        assert "Skipped the scheduled sitemap warm" in summary.read_text()
+        assert not output.exists()
+    else:
+        assert output.read_text() == "allowed=true\n"
 
 
 def test_purged_paths_keep_only_the_urls_an_invalidation_dropped() -> None:
