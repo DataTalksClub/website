@@ -22,13 +22,18 @@ from __future__ import annotations
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
 from django.contrib.sessions.models import Session
 from django.db import connection
 from django.test import Client, TestCase
 from django.test.utils import CaptureQueriesContext
 
-from accounts.auth import ConsolidatingSocialAccountAdapter, _flush_other_user_sessions
+from accounts.auth import (
+    ConsolidatingSocialAccountAdapter,
+    _flush_other_user_sessions,
+    _has_unresolved_email_collision,
+)
 from accounts.models import User, UserSession
 from accounts.tests.test_imported_account_social_matching import (
     SYNTHETIC_ACCESS_TOKEN,
@@ -36,13 +41,13 @@ from accounts.tests.test_imported_account_social_matching import (
     _FakeProviderSession,
 )
 
-#: The callback's own work stays far below this.  Measured at 42 queries for
+#: The callback's own work stays far below this.  Measured at 24 queries for
 #: a launch-day link of an imported member (session + app lookups, the
 #: verified-email candidate resolution, identity activation, the social-link
-#: and audit writes, the session login); the headroom covers small bounded
-#: additions, while any per-row fan-out would exceed it by an order of
-#: magnitude.
-CALLBACK_QUERY_BUDGET = 60
+#: and audit writes, the session login) and 14 for a returning sign-in with
+#: stable provider data; the headroom covers small bounded additions, while
+#: any per-row fan-out would exceed it by an order of magnitude.
+CALLBACK_QUERY_BUDGET = 30
 
 
 class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
@@ -151,6 +156,145 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
             self.assertIs(first, second)
             self.assertEqual(len(second.cookies), 0)
             self.assertIsNone(second.auth)
+
+    def _callback_with_capture(self, *, provider: str, routes: dict[str, object]):
+        client: Client = Client()
+        start = client.post(f"/accounts/{provider}/login/")
+        self.assertEqual(start.status_code, 302)
+        state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
+
+        def fake_session(_self: object) -> _FakeProviderSession:
+            return _FakeProviderSession(routes)
+
+        def fake_access_token(
+            _self: object, code: object, pkce_code_verifier: object = None
+        ) -> dict[str, str]:
+            del code, pkce_code_verifier
+            return {"access_token": SYNTHETIC_ACCESS_TOKEN}
+
+        with (
+            patch.object(
+                ConsolidatingSocialAccountAdapter,
+                "get_requests_session",
+                fake_session,
+            ),
+            patch.object(OAuth2Client, "get_access_token", fake_access_token),
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = client.get(
+                f"/accounts/{provider}/login/callback/",
+                {"code": "synthetic-code", "state": state},
+                follow=False,
+            )
+        return client, response, captured
+
+    def test_returning_google_with_stable_extra_data_skips_social_account_update(
+        self,
+    ) -> None:
+        """A returning sign-in whose provider data is unchanged writes no row.
+
+        The lookup, the uid-conflict probe and the session login are the whole
+        callback; the social-account ``UPDATE`` (the callback's first primary
+        write, which pins every later read to the primary) runs only when the
+        stable provider data actually changed.
+        """
+
+        user = self.imported_user(email="stable.returning@example.invalid")
+        first_client, first_response, _ = self._callback_with_capture(
+            provider="google",
+            routes=self.google_routes(
+                uid="google-uid-stable",
+                email="stable.returning@example.invalid",
+            ),
+        )
+        self.assertEqual(first_response.status_code, 302)
+        self.assertEqual(int(first_client.session["_auth_user_id"]), user.pk)
+        stored = SocialAccount.objects.get(provider="google", uid="google-uid-stable")
+
+        second_client, second_response, captured = self._callback_with_capture(
+            provider="google",
+            routes=self.google_routes(
+                uid="google-uid-stable",
+                email="stable.returning@example.invalid",
+            ),
+        )
+        self.assertEqual(second_response.status_code, 302)
+        self.assertEqual(int(second_client.session["_auth_user_id"]), user.pk)
+        updates = [
+            q["sql"]
+            for q in captured
+            if q["sql"].lstrip().upper().startswith("UPDATE")
+            and "socialaccount_socialaccount" in q["sql"].lower()
+        ]
+        self.assertEqual(updates, [])
+        self.assertEqual(SocialAccount.objects.filter(user=user).count(), 1)
+        self.assertEqual(stored.pk, SocialAccount.objects.get(user=user).pk)
+
+    def test_github_volatile_counts_do_not_rewrite_the_social_account(self) -> None:
+        """Follower/repo counts move without the member; they must not rewrite.
+
+        GitHub's profile carries counts and timestamps that change between
+        sign-ins on their own.  Treating them as identity rewrote the stored
+        row (and its ``last_login``) on nearly every GitHub callback.
+        """
+
+        user = self.imported_user(email="volatile.github@example.invalid")
+        first_client, first_response, _ = self._callback_with_capture(
+            provider="github",
+            routes=self.github_routes(
+                uid="github-uid-volatile",
+                profile_email="volatile.github@example.invalid",
+                emails=(("volatile.github@example.invalid", True, True),),
+            ),
+        )
+        self.assertEqual(first_response.status_code, 302)
+        account = SocialAccount.objects.get(provider="github", uid="github-uid-volatile")
+        # Simulate GitHub moving its volatile fields between sign-ins.
+        account.extra_data = {
+            **account.extra_data,
+            "followers": 41,
+            "following": 7,
+            "public_repos": 12,
+            "updated_at": "2026-12-12T00:00:00Z",
+        }
+        account.save(update_fields=["extra_data"])
+        before_last_login = SocialAccount.objects.get(pk=account.pk).last_login
+
+        second_client, second_response, captured = self._callback_with_capture(
+            provider="github",
+            routes=self.github_routes(
+                uid="github-uid-volatile",
+                profile_email="volatile.github@example.invalid",
+                emails=(("volatile.github@example.invalid", True, True),),
+            ),
+        )
+        self.assertEqual(second_response.status_code, 302)
+        self.assertEqual(int(second_client.session["_auth_user_id"]), user.pk)
+        updates = [
+            q["sql"]
+            for q in captured
+            if q["sql"].lstrip().upper().startswith("UPDATE")
+            and "socialaccount_socialaccount" in q["sql"].lower()
+        ]
+        self.assertEqual(updates, [])
+        self.assertEqual(SocialAccount.objects.get(pk=account.pk).last_login, before_last_login)
+
+    def test_email_collision_check_is_a_single_indexed_probe(self) -> None:
+        """The activation guard costs one round trip, empty or not."""
+
+        member = self.imported_user(email="collision.probe@example.invalid")
+        with CaptureQueriesContext(connection) as captured:
+            collided = _has_unresolved_email_collision(
+                email="collision.probe@example.invalid",
+                user_id=member.pk,
+            )
+        self.assertFalse(collided)
+        statements = [
+            q["sql"]
+            for q in captured
+            if not q["sql"].lstrip().upper().startswith(("SAVEPOINT", "RELEASE"))
+        ]
+        self.assertEqual(len(statements), 1, statements)
 
 
 class UserSessionTrackingTests(TestCase):

@@ -434,39 +434,42 @@ def _has_unresolved_email_collision(*, email: str, user_id: int) -> bool:
     every account this site created the indexed equality below is the whole
     answer.  A bulk import that writes rows without going through the model
     leaves the key empty (or the identity row absent entirely), so those rows
-    are still compared in Python.  The scan this replaces read all ~20,000
-    account rows on every first sign-in.
+    are still compared by address.  All three checks ride one round trip as
+    uncorrelated ``EXISTS`` branches -- each keeps its own indexed plan --
+    instead of an ``EXISTS`` plus a ``UNION`` plus a row fetch.  The scan this
+    replaces read all ~20,000 account rows on every first sign-in.
     """
 
-    candidates = User.objects.exclude(pk=user_id).exclude(
-        identity__identity_state=IdentityState.States.ABSORBED,
+    active_match = (
+        User.objects.exclude(pk=user_id)
+        .exclude(identity__identity_state=IdentityState.States.ABSORBED)
+        .filter(identity__normalized_email=email)
     )
-    if candidates.filter(identity__normalized_email=email).exists():
-        return True
-    # The unnormalized population, as ids only, in one statement: identity
-    # rows with an empty key come from the ``normalized_email`` index, and
-    # row-less accounts from a key-only anti-join.  The single LEFT JOIN with
-    # an OR across both tables it replaces hashed every account row (38 ms
-    # on production for an empty result).
-    empty_key_ids = (
-        IdentityState.objects.filter(Q(normalized_email__isnull=True) | Q(normalized_email=""))
-        .exclude(identity_state=IdentityState.States.ABSORBED)
-        .exclude(user_id=user_id)
-        .values_list("user_id", flat=True)
+    # Identity rows with an empty key come from the ``normalized_email``
+    # index; the address itself is compared with the same UPPER index the
+    # account-column branch uses (``normalize`` is strip + casefold, which is
+    # UPPER for address characters).  Absorbed rows stay excluded.
+    empty_key_match = (
+        User.objects.exclude(pk=user_id)
+        .exclude(identity__identity_state=IdentityState.States.ABSORBED)
+        .filter(
+            Q(identity__normalized_email__isnull=True) | Q(identity__normalized_email=""),
+            email__iexact=email,
+        )
     )
-    rowless_ids = (
+    # Row-less accounts have no state to exclude; the anti-join is key-only.
+    rowless_match = (
         User.objects.exclude(pk=user_id)
         .filter(~Exists(IdentityState.objects.filter(user_id=OuterRef("pk"))))
-        .values_list("pk", flat=True)
+        .filter(email__iexact=email)
     )
-    unnormalized_ids = set(empty_key_ids.union(rowless_ids))
-    if not unnormalized_ids:
-        return False
-    unnormalized = User.objects.filter(pk__in=unnormalized_ids)
-    for candidate in unnormalized.only("email").iterator():
-        if normalize_account_email(candidate.email) == email:
-            return True
-    return False
+    return (
+        User.objects.filter(
+            Q(Exists(active_match)) | Q(Exists(empty_key_match)) | Q(Exists(rowless_match))
+        )
+        .order_by()[:1]
+        .exists()
+    )
 
 
 def _activate_verified_identity(
@@ -667,15 +670,15 @@ def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
     uid = getattr(account, "uid", "")
     if not provider or not uid:
         return True
-    # One round trip for both conflicts: this provider identity held by
-    # another account, or this account holding another identity at the
-    # provider.
-    same_uid_elsewhere = Q(uid=uid) & ~Q(user_id=user.pk)
-    different_uid_for_provider = Q(user_id=user.pk) & ~Q(uid=uid)
+    # One indexed probe: does this account hold another identity at the
+    # provider?  The other direction -- this provider identity held by another
+    # account -- needs no query: (provider, uid) is unique, and the lookup
+    # just before this check already answered it.  A returning login found the
+    # row (so no other row holds this uid); a first link missed it (so no row
+    # holds it at all).  A concurrent insert in between would hit the unique
+    # constraint on save, which fails closed.
     return (
-        SocialAccount.objects.filter(provider=provider)
-        .filter(same_uid_elsewhere | different_uid_for_provider)
-        .exists()
+        SocialAccount.objects.filter(provider=provider, user_id=user.pk).exclude(uid=uid).exists()
     )
 
 
@@ -1128,8 +1131,31 @@ LAST_LOGIN_REFRESH = timedelta(hours=1)
 #: ID-token claims that differ on every sign-in (issue/expiry times, token
 #: hashes, the nonce).  They say nothing about the member, so a sign-in whose
 #: other provider data is unchanged does not rewrite the stored row for them.
+#: GitHub's profile also carries counts and timestamps that move without the
+#: member doing anything (someone follows them, they push to an unrelated
+#: repo): ``followers``, ``following``, the repo/gist counts and ``updated_at``
+#: would otherwise rewrite the stored row on nearly every GitHub sign-in and
+#: turn that rewrite into the callback's first primary write.
 VOLATILE_EXTRA_DATA_KEYS = frozenset(
-    {"iat", "exp", "at_hash", "c_hash", "nonce", "auth_time", "jti"}
+    {
+        "iat",
+        "exp",
+        "at_hash",
+        "c_hash",
+        "nonce",
+        "auth_time",
+        "jti",
+        "followers",
+        "following",
+        "public_repos",
+        "public_gists",
+        "private_gists",
+        "total_private_repos",
+        "owned_private_repos",
+        "disk_usage",
+        "collaborators",
+        "updated_at",
+    }
 )
 
 
