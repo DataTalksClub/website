@@ -28,9 +28,7 @@ def project_viewer_state(project, course, user):
         return state
 
     state.is_authenticated = True
-    student_submissions, own_submissions = (
-        _project_viewer_student_submissions(project, user)
-    )
+    student_submissions, own_submissions = _project_viewer_student_submissions(project, user)
     review_ids, has_assigned_reviews = _project_viewer_reviews(
         project,
         student_submissions,
@@ -44,27 +42,24 @@ def project_viewer_state(project, course, user):
 
 
 def _project_viewer_vote_state(project, course, user):
+    del course
     if not user.is_authenticated:
         return {
             "voted_submission_ids": set(),
             "project_vote_counts": {},
             "project_votes_left": PROJECT_VOTES_PER_PROJECT,
         }
-    # One read for both: the voted ids and the per-project counts derive from
-    # the same (submission, project) pairs, and the list page renders up to 25
-    # rows off them.  Two helpers in ``courses.votes`` keep serving the vote
-    # POST path, which needs only one half each.
-    pairs = list(
+    # Scope to this project directly: the list page only renders this
+    # project's submissions and only checks this project's vote count, so
+    # joining ``courses_project`` across the whole cohort is unnecessary.
+    voted_submission_ids = set(
         ProjectVote.objects.filter(
             voter=user,
-            submission__project__course=course,
-        ).values_list("submission_id", "submission__project_id")
+            submission__project=project,
+        ).values_list("submission_id", flat=True)
     )
-    voted_submission_ids = {submission_id for submission_id, _ in pairs}
-    project_vote_counts: dict[int, int] = {}
-    for _, project_id in pairs:
-        project_vote_counts[project_id] = project_vote_counts.get(project_id, 0) + 1
-    project_vote_count = project_vote_counts.get(project.id, 0)
+    project_vote_count = len(voted_submission_ids)
+    project_vote_counts = {project.id: project_vote_count} if project_vote_count else {}
     project_votes_left = max(
         PROJECT_VOTES_PER_PROJECT - project_vote_count,
         0,
@@ -75,23 +70,25 @@ def _project_viewer_vote_state(project, course, user):
         "project_votes_left": project_votes_left,
     }
 
+
 def _project_viewer_student_submissions(project, user):
-    student_submissions = ProjectSubmission.objects.filter(
-        project=project, student=user
+    rows = list(
+        ProjectSubmission.objects.filter(project=project, student=user).values_list(
+            "id", "volunteer_review_only"
+        )
     )
-    project_submissions = student_submissions.filter(
-        volunteer_review_only=False,
-    )
-    own_submission_ids = project_submissions.values_list("id", flat=True)
-    own_submissions = set(own_submission_ids)
-    return student_submissions, own_submissions
+    student_submission_ids = [pk for pk, _ in rows]
+    own_submissions = {pk for pk, volunteer_only in rows if not volunteer_only}
+    return student_submission_ids, own_submissions
 
 
-def _project_viewer_reviews(project, student_submissions):
+def _project_viewer_reviews(project, student_submission_ids):
+    if not student_submission_ids:
+        return {}, False
     review_ids = {}
     has_assigned_reviews = False
     reviews = PeerReview.objects.filter(
-        reviewer__in=student_submissions,
+        reviewer_id__in=student_submission_ids,
         submission_under_evaluation__project=project,
     )
     for review in reviews:

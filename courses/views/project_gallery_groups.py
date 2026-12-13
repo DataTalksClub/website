@@ -240,7 +240,12 @@ def has_repository_link_q() -> Q:
     return ~Q(github_link__regex=r"^\s*$")
 
 
-def site_project_submissions():
+def site_project_submissions(
+    *,
+    include_counts: bool = True,
+    include_repo_state: bool = True,
+    select_related_rows: bool = True,
+):
     """Every project submission anywhere on the site, across every visible
     family and every visible cohort, as one flat, newest-cohort-first
     queryset of individual submissions.
@@ -261,7 +266,11 @@ def site_project_submissions():
     ``project__course`` is the cohort, ``project__course__course`` is that
     cohort's family (``Cohort.course`` -- confusingly named; see
     ``courses/models/project.py`` and ``courses/models/cohort.py``) -- so a
-    caller can read both without another query per row.
+    caller can read both without another query per row. Callers that only
+    project values (ordered PKs, course index, choice facets) can set
+    ``include_counts=False`` / ``include_repo_state=False`` /
+    ``select_related_rows=False`` to skip unused correlated subqueries and
+    wide joins.
     """
 
     cohort_ids = Cohort.objects.filter(course__visible=True, visible=True).values_list(
@@ -270,19 +279,27 @@ def site_project_submissions():
     submissions = ProjectSubmission.objects.filter(
         project__course_id__in=cohort_ids,
         volunteer_review_only=False,
-    ).select_related(
-        "project",
-        "project__course",
-        "project__course__course",
-        "enrollment",
-        "enrollment__student",
-        "enrollment__student__learner_profile",
     )
+    if select_related_rows:
+        submissions = submissions.select_related(
+            "project",
+            "project__course",
+            "project__course__course",
+            "enrollment",
+            "enrollment__student",
+            "enrollment__student__learner_profile",
+        )
     # A submission with no repository link has nothing to show (owner,
     # 2026-12-09): it is left out of the rows and every count. A repository
     # that existed and was later deleted still has its link and stays.
     submissions = submissions.filter(has_repository_link_q())
-    submissions = _with_repository_state(submissions.annotate(**_public_annotations()))
+    if include_counts:
+        submissions = submissions.annotate(**_public_annotations())
+    elif include_repo_state:
+        submissions = submissions.annotate(display_score=_submission_display_score())
+    if not include_repo_state:
+        return submissions
+    submissions = _with_repository_state(submissions)
     return submissions.order_by(
         "repo_gone",
         "-project__course__year",
