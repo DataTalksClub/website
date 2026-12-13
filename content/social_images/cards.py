@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 #: digest changes with it, so every page names a new URL and previews refetch.
 TEMPLATE_VERSION = "4"
 COURSE_TEMPLATE_VERSION = "5"
+PERSON_TEMPLATE_VERSION = "person-1"
 
 WIDTH = 1200
 HEIGHT = 630
@@ -131,11 +132,19 @@ class SocialCard:
             return ", ".join(names[:-1]) + " & " + names[-1]
         return names[0] if names else ""
 
+    @property
+    def template_version(self) -> str:
+        if self.kind == "person":
+            return PERSON_TEMPLATE_VERSION
+        if self.photos_only:
+            return COURSE_TEMPLATE_VERSION
+        return TEMPLATE_VERSION
+
     def digest(self) -> str:
         """A stable hash of what is drawn and how; the picture's identity."""
 
         payload = {
-            "v": COURSE_TEMPLATE_VERSION if self.photos_only else TEMPLATE_VERSION,
+            "v": self.template_version,
             "kind": self.kind,
             "chip": self.chip,
             "title": self.title,

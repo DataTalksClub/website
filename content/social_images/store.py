@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
 
-from .cards import HEIGHT, TEMPLATE_VERSION, WIDTH, SocialCard
+from .cards import HEIGHT, WIDTH, SocialCard
 from .render import render_png
 from .subjects import all_subjects, card_for
 
@@ -81,6 +81,31 @@ def get_stored_by_digest(digest: str) -> StoredImage | None:
     return StoredImage(png, digest, row.render_ms, created=False)
 
 
+def get_stored_by_subject(
+    kind: str,
+    key: str,
+    *,
+    template_version: str | None = None,
+) -> StoredImage | None:
+    """Return the latest stored picture for ``(kind, key)`` from DB, else ``None``.
+
+    Populates the digest-keyed cache on hit so repeat requests serve directly
+    from Redis without hitting Postgres.
+    """
+
+    from content.models import SocialImage
+
+    qs = SocialImage.objects.filter(subject_kind=kind, subject_key=key)
+    if template_version is not None:
+        qs = qs.filter(template_version=template_version)
+    row = qs.only("digest", "image", "render_ms").order_by("-created_at").first()
+    if row is None:
+        return None
+    png = bytes(row.image)
+    _cache_stored_png(row.digest, png, row.render_ms)
+    return StoredImage(png, row.digest, row.render_ms, created=False)
+
+
 def get_or_render(kind: str, key: str, card: SocialCard) -> StoredImage:
     """The stored picture of ``card``, rendering and storing it on first use."""
 
@@ -95,18 +120,22 @@ def _store(kind: str, key: str, card: SocialCard, digest: str) -> StoredImage:
     from content.models import SocialImage
 
     rendered = render_png(card)
+    stale_digests: list[str] = []
     try:
         with transaction.atomic():
             # An older picture of the same subject is no longer named by any page.
-            SocialImage.objects.filter(subject_kind=kind, subject_key=key).exclude(
+            stale_qs = SocialImage.objects.filter(subject_kind=kind, subject_key=key).exclude(
                 digest=digest
-            ).delete()
+            )
+            stale_digests = list(stale_qs.values_list("digest", flat=True))
+            if stale_digests:
+                stale_qs.delete()
             SocialImage.objects.update_or_create(
                 digest=digest,
                 defaults={
                     "subject_kind": kind,
                     "subject_key": key,
-                    "template_version": TEMPLATE_VERSION,
+                    "template_version": card.template_version,
                     "image": rendered.png,
                     "width": WIDTH,
                     "height": HEIGHT,
@@ -116,6 +145,14 @@ def _store(kind: str, key: str, card: SocialCard, digest: str) -> StoredImage:
     except IntegrityError:
         # A concurrent first request stored the same digest; its bytes are equal.
         logger.info("social image %s:%s stored concurrently", kind, key)
+    if stale_digests:
+        backend = _png_cache_backend()
+        if backend is not None:
+            for old_digest in stale_digests:
+                try:
+                    backend.delete(_png_cache_key(old_digest))
+                except Exception:
+                    pass
     _cache_stored_png(digest, rendered.png, rendered.render_ms)
     logger.info(
         "social image rendered",

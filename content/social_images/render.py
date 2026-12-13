@@ -668,6 +668,20 @@ def render_png(card: SocialCard) -> Rendered:
     """The card as a 1200 x 630 PNG, and how long the whole render took."""
 
     started = time.perf_counter()
+    if card.kind == "person":
+        from content.person_social import render_person_social_card
+
+        portrait = (
+            card.people[0].load_photo()
+            if card.people and card.people[0].load_photo is not None
+            else None
+        )
+        png = render_person_social_card(
+            name=card.title,
+            role=card.people_line,
+            portrait=portrait,
+        )
+        return Rendered(png=png, render_ms=round((time.perf_counter() - started) * 1000))
     svg = render_svg(card)
     png = resvg_py.svg_to_bytes(
         svg_string=svg,
