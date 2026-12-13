@@ -17,6 +17,17 @@ so the budgets below pin the statement counts that caused it:
   joined user objects);
 * post-write renders ride the standby through ``caught_up_replica_reads``.
 
+Prod evidence (``684f60b``): ``POST /slack`` held the global graph lock
+across 9 primary statements (``500`` at ``dbp=5432 ms``) and
+``POST /community/slack/`` did 10. The apply prechecks (standing, sponsor,
+idempotency, membership) now run before ``_lock()``, so refusals and repeat
+submits never touch the lock; the lock covers only the authoritative
+request/sponsor recheck and the atomic writes. The standing aggregate
+carries the idempotency flag (``has_application``) so the precheck adds no
+statement. The request page reads its own row once with the LinkedIn
+evidence joined in and the website-ban flag annotated, instead of two extra
+round trips.
+
 The local test database has no replica, so every statement lands on
 ``default``; the budgets pin totals, and ``test_standby_handoff_names``
 pins the route names the integration coordinator adds to
@@ -199,6 +210,22 @@ class VouchRedeemSpeedTests(TestCase):
         with CaptureQueriesContext(connection) as ctx:
             response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
+        # session, user, the onboarding entry's request check, the request
+        # row (evidence joined, website ban annotated): no separate evidence
+        # or ban round trips.
+        self.assertLessEqual(len(ctx), 5, self._describe(ctx))
+
+    def test_pending_application_get_within_budget(self):
+        self._apply(sponsor=False)
+        url = reverse("slack-access:application")
+        self.client.force_login(self.applicant)
+        self.client.get(url)  # Warms per-process caches, like production workers.
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Option 1: ask a member to vouch for you")
+        # session, user, the onboarding entry's request check, the request
+        # row with its evidence and ban flag, and the vouch-links fold reads.
         self.assertLessEqual(len(ctx), 7, self._describe(ctx))
 
     def test_standby_handoff_names(self):
@@ -233,6 +260,113 @@ class VouchRedeemSpeedTests(TestCase):
             .context_data["invite_url"]
         )
         return url.rstrip("/").rsplit("/", 1)[1]
+
+    def _describe(self, ctx):
+        return f"{len(ctx)} queries:\n" + "\n".join(q["sql"][:160] for q in ctx.captured_queries)
+
+
+def _lock_index(ctx):
+    """The first graph-lock statement, or ``None`` when the lock was skipped."""
+
+    return next(
+        (i for i, q in enumerate(ctx.captured_queries) if "slack_access_monitorstate" in q["sql"]),
+        None,
+    )
+
+
+def _inside_lock(ctx):
+    """Statements while the graph lock is held (savepoints excluded)."""
+
+    idx = _lock_index(ctx)
+    if idx is None:
+        return []
+    return [
+        q["sql"]
+        for q in ctx.captured_queries[idx:]
+        if not q["sql"].startswith(("SAVEPOINT", "RELEASE"))
+    ]
+
+
+@override_settings(SLACK_INVITE_URL=ENV_URL, SLACK_WORKSPACE_ID="TSPEEDWS1")
+class ApplyLockSplitTests(TestCase):
+    """Pin the apply lock split (prod ``684f60b``: 9 statements under lock).
+
+    The read-only prechecks (standing, sponsor, idempotency, membership)
+    run before ``_lock()``; the lock covers only the authoritative
+    request/sponsor recheck and the atomic writes. Refusals and repeat
+    submits never acquire the lock at all.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        MonitorState.objects.get_or_create(key="graph")
+
+    def setUp(self):
+        self.applicant = _person("al-applicant")
+        self.sponsor_user = _person("al-sponsor")
+        self.sponsor = Membership.objects.create(user=self.sponsor_user, slack_user_id="UAL0001")
+        RosterMember.objects.create(
+            workspace_id="TSPEEDWS1",
+            slack_user_id="UAL0001",
+            membership=self.sponsor,
+            slack_state=RosterMember.SlackState.ACTIVE,
+            baseline_validated=True,
+            state_source="roster",
+            state_recorded_at=timezone.now(),
+        )
+
+    def test_new_apply_holds_the_lock_for_six_statements(self):
+        with CaptureQueriesContext(connection) as ctx:
+            application = services.apply(self.applicant)
+        self.assertEqual(application.state, Application.State.PENDING)
+        # Lock, locked request recheck, request, decision, code check,
+        # evidence: the standing, membership and idempotency reads ran
+        # before the lock and cost no statement of their own (the standing
+        # aggregate carries the idempotency flag).
+        self.assertEqual(len(_inside_lock(ctx)), 6, self._describe(ctx))
+        self.assertLessEqual(len(ctx), 10, self._describe(ctx))
+
+    def test_new_apply_with_sponsor_holds_the_lock_for_eight_statements(self):
+        with CaptureQueriesContext(connection) as ctx:
+            application = services.apply(self.applicant, sponsor=self.sponsor)
+        self.assertEqual(application.sponsor_id, self.sponsor.pk)
+        # As above, plus the locked sponsor recheck and its suspension read.
+        self.assertEqual(len(_inside_lock(ctx)), 8, self._describe(ctx))
+        self.assertLessEqual(len(ctx), 14, self._describe(ctx))
+
+    def test_repeat_apply_takes_no_lock(self):
+        first = services.apply(self.applicant)
+        with CaptureQueriesContext(connection) as ctx:
+            application = services.apply(self.applicant)
+        # The idempotent repeat answers from the lock-free precheck: the
+        # standing aggregate (with the idempotency flag) and the request row.
+        self.assertIsNone(_lock_index(ctx))
+        self.assertLessEqual(len(ctx), 4, self._describe(ctx))
+        self.assertEqual(application.pk, first.pk)
+
+    def test_refused_applies_take_no_lock(self):
+        unverified = _person("al-unverified", verified=False)
+        with CaptureQueriesContext(connection) as ctx:
+            with self.assertRaises(services.UnverifiedAccountEmail):
+                services.apply(unverified)
+        self.assertIsNone(_lock_index(ctx))
+        banned = _person("al-banned")
+        Application.objects.create(user=banned, state=Application.State.BANNED)
+        with CaptureQueriesContext(connection) as ctx:
+            with self.assertRaisesMessage(Exception, "Slack access has been revoked."):
+                services.apply(banned)
+        self.assertIsNone(_lock_index(ctx))
+        outsider = _person("al-outsider")
+        with CaptureQueriesContext(connection) as ctx:
+            with self.assertRaises(services.ActiveSlackMembershipRequired):
+                services.active_member(outsider)
+        self.assertIsNone(_lock_index(ctx))
+
+    def test_member_apply_is_refused_without_the_lock(self):
+        with CaptureQueriesContext(connection) as ctx:
+            with self.assertRaises(services.AlreadyInSlack):
+                services.apply(self.sponsor_user)
+        self.assertIsNone(_lock_index(ctx))
 
     def _describe(self, ctx):
         return f"{len(ctx)} queries:\n" + "\n".join(q["sql"][:160] for q in ctx.captured_queries)

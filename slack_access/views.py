@@ -6,6 +6,7 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core import signing
 from django.core.exceptions import PermissionDenied
+from django.db.models import Exists, OuterRef
 from django.http import Http404, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -146,7 +147,26 @@ def application(request):
 
 
 def _own_application(user):
-    return Application.objects.filter(user=user).first()
+    """The caller's request, with its evidence row and banned-member flag.
+
+    One statement: the LinkedIn evidence rides a ``LEFT OUTER JOIN`` (the
+    render would otherwise re-read it by application id) and the
+    website-ban check rides an ``EXISTS`` subquery (the render's
+    ``suspended`` flag would otherwise cost a second round trip). Callers
+    that only mutate (redeem, reissue) re-read under the graph lock anyway,
+    so the wider row costs them nothing extra.
+    """
+
+    return (
+        Application.objects.filter(user=user)
+        .select_related("linkedin_evidence")
+        .annotate(
+            _banned_member=Exists(
+                Membership.objects.filter(user=OuterRef("user_id"), banned_at__isnull=False)
+            )
+        )
+        .first()
+    )
 
 
 def _profile_step_form(request, data=None):
@@ -218,11 +238,19 @@ def _application_render(
             {"workspace_url": WORKSPACE_URL},
             status=status,
         )
-    evidence = (
-        LinkedInEvidence.objects.filter(application=current).first()
-        if current is not None and current.state == Application.State.PENDING
-        else None
-    )
+    evidence = None
+    if current is not None and current.state == Application.State.PENDING:
+        try:
+            # Joined by ``_own_application``: no statement here in the common
+            # case (a legacy request without evidence raises without one too).
+            evidence = current.linkedin_evidence
+        except LinkedInEvidence.DoesNotExist:
+            evidence = None
+    if current is None:
+        suspended = Membership.objects.filter(user=request.user, banned_at__isnull=False).exists()
+    else:
+        # Annotated by ``_own_application``: no statement here.
+        suspended = current.state == Application.State.BANNED or current._banned_member
     if linkedin_form is None and evidence is not None:
         # A resubmission starts from what the applicant sent before.
         linkedin_form = LinkedInEvidenceForm(
@@ -235,8 +263,7 @@ def _application_render(
             "application": current,
             "invite_status": current.invite_status() if current else "",
             # A suspended person (join-flow or abuse) cannot invite anyone.
-            "suspended": (current is not None and current.state == Application.State.BANNED)
-            or Membership.objects.filter(user=request.user, banned_at__isnull=False).exists(),
+            "suspended": suspended,
             # A join-flow suspension links to its appeal; an abuse ban does not.
             "join_flow_suspended": current is not None
             and current.state == Application.State.BANNED

@@ -48,7 +48,7 @@ def _lock():
 
 
 def _standing(user):
-    """One-statement verified/banned/identity/joined standing for ``user``.
+    """One-statement verified/banned/identity/joined/application standing for ``user``.
 
     Folds identity eligibility into the verified/banned aggregate: reading it
     in Python (``identity_state_eligible``) costs a round trip whenever the
@@ -57,12 +57,19 @@ def _standing(user):
     legacy default), exactly like ``identity_state_of``; only a row outside
     the eligible states disqualifies. Same order and errors as the helpers
     below; the returned flags let callers reuse the joined-membership answer
-    without another read.
+    without another read. ``has_application`` lets the apply precheck take
+    the idempotent repeat path without a second statement.
     """
 
     # Mirrors accounts.services.email_verification.is_account_email_verified.
     if getattr(user, "pk", None) is None:
-        return {"verified": False, "banned": False, "bad_identity": False, "present_member": False}
+        return {
+            "verified": False,
+            "banned": False,
+            "bad_identity": False,
+            "present_member": False,
+            "has_application": False,
+        }
     email = normalize_account_email(getattr(user, "email", None))
     row = (
         get_user_model()
@@ -85,6 +92,7 @@ def _standing(user):
                     identity_state__in=IDENTITY_ELIGIBLE_STATES
                 )
             ),
+            has_application=Exists(Application.objects.filter(user=OuterRef("pk"))),
         )
         .first()
     )
@@ -93,6 +101,7 @@ def _standing(user):
         "banned": bool(row and (row["banned_member"] or row["banned_application"])),
         "bad_identity": bool(row and row["bad_identity"]),
         "present_member": bool(row and row["present_member"]),
+        "has_application": bool(row and row["has_application"]),
     }
 
 
@@ -301,30 +310,39 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
     A current Slack member is refused with ``AlreadyInSlack``. Policy errors
     occur before the application, decision and evidence writes. Database
     errors must abort the caller's transaction.
+
+    The read-only prechecks (verified/banned standing, sponsor, idempotency,
+    membership) run before the graph lock, so a refusal or a repeat submit
+    returns without holding it. The lock then covers only the minimal
+    authoritative recheck -- the request row under ``SELECT ... FOR UPDATE``
+    and the sponsor row under lock -- plus the atomic writes. A ban or join
+    landing between the precheck and the writes cannot approve anything by
+    itself: vouching, staff review and redemption re-verify the applicant
+    under the same lock.
     """
     from .existing_member import current_member
 
     if not transaction.get_connection().in_atomic_block:
         raise transaction.TransactionManagementError("Slack application requires a transaction.")
-    _lock()
-    _verified_unbanned(user)
-    if sponsor is not None:
-        sponsor = Membership.objects.select_for_update().get(pk=sponsor.pk)
-        if (
-            sponsor.banned_at
-            or not sponsor.present
-            or sponsor.user_id == user.pk
-            or _suspended_in_slack(sponsor.pk)
-        ):
-            raise PermissionDenied("Invalid sponsor.")
-    # Every Application is created here, under the graph lock, so a plain
+    # Phase 1 (no lock): fail fast. Same checks, same order, same errors as
+    # the authoritative pass below, so nothing observable changes.
+    standing = _verified_unbanned(user)
+    sponsor = _sponsor_or_refuse(sponsor, user, locked=False)
+    if standing["has_application"]:
+        existing = Application.objects.filter(user=user).first()
+        if existing is not None:
+            return existing, False
+    # A current member never enters the queue: no request, decision,
+    # evidence, invite or email (read-only roster check, intake 2955fb98).
+    if current_member(user) is not None:
+        raise AlreadyInSlack("You are already in DataTalks.Club Slack.")
+    # Phase 2 (under the lock): recheck what guards the writes, then write
+    # atomically. Every Application is created here, so a plain
     # read-then-insert cannot race and needs no savepoint pair.
-    application = Application.objects.filter(user=user).first()
+    _lock()
+    application = Application.objects.select_for_update().filter(user=user).first()
     if application is None:
-        # A current member never enters the queue: no request, decision,
-        # evidence, invite or email (read-only roster check, intake 2955fb98).
-        if current_member(user) is not None:
-            raise AlreadyInSlack("You are already in DataTalks.Club Slack.")
+        sponsor = _sponsor_or_refuse(sponsor, user, locked=True)
         application = Application.objects.create(
             user=user,
             sponsor=sponsor,
@@ -334,6 +352,29 @@ def apply_in_transaction(user, *, sponsor=None, vouch_profile_fields=None):
         _evidence(application, new=True)
         return application, True
     return application, False
+
+
+def _sponsor_or_refuse(sponsor, user, *, locked):
+    """The validated sponsor row, or ``None`` when no invitation carried one.
+
+    ``locked`` re-reads the row under ``SELECT ... FOR UPDATE`` for the
+    authoritative pass: a ban or deactivation could land between the
+    lock-free precheck and the write, and the new request stores this row.
+    A forged key (``Membership.DoesNotExist``) propagates, as before.
+    """
+
+    if sponsor is None:
+        return None
+    rows = Membership.objects.select_for_update() if locked else Membership.objects
+    sponsor = rows.get(pk=sponsor.pk)
+    if (
+        sponsor.banned_at
+        or not sponsor.present
+        or sponsor.user_id == user.pk
+        or _suspended_in_slack(sponsor.pk)
+    ):
+        raise PermissionDenied("Invalid sponsor.")
+    return sponsor
 
 
 @transaction.atomic
