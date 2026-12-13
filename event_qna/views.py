@@ -48,6 +48,16 @@ from .errors import QnaError
 
 _PUBLIC_RATE_LIMIT = 2000
 _PUBLIC_RATE_WINDOW = 300
+_API_EVENT_DEFER = (
+    "description",
+    "description_html",
+    "transcript_text",
+    "timestamps",
+    "materials",
+    "tags",
+    "event_series__description",
+    "event_series__description_html",
+)
 
 
 def _private(response: HttpResponse) -> HttpResponse:
@@ -100,13 +110,19 @@ def _event(
     *,
     redirect_for: HttpRequest | None = None,
     using: str | None = None,
+    include_cohort: bool = True,
+    defer_content: bool = False,
 ) -> tuple[Any, HttpResponse | None]:
+    related = (
+        ("event_series", "cohort_link__cohort")
+        if include_cohort
+        else ("event_series", "cohort_link")
+    )
+    queryset = services.Event.objects.using(using).select_related(*related)
+    if defer_content:
+        queryset = queryset.defer(*_API_EVENT_DEFER)
     try:
-        event = (
-            services.Event.objects.using(using)
-            .select_related("event_series", "cohort_link__cohort")
-            .get(public_id=int(event_id))
-        )
+        event = queryset.get(public_id=int(event_id))
     except (ValueError, services.Event.DoesNotExist) as exc:
         raise services.QnaNotFound() from exc
     if event.public_id is None or str(event.public_id) != str(event_id):
@@ -153,14 +169,30 @@ def _staff_principal(request: HttpRequest, *, capability_key: str) -> Any | None
     user = getattr(request, "user", None)
     if user is None or not getattr(user, "is_authenticated", False):
         return None
+    reference = session_reference(request)
+    if reference is None:
+        return None
     try:
         return authorize_studio_request(
             request_user=user,
-            session_reference=session_reference(request),
+            session_reference=reference,
             capability=CAPABILITY_REGISTRY.require(capability_key),
         )
     except (StudioAuthenticationRequired, StudioAuthorizationDenied):
         return None
+
+
+def _may_be_moderator(request: HttpRequest) -> bool:
+    """Whether ``request`` carries a Studio staff session reference or signed co-host claim."""
+
+    user = getattr(request, "user", None)
+    if (
+        user is not None
+        and getattr(user, "is_authenticated", False)
+        and session_reference(request) is not None
+    ):
+        return True
+    return security.cohost_claim(request.COOKIES.get(security.COHOST_COOKIE)) is not None
 
 
 def _moderation_actor(
@@ -168,6 +200,7 @@ def _moderation_actor(
     session: Any,
     *,
     capability_key: str,
+    using: str = DEFAULT_DB_ALIAS,
 ) -> ModerationActor | None:
     """Resolve the current privileged actor, or None.
 
@@ -182,6 +215,7 @@ def _moderation_actor(
     invite = services.cohost_for_request(
         session.id,
         request.COOKIES.get(security.COHOST_COOKIE),
+        using=using,
     )
     if invite is not None:
         return ModerationActor(cohost_invite_id=str(invite.invite_id))
@@ -236,10 +270,11 @@ def _route_session(
     *,
     actor_capability: str = "events.qna.read",
     session: services.EventQnaSession | None = None,
+    using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[Any, ModerationActor | None]:
     if session is None:
-        session = services.qna_session_for(event)
-    actor = _moderation_actor(request, session, capability_key=actor_capability)
+        session = services.qna_session_for(event, using=using)
+    actor = _moderation_actor(request, session, capability_key=actor_capability, using=using)
     if actor is not None and actor.user_id is not None:
         return session, actor
     if not can_attend_qna(event, request.user):
@@ -434,12 +469,24 @@ def _api_context(
     slug: str,
     *,
     actor_capability: str = "events.qna.read",
+    using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[Any, Any, ModerationActor | None]:
     _rate_public(request)
-    event, redirect = _event(event_id, slug, using=DEFAULT_DB_ALIAS)
+    event, redirect = _event(
+        event_id,
+        slug,
+        using=using,
+        include_cohort=False,
+        defer_content=True,
+    )
     if redirect is not None:
         raise QnaError(404, "not_found", "The Q&A resource was not found.")
-    session, actor = _route_session(event, request, actor_capability=actor_capability)
+    session, actor = _route_session(
+        event,
+        request,
+        actor_capability=actor_capability,
+        using=using,
+    )
     return event, session, actor
 
 
@@ -501,8 +548,14 @@ def _rate_public(request: HttpRequest) -> None:
 
 def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
-        event, session, actor = _api_context(request, event_id, slug)
-        if request.method in {"GET", "HEAD"}:
+        safe = request.method in {"GET", "HEAD"}
+        using = (
+            router.db_for_read(services.Event)
+            if safe and not _may_be_moderator(request)
+            else DEFAULT_DB_ALIAS
+        )
+        event, session, actor = _api_context(request, event_id, slug, using=using)
+        if safe:
             unknown = set(request.GET) - {"sort", "status"}
             if unknown:
                 raise QnaError(400, "invalid_query", "Only sort and status are supported.")
@@ -510,6 +563,7 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             raw_statuses = request.GET.get("status", "")
             statuses = {item for item in raw_statuses.split(",") if item} or None
             participant, token = _participant(request)
+            if_none_match = request.headers.get("If-None-Match")
             items, counts, etag, current = services.list_questions(
                 event.id,
                 participant=participant,
@@ -517,8 +571,12 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 sort=sort,
                 statuses=statuses,
                 expected_session=str(session.pk),
+                using=using,
+                session=session,
+                check_votes=token is None,
+                if_none_match=if_none_match,
             )
-            if request.headers.get("If-None-Match") == etag:
+            if if_none_match is not None and if_none_match == etag:
                 response = HttpResponse(status=304)
                 response["ETag"] = etag
                 return _with_participant(_private(response), token)
@@ -542,10 +600,11 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             _rate_identity(f"question:{session.id}", participant, window=10, limit=1)
             _rate_identity(f"question-hour:{session.id}", participant, window=3600, limit=20)
             _rate_ip(request, "question-ip", window=3600, limit=300)
+            payload = _body(request)
             question = services.submit_question(
                 event.id,
-                text=_body(request).get("text"),
-                author_name=_body(request).get("author_name"),
+                text=payload.get("text"),
+                author_name=payload.get("author_name"),
                 participant=participant,
                 expected_session=str(session.pk),
             )
