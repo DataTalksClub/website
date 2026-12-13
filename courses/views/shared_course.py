@@ -41,7 +41,12 @@ from courses.services.lesson_page_meta import (
     lesson_description,
     lesson_document_title,
 )
-from courses.services.module_homework import embedded_homework_enabled, module_homework_path
+from courses.services.module_homework import (
+    LIVE,
+    SUBMITTED,
+    embedded_homework_enabled,
+    module_homework_path,
+)
 from courses.services.module_syllabus import module_syllabus
 from courses.services.registration_campaigns import family_registration
 from courses.services.unit_assets import shared_lesson_edit_url
@@ -338,10 +343,11 @@ def _homework_url(course: Course, module: SharedModule, delivery: RailDelivery) 
         return module_homework_path(course, module)
     cohort = delivery.cohort
     assert cohort is not None
-    return reverse("cohort_homework", args=[course.slug, cohort.identifier, homework.slug])
+    # Slug segments only (see courses.urls "cohort_homework"): no resolver needed.
+    return f"/courses/{course.slug}/{cohort.identifier}/homework/{homework.slug}"
 
 
-def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery):
+def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery, reuse=None):
     """The signed-in learner's status on a running cohort's homework, else ``None``."""
 
     homework = delivery.homework
@@ -352,6 +358,27 @@ def _rail_homework_state(request: HttpRequest, context, delivery: RailDelivery):
     # homework's questions are course content: only the reader's submission
     # and draft are read here (intake fa3ac061).
     loaded = context.authenticated and cohort is not None
+    if reuse is not None and reuse.homework.pk == homework.pk and reuse.mode in {LIVE, SUBMITTED}:
+        # The lesson's anchored-question block already read this homework's
+        # submission, answers and draft: the rail state reuses them instead of
+        # reading the same rows (or the learner value) a second time.
+        return learner_homework_state(
+            request.user,
+            homework,
+            course=cohort,
+            enrollment=reuse.enrollment,
+            enrollment_loaded=True,
+            questions=(
+                reuse.full_questions
+                if reuse.full_questions is not None
+                else _homework_questions(homework)
+            ),
+            submission=reuse.submission,
+            submission_loaded=True,
+            answers=reuse.answers,
+            draft=reuse.draft if reuse.mode == LIVE else None,
+            draft_loaded=True,
+        )
     submission = None
     submission_loaded = False
     answers = None
@@ -419,9 +446,9 @@ def shared_module_view(
     syllabus = module_syllabus(
         module,
         lessons,
-        lesson_url=lambda lesson: reverse(
-            "shared_lesson", args=[course.slug, module.slug, lesson.slug]
-        ),
+        # Slug segments only (see courses.urls "shared_lesson"): one plain
+        # path per lesson, no resolver round trip.
+        lesson_url=lambda lesson: f"/courses/{course.slug}/{module.slug}/{lesson.slug}",
         read_ids=rail.read_lesson_ids,
     )
     syllabus_lessons = [row for part in syllabus.parts for row in part.lessons]
@@ -456,9 +483,7 @@ def shared_module_view(
             project_rows = attempt_rows(module_attempts)
             for row in project_rows:
                 row["pill"] = ATTEMPT_STATUS_PILLS.get(row["status_key"], "")
-    canonical_path = reverse(
-        "shared_module", kwargs={"course_slug": course.slug, "module_slug": module.slug}
-    )
+    canonical_path = f"/courses/{course.slug}/{module.slug}"
     canonical_url = f"https://datatalks.club{canonical_path}"
     request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
     return render(
@@ -512,15 +537,7 @@ def shared_lesson_view(
     next_lesson = siblings[index + 1] if index + 1 < len(siblings) else None
 
     def lesson_path(target: SharedLesson) -> str:
-        path = reverse(
-            "shared_lesson",
-            kwargs={
-                "course_slug": course.slug,
-                "module_slug": module.slug,
-                "lesson_slug": target.slug,
-            },
-        )
-        return path
+        return f"/courses/{course.slug}/{module.slug}/{target.slug}"
 
     panel = _delivery_panel(course, context)
     # The rail shows the same homework row as the module page does.
@@ -528,21 +545,17 @@ def shared_lesson_view(
     rail_homework = delivery.homework
     # Build the rail in the view (as the module page does) so the template's
     # ``course_rail_outline`` tag reuses it instead of rebuilding the rail --
-    # its read-marks query, shared-curriculum lookup and per-module reverses --
-    # inside the outermost template render.
+    # its read-marks query and shared-curriculum lookup -- inside the
+    # outermost template render.
     rail = course_rail(request.user, module)
-    module_path = reverse(
-        "shared_module",
-        kwargs={"course_slug": course.slug, "module_slug": module.slug},
+    # The anchored-question block loads the reader's submission and draft for
+    # this homework; the rail's homework state below reuses those rows instead
+    # of reading them a second time.
+    embedded_context, embedded_found = _lesson_homework_context(
+        request, course, module, lesson, rail_homework, context
     )
-    canonical_path = reverse(
-        "shared_lesson",
-        kwargs={
-            "course_slug": course.slug,
-            "module_slug": module.slug,
-            "lesson_slug": lesson.slug,
-        },
-    )
+    module_path = f"/courses/{course.slug}/{module.slug}"
+    canonical_path = f"/courses/{course.slug}/{module.slug}/{lesson.slug}"
     canonical_url = f"https://datatalks.club{canonical_path}"
     request._resolved_canonical_url = canonical_url  # type: ignore[attr-defined]
     from courses.registration import youtube_embed_url
@@ -587,22 +600,29 @@ def shared_lesson_view(
             "homework_url": _homework_url(course, module, delivery),
             "rail_cohort": delivery.cohort,
             "rail_homework": rail_homework,
-            "rail_homework_state": _rail_homework_state(request, context, delivery),
+            "rail_homework_state": _rail_homework_state(
+                request, context, delivery, reuse=embedded_found
+            ),
             "rail_self_paced": delivery.self_paced,
             "canonical_url": canonical_url,
             **panel,
-            **_lesson_homework_context(request, course, module, lesson, rail_homework, context),
+            **embedded_context,
         },
     )
 
 
 def _lesson_homework_context(request, course, module, lesson, rail_homework, context=None):
-    """The questions of the module's homework that are anchored to this lesson."""
+    """The questions of the module's homework that are anchored to this lesson.
+
+    Returns ``(context, found)``: the template context of the anchored block
+    and the loaded homework (``None`` without anchors), so the rail's
+    homework state reuses its submission and draft instead of re-reading them.
+    """
 
     if rail_homework is None:
-        return {}
+        return {}, None
     from courses.services.module_homework import ReaderEnrollments
-    from courses.views.module_homework import lesson_embedded_questions
+    from courses.views.module_homework import embedded_questions_context, lesson_embedded
 
     enrollments = None
     if context is not None:
@@ -610,11 +630,13 @@ def _lesson_homework_context(request, course, module, lesson, rail_homework, con
         # this course: hand them to the embedded-homework lookup instead of
         # reading the same rows a second time via viewer_enrollments.
         enrollments = ReaderEnrollments(by_cohort=dict(context.enrollments))
-    return dict(
-        lesson_embedded_questions(
-            request, course, module, lesson, rail_homework, enrollments=enrollments
-        )
-    )
+    found = lesson_embedded(request, course, module, lesson, rail_homework, enrollments=enrollments)
+    if found is None:
+        return {}, None
+    rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]
+    if not rows:
+        return {}, found
+    return dict(embedded_questions_context(found, rows)), found
 
 
 def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: str):

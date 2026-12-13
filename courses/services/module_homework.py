@@ -184,10 +184,10 @@ def embedded_homework_enabled(course: Course) -> bool:
 
 
 def module_homework_path(course: Course, module: SharedModule) -> str:
-    return reverse(
-        "shared_module_homework",
-        kwargs={"course_slug": course.slug, "module_slug": module.slug},
-    )
+    # One flat shape under /courses/ (see courses.urls
+    # "shared_module_homework"); slugs never need quoting, so callers that
+    # draw it on every render skip the resolver round trip.
+    return f"/courses/{course.slug}/{module.slug}/homework"
 
 
 def module_homework_step_path(course: Course, module: SharedModule, step: str) -> str:
@@ -237,20 +237,29 @@ def module_homework_placement(
     """The cohort placement whose homework this reader sees for ``module``."""
 
     if enrollments is not None and enrollments.by_cohort:
-        own = (
-            CohortSharedModule.objects.filter(
-                shared_module=module,
-                cohort_id__in=list(enrollments.by_cohort),
-                cohort__visible=True,
-                cohort__delivery_mode=DeliveryMode.LIVE,
-                terminal_homework__state=HomeworkState.OPEN.value,
+        # The reader's own placement only ever comes from a live cohort, and
+        # the enrollments already in hand say which those are: a reader with
+        # no live enrollment skips this query and takes the rail's placement.
+        live_ids = [
+            cohort_id
+            for cohort_id, enrollment in enrollments.by_cohort.items()
+            if enrollment.course.delivery_mode == DeliveryMode.LIVE
+        ]
+        if live_ids:
+            own = (
+                CohortSharedModule.objects.filter(
+                    shared_module=module,
+                    cohort_id__in=live_ids,
+                    cohort__visible=True,
+                    cohort__delivery_mode=DeliveryMode.LIVE,
+                    terminal_homework__state=HomeworkState.OPEN.value,
+                )
+                .select_related("cohort", "terminal_homework")
+                .order_by("-cohort__year", "-cohort__identifier")
+                .first()
             )
-            .select_related("cohort", "terminal_homework")
-            .order_by("-cohort__year", "-cohort__identifier")
-            .first()
-        )
-        if own is not None:
-            return own
+            if own is not None:
+                return own
     placement = rail_placement(course, module, None)
     if placement is None or placement.terminal_homework_id is None:
         return None
@@ -278,9 +287,17 @@ def answer_mode(
     # The one self-paced rule the homework and project pages share
     # (courses.services.self_paced.practice_notice): a reader whose place in
     # the family is self-paced practises instead of submitting.
-    from courses.services.self_paced import practice_notice
+    self_paced_only = False
+    enrolled_here = enrollments.by_cohort.get(cohort.pk) if enrollments is not None else None
+    if cohort.delivery_mode == DeliveryMode.LIVE and enrolled_here is not None:
+        # practice_notice returns "" for a reader enrolled in the live
+        # cohort, but only after reading every registration of the reader:
+        # the enrollment already in hand answers it with no query.
+        pass
+    else:
+        from courses.services.self_paced import practice_notice
 
-    self_paced_only = bool(practice_notice(user, cohort))
+        self_paced_only = bool(practice_notice(user, cohort))
     if is_open and cohort.delivery_mode == DeliveryMode.LIVE and not self_paced_only:
         return BLOCKED if wall_blocked else LIVE
     return PRACTICE

@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 from django.conf import settings
 from django.db import connection
 from django.db.models import Count, Q
-from django.urls import reverse
 
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from core.ttl_cache import SharedTTLCache
@@ -177,7 +176,10 @@ def course_rail(user, module: SharedModule) -> CourseRail:
             # place in this list: ML Zoomcamp has no 07 module folder, and
             # 08-deep-learning is "Module 8" in its homework and FAQ.
             number=module_number(item.slug, index) or index,
-            url=reverse("shared_module", args=[course_slug, item.slug]),
+            # The shared module path is one flat shape under /courses/ (see
+            # courses.urls "shared_module"); slugs never need quoting, so the
+            # rail draws every row's link without a resolver round trip.
+            url=f"/courses/{course_slug}/{item.slug}",
             lesson_count=item.lesson_count,
             read_count=read_by_module.get(item.pk, 0),
             is_current=item.pk == module.pk,
@@ -248,7 +250,11 @@ def lessons_of(module: SharedModule) -> list[SharedLesson]:
         lambda: list(
             SharedLesson.objects.filter(
                 module_id=module_id, published=True, retired_at__isnull=True
-            ).order_by("position", "id")
+            )
+            # The rail and the homework page draw titles, slugs and counts
+            # only: never transfer every lesson body on those renders.
+            .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
+            .order_by("position", "id")
         ),
         parts=(module_id,),
         ttl=CONTENT_VALUE_TTL_SECONDS,

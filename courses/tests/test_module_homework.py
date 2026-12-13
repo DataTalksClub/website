@@ -249,7 +249,9 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(first.status_code, 200, first.content)
         revision = first.json()["revision"]
 
-        with self.assertNumQueries(9):
+        with self.assertNumQueries(8):
+            # A reader enrolled in the live cohort answers without the
+            # self-paced practice lookup reading their registrations.
             saved = self.client.post(
                 url,
                 {"draft_token": str(draft.token), "revision": revision, "answer": "forty-three"},
@@ -345,12 +347,14 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
             [query["sql"][:160] for query in captured],
         )
 
-    def test_submitted_rail_state_reuses_the_loaded_rows(self) -> None:
-        """A closed homework's rail state reads no draft at all.
+    def test_submitted_homework_page_computes_no_rail_state(self) -> None:
+        """The homework page's own rail row carries no learner status.
 
-        Submitted means the drafts are gone with the submit, and the page
-        never seeds one on a GET, so neither the page nor its rail state has
-        a draft row to look up.
+        The rail shows the status only beside a row that is not the current
+        page; on the homework page the row is this homework, so no state is
+        computed for it and no draft is read for it.  Submitted means the
+        drafts are gone with the submit, and the page never seeds one on a
+        GET, so the page has no draft row to look up at all.
         """
 
         self.run_cohort()
@@ -367,7 +371,7 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
             response = self.client.get(self.homework_page())
 
         self.assertEqual(response.status_code, 200)
-        self.assertIsNotNone(response.context["rail_homework_state"])
+        self.assertIsNone(response.context["rail_homework_state"])
         self.assertEqual(
             _reads_of(_app_queries(captured), "cb_homework_steps_homeworkdraft"),
             0,
@@ -506,6 +510,47 @@ class PracticeModeTests(EmbeddedHomeworkTestCase):
         self.assertContains(page, " on ")
 
 
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class PracticeHomeworkQueryTests(EmbeddedHomeworkTestCase):
+    """A signed-in practice render stays within its query budget (speed intake).
+
+    Between cohorts the homework page is practice: the reader holds no live
+    enrollment, so the reader's own placement lookup is skipped in favour of
+    the shared rail placement, and the practice archive and next-cohort start
+    ride the shared cache after the first render.
+    """
+
+    def test_self_paced_practice_reads_each_row_once(self) -> None:
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+        from core.page_cache import reset_page_cache_state
+
+        _drop_process_caches()
+        reset_page_cache_state()
+        self.addCleanup(reset_page_cache_state)
+        Enrollment.objects.create(student=self.learner, course=self.cohort_self_paced)
+        self.client.force_login(self.learner)
+        self.client.get(self.homework_page())  # warms the shared rows
+        self.client.get(self.homework_page())
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(self.homework_page())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["embedded_mode"], "practice")
+        queries = _app_queries(captured)
+        self.assertEqual(
+            _reads_of(queries, "courses_cohortsharedmodule"),
+            0,
+            [query[:160] for query in queries],
+        )
+        self.assertEqual(
+            _reads_of(queries, "courses_question"),
+            0,
+            [query[:160] for query in queries],
+        )
+        self.assertLessEqual(len(queries), 8, [query[:160] for query in queries])
+
+
 class LessonAnchorTests(EmbeddedHomeworkTestCase):
     def test_anchored_question_renders_on_its_lesson(self) -> None:
         self.free_form.lesson = self.lesson
@@ -520,6 +565,44 @@ class LessonAnchorTests(EmbeddedHomeworkTestCase):
     def test_lesson_without_anchors_has_no_question_block(self) -> None:
         response = self.client.get(self.lesson_url())
         self.assertNotContains(response, 'data-testid="lesson-questions"')
+
+    def test_anchored_lesson_reuses_homework_rows_for_the_rail_state(self) -> None:
+        """A running cohort's anchored lesson reads the submission and draft once.
+
+        The lesson's question block and the rail's homework status used to
+        read the reader's submission and draft each; the rail state now
+        reuses the block's rows.
+        """
+
+        self.free_form.lesson = self.lesson
+        self.free_form.save()
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.save()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+        # The shared learner value would serve the submission and draft with
+        # no statement; the reuse below is about the live-read path, so the
+        # value stays off for both renders.
+        with mock.patch("courses.services.learner_state.learner_value_active", return_value=False):
+            self.client.get(self.lesson_url())  # warms the shared rows
+
+            with CaptureQueriesContext(connection) as captured:
+                response = self.client.get(self.lesson_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Type the magic value.")
+        self.assertIsNotNone(response.context["rail_homework_state"])
+        queries = _app_queries(captured)
+        self.assertEqual(
+            _reads_of(queries, "courses_submission"),
+            1,
+            [query[:160] for query in queries],
+        )
+        self.assertEqual(
+            _reads_of(queries, "cb_homework_steps_homeworkdraft"),
+            1,
+            [query[:160] for query in queries],
+        )
 
 
 class ArchiveAnswerVisibilityTests(EmbeddedHomeworkTestCase):
