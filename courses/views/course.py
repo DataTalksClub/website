@@ -9,7 +9,6 @@ from content.social_images.subjects import course_card_from_course, og_image_url
 from core.robots import mark_cohort_page
 from courses.services.invite_links import (
     INVITE_QUERY_PARAM,
-    family_campaign,
     remember_invite_visit,
 )
 from courses.views.course_page_context import (
@@ -107,13 +106,15 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         request.cache_view_override = "courses.views.course.course_view"  # type: ignore[attr-defined]
         return course_view(request, course_slug)
     request._resolved_course_family_slug = family.slug  # type: ignore[attr-defined]
-    if INVITE_QUERY_PARAM in request.GET:
-        # A personal invite link (courses/services/invite_links.py).  The query
-        # keeps this request out of both page caches, so the view always sees it.
-        remember_invite_visit(request, family_campaign(family))
     context = course_family_page_context(family, request.user, path=request.path)
     _attach_family_cohort_paths(family, context)
     campaign = context["family_registration"].campaign
+    if INVITE_QUERY_PARAM in request.GET:
+        # A personal invite link (courses/services/invite_links.py).  The query
+        # keeps this request out of both page caches, so the view always sees
+        # it; reuse the campaign already resolved inside ``context`` instead of
+        # querying Cohort + RegistrationCampaign a second time.
+        remember_invite_visit(request, campaign)
     if (
         campaign is not None
         and not context.get("enrolled_cohort")
@@ -167,8 +168,13 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
     # No resource/tracker promo on a course page (owner 2026-12-09: "please
     # remove that from the course pages").  The worksheets keep their
     # course_slug for the /resources catalogue.
-    # The link preview: the course's in-app social card (/courses/<slug>/social).
-    context["og_image_url"] = og_image_url("course", family.slug, course_card_from_course(family))
+    # The link preview: the course's in-app social card (/courses/<slug>/social),
+    # precomputed inside the shared public entry so signed-in renders never
+    # rebuild the synced people catalogue per worker.
+    if "og_image_url" not in context:
+        context["og_image_url"] = og_image_url(
+            "course", family.slug, course_card_from_course(family)
+        )
     return render(
         request,
         "courses/course_family.html",

@@ -9,10 +9,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.views.account_toggles import parse_truthy_post_flag
 from course_management.observability import record_event
-from courses.models.cohort import (
-    Cohort,
-    Enrollment,
-)
+from courses.models.cohort import Enrollment
 from courses.views.course_enrollment import (
     EnrollmentToggleUpdate,
     update_enrollment_toggle_value,
@@ -44,6 +41,12 @@ def leaderboard_score_breakdown_view(
     enrollment_id: int,
     cohort_identifier: str | int | None = None,
 ):
+    if cohort_identifier is None:
+        from courses.views.course_aliases import legacy_leaderboard_breakdown_redirect
+
+        legacy_redirect = legacy_leaderboard_breakdown_redirect(request, course_slug, enrollment_id)
+        if legacy_redirect is not None:
+            return legacy_redirect
     enrollment = leaderboard_enrollment(
         course_slug,
         enrollment_id,
@@ -52,9 +55,7 @@ def leaderboard_score_breakdown_view(
     request._resolved_cohort = enrollment.course  # type: ignore[attr-defined]
     context = leaderboard_score_breakdown_context(enrollment, request.user)
 
-    response = render(
-        request, "courses/leaderboard_score_breakdown.html", context
-    )
+    response = render(request, "courses/leaderboard_score_breakdown.html", context)
     return response
 
 
@@ -211,7 +212,5 @@ def leaderboard_complaint_view(
         form = LeaderboardComplaintForm()
 
     context = leaderboard_complaint_context(enrollment, form)
-    response = render(
-        request, "courses/leaderboard_complaint.html", context
-    )
+    response = render(request, "courses/leaderboard_complaint.html", context)
     return response

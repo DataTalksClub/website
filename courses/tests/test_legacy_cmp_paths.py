@@ -7,10 +7,12 @@ posts to it.  Each answers with one permanent hop to the page that now serves it
 and is a 404 -- never a guess -- when nothing here serves the target.
 """
 
+from typing import Any
+
 from django.test import Client, TestCase, override_settings
 from django.utils import timezone
 
-from courses.models import Cohort, Course, Homework, Project
+from courses.models import Cohort, Course, Enrollment, Homework, Project
 
 
 class LegacyCmpPathTests(TestCase):
@@ -396,3 +398,205 @@ class LegacyRedirectSlugMapTests(TestCase):
         self.cohort.save()
         self.assertEqual(self.client.get("/map-camp-2026/").status_code, 404)
         self.assertEqual(self.client.get("/map-camp-2026-saved/").status_code, 301)
+
+
+class LegacyHomeworkAndLeaderboardCacheTests(TestCase):
+    """Repeat anonymous hits to legacy homework and leaderboard redirects execute 0 SQL."""
+
+    ml_family: Course
+    ml_cohort: Cohort
+    llm_family: Course
+    llm_cohort: Cohort
+    student: Any
+    enrollment: Enrollment
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        from django.contrib.auth import get_user_model
+
+        now = timezone.now()
+        cls.ml_family = Course.objects.create(
+            slug="ml-zoomcamp",
+            title="ML Zoomcamp",
+            visible=True,
+        )
+        cls.ml_cohort = Cohort.objects.create(
+            course=cls.ml_family,
+            identifier="2026",
+            year=2026,
+            slug="ml-zoomcamp-2026",
+            title="ML Zoomcamp 2026",
+            visible=True,
+        )
+        Homework.objects.create(
+            course=cls.ml_cohort,
+            slug="hw01",
+            title="Homework 1",
+            due_date=now,
+        )
+
+        cls.llm_family = Course.objects.create(
+            slug="llm-zoomcamp",
+            title="LLM Zoomcamp",
+            visible=True,
+        )
+        cls.llm_cohort = Cohort.objects.create(
+            course=cls.llm_family,
+            identifier="2026",
+            year=2026,
+            slug="llm-zoomcamp-2026",
+            title="LLM Zoomcamp 2026",
+            visible=True,
+        )
+        Homework.objects.create(
+            course=cls.llm_cohort,
+            slug="homework-01",
+            title="Homework 1",
+            due_date=now,
+        )
+
+        user_model = get_user_model()
+        cls.student = user_model.objects.create_user(
+            username="legacy-lb-student",
+            email="legacy-lb-student@example.invalid",
+        )
+        cls.enrollment = Enrollment.objects.create(
+            student=cls.student,
+            course=cls.ml_cohort,
+            display_name="Cached Otter",
+            total_score=10,
+        )
+
+    def test_legacy_homework_redirects_and_404s_execute_zero_sql_on_repeat(self) -> None:
+        from courses.views import course_aliases
+
+        redirects = {
+            "/ml-zoomcamp-2026/homework/hw01": "/courses/ml-zoomcamp/2026/homework/hw01",
+            "/llm-zoomcamp-2026/homework/hw1?utm_source=mail": (
+                "/courses/llm-zoomcamp/2026/homework/homework-01?utm_source=mail"
+            ),
+        }
+        for source, target in redirects.items():
+            first = self.client.get(source, follow=False)
+            self.assertEqual(first.status_code, 301, source)
+            self.assertEqual(first.headers["Location"], target, source)
+
+        # Warm error-page chrome once so 404 template rendering has warm site chrome.
+        self.assertEqual(
+            self.client.get("/llm-zoomcamp-2026/homework/nonexistent", follow=False).status_code,
+            404,
+        )
+
+        # Same-worker repeat hits execute 0 SQL.
+        for source, target in redirects.items():
+            with self.subTest(phase="warm-worker", source=source):
+                with self.assertNumQueries(0):
+                    again = self.client.get(source, follow=False)
+                self.assertEqual(again.status_code, 301)
+                self.assertEqual(again.headers["Location"], target)
+        with self.assertNumQueries(0):
+            self.assertEqual(
+                self.client.get(
+                    "/llm-zoomcamp-2026/homework/nonexistent", follow=False
+                ).status_code,
+                404,
+            )
+
+        # Cold-worker repeat hits (local MonotonicTTLCache cleared, shared tier warm) execute 0 SQL.
+        course_aliases._SLUG_MAP.clear()
+        for source, target in redirects.items():
+            with self.subTest(phase="cold-worker", source=source):
+                with self.assertNumQueries(0):
+                    cold = self.client.get(source, follow=False)
+                self.assertEqual(cold.status_code, 301)
+                self.assertEqual(cold.headers["Location"], target)
+        course_aliases._SLUG_MAP.clear()
+        with self.assertNumQueries(0):
+            self.assertEqual(
+                self.client.get(
+                    "/llm-zoomcamp-2026/homework/nonexistent", follow=False
+                ).status_code,
+                404,
+            )
+
+        # Adding a homework invalidates both tiers immediately.
+        Homework.objects.create(
+            course=self.ml_cohort,
+            slug="hw02",
+            title="Homework 2",
+            due_date=timezone.now(),
+        )
+        added = self.client.get("/ml-zoomcamp-2026/homework/hw02", follow=False)
+        self.assertEqual(added.status_code, 301)
+        self.assertEqual(added.headers["Location"], "/courses/ml-zoomcamp/2026/homework/hw02")
+
+    def test_legacy_leaderboard_breakdown_redirects_and_404s_execute_zero_sql_on_repeat(
+        self,
+    ) -> None:
+        from django.contrib.auth import get_user_model
+
+        from courses.models import Enrollment
+        from courses.views import course_aliases
+
+        valid_path = f"/courses/ml-zoomcamp-2026/leaderboard/{self.enrollment.id}/?utm_source=x"
+        canonical_target = (
+            f"/courses/ml-zoomcamp/2026/leaderboard/{self.enrollment.id}/?utm_source=x"
+        )
+
+        first = self.client.get(valid_path, follow=False)
+        self.assertEqual(first.status_code, 301)
+        self.assertEqual(first.headers["Location"], canonical_target)
+
+        missing_paths = (
+            "/courses/ml-zoomcamp-2026/leaderboard/99999999/",
+            f"/courses/ml-zoomcamp/leaderboard/{self.enrollment.id}/",
+            "/courses/unknown-cohort-slug/leaderboard/1/",
+        )
+        for missing_path in missing_paths:
+            self.assertEqual(self.client.get(missing_path, follow=False).status_code, 404)
+
+        # Same-worker repeat hits: 0 SQL for both 301 and 404.
+        with self.assertNumQueries(0):
+            again = self.client.get(valid_path, follow=False)
+        self.assertEqual(again.status_code, 301)
+        self.assertEqual(again.headers["Location"], canonical_target)
+        for missing_path in missing_paths:
+            with self.subTest(phase="warm-worker-404", path=missing_path):
+                with self.assertNumQueries(0):
+                    self.assertEqual(self.client.get(missing_path, follow=False).status_code, 404)
+
+        # Cold-worker repeat hits (local caches cleared, shared tier warm): 0 SQL.
+        course_aliases._SLUG_MAP.clear()
+        course_aliases._COHORT_ENROLLMENT_IDS.clear()
+        with self.assertNumQueries(0):
+            cold = self.client.get(valid_path, follow=False)
+        self.assertEqual(cold.status_code, 301)
+        self.assertEqual(cold.headers["Location"], canonical_target)
+
+        for missing_path in missing_paths:
+            course_aliases._SLUG_MAP.clear()
+            course_aliases._COHORT_ENROLLMENT_IDS.clear()
+            with self.subTest(phase="cold-worker-404", path=missing_path):
+                with self.assertNumQueries(0):
+                    self.assertEqual(self.client.get(missing_path, follow=False).status_code, 404)
+
+        # Creating a new enrollment invalidates the cached set immediately.
+        other_user = get_user_model().objects.create_user(
+            username="legacy-lb-student-2",
+            email="legacy-lb-student-2@example.invalid",
+        )
+        new_enrollment = Enrollment.objects.create(
+            student=other_user,
+            course=self.ml_cohort,
+            display_name="Fresh Heron",
+            total_score=5,
+        )
+        fresh = self.client.get(
+            f"/courses/ml-zoomcamp-2026/leaderboard/{new_enrollment.id}/",
+            follow=False,
+        )
+        self.assertEqual(fresh.status_code, 301)
+        self.assertEqual(
+            fresh.headers["Location"],
+            f"/courses/ml-zoomcamp/2026/leaderboard/{new_enrollment.id}/",
+        )

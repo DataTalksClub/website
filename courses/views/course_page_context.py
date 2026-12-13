@@ -18,6 +18,7 @@ from django.utils.text import Truncator
 
 from content.docs_reader import docs_children, docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
+from content.social_images.subjects import course_card_from_course, og_image_url
 from core.page_cache import COUNT_FRESHNESS_SECONDS
 from core.runtime_config import get_str_setting
 from core.shared_public_cache import shared_public_value
@@ -822,6 +823,361 @@ def cohort_public_or_none(course_slug: str, cohort_identifier: str | int | None)
     )
 
 
+_FAMILY_LEARNER_STATE_VERSION = 1
+
+
+def _family_learner_entry_key(user_id: Any) -> str:
+    return f"learner-state:family:v{_FAMILY_LEARNER_STATE_VERSION}:{user_id}"
+
+
+def _build_family_learner_state(user: Any, email: str) -> Any:
+    """Build a family-landing ``LearnerState`` holding only enrollments and registrations.
+
+    ``/courses/<slug>`` reads only ``learner_enrollments`` and
+    ``learner_registrations`` (never submissions, answers, drafts, lesson
+    reads, invite codes or Slack membership).  Loading just these two tables
+    cuts a cold signed-in landing from eight per-learner queries to two, and
+    keeps the result in its own stamp-validated cache key so full
+    ``learner-state:v1:<uid>`` readers on cohort/homework/lesson pages still
+    build their complete value.
+    """
+
+    from courses.services.learner_state import (
+        EnrollmentSnapshot,
+        LearnerState,
+        RegistrationSnapshot,
+    )
+
+    enrollments = tuple(
+        EnrollmentSnapshot(
+            id=row.pk,
+            course_id=row.course_id,
+            family_id=row.course.course_id if row.course_id else None,
+            delivery_mode=row.course.delivery_mode,
+            visible=row.course.visible,
+            year=row.course.year,
+            identifier=row.course.identifier,
+            start_date=row.course.start_date,
+            end_date=row.course.end_date,
+            finished=row.course.finished,
+            total_score=row.total_score,
+            certificate_url=row.certificate_url,
+            disable_learning_in_public=row.disable_learning_in_public,
+            course_slug=row.course.slug,
+            family_slug=row.course.course.slug if row.course_id and row.course.course_id else "",
+        )
+        for row in Enrollment.objects.filter(student=user)
+        .select_related("course", "course__course")
+        .only(
+            "id",
+            "course_id",
+            "total_score",
+            "certificate_url",
+            "disable_learning_in_public",
+            "course__id",
+            "course__course_id",
+            "course__delivery_mode",
+            "course__visible",
+            "course__year",
+            "course__identifier",
+            "course__start_date",
+            "course__end_date",
+            "course__finished",
+            "course__slug",
+            "course__course__id",
+            "course__course__slug",
+        )
+        .order_by("-course__year", "-course_id")
+    )
+    registrations = tuple(
+        RegistrationSnapshot(
+            id=row.pk,
+            user_id=row.user_id,
+            campaign_id=row.campaign_id,
+            course_id=row.course_id,
+            course_slug=row.course.slug if row.course is not None else "",
+            course_title=row.course.title if row.course is not None else "",
+            course_identifier=row.course.identifier if row.course is not None else "",
+            course_requires_approval=bool(
+                row.course is not None and row.course.requires_registration_approval
+            ),
+            family_slug=(
+                row.course.course.slug if row.course is not None and row.course.course_id else ""
+            ),
+            campaign_slug=row.campaign.slug,
+            campaign_title=row.campaign.title,
+            campaign_current_course_id=row.campaign.current_course_id,
+            campaign_requires_approval=row.campaign.requires_approval,
+            status=row.status,
+            email_confirmed=row.email_confirmed,
+            email=row.email,
+            email_normalized=row.email_normalized,
+            accepted_newsletter=row.accepted_newsletter,
+            referred_by_id=row.referred_by_id,
+            created_at=row.created_at,
+            rollover=row.rollover,
+        )
+        for row in CourseRegistration.objects.filter(
+            Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
+        )
+        .select_related("campaign", "course", "course__course")
+        .only(
+            "id",
+            "user_id",
+            "campaign_id",
+            "course_id",
+            "status",
+            "email_confirmed",
+            "email",
+            "email_normalized",
+            "accepted_newsletter",
+            "referred_by_id",
+            "created_at",
+            "updated_at",
+            "rollover",
+            "course__id",
+            "course__course_id",
+            "course__slug",
+            "course__title",
+            "course__identifier",
+            "course__requires_registration_approval",
+            "course__course__id",
+            "course__course__slug",
+            "campaign__id",
+            "campaign__slug",
+            "campaign__title",
+            "campaign__current_course_id",
+            "campaign__requires_approval",
+        )
+        .order_by("-updated_at", "-pk")
+    )
+    return LearnerState(
+        user_id=user.pk,
+        email=email,
+        enrollments=enrollments,
+        registrations=registrations,
+    )
+
+
+def _batch_family_default_reads(
+    course_slug: str,
+    scope: tuple[str, ...],
+    user: Any,
+) -> tuple[str, Any, Any, Any, str] | None:
+    """Batch ``_FAMILY_ROW_CACHE``, chrome, synced stamps, and learner keys in one ``get_many``.
+
+    Returns pending family-learner metadata when the full ``LearnerState``
+    entry missed so ``course_family_page_data`` can seed or build the narrow
+    family learner entry only after confirming ``course_slug`` names a real
+    ``Course`` family (never an edition-slug fallback to ``course_view``).
+    """
+
+    from core import ttl_cache
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None:
+        return None
+
+    prefetched = memo.get(ttl_cache._PREFETCH_MEMO_KEY)
+    already_held = prefetched if isinstance(prefetched, dict) else {}
+
+    ordered_keys: list[str] = []
+    seen_keys: set[str] = set()
+    pairs: list[tuple[str, str]] = []
+    asked_announcement = False
+    asked_navigation = False
+
+    def _add_key(name: str) -> None:
+        if name not in seen_keys:
+            seen_keys.add(name)
+            ordered_keys.append(name)
+
+    def _enqueue_pair(cache_obj: SharedTTLCache[Any, Any], cache_key: Any) -> bool:
+        gen_key = cache_obj._generation_key()
+        entry_key = cache_obj._entry_key(cache_key)
+        pair = (gen_key, entry_key)
+        if pair in already_held:
+            return False
+        _add_key(gen_key)
+        _add_key(entry_key)
+        pairs.append(pair)
+        return True
+
+    _enqueue_pair(_FAMILY_ROW_CACHE, (course_slug, scope))
+
+    try:
+        from content import catalogue as _catalogue
+
+        stamps_cache = _catalogue._SYNCED_STAMPS_CACHE
+        with stamps_cache._lock:
+            local_stamps = stamps_cache._entries.get("all")
+        if local_stamps is None or ttl_cache._monotonic() >= local_stamps[0]:
+            _enqueue_pair(stamps_cache._shared, "all")
+    except Exception:
+        pass
+
+    try:
+        from core.navigation import navigation_shared_read
+        from core.site_settings import announcement_shared_read
+
+        ann = announcement_shared_read()
+        if ann is not None and _enqueue_pair(ann[0], ann[1]):
+            asked_announcement = True
+        nav = navigation_shared_read()
+        if nav is not None and _enqueue_pair(nav[0], nav[1]):
+            asked_navigation = True
+    except Exception:
+        pass
+
+    learner_keys: tuple[str, str, str, str, str] | None = None
+    if (
+        user is not None
+        and getattr(user, "is_authenticated", False)
+        and getattr(user, "pk", None) is not None
+    ):
+        try:
+            from core.db_router import request_has_written
+            from courses.services import learner_state as ls
+
+            if (
+                ls.learner_value_active()
+                and ls.built_learner_state(user) is None
+                and not request_has_written()
+            ):
+                email = ls._normalized_email(user)
+                u_key = ls._user_stamp_key(user.pk)
+                e_key = ls._email_stamp_key(email)
+                s_key = ls._entry_key(user.pk)
+                f_key = _family_learner_entry_key(user.pk)
+                _add_key(u_key)
+                _add_key(e_key)
+                _add_key(s_key)
+                _add_key(f_key)
+                learner_keys = (email, u_key, e_key, s_key, f_key)
+        except Exception:
+            learner_keys = None
+
+    if not ordered_keys:
+        return None
+
+    try:
+        found = SharedTTLCache._backend().get_many(ordered_keys)
+    except Exception:
+        return None
+
+    if pairs:
+        held = memo.setdefault(ttl_cache._PREFETCH_MEMO_KEY, {})
+        for gen_key, entry_key in pairs:
+            held[(gen_key, entry_key)] = {
+                name: found[name] for name in (gen_key, entry_key) if name in found
+            }
+
+    def _pair_hit(cache_obj: Any, cache_key: Any) -> bool:
+        gen_key = cache_obj._generation_key()
+        entry_key = cache_obj._entry_key(cache_key)
+        raw_entry = found.get(entry_key)
+        return (
+            isinstance(raw_entry, tuple)
+            and len(raw_entry) == 3
+            and raw_entry[0] == (found.get(gen_key) or "")
+        )
+
+    if asked_announcement:
+        try:
+            from core.site_settings import _ANNOUNCEMENT_SHARED_CACHE, public_announcement
+
+            if _pair_hit(_ANNOUNCEMENT_SHARED_CACHE, "default"):
+                public_announcement()
+        except Exception:
+            pass
+
+    if asked_navigation:
+        try:
+            from core.navigation import _NAVIGATION_SHARED_CACHE, public_primary_navigation
+
+            if _pair_hit(_NAVIGATION_SHARED_CACHE, "default"):
+                public_primary_navigation()
+        except Exception:
+            pass
+
+    if learner_keys is None:
+        return None
+
+    try:
+        from courses.services import learner_state as ls
+
+        email, u_key, e_key, s_key, f_key = learner_keys
+        u_stamp = found.get(u_key)
+        e_stamp = found.get(e_key)
+        raw_full = found.get(s_key)
+        if (
+            isinstance(raw_full, dict)
+            and raw_full.get("user_id") == user.pk
+            and raw_full.get("user_stamp") == u_stamp
+            and raw_full.get("email_stamp") == e_stamp
+            and isinstance(raw_full.get("state"), ls.LearnerState)
+        ):
+            memo[ls._MEMO_KEY] = raw_full["state"]
+            return None
+        return (email, u_stamp, e_stamp, found.get(f_key), f_key)
+    except Exception:
+        return None
+
+
+def _seed_or_build_family_learner_state(
+    user: Any,
+    pending_learner: tuple[str, Any, Any, Any, str],
+) -> None:
+    """Seed ``memo[ls._MEMO_KEY]`` from ``learner-state:family`` or build it in 2 queries."""
+
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+    from courses.services import learner_state as ls
+
+    memo = current_memo()
+    if memo is None or not ls.learner_value_active() or ls.built_learner_state(user) is not None:
+        return
+    if request_has_written():
+        return
+
+    email, u_stamp, e_stamp, raw_family, f_key = pending_learner
+    if (
+        isinstance(raw_family, dict)
+        and raw_family.get("user_id") == user.pk
+        and raw_family.get("user_stamp") == u_stamp
+        and raw_family.get("email_stamp") == e_stamp
+        and isinstance(raw_family.get("enrollments"), tuple)
+        and isinstance(raw_family.get("registrations"), tuple)
+    ):
+        memo[ls._MEMO_KEY] = ls.LearnerState(
+            user_id=user.pk,
+            email=email,
+            enrollments=raw_family["enrollments"],
+            registrations=raw_family["registrations"],
+        )
+        return
+
+    state = _build_family_learner_state(user, email)
+    memo[ls._MEMO_KEY] = state
+    if request_has_written():
+        return
+    try:
+        SharedTTLCache._backend().set(
+            f_key,
+            {
+                "user_id": user.pk,
+                "user_stamp": u_stamp,
+                "email_stamp": e_stamp,
+                "enrollments": state.enrollments,
+                "registrations": state.registrations,
+            },
+            ls.LEARNER_STATE_TTL_SECONDS,
+        )
+    except Exception:
+        logger.warning("family learner state store failed", exc_info=True)
+
+
 def course_family_page_data(
     course_slug: str,
     *,
@@ -831,14 +1187,9 @@ def course_family_page_data(
     """The visible family with its cohorts, shared across workers (``_FAMILY_ROW_CACHE``)."""
 
     scope = _savepoint_scope()
-    if batch_default_reads:
-        from courses.views.homework_context import batch_homework_default_reads
-
-        batch_homework_default_reads(
-            [(_FAMILY_ROW_CACHE, (course_slug, scope))],
-            user=user,
-            include_synced_stamps=True,
-        )
+    pending_learner = (
+        _batch_family_default_reads(course_slug, scope, user) if batch_default_reads else None
+    )
 
     def load() -> Course | None:
         family = (
@@ -855,6 +1206,8 @@ def course_family_page_data(
     family = _FAMILY_ROW_CACHE.get_or_compute((course_slug, scope), load)
     if family is None:
         raise Http404("No Course matches the given query.")
+    if pending_learner is not None:
+        _seed_or_build_family_learner_state(user, pending_learner)
     return family
 
 
@@ -1850,6 +2203,66 @@ class _FamilyViewerInputs:
     #: The family's state when it draws the state-driven hero and actions;
     #: ``None`` for an application course, which keeps its curated hero.
     course_state: FamilyCourseState | None = None
+    #: Active campaigns, curated cross-sell campaign IDs, and approval signup
+    #: count already computed inside ``_family_public_context`` so the
+    #: registration panel and cross-sell suggestions never miss on 60 s keys or
+    #: touch a page manifest on signed-in requests.
+    active_campaigns: tuple[RegistrationCampaign, ...] | None = None
+    curated_campaign_ids: frozenset[int] = frozenset()
+    approval_registration_count: int = 0
+
+
+def _seed_family_request_caches(
+    campaign: RegistrationCampaign | None,
+    inputs: _FamilyViewerInputs,
+) -> None:
+    """Seed request memo with active campaigns, curated cross-sell IDs, and panel count."""
+
+    from core import shared_public_cache as spc
+    from core.request_cache import current_memo, on_request_end
+
+    memo = current_memo()
+    if memo is None:
+        return
+    if inputs.active_campaigns is not None:
+        memo.setdefault("courses.all_active_campaigns", list(inputs.active_campaigns))
+    if campaign is None or not spc._enabled():
+        return
+    state = memo.get(spc._PREFETCH_MEMO_KEY)
+    if not isinstance(state, spc._Prefetch):
+        state = spc._Prefetch(None)
+        memo[spc._PREFETCH_MEMO_KEY] = state
+        on_request_end(spc._PREFETCH_MEMO_KEY, lambda: spc._flush(spc._backend(), state))
+
+    from courses.services import cross_sell
+    from courses.views import registration_panel
+
+    curated_key = spc._resolve(
+        spc._key_template(
+            "cross-sell-curated-campaign-ids",
+            (campaign.pk,),
+            "",
+            cross_sell._curated_campaign_ids,
+            spc.COURSE_FAMILIES,
+            spc.COURSE_FAMILIES,
+        )
+    )
+    if curated_key is not None and curated_key not in state.values:
+        state.values[curated_key] = set(inputs.curated_campaign_ids)
+
+    if campaign.current_course_id is not None:
+        count_key = spc._resolve(
+            spc._key_template(
+                "registration-panel-campaign-count",
+                (campaign.pk, campaign.current_course_id),
+                "",
+                registration_panel._approval_registration_count,
+                spc.COURSE_FAMILIES,
+                spc.COURSE_FAMILIES,
+            )
+        )
+        if count_key is not None and count_key not in state.values:
+            state.values[count_key] = inputs.approval_registration_count
 
 
 def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
@@ -1868,10 +2281,13 @@ def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
     public = shared_public_value(
         "course-family-page",
         lambda: _family_public_context(family, today, page_path),
+        prefetch=False,
         **_family_public_entry(family, today, page_path),
     )
+    inputs: _FamilyViewerInputs = public[_VIEWER_INPUTS]
+    _seed_family_request_caches(public["family_registration"].campaign, inputs)
     context = {key: value for key, value in public.items() if key != _VIEWER_INPUTS}
-    context.update(_family_viewer_context(family, context, public[_VIEWER_INPUTS], user, today))
+    context.update(_family_viewer_context(family, context, inputs, user, today))
     action = context.get("family_action")
     if (
         context.get("family_state_driven")
@@ -2576,6 +2992,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
         ),
         "family_project_cards": project_cards,
         "built_cohort": project_cards[0].cohort if project_cards else None,
+        "og_image_url": og_image_url("course", family.slug, course_card_from_course(family)),
     }
     context.update(
         _family_page_schema(family, course_state, heading=heading, state_driven=state_driven)
@@ -2589,11 +3006,25 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             "faq_page_url": f"{get_str_setting('site.origin.canonical')}{page_path}",
         },
     )
+    from courses.services.registration_campaigns import _all_active_campaigns
+
+    curated_campaign_ids = (
+        frozenset(campaign.suggested_campaigns.values_list("pk", flat=True))
+        if campaign is not None
+        else frozenset()
+    )
     context[_VIEWER_INPUTS] = _FamilyViewerInputs(
         registration_cohort=registration_cohort,
         offered_cohort=offered_cohort,
         cohorts=cohorts,
         course_state=course_state if state_driven else None,
+        active_campaigns=tuple(_all_active_campaigns()),
+        curated_campaign_ids=curated_campaign_ids,
+        approval_registration_count=(
+            int(registered or 0)
+            if approval and campaign is not None and campaign.current_course_id is not None
+            else 0
+        ),
     )
     return context
 

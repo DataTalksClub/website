@@ -280,3 +280,223 @@ class SignedInFamilySharedCacheTests(TestCase):
                         response.context["registration_self_paced_start_url"],
                         reverse("shared_module", args=[self.family.slug, "intro"]),
                     )
+
+    def test_signed_in_family_page_meets_sql_and_cache_budget_across_states(self) -> None:
+        from django.core.cache import caches
+
+        from core import public_page_refresh, ttl_cache
+        from core.db_router import _is_write_sql
+        from courses.models import CourseRegistration
+        from courses.models.learner_profile import ensure_learner_profile
+        from courses.services import learner_state as ls
+        from courses.views.course_page_context import _family_learner_entry_key
+        from test_support.cache_calls import count_cache_calls
+
+        other_family = Course.objects.create(
+            slug="cross-sell-family",
+            title="Cross Sell Zoomcamp",
+            visible=True,
+        )
+        other_start = timezone.localdate() + timedelta(days=20)
+        other_cohort = make_cohort(other_family, other_start.year + 1, start_date=other_start)
+        suggested = RegistrationCampaign.objects.create(
+            slug="cross-sell-family",
+            title=other_family.title,
+            current_course=other_cohort,
+            is_active=True,
+        )
+
+        approval_family = Course.objects.create(
+            slug="approval-family",
+            title="Approval Course",
+            visible=True,
+        )
+        approval_cohort = make_cohort(
+            approval_family,
+            other_start.year + 1,
+            start_date=other_start,
+        )
+        approval_cohort.requires_registration_approval = True
+        approval_cohort.save()
+        RegistrationCampaign.objects.create(
+            slug="approval-family",
+            title=approval_family.title,
+            current_course=approval_cohort,
+            requires_approval=True,
+            is_active=True,
+        )
+        approval_path = reverse("course_family", args=[approval_family.slug])
+
+        campaign = RegistrationCampaign.objects.get(slug="shared-family")
+        campaign.suggested_campaigns.add(suggested)
+
+        registered_user = get_user_model().objects.create_user(
+            username="family-registered-member",
+            email="family-registered-member@example.invalid",
+            first_name="Registeredmember",
+        )
+        for account in (self.learner, self.visitor, registered_user):
+            ensure_learner_profile(account)
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=self.cohort,
+            user=registered_user,
+            email=registered_user.email,
+            email_normalized=registered_user.email.lower(),
+            name="Registered Member",
+            role="other",
+            email_confirmed=True,
+            accepted_newsletter=True,
+        )
+
+        def _clear_worker_local() -> None:
+            _drop_process_caches()
+            for registered in list(ttl_cache._registered_caches):
+                if isinstance(
+                    registered,
+                    (ttl_cache.MonotonicTTLCache, ttl_cache.TieredTTLCache),
+                ):
+                    registered.clear()
+
+        def _measured_sql(captured) -> list[str]:
+            return [
+                query["sql"]
+                for query in captured
+                if PAGE_CACHE_TABLE not in query["sql"]
+                and not query["sql"].startswith(("SAVEPOINT ", "RELEASE SAVEPOINT "))
+            ]
+
+        with self.captureOnCommitCallbacks(execute=True):
+            public_page_refresh.refresh_once(force=True)
+        # Prime shared site chrome once in Redis (as in steady-state production).
+        self._get(self.visitor)
+
+        # 1. Cold-user landing (no full or family LearnerState in Redis, cold worker):
+        #    <= 5 SQL statements, 0 write/primary statements, and no unused
+        #    homework/draft/invite/people queries.
+        default_cache = caches["default"]
+        for viewer, target_path in (
+            (self.learner, self.path),
+            (registered_user, self.path),
+            (self.visitor, self.path),
+            (self.visitor, approval_path),
+        ):
+            with self.subTest(phase="cold-user", viewer=viewer.username, path=target_path):
+                self.client.force_login(viewer)
+                default_cache.delete_many(
+                    [ls._entry_key(viewer.pk), _family_learner_entry_key(viewer.pk)]
+                )
+                _clear_worker_local()
+                with CaptureQueriesContext(connection) as captured:
+                    response = self.client.get(target_path)
+                self.assertEqual(response.status_code, 200)
+                sql_list = _measured_sql(captured)
+                self.assertLessEqual(len(sql_list), 5, sql_list)
+                self.assertEqual([s for s in sql_list if _is_write_sql(s)], [])
+                for unused_table in (
+                    "courses_submission",
+                    "courses_answer",
+                    "cb_homework_steps_homeworkdraft",
+                    "courses_unitreadstate",
+                    "courses_sharedlessonreadstate",
+                    "courses_invitecode",
+                    "content_synceddocument",
+                ):
+                    self.assertFalse(
+                        any(unused_table in s for s in sql_list),
+                        f"{unused_table} queried on cold family GET: {sql_list}",
+                    )
+
+        # 2. Warm Redis (even on a cold worker with all process-local caches cleared):
+        #    <= 5 SQL (<= 3 in steady state), 0 write SQL, and <= 3 cache calls.
+        for viewer, target_path in (
+            (self.learner, self.path),
+            (registered_user, self.path),
+            (self.visitor, self.path),
+            (self.visitor, approval_path),
+        ):
+            with self.subTest(
+                phase="warm-redis-cold-worker", viewer=viewer.username, path=target_path
+            ):
+                self.client.force_login(viewer)
+                _clear_worker_local()
+                with (
+                    count_cache_calls() as cache_calls,
+                    CaptureQueriesContext(connection) as captured,
+                ):
+                    response = self.client.get(target_path)
+                self.assertEqual(response.status_code, 200)
+                sql_list = _measured_sql(captured)
+                self.assertLessEqual(len(sql_list), 5, sql_list)
+                self.assertEqual([s for s in sql_list if _is_write_sql(s)], [])
+                self.assertLessEqual(cache_calls.total, 3, cache_calls)
+                self.assertFalse(
+                    any("content_synceddocument" in s for s in sql_list),
+                    sql_list,
+                )
+                if viewer is registered_user and target_path == self.path:
+                    also_open = response.context["registration_also_open"]
+                    self.assertEqual(
+                        [item.campaign.slug for item in also_open], ["cross-sell-family"]
+                    )
+
+    def test_family_learner_entry_isolates_cohort_state_and_honors_stamp_bumps(self) -> None:
+        from django.core.cache import caches
+
+        from courses.models import CourseRegistration
+        from courses.services import learner_state as ls
+        from courses.views.course_page_context import _family_learner_entry_key
+
+        default_cache = caches["default"]
+        default_cache.delete_many(
+            [
+                ls._entry_key(self.learner.pk),
+                _family_learner_entry_key(self.learner.pk),
+                ls._entry_key(self.visitor.pk),
+                _family_learner_entry_key(self.visitor.pk),
+            ]
+        )
+
+        # Visiting the family landing populates the narrow family entry without
+        # clobbering the full LearnerState needed by the cohort page.
+        self.assertEqual(self._get(self.learner).status_code, 200)
+        self.assertIsNotNone(default_cache.get(_family_learner_entry_key(self.learner.pk)))
+        self.assertIsNone(default_cache.get(ls._entry_key(self.learner.pk)))
+
+        cohort_path = reverse("cohort", args=[self.family.slug, self.cohort.identifier])
+        cohort_response = self.client.get(cohort_path)
+        self.assertEqual(cohort_response.status_code, 200)
+        (project_row,) = cohort_response.context["projects"]
+        self.assertTrue(getattr(project_row, "submitted", False))
+
+        # Registration write immediately invalidates the visitor's family entry via learner stamps.
+        self.assertEqual(self._get(self.visitor).context["family_action"].kind, REGISTER)
+        campaign = RegistrationCampaign.objects.get(slug="shared-family")
+        with self.captureOnCommitCallbacks(execute=True):
+            CourseRegistration.objects.create(
+                campaign=campaign,
+                course=self.cohort,
+                user=self.visitor,
+                email=self.visitor.email,
+                email_normalized=self.visitor.email.lower(),
+                name="Visitor Shared",
+                role="other",
+                email_confirmed=True,
+            )
+        self.assertEqual(self._get(self.visitor).context["family_action"].kind, REGISTERED)
+
+    def test_invite_query_reuses_cached_family_campaign(self) -> None:
+        from core import public_page_refresh
+
+        with self.captureOnCommitCallbacks(execute=True):
+            public_page_refresh.refresh_once(force=True)
+        self._get(self.visitor)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(f"{self.path}?ref=not-a-code")
+        self.assertEqual(response.status_code, 200)
+        campaign_queries = [
+            q["sql"]
+            for q in captured
+            if PAGE_CACHE_TABLE not in q["sql"] and "courses_registrationcampaign" in q["sql"]
+        ]
+        self.assertEqual(campaign_queries, [])

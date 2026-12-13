@@ -1,18 +1,28 @@
+import os
 from collections.abc import Iterable
-from dataclasses import dataclass
-from urllib.parse import urlsplit
+from dataclasses import dataclass, field
+from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
+from django.db import connection
 from django.http import Http404, HttpRequest, HttpResponse, HttpResponsePermanentRedirect
 from django.urls import Resolver404, URLPattern, path, resolve, reverse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods, require_safe
 
 from content.public_views import permanent_public_redirect
+from core import ttl_cache
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
-from core.ttl_cache import MonotonicTTLCache
-from courses.models import Cohort, Course, Homework, Project, SharedLesson, SharedModule
-from courses.views.url_utils import canonical_cohort_url_kwargs
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
+from courses.models import (
+    Cohort,
+    Course,
+    Enrollment,
+    Homework,
+    Project,
+    SharedLesson,
+    SharedModule,
+)
 
 #: Exact finite legacy CMP cohort slugs whose canonical Cohort.slug differs on this site.
 LEGACY_COHORT_SLUG_ALIASES: dict[str, str] = {
@@ -52,47 +62,180 @@ LEGACY_PROJECT_SLUG_ALIASES: dict[tuple[str, str], str] = {
 
 @dataclass(frozen=True)
 class _SlugMap:
-    """Every cohort and course slug the legacy redirects consult (intake 14588913).
+    """Every cohort, course, homework and project slug the legacy redirects consult.
 
-    The aliases are answered from this in-process map, so a repeat redirect runs
-    no database statement.  ``cohorts`` maps ``Cohort.slug`` to
-    ``(course slug, cohort identifier)``; ``pairs`` holds those pairs;
-    ``courses`` maps ``Course.slug`` to ``Course.visible``.
+    The aliases are answered from this two-tier map (process-local
+    ``MonotonicTTLCache`` backed by ``SharedTTLCache``), so a repeat redirect
+    runs no database statement on any worker.  ``cohorts`` maps ``Cohort.slug``
+    to ``(course slug, cohort identifier)``; ``pairs`` holds those pairs;
+    ``courses`` maps ``Course.slug`` to ``Course.visible``; ``cohort_visible``
+    records whether both the cohort and its family are visible; ``homeworks``
+    and ``projects`` hold each cohort's assignment slugs.
     """
 
     cohorts: dict[str, tuple[str, str]]
     pairs: frozenset[tuple[str, str]]
     courses: dict[str, bool]
+    cohort_visible: dict[tuple[str, str], bool] = field(default_factory=dict)
+    homeworks: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
+    projects: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
 
 
 #: A renamed slug redirects correctly within this many seconds in every worker
-#: (at once in the worker that saved it: Cohort and Course writes clear it).
+#: (at once when saved through Django: model writes clear both tiers).
 SLUG_MAP_TTL_SECONDS = 600.0
 
-_SLUG_MAP: MonotonicTTLCache[str, _SlugMap] = MonotonicTTLCache(
-    ttl_seconds=SLUG_MAP_TTL_SECONDS,
-    invalidated_by_labels=frozenset({"courses.cohort", "courses.course"}),
+_SLUG_MAP_LABELS = frozenset(
+    {"courses.cohort", "courses.course", "courses.homework", "courses.project"}
 )
+
+_SLUG_MAP: MonotonicTTLCache[tuple[str, ...], _SlugMap] = MonotonicTTLCache(
+    ttl_seconds=SLUG_MAP_TTL_SECONDS,
+    invalidated_by_labels=_SLUG_MAP_LABELS,
+)
+_SHARED_SLUG_MAP: SharedTTLCache[tuple[str, ...], tuple[int, float, _SlugMap]] = SharedTTLCache(
+    "courses.legacy_slug_map",
+    ttl_seconds=SLUG_MAP_TTL_SECONDS,
+    invalidated_by_labels=_SLUG_MAP_LABELS,
+)
+
+_LEGACY_ENROLLMENT_LABELS = frozenset({"courses.enrollment", "courses.cohort", "courses.course"})
+
+_COHORT_ENROLLMENT_IDS: MonotonicTTLCache[
+    tuple[tuple[str, str], tuple[str, ...]], frozenset[int]
+] = MonotonicTTLCache(
+    ttl_seconds=SLUG_MAP_TTL_SECONDS,
+    invalidated_by_labels=_LEGACY_ENROLLMENT_LABELS,
+)
+_SHARED_COHORT_ENROLLMENT_IDS: SharedTTLCache[
+    tuple[tuple[str, str], tuple[str, ...]], tuple[int, float, frozenset[int]]
+] = SharedTTLCache(
+    "courses.legacy_cohort_enrollment_ids",
+    ttl_seconds=SLUG_MAP_TTL_SECONDS,
+    invalidated_by_labels=_LEGACY_ENROLLMENT_LABELS,
+)
+
+
+def _savepoint_scope() -> tuple[str, ...]:
+    savepoints = getattr(connection, "savepoint_ids", None)
+    return tuple(savepoints) if savepoints else ()
+
+
+def _two_tier_read[K, V](
+    local_cache: MonotonicTTLCache[K, V],
+    shared_cache: SharedTTLCache[K, tuple[int, float, V]],
+    key: K,
+    compute: object,
+) -> V:
+    """Read from process-local ``MonotonicTTLCache``, falling back to ``SharedTTLCache``.
+
+    Stamps entries built in this process with ``ttl_cache._monotonic()`` so
+    monotonic clock advances (including test clock patches) expire the shared
+    entry on the building worker as well as the local copy, while other workers
+    share the built value from Redis without hitting Postgres.
+    """
+
+    with local_cache._lock:
+        local_entry = local_cache._entries.get(key)
+    now_mono = ttl_cache._monotonic()
+    if local_entry is not None and now_mono < local_entry[0]:
+        return local_entry[1]
+
+    pid = os.getpid()
+    computed_fresh = False
+
+    def _build_stamped() -> tuple[int, float, V]:
+        nonlocal computed_fresh
+        computed_fresh = True
+        return (pid, ttl_cache._monotonic(), compute())  # type: ignore[operator]
+
+    built_pid, built_mono, value = shared_cache.get_or_compute(key, _build_stamped)
+    if not computed_fresh and built_pid == pid:
+        age = now_mono - built_mono
+        if age < 0 or age >= SLUG_MAP_TTL_SECONDS:
+            value = compute()  # type: ignore[operator]
+            now_mono = ttl_cache._monotonic()
+            backend = shared_cache._backend()
+            generation = backend.get(shared_cache._generation_key()) or ""
+            backend.set(
+                shared_cache._entry_key(key),
+                (generation, repr(key), (pid, now_mono, value)),
+                shared_cache.ttl_seconds,
+            )
+            built_mono = now_mono
+
+    remaining = (
+        SLUG_MAP_TTL_SECONDS - max(0.0, now_mono - built_mono)
+        if built_pid == pid
+        else SLUG_MAP_TTL_SECONDS
+    )
+    if remaining > 0:
+        with local_cache._lock:
+            local_cache._entries[key] = (now_mono + min(SLUG_MAP_TTL_SECONDS, remaining), value)
+    return value
 
 
 def _build_slug_map() -> _SlugMap:
     cohorts: dict[str, tuple[str, str]] = {}
     pairs: set[tuple[str, str]] = set()
-    for slug, course_slug, identifier in Cohort.objects.values_list(
-        "slug", "course__slug", "identifier"
+    cohort_visible: dict[tuple[str, str], bool] = {}
+    pair_by_cohort_id: dict[int, tuple[str, str]] = {}
+    for (
+        cohort_id,
+        slug,
+        course_slug,
+        identifier,
+        visible,
+        course_visible,
+    ) in Cohort.objects.values_list(
+        "id", "slug", "course__slug", "identifier", "visible", "course__visible"
     ):
-        pair = (str(course_slug), str(identifier))
+        pair = (str(course_slug or ""), str(identifier))
         pairs.add(pair)
+        pair_by_cohort_id[int(cohort_id)] = pair
+        cohort_visible[pair] = bool(visible and course_visible)
         if slug:
             cohorts.setdefault(str(slug), pair)
     courses = {
         str(slug): bool(visible) for slug, visible in Course.objects.values_list("slug", "visible")
     }
-    return _SlugMap(cohorts=cohorts, pairs=frozenset(pairs), courses=courses)
+    hw_by_pair: dict[tuple[str, str], set[str]] = {}
+    for cohort_id, hw_slug in Homework.objects.values_list("course_id", "slug"):
+        mapped_pair = pair_by_cohort_id.get(int(cohort_id))
+        if mapped_pair is not None and hw_slug:
+            hw_by_pair.setdefault(mapped_pair, set()).add(str(hw_slug))
+    proj_by_pair: dict[tuple[str, str], set[str]] = {}
+    for cohort_id, proj_slug in Project.objects.values_list("course_id", "slug"):
+        mapped_pair = pair_by_cohort_id.get(int(cohort_id))
+        if mapped_pair is not None and proj_slug:
+            proj_by_pair.setdefault(mapped_pair, set()).add(str(proj_slug))
+    return _SlugMap(
+        cohorts=cohorts,
+        pairs=frozenset(pairs),
+        courses=courses,
+        cohort_visible=cohort_visible,
+        homeworks={pair: frozenset(slugs) for pair, slugs in hw_by_pair.items()},
+        projects={pair: frozenset(slugs) for pair, slugs in proj_by_pair.items()},
+    )
 
 
 def slug_map() -> _SlugMap:
-    return _SLUG_MAP.get_or_compute("all", _build_slug_map)
+    return _two_tier_read(_SLUG_MAP, _SHARED_SLUG_MAP, _savepoint_scope(), _build_slug_map)
+
+
+def _cohort_enrollment_ids(pair: tuple[str, str]) -> frozenset[int]:
+    return _two_tier_read(
+        _COHORT_ENROLLMENT_IDS,
+        _SHARED_COHORT_ENROLLMENT_IDS,
+        (pair, _savepoint_scope()),
+        lambda: frozenset(
+            int(pk)
+            for pk in Enrollment.objects.filter(
+                course__course__slug=pair[0],
+                course__identifier=pair[1],
+            ).values_list("id", flat=True)
+        ),
+    )
 
 
 def _cohort_by_slug(slug: str) -> tuple[str, str] | None:
@@ -105,12 +248,42 @@ def _cohort_by_slug(slug: str) -> tuple[str, str] | None:
     return pair
 
 
-def _load_cohort(pair: tuple[str, str]) -> Cohort | None:
-    return (
-        Cohort.objects.filter(course__slug=pair[0], identifier=pair[1])
-        .select_related("course")
-        .first()
+def legacy_leaderboard_breakdown_redirect(
+    request: HttpRequest,
+    course_slug: str,
+    enrollment_id: int,
+) -> HttpResponse | None:
+    """Redirect legacy ``/courses/<edition-slug>/leaderboard/<id>/`` GETs without per-hit SQL.
+
+    Uses the two-tier ``slug_map()`` and per-cohort enrollment ID set so repeat
+    anonymous hits (both 301 redirects to canonical
+    ``/courses/<family>/<cohort>/leaderboard/<id>/`` and 404s for unknown slugs
+    or enrollment IDs) execute zero database queries.
+    """
+
+    if request.method not in {"GET", "HEAD"}:
+        return None
+    pair = _cohort_by_slug(course_slug)
+    if pair is None:
+        raise Http404("No Enrollment matches the given query.")
+    if not pair[0]:
+        return None
+    if int(enrollment_id) not in _cohort_enrollment_ids(pair):
+        raise Http404("No Enrollment matches the given query.")
+    destination = reverse(
+        "cohort_leaderboard_score_breakdown",
+        kwargs={
+            "course_slug": pair[0],
+            "cohort_identifier": pair[1],
+            "enrollment_id": int(enrollment_id),
+        },
     )
+    query = request.META.get("QUERY_STRING", "")
+    if query:
+        destination = f"{destination}?{query}"
+    if _on_the_legacy_courses_host(request):
+        destination = settings.ACCOUNT_CANONICAL_ORIGIN.rstrip("/") + destination
+    return HttpResponsePermanentRedirect(destination)
 
 
 def _on_the_legacy_courses_host(request: HttpRequest) -> bool:
@@ -186,13 +359,14 @@ def course_page_slash_redirect(
     no target is ever inferred.
     """
 
-    course = Course.objects.filter(slug=course_slug).first()
-    if course is None:
+    smap = slug_map()
+    course_visible = smap.courses.get(course_slug)
+    if course_visible is None:
         raise Http404("No course matches the given query.")
-    names_page = Cohort.objects.filter(course=course, identifier=page_slug).exists() or (
-        course.visible
+    names_page = (course_slug, page_slug) in smap.pairs or (
+        course_visible
         and SharedModule.objects.filter(
-            curriculum__course=course, slug=page_slug, published=True
+            curriculum__course__slug=course_slug, slug=page_slug, published=True
         ).exists()
     )
     if not names_page:
@@ -200,7 +374,7 @@ def course_page_slash_redirect(
     return permanent_public_redirect(
         request,
         target=reverse(
-            "cohort", kwargs={"course_slug": course.slug, "cohort_identifier": page_slug}
+            "cohort", kwargs={"course_slug": course_slug, "cohort_identifier": page_slug}
         ),
     )
 
@@ -334,8 +508,7 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
     path_info = request.path_info.lstrip("/")
     course_slug = route_kwargs.get("course_slug")
     cohort_identifier = route_kwargs.get("cohort_identifier")
-    # ``(course slug, identifier)`` from the slug map; the row itself is read
-    # only when a homework, project or gallery target needs it (intake 14588913).
+    smap = slug_map()
     cohort_key: tuple[str, str] | None = None
 
     if course_slug is not None:
@@ -343,21 +516,21 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
         if cohort_identifier is not None:
             canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(course_slug_str, course_slug_str)
             pair = (canonical_family, str(cohort_identifier))
-            if pair not in slug_map().pairs:
+            if pair not in smap.pairs:
                 raise Http404("No course matches the given query.")
             cohort_key = pair
             if course_slug_str != canonical_family:
                 path_info = f"{canonical_family}/{path_info.split('/', 1)[1]}"
         else:
-            cohort_key = slug_map().cohorts.get(course_slug_str)
+            cohort_key = smap.cohorts.get(course_slug_str)
             if cohort_key is None and course_slug_str in LEGACY_COHORT_SLUG_ALIASES:
-                cohort_key = slug_map().cohorts.get(LEGACY_COHORT_SLUG_ALIASES[course_slug_str])
+                cohort_key = smap.cohorts.get(LEGACY_COHORT_SLUG_ALIASES[course_slug_str])
                 if cohort_key is not None:
                     tail = path_info.split("/", 1)[1]
                     path_info = f"{cohort_key[0]}/{cohort_key[1]}/{tail}"
             if cohort_key is None:
                 canonical_family = LEGACY_COURSE_SLUG_ALIASES.get(course_slug_str, course_slug_str)
-                if canonical_family not in slug_map().courses:
+                if canonical_family not in smap.courses:
                     raise Http404("No course matches the given query.")
                 if course_slug_str != canonical_family:
                     tail = path_info.split("/", 1)[1]
@@ -367,36 +540,30 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
     project_slug = route_kwargs.get("project_slug")
     # A cohort's projects live on its course's one gallery, filtered to it.
     projects_of_cohort = cohort_key is not None and path_info.rstrip("/").endswith("/projects")
-    needs_row = cohort_key is not None and (
-        homework_slug is not None or project_slug is not None or projects_of_cohort
-    )
-    cohort: Cohort | None = None
-    if needs_row and cohort_key is not None:
-        cohort = _load_cohort(cohort_key)
-        if cohort is None:  # Removed since the map was read.
-            raise Http404("No course matches the given query.")
 
-    if cohort is not None:
+    if cohort_key is not None:
         if homework_slug is not None:
             hw_slug_str = str(homework_slug)
-            if not Homework.objects.filter(course=cohort, slug=hw_slug_str).exists():
-                mapped_hw = LEGACY_HOMEWORK_SLUG_ALIASES.get((cohort.course.slug, hw_slug_str))
-                if mapped_hw and Homework.objects.filter(course=cohort, slug=mapped_hw).exists():
+            cohort_homeworks = smap.homeworks.get(cohort_key, frozenset())
+            if hw_slug_str not in cohort_homeworks:
+                mapped_hw = LEGACY_HOMEWORK_SLUG_ALIASES.get((cohort_key[0], hw_slug_str))
+                if mapped_hw and mapped_hw in cohort_homeworks:
                     path_info = _replace_segment_after(
                         path_info, "homework", hw_slug_str, mapped_hw
                     )
-                elif Homework.objects.filter(course=cohort).exists():
+                elif cohort_homeworks:
                     raise Http404("No homework matches the given query.")
 
         if project_slug is not None:
             proj_slug_str = str(project_slug)
-            if not Project.objects.filter(course=cohort, slug=proj_slug_str).exists():
-                mapped_proj = LEGACY_PROJECT_SLUG_ALIASES.get((cohort.course.slug, proj_slug_str))
-                if mapped_proj and Project.objects.filter(course=cohort, slug=mapped_proj).exists():
+            cohort_projects = smap.projects.get(cohort_key, frozenset())
+            if proj_slug_str not in cohort_projects:
+                mapped_proj = LEGACY_PROJECT_SLUG_ALIASES.get((cohort_key[0], proj_slug_str))
+                if mapped_proj and mapped_proj in cohort_projects:
                     path_info = _replace_segment_after(
                         path_info, "project", proj_slug_str, mapped_proj
                     )
-                elif Project.objects.filter(course=cohort).exists():
+                elif cohort_projects:
                     raise Http404("No project matches the given query.")
 
     target = _page_behind_courses_prefix(path_info)
@@ -408,22 +575,23 @@ def legacy_cmp_redirect(request: HttpRequest, **route_kwargs: object) -> HttpRes
         and cohort_key is not None
         and (projects_of_cohort or resolve(target).url_name == "family_projects")
     ):
-        if cohort is None:
-            cohort = _load_cohort(cohort_key)
-        if cohort is None or not (cohort.visible and cohort.course.visible):
+        if not smap.cohort_visible.get(cohort_key, False):
             raise Http404("No course matches the given query.")
-        from courses.views.site_project_gallery import gallery_path
-
-        target = gallery_path(cohort=cohort)
+        gallery_query = urlencode({"course": cohort_key[0], "cohort": cohort_key[1]})
+        target = f"{reverse('all_projects')}?{gallery_query}"
 
     if target is None:
         raise Http404("No page matches the given query.")
-    if request.method in {"GET", "HEAD"} and cohort is not None:
-        target = _canonical_homework_target(cohort, target)
+    if request.method in {"GET", "HEAD"} and cohort_key is not None:
+        target = _canonical_homework_target_for_pair(cohort_key, target, smap)
     return _legacy_redirect(request, target)
 
 
-def _canonical_homework_target(cohort: Cohort, target: str) -> str:
+def _canonical_homework_target_for_pair(
+    cohort_key: tuple[str, str],
+    target: str,
+    smap: _SlugMap,
+) -> str:
     """The canonical cohort homework URL for an edition-slug homework target.
 
     ``/courses/<slug>-<year>/homework/<slug>`` itself now moves permanently to
@@ -432,14 +600,19 @@ def _canonical_homework_target(cohort: Cohort, target: str) -> str:
     """
 
     match = resolve(target.split("?", 1)[0])
-    if match.url_name not in {"homework", "homework_step"} or cohort.course_id is None:
+    if match.url_name not in {"homework", "homework_step"} or not cohort_key[0]:
         return target
     homework_slug = str(match.kwargs.get("homework_slug", ""))
-    if not Homework.objects.filter(course=cohort, slug=homework_slug).exists():
+    if homework_slug not in smap.homeworks.get(cohort_key, frozenset()):
         return target
-    from courses.views.url_utils import cohort_url
-
-    return cohort_url(cohort, "cohort_homework", homework_slug=homework_slug)
+    return reverse(
+        "cohort_homework",
+        kwargs={
+            "course_slug": cohort_key[0],
+            "cohort_identifier": cohort_key[1],
+            "homework_slug": homework_slug,
+        },
+    )
 
 
 def legacy_cmp_url_patterns(course_patterns: Iterable[URLPattern]) -> list[URLPattern]:
