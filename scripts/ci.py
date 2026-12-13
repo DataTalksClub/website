@@ -309,6 +309,9 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/tests/test_package_notifications.py",
     "accounts/tests/test_username_allocation.py",
     "accounts/services/email_verification.py",
+    # Intake 568a0e1a: website erasure by exact email (operator CLI).
+    "accounts/privacy_capabilities.py",
+    "accounts/services/privacy_erasure.py",
     "courses/services/mailchimp_course_tag_import.py",
     "courses/tests/test_family_page_content.py",
     "courses/tests/test_homework_submission_learning_public_markup.py",

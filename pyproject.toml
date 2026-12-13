@@ -281,6 +281,8 @@ module = [
     "courses.services.course_family_identity",
     "courses.services.course_catalog_cards",
     "accounts.services.email_verification",
+    "accounts.privacy_capabilities",
+    "accounts.services.privacy_erasure",
     "courses.services.historical_certificate_import",
     "courses.services.historical_registration_import",
     "courses.services.mailchimp_course_tag_import",
