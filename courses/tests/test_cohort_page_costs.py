@@ -41,7 +41,6 @@ from courses.views.course_leaderboard_data import invalidate_leaderboard_cache
 from courses.views.dashboard_context import dashboard_context
 from courses.views.dashboard_engagement import dashboard_engagement_trend
 from courses.views.dashboard_timing import dashboard_submission_timing
-from courses.views.homework_states import learner_homework_state
 from test_support.cache_calls import count_cache_calls
 from test_support.course_catalog import make_cohort
 
@@ -294,14 +293,14 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         self.assertEqual(response.status_code, 200)
         return response, _sql(captured)
 
-    def _assert_state_matches_a_fresh_read(self, response: Any) -> None:
-        expected = learner_homework_state(self.learner, self.homework, course=self.cohort_2026)
-        self.assertEqual(response.context["rail_homework_state"], expected)
+    def _assert_homework_page_state(self, response: Any, *, expected_mode: str) -> None:
+        self.assertIsNone(response.context["rail_homework_state"])
+        self.assertEqual(response.context["embedded_mode"], expected_mode)
 
     def test_no_submission(self) -> None:
         response, queries = self._measured_get()
         self.assertLessEqual(len(queries), 13, queries)
-        self._assert_state_matches_a_fresh_read(response)
+        self._assert_homework_page_state(response, expected_mode="live")
         self.assertContains(response, "Save &amp; continue")
 
     def test_draft(self) -> None:
@@ -313,7 +312,7 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         self.assertEqual(saved.status_code, 200)
         response, queries = self._measured_get()
         self.assertLessEqual(len(queries), 13, queries)
-        self._assert_state_matches_a_fresh_read(response)
+        self._assert_homework_page_state(response, expected_mode="live")
         self.assertEqual(
             response.context["embedded_draft"].answers[self.key(self.free_form)], "forty-two"
         )
@@ -328,7 +327,7 @@ class ModuleHomeworkCostTests(module_homework_tests.EmbeddedHomeworkTestCase):
         self.homework.save()
         response, queries = self._measured_get()
         self.assertLessEqual(len(queries), 13, queries)
-        self._assert_state_matches_a_fresh_read(response)
+        self._assert_homework_page_state(response, expected_mode="submitted")
         self.assertContains(response, module_homework_tests.FREE_FORM_KEY)
 
 
