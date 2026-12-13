@@ -750,6 +750,8 @@ class GitHubSigningKeyCacheTests(TestCase):
         self.addCleanup(cache.delete, ci_trigger.JWKS_CACHE_KEY)
         ci_trigger._last_jwks_fetch = None
         self.addCleanup(setattr, ci_trigger, "_last_jwks_fetch", None)
+        ci_trigger._local_jwks = None
+        self.addCleanup(setattr, ci_trigger, "_local_jwks", None)
 
     @staticmethod
     def jwks(*pairs):
@@ -774,13 +776,14 @@ class GitHubSigningKeyCacheTests(TestCase):
             self.assertEqual(fetched.call_count, 1)
             # Another worker process: nothing in memory, the cache answers.
             ci_trigger._last_jwks_fetch = None
+            ci_trigger._local_jwks = None
             ci_trigger.verify_token(token())
             ci_trigger.verify_token(token())
             self.assertEqual(fetched.call_count, 1)
 
-    @patch.object(ci_trigger, "time")
+    @patch.object(ci_trigger.time, "monotonic")
     def test_rotated_key_refetches_once_then_unknown_ids_are_refused_without_fetching(self, clock):
-        clock.monotonic.return_value = 10.0
+        clock.return_value = 10.0
         with self.fetches(self.jwks(("k1", PRIVATE_KEY))):
             ci_trigger.verify_token(token())
         rotated = jwt.encode(claims(), OTHER_KEY, algorithm="RS256", headers={"kid": "k2"})
@@ -803,13 +806,11 @@ class GitHubSigningKeyCacheTests(TestCase):
                 ci_trigger.verify_token(token())
         self.assertEqual(caught.exception.code, "signing_key_unavailable")
 
-    def test_hot_verification_reads_the_shared_cache_once(self):
-        """The steady-state GET pays one shared-cache read for the signing key."""
+    def test_hot_verification_reuses_the_parsed_key_until_expiry(self):
+        """A warm worker only consults the shared set after the local key expires."""
 
         with self.fetches(self.jwks(("k1", PRIVATE_KEY))):
             ci_trigger.verify_token(token())
-        # Another worker: nothing in memory, the shared set is warm.
-        ci_trigger._last_jwks_fetch = None
         reads = []
 
         real_get = cache.get
@@ -821,11 +822,18 @@ class GitHubSigningKeyCacheTests(TestCase):
 
         with patch.object(cache, "get", counting_get):
             ci_trigger.verify_token(token())
+            self.assertEqual(reads, [])
+            with patch.object(
+                ci_trigger.time,
+                "monotonic",
+                return_value=ci_trigger.time.monotonic() + ci_trigger.JWKS_LOCAL_SECONDS + 1,
+            ):
+                ci_trigger.verify_token(token())
         self.assertEqual(reads, [ci_trigger.JWKS_CACHE_KEY])
 
 
 class CITriggerQueryBudgetTests(TestCase):
-    """``GET /api/content-sync/ci/`` stays two reads with no dead check per poll."""
+    """``GET /api/content-sync/ci/`` loads the source and latest log in one read."""
 
     def setUp(self):
         self.source, _ = ContentSource.objects.update_or_create(
@@ -854,20 +862,19 @@ class CITriggerQueryBudgetTests(TestCase):
         self.assertEqual(response.status_code, 200)
         return response, len(queries)
 
-    def test_steady_get_is_two_statements(self):
+    def test_steady_get_is_one_statement(self):
         SyncLog.objects.create(source=self.source, status=SyncStatus.SUCCESS)
 
         _, statements = self.measured_get()
 
-        # The source row and its newest log; no reap dead-check ``SELECT 1``.
-        self.assertEqual(statements, 2)
+        self.assertEqual(statements, 1)
 
     def test_fresh_running_log_skips_the_reap_without_extra_statements(self):
         log = SyncLog.objects.create(source=self.source, status=SyncStatus.RUNNING)
 
         _, statements = self.measured_get()
 
-        self.assertEqual(statements, 2)
+        self.assertEqual(statements, 1)
         log.refresh_from_db()
         self.assertEqual(log.status, SyncStatus.RUNNING)
 

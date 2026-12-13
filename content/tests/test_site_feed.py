@@ -3,7 +3,9 @@
 import xml.etree.ElementTree as ET
 
 from community_base.content_sync.models import ContentSource
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 
 from content import catalogue
 from content.models import SyncedDocument
@@ -81,6 +83,19 @@ class SiteFeedTests(TestCase):
         root = self.feed()
         self.assertEqual(root.findtext("a:title", namespaces=ATOM), "DataTalks.Club")
         self.assertEqual(root.findall("a:entry", ATOM), [])
+
+    def test_feed_fetches_article_bodies_in_one_statement(self):
+        for number in range(1, 13):
+            self.article(number)
+        with CaptureQueriesContext(connection) as captured:
+            root = self.feed()
+        self.assertEqual(len(root.findall("a:entry", ATOM)), 10)
+        body_queries = [
+            query["sql"]
+            for query in captured.captured_queries
+            if '"content_synceddocument"."record"' in query["sql"]
+        ]
+        self.assertEqual(len(body_queries), 1)
 
     def test_database_updates_and_unpublishing_are_visible(self):
         row = self.article(1)

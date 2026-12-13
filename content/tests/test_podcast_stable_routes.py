@@ -10,6 +10,7 @@ with no episode behind it is a real 404.
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
 from django.test import TestCase
 from django.urls import reverse
@@ -150,10 +151,14 @@ class PodcastEpisodeRouteTests(TestCase):
             ),
         )
         for path, expected in cases:
-            with self.subTest(path=path):
+            with (
+                self.subTest(path=path),
+                patch.object(catalogue, "_synced_full_record_by_slug") as full_record,
+            ):
                 response = self.client.get(path, follow=False)
                 self.assertEqual(response.status_code, 301)
                 self.assertEqual(response.headers["Location"], expected)
+                full_record.assert_not_called()
 
     def test_unmatched_podcast_spellings_are_real_404s(self) -> None:
         for path in ("/podcast/s/24/",):

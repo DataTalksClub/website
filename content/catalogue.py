@@ -555,6 +555,26 @@ def articles() -> tuple[Record, ...]:
     return records("article")
 
 
+def feed_articles(stamp: tuple[int, str]) -> tuple[Record, ...]:
+    """Fetch the newest ten article bodies together, in catalogue order."""
+
+    summaries = _synced_records(stamp, EDITORIAL_SOURCE_SLUG, "article")[:10]
+    if not summaries:
+        return ()
+    slugs = [str(summary["slug"]) for summary in summaries]
+    rows = SyncedDocument.objects.filter(
+        source__slug=EDITORIAL_SOURCE_SLUG,
+        content_kind="article",
+        is_published=True,
+        slug__in=slugs,
+    ).values_list("slug", "record")
+    bodies: dict[str, Record] = {}
+    for slug, record in rows:
+        if slug not in bodies and isinstance(record, dict):
+            bodies[slug] = _cleaned_body(record)
+    return tuple(bodies.get(slug, summary) for slug, summary in zip(slugs, summaries, strict=True))
+
+
 def home_article() -> Record | None:
     """The newest article an editor has not kept off the homepage, or ``None``."""
 
@@ -878,6 +898,40 @@ def podcast(slug: str) -> Record | None:
         synced_stamp(PEOPLE_SOURCE_SLUG),
         slug=slug,
     )
+
+
+def podcast_path_for_slug(slug: str) -> str | None:
+    """Resolve a redirect from the episode metadata without loading its transcript."""
+
+    return _podcast_path_for_slug(synced_stamp(EDITORIAL_SOURCE_SLUG), slug)
+
+
+def podcast_route_records() -> tuple[Record, ...]:
+    """Episode metadata with canonical paths, before deriving guest and image fields."""
+
+    return _synced_records(synced_stamp(EDITORIAL_SOURCE_SLUG), EDITORIAL_SOURCE_SLUG, "podcast")
+
+
+@lru_cache(maxsize=256)
+def _podcast_path_for_slug(stamp: tuple[int, str], slug: str) -> str | None:
+    if not stamp[0]:
+        return None
+    metadata = (
+        SyncedDocument.objects.filter(
+            source__slug=EDITORIAL_SOURCE_SLUG,
+            content_kind="podcast",
+            is_published=True,
+            slug=slug,
+        )
+        .values_list("catalogue_metadata", flat=True)
+        .first()
+    )
+    if metadata is None:
+        return None
+    if isinstance(metadata, dict) and metadata.get("public_path"):
+        return str(_podcast_with_canonical_path(metadata)["public_path"])
+    record = _synced_full_record_by_slug(stamp, EDITORIAL_SOURCE_SLUG, "podcast", slug)
+    return str(record["public_path"]) if record is not None else None
 
 
 def podcast_platforms() -> tuple[Record, ...]:
