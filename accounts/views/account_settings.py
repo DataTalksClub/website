@@ -2,7 +2,7 @@ from django.contrib.auth.decorators import login_required
 from django.shortcuts import redirect, render
 
 from accounts.email_preferences import EMAIL_PREFERENCE_CATEGORIES
-from accounts.forms import AccountSettingsForm
+from accounts.forms import AccountSettingsForm, cached_ordered_countries
 from accounts.services import downloads_catalog
 from accounts.services.social_connections import (
     connectable_providers,
@@ -10,7 +10,6 @@ from accounts.services.social_connections import (
 )
 from accounts.services.timezones import browser_timezone_name, get_timezone_label
 from accounts.views.account_toggles import LOCAL_ACCOUNT_TOGGLE_FIELDS
-from core.countries import ordered_countries
 from course_management.mail_payloads import normalized_user_email
 from courses.models import CourseRegistration, Enrollment
 
@@ -66,8 +65,17 @@ def _preserve_local_account_toggles(data, user):
 
 
 def _account_settings_context(request, user, form):
-    enrollments = (
-        Enrollment.objects.filter(student=user).select_related("course").order_by("course__title")
+    # Both row lists are materialized here, not lazily in the template: the
+    # template's ``{% if %}``/``{% for %}`` would otherwise run each read
+    # inside the outermost template render, where the access log counts it
+    # toward ``render_ms``.  The enrollment rows join their cohort's family
+    # in the same read: the template names the family per row
+    # (``enrollment.course.course.slug``), and without the join every
+    # enrollment cost its own family lookup during the render.
+    enrollments = list(
+        Enrollment.objects.filter(student=user)
+        .select_related("course__course")
+        .order_by("course__title")
     )
     preferred_timezone_label = get_timezone_label(user.preferred_timezone)
     browser_timezone_label = _browser_timezone_label(request, user)
@@ -77,13 +85,13 @@ def _account_settings_context(request, user, form):
         "form": form,
         "learner_profile": _learner_profile(user),
         "enrollments": enrollments,
-        "course_registrations": _user_course_registrations(user),
+        "course_registrations": list(_user_course_registrations(user)),
         "resource_downloads": downloads_catalog.user_downloads(user),
         "preferred_timezone_label": preferred_timezone_label,
         "browser_timezone_label": browser_timezone_label,
         "email_preference_categories": EMAIL_PREFERENCE_CATEGORIES,
         # The registration form's country list, for the shared combobox.
-        "country_options": ordered_countries(),
+        "country_options": cached_ordered_countries(),
         # Sign-in methods moved here from the separate /accounts/3rdparty/ page.
         "social_connections": social_connections,
         # Only providers the member has not linked yet are offered to connect.
@@ -104,9 +112,11 @@ def _user_course_registrations(user):
     filters = Q(user=user)
     if email_normalized:
         filters = filters | Q(email_normalized=email_normalized)
+    # The template reads the campaign per row (its title) but never the
+    # cohort: joining only the campaign keeps the row narrow.
     return (
         CourseRegistration.objects.filter(filters)
-        .select_related("campaign", "course")
+        .select_related("campaign")
         .order_by("-created_at")
     )
 

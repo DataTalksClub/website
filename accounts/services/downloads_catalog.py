@@ -44,8 +44,23 @@ from django.utils.http import urlencode
 from django.utils.text import slugify
 
 from content import resource_page_settings
+from core.ttl_cache import MonotonicTTLCache
 
 logger = logging.getLogger(__name__)
+
+#: The catalogue metadata the settings Downloads section re-reads on every
+#: GET (the visible families for course titles, the page overrides for
+#: titles): two small indexed reads behind the YAML catalogue the content
+#: layer already caches.  Both change only through model writes, which clear
+#: the window at once through the registered labels (``core.ttl_cache``).
+_VISIBLE_FAMILIES_CACHE: MonotonicTTLCache[str, dict[str, str]] = MonotonicTTLCache(
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset({"courses.course"}),
+)
+_RESOURCE_OVERRIDES_CACHE: MonotonicTTLCache[str, dict[str, Any]] = MonotonicTTLCache(
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset({"content.resourcepagesettings"}),
+)
 
 #: How long a "Download the PDF" link works: as long as the confirmation
 #: links the form sends (the pending registration's and the newsletter's).
@@ -194,7 +209,16 @@ class CohortOffer:
 def _visible_families() -> dict[str, str]:
     from courses.models import Course
 
-    return dict(Course.objects.filter(visible=True).values_list("slug", "title"))
+    return _VISIBLE_FAMILIES_CACHE.get_or_compute(
+        "visible",
+        lambda: dict(Course.objects.filter(visible=True).values_list("slug", "title")),
+    )
+
+
+def _cached_resource_overrides() -> dict[str, Any]:
+    return _RESOURCE_OVERRIDES_CACHE.get_or_compute(
+        "overrides", resource_page_settings.resource_overrides
+    )
 
 
 def _resource(
@@ -227,11 +251,11 @@ def resources() -> tuple[Resource, ...]:
     from content import catalogue
 
     families = _visible_families()
-    overlays = resource_page_settings.resource_overrides()
+    overrides = _cached_resource_overrides()
     return tuple(
         sorted(
             (
-                _resource(dict(record), families, overlays.get(str(record["slug"]), {}))
+                _resource(dict(record), families, overrides.get(str(record["slug"]), {}))
                 for record in catalogue.download_worksheets()
             ),
             key=lambda resource: (resource.title.casefold(), resource.slug),
@@ -245,9 +269,7 @@ def resource(slug: str) -> Resource | None:
     record = catalogue.download_worksheet(slug)
     if record is None:
         return None
-    return _resource(
-        dict(record), _visible_families(), resource_page_settings.resource_override(slug)
-    )
+    return _resource(dict(record), _visible_families(), _cached_resource_overrides().get(slug, {}))
 
 
 def categories() -> tuple[Category, ...]:

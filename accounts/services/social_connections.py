@@ -18,6 +18,8 @@ from allauth.socialaccount.forms import DisconnectForm
 from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.providers import registry
 
+from core.ttl_cache import MonotonicTTLCache
+
 
 @dataclass(frozen=True, slots=True)
 class SocialConnection:
@@ -60,16 +62,59 @@ def connectable_providers(request, connections: list[SocialConnection]) -> list:
     does not have.
     """
 
-    from allauth.socialaccount.adapter import get_adapter
-
     connected = {connection.provider_id for connection in connections}
+    adapter_providers = []
+    for provider_class in registry.get_class_list():
+        provider_apps = _provider_apps(request).get(provider_class.id, [])
+        if not provider_apps:
+            if provider_class.uses_apps:
+                continue
+            provider_apps = [None]
+        for app in provider_apps:
+            adapter_providers.append(provider_class(request=request, app=app))
     providers = [
         provider
-        for provider in get_adapter().list_providers(request)
+        for provider in adapter_providers
         if provider.id not in connected
         and (not provider.uses_apps or not provider.app.settings.get("hidden"))
     ]
     return sorted(providers, key=lambda provider: provider.name)
+
+
+#: The site's blended social-app list (database rows plus settings-backed
+#: apps, exactly what allauth's ``list_apps`` returns), shared for one TTL
+#: window so the settings page does not re-read it on every GET.  A save or
+#: delete of a ``SocialApp``, a ``Site`` or a membership row clears this at
+#: once through the registered labels (``core.ttl_cache``); a through-table
+#: membership edit that sends no model signal is visible within the TTL.
+#: The cached values are detached app rows (no request), so building the
+#: per-request providers from them is the same assembly allauth runs.
+_SITE_APPS_CACHE: MonotonicTTLCache[int, tuple] = MonotonicTTLCache(
+    ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {
+            "socialaccount.socialapp",
+            "socialaccount.socialapp_sites",
+            "sites.site",
+        }
+    ),
+)
+
+
+def _provider_apps(request) -> dict:
+    """Configured apps by provider id, from the shared TTL window."""
+
+    from allauth.socialaccount.adapter import get_adapter
+    from django.conf import settings as django_settings
+
+    apps = _SITE_APPS_CACHE.get_or_compute(
+        django_settings.SITE_ID,
+        lambda: tuple(get_adapter().list_apps(request)),
+    )
+    apps_map: dict = {}
+    for app in apps:
+        apps_map.setdefault(app.provider, []).append(app)
+    return apps_map
 
 
 def provider_name(provider_id: str) -> str:

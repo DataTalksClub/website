@@ -7,7 +7,11 @@ from accounts.development_owner import is_exact_development_owner
 from accounts.models import User
 from accounts.profile_links import clean_x_url
 from accounts.services.timezones import build_timezone_options, is_valid_timezone
-from core.countries import country_combobox_widget, ordered_countries, region_for_country
+from core.countries import (
+    COUNTRY_CHOICES,
+    country_combobox_widget,
+    region_for_country,
+)
 
 # ``country``/``registration_role`` are accounts-owned compatibility
 # projections of values the courses domain defines: the country list and the
@@ -204,14 +208,28 @@ PROFILE_FORM_FIELDS = (
 )
 
 
+# ``core.countries`` builds ``COUNTRY_CHOICES`` once at import from
+# ``ordered_countries()``; the snapshot below is that same order without
+# rebuilding and re-sorting ~250 names on every form and every settings GET.
+# The list is static per deploy (it comes from ``countries.txt``), so the
+# snapshot has exactly core's own staleness.
+_ORDERED_COUNTRIES = tuple(value for value, _label in COUNTRY_CHOICES)
+_COUNTRY_BY_LOWER = {country.lower(): country for country in _ORDERED_COUNTRIES}
+
+
+def cached_ordered_countries() -> list[str]:
+    """The registration country list, without rebuilding it per caller."""
+
+    return list(_ORDERED_COUNTRIES)
+
+
 def _known_country(value: str) -> str:
     """The registration list's spelling of ``value``, or "" if it has none."""
 
     value = (value or "").strip()
     if region_for_country(value):
         return value
-    lowered = value.lower()
-    return next((country for country in ordered_countries() if country.lower() == lowered), "")
+    return _COUNTRY_BY_LOWER.get(value.lower(), "")
 
 
 class AccountSettingsForm(forms.ModelForm):
@@ -580,4 +598,4 @@ class AboutYouForm(forms.ModelForm):
 def about_you_country_options():
     """The combobox's option list, in the order the registration form uses."""
 
-    return ordered_countries()
+    return cached_ordered_countries()

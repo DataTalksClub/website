@@ -748,3 +748,155 @@ class NewsletterConfirmBudgetTests(AccountSettingsViewTestBase):
                 writes.append(q["sql"])
         self.assertEqual(second.status_code, 200)
         self.assertEqual(writes, [])
+
+
+class AccountSettingsGetBudgetTests(AccountSettingsViewTestBase):
+    """GET /accounts/settings/ read budgets (speed/accounts-settings-get-speed).
+
+    Before: a warm GET ran 12 statements for a member with 3 enrollments, 2
+    registrations, a download and a linked provider (session, user,
+    social accounts, downloads, the visible-families + page-overrides
+    catalogue reads, the SocialApp read, registrations, enrollments, plus
+    one family read per enrollment while the template rendered).  After:
+    the enrollments join the cohort and its family, the registrations join
+    only the campaign they render, the SocialApp rows and the catalogue
+    metadata come from TTL windows, and both row lists materialize in the
+    view so no lazy read runs inside the template render.
+    """
+
+    #: Warm GET statements: session, user (+identity+profile), enrollments
+    #: (+cohort+family), social accounts, registrations (+campaign), downloads.
+    SETTINGS_BUDGET = 6
+
+    def _login(self):
+        self.client.force_login(self.user)
+        return reverse("account_settings")
+
+    def test_warm_get_runs_six_statements_without_writes(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from core.db_router import _is_write_sql
+        from test_support.cache_calls import count_cache_calls
+
+        url = self._login()
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        self.assertLessEqual(len(sql), self.SETTINGS_BUDGET, sql)
+        self.assertEqual([s for s in sql if _is_write_sql(s)], [], sql)
+        # The timezone select's fragment cache: one cache GET on a warm GET.
+        self.assertLessEqual(calls.total, 2, calls)
+
+    def test_busy_member_pays_no_per_row_reads(self):
+        from allauth.socialaccount.models import SocialAccount, SocialApp
+        from django.contrib.sites.models import Site
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.models import ResourceDownload
+        from courses.models import (
+            Cohort,
+            Course,
+            CourseRegistration,
+            Enrollment,
+            RegistrationCampaign,
+        )
+
+        site = Site.objects.get_current()
+        for provider in ("google", "github", "slack"):
+            app, _ = SocialApp.objects.get_or_create(
+                provider=provider,
+                defaults={"name": provider.title(), "client_id": "c", "secret": "s"},
+            )
+            app.sites.add(site)
+        cohorts = []
+        for index in range(3):
+            family = Course.objects.create(slug=f"budget-fam-{index}", title=f"Budget {index}")
+            cohort = Cohort.objects.create(
+                slug=f"budget-cohort-{index}",
+                title=f"Budget Cohort {index}",
+                description="d",
+                course=family,
+                identifier=f"2026-{index}",
+            )
+            cohorts.append(cohort)
+            Enrollment.objects.create(
+                student=self.user, course=cohort, display_name=f"Budget Student {index}"
+            )
+        for index in (0, 1):
+            campaign = RegistrationCampaign.objects.create(
+                slug=f"budget-camp-{index}",
+                title=f"Budget Camp {index}",
+                current_course=cohorts[index],
+                is_active=True,
+            )
+            CourseRegistration.objects.create(
+                campaign=campaign,
+                course=cohorts[index],
+                user=self.user,
+                email=self.user.email,
+                email_normalized=self.user.email.lower(),
+                name="Budget",
+                country="Germany",
+                role=CourseRegistration.Role.DATA_ENGINEER,
+                email_confirmed=bool(index == 0),
+            )
+        ResourceDownload.objects.create(user=self.user, download_slug="budget-sheet")
+        SocialAccount.objects.create(
+            user=self.user, provider="github", uid="4242", extra_data={"login": "budget"}
+        )
+
+        url = self._login()
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        enrollment_reads = [s for s in sql if 'FROM "courses_enrollment"' in s]
+        registration_reads = [s for s in sql if 'FROM "courses_courseregistration"' in s]
+        # The cohort and its family join the enrollment read; the campaign
+        # joins the registration read.  No per-row family lookup, no second
+        # catalogue or SocialApp read on a warm GET.
+        self.assertEqual(len(enrollment_reads), 1, sql)
+        self.assertEqual([s for s in sql if 'FROM "courses_course_family"' in s], [], sql)
+        self.assertEqual(len(registration_reads), 1, sql)
+        self.assertIn("courses_registrationcampaign", registration_reads[0])
+        self.assertNotIn('JOIN "courses_course"', registration_reads[0])
+        self.assertEqual([s for s in sql if 'FROM "socialaccount_socialapp"' in s], [], sql)
+        self.assertEqual([s for s in sql if 'FROM "content_resourcepagesettings"' in s], [], sql)
+        self.assertLessEqual(len(sql), 6, sql)
+
+
+class AccountSignupGetBudgetTests(AccountSettingsViewTestBase):
+    """GET /accounts/signup/ stays free of database reads once warm."""
+
+    def test_warm_signup_get_reads_nothing(self):
+        from allauth.socialaccount.models import SocialApp
+        from django.contrib.sites.models import Site
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from test_support.cache_calls import count_cache_calls
+
+        site = Site.objects.get_current()
+        for provider in ("google", "github"):
+            app, _ = SocialApp.objects.get_or_create(
+                provider=provider,
+                defaults={"name": provider.title(), "client_id": "c", "secret": "s"},
+            )
+            app.sites.add(site)
+
+        url = reverse("account_signup")
+        self.assertEqual(self.client.get(url).status_code, 200)
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        self.assertEqual(sql, [])
+        # The provider list's own cache entry: one cache GET on a warm GET.
+        self.assertLessEqual(calls.total, 2, calls)
