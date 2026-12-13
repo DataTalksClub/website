@@ -248,10 +248,9 @@ def _authenticate_core(
             raise authentication_required()
 
     assert credential is not None
-    now = timezone.now()
     inline_admit = _can_inline_admit(
         credential,
-        now=now,
+        now=timezone.now(),
         capability=capability,
         method_allowed=method_allowed,
         admit_cost_class=admit_cost_class,
@@ -295,17 +294,24 @@ def _authenticate_core(
             assert check.status is AuthCheckStatus.NEED_VERIFY
             verified = verify_secret(parsed.secret, credential.secret_digest)
             if verified:
+                post_verify_eligible = _is_credential_eligible(
+                    credential,
+                    now=timezone.now(),
+                )
+                cold_inline_admit = inline_admit and post_verify_eligible
                 admitted, _ = rate_counters.finish_verified_and_admit(
                     credential_id=credential.pk,
                     secret_digest=credential.secret_digest,
                     secret=parsed.secret,
                     adaptive_name=adaptive_name,
-                    admit_name=admit_name,
-                    admit_cost=admit_cost if inline_admit else 0,
-                    admit_limit=admit_limit,
+                    admit_name=admit_name if cold_inline_admit else None,
+                    admit_cost=admit_cost if cold_inline_admit else 0,
+                    admit_limit=admit_limit if cold_inline_admit else 0,
                     window_seconds=seconds,
                 )
-                if inline_admit:
+                if not post_verify_eligible:
+                    raise authentication_required()
+                if cold_inline_admit:
                     outcome = (
                         CapabilityAdmission.ADMITTED
                         if admitted
@@ -323,7 +329,7 @@ def _authenticate_core(
 
     if not verified:
         raise authentication_required()
-    if not _is_credential_eligible(credential, now=now):
+    if not _is_credential_eligible(credential, now=timezone.now()):
         raise authentication_required()
     return APIIdentity(principal=credential.principal, credential=credential), outcome
 

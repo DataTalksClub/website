@@ -596,3 +596,70 @@ class ManagementAuthSpeedBudgetTests(TestCase):
             self.assertEqual(self.get().status_code, 200)
             APICredential.objects.filter(pk=self.credential.pk).update(revoked_at=timezone.now())
             self.assertEqual(self.get().status_code, 401)
+
+    def test_credential_expiring_during_cold_verification_is_rejected_without_admit(self) -> None:
+        """Expiry is evaluated after secret verification, never reusing the pre-check clock."""
+
+        base = timezone.now()
+        APICredential.objects.filter(pk=self.credential.pk).update(
+            expires_at=base + timedelta(milliseconds=50),
+        )
+        clock = [base]
+
+        def advancing_verify(secret: str, digest: str) -> bool:
+            clock[0] = base + timedelta(milliseconds=100)
+            return True
+
+        with (
+            stub_management_redis() as redis_client,
+            mock.patch.object(authentication.timezone, "now", side_effect=lambda: clock[0]),
+            mock.patch.object(authentication, "verify_secret", side_effect=advancing_verify),
+        ):
+            response = self.get()
+
+        self.assertEqual(response.status_code, 401)
+        principal_admit_keys = [key for key in redis_client.data if f":{self.human.id}:" in key]
+        self.assertEqual(principal_admit_keys, [])
+
+    def test_rotated_overlap_expiring_during_cold_verification_is_rejected(self) -> None:
+        """A rotated credential whose overlap expires during PBKDF2 verification returns 401."""
+
+        base = timezone.now()
+        APICredential.objects.filter(pk=self.credential.pk).update(
+            rotated_at=base - timedelta(seconds=5),
+            overlap_expires_at=base + timedelta(milliseconds=50),
+        )
+        clock = [base]
+
+        def advancing_verify(secret: str, digest: str) -> bool:
+            clock[0] = base + timedelta(milliseconds=100)
+            return True
+
+        with (
+            mock.patch.object(authentication.timezone, "now", side_effect=lambda: clock[0]),
+            mock.patch.object(authentication, "verify_secret", side_effect=advancing_verify),
+        ):
+            response = self.get()
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_credential_expiring_during_warm_check_is_rejected(self) -> None:
+        """Warm verification also re-samples timezone.now() before accepting the credential."""
+
+        self.assertEqual(self.get().status_code, 200)
+        base = timezone.now()
+        APICredential.objects.filter(pk=self.credential.pk).update(
+            expires_at=base + timedelta(milliseconds=50),
+        )
+        samples = iter(
+            [base, base + timedelta(milliseconds=100), base + timedelta(milliseconds=100)]
+        )
+
+        with mock.patch.object(
+            authentication.timezone,
+            "now",
+            side_effect=lambda: next(samples, base + timedelta(milliseconds=100)),
+        ):
+            response = self.get()
+
+        self.assertEqual(response.status_code, 401)
