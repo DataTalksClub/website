@@ -20,16 +20,24 @@ adapter (AI-Shipping-Labs/website#1777).
   enrollment display name as fallback.
 """
 
+from copy import copy
+from typing import cast
+
 from community_base.coursework.project_forms import (
     ProjectSubmissionForm as BaseProjectSubmissionForm,
 )
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import connection, transaction
+from django.db.models import Model
+from django.db.models.expressions import RawSQL
+from django.db.models.sql import InsertQuery, UpdateQuery
 from django.utils import timezone
 
 from courses.models.cohort import Enrollment
+from courses.models.learner_profile import LearnerProfile
 from courses.models.project import ProjectSubmission
+from courses.random_names import generate_random_name
 from courses.registration_wall import require_registration_approval
 from courses.services.enrollment import enroll_learner
 from courses.validators.url_status_transport import clean_faq_contribution_url
@@ -141,43 +149,42 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
         leaves nothing behind.
         """
         require_registration_approval(self.project.project.course, self.user)
-        data = self.cleaned_data
         with transaction.atomic():
             enrollment = self._save_enrollment()
-            existing = self.submission
-            if existing is not None:
-                submission = existing
-                created = False
-                submission.submitted_at = timezone.now()
-            else:
-                submission = ProjectSubmission(
-                    project=self.project.project,
-                    student=self.user,
-                    enrollment=enrollment,
-                )
-                created = True
-            submission.github_link = data["github_link"]
-            if self.resolved_commit:
-                submission.commit_id = self.resolved_commit
-            elif self.clear_commit:
-                submission.commit_id = ""
-            else:
-                submission.commit_id = data.get("commit_id", "")
-            if "learning_in_public_links" in self.fields:
-                submission.learning_in_public_links = data.get("learning_in_public_links") or []
-            if "time_spent" in self.fields:
-                submission.time_spent = data.get("time_spent")
-            if "faq_contribution_url" in self.fields:
-                submission.faq_contribution_url = data.get("faq_contribution_url") or ""
-            submission.description = (data.get("description") or "").strip()
+            submission = self.prepare_submission(enrollment)
             submission.full_clean()
-            # A resubmitted link passed validation, so any earlier flag
-            # no longer applies (CMP db90301).
-            submission.invalid_repository_flagged = False
             submission.save()
             self._save_certificate_name()
+        created = self.submission is None
         self.submission = submission
         return submission, created
+
+    def prepare_submission(self, enrollment: Enrollment | None) -> ProjectSubmission:
+        """Apply validated form data before any submission or profile write."""
+        data = self.cleaned_data
+        submission = self.submission
+        if submission is None:
+            submission = ProjectSubmission(
+                project=self.project.project, student=self.user, enrollment=enrollment
+            )
+        else:
+            submission.submitted_at = timezone.now()
+        submission.github_link = data["github_link"]
+        if self.resolved_commit:
+            submission.commit_id = self.resolved_commit
+        elif self.clear_commit:
+            submission.commit_id = ""
+        else:
+            submission.commit_id = data.get("commit_id", "")
+        if "learning_in_public_links" in self.fields:
+            submission.learning_in_public_links = data.get("learning_in_public_links") or []
+        if "time_spent" in self.fields:
+            submission.time_spent = data.get("time_spent")
+        if "faq_contribution_url" in self.fields:
+            submission.faq_contribution_url = data.get("faq_contribution_url") or ""
+        submission.description = (data.get("description") or "").strip()
+        submission.invalid_repository_flagged = False
+        return submission
 
     def _save_enrollment(self) -> Enrollment:
         """The learner's enrollment, created only inside the save transaction."""
@@ -269,3 +276,124 @@ def build_project_submission_form(
         resolve_commit=resolve_commit,
         auth_headers=auth_headers,
     )
+
+
+def insert_sql(instance: Model, *, include_pk: bool = False):
+    """Compile the model defaults, timestamps and DB adapters into one INSERT."""
+    model = type(instance)
+    fields = [field for field in model._meta.concrete_fields if include_pk or not field.primary_key]
+    query = InsertQuery(model)
+    query.insert_values(fields, [instance])
+    (statement,) = query.get_compiler(connection=connection).as_sql()
+    return statement
+
+
+def insert_from(sql: str, source: str) -> str:
+    """Make a compiled single-row INSERT conditional on a CTE's returned row."""
+    head, values = sql.split(" VALUES (", 1)
+    return f"{head} SELECT {values[:-1]} FROM {source}"
+
+
+def _submission_sql(submission: ProjectSubmission, form: ProjectSubmissionForm):
+    if submission.pk is None:
+        return insert_sql(submission)
+    fields = {
+        "github_link",
+        "commit_id",
+        "description",
+        "submitted_at",
+        "invalid_repository_flagged",
+    }
+    fields.update(
+        name
+        for name in ("time_spent", "learning_in_public_links", "faq_contribution_url")
+        if name in form.fields
+    )
+    rows = ProjectSubmission.objects.filter(pk=submission.pk)
+    query = cast(UpdateQuery, rows.query.chain(UpdateQuery))
+    query.add_update_values({name: getattr(submission, name) for name in fields})
+    return query.get_compiler(connection=connection).as_sql()
+
+
+def _write_submission(
+    submission: ProjectSubmission,
+    form: ProjectSubmissionForm,
+    *,
+    enrollment: Enrollment | None = None,
+) -> tuple[int, int] | None:
+    """Write all learner rows together. No row returns on an enrollment race."""
+    ctes, params = [], []
+    row = submission
+    if enrollment is not None:
+        enrollment_sql, enrollment_params = insert_sql(enrollment)
+        ctes.append(
+            f'new_enrollment AS ({enrollment_sql} ON CONFLICT ("student_id", "course_id") '
+            'DO NOTHING RETURNING "id")'
+        )
+        params.extend(enrollment_params)
+        row = copy(submission)
+        row.enrollment_id = RawSQL('new_enrollment."id"', ())
+
+    certificate_name = (form.cleaned_data.get("certificate_name") or "").strip()
+    if certificate_name:
+        profile = LearnerProfile(user=form.user, certificate_name=certificate_name)
+        profile_sql, profile_params = insert_sql(profile)
+        if enrollment is not None:
+            profile_sql = insert_from(profile_sql, "new_enrollment")
+        ctes.append(
+            f'profile AS ({profile_sql} ON CONFLICT ("user_id") DO UPDATE '
+            'SET "certificate_name" = EXCLUDED."certificate_name" '
+            'WHERE "courses_learnerprofile"."certificate_name" IS DISTINCT FROM '
+            'EXCLUDED."certificate_name")'
+        )
+        params.extend(profile_params)
+
+    sql, submission_params = _submission_sql(row, form)
+    if enrollment is not None:
+        sql = insert_from(sql, "new_enrollment")
+    if ctes:
+        sql = f"WITH {', '.join(ctes)} {sql}"
+    with connection.cursor() as cursor:
+        cursor.execute(f'{sql} RETURNING "id", "enrollment_id"', [*params, *submission_params])
+        return cast("tuple[int, int] | None", cursor.fetchone())
+
+
+def save_locked_project_submission(
+    form: ProjectSubmissionForm,
+) -> tuple[ProjectSubmission, Enrollment | None]:
+    """Save a validated, authorized POST. Return its newly created enrollment, if any."""
+    submission = form.prepare_submission(form.enrollment)
+    # The locked route resolved the project, the session resolved the user,
+    # and the enrollment comes from the same primary lookup or is inserted
+    # below. PostgreSQL still enforces the foreign keys at commit.
+    submission.full_clean(exclude={"project", "student", "enrollment"})
+    new_enrollment = None
+    if submission.enrollment_id is not None:
+        saved = _write_submission(submission, form)
+    else:
+        enrollment = Enrollment(
+            student=submission.student,
+            course=submission.project.course,
+            display_name=generate_random_name(),
+        )
+        saved = _write_submission(submission, form, enrollment=enrollment)
+        if saved is not None:
+            enrollment.pk = saved[1]
+            enrollment._state.adding = False
+            enrollment._state.db = connection.alias
+            new_enrollment = enrollment
+            submission.enrollment = enrollment
+        else:
+            # Another enrollment action won the unique-key race. Its row is
+            # visible to this new statement. Only the creator confirms it.
+            submission.enrollment = Enrollment.objects.get(
+                student=enrollment.student, course=enrollment.course
+            )
+            saved = _write_submission(submission, form)
+    if saved is None:
+        raise ProjectSubmission.DoesNotExist("The submission was removed during the save.")
+    submission.pk = saved[0]
+    submission._state.adding = False
+    submission._state.db = connection.alias
+    form.submission = submission
+    return submission, new_enrollment

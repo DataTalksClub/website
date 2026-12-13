@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from typing import Any
 
+from community_base.mail.models import EmailDelivery
 from community_base.mail.service import IDEMPOTENCY_PATTERN
 
 from courses.tests.project_view_base import ProjectViewTestBase
@@ -18,32 +19,21 @@ class InvalidProjectSubmissionExpectation:
 
 
 class ProjectSubmissionViewTestBase(ProjectViewTestBase):
-    def post_project_confirmation_with_email(self, mock_get, mock_head):
-        self.mock_url_check_status(mock_get, mock_head, 200)
-        data = self.project_confirmation_data()
-        return self.post_project(data, execute_callbacks=True)
-
-    def assert_project_confirmation_email(
-        self,
-        response,
-        send_email,
-    ):
+    def assert_project_confirmation_email(self, response):
         self.assertEqual(response.status_code, 302)
         submission = self.get_project_submission()
-        send_email.assert_called_once()
-        kwargs = send_email.call_args.kwargs
-        self.assertEqual(kwargs["purpose"], "project-submission-confirmation")
-        self.assertEqual(kwargs["to"], "test@test.com")
-        self.assertEqual(kwargs["category"], "submission-results")
+        delivery = EmailDelivery.objects.get(purpose="project-submission-confirmation")
+        self.assertEqual(delivery.recipient_email, "test@test.com")
+        self.assertEqual(delivery.category, "submission-results")
         self.assertEqual(
-            kwargs["idempotency_key"],
+            delivery.idempotency_key,
             project_confirmation_idempotency_key(submission),
         )
         # The key reaches community_base.mail.send, which refuses anything
         # the pattern below does not match; an aware isoformat's "+" is
         # exactly that.
-        self.assertRegex(kwargs["idempotency_key"], IDEMPOTENCY_PATTERN)
-        context = kwargs["context"]
+        self.assertRegex(delivery.idempotency_key, IDEMPOTENCY_PATTERN)
+        context = delivery.context_data
 
         self.assert_project_confirmation_context(context, submission)
         self.assert_project_submission_fields(context)

@@ -11,12 +11,12 @@ from django.http import HttpRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.safestring import mark_safe
 
+from accounts.session_store import combined_cycle_write
 from core.ttl_cache import SharedTTLCache
 from course_management.observability import record_event
 from courses.models.cohort import Cohort, DeliveryMode, RegistrationCampaign
 from courses.models.project import Project, ProjectState, project_yaml_criteria
 from courses.models.shared_curriculum import SharedLesson, SharedModule
-from courses.registration_wall import require_registration_approval
 from courses.services.attempt_flow import criteria_url
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
@@ -32,16 +32,16 @@ from courses.views.homework_context import (
     build_rail_from_modules,
     prime_module_rail_attempts,
 )
-from courses.views.project_page_context import (
-    project_build_context,
-    project_context_submission,
-)
+from courses.views.project_eval_submit_save import lock_project_rows
+from courses.views.project_page_context import project_build_context
 from courses.views.project_submission_edit import (
     project_delete_submission,
+    project_post_has_access,
+    project_post_rows,
     project_submit_form,
     project_submit_post,
 )
-from courses.views.url_utils import canonical_cohort_url_kwargs, get_cohort_or_404
+from courses.views.url_utils import canonical_cohort_url_kwargs
 
 logger = logging.getLogger(__name__)
 
@@ -161,19 +161,27 @@ def save_project_submission_response(
     )
 
 
-def handle_project_post(request: HttpRequest, course: Cohort, project: Project):
+@transaction.atomic
+def handle_project_post(request: HttpRequest, course_slug, project_slug, cohort_identifier):
+    rows = project_post_rows(request.user, course_slug, project_slug, cohort_identifier)
+    if request.user.is_authenticated:
+        rows = lock_project_rows(rows)
+    project = get_object_or_404(rows)
+    course = project.course
+    request._resolved_cohort = course  # type: ignore[attr-defined]
     if not request.user.is_authenticated:
         return project_login_required_response(request, course, project)
-
-    require_registration_approval(course, request.user)
-    return _handle_locked_project_post(request, course, project.pk)
-
-
-@transaction.atomic
-def _handle_locked_project_post(request: HttpRequest, course: Cohort, project_id: int):
-    rows = Project.objects.filter(pk=project_id)
-    serialize_rows(rows)
-    project = rows.get()
+    if not project_post_has_access(project, request.user):
+        return redirect(
+            "cohort_project",
+            **canonical_cohort_url_kwargs(course),
+            project_slug=project.slug,
+        )
+    if not combined_cycle_write("default"):
+        # SQLite has no row locks. Serialize with the same write lock as
+        # the lifecycle services and refresh the state before editing.
+        serialize_rows(Project.objects.filter(pk=project.pk))
+        project.refresh_from_db(from_queryset=Project.objects.select_related("course__course"))
     if not project_accepting_submissions(project):
         return closed_project_submission_response(request, course, project)
 
@@ -185,9 +193,9 @@ def _handle_locked_project_post(request: HttpRequest, course: Cohort, project_id
             project,
         )
     if action == "update_commit":
-        submission = project_context_submission(request.user, project)
+        form = project_submit_form(request, project)
+        submission = form.submission
         if submission is not None:
-            form = project_submit_form(request, project)
             ok, message = update_commit_action(form, submission)
             if not ok:
                 if message:
@@ -345,48 +353,25 @@ def project_page_objects(
 
 
 def project_view(request, course_slug, project_slug, cohort_identifier=None):
-    objects: ProjectPageObjects | None = None
     if request.method == "POST":
-        # A submission reads the rows it writes against fresh.
-        course = get_cohort_or_404(course_slug, cohort_identifier)
-        project = get_object_or_404(Project, course=course, slug=project_slug)
-    else:
-        objects = project_page_objects(
-            course_slug,
-            project_slug,
-            cohort_identifier,
-            user=request.user,
-        )
-        course = objects.course
-        project = objects.project
+        return handle_project_post(request, course_slug, project_slug, cohort_identifier)
+    objects = project_page_objects(
+        course_slug,
+        project_slug,
+        cohort_identifier,
+        user=request.user,
+    )
+    course = objects.course
+    project = objects.project
     # The shell's canonical-link context resolves the cohort from the request
     # when it can, instead of re-reading it (1 SQL) for every project render.
     request._resolved_cohort = course  # type: ignore[attr-defined]
 
-    if objects is not None:
-        notice = practice_notice(
-            request.user,
-            course,
-            family_runs_self_paced=objects.family_runs_self_paced,
-        )
-    else:
-        notice = practice_notice(request.user, course)
-    if request.method == "POST":
-        if notice:
-            # Self-paced: practice only, never a ProjectSubmission
-            # (owner decision 2026-12-09, courses.services.self_paced).
-            return redirect(
-                "cohort_project",
-                **canonical_cohort_url_kwargs(course),
-                project_slug=project.slug,
-            )
-        return handle_project_post(
-            request,
-            course,
-            project,
-        )
-
-    assert objects is not None
+    notice = practice_notice(
+        request.user,
+        course,
+        family_runs_self_paced=objects.family_runs_self_paced,
+    )
     context = project_build_context(
         request,
         course,

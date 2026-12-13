@@ -36,6 +36,11 @@ class ProjectCriteriaValidationError(ValidationError):
 POSTED_ANSWER_INDEX_PATTERN = re.compile(r"[1-9][0-9]*")
 
 
+def lock_project_rows(rows):
+    """Serialize project POSTs on the project row, even when joining related rows."""
+    return rows.select_for_update(of=("self",))
+
+
 def locked_peer_reviewing_project(project: Project) -> Project:
     """Re-read the project under row lock and require an open review form.
 
@@ -44,7 +49,7 @@ def locked_peer_reviewing_project(project: Project) -> Project:
     scored.
     """
 
-    locked = Project.objects.select_for_update().get(pk=project.pk)
+    locked = lock_project_rows(Project.objects.all()).get(pk=project.pk)
     if not project_accepting_reviews(locked):
         raise ValidationError("Peer review form is closed.")
     return locked
