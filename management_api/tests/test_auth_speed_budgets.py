@@ -663,3 +663,29 @@ class ManagementAuthSpeedBudgetTests(TestCase):
             response = self.get()
 
         self.assertEqual(response.status_code, 401)
+
+    def test_redis_outage_fallback_rejects_credential_expiring_during_verification(self) -> None:
+        """During a Redis outage, a credential expiring during verification still returns 401."""
+
+        base = timezone.now()
+        APICredential.objects.filter(pk=self.credential.pk).update(
+            expires_at=base + timedelta(milliseconds=50),
+        )
+        clock = [base]
+
+        def advancing_verify(secret: str, digest: str) -> bool:
+            clock[0] = base + timedelta(milliseconds=100)
+            return True
+
+        with (
+            mock.patch.object(
+                rate_counters,
+                "_backend",
+                side_effect=rate_counters.CounterUnavailable("redis down"),
+            ),
+            mock.patch.object(authentication.timezone, "now", side_effect=lambda: clock[0]),
+            mock.patch.object(authentication, "verify_secret", side_effect=advancing_verify),
+        ):
+            response = self.get()
+
+        self.assertEqual(response.status_code, 401)
