@@ -493,6 +493,37 @@ class CohortPageCacheCallTests(CohortWorld):
         )
         self.assertEqual(self.client.get(missing).status_code, 404)
 
+    def test_past_cohort_page_is_count_free_and_kept_for_a_day(self) -> None:
+        """A finished cohort's counts are frozen history (intake 769f237b).
+
+        The cohort ended 2026-05-01, so registration counts can no longer
+        move: a count write must not re-render the page and the entry lives
+        for a day, like a past event.
+        """
+
+        import time as time_module
+        from unittest import mock
+
+        from core import page_cache
+        from core.page_cache import COUNT_FREE_RESPONSE_ATTR
+
+        first = self.client.get(self.cohort_url())
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(getattr(first, COUNT_FREE_RESPONSE_ATTR, False))
+        with mock.patch.object(
+            page_cache, "store_response", wraps=page_cache.store_response
+        ) as store:
+            reset_page_cache_state()
+            self.client.get(self.cohort_url())
+        self.assertEqual(store.call_args.kwargs["ttl"], page_cache.RELEASE_STABLE_PAGE_TTL_SECONDS)
+        now = time_module.time()
+        with mock.patch("core.page_cache.time.time", return_value=now):
+            self.client.get(self.cohort_url())
+        with mock.patch("core.page_cache.time.time", return_value=now + 400):
+            page_cache.mark_public_counts_changed()
+            response = self.client.get(self.cohort_url())
+        self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class SignedInCohortPageCostTests(CohortWorld):

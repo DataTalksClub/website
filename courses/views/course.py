@@ -82,6 +82,14 @@ def _render_cohort_page(
         "courses/course.html",
         context,
     )
+    # A past cohort's counts are frozen history (intake 769f237b): no new
+    # registration can move them, so a count write must not re-render the
+    # page -- the same rule as a past event (COUNT_FREE_RESPONSE_ATTR).  The
+    # stored entry is then kept for a day and skips the count-freshness check.
+    if context.get("is_past_cohort"):
+        from core.page_cache import COUNT_FREE_RESPONSE_ATTR
+
+        setattr(response, COUNT_FREE_RESPONSE_ATTR, True)
     mark_cohort_page(request, response)
     return response
 

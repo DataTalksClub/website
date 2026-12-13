@@ -433,8 +433,13 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     "content.review_views.course_faq": (COURSE_CATALOGUE_FAMILY,),
     "content.review_views.course_faq_module": (COURSE_CATALOGUE_FAMILY,),
     "academy.views.page": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    # Module pages resolve to ``courses.views.course.course_view`` (it owns
-    # the two-segment shape) and keep every family.
+    # The two-segment shape (``/courses/<family>/<segment>``) is owned by
+    # ``course_view``, which renders a cohort page or dispatches to the shared
+    # module page (``cache_view_override``).  The page cache keys and validates
+    # the dispatched module page under ``shared_module_view`` (intake
+    # 769f237b): like a lesson it reads only the catalogue and the shared
+    # curriculum, so an event or knowledge-base write must not orphan it.
+    "courses.views.shared_course.shared_module_view": (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY),
     "courses.views.shared_course.shared_lesson_view": (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY),
     # The project gallery and the course landing's showcase are the only
     # pages that read enrichment and facet rows (intake 5dc7f3e2); every
@@ -1531,17 +1536,75 @@ def addressed_query(view_path: str, raw_query: str) -> str | None:
     return "&".join(segment for segment in segments if _query_name(segment) in selectors)
 
 
+#: The two-segment course route's dispatched view (intake 769f237b).
+#:
+#: ``/courses/<family>/<segment>`` resolves to ``course_view`` whether the
+#: segment names a cohort or a shared module; the view dispatches the latter
+#: to ``shared_module_view`` and records it in ``request.cache_view_override``.
+#: The override exists only after the view runs, so a pre-view lookup cannot
+#: see it.  The lookup therefore considers both pages for that shape; the
+#: store keys the dispatched page under its override.
+COURSE_TWO_SEGMENT_VIEW = "courses.views.course.course_view"
+DISPATCHED_MODULE_VIEW = "courses.views.shared_course.shared_module_view"
+
+
+def _lookup_view_candidates(resolved_view: str | None, kwargs: Any) -> list[str]:
+    """The views whose stored page this request may be served from, in order.
+
+    The ambiguous two-segment course shape may render a cohort page (stored
+    under ``course_view``) or a shared module page (stored under its
+    override).  Paths are distinct per page (a module slug never equals a
+    cohort identifier of the same family), so at most one candidate key
+    exists; trying both costs one shared ``get_many``.
+    """
+
+    if resolved_view == COURSE_TWO_SEGMENT_VIEW and isinstance(kwargs, dict):
+        if "cohort_identifier" in kwargs:
+            return [DISPATCHED_MODULE_VIEW, COURSE_TWO_SEGMENT_VIEW]
+    return [resolved_view] if resolved_view is not None else []
+
+
+def _canonical_raw_query(view_path: str, original_query: str) -> str | None:
+    """The addressed query folded the way ``lookup_key`` folds it."""
+
+    raw_query = addressed_query(view_path, original_query)
+    if raw_query is None:
+        return None
+    if raw_query and view_path in CLIENT_ONLY_QUERY_KEYS:
+        if request_query_keys(raw_query) <= CLIENT_ONLY_QUERY_KEYS[view_path]:
+            raw_query = ""
+    return raw_query
+
+
+def store_view_path(request: HttpRequest, resolved_view: str | None) -> str | None:
+    """The view a rendered response must be keyed and validated under.
+
+    Honours the dispatcher's ``cache_view_override`` (``core.middleware.
+    request_view_path``); before the view runs there is no override, so this
+    is for the post-view store path only.
+    """
+
+    override = getattr(request, "cache_view_override", None)
+    if isinstance(override, str) and override in CACHEABLE_VIEWS:
+        return override
+    return resolved_view
+
+
 def lookup_key(request: HttpRequest) -> str | None:
     """The cache key for this request, or ``None`` when it must bypass.
 
     Every ``None`` direction is fail-closed: unresolvable views, unlisted
     views, credentialed or private requests, and non-canonical queries all
     render normally.
+
+    Honours the dispatcher's ``cache_view_override`` when it is already set
+    (a post-view call such as the boot warm's outcome check), so the key
+    names the page that was rendered, not the dispatcher.
     """
 
     if not _enabled() or request.method != "GET":
         return None
-    view_path = _resolved_view_path(request)
+    view_path = store_view_path(request, _resolved_view_path(request))
     if view_path is None or view_path not in CACHEABLE_VIEWS:
         return None
     # Credential and privacy policy lives in core.middleware; this module
@@ -1587,12 +1650,18 @@ def drop_stored_pages(view_path: str, paths: list[str]) -> None:
     For a page whose data lives in models that do not bump the generation
     (the leaderboard's scores): its owner drops exactly its own pages when
     that data changes, without orphaning every other page.
+
+    The ambiguous two-segment shape stores the dispatched module page under
+    its override, so dropping either side drops both keys.
     """
 
     if not _enabled() or not paths:
         return
+    views = {view_path}
+    if view_path in (COURSE_TWO_SEGMENT_VIEW, DISPATCHED_MODULE_VIEW):
+        views = {COURSE_TWO_SEGMENT_VIEW, DISPATCHED_MODULE_VIEW}
     try:
-        _backend().delete_many([_page_key(view_path, path, "") for path in paths])
+        _backend().delete_many([_page_key(view, path, "") for view in views for path in paths])
     except Exception:  # A cache backend outage must never fail the writer.
         logger.warning("anonymous page drop failed view=%s", view_path, exc_info=True)
 
@@ -1912,6 +1981,129 @@ def cached_response(
     return response
 
 
+def cached_response_for_candidates(
+    candidates: list[tuple[str, tuple[str, ...], bool]],
+) -> HttpResponse | None:
+    """Serve the first matching stored page among ``candidates`` in one round trip.
+
+    Each candidate is ``(key, families, count_sensitive)`` validated exactly
+    as ``cached_response`` validates a single entry.  Paths are distinct per
+    page, so at most one candidate key exists outside the post-fix transition,
+    where a module path may still hold its pre-fix ``course_view`` entry until
+    the TTL lapses.
+    """
+
+    if not candidates:
+        return None
+    keys = [key for key, _, _ in candidates]
+    generation_keys = _all_generation_keys()
+    companions = _companion_keys()
+    try:
+        found = _backend().get_many(
+            [*keys, _COUNTS_CHANGED_KEY, *generation_keys, *_pending_keys(), *companions]
+        )
+    except Exception:  # A cache backend outage renders normally.
+        logger.warning("anonymous page cache lookup failed", exc_info=True)
+        return None
+    _settle_throttled(found)
+    tokens = _lookup_tokens(found, companions)
+    for key, families, count_sensitive in candidates:
+        entry = found.get(key)
+        if not isinstance(entry, dict):
+            continue
+        if tokens is None or entry.get("generation") != tokens[_GENERATION_KEY]:
+            continue
+        stored_families = entry.get("families")
+        if not isinstance(stored_families, dict):
+            continue
+        family_keys = [_family_key(family) for family in families]
+        mismatch = False
+        for family, family_key in zip(families, family_keys, strict=True):
+            if stored_families.get(family) != tokens[family_key]:
+                mismatch = True
+                break
+        if mismatch:
+            continue
+        if (
+            count_sensitive
+            and not entry.get("count_free")
+            and _counts_are_stale(entry, found.get(_COUNTS_CHANGED_KEY))
+        ):
+            continue
+        if not _dependencies_hold(entry.get("dependencies")):
+            continue
+        try:
+            body = _entry_body(entry)
+            status = entry["status"]
+            content_type = entry["content_type"]
+        except (KeyError, zlib.error):
+            continue
+        if not isinstance(body, (bytes, bytearray)) or status != 200:
+            continue
+        response = HttpResponse(content=bytes(body), status=status, content_type=content_type)
+        cache_control = entry.get("cache_control", "")
+        if cache_control:
+            response["Cache-Control"] = cache_control
+        vary = entry.get("vary", "")
+        if vary:
+            response["Vary"] = vary
+        if entry.get("quiet"):
+            setattr(response, QUIET_RESPONSE_ATTR, True)
+        if entry.get("keep_noindex"):
+            setattr(response, KEEP_NOINDEX_ATTR, True)
+        if isinstance(entry.get("stored_at"), (int, float)):
+            _mark_last_modified(response, float(entry["stored_at"]))
+        response["X-Page-Cache"] = "HIT"
+        return response
+    return None
+
+
+def lookup_candidates(
+    request: HttpRequest,
+) -> list[tuple[str, tuple[str, ...], bool, str]] | None:
+    """The stored pages this request may be served from, or ``None`` to bypass.
+
+    Each item is ``(key, families, count_sensitive, view_path)``.  The
+    ambiguous two-segment course shape contributes both the dispatched module
+    view and the cohort view; every other shape contributes its resolved view.
+    """
+
+    if not _enabled() or request.method != "GET":
+        return None
+    resolved_view = _resolved_view_path(request)
+    if resolved_view is None:
+        return None
+    from core.middleware import _is_credential_bearing_request, _is_private_surface
+
+    match = getattr(request, "resolver_match", None)
+    kwargs = getattr(match, "kwargs", None)
+    original_query = request.META.get("QUERY_STRING", "")
+    candidates: list[tuple[str, tuple[str, ...], bool, str]] = []
+    canonical_to_set: str | None = None
+    for view_path in _lookup_view_candidates(resolved_view, kwargs):
+        if view_path not in CACHEABLE_VIEWS:
+            continue
+        if _is_private_surface(request) and not _origin_shares_private_route(request, view_path):
+            continue
+        if _is_credential_bearing_request(request) and not session_shares_public_page(
+            request, view_path
+        ):
+            continue
+        raw_query = _canonical_raw_query(view_path, original_query)
+        if raw_query is None:
+            continue
+        if raw_query != original_query and canonical_to_set is None:
+            canonical_to_set = raw_query
+        key = _page_key(view_path, request.path_info, raw_query)
+        families = view_families(view_path, kwargs)
+        candidates.append((key, families, view_path not in COUNT_FREE_VIEWS, view_path))
+    if not candidates:
+        return None
+    if canonical_to_set is not None:
+        setattr(request, _CANONICAL_QUERY_ATTR, canonical_to_set)
+    return candidates
+
+
 def _dependencies_hold(dependencies: Any) -> bool:
     """Whether every version key the page was rendered under is unchanged."""
 
@@ -1956,19 +2148,16 @@ class AnonymousPageCacheMiddleware:
     def __call__(self, request: HttpRequest) -> HttpResponse:
         from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 
-        key = lookup_key(request)
-        if key is None:
+        candidates = lookup_candidates(request)
+        if candidates is None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "bypass"
             if request.META.get(UNRESOLVED_ENVIRON_KEY):
                 unmatched = _anonymous_unmatched_404(request)
                 if unmatched is not None:
                     return unmatched
             return self.get_response(request)
-        view_path = _resolved_view_path(request)
-        match = getattr(request, "resolver_match", None)
-        families = view_families(view_path, getattr(match, "kwargs", None))
-        hit = cached_response(
-            key, count_sensitive=view_path not in COUNT_FREE_VIEWS, families=families
+        hit = cached_response_for_candidates(
+            [(key, families, count_sensitive) for key, families, count_sensitive, _ in candidates]
         )
         if hit is not None:
             request.META[PAGE_CACHE_ENVIRON_KEY] = "hit"
@@ -1986,7 +2175,26 @@ class AnonymousPageCacheMiddleware:
         session_written = carried_session and getattr(
             getattr(request, "session", None), "modified", True
         )
-        ttl = view_ttl(view_path)
+        # The store key follows the page that was rendered, not the
+        # dispatcher: a two-segment module page is dispatched to
+        # ``shared_module_view`` mid-view (``cache_view_override``).  Keying
+        # and validating it as ``course_view`` kept every family, the count
+        # rule and the one-hour TTL of the cohort page, so event and
+        # knowledge-base writes and every registration re-missed it within
+        # the TTL without a logged invalidation (intake 769f237b).
+        resolved_view = _resolved_view_path(request)
+        store_view = store_view_path(request, resolved_view)
+        if store_view is None or store_view not in CACHEABLE_VIEWS:
+            return response
+        match = getattr(request, "resolver_match", None)
+        store_kwargs = getattr(match, "kwargs", None)
+        original_query = request.META.get("QUERY_STRING", "")
+        raw_store = _canonical_raw_query(store_view, original_query)
+        if raw_store is None:
+            return response
+        store_key = _page_key(store_view, request.path_info, raw_store)
+        families = view_families(store_view, store_kwargs)
+        ttl = view_ttl(store_view)
         if getattr(response, COUNT_FREE_RESPONSE_ATTR, False):
             # No count on the page can still move (a past event, a person with
             # only past events): it changes only with a content write, which
@@ -1998,7 +2206,7 @@ class AnonymousPageCacheMiddleware:
             ttl = min(ttl, ttl_cap)
         if not request.META.get("CSRF_COOKIE_USED") and not session_written and ttl > 0:
             store_response(
-                key,
+                store_key,
                 response,
                 families=families,
                 dependencies=getattr(request, PAGE_DEPENDENCIES_ATTR, None),

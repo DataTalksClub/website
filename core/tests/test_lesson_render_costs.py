@@ -534,6 +534,92 @@ class CohortQueryTests(SharedWorldTestCase):
                     self.assertEqual(_TOKEN.sub(b"", with_query.content), _TOKEN.sub(b"", bare))
 
 
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class AnonymousModulePageCacheTests(SharedWorldTestCase):
+    """The dispatched module page is keyed, familied and aged as a module (intake 769f237b).
+
+    ``/courses/<family>/<module>`` resolves to ``course_view`` but renders the
+    shared module page (``cache_view_override``).  Keying it as the cohort
+    page kept every family, the count rule and the one-hour TTL, so event and
+    knowledge-base writes and every registration re-missed it within the TTL
+    without a logged invalidation while lessons kept hitting.
+    """
+
+    MODULE_VIEW = "courses.views.shared_course.shared_module_view"
+    COURSE_VIEW = "courses.views.course.course_view"
+
+    def setUp(self) -> None:
+        super().setUp()
+        _drop_process_caches()
+        reset_page_cache_state()
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+    def test_module_page_is_stored_under_the_dispatched_view(self) -> None:
+        from core.page_cache import lookup_key
+
+        path = self.module_url()
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
+        key = lookup_key(first.wsgi_request)
+        self.assertIsNotNone(key)
+        assert key is not None
+        self.assertIn(self.MODULE_VIEW, key)
+        self.assertNotIn(self.COURSE_VIEW, key)
+        second = self.client.get(path)
+        self.assertEqual(second.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
+        self.assertEqual(_TOKEN.sub(b"", second.content), _TOKEN.sub(b"", first.content))
+
+    def test_module_page_survives_events_knowledge_base_and_counts(self) -> None:
+        from core.page_cache import (
+            EVENTS_FAMILY,
+            KNOWLEDGE_BASE_FAMILY,
+            mark_public_counts_changed,
+        )
+
+        path = self.module_url()
+        self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertEqual(self.client.get(path).wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
+        invalidate_anonymous_page_cache(family=EVENTS_FAMILY)
+        invalidate_anonymous_page_cache(family=KNOWLEDGE_BASE_FAMILY)
+        mark_public_counts_changed()
+        response = self.client.get(path)
+        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
+
+    def test_module_page_is_count_free_and_release_stable(self) -> None:
+        from core.page_cache import (
+            COUNT_FREE_VIEWS,
+            COURSE_CATALOGUE_FAMILY,
+            COURSES_FAMILY,
+            RELEASE_STABLE_PAGE_TTL_SECONDS,
+            view_families,
+            view_ttl,
+        )
+
+        self.assertIn(self.MODULE_VIEW, COUNT_FREE_VIEWS)
+        self.assertEqual(view_families(self.MODULE_VIEW), (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY))
+        self.assertEqual(view_ttl(self.MODULE_VIEW), RELEASE_STABLE_PAGE_TTL_SECONDS)
+
+    def test_module_page_bumped_by_a_courses_write(self) -> None:
+        path = self.module_url()
+        self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertEqual(self.client.get(path).wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "hit")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.lesson.title = "Introduction, revised"
+            self.lesson.save()
+        response = self.client.get(path)
+        self.assertEqual(response.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
+        self.assertContains(response, "Agentic RAG")
+
+    def test_cohort_page_stays_count_sensitive(self) -> None:
+        from core.page_cache import COUNT_FREE_VIEWS
+
+        self.assertNotIn(self.COURSE_VIEW, COUNT_FREE_VIEWS)
+
+
 class OneRoundTripWriterTests(SimpleTestCase):
     """``FailOpenRedisCache.set_many_pickled`` sends one ``EVAL`` and fails open."""
 

@@ -515,6 +515,7 @@ def course_page_context(data: CoursePageData, *, request=None) -> dict:
         "course_state": course_state,
         "cohort_running": cohort_running,
         "is_self_paced_cohort": is_self_paced_cohort,
+        "is_past_cohort": is_past_cohort,
         "signup_count": signup_count,
         "past_cohort_registered_count": past_cohort_registered_count,
         "has_completed_projects": has_completed_course_projects,
