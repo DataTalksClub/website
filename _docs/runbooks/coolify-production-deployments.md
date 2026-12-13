@@ -339,3 +339,15 @@ Production web retains its two health-gated rolling Coolify Applications
 `deploy/oneoff.sh`, never `docker exec` in a serving web container. Never change
 DNS or CloudFront during an application rollback, and never delete production
 job rows or credentials.
+
+## Wave 22 Direct-to-Main Record
+
+These three Wave 22 fixes landed directly on `main` and passed all required CI
+checks (`Deploy Website Coolify (Contabo)`):
+
+- `71d20427-c89f-4fe0-9da9-3645c53354a4` (`admin-events-auth-people-speed`):
+  merged directly on `main` at `7eb15a4c4ade8d4cc12340fb5abb2c3effa84814`.
+- `8edfd06c-dcf0-40ce-8f25-82c5d8f84bdd` (`monitor-slack-joins-lighten`):
+  merged directly on `main` at `1bf041cec1d19219779b3687b7c0c6a15166fa8f`.
+- `731f29f2-fcca-4e19-a2c6-243d9b6f7e17` (`deploy-peak-hour-batching`):
+  merged directly on `main` at `820326ece1daff47e0abc68bfc6b6ca86d8db91b`.
