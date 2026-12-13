@@ -19,8 +19,12 @@
       property="og:description"
       content="Free, community-created data and AI courses with practical homework, real projects, public leaderboards and peer review."
     >
-    {% page_social_image "courses" as courses_card %}
-    {% social_image courses_card alt="Courses — DataTalks.Club" %}
+    {% if courses_social_card %}
+      {% social_image courses_social_card alt="Courses — DataTalks.Club" %}
+    {% else %}
+      {% page_social_image "courses" as courses_card %}
+      {% social_image courses_card alt="Courses — DataTalks.Club" %}
+    {% endif %}
     <meta name="twitter:site" content="@DataTalksClub">
     <meta name="twitter:title" content="Courses — DataTalks.Club">
     <meta
@@ -469,15 +473,14 @@
                 course's registration: that belongs on the course's own page.
               {% endcomment %}
               {% include "core/_button.html" with href="#catalog-heading" label="Choose a course" variant="primary" %}
-              {% url 'slack' as slack_url %}
               {% include "core/_button.html" with href=slack_url label="Join Slack" variant="secondary" %}
             </div>
           </div>
           {% if hero_collage %}
             <div class="hero-collage">
               {% for mascot in hero_collage %}
-                <a class="hero-collage-card interactive-card interactive-lift" href="{% url 'course_family' mascot.family_slug %}">
-                  {% include "core/_course_illustration.html" with family_slug=mascot.family_slug sizes="210px" only %}
+                <a class="hero-collage-card interactive-card interactive-lift" href="{{ mascot.family_url }}">
+                  {% if mascot.illustration_html %}{{ mascot.illustration_html }}{% else %}{% include "core/_course_illustration.html" with family_slug=mascot.family_slug sizes="210px" only %}{% endif %}
                   <p class="hero-collage-caption">{{ mascot.title }}</p>
                 </a>
               {% endfor %}
@@ -487,7 +490,9 @@
 {% endblock %}
 
 {% block page_content %}
-      {% include "courses/_unconfirmed_email_banner.html" with show_course_name=True %}
+      {% if unconfirmed_registrations %}
+        {% include "courses/_unconfirmed_email_banner.html" with show_course_name=True %}
+      {% endif %}
       {% if SHOW_WRAPPED and wrapped_year %}
         {% comment %}
           The site's only entry point into Wrapped.  It sits between the hero and the
@@ -504,10 +509,7 @@
                 progress, and your {{ wrapped_year }} leaderboard rank.
               </p>
             </div>
-            {% url 'wrapped' wrapped_year as wrapped_url %}
-            {% with wrapped_year_text=wrapped_year|stringformat:"s" %}
-              {% include "core/_button.html" with href=wrapped_url label="View your "|add:wrapped_year_text|add:" wrapped →" variant="secondary" compact=True classes="courses-wrapped-action" %}
-            {% endwith %}
+            {% include "core/_button.html" with href=wrapped_url label=wrapped_button_label variant="secondary" compact=True classes="courses-wrapped-action" %}
           </div>
         </section>
       {% endif %}
@@ -534,7 +536,6 @@
           {% if catalog_cards %}
             <div class="courses-catalog-list">
               {% for entry in catalog_cards %}
-                  {% url 'course_family' entry.family.slug as family_url %}
                   <article class="card catalog-card interactive-card interactive-lift stretched-card-link">
                     <div class="catalog-card-media">
                       {% comment %}
@@ -543,16 +544,18 @@
                         photo: one consistent shape for every card, and a
                         quieter icon rather than a dominant banner.
                       {% endcomment %}
-                      {% include "core/_course_illustration.html" with family_slug=entry.family.slug sizes="(max-width: 35.99rem) 72px, 96px" loading="lazy" only %}
+                      {% if entry.illustration_html %}{{ entry.illustration_html }}{% else %}{% include "core/_course_illustration.html" with family_slug=entry.family.slug sizes="(max-width: 35.99rem) 72px, 96px" loading="lazy" only %}{% endif %}
                     </div>
                     <div class="catalog-card-body">
                       <h3>
-                        <a class="course-link" href="{{ family_url }}">{{ entry.title }}</a>
+                        <a class="course-link" href="{{ entry.family_url }}">{{ entry.title }}</a>
                       </h3>
                       {% if entry.outcome %}
                         <p class="catalog-card-outcome">{{ entry.outcome }}</p>
                       {% endif %}
-                      {% if entry.facts %}
+                      {% if entry.facts_html %}
+                        <p class="catalog-card-facts">{{ entry.facts_html }}</p>
+                      {% elif entry.facts %}
                         <p class="catalog-card-facts">
                           {% for fact in entry.facts %}
                             <span>{{ fact }}</span>
@@ -574,26 +577,30 @@
             <h2 id="how-it-works-heading">Steps in a zoomcamp</h2>
           </div>
         </div>
-        {% steps %}
-          {% step title="Register" %}
-            You can register any time during the cohort. We email you the schedule at the start.
-          {% endstep %}
-          {% step title="Watch the modules" %}
-            Watch each module's pre-recorded videos any time. Plan for 10 to 15 hours a week.
-          {% endstep %}
-          {% step title="Submit homework" %}
-            Each module has weekly homework. Submit on time for leaderboard points.
-          {% endstep %}
-          {% step title="Final project" %}
-            Submit a final project that passes peer review, and review three other students' projects.
-          {% endstep %}
-        {% endsteps %}
+        {% if courses_steps_html %}
+          {{ courses_steps_html }}
+        {% else %}
+          {% steps %}
+            {% step title="Register" %}
+              You can register any time during the cohort. We email you the schedule at the start.
+            {% endstep %}
+            {% step title="Watch the modules" %}
+              Watch each module's pre-recorded videos any time. Plan for 10 to 15 hours a week.
+            {% endstep %}
+            {% step title="Submit homework" %}
+              Each module has weekly homework. Submit on time for leaderboard points.
+            {% endstep %}
+            {% step title="Final project" %}
+              Submit a final project that passes peer review, and review three other students' projects.
+            {% endstep %}
+          {% endsteps %}
+        {% endif %}
       </section>
       {% if all_projects_url %}
         <section class="courses-projects shell-breakout" aria-labelledby="courses-projects-heading">
           <div class="courses-projects-grid media-split">
             <div class="media-split-art" aria-hidden="true">
-              {% include "core/_home_illustration.html" with variant="shipping" sizes="(max-width: 47.99rem) calc(100vw - 2rem), 416px" only %}
+              {% if projects_illustration_html %}{{ projects_illustration_html }}{% else %}{% include "core/_home_illustration.html" with variant="shipping" sizes="(max-width: 47.99rem) calc(100vw - 2rem), 416px" only %}{% endif %}
             </div>
             <div class="courses-projects-copy media-split-copy">
               <h2 id="courses-projects-heading">Learner projects</h2>
@@ -607,16 +614,20 @@
           </div>
         </section>
       {% endif %}
-      {% faq heading="Frequent questions" heading_id="courses-faq-heading" section_class="courses-faq shell-breakout" %}
-        {% include "courses/_common_faq_items.html" %}
-        {% faqitem question="What should I know beforehand?" %}
-          Python and the command line. Comfort with both goes a long way, and
-          each course page lists its exact prerequisites.
-        {% endfaqitem %}
-        {% faqitem question="Which course should I start with?" %}
-          Data Engineering Zoomcamp or Machine Learning Zoomcamp, if you are
-          switching into data. Already shipping models? Try MLOps Zoomcamp or
-          LLM Zoomcamp.
-        {% endfaqitem %}
-      {% endfaq %}
+      {% if courses_faq_html %}
+        {{ courses_faq_html }}
+      {% else %}
+        {% faq heading="Frequent questions" heading_id="courses-faq-heading" section_class="courses-faq shell-breakout" %}
+          {% include "courses/_common_faq_items.html" %}
+          {% faqitem question="What should I know beforehand?" %}
+            Python and the command line. Comfort with both goes a long way, and
+            each course page lists its exact prerequisites.
+          {% endfaqitem %}
+          {% faqitem question="Which course should I start with?" %}
+            Data Engineering Zoomcamp or Machine Learning Zoomcamp, if you are
+            switching into data. Already shipping models? Try MLOps Zoomcamp or
+            LLM Zoomcamp.
+          {% endfaqitem %}
+        {% endfaq %}
+      {% endif %}
 {% endblock %}
