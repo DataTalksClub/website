@@ -45,7 +45,7 @@ from community_base.homework_steps.types import Question as StepQuestion
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, router, transaction
-from django.db.models import Count, Q
+from django.db.models import Case, Count, Exists, OuterRef, Q, When
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -56,6 +56,7 @@ from django.views.decorators.http import require_POST
 
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from core.ttl_cache import SharedTTLCache
+from course_management.observability import record_event
 from courses.course_state import cohort_last_deadlines, homework_is_live, live_cohort_is_running
 from courses.models import (
     Cohort,
@@ -82,6 +83,7 @@ from courses.services.learner_state import (
     EnrollmentSnapshot,
     SubmissionSnapshot,
     bump_learner_for_user,
+    bump_learner_state,
     coalesce_learner_invalidation,
 )
 from courses.services.module_homework import (
@@ -93,7 +95,9 @@ from courses.services.module_homework import (
     PRACTICE,
     PUBLIC,
     SUBMITTED,
+    EnrollmentRace,
     HomeworkSections,
+    PgArraySubquery,
     PublicQuestion,
     ReaderEnrollments,
     answer_mode,
@@ -102,10 +106,14 @@ from courses.services.module_homework import (
     homework_github_url,
     homework_sections,
     is_closest_match_question,
+    load_module_submission_inputs,
+    lock_module_homework,
     module_homework_path,
     module_homework_placement,
     module_homework_step_path,
+    module_homework_write_placement,
     next_cohort_start,
+    persist_module_submission,
     practice_assignment,
     public_questions,
     reader_enrollments,
@@ -113,6 +121,7 @@ from courses.services.module_homework import (
     split_question_sections,
     strip_submit_results_section,
 )
+from courses.views.homework_confirmation import build_homework_update_url
 from courses.views.homework_context import (
     _HOMEWORK_PAGE_TTL_SECONDS,
     _savepoint_scope,
@@ -121,12 +130,16 @@ from courses.views.homework_context import (
     has_prefetched_shared_hit,
     prime_module_rail_attempts,
 )
+from courses.views.homework_post_fields import apply_module_submission_fields
 from courses.views.homework_steps import (
     LEARNING_IN_PUBLIC_KEY,
     DtcHomeworkStepsAdapter,
     build_state_assignment,
     draft_answers_with,
     learning_in_public_cap,
+    learning_in_public_links_from_answer,
+    option_key,
+    question_key,
     question_result,
     save_draft_form,
 )
@@ -422,6 +435,10 @@ def _build_sections_from_rewritten(
     )
 
 
+def _is_postgresql() -> bool:
+    return transaction.get_connection().vendor == "postgresql"
+
+
 def _module_homework_bundle(
     course_slug: str,
     module_slug: str,
@@ -433,7 +450,7 @@ def _module_homework_bundle(
 
     def compute() -> ModuleHomeworkPublicBundle:
         published_lessons_q = Q(lessons__published=True, lessons__retired_at__isnull=True)
-        all_modules = list(
+        modules = (
             SharedModule.objects.filter(
                 curriculum__course__slug=course_slug,
                 curriculum__course__visible=True,
@@ -444,6 +461,26 @@ def _module_homework_bundle(
             .annotate(lesson_count=Count("lessons", filter=published_lessons_q))
             .order_by("position", "id")
         )
+        if _is_postgresql():
+            family_cohorts = Cohort.objects.filter(course_id=OuterRef("curriculum__course_id"))
+            live_dates = (
+                family_cohorts.filter(
+                    visible=True, delivery_mode=DeliveryMode.LIVE, start_date__isnull=False
+                )
+                .order_by("start_date")
+                .values("start_date")
+            )
+            # Compute the family's flags only on the current rail row.
+            modules = modules.annotate(
+                family_runs_self_paced=Case(
+                    When(
+                        slug=module_slug,
+                        then=Exists(family_cohorts.filter(delivery_mode=DeliveryMode.SELF_PACED)),
+                    )
+                ),
+                live_start_dates=Case(When(slug=module_slug, then=PgArraySubquery(live_dates))),
+            )
+        all_modules = list(modules)
         module = next((item for item in all_modules if item.slug == module_slug), None)
         if module is None:
             raise Http404(f"No shared module named {module_slug!r}.")
@@ -457,6 +494,13 @@ def _module_homework_bundle(
                 terminal_homework__isnull=False,
             )
             .select_related("cohort", "terminal_homework")
+            .annotate(
+                has_module_projects=Exists(
+                    Project.objects.filter(
+                        course_id=OuterRef("cohort_id"), shared_module_id=module.pk
+                    ).exclude(state=ProjectState.CLOSED.value)
+                )
+            )
             .order_by("-cohort__year", "-cohort__identifier")
         )
         for placement in placements:
@@ -577,23 +621,29 @@ def _module_homework_bundle(
                 ),
             )
 
-        family_cohorts = list(
-            Cohort.objects.filter(course_id=course.pk).only(
-                "id", "visible", "delivery_mode", "start_date"
+        if _is_postgresql():
+            family_runs_self_paced = bool(getattr(module, "family_runs_self_paced", False))
+            live_start_dates = tuple(getattr(module, "live_start_dates", None) or ())
+        else:
+            cohort_rows = list(
+                Cohort.objects.filter(course_id=course.pk).only(
+                    "id", "visible", "delivery_mode", "start_date"
+                )
             )
-        )
-        family_runs_self_paced = any(
-            c.delivery_mode == DeliveryMode.SELF_PACED for c in family_cohorts
-        )
-        live_start_dates = tuple(
-            sorted(
-                c.start_date
-                for c in family_cohorts
-                if c.visible and c.delivery_mode == DeliveryMode.LIVE and c.start_date is not None
+            family_runs_self_paced = any(
+                c.delivery_mode == DeliveryMode.SELF_PACED for c in cohort_rows
             )
-        )
+            live_start_dates = tuple(
+                sorted(
+                    c.start_date
+                    for c in cohort_rows
+                    if c.visible
+                    and c.delivery_mode == DeliveryMode.LIVE
+                    and c.start_date is not None
+                )
+            )
 
-        cohort_ids = list({p.cohort_id for p in placements})
+        cohort_ids = list({p.cohort_id for p in placements if p.has_module_projects})
         projects_by_cohort: dict[int, list[Project]] = {cid: [] for cid in cohort_ids}
         if cohort_ids:
             for project in (
@@ -1205,16 +1255,6 @@ def _embedded_homework(
     return found
 
 
-def _module_or_404(course_slug: str, module_slug: str) -> tuple[Course, SharedModule]:
-    from courses.views.shared_course import _course_or_404, _published_module
-
-    course = _course_or_404(course_slug)
-    module = _published_module(course, module_slug)
-    if module is None:
-        raise Http404(f"No shared module named {module_slug!r}.")
-    return course, module
-
-
 def dispatch_module_homework_step(
     request: HttpRequest, course_slug: str, segment: str, homework_step: str
 ) -> HttpResponse | None:
@@ -1550,15 +1590,22 @@ def _render_module_homework_get(
 
 
 def _module_for_post(course_slug: str, module_slug: str) -> tuple[Course, SharedModule]:
-    cache_obj, cache_key = module_homework_bundle_cache_entry(course_slug, module_slug)
-    batch_homework_default_reads([(cache_obj, cache_key)], include_chrome=False)
-    if has_prefetched_shared_hit(cache_obj, cache_key):
-        bundle = cache_obj.get_or_compute(
-            cache_key,
-            lambda: _module_homework_bundle(course_slug, module_slug),
+    # The form needs these two rows, so avoid deserializing a render bundle or
+    # probing two public caches on a miss.
+    module = (
+        SharedModule.objects.filter(
+            curriculum__course__slug=course_slug,
+            curriculum__course__visible=True,
+            slug=module_slug,
+            published=True,
         )
-        return bundle.course, bundle.module
-    return _module_or_404(course_slug, module_slug)
+        .select_related("curriculum__course")
+        .defer(*RAIL_MODULE_DEFERRED_FIELDS)
+        .first()
+    )
+    if module is None:
+        raise Http404(f"No published module named {module_slug!r}.")
+    return module.curriculum.course, module
 
 
 def module_homework_view(
@@ -1582,6 +1629,8 @@ def module_homework_view(
             return redirect(
                 "cohort_homework", course.slug, found.cohort.identifier, found.homework.slug
             )
+        if found.mode == LIVE and _post_intent(request) == "submit" and _is_postgresql():
+            return _submit_postgresql(request, found)
         return _submit(request, found)
 
 
@@ -1591,23 +1640,23 @@ def _write_answer_mode(
     homework: Homework,
     enrollments: ReaderEnrollments,
 ) -> str:
-    # An accepted submission is only needed to distinguish practice from a
-    # read-only submission on closed homework.
-    mode = answer_mode(
-        user,
-        placement.cohort,
-        homework,
-        enrollments,
-        submission=None,
-        wall_blocked=registration_wall_blocks_user(placement.cohort, user),
-    )
-    if (
-        mode == PRACTICE
-        and not homework_accepting_submissions(homework)
-        and Submission.objects.filter(homework=homework, student=user).exists()
-    ):
-        return SUBMITTED
-    return mode
+    if not user.is_authenticated:
+        return PUBLIC
+    if not homework_accepting_submissions(homework):
+        return (
+            SUBMITTED
+            if Submission.objects.filter(homework=homework, student=user).exists()
+            else PRACTICE
+        )
+    cohort = placement.cohort
+    if cohort.delivery_mode != DeliveryMode.LIVE:
+        return PRACTICE
+    if not user.is_staff and cohort.pk not in enrollments.by_cohort and enrollments.self_paced:
+        from courses.services.viewer_state import viewer_registrations
+
+        if not any(row.course_id == cohort.pk for row in viewer_registrations(user)):
+            return PRACTICE
+    return BLOCKED if registration_wall_blocks_user(cohort, user) else LIVE
 
 
 def _seed_live_draft(
@@ -1637,7 +1686,7 @@ def _module_homework_for_write(
 ) -> EmbeddedHomework | None:
     user = request.user
     enrollments = reader_enrollments(user, course)
-    placement = module_homework_placement(course, module, enrollments)
+    placement = module_homework_write_placement(module, enrollments)
     if placement is None:
         return None
     homework = placement.terminal_homework
@@ -1665,13 +1714,16 @@ def _module_homework_for_write(
         return found
 
     full = _full_questions(homework)
+    found.full_questions = full
+    if _post_intent(request) == "submit" and _is_postgresql():
+        return found
     assignment = _live_assignment(placement, homework, full, None, enrollment)
     token = _posted_token(request)
     draft = _existing_draft(user, assignment.key) if token is not None else None
     if draft is None:
         if token is None:
             draft = _unsaved_draft(user, assignment)
-        elif request.POST.get("intent") != "save" and "next_step" not in request.POST:
+        elif _post_intent(request) == "submit":
             # Defer the first INSERT until _save_posted so an unseeded submit
             # creates and populates the draft in one statement instead of
             # INSERT + UPDATE.
@@ -1762,6 +1814,19 @@ def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
     return redirect(destination)
 
 
+def _validate_submission_draft(assignment: Assignment, draft: HomeworkDraft) -> None:
+    questions = {question.key: question for question in assignment.questions}
+    if set(draft.answers) - questions.keys():
+        raise ValidationError("An answer no longer belongs to this homework.")
+    for key, answer in draft.answers.items():
+        validate_answer(questions[key], answer)
+    fields = {field.key: field for field in assignment.final_fields}
+    if set(draft.final_fields) - fields.keys():
+        raise ValidationError("A field no longer belongs to this homework.")
+    for key, final_field in fields.items():
+        validate_final_field(final_field, draft.final_fields.get(key, ""), require=True)
+
+
 def _submit_embedded_draft(
     request: HttpRequest,
     assignment: Assignment,
@@ -1785,20 +1850,153 @@ def _submit_embedded_draft(
         eligibility = adapter.eligibility(request, assignment)
         if not eligibility.read or not eligibility.submit or assignment.availability != "open":
             raise ValidationError(eligibility.reason or "Homework is closed.")
-        questions = {question.key: question for question in assignment.questions}
-        if set(draft.answers) - questions.keys():
-            raise ValidationError("An answer no longer belongs to this homework.")
-        for key, answer in draft.answers.items():
-            validate_answer(questions[key], answer)
-        fields = {field.key: field for field in assignment.final_fields}
-        if set(draft.final_fields) - fields.keys():
-            raise ValidationError("A field no longer belongs to this homework.")
-        for key, field in fields.items():
-            validate_final_field(field, draft.final_fields.get(key, ""), require=True)
+        _validate_submission_draft(assignment, draft)
         result = adapter.submit(request, assignment, dict(draft.answers), dict(draft.final_fields))
         if result is None:
             raise ValidationError("Submission was not accepted.")
         return result
+
+
+def _post_intent(request: HttpRequest) -> str:
+    return request.POST.get(
+        "intent", "save" if request.POST.get("next_step", "").strip() else "submit"
+    )
+
+
+def _module_submission_answers(
+    submission: Submission, questions: list[Question], draft: HomeworkDraft
+) -> list[Answer]:
+    answers = []
+    for question in questions:
+        value = draft.answers.get(question_key(question), "")
+        if question.has_choice_answers():
+            selected = value if isinstance(value, list) else [value]
+            indices = {
+                option_key(question, i): str(i)
+                for i in range(1, len(question.get_possible_answers()) + 1)
+            }
+            value = ",".join(indices[key] for key in selected if key in indices)
+        answers.append(Answer(submission=submission, question=question, answer_text=value.strip()))
+    return answers
+
+
+def _keep_failed_draft(draft: HomeworkDraft, original_revision: int) -> None:
+    if draft.revision == original_revision:
+        return
+    if draft.pk is None:
+        with transaction.atomic():
+            draft.save(force_insert=True)
+    else:
+        saved = HomeworkDraft.objects.filter(
+            pk=draft.pk, revision=original_revision, token=draft.token
+        ).update(
+            answers=draft.answers,
+            final_fields=draft.final_fields,
+            revision=draft.revision,
+            saved_at=draft.saved_at,
+        )
+        if not saved:
+            raise DraftConflict
+
+
+def _submit_postgresql(request: HttpRequest, found: EmbeddedHomework) -> HttpResponse:
+    page = module_homework_path(found.course, found.module)
+    token = _posted_token(request)
+    if token is None:
+        return _changed_elsewhere(request, page)
+    questions = found.full_questions
+    assert questions is not None
+    for _ in range(2):
+        draft = None
+        original_revision = 0
+        try:
+            with transaction.atomic():
+                lock_module_homework(found.homework.pk)
+                homework, inputs = load_module_submission_inputs(found.homework, request.user)
+                if (
+                    homework is None
+                    or inputs is None
+                    or homework.course.delivery_mode != DeliveryMode.LIVE
+                    or not homework_accepting_submissions(homework)
+                ):
+                    raise ValidationError("This homework is not open for submissions.")
+                if not inputs.wall_clear:
+                    raise ValidationError("Registration approval is required.")
+                found.placement.cohort = homework.course
+                assignment = _live_assignment(
+                    found.placement, homework, questions, None, inputs.enrollment
+                )
+                draft = inputs.draft
+                if draft is None:
+                    draft = _unsaved_draft(request.user, assignment)
+                    draft.token = token
+                original_revision = draft.revision
+                if request.POST.get("draft_token") != str(draft.token):
+                    raise DraftConflict
+                draft_version = (
+                    (draft.pk, original_revision, draft.token) if draft.pk is not None else None
+                )
+                _save_posted(request, assignment, draft, persist=False)
+                _validate_submission_draft(assignment, draft)
+                submission = inputs.submission
+                links = None
+                if _assignment_has_public_links(assignment):
+                    links = learning_in_public_links_from_answer(
+                        draft.answers.get(LEARNING_IN_PUBLIC_KEY, "")
+                    )
+                elif homework.learning_in_public_cap > 0:
+                    links = submission.learning_in_public_links or []
+                apply_module_submission_fields(
+                    homework, submission, draft.final_fields, links, inputs.used_links
+                )
+                if not homework_accepting_submissions(homework):
+                    raise ValidationError("This homework is not open for submissions.")
+                persist_module_submission(
+                    inputs,
+                    _module_submission_answers(submission, questions, draft),
+                    draft_version,
+                    build_homework_update_url(request, homework.course, homework)
+                    if getattr(request.user, "email", "")
+                    else "",
+                )
+        except EnrollmentRace:
+            # The next snapshot sees the winner's enrollment. Revalidate
+            # against its settings before attempting any write again.
+            continue
+        except DraftConflict:
+            bump_learner_state(user_ids=[request.user.pk])
+            return _changed_elsewhere(request, page)
+        except ValidationError as error:
+            if draft is not None:
+                try:
+                    _keep_failed_draft(draft, original_revision)
+                except (DraftConflict, IntegrityError):
+                    bump_learner_state(user_ids=[request.user.pk])
+                    return _changed_elsewhere(request, page)
+                bump_learner_state(user_ids=[request.user.pk])
+            for message in error.messages:
+                messages.error(request, message, extra_tags="homework")
+            return redirect(page)
+        record_event(
+            "homework.submitted",
+            request=request,
+            properties={
+                "course_slug": homework.course.slug,
+                "homework_slug": homework.slug,
+                "homework_id": homework.pk,
+                "submission_id": submission.pk,
+                "enrollment_id": submission.enrollment_id,
+                "is_update": inputs.is_update,
+                "question_count": len(questions),
+            },
+        )
+        messages.success(
+            request,
+            "Saved. You can update it at any point before the deadline.",
+            extra_tags="homework",
+        )
+        return redirect(page)
+    return _changed_elsewhere(request, page)
 
 
 def _submit(
@@ -1809,7 +2007,7 @@ def _submit(
 
     page = module_homework_path(found.course, found.module)
     next_step = request.POST.get("next_step", "").strip()
-    intent = request.POST.get("intent", "save" if next_step else "submit")
+    intent = _post_intent(request)
     if found.mode == BLOCKED:
         raise PermissionDenied("Registration approval is required before submitting.")
     if (
@@ -1833,10 +2031,14 @@ def _submit(
             request,
             found.assignment,
             found.draft,
-            bump_learner=(intent != "submit"),
+            bump_learner=intent != "submit" and not _is_postgresql(),
             persist=(intent != "submit"),
         )
         if intent != "submit":
+            if _is_postgresql() and draft.revision != original_revision:
+                # A module draft is keyed by account, so the email stamp
+                # does not need to turn over on every save.
+                bump_learner_state(user_ids=[request.user.pk])
             questions = found.assignment.questions
             if _assignment_has_public_links(found.assignment):
                 questions = questions[:-1]
