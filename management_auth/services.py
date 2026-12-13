@@ -9,7 +9,7 @@ from community_base.kernel.redaction import is_sensitive_text
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.db import IntegrityError, transaction
-from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q, Subquery
+from django.db.models import Exists, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
@@ -282,8 +282,8 @@ def credential_permission_expression(
     permission: str,
     *,
     using: str = "default",
-) -> ExpressionWrapper | None:
-    """Boolean ``Exists`` expression checking principal + linked-user grant in one SELECT."""
+) -> Exists | None:
+    """Check the principal grant and linked-user grant in one SELECT."""
 
     try:
         app_label, codename = permission.split(".", 1)
@@ -302,32 +302,30 @@ def credential_permission_expression(
         .order_by()
         .values("pk")[:1]
     )
-    principal_grant = Exists(
-        principal_perm_through.objects.using(using).filter(
-            apiprincipal_id=OuterRef("principal_id"),
-            permission_id=perm_id,
-        )
-    )
+    # Both linked-user checks refer to the permission ID of the principal
+    # grant. Resolve the app label and codename only once.
     user_direct_grant = Exists(
         user_perm_through.objects.using(using).filter(
             **{
-                f"{user_fk_name}_id": OuterRef("principal__user_id"),
-                "permission_id": perm_id,
+                f"{user_fk_name}_id": OuterRef("apiprincipal__user_id"),
+                "permission_id": OuterRef("permission_id"),
             }
         )
     )
     user_group_grant = Exists(
         user_group_through.objects.using(using).filter(
             **{
-                f"{group_user_fk_name}_id": OuterRef("principal__user_id"),
-                "group__permissions": perm_id,
+                f"{group_user_fk_name}_id": OuterRef("apiprincipal__user_id"),
+                "group__permissions": OuterRef("permission_id"),
             }
         )
     )
-    return ExpressionWrapper(
-        principal_grant
-        & (Q(principal__kind=APIPrincipal.Kind.SERVICE) | user_direct_grant | user_group_grant),
-        output_field=BooleanField(),
+    return Exists(
+        principal_perm_through.objects.using(using)
+        .filter(apiprincipal_id=OuterRef("principal_id"), permission_id=perm_id)
+        .filter(
+            Q(apiprincipal__kind=APIPrincipal.Kind.SERVICE) | user_direct_grant | user_group_grant
+        )
     )
 
 
@@ -833,12 +831,10 @@ def note_credential_used(
             .update(last_used_at=observed_at)
         )
     finally:
-        # Telemetry ``last_used_at`` updates at the end of a read-only Bearer
-        # request must not trigger ``ReadReplicaMiddleware``'s browser
-        # ``_dtc_rw`` cookie or ``SELECT pg_current_wal_lsn()`` round trip.
-        if not prior_wrote:
-            db_router._wrote_in_request.set(False)
-            db_router._committed_lsn.set(prior_lsn)
+        # Usage telemetry doesn't affect read-your-own-writes. Preserve any
+        # existing pin and the WAL position already sampled for business writes.
+        db_router._wrote_in_request.set(prior_wrote)
+        db_router._committed_lsn.set(prior_lsn)
     return updated == 1
 
 

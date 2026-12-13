@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import timedelta
 from typing import Any, cast
 from unittest import mock
@@ -33,7 +33,7 @@ from management_auth.constants import (
     LAST_USED_WRITE_INTERVAL,
     WRITE_RATE_LIMIT,
 )
-from management_auth.models import APICredential, APIPrincipal
+from management_auth.models import APICredential, APIPrincipal, APIRateAdmission
 from management_auth.rate_counters import (
     _AUTH_CHECK_SCRIPT,
     _AUTH_FINISH_SCRIPT,
@@ -41,13 +41,16 @@ from management_auth.rate_counters import (
     _RESERVE_COUNTER_SCRIPT,
     VERIFIED_TTL_SECONDS,
 )
+from management_auth.rate_limits import adaptive_counter_name
 from management_auth.services import (
     issue_credential_once,
+    note_credential_used,
     replace_principal_permissions,
     revoke_credential,
     rotate_credential_once,
     set_principal_active,
 )
+from management_auth.tokens import verify_secret
 
 OWNER_EMAIL = "speed-budget-owner@example.test"
 OWNER_PASSWORD = "speed-budget-owner-password-187"
@@ -105,8 +108,8 @@ class FakeManagementRedisClient:
         argv = [int(a) for a in keys_and_args[numkeys:]]
 
         if script == _AUTH_CHECK_SCRIPT:
-            assert numkeys == 3 and len(argv) == 6
-            _adapt_ttl, adapt_limit, do_admit, admit_cost, _admit_ttl, admit_limit = argv
+            assert numkeys == 3 and len(argv) == 5
+            _ttl, adapt_limit, do_admit, admit_cost, admit_limit = argv
             if self.data.get(keys[0]) == "1":
                 if do_admit == 1:
                     raw = self.data.get(keys[2])
@@ -307,6 +310,8 @@ class ManagementAuthSpeedBudgetTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(sql["default"]), 1, sql["default"])
+        # The direct and group checks reuse the same permission ID.
+        self.assertEqual(sql["default"][0].count('JOIN "django_content_type"'), 1)
         self.assertEqual(sql["replica"], [])
         self.assertEqual(redis_client.commands, ["EVAL"])
 
@@ -358,6 +363,74 @@ class ManagementAuthSpeedBudgetTests(TestCase):
         self.assertTrue(first_sql["default"][1].lstrip().upper().startswith("UPDATE"))
         self.assertEqual(burst_sql["default"], [])
         self.assertEqual(redis_client.commands, ["EVAL", "SET_NX"])
+
+    def test_cold_verification_refunds_only_the_original_adaptive_bucket(self) -> None:
+        name = adaptive_counter_name(self.credential.prefix)
+        for cache in (nullcontext(), stub_management_redis()):
+            with self.subTest(cache=type(cache).__name__), cache:
+                rate_counters.clear_all()
+
+                def cross_window(secret: str, digest: str) -> bool:
+                    with mock.patch.object(rate_counters.time, "time", return_value=120.0):
+                        for _ in range(ADAPTIVE_RATE_LIMIT):
+                            _, allowed = rate_counters.reserve(
+                                name, 1, limit=ADAPTIVE_RATE_LIMIT, window_seconds=60
+                            )
+                            self.assertTrue(allowed)
+                        # This request finishes in the next window.
+                        clock.return_value = 120.0
+                        return verify_secret(secret, digest)
+
+                with (
+                    mock.patch.object(rate_counters.time, "time", return_value=119.0) as clock,
+                    mock.patch.object(authentication, "verify_secret", side_effect=cross_window),
+                ):
+                    self.assertEqual(self.get().status_code, 200)
+                with mock.patch.object(rate_counters.time, "time", return_value=120.0):
+                    _, allowed = rate_counters.reserve(
+                        name, 1, limit=ADAPTIVE_RATE_LIMIT, window_seconds=60
+                    )
+                    self.assertFalse(allowed)
+                with mock.patch.object(rate_counters.time, "time", return_value=119.0):
+                    total, allowed = rate_counters.reserve(
+                        name, 1, limit=ADAPTIVE_RATE_LIMIT, window_seconds=60
+                    )
+                    self.assertEqual((total, allowed), (1, True))
+
+    def test_cache_failure_after_verification_falls_back_only_for_admission(self) -> None:
+        original_backend = rate_counters._backend
+        backend_calls = 0
+
+        def fail_after_check():
+            nonlocal backend_calls
+            backend_calls += 1
+            if backend_calls > 1:
+                raise rate_counters.CounterUnavailable("cache became unavailable")
+            return original_backend()
+
+        with (
+            mock.patch.object(rate_counters, "_backend", side_effect=fail_after_check),
+            mock.patch.object(authentication, "verify_secret", wraps=verify_secret) as digest,
+            mock.patch.object(authentication, "verify_with_adaptive_limit") as durable_adaptive,
+        ):
+            self.assertEqual(self.get().status_code, 200)
+        digest.assert_called_once()
+        durable_adaptive.assert_not_called()
+        self.assertTrue(
+            APIRateAdmission.objects.filter(principal=self.human, cost_class="read").exists()
+        )
+
+    def test_usage_stamp_preserves_wal_position_of_business_writes(self) -> None:
+        wrote_token = db_router._wrote_in_request.set(True)
+        lsn_token = db_router._committed_lsn.set("1/A")
+        try:
+            with connection.execute_wrapper(db_router._mark_writes):
+                self.assertTrue(note_credential_used(self.credential))
+            self.assertTrue(db_router.request_has_written())
+            self.assertEqual(db_router._committed_lsn.get(), "1/A")
+        finally:
+            db_router._committed_lsn.reset(lsn_token)
+            db_router._wrote_in_request.reset(wrote_token)
 
     def test_denied_403_and_405_do_not_burn_rate_budget_and_command_429_still_audits(self) -> None:
         with stub_management_redis() as redis_client:

@@ -268,6 +268,7 @@ def _authenticate_core(
     )
 
     outcome: AdmissionOutcome = CapabilityAdmission.DEFERRED
+    verified = None
     try:
         check = rate_counters.check_auth_and_admit(
             credential_id=credential.pk,
@@ -304,6 +305,7 @@ def _authenticate_core(
                     secret_digest=credential.secret_digest,
                     secret=parsed.secret,
                     adaptive_name=adaptive_name,
+                    adaptive_bucket=check.bucket,
                     admit_name=admit_name if cold_inline_admit else None,
                     admit_cost=admit_cost if cold_inline_admit else 0,
                     admit_limit=admit_limit if cold_inline_admit else 0,
@@ -318,13 +320,16 @@ def _authenticate_core(
                         else AdmitRateLimited(retry_after=rate_counters.window(seconds)[1])
                     )
     except rate_counters.CounterUnavailable:
-        try:
-            verified = verify_with_adaptive_limit(
-                prefix=parsed.prefix,
-                verifier=lambda: verify_secret(parsed.secret, credential.secret_digest),
-            )
-        except (RateLimitExceeded, RateLimitUnavailable) as error:
-            _raise_rate(error)
+        # A failed finish does not undo a successful digest check that ran
+        # under an adaptive reservation. Only admission still needs fallback.
+        if verified is None:
+            try:
+                verified = verify_with_adaptive_limit(
+                    prefix=parsed.prefix,
+                    verifier=lambda: verify_secret(parsed.secret, credential.secret_digest),
+                )
+            except (RateLimitExceeded, RateLimitUnavailable) as error:
+                _raise_rate(error)
         outcome = CapabilityAdmission.DEFERRED
 
     if not verified:

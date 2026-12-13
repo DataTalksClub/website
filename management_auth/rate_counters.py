@@ -56,20 +56,29 @@ _UNUSED_KEY = "unused:0"
 _OUTAGE_BACKOFF_SECONDS = 30.0
 _unavailable_until = 0.0
 
-_RESERVE_COUNTER_SCRIPT = """
-local raw = redis.call('GET', KEYS[1])
-local current = tonumber(raw or '0')
-local amount = tonumber(ARGV[1])
-local limit = tonumber(ARGV[3])
-if limit > 0 and (current + amount) > limit then
-  return {current + amount, 0}
+_RESERVE_COUNTER_FUNCTION = """
+local function reserve(key, amount, ttl, limit)
+  local raw = redis.call('GET', key)
+  local total = tonumber(raw or '0') + amount
+  if limit > 0 and total > limit then
+    return total, 0
+  end
+  if raw then
+    redis.call('INCRBY', key, amount)
+  else
+    redis.call('SET', key, total, 'EX', ttl)
+  end
+  return total, 1
 end
-local total = redis.call('INCRBY', KEYS[1], amount)
-if not raw then
-  redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))
-end
-return {total, 1}
 """
+
+_RESERVE_COUNTER_SCRIPT = (
+    _RESERVE_COUNTER_FUNCTION
+    + """
+local total, allowed = reserve(KEYS[1], tonumber(ARGV[1]), tonumber(ARGV[2]), tonumber(ARGV[3]))
+return {total, allowed}
+"""
+)
 
 _DECR_COUNTER_SCRIPT = """
 if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -78,61 +87,41 @@ end
 return 0
 """
 
-_AUTH_CHECK_SCRIPT = """
+_AUTH_CHECK_SCRIPT = (
+    _RESERVE_COUNTER_FUNCTION
+    + """
 if redis.call('GET', KEYS[1]) == '1' then
   if tonumber(ARGV[3]) == 1 then
-    local cost = tonumber(ARGV[4])
-    local limit = tonumber(ARGV[6])
-    local raw = redis.call('GET', KEYS[3])
-    local current = tonumber(raw or '0')
-    if (current + cost) > limit then
-      return {3, current + cost, 0}
-    end
-    local total = redis.call('INCRBY', KEYS[3], cost)
-    if not raw then
-      redis.call('EXPIRE', KEYS[3], tonumber(ARGV[5]))
+    local total, allowed = reserve(KEYS[3], tonumber(ARGV[4]), tonumber(ARGV[1]), tonumber(ARGV[5]))
+    if allowed == 0 then
+      return {3, total, 0}
     end
     return {2, total, 1}
   end
   return {2, 0, 0}
 end
-local adapt_limit = tonumber(ARGV[2])
-local adapt_raw = redis.call('GET', KEYS[2])
-local adapt_cur = tonumber(adapt_raw or '0')
-if (adapt_cur + 1) > adapt_limit then
-  return {5, adapt_cur + 1, 0}
-end
-local failures = redis.call('INCRBY', KEYS[2], 1)
-if not adapt_raw then
-  redis.call('EXPIRE', KEYS[2], tonumber(ARGV[1]))
+local failures, allowed = reserve(KEYS[2], 1, tonumber(ARGV[1]), tonumber(ARGV[2]))
+if allowed == 0 then
+  return {5, failures, 0}
 end
 return {4, failures, 0}
 """
+)
 
-_AUTH_FINISH_SCRIPT = """
-if redis.call('EXISTS', KEYS[1]) == 1 then
-  local cur = tonumber(redis.call('GET', KEYS[1]) or '0')
-  if cur > 0 then
-    redis.call('DECRBY', KEYS[1], 1)
-  end
+_AUTH_FINISH_SCRIPT = (
+    _RESERVE_COUNTER_FUNCTION
+    + """
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then
+  redis.call('DECRBY', KEYS[1], 1)
 end
 redis.call('SET', KEYS[2], 1, 'EX', tonumber(ARGV[1]))
 if tonumber(ARGV[2]) == 1 then
-  local cost = tonumber(ARGV[3])
-  local limit = tonumber(ARGV[5])
-  local raw = redis.call('GET', KEYS[3])
-  local current = tonumber(raw or '0')
-  if (current + cost) > limit then
-    return {0, current + cost}
-  end
-  local total = redis.call('INCRBY', KEYS[3], cost)
-  if not raw then
-    redis.call('EXPIRE', KEYS[3], tonumber(ARGV[4]))
-  end
-  return {1, total}
+  local total, allowed = reserve(KEYS[3], tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5]))
+  return {allowed, total}
 end
 return {1, 0}
 """
+)
 
 
 class CounterUnavailable(RuntimeError):
@@ -151,6 +140,7 @@ class AuthCheckResult:
     status: AuthCheckStatus
     total: int
     admitted: bool
+    bucket: int
 
 
 def _backend() -> Any:
@@ -417,13 +407,13 @@ def check_auth_and_admit(
                 int(adaptive_limit),
                 1 if do_admit else 0,
                 int(admit_cost),
-                int(ttl),
                 int(admit_limit),
             )
             return AuthCheckResult(
                 status=AuthCheckStatus(int(result[0])),
                 total=int(result[1]),
                 admitted=bool(int(result[2])),
+                bucket=bucket,
             )
         if backend.get(verified_k) == 1:
             if do_admit:
@@ -435,9 +425,11 @@ def check_auth_and_admit(
                     limit=admit_limit,
                 )
                 if not admitted:
-                    return AuthCheckResult(AuthCheckStatus.VERIFIED_ADMIT_LIMITED, total, False)
-                return AuthCheckResult(AuthCheckStatus.VERIFIED, total, True)
-            return AuthCheckResult(AuthCheckStatus.VERIFIED, 0, False)
+                    return AuthCheckResult(
+                        AuthCheckStatus.VERIFIED_ADMIT_LIMITED, total, False, bucket
+                    )
+                return AuthCheckResult(AuthCheckStatus.VERIFIED, total, True, bucket)
+            return AuthCheckResult(AuthCheckStatus.VERIFIED, 0, False, bucket)
         failures, allowed = _locmem_reserve(
             backend,
             adaptive_k,
@@ -446,8 +438,8 @@ def check_auth_and_admit(
             limit=adaptive_limit,
         )
         if not allowed:
-            return AuthCheckResult(AuthCheckStatus.ADAPTIVE_LIMITED, failures, False)
-        return AuthCheckResult(AuthCheckStatus.NEED_VERIFY, failures, False)
+            return AuthCheckResult(AuthCheckStatus.ADAPTIVE_LIMITED, failures, False, bucket)
+        return AuthCheckResult(AuthCheckStatus.NEED_VERIFY, failures, False, bucket)
     except CounterUnavailable:
         raise
     except Exception as error:
@@ -460,18 +452,22 @@ def finish_verified_and_admit(
     secret_digest: str,
     secret: str,
     adaptive_name: str,
+    adaptive_bucket: int,
     admit_name: str | None = None,
     admit_cost: int = 0,
     admit_limit: int = 0,
     window_seconds: int = 60,
     now: float | None = None,
 ) -> tuple[bool, int]:
-    """Refund the adaptive slot, remember verified secret, and admit in 1 ``EVAL``."""
+    """Refund the original adaptive slot and admit in the current window.
+
+    Secret verification can run across a window boundary.
+    """
 
     backend = _backend()
     bucket, _ = window(window_seconds, now)
     ttl = window_seconds + 5
-    adaptive_k = _counter_key(adaptive_name, bucket)
+    adaptive_k = _counter_key(adaptive_name, adaptive_bucket)
     verified_k = _verified_key(
         credential_id=credential_id,
         secret_digest=secret_digest,
