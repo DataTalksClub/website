@@ -47,6 +47,7 @@ from .admin_services import (
     upload_event_banner,
 )
 from .identity import decode_event_tags
+from .picture_downloads import download_picture_record, picture_events, render_download
 
 DOWNLOAD_FORMATS: dict[str, str] = {
     "meetup": "card",
@@ -154,8 +155,8 @@ def download_event_picture(
             status=400,
             code="unknown_picture_format",
         )
-    event = _resolve_event(target)
-    record = published_picture_record(event.content_id)
+    event = _resolve_event(target, queryset=picture_events())
+    record = download_picture_record(event)
     if record is None:
         raise EventAdminError(
             "Only a published event has a picture to render; publish it first.",
@@ -163,10 +164,9 @@ def download_event_picture(
             code="event_not_published",
         )
     try:
-        pictures = render(event_spec(record), [variant])
+        image = render_download(event_spec(record), variant)
     except BannerGeneratorError as exc:
         raise EventAdminError(str(exc), status=502, code=exc.code) from exc
-    image = pictures[variant]
     record_audit_event(
         action="events.pictures.downloaded",
         target_type=EVENT_AUDIT_TARGET_TYPE,
@@ -259,7 +259,7 @@ def download_draft_episode_picture(
             code="episode_published",
         )
     try:
-        recording = _resolve_event(event_ref)
+        recording = _resolve_event(event_ref, queryset=picture_events())
     except EventAdminError as exc:
         raise EpisodePictureError(str(exc), status=exc.status, code=exc.code) from exc
     event_type, tagged_season, tagged_episode = decode_event_tags(recording.tags)
@@ -278,7 +278,7 @@ def download_draft_episode_picture(
             status=409,
             code="episode_mismatch",
         )
-    record = published_picture_record(recording.content_id)
+    record = download_picture_record(recording)
     if record is None:
         raise EpisodePictureError(
             f"Event {recording.public_id} is not published, so it has no verified "
@@ -294,10 +294,9 @@ def download_draft_episode_picture(
             code="draft_metadata_incomplete",
         )
     try:
-        pictures = render(spec, [variant])
+        image = render_download(spec, variant)
     except BannerGeneratorError as exc:
         raise EpisodePictureError(str(exc), status=502, code=exc.code) from exc
-    image = pictures[variant]
     canvas = EPISODE_VARIANTS[variant]
     record_audit_event(
         action=DRAFT_EPISODE_AUDIT_ACTION,
