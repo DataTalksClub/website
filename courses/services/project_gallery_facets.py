@@ -119,6 +119,15 @@ def _row_matches(param: str, value: str, key: str, row_value: str) -> bool:
     return key == param and row_value == value
 
 
+def facet_row_pair(param: str, value: str) -> tuple[str, str]:
+    """The one ``(key, value)`` facet row a selected filter matches (``_row_matches``)."""
+
+    if param == "practice":
+        wanted = dict((name, practice) for name, practice, _label in PRACTICES).get(value, "")
+        return wanted, vocab.TRUE
+    return param, value
+
+
 def keys_matching_rows(
     selected: dict[str, str], rows_by_key: dict[str, tuple[tuple[int, str, str], ...]]
 ) -> set[str]:

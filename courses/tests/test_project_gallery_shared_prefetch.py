@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pickle
 import re
+from array import array
 from typing import Any
 from unittest import mock
 
@@ -29,9 +30,13 @@ from core.request_cache import bind_request_memo, reset_request_memo
 from core.shared_public_cache import _backend as shared_backend
 from core.shared_public_cache import _manifest_key, shared_public_value
 from core.views import PRODUCTION_ROBOTS_BODY
+from courses.models import ProjectSubmission
+from courses.models.project import RepoStatus
+from courses.models.project_repo_enrichment import ProjectRepoEnrichment, ProjectRepoFacet
 from courses.tests.test_site_project_gallery_query_budget import GalleryDatasetTestBase
+from courses.views import site_project_gallery
 from courses.views.project_gallery_groups import paginate_submissions, site_project_submissions
-from courses.views.site_project_gallery import _apply_filters
+from courses.views.site_project_gallery import _apply_filters, _course_index
 
 _GALLERY_VALUE_NAMES = (":project-gallery-page:", ":project-list-rows:", ":project-gallery-pks:")
 #: AC: the prefetch read of a gallery page stays under this many bytes.
@@ -312,8 +317,9 @@ class CourseIndexSelectionTests(GalleryDatasetTestBase):
     @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
     def test_a_walk_through_one_course_builds_its_index_once(self) -> None:
         # Every cohort, project, sort and page under a course builds the same
-        # index once; a selection's few-KB result is written once and read by
-        # its other pages, so a page never unpickles the whole index.
+        # index once, and every selection is cut from it per request: the
+        # packed index is small enough that no per-selection value is stored
+        # (intake f1569b00), so a new selection never reads anything else.
         reset_page_cache_state()
         self.addCleanup(reset_page_cache_state)
         base = reverse("all_projects")
@@ -334,12 +340,9 @@ class CourseIndexSelectionTests(GalleryDatasetTestBase):
             key for key in recording.stored_keys if ":project-gallery-course-index:" in key
         ]
         self.assertEqual(len(index_writes), 1, index_writes)
-        selection_writes = [
-            key for key in recording.stored_keys if ":project-gallery-selection:" in key
-        ]
-        # Four distinct selections; ``page=2`` reuses the first one's result.
-        self.assertEqual(len(selection_writes), 4, selection_writes)
         for name in (
+            ":project-gallery-selection:",
+            ":project-gallery-course-meta:",
             ":project-gallery-pks:",
             ":project-gallery-facet-options:",
             ":project-gallery-page:",
@@ -448,3 +451,312 @@ class GalleryRobotsTests(TestCase):
                     "/courses/de-zoomcamp/2025/project/capstone/list",
                 ):
                     self.assertFalse(_disallowed(rules, url), url)
+
+
+# A picked course's gallery index is packed and read in one batch (intake f1569b00).
+#
+# Production, 12 Dec 2026: ``/courses/projects`` was the slowest anonymous
+# route outside the job board.  Every slow trace was a filtered or paginated
+# page-cache miss that read 366-439 KB of shared values (``spc_bytes``) in 7-13
+# Redis round trips: the course's meta, the path manifest, a selection batch,
+# the selection again and -- for a selection nobody had read that hour -- the
+# course's whole row index, ``(pk, cohort, project, passed, repo_gone,
+# project_key)`` tuples beside a project-key to facet-rows map.
+#
+# The index is now columns in one compressed blob (primary keys, codes, flags,
+# facet groups and a bitset per facet value), every selection is cut from it
+# per request, and the request's shared values are fetched in one batch before
+# the scope check.  These tests pin that a selection lists exactly what the SQL
+# path lists, that the stored index holds no per-row strings, and that a
+# filtered or paginated miss stays within four round trips with no single
+# ``GET``.
+
+#: The backend calls that are one round trip each.
+_ROUND_TRIPS = frozenset(
+    {"get", "get_many", "set", "set_many", "set_many_pickled", "add", "delete", "touch"}
+)
+
+#: Selections under a picked course: cohorts (passed and failed rows),
+#: assignments, hidden repositories, facets (universal, course-only and a
+#: practice), combinations, and pages.
+_COURSE_QUERIES: tuple[dict[str, str], ...] = (
+    {"course": "de-zoomcamp"},
+    {"course": "de-zoomcamp", "page": "2"},
+    {"course": "de-zoomcamp", "cohort": "2025"},
+    {"course": "de-zoomcamp", "cohort": "2025", "page": "2"},
+    {"course": "de-zoomcamp", "cohort": "2024", "project": "capstone"},
+    {"course": "de-zoomcamp", "repos": "available"},
+    {"course": "de-zoomcamp", "cohort": "2025", "repos": "available"},
+    {"course": "de-zoomcamp", "cloud": "gcp"},
+    {"course": "de-zoomcamp", "cloud": "aws"},
+    {"course": "de-zoomcamp", "orchestrator": "airflow"},
+    {"course": "de-zoomcamp", "practice": "docker"},
+    {"course": "de-zoomcamp", "practice": "docker", "cloud": "gcp"},
+    {"course": "de-zoomcamp", "cloud": "azure"},
+    {"course": "de-zoomcamp", "cohort": "2025", "cloud": "gcp", "repos": "available"},
+    {"course": "ml-zoomcamp", "cohort": "2024", "page": "999"},
+    {"course": "ml-zoomcamp", "cloud": "gcp"},
+)
+
+
+class _CountingBackend:
+    """The real shared backend, recording each round trip and the bytes it read."""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.calls: list[str] = []
+        self.read_bytes = 0
+        self.read_keys: list[str] = []
+
+    def __getattr__(self, name: str) -> Any:
+        attribute = getattr(self.real, name)
+        if name not in _ROUND_TRIPS or not callable(attribute):
+            return attribute
+
+        def counted(*args: Any, **kwargs: Any) -> Any:
+            self.calls.append(name)
+            result = attribute(*args, **kwargs)
+            if name == "get_many" and isinstance(result, dict):
+                for key, value in result.items():
+                    if str(key).startswith("anon-page:shared:"):
+                        self.read_keys.append(str(key))
+                        self.read_bytes += len(pickle.dumps(value, pickle.HIGHEST_PROTOCOL))
+            return result
+
+        return counted
+
+
+class PackedGalleryDatasetTestBase(GalleryDatasetTestBase):
+    """The gallery dataset plus failed rows, folders, clone URLs, gone repositories and facets."""
+
+    failed: ProjectSubmission
+    folder: ProjectSubmission
+    clone: ProjectSubmission
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        super().setUpTestData()
+        de_2025 = [
+            submission
+            for submission in cls.submissions
+            if submission.github_link.startswith("https://github.com/de-zoomcamp-2025/")
+        ]
+        project, cohort = de_2025[0].project, de_2025[0].project.course
+        # A failed row (listed only once its cohort is picked), a folder inside
+        # a bigger repository and a clone URL of a faceted repository.
+        cls.failed = cls._submission(
+            project, cohort, "https://github.com/de-zoomcamp-2025/failed-one"
+        )
+        ProjectSubmission.objects.filter(pk=cls.failed.pk).update(passed=False)
+        cls.folder = cls._submission(
+            project, cohort, "https://github.com/learner/course-notes/tree/main/capstone"
+        )
+        cls.clone = cls._submission(
+            project, cohort, "https://github.com/de-zoomcamp-2025/repo-1.git"
+        )
+        # The checker found one repository gone; another one it found available.
+        ProjectSubmission.objects.filter(pk=de_2025[3].pk).update(repo_status=RepoStatus.NOT_FOUND)
+        facets = {
+            "de-zoomcamp-2025/repo-1": [
+                ("cloud", "gcp"),
+                ("has_docker", "true"),
+                ("orchestrator", "airflow"),
+            ],
+            "de-zoomcamp-2025/repo-2": [("cloud", "aws"), ("has_docker", "true")],
+            "de-zoomcamp-2025/repo-3": [("cloud", "gcp")],
+            "de-zoomcamp-2024/repo-4": [("cloud", "gcp"), ("has_docker", "true")],
+            # The folder's own facets; the repository around it carries others.
+            "learner/course-notes/capstone": [("cloud", "gcp"), ("has_docker", "true")],
+            "learner/course-notes": [("cloud", "aws")],
+            "ml-zoomcamp-2025/repo-0": [("cloud", "gcp")],
+        }
+        for repo, rows in facets.items():
+            enrichment, _created = ProjectRepoEnrichment.objects.get_or_create(
+                repo_lower=repo, defaults={"repo": repo, "confidence": "high"}
+            )
+            for key, value in rows:
+                ProjectRepoFacet.objects.create(
+                    enrichment=enrichment, key=key, value=value, confidence="high"
+                )
+
+    def setUp(self) -> None:
+        super().setUp()
+        reset_page_cache_state()
+
+    def tearDown(self) -> None:
+        reset_page_cache_state()
+        super().tearDown()
+
+
+class PackedIndexSelectionTests(PackedGalleryDatasetTestBase):
+    """Every selection cut from the packed index lists what the SQL path lists."""
+
+    def _reference(self, base: str, query: dict[str, str]):
+        # The query path: no index, so the selection is ordered and facet-matched in SQL.
+        with (
+            mock.patch.object(site_project_gallery, "_course_index", return_value=None),
+            mock.patch.object(site_project_gallery, "_check_scope_query"),
+        ):
+            return self.client.get(base, query)
+
+    def test_selections_match_the_query_path(self) -> None:
+        base = reverse("all_projects")
+        listed_any_facet = False
+        for query in _COURSE_QUERIES:
+            with self.subTest(query=query):
+                indexed = self.client.get(base, query)
+                reference = self._reference(base, query)
+                self.assertEqual(indexed.status_code, 200)
+                self.assertEqual(reference.status_code, 200)
+                self.assertEqual(
+                    [row.pk for row in indexed.context["submissions"]],
+                    [row.pk for row in reference.context["submissions"]],
+                )
+                self.assertEqual(
+                    indexed.context["gallery_total"], reference.context["gallery_total"]
+                )
+                self.assertEqual(
+                    indexed.context["submissions_page"].number,
+                    reference.context["submissions_page"].number,
+                )
+                self.assertEqual(indexed.content, reference.content)
+                if any(
+                    key not in {"course", "cohort", "project", "page", "repos"} for key in query
+                ):
+                    listed_any_facet |= bool(indexed.context["gallery_total"])
+        self.assertTrue(listed_any_facet, "the facet selections must list some rows")
+
+    def test_a_picked_cohort_lists_failed_rows_and_a_folder_keeps_its_own_facets(self) -> None:
+        base = reverse("all_projects")
+        cohort = self.client.get(base, {"course": "de-zoomcamp", "cohort": "2025"})
+        wider = self.client.get(base, {"course": "de-zoomcamp"})
+        self.assertIn(
+            self.failed.pk, self._all_pks(base, {"course": "de-zoomcamp", "cohort": "2025"})
+        )
+        self.assertNotIn(self.failed.pk, self._all_pks(base, {"course": "de-zoomcamp"}))
+        self.assertGreater(cohort.context["gallery_total"], 0)
+        self.assertGreater(wider.context["gallery_total"], 0)
+        # The folder carries gcp itself; the repository around it (aws) does not count.
+        self.assertIn(
+            self.folder.pk, self._all_pks(base, {"course": "de-zoomcamp", "cloud": "gcp"})
+        )
+        self.assertNotIn(
+            self.folder.pk, self._all_pks(base, {"course": "de-zoomcamp", "cloud": "aws"})
+        )
+        # A clone URL names the same repository as its page URL.
+        self.assertIn(
+            self.clone.pk, self._all_pks(base, {"course": "de-zoomcamp", "orchestrator": "airflow"})
+        )
+
+    def _all_pks(self, base: str, query: dict[str, str]) -> list[int]:
+        pks: list[int] = []
+        page = 1
+        while True:
+            response = self.client.get(base, {**query, "page": str(page)})
+            pks += [row.pk for row in response.context["submissions"]]
+            if not response.context["submissions_page"].has_next():
+                return pks
+            page += 1
+
+    def test_the_index_packs_its_rows_without_per_row_strings(self) -> None:
+        index = _course_index("de-zoomcamp")
+        assert index is not None
+        table = index.table()
+        pks, _cohorts, cohort_codes, _projects, project_codes, flags, groups, pairs, postings = (
+            table
+        )
+        rows = ProjectSubmission.objects.filter(project__course__course__slug="de-zoomcamp").count()
+        self.assertEqual(len(pks), rows)
+        for column in (pks, cohort_codes, project_codes, groups):
+            self.assertIsInstance(column, array)
+        self.assertIsInstance(flags, bytes)
+        self.assertTrue(all(isinstance(bits, bytes) for bits in postings))
+        self.assertIn(("cloud", "gcp"), pairs)
+        stored = pickle.dumps(index, pickle.HIGHEST_PROTOCOL)
+        # No repository, folder or facet text per row: only codes and bitsets.
+        self.assertNotIn(b"repo-1", stored)
+        self.assertNotIn(b"course-notes", stored)
+        # A few bytes per row once packed; the tuples it replaces took ~150.
+        self.assertLess(len(stored), 2048 + 16 * rows, len(stored))
+        self.assertEqual(pickle.loads(stored).table(), table)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class GalleryMissRoundTripTests(PackedGalleryDatasetTestBase):
+    """A filtered or paginated miss reads its shared values in one batch."""
+
+    def _miss(self, url: str, query: dict[str, str]) -> tuple[Any, _CountingBackend]:
+        counting = _CountingBackend(shared_backend())
+        with (
+            mock.patch.object(page_cache, "_backend", lambda: counting),
+            mock.patch("core.shared_public_cache._backend", lambda: counting),
+        ):
+            response = self.client.get(url, query)
+        self.assertEqual(response.status_code, 200, query)
+        self.assertEqual(response.wsgi_request.META.get(PAGE_CACHE_ENVIRON_KEY), "miss", query)
+        return response, counting
+
+    def test_new_selections_under_a_read_course_take_three_round_trips(self) -> None:
+        base = reverse("all_projects")
+        self.client.get(base, {"course": "de-zoomcamp"})  # builds the course's index
+        self.client.get(base, {"course": "ml-zoomcamp"})
+        for query in _COURSE_QUERIES[1:]:
+            with self.subTest(query=query):
+                _response, counting = self._miss(base, query)
+                # Page lookup, one batch of every shared value, the page store.
+                self.assertNotIn("get", counting.calls, counting.calls)
+                self.assertLessEqual(len(counting.calls), 3, counting.calls)
+                self.assertFalse(
+                    [key for key in counting.read_keys if ":project-gallery-selection:" in key]
+                )
+
+    def test_a_course_miss_reads_only_its_packed_index_and_small_values(self) -> None:
+        base = reverse("all_projects")
+        self.client.get(base, {"course": "de-zoomcamp"})
+        _response, counting = self._miss(base, {"course": "de-zoomcamp", "cohort": "2024"})
+        index = _course_index("de-zoomcamp")
+        index_bytes = len(pickle.dumps(index, pickle.HIGHEST_PROTOCOL))
+        # The index plus the site's select options and the score map.
+        self.assertLess(counting.read_bytes, index_bytes + 8 * 1024, counting.read_keys)
+        self.assertEqual(
+            len([key for key in counting.read_keys if ":project-gallery-course-index:" in key]), 1
+        )
+
+    def test_unfiltered_pages_take_at_most_three_round_trips(self) -> None:
+        base = reverse("all_projects")
+        self.client.get(base)  # lists the path's constant values in its manifest
+        for query in ({"page": "2"}, {"repos": "available"}, {"repos": "available", "page": "2"}):
+            with self.subTest(query=query):
+                _response, counting = self._miss(base, query)
+                self.assertNotIn("get", counting.calls, counting.calls)
+                self.assertLessEqual(len(counting.calls), 3, counting.calls)
+
+    def test_an_unknown_course_still_404s_and_a_cold_course_stays_within_budget(self) -> None:
+        base = reverse("all_projects")
+        self.assertEqual(self.client.get(base, {"course": "no-such-course"}).status_code, 404)
+        self.client.get(base)
+        # Nothing about this course is shared yet: it builds and stores its
+        # index once, beside the batch, the page lookup and the page store.
+        _response, counting = self._miss(base, {"course": "ml-zoomcamp", "page": "2"})
+        self.assertLessEqual(len(counting.calls), 6, counting.calls)
+
+    def test_signed_in_readers_share_the_page_value_from_the_same_batch(self) -> None:
+        member = get_user_model().objects.create_user(
+            username="packed-gallery-member", email="packed-gallery-member@example.invalid"
+        )
+        self.client.force_login(member)
+        base = reverse("all_projects")
+        query = {"course": "de-zoomcamp", "cohort": "2025", "page": "2"}
+        first = self.client.get(base, query)
+        counting = _CountingBackend(shared_backend())
+        with (
+            mock.patch.object(page_cache, "_backend", lambda: counting),
+            mock.patch("core.shared_public_cache._backend", lambda: counting),
+        ):
+            second = self.client.get(base, query)
+        self.assertEqual(
+            [row.pk for row in first.context["submissions"]],
+            [row.pk for row in second.context["submissions"]],
+        )
+        self.assertNotIn("get", counting.calls, counting.calls)
+        self.assertTrue([key for key in counting.read_keys if ":project-gallery-page:" in key])
