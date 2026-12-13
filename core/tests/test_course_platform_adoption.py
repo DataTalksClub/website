@@ -39,6 +39,7 @@ EXPECTED_COMMANDS = {
     "bootstrap_development_owner": "accounts",
     "check_project_repos": "courses",
     "close_peer_review": "courses",
+    "course_registration_unique_counts": "courses",
     "deactivate_unverified_accounts": "accounts",
     "flag_invalid_project_repositories": "courses",
     "import_development_course_content": "courses",
@@ -59,6 +60,7 @@ EXPECTED_COMMANDS = {
     "send_registration_digest": "courses",
     "set_project_state": "courses",
     "shared_curriculum_inventory": "courses",
+    "transactional_dead_deliveries": "accounts",
     "verify_development_course_content": "courses",
 }
 EXPECTED_APP_MODULES = {

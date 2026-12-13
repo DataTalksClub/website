@@ -1029,6 +1029,8 @@ def _run_quality_task(task: str) -> None:
             DJANGO_CSRF_TRUSTED_ORIGINS="https://example.invalid",
             PUBLIC_MEDIA_STORE_BACKEND="s3",
             PUBLIC_MEDIA_S3_BUCKET="deployment-check-placeholder",
+            AWS_ACCESS_KEY_ID="deployment-check-placeholder",
+            AWS_SECRET_ACCESS_KEY="deployment-check-placeholder",
         )
         try:
             _run(
