@@ -20,6 +20,7 @@ from content.phase1_301_redirects import PHASE1_301_REDIRECTS
 from content_sync import ci_trigger as content_sync_ci_trigger
 from core import public_catalog
 from core import views as core_views
+from core.jobs_ingress import run_job
 from courses import urls as course_urls
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
@@ -360,7 +361,7 @@ urlpatterns = [
     path("api/v1/admin/", include("website.admin_api_urls")),
     path("admin", core_views.management_slash_redirect, name="admin-slash-redirect"),
     *break_glass_admin_patterns,
-    path("internal/jobs/", include("community_base.jobs.urls")),
+    path("internal/jobs/", include(([path("run", run_job, name="run")], "cb_jobs"))),
     path(
         "accounts/continue/",
         explicit_reauthentication,

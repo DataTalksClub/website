@@ -330,7 +330,9 @@ class ReadReplicaMiddleware:
         # sent that visitor's next page views to the remote primary for 5 s
         # (intake fd400b73: a browser timezone the server rejects re-posted
         # on every page view and pinned each following navigation).
-        if wrote:
+        # Relay callbacks have no browser session or read-after-write navigation.
+        # Avoid a primary WAL lookup for a pin cookie Relay will never use.
+        if wrote and request.path_info != "/internal/jobs/run":
             response.set_cookie(
                 READ_YOUR_OWN_WRITES_COOKIE,
                 _cookie_value(committed_lsn or primary_wal_lsn()),

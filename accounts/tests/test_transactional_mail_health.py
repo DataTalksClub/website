@@ -11,6 +11,7 @@ import json
 import uuid
 from datetime import timedelta
 from io import StringIO
+from unittest.mock import call, patch
 
 from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
@@ -129,6 +130,24 @@ class TransactionalMailHealthTests(TestCase):
             self.ops_alerts().last().context_data["alert_kind"],
             health.TRANSACTIONAL_RECOVERY_KIND,
         )
+
+    def test_pending_submit_error_is_counted_once_in_two_queries(self):
+        job = make_failed_job("durable_submit_failed")
+        JobIntent.objects.filter(pk=job.pk).update(status=JobIntent.Status.PENDING)
+        with self.assertNumQueries(2):
+            self.assertEqual(health.transactional_problems(), {"failed_jobs": 1})
+
+    def test_replica_transition_rechecks_the_primary_before_queuing(self):
+        now = timezone.now()
+        with (
+            patch.object(health, "_precheck_db", return_value="replica"),
+            patch.object(health, "transactional_problems", return_value={"failed_jobs": 1}),
+            patch.object(health, "transactional_alert_active", side_effect=[False, True]) as active,
+            patch.object(health, "send_ops_alert") as send,
+        ):
+            health.check_and_alert_transactional(now)
+        self.assertEqual(active.call_args_list, [call(now, using="replica"), call(now)])
+        send.assert_not_called()
 
     def test_ops_alert_mails_themselves_do_not_retrigger(self):
         # An ops-alert delivery that itself went dead must not page ops again.
