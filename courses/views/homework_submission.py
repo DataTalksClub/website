@@ -1,3 +1,4 @@
+from copy import copy
 from dataclasses import dataclass
 from functools import partial
 
@@ -54,20 +55,17 @@ def homework_answers_from_post(request):
 
 
 def homework_submission_for_user(user, course, homework, submission, enrollment=None):
-    if submission:
-        submission.submitted_at = timezone.now()
-        return submission
+    if submission is not None:
+        updated = copy(submission)
+        updated.submitted_at = timezone.now()
+        return updated
 
     if enrollment is None:
         enrollment, _ = enroll_learner(user, course)
-    return Submission.objects.create(
-        homework=homework,
-        student=user,
-        enrollment=enrollment,
-    )
+    return Submission(homework=homework, student=user, enrollment=enrollment)
 
 
-def save_homework_answers(submission, questions, answers_dict):
+def save_homework_answers(submission, questions, answers_dict, *, invalidate_learner=True):
     answers = [
         Answer(
             submission=submission,
@@ -85,10 +83,10 @@ def save_homework_answers(submission, questions, answers_dict):
         unique_fields=["submission", "question"],
         update_fields=["answer_text"],
     )
-    # A ``bulk_create`` sends no signal: bump the submitting learner explicitly.
-    from courses.services.learner_state import bump_learner_state
+    if invalidate_learner:
+        from courses.services.learner_state import bump_learner_state
 
-    bump_learner_state(user_ids=[submission.student_id])
+        bump_learner_state(user_ids=[submission.student_id])
 
 
 def register_homework_submission_callbacks(data, submission):
@@ -113,9 +111,7 @@ def register_homework_submission_callbacks(data, submission):
 
 
 def homework_submission_success_response(request, course, homework):
-    success_message = (
-        "Saved. You can update it at any point before the deadline."
-    )
+    success_message = "Saved. You can update it at any point before the deadline."
     messages.success(
         request,
         success_message,
@@ -139,7 +135,6 @@ def save_homework_submission_data(data):
         data.submission,
         data.enrollment,
     )
-    save_homework_answers(submission, data.questions, answers_dict)
     field_data = HomeworkSubmissionFieldData(
         submission=submission,
         request=data.request,
@@ -152,7 +147,10 @@ def save_homework_submission_data(data):
     # this request, so full_clean's per-key existence queries (three primary
     # round trips) prove nothing; every field value is still validated.
     submission.full_clean(exclude=["homework", "student", "enrollment"])
+    # The enclosing transaction commits the submission and its answer upserts
+    # together, so the submission's post-commit stamp also covers the answers.
     submission.save()
+    save_homework_answers(submission, data.questions, answers_dict, invalidate_learner=False)
     return submission
 
 

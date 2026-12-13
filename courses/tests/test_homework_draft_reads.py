@@ -119,7 +119,11 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
     def test_first_autosave_creates_the_draft_and_a_reload_resumes_it(self) -> None:
         unsaved = self._page_draft()
 
-        saved = self._autosave(unsaved, "forty-two")
+        with CaptureQueriesContext(connection) as captured:
+            saved = self._autosave(unsaved, "forty-two")
+        writes = [sql for sql in _writes(captured) if '"cb_homework_steps_homeworkdraft"' in sql]
+        self.assertEqual(len(writes), 1)
+        self.assertTrue(writes[0].startswith("INSERT"))
 
         self.assertEqual(saved.status_code, 200, saved.content)
         self.assertEqual(saved.json(), {"revision": 1, "saved": True})
@@ -173,10 +177,9 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
             other_tab = self._autosave(tab_b, "other tab")
             same_tab = self._autosave(tab_a, "same tab, stale revision", revision=0)
 
-        # Each first save probes twice: the steady-state lookup that also
-        # skips the submission-answers seeding read, and the creation path's
-        # own lookup inside ``get_or_create``.
-        self.assertEqual(lookup.call_count, 4)
+        # Each request tries one routed draft read. The write-side
+        # get_or_create then sees the existing row on the primary.
+        self.assertEqual(lookup.call_count, 2)
         self.assertEqual(other_tab.status_code, 409)
         self.assertEqual(same_tab.status_code, 409)
         self.assertEqual(HomeworkDraft.objects.filter(user=self.learner).count(), 1)

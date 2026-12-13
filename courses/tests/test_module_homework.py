@@ -240,8 +240,8 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         ):
             self.assertIn(name, settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
 
-    def test_steady_state_autosave_skips_the_submission_answers(self) -> None:
-        """A save onto an existing draft reads no submission answer rows.
+    def test_steady_state_autosave_skips_submission_and_answers(self) -> None:
+        """A save onto an existing draft reads neither submission nor answer rows.
 
         The first write seeds the draft from the submission; every later
         autosave merges into the draft row directly (one SELECT, one UPDATE).
@@ -263,7 +263,7 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(first.status_code, 200, first.content)
         revision = first.json()["revision"]
 
-        with self.assertNumQueries(8):
+        with self.assertNumQueries(7):
             # A reader enrolled in the live cohort answers without the
             # self-paced practice lookup reading their registrations.
             saved = self.client.post(
@@ -328,9 +328,8 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
     def test_submit_reads_questions_once_and_skips_render_sections(self) -> None:
         """The form POST redirects, so it never renders the instruction sections.
 
-        The public questions and the full rows are each read once (the submit
-        reuses the rows already in hand instead of reading the homework's
-        questions a second time).
+        The submit reads the full questions once and updates the draft once
+        even when the form includes multiple answers.
         """
 
         page = self.client.get(self.homework_page())
@@ -355,11 +354,33 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
 
         self.assertEqual(response.status_code, 302)
         sections.assert_not_called()
+        queries = _app_queries(captured)
+        self.assertEqual(_reads_of(queries, "courses_question"), 1, queries)
         self.assertEqual(
-            _reads_of(_app_queries(captured), "courses_question"),
-            2,
-            [query["sql"][:160] for query in captured],
+            sum(sql.startswith('UPDATE "cb_homework_steps_homeworkdraft"') for sql in queries),
+            1,
+            queries,
         )
+
+    def test_invalid_module_form_keeps_the_earlier_valid_answer(self) -> None:
+        draft = self.client.get(self.homework_page()).context["embedded_draft"]
+        response = self.client.post(
+            self.homework_page(),
+            {
+                "draft_token": str(draft.token),
+                "intent": "submit",
+                f"present-{self.key(self.choice)}": "1",
+                f"answer-{self.key(self.choice)}": "2",
+                f"present-{self.key(self.free_form)}": "1",
+                f"answer-{self.key(self.free_form)}": "x" * 10001,
+            },
+        )
+
+        self.assertRedirects(response, self.homework_page(), fetch_redirect_response=False)
+        self.assertFalse(Submission.objects.exists())
+        saved = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(saved.revision, 1)
+        self.assertEqual(saved.answers, {self.key(self.choice): "2", self.key(self.free_form): ""})
 
     def test_submitted_homework_page_computes_no_rail_state(self) -> None:
         """The homework page's own rail row carries no learner status.
