@@ -1248,3 +1248,40 @@ class AboutYouPageTests(TestCase):
             self.assertEqual(miss_response.status_code, 200)
             default_get_many = [c for c in miss_cc.calls if c == "default.get_many"]
             self.assertEqual(len(default_get_many), 1, miss_cc)
+
+    def test_unconfirmed_registration_preserves_email_and_resend_token(self):
+        """Unconfirmed registrations keep email_normalized and a valid resend token."""
+        import re
+
+        from courses.models.cohort import CourseRegistration
+        from courses.registration_confirmation import managed_registration
+
+        family = make_family("unconfirmed-course", "Unconfirmed Course")
+        cohort = make_cohort(family, 2026)
+        Enrollment.objects.create(student=self.member, course=cohort)
+        campaign = RegistrationCampaign.objects.create(
+            slug="unconfirmed-member-home-test",
+            title="Unconfirmed Course",
+            current_course=cohort,
+        )
+        reg = CourseRegistration.objects.create(
+            campaign=campaign,
+            course=cohort,
+            user=self.member,
+            email=self.member.email,
+            email_normalized=self.member.email,
+            email_confirmed=False,
+        )
+
+        self.client.force_login(self.member)
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+        self.assertIn(f"{self.member.email} — Unconfirmed", body)
+
+        match = re.search(r'<input type="hidden" name="token" value="([^"]+)">', body)
+        assert match is not None, "Expected confirmation management token in rendered home"
+        resolved = managed_registration(CourseRegistration, match.group(1))
+        assert resolved is not None
+        self.assertEqual(resolved.pk, reg.pk)
+        self.assertEqual(resolved.email_normalized, self.member.email)
