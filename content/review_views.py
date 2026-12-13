@@ -102,6 +102,9 @@ def _render(
 
 @require_safe
 def docs_home(request: HttpRequest) -> HttpResponse:
+    from content.public_prefetch import prefetch_public_stamps
+
+    prefetch_public_stamps()
     document = published_docs_page(DOCS_ROOT_PATH)
     if document is None:
         raise Http404("Documentation home is unavailable.")
@@ -207,6 +210,9 @@ def _docs_detail_context(
 
 @require_safe
 def docs_page(request: HttpRequest, doc_path: str) -> HttpResponse:
+    from content.public_prefetch import prefetch_public_stamps
+
+    prefetch_public_stamps()
     public_path = f"/docs/{doc_path.lstrip('/')}"
     if not public_path.endswith("/"):
         public_path += "/"

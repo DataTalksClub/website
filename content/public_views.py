@@ -131,6 +131,7 @@ from .podcast_hub import (
     transcript_minutes,
 )
 from .podcast_routes import podcast_season_canonical_path
+from .public_prefetch import prefetch_public_stamps
 from .public_query import selector_query
 from .review_views import SLACK_PUBLIC_PATH
 from .sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
@@ -559,6 +560,7 @@ def events_past(request: HttpRequest) -> HttpResponse:
     event still appears exactly once.
     """
 
+    prefetch_public_stamps()
     groups = event_groups()
     pagination = paginate_public_request(
         request,
@@ -594,6 +596,7 @@ def _render_events(
     pagination: PublicPagination | None,
     groups: EventGroups | None = None,
 ) -> HttpResponse:
+    prefetch_public_stamps()
     if groups is None:
         groups = event_groups()
     upcoming_groups = groups.upcoming_groups or event_date_groups(list(groups.upcoming))
@@ -856,6 +859,13 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         return permanent_public_redirect(request, target=merged_path)
     if redirect_path is not None:
         return permanent_public_redirect(request, target=redirect_path)
+    # Batch the stamps into one round trip before any catalogue / event read
+    # (``content.public_prefetch``).  The page's shared-public values ride the
+    # page manifest's own batching (``core.shared_public_cache``); an explicit
+    # ``prefetch_shared_public_many`` here would only duplicate that fetch --
+    # ``shared_public_value`` consults the batch memo solely for
+    # ``prefetch=False`` values, of which this page reads exactly one.
+    prefetch_public_stamps()
     # An event that is over reads its record, composed parts and Q&A link from
     # the shared cache (``content.event_page_values``, intake fa3ac061); one
     # that is ahead or under way composes them per request as before.
@@ -2021,6 +2031,7 @@ def collection_hub(request: HttpRequest, *, collection: str) -> HttpResponse:
     path and which words.
     """
 
+    prefetch_public_stamps()
     heading, base_path, catalogue_label, description, hub_records = COLLECTION_HUBS[collection]
     pagination = paginate_public_request(
         request,
@@ -2155,6 +2166,7 @@ def _hub_platform_links() -> tuple[PlatformLink, ...]:
 
 @require_safe
 def article_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    prefetch_public_stamps()
     article = catalogue.article(slug)
     if article is None:
         return _retired_address_redirect(
@@ -2634,6 +2646,7 @@ def book_dated_redirect(request: HttpRequest, source_slug: str) -> HttpResponse:
 
 @require_safe
 def book_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    prefetch_public_stamps()
     book = catalogue.book_at(f"/books/{slug}.html")
     if book is None:
         return _retired_address_redirect(request, legacy_redirects.book_target(slug, _book_path_at))
@@ -2740,12 +2753,15 @@ def _person_portrait_bytes(person: dict[str, Any]) -> bytes | None:
 
 @require_safe
 def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    prefetch_public_stamps()
     person = catalogue.person(slug)
     if person is None:
         return _retired_address_redirect(
             request, legacy_redirects.person_target(slug, _person_path)
         )
-    profile = person_view(person)
+    from content.person_content import shared_person_view
+
+    profile = shared_person_view(person, slug)
     person_trail = trail(("People", "/people"), (person["title"], person["public_path"]))
     if person.get("seo_title"):
         seo_title = person["seo_title"]
@@ -2805,6 +2821,7 @@ def wiki_hub(request: HttpRequest) -> HttpResponse:
 
     if request.method not in {"GET", "HEAD"}:
         return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
+    prefetch_public_stamps()
     query = request.GET.get("q", "").strip()[:200]
     if query:
         response = HttpResponseRedirect(f"/wiki/search?{urlencode({'q': query})}")
@@ -2853,6 +2870,7 @@ def _topic_guides(topics: tuple[Any, ...], *, strongest: int = 3, limit: int = 3
 
 @require_safe
 def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    prefetch_public_stamps()
     page = wiki_reader.wiki_page(slug)
     if page is None:
         raise Http404

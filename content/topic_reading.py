@@ -40,20 +40,37 @@ def _title_key(title: str) -> str:
     return " ".join(title.split()).casefold()
 
 
+_event_title_index_cache: tuple[Any, dict[str, str]] | None = None
+
+
 def _event_paths_by_title(titles: Iterable[str]) -> list[str]:
     """The public paths of the published events with these titles.
 
     A wiki page's body names an event by its title only (the wiki source has no
     link for it), so the card is found by the title the event publishes.
+    The title index is cached on the grouped events tuple identity (and memoized
+    per request), so every card on a page shares one pass over the archive.
     """
+
+    from core.request_cache import memoized
 
     wanted = [_title_key(title) for title in titles if title]
     if not wanted:
         return []
-    groups = event_groups()
-    by_title: dict[str, str] = {}
-    for event in (*groups.upcoming, *groups.recent):
-        by_title.setdefault(_title_key(str(event.get("title", ""))), event["public_path"])
+
+    def build() -> dict[str, str]:
+        global _event_title_index_cache
+        groups = event_groups()
+        cached = _event_title_index_cache
+        if cached is not None and cached[0] is groups:
+            return cached[1]
+        by_title: dict[str, str] = {}
+        for event in (*groups.upcoming, *groups.recent):
+            by_title.setdefault(_title_key(str(event.get("title", ""))), event["public_path"])
+        _event_title_index_cache = (groups, by_title)
+        return by_title
+
+    by_title = memoized("content.topic_reading.event_paths_by_title", build)
     return [by_title[key] for key in wanted if key in by_title]
 
 

@@ -35,10 +35,20 @@ from django.utils.html import escape
 from django.utils.safestring import mark_safe
 
 from core.templatetags.public import public_text
+from core.ttl_cache import SharedTTLCache
 
 from . import catalogue
 
 logger = logging.getLogger(__name__)
+
+#: Cross-worker cache for the wiki fallback people index (every credited name).
+#: Keyed by the stamps of the sources it derives from, so a sync or an event
+#: write rebuilds it once for all workers instead of once per wiki render.
+_WIKI_PEOPLE_CACHE: SharedTTLCache[Any, Any] = SharedTTLCache(
+    "wiki-person-links",
+    ttl_seconds=600.0,
+    invalidated_by_apps=frozenset({"content", "cb_content_sync", "cb_events", "events"}),
+)
 
 NEW_TAB_SUFFIX = '<span class="sr-only"> (opens in a new tab)</span>'
 
@@ -82,12 +92,22 @@ def _person(path: str = "", key: str = "") -> tuple[str, str] | None:
     return name, public_path
 
 
+_podcasts_by_path_cache: tuple[Any, dict[str, Mapping[str, Any]]] | None = None
+
+
 def _podcasts_by_path() -> dict[str, Mapping[str, Any]]:
-    return {
-        str(record["public_path"]): record
-        for record in catalogue.podcasts()
-        if record.get("public_path")
+    """Podcast records by public path, cached on the catalogue tuple identity."""
+
+    global _podcasts_by_path_cache
+    records = catalogue.podcasts()
+    cached = _podcasts_by_path_cache
+    if cached is not None and cached[0] is records:
+        return cached[1]
+    index: dict[str, Mapping[str, Any]] = {
+        str(record["public_path"]): record for record in records if record.get("public_path")
     }
+    _podcasts_by_path_cache = (records, index)
+    return index
 
 
 def _episode_guests(record: Mapping[str, Any]) -> Iterable[tuple[str, str] | None]:
@@ -135,9 +155,27 @@ def structured_people(record: Mapping[str, Any]) -> dict[str, str]:
     return _unambiguous(found)
 
 
-def credited_people() -> dict[str, str]:
-    """Full name -> profile path for everyone with >=1 published episode or event."""
+def _credited_stamps() -> tuple[Any, Any, Any]:
+    """Stamps the fallback index derives from (catalogue + events)."""
 
+    try:
+        editorial = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+    except Exception:
+        editorial = (0, "")
+    try:
+        people = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    except Exception:
+        people = (0, "")
+    try:
+        from events.queries import _published_records_stamp
+
+        events_stamp = _published_records_stamp()
+    except Exception:
+        events_stamp = ((0, ""),)
+    return (editorial, people, events_stamp)
+
+
+def _build_credited() -> dict[str, str]:
     from events.queries import published_event_records
 
     found: list[tuple[str, str] | None] = []
@@ -146,6 +184,19 @@ def credited_people() -> dict[str, str]:
     for event in published_event_records():
         found.extend(_event_speakers(event))
     return _unambiguous(found)
+
+
+def credited_people() -> dict[str, str]:
+    """Full name -> profile path for everyone with >=1 published episode or event."""
+
+    from core.request_cache import memoized
+
+    def read() -> dict[str, str]:
+        stamps = _credited_stamps()
+        return _WIKI_PEOPLE_CACHE.get_or_compute(("credited", stamps), _build_credited)
+
+    # Once per request; across requests the shared entry serves every worker.
+    return memoized("content.wiki_person_links.credited_people", read)
 
 
 def _unambiguous(found: Iterable[tuple[str, str] | None]) -> dict[str, str]:
@@ -260,8 +311,31 @@ def wiki_person_links(
 ) -> WikiPersonLinks:
     """Link the people ``record``'s body and closing blocks name (see module doc)."""
 
-    structured = structured_people(record)
-    fallback = {name: path for name, path in credited_people().items() if name not in structured}
+    # Both layers in one shared-cache round trip (``get_many_or_compute``):
+    # the page's own structured names and the global fallback index.
+    stamps = _credited_stamps()
+    slug = str(record.get("slug") or "")
+    structured_key = ("structured", slug, stamps)
+    credited_key = ("credited", stamps)
+    try:
+        fetched = _WIKI_PEOPLE_CACHE.get_many_or_compute(
+            {structured_key: lambda: structured_people(record), credited_key: _build_credited}
+        )
+        structured = fetched[structured_key]
+        credited = fetched[credited_key]
+        # Keep the request-memo warm for any later reader in this request.
+        try:
+            from core.request_cache import current_memo
+
+            memo = current_memo()
+            if memo is not None:
+                memo["content.wiki_person_links.credited_people"] = credited
+        except Exception:
+            pass
+    except Exception:
+        structured = structured_people(record)
+        credited = credited_people()
+    fallback = {name: path for name, path in credited.items() if name not in structured}
     people = {str(escape(name)): path for name, path in {**fallback, **structured}.items()}
     pattern = _name_pattern([*structured, *fallback])
 

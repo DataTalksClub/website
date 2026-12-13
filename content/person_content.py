@@ -575,3 +575,29 @@ def person_view(record: dict[str, Any], *, now: datetime | None = None) -> Perso
         groups=groups,
         guest_intro=_guest_intro(name, groups, public_path=person_public_path(record)),
     )
+
+
+def shared_person_view(record: dict[str, Any], slug: str) -> Person:
+    """One profile's composed view from the shared public cache, for every viewer.
+
+    The view is identical for every viewer (signed-in readers bypass the
+    anonymous page cache), so it is built once per events / course-catalogue /
+    global generation and hour bucket instead of recomposed from the event,
+    podcast, article and book collections on every request.  The hour bucket
+    bounds the upcoming/past state staleness the same way the page cache does:
+    an event starting within the hour flips on the next hour, not on the next
+    deploy.  The builder lives here, next to :func:`person_view` that shapes
+    the value, because a shared value is keyed by its builder's source file.
+    """
+
+    from core.page_cache import COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
+    from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+
+    return shared_public_value(
+        "person-view",
+        lambda: person_view(record),
+        parts=(slug,),
+        bucket=timezone.now().strftime("%Y-%m-%dT%H"),
+        families=(EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
