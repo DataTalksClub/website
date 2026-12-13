@@ -987,7 +987,6 @@ def _locked_link_intent(intent: PendingIntent) -> PendingIntent:
     # locked SELECT saves follow-up primary round trips on ``LearnerProfile``,
     # ``EmailAddress``, ``Enrollment`` and ``CourseRegistration``.
     from courses.models.cohort import CourseRegistration, Enrollment
-    from courses.models.email_verification import EmailVerification
 
     locked = (
         PendingIntent.objects.select_for_update(of=("self",))
@@ -1008,12 +1007,6 @@ def _locked_link_intent(intent: PendingIntent) -> PendingIntent:
             ),
             _ob_user_reg=Exists(
                 CourseRegistration.objects.filter(user_id=OuterRef("user_id")),
-            ),
-            _ob_addr_confirmed=Exists(
-                EmailVerification.objects.filter(
-                    email_normalized=OuterRef("email_normalized"),
-                    confirmed_at__isnull=False,
-                ),
             ),
         )
         .filter(pk=intent.pk, token_hash=intent.token_hash)
@@ -1457,7 +1450,6 @@ def _complete(
             proven
             and hasattr(intent, "_ob_email_reg")
             and not getattr(intent, "_ob_email_reg", True)
-            and not getattr(intent, "_ob_addr_confirmed", True)
             and not resolved.has_user_registrations
             and not cascaded_registrations
             and normalized(getattr(user, "email", "") or "") == intent.email_normalized
