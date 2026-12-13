@@ -75,13 +75,13 @@ def _invalidate_event_registration_caches() -> None:
     O(1) cache round trips.
     """
 
-    from core.page_cache import note_model_write
+    from core.page_cache import _handle_model_write
     from core.ttl_cache import invalidate_ttl_caches_for_model
     from events.queries import invalidate_event_record_caches
 
     invalidate_event_record_caches()
     invalidate_ttl_caches_for_model(EventRegistration)
-    note_model_write(EventRegistration)
+    _handle_model_write(sender=EventRegistration)
 
 
 logger = logging.getLogger(__name__)
