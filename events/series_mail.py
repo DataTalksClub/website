@@ -6,7 +6,7 @@ import hashlib
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from community_base.events.audiences import (
@@ -25,6 +25,7 @@ from community_base.events.models import (
 )
 from community_base.events.registration import SERIES_ENROLLMENT_OCCURRENCE, SERIES_SEAT_SOURCE
 from community_base.jobs import dispatch_after_commit
+from community_base.jobs.dispatch import hash_key
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import PermanentJobError
@@ -113,7 +114,7 @@ def _course_recipients(cohort_id: int, *, joined_at=None):
         )
     signups = list(signups)
     first_signup_jobs: dict[int, datetime] = {}
-    if joined_at is not None:
+    if joined_at is not None and signups:
         # A signup approved after this occurrence joined is handled by the
         # usual signup seat job, even when the invitation worker runs first.
         jobs = JobIntent.objects.filter(
@@ -169,9 +170,7 @@ def course_audience(series: EventSeries, event: Event) -> Iterable[SeriesAudienc
         return
     joined_at = (
         JobIntent.objects.filter(
-            handler=INVITE_AUDIENCES_HANDLER,
-            payload__event_id=event.pk,
-            payload__series_id=series.pk,
+            key_hash=hash_key(f"{INVITE_AUDIENCES_HANDLER}:{event.pk}:{series.pk}"),
         )
         .values_list("created_at", flat=True)
         .first()
@@ -231,14 +230,13 @@ def _equivalent_mail(event: Event, purpose: str) -> set[str]:
     other_purpose = (
         SERIES_SESSION_ADDED if purpose == COHORT_SESSION_INVITATION else COHORT_SESSION_INVITATION
     )
-    rows = (
-        EmailDelivery.objects.filter(
-            purpose__in=(CONFIRMED_PURPOSE, other_purpose),
-            context_data__event_url__startswith=f"{site_url()}/events/{event.public_id}/",
-        )
-        .exclude(state__in=(EmailDelivery.State.SUPPRESSED, EmailDelivery.State.DEAD))
-        .values_list("recipient_email", flat=True)
-    )
+    qs = EmailDelivery.objects.filter(
+        purpose__in=(CONFIRMED_PURPOSE, other_purpose),
+        context_data__event_url__startswith=f"{site_url()}/events/{event.public_id}/",
+    ).exclude(state__in=(EmailDelivery.State.SUPPRESSED, EmailDelivery.State.DEAD))
+    if event.created_at is not None:
+        qs = qs.filter(created_at__gte=event.created_at - timedelta(seconds=1))
+    rows = qs.values_list("recipient_email", flat=True)
     return {email.lower() for email in rows}
 
 
@@ -375,8 +373,14 @@ def invite_course_recipients(event: Event, invitations: list[EventAudienceInvita
         by_audience[invitation.audience_key].append(invitation)
     covered = _equivalent_mail(event, COHORT_SESSION_INVITATION)
     context = _event_context(event)
+    links_by_cohort = {link.cohort_id: link for link in _cohort_links(event)}
     for audience, group in by_audience.items():
-        cohort = _linked_cohort(event, audience)
+        prefix, _, cohort_id = audience.partition(":")
+        cohort = (
+            links_by_cohort.get(int(cohort_id))
+            if prefix == "cohort" and cohort_id.isascii() and cohort_id.isdecimal()
+            else None
+        )
         if cohort is None:
             _skip_invitations([item.pk for item in group], reason="cohort_unlinked")
             continue
@@ -498,8 +502,11 @@ def submit_series_mail_batch(context: JobContext, payload: JobPayload) -> None:
         )
         result = submit_batch(batch)
         members = {member.member_key: member.delivery.pk for member in batch.members}
+        skipped_by_reason: dict[str, list[int]] = defaultdict(list)
         for skipped in result.skipped:
-            _suppress_invitations([members[skipped.member_key]], reason=skipped.reason)
+            skipped_by_reason[skipped.reason].append(members[skipped.member_key])
+        for reason, delivery_ids in skipped_by_reason.items():
+            _suppress_invitations(delivery_ids, reason=reason)
 
 
 @transaction.atomic

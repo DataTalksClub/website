@@ -96,13 +96,22 @@ def parse_interval(value: str) -> timedelta | None:
 def reminder_intervals(event: Any) -> dict[str, timedelta]:
     """The event's reminder intervals, ``{}`` when its reminders are off."""
 
+    from community_base.events.models import Event
+    from django.core.exceptions import ObjectDoesNotExist
+
     from .models import EventOperatorConfig
 
-    config = (
-        EventOperatorConfig.objects.filter(event=event)
-        .only("reminders_enabled", "reminder_intervals")
-        .first()
-    )
+    if isinstance(event, Event) and Event.operator_config.is_cached(event):
+        try:
+            config = event.operator_config
+        except ObjectDoesNotExist:
+            config = None
+    else:
+        config = (
+            EventOperatorConfig.objects.filter(event=event)
+            .only("reminders_enabled", "reminder_intervals")
+            .first()
+        )
     if config is not None and not config.reminders_enabled:
         return {}
     labels = (config.reminder_intervals if config is not None else None) or list(
@@ -393,13 +402,7 @@ class _DtcReminderAdapter:
         return event.status in PUBLISHED_STATUSES and event.effective_end_datetime > now
 
     def planning_events(self, now: datetime, horizon: datetime) -> Any:
-        from community_base.events.models import Event
-
-        from events.lifecycle import PUBLISHED_STATUSES
-
-        return Event.objects.filter(
-            status__in=PUBLISHED_STATUSES, start_datetime__gt=now, start_datetime__lte=horizon
-        )
+        return _planning_events_queryset(now, horizon)
 
     def event_intervals(self, event: Any) -> dict[str, timedelta]:
         return reminder_intervals(event)
@@ -418,6 +421,106 @@ class _DtcReminderAdapter:
         return not is_imported(registration)
 
 
+def _planning_events_queryset(now: datetime, horizon: datetime) -> Any:
+    from community_base.events.models import Event
+
+    from events.lifecycle import PUBLISHED_STATUSES
+
+    return Event.objects.select_related("operator_config").filter(
+        status__in=PUBLISHED_STATUSES, start_datetime__gt=now, start_datetime__lte=horizon
+    )
+
+
+def _due_event_intervals(now: datetime, horizon: datetime) -> dict[int, tuple[str, datetime]]:
+    """Nearest due ``(interval_label, scheduled_for)`` per upcoming event in one query."""
+
+    due_by_event: dict[int, tuple[str, datetime]] = {}
+    for event in _planning_events_queryset(now, horizon):
+        due = [
+            (label, delta)
+            for label, delta in reminder_intervals(event).items()
+            if event.start_datetime - delta <= now
+        ]
+        if not due:
+            continue
+        label, delta = min(due, key=lambda item: item[1])
+        due_by_event[event.pk] = (label[:32], event.start_datetime - delta)
+    return due_by_event
+
+
+def _missing_due_reminders(
+    due_by_event: dict[int, tuple[str, datetime]], *, seats: Any = None
+) -> list[Any]:
+    """Unsent ``EventReminder`` rows to create across all due events (one query per interval)."""
+
+    from community_base.events.models import EventRegistration, EventReminder
+    from django.db.models import Exists, OuterRef
+    from django.db.models.functions import Coalesce
+
+    by_interval: dict[str, dict[int, datetime]] = {}
+    for event_id, (label, moment) in due_by_event.items():
+        by_interval.setdefault(label, {})[event_id] = moment
+
+    to_create: list[EventReminder] = []
+    for label, event_moments in by_interval.items():
+        existing = EventReminder.objects.filter(
+            registration_id=OuterRef("pk"),
+            registration_version=OuterRef("version"),
+            interval=label,
+        )
+        qs = (
+            EventRegistration.objects.filter(
+                event_id__in=list(event_moments),
+                status=EventRegistration.Status.CONFIRMED,
+            )
+            .annotate(
+                _confirmed_at=Coalesce("verified_at", "created_at"),
+                _has_reminder=Exists(existing),
+            )
+            .filter(
+                _confirmed_at__lte=max(event_moments.values()),
+                _has_reminder=False,
+            )
+            .only("id", "event_id", "version", "verified_at", "created_at", "acquisition_metadata")
+        )
+        if seats is not None:
+            qs = qs.filter(seats)
+        for registration in qs:
+            if is_imported(registration):
+                continue
+            moment = event_moments[registration.event_id]
+            if moment < (registration.verified_at or registration.created_at):
+                continue
+            to_create.append(
+                EventReminder(
+                    registration_id=registration.pk,
+                    registration_version=registration.version,
+                    interval=label,
+                    scheduled_for=moment,
+                )
+            )
+    return to_create
+
+
+def has_reminder_work(*, now: datetime | None = None, seats: Any = None) -> bool:
+    """Cheap read-only guard: any pending reminder or any due seat still missing one.
+
+    Allows idle per-minute / 5-minute ticks inside ``POST /internal/jobs/run``
+    to skip opening a primary transaction, savepoints and ``FOR UPDATE`` locks.
+    """
+
+    from community_base.events.models import EventReminder
+    from community_base.events.reminder_planning import PLANNING_HORIZON
+
+    current = now or timezone.now()
+    if EventReminder.objects.filter(status=EventReminder.Status.PENDING).exists():
+        return True
+    due_by_event = _due_event_intervals(current, current + PLANNING_HORIZON)
+    if not due_by_event:
+        return False
+    return bool(_missing_due_reminders(due_by_event, seats=seats))
+
+
 def reconcile_pending_reminders(*, now: datetime | None = None) -> tuple[int, int]:
     """Reconcile pending rows for rescheduled or cancelled events (shared policy)."""
 
@@ -427,38 +530,150 @@ def reconcile_pending_reminders(*, now: datetime | None = None) -> tuple[int, in
 
 
 def plan_due_reminders(*, now: datetime | None = None, seats: Any = None) -> int:
-    """Write the ``EventReminder`` rows that have come due (shared policy).
+    """Write the ``EventReminder`` rows that have come due (batched, shared policy).
 
     ``seats`` (a ``Q`` on ``EventRegistration``) restricts the run to those
     seats -- the default hosts' (:mod:`event_registrants.host_reminders`).
+    Uses one ``select_related("operator_config")`` event read, one anti-joined
+    registration read per due interval, and one ``bulk_create`` instead of
+    per-event config lookups and per-registration ``get_or_create`` loops.
     """
 
-    from community_base.events.reminder_planning import plan_due_reminders as shared
+    from community_base.events import reminder_planning
+    from community_base.events.models import EventReminder
 
-    return shared(_DtcReminderAdapter(seats=seats), now=now)
+    current = now or timezone.now()
+    with reminder_planning.transaction.atomic():
+        reconcile_pending_reminders(now=current)
+        due_by_event = _due_event_intervals(current, current + reminder_planning.PLANNING_HORIZON)
+        if not due_by_event:
+            return 0
+        to_create = _missing_due_reminders(due_by_event, seats=seats)
+        if not to_create:
+            return 0
+        EventReminder.objects.bulk_create(to_create, ignore_conflicts=True)
+        return len(to_create)
+
+
+def _claim_due_reminders_batched(*, now: datetime | None = None, limit: int = 500) -> list[str]:
+    """Claim due ``EventReminder`` rows with one ``bulk_update`` instead of N saves."""
+
+    from community_base.events.models import EventRegistration, EventReminder
+
+    current = now or timezone.now()
+    rows = list(
+        EventReminder.objects.select_for_update(of=("self",))
+        .select_related("registration__event")
+        .filter(status=EventReminder.Status.PENDING, scheduled_for__lte=current)
+        .order_by("scheduled_for", "id")[:limit]
+    )
+    if not rows:
+        return []
+    claimed: list[str] = []
+    for reminder in rows:
+        registration = reminder.registration
+        event = registration.event
+        stale = ""
+        if registration.version != reminder.registration_version:
+            stale = "registration_version_changed"
+        elif registration.status != EventRegistration.Status.CONFIRMED:
+            stale = "registration_inactive"
+        elif event.status != "upcoming" or event.effective_end_datetime <= current:
+            stale = "event_inactive"
+        if stale:
+            reminder.status = EventReminder.Status.SKIPPED
+            reminder.reason = stale
+            reminder.completed_at = current
+            reminder.updated_at = current
+            continue
+        reminder.status = EventReminder.Status.CLAIMED
+        reminder.claimed_at = current
+        reminder.updated_at = current
+        claimed.append(str(reminder.pk))
+    EventReminder.objects.bulk_update(
+        rows, ["status", "reason", "completed_at", "claimed_at", "updated_at"]
+    )
+    return claimed
 
 
 def plan_reminders_job(context: Any, payload: dict) -> None:
-    from community_base.events.reminders import claim_due_reminders
     from community_base.jobs.runner import PermanentJobError
+
+    from core.db_router import replica_reads
 
     del context
     if payload:
         raise PermanentJobError("invalid_event_reminder_plan_payload")
+    now = timezone.now()
+    with replica_reads():
+        if not has_reminder_work(now=now):
+            return
     with transaction.atomic():
-        plan_due_reminders()
-        queue_claimed_reminders([claimed.reminder_id for claimed in claim_due_reminders(limit=500)])
+        plan_due_reminders(now=now)
+        queue_claimed_reminders(_claim_due_reminders_batched(now=now, limit=500))
 
 
 def queue_claimed_reminders(reminder_ids: list[str]) -> None:
     """One send job per claimed reminder; the key is the reminder's, whoever claimed it."""
 
-    from community_base.jobs.dispatch import dispatch_after_commit
+    from community_base.jobs.backends import is_parallel_handler
+    from community_base.jobs.dispatch import (
+        DispatchError,
+        _best_effort_submit,
+        dispatch_after_commit,
+        hash_key,
+        hash_payload,
+    )
+    from community_base.jobs.models import JobIntent
+    from community_base.jobs.registry import get_handler, validate_payload
+    from community_base.kernel.conf import get
+    from community_base.kernel.context import current_context
+    from django.db import DEFAULT_DB_ALIAS, connections
 
-    for reminder_id in reminder_ids:
+    if not reminder_ids:
+        return
+    if len(reminder_ids) == 1:
+        reminder_id = reminder_ids[0]
         dispatch_after_commit(
             SEND_HANDLER, f"{SEND_HANDLER}:{reminder_id}", {"reminder_id": reminder_id}
         )
+        return
+    if not connections[DEFAULT_DB_ALIAS].in_atomic_block:
+        raise DispatchError("durable dispatch requires an active transaction")
+    get_handler(SEND_HANDLER)
+    due_at = timezone.now()
+    correlation_id = current_context().correlation_id or ""
+    candidates: dict[str, JobIntent] = {}
+    for reminder_id in reminder_ids:
+        key_hash = hash_key(f"{SEND_HANDLER}:{reminder_id}")
+        if key_hash in candidates:
+            continue
+        payload = validate_payload({"reminder_id": reminder_id})
+        candidates[key_hash] = JobIntent(
+            handler=SEND_HANDLER,
+            key_hash=key_hash,
+            payload=payload,
+            payload_hash=hash_payload(payload),
+            max_attempts=5,
+            available_at=due_at,
+            correlation_id=correlation_id,
+        )
+    existing = set(
+        JobIntent.objects.filter(key_hash__in=list(candidates)).values_list("key_hash", flat=True)
+    )
+    to_create = [intent for key_hash, intent in candidates.items() if key_hash not in existing]
+    if not to_create:
+        return
+    JobIntent.objects.bulk_create(to_create, ignore_conflicts=True)
+    deferred = SEND_HANDLER in get("JOBS_DEFERRED_HANDLERS") or is_parallel_handler(SEND_HANDLER)
+    if not deferred:
+        created_ids = [intent.id for intent in to_create]
+
+        def _submit_all() -> None:
+            for intent_id in created_ids:
+                _best_effort_submit(intent_id)
+
+        transaction.on_commit(_submit_all, using=DEFAULT_DB_ALIAS, robust=True)
 
 
 def claim_due_seat_reminders(seats: Any, *, now: datetime | None = None, limit: int = 500):
@@ -475,13 +690,15 @@ def claim_due_seat_reminders(seats: Any, *, now: datetime | None = None, limit: 
     from events.lifecycle import PUBLISHED_STATUSES
 
     now = now or timezone.now()
-    rows = (
+    rows = list(
         EventReminder.objects.select_for_update(of=("self",))
         .select_related("registration__event")
         .filter(status=EventReminder.Status.PENDING, scheduled_for__lte=now)
         .filter(registration__in=EventRegistration.objects.filter(seats))
         .order_by("scheduled_for", "id")[:limit]
     )
+    if not rows:
+        return []
     claimed: list[str] = []
     for reminder in rows:
         registration = reminder.registration
@@ -497,12 +714,15 @@ def claim_due_seat_reminders(seats: Any, *, now: datetime | None = None, limit: 
             reminder.status = EventReminder.Status.SKIPPED
             reminder.reason = stale
             reminder.completed_at = now
-            reminder.save(update_fields=("status", "reason", "completed_at", "updated_at"))
+            reminder.updated_at = now
             continue
         reminder.status = EventReminder.Status.CLAIMED
         reminder.claimed_at = now
-        reminder.save(update_fields=("status", "claimed_at", "updated_at"))
+        reminder.updated_at = now
         claimed.append(str(reminder.pk))
+    EventReminder.objects.bulk_update(
+        rows, ["status", "reason", "completed_at", "claimed_at", "updated_at"]
+    )
     return claimed
 
 

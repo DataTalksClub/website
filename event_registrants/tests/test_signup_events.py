@@ -145,7 +145,7 @@ class ConfirmedSignupTests(SignupEventsBase):
         """
 
         account, registration = self.confirmed_member_registration()
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(4):
             result = signup_events.register_signup_events(registration.pk)
         self.assertEqual(result.registered, [])
         self.assertEqual(set(result.existing), {self.kickoff.pk, self.session.pk})
