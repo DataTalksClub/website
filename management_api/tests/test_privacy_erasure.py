@@ -10,11 +10,12 @@ from django.test import TestCase
 from django.utils import timezone
 
 from academy.models import AcademySignup
-from accounts.models import User
+from accounts.models import CmpLearnerClaim, User
 from accounts.privacy_capabilities import ERASURE_APPLY, ERASURE_INSPECT, ERASURE_PERMISSION
 from core.audit import AuditWriteContext, record_audit_event
 from core.models import AuditEvent, PendingNewsletterSignup
 from courses.models import (
+    CmpHistoryClaim,
     Cohort,
     CourseRegistration,
     Enrollment,
@@ -139,6 +140,18 @@ class PrivacyErasureTests(TestCase):
             delivery=delivery,
         )
         EventRegistrantIdentity.objects.create(account=user)
+        # CMP import claims: the erased person's mappings go, other people's stay.
+        CmpLearnerClaim.objects.create(source_id=101, user_id=user.pk)
+        CmpLearnerClaim.objects.create(source_id=102, user_id=other.pk)
+        CmpHistoryClaim.objects.create(
+            table="courses_courseregistration", source_id=201, target_id=registration.pk
+        )
+        CmpHistoryClaim.objects.create(
+            table="courses_courseregistration", source_id=202, target_id=referred.pk
+        )
+        CmpHistoryClaim.objects.create(
+            table="courses_enrollment", source_id=203, target_id=registration.pk
+        )
 
         preview = self.inspect(email=f"  {EMAIL.upper()}  ")
         for label in (
@@ -152,6 +165,8 @@ class PrivacyErasureTests(TestCase):
             "onboarding.PendingIntent",
             "cb_mail.EmailDelivery",
             "cb_jobs.JobIntent",
+            "accounts.CmpLearnerClaim",
+            "courses.CmpHistoryClaim",
         ):
             self.assertEqual(preview["counts"][label], 1)
         self.assertFalse(self.inspect("verify")["verified"])
@@ -178,6 +193,10 @@ class PrivacyErasureTests(TestCase):
         for row in (user, onboarding, academy, newsletter, job, delivery, event_registration):
             self.assertFalse(type(row).objects.filter(pk=row.pk).exists())
         self.assertTrue(User.objects.filter(pk=other.pk).exists())
+        self.assertEqual(list(CmpLearnerClaim.objects.values_list("source_id", flat=True)), [102])
+        self.assertEqual(
+            sorted(CmpHistoryClaim.objects.values_list("source_id", flat=True)), [202, 203]
+        )
         referred.refresh_from_db()
         self.assertIsNone(referred.referred_by_id)
         retained.refresh_from_db()

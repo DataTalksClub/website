@@ -1,4 +1,4 @@
-# Website erasure by exact email
+# Erasure by exact email (website and retained CMP database)
 
 Use this procedure after the privacy contact verifies the requester and approves
 the scope under the [live privacy policy](https://datatalks.club/privacy).
@@ -6,7 +6,39 @@ Record the approval and the address in the restricted privacy case before
 running the CLI. Keep any legal or security hold in that case and resolve it
 before applying. Use case IDs and aggregate counts in engineering tickets.
 
-## Run the request
+## Back up first
+
+Every `apply` writes to a production database. Before it, take a fresh backup
+of that database with the CLI:
+
+```bash
+dtc privacy backup --database website
+dtc privacy backup --database cmp
+```
+
+The command streams a fresh `pg_dump -Fc` and copies it to S3. It downloads the
+S3 object back and requires the same SHA-256, then restores that copy into a
+throwaway local `postgres:16` container with no network. It checks the restored
+table count against the dump's table of contents. It writes a manifest without
+row data under `~/.local/state/dtc/privacy-backups/` and deletes the local
+dump. Both `apply` commands require `--backup-manifest` for their own database.
+They refuse a manifest older than 6 hours or one whose S3 object is gone or has
+a different size.
+
+The command needs Docker, the AWS CLI with write access to the backup bucket,
+and these settings:
+
+* `DTC_PG_DUMP_WEBSITE` and `DTC_PG_DUMP_CMP`: commands that write
+  `pg_dump -Fc` of that database to stdout. For example, they can run `pg_dump`
+  over SSH inside the `pg-shared` container as its superuser.
+* `DTC_PRIVACY_BACKUP_S3_PREFIX`: an `s3://bucket/prefix`. The command appends
+  `<database>/YYYY/MM/DD/<database>-pre-erasure-<UTC stamp>.dump`.
+
+Take the host, container and bucket values from the private infrastructure
+inventory (`pg-shared` and its backup bucket). Use a prefix whose lifecycle
+expires the copy, because the copy still contains the person's data.
+
+## Run the website request
 
 Use the repository's normal `dtc` installation and a management credential
 issued to the operator. Grant `accounts.erase_website_records` and the
@@ -16,7 +48,7 @@ selected `dtc` origin before entering the address.
 
 ```bash
 dtc privacy erasure preview
-dtc privacy erasure apply --confirm
+dtc privacy erasure apply --confirm --backup-manifest ~/.local/state/dtc/privacy-backups/website-<stamp>.manifest.json
 dtc privacy erasure verify
 ```
 
@@ -35,7 +67,7 @@ match only the requested address. Conflicting account ownership and privileged
 accounts require manual review. If the records change or a mail job is running,
 follow the CLI error and obtain a fresh preview before applying.
 
-## Retention and follow-up
+## What the website erasure covers
 
 The CLI removes website account and profile data, signup records, event and
 course registrations, enrollments and their dependent learning records, and
@@ -51,15 +83,90 @@ files and cached copies through the storage owner before applying with
 `--certificates-handled`. Keep any required evidence in the restricted case.
 The CLI checks database references and does not change object storage.
 
+The website erasure also removes the CMP import claims
+(`accounts.CmpLearnerClaim`, `courses.CmpHistoryClaim`) that map the erased
+account and learning records to the person's rows in the CMP database.
+
+## Run the retained CMP request
+
+The Course Management Platform stopped on 2026-12-12 and its repository is
+archived. Its `cmp` database is retained in `pg-shared`, with `CONNECT` revoked
+from the application role. No CMP application can run its erasure, so
+`dtc privacy cmp` runs it as SQL through `psql`. Run it for every request, even
+when the person never used CMP. Preview then reports no matches.
+
+Set `DTC_CMP_PSQL` to a command that runs `psql` on the `cmp` database as a role
+that can connect. The command must read SQL from stdin. For example, run it
+over SSH with `docker exec -i` in the `pg-shared` container as its superuser.
+The CLI appends `-X -q -A -t -v ON_ERROR_STOP=1`. It sends the address hex-encoded on stdin and
+never passes it as an argument.
+
+```bash
+dtc privacy cmp preview
+dtc privacy cmp apply --confirm --backup-manifest ~/.local/state/dtc/privacy-backups/cmp-<stamp>.manifest.json
+dtc privacy cmp verify
+```
+
+Preview and verify run in a transaction that is always rolled back. Preview
+lists the rows apply would delete per table, the blockers, records with other
+addresses, and where remaining mentions would be redacted. It also prints a
+preview token covering the exact row set. Apply recomputes the plan and fails
+with `stale_preview` if anything changed. It then deletes and redacts in a
+single transaction and commits only if a full scan finds no remaining mention.
+
+Matching follows CMP's own erasure. The subject is every account whose primary
+address or any sign-in address is the exact address, plus every course
+registration with that address. Apply deletes:
+
+* the accounts with their tokens, sign-in addresses, social accounts and
+  tokens, sessions, group and permission links, and admin log entries;
+* enrollments, homework submissions and answers, and project submissions
+  with peer reviews, criteria responses, scores, votes and system evaluations;
+* leaderboard complaints on the person's enrollments and wrapped statistics;
+* matched registrations with their application notifications and referral
+  rewards;
+* Datamailer contact and outbox events about the person, and the person's
+  entry in the wrapped leaderboard.
+
+It keeps other people's rows. Registrations referred by the person are
+detached. Complaints the person reported or resolved lose that link. After the
+deletions, every remaining text or JSON value that names the exact address as a
+whole token is replaced with `erased@redacted.invalid`. This covers aggregate
+mail audit logs, for example.
+
+Apply refuses `cmp_in_use` while any other client is connected to the `cmp`
+database. Preview reports them as `other_connections`. A CMP process that is
+still running can write the person's data back, for example through Datamailer
+contact events. Stop the remaining CMP processes before applying. On
+2026-12-13 a CMP web container was still connected as `cmp_app`. Revoking
+`CONNECT` does not end sessions that are already open.
+
+Apply refuses `protected_account` for staff or superuser accounts and for
+accounts that created system project evaluations. It refuses
+`other_address_records_present` when a matched account has other addresses or
+registrations with another address, or when a matched registration belongs to
+another account. Review those records in the restricted case. Pass
+`--allow-other-addresses` only if they belong to the same requester. The
+account's other registrations are then kept with the account link cleared, as
+CMP's `SET_NULL` did. `verify` scans every text and JSON column of the database
+and exits 1 if the address remains anywhere.
+
+## Retention and follow-up
+
 Track Relay subscriptions and delivery or tracking data, Slack moderation
 archives, and other processor copies in the same restricted case when
-applicable. Legacy CMP has its own erasure process. For backups, retain the
-approved request and its completion date outside the restored database. Before
-bringing a restored database into service or enabling its workers, replay
-approved erasures completed after the backup and verify each against the restore.
-Use the retained approval and the CLI's fresh preview/apply sequence.
+applicable. For backups, retain the approved request and its completion date
+outside the restored database. Before bringing a restored database into service
+or enabling its workers, replay approved erasures completed after the backup and
+verify each against the restore. Use the retained approval and the CLI's fresh
+preview/apply sequence for both `website` and `cmp`. The final CMP shutdown dump
+is kept indefinitely in the backup archive. Record in the restricted case that
+it still holds the person's data, and replay the CMP erasure on any restore of it.
 
 For a production smoke check, use a unique synthetic address in a reserved test
-domain. Proceed with a no-op apply only if preview reports zero matches. Verify
-the resulting zero counts. Use isolated synthetic fixtures for a check that
-actually deletes records.
+domain. `dtc privacy cmp preview` and `verify` never commit, so they are safe
+smoke checks against the retained database. For the website, proceed with a
+no-op apply only if preview reports zero matches, and verify the resulting zero
+counts. Use isolated synthetic fixtures for a check that actually deletes
+records. `dtc_cli/tests/test_privacy_cmp_postgres.py` does that for CMP against
+the retained schema (`DTC_CMP_INTEGRATION=1`, needs Docker).

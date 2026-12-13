@@ -243,6 +243,8 @@ def _plan(email: str, *, lock: bool = False) -> ErasurePlan:
         )
     )
 
+    _select_cmp_claims(plan, users)
+
     # Job payloads contain identifiers, so use each handler's exact target
     # field and also catch deliveries attached directly via the job FK.
     job_ids = _rows("cb_mail.EmailDelivery").filter(pk__in=delivery_ids).values("job_id")
@@ -253,6 +255,48 @@ def _plan(email: str, *, lock: bool = False) -> ErasurePlan:
             jobs |= Q(handler=handler, **{f"payload__{field}__in": ids})
     plan.select("cb_jobs.JobIntent", jobs)
     return plan
+
+
+def _select_cmp_claims(plan: ErasurePlan, users: list[int]) -> None:
+    """Select the CMP import claims that map CMP rows onto erased website rows.
+
+    The claims carry no address, but they link the erased account and learning
+    records back to the person's rows in the retained CMP database. Neither
+    model has a foreign key, so Django would leave them behind.
+    """
+    plan.select("accounts.CmpLearnerClaim", Q(user_id__in=users))
+    submissions = plan.rows["courses.Submission"]
+    project_submissions = plan.rows["courses.ProjectSubmission"]
+    reviews = list(
+        _rows("courses.PeerReview")
+        .filter(
+            Q(submission_under_evaluation_id__in=project_submissions)
+            | Q(reviewer_id__in=project_submissions)
+        )
+        .values_list("pk", flat=True)
+    )
+    targets = {
+        "courses_courseregistration": plan.rows["courses.CourseRegistration"],
+        "courses_enrollment": plan.rows["courses.Enrollment"],
+        "courses_submission": submissions,
+        "courses_answer": _rows("courses.Answer").filter(submission_id__in=submissions),
+        "courses_projectsubmission": project_submissions,
+        "courses_peerreview": reviews,
+        "courses_criteriaresponse": _rows("courses.CriteriaResponse").filter(review_id__in=reviews),
+        "courses_projectevaluationscore": _rows("courses.ProjectEvaluationScore").filter(
+            submission_id__in=project_submissions
+        ),
+        "courses_userwrappedstatistics": _rows("courses.UserWrappedStatistics").filter(
+            user_id__in=users
+        ),
+    }
+    claims = Q(pk__in=[])
+    for table, ids in targets.items():
+        if isinstance(ids, QuerySet):
+            ids = list(ids.values_list("pk", flat=True))
+        if ids:
+            claims |= Q(table=table, target_id__in=ids)
+    plan.select("courses.CmpHistoryClaim", claims)
 
 
 def _audit(action: str, counts: dict[str, int], context: AuditWriteContext) -> None:
