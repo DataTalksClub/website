@@ -20,7 +20,20 @@ from datetime import date, timedelta
 from typing import Any
 
 from django.contrib.auth import get_user_model
-from django.db.models import Case, Count, Exists, IntegerField, OuterRef, Q, Value, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    CharField,
+    Count,
+    DateTimeField,
+    Exists,
+    IntegerField,
+    OuterRef,
+    Q,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone
 
@@ -183,6 +196,7 @@ class _PublicHomeCatalogue:
     cohorts: tuple[Cohort, ...]
     cohorts_by_id: dict[int, Cohort]
     cohort_urls: dict[int, str]
+    campaigns_by_id: dict[int, RegistrationCampaign]
     active_campaigns_by_slug: dict[str, RegistrationCampaign]
     campaign_family_ids: dict[int, Any]
     self_paced_family_ids: frozenset[Any]
@@ -216,8 +230,10 @@ def _build_public_catalogue() -> _PublicHomeCatalogue:
                 url_family_by_slug.setdefault(url_slug, cohort.course_id)
 
     active_campaigns_by_slug: dict[str, RegistrationCampaign] = {}
+    campaigns_by_id: dict[int, RegistrationCampaign] = {}
     campaign_family_ids: dict[int, Any] = {}
     for campaign in RegistrationCampaign.objects.order_by("id"):
+        campaigns_by_id[campaign.id] = campaign
         if campaign.current_course_id is not None:
             promoted = cohorts_by_id.get(campaign.current_course_id)
             if promoted is not None:
@@ -251,52 +267,124 @@ def _build_public_catalogue() -> _PublicHomeCatalogue:
         raw_modules.setdefault(family_id, []).append((module_id, lesson_count))
 
     raw_homeworks: dict[int, list[_HomeworkMeta]] = {}
-    for hw_id, course_id, slug, title, state, due_date in Homework.objects.order_by(
-        "due_date", "id"
-    ).values_list("id", "course_id", "slug", "title", "state", "due_date"):
-        raw_homeworks.setdefault(course_id, []).append(
-            _HomeworkMeta(hw_id, course_id, slug, title, state, due_date)
-        )
-
     raw_projects: dict[int, list[_ProjectMeta]] = {}
+    raw_units_sortable: dict[int, list[tuple[int, int, _UnitMeta]]] = {}
+
+    hw_branch = (
+        Homework.objects.order_by()
+        .annotate(
+            _kind=Value(1, output_field=IntegerField()),
+            _peer_due=Value(None, output_field=DateTimeField()),
+            _extra_slug=Value("", output_field=CharField()),
+            _pos1=Value(0, output_field=IntegerField()),
+            _pos2=Value(0, output_field=IntegerField()),
+        )
+        .values_list(
+            "_kind",
+            "id",
+            "course_id",
+            "slug",
+            "title",
+            "state",
+            "due_date",
+            "_peer_due",
+            "_extra_slug",
+            "_pos1",
+            "_pos2",
+        )
+    )
+    proj_branch = (
+        Project.objects.order_by()
+        .annotate(
+            _kind=Value(2, output_field=IntegerField()),
+            _extra_slug=Value("", output_field=CharField()),
+            _pos1=Value(0, output_field=IntegerField()),
+            _pos2=Value(0, output_field=IntegerField()),
+        )
+        .values_list(
+            "_kind",
+            "id",
+            "course_id",
+            "slug",
+            "title",
+            "state",
+            "submission_due_date",
+            "peer_review_due_date",
+            "_extra_slug",
+            "_pos1",
+            "_pos2",
+        )
+    )
+    unit_branch = (
+        Unit.objects.order_by()
+        .annotate(
+            _kind=Value(3, output_field=IntegerField()),
+            _title=Value("", output_field=CharField()),
+            _state=Value("", output_field=CharField()),
+            _due=Value(None, output_field=DateTimeField()),
+            _peer_due=Value(None, output_field=DateTimeField()),
+        )
+        .values_list(
+            "_kind",
+            "id",
+            "module__cohort_id",
+            "slug",
+            "_title",
+            "_state",
+            "_due",
+            "_peer_due",
+            "module__slug",
+            "module__position",
+            "position",
+        )
+    )
     for (
-        proj_id,
-        course_id,
+        kind,
+        item_id,
+        cid,
         slug,
         title,
         state,
-        sub_due,
-        peer_due,
-    ) in Project.objects.order_by("id").values_list(
-        "id",
-        "course_id",
-        "slug",
-        "title",
-        "state",
-        "submission_due_date",
-        "peer_review_due_date",
-    ):
-        raw_projects.setdefault(course_id, []).append(
-            _ProjectMeta(proj_id, course_id, slug, title, state, sub_due, peer_due)
-        )
+        due1,
+        due2,
+        extra_slug,
+        pos1,
+        pos2,
+    ) in hw_branch.union(proj_branch, unit_branch, all=True):
+        if kind == 1:
+            raw_homeworks.setdefault(cid, []).append(
+                _HomeworkMeta(item_id, cid, slug, title, state, due1)
+            )
+        elif kind == 2:
+            raw_projects.setdefault(cid, []).append(
+                _ProjectMeta(item_id, cid, slug, title, state, due1, due2)
+            )
+        else:
+            raw_units_sortable.setdefault(cid, []).append(
+                (pos1, pos2, _UnitMeta(item_id, extra_slug, slug))
+            )
 
-    raw_units: dict[int, list[_UnitMeta]] = {}
-    for unit_id, cohort_id, mod_slug, unit_slug in Unit.objects.order_by(
-        "module__cohort_id", "module__position", "position"
-    ).values_list("id", "module__cohort_id", "module__slug", "slug"):
-        raw_units.setdefault(cohort_id, []).append(_UnitMeta(unit_id, mod_slug, unit_slug))
+    for items in raw_homeworks.values():
+        items.sort(key=lambda h: (h.due_date is None, h.due_date, h.id))
+    for items in raw_projects.values():
+        items.sort(key=lambda p: p.id)
+    raw_units: dict[int, tuple[_UnitMeta, ...]] = {
+        cid: tuple(meta for _, _, meta in sorted(items, key=lambda x: (x[0], x[1], x[2].id)))
+        for cid, items in raw_units_sortable.items()
+    }
 
     return _PublicHomeCatalogue(
         cohorts=cohorts,
         cohorts_by_id=cohorts_by_id,
         cohort_urls=cohort_urls,
+        campaigns_by_id=campaigns_by_id,
         active_campaigns_by_slug=active_campaigns_by_slug,
         campaign_family_ids=campaign_family_ids,
         self_paced_family_ids=self_paced_family_ids,
         curriculum_modules_by_family={k: tuple(v) for k, v in raw_modules.items()},
         homeworks_by_cohort={k: tuple(v) for k, v in raw_homeworks.items()},
         projects_by_cohort={k: tuple(v) for k, v in raw_projects.items()},
-        units_by_cohort={k: tuple(v) for k, v in raw_units.items()},
+        units_by_cohort=raw_units,
     )
 
 
@@ -340,6 +428,8 @@ def _warm_learner_state_if_cached(user: Any) -> Any:
         return built
     memo = current_memo()
     if memo is None:
+        return None
+    if memo.get("courses.member_home.learner_state_checked"):
         return None
     email = ls._normalized_email(user)
     user_key = ls._user_stamp_key(user.pk)
@@ -1294,6 +1384,163 @@ def build_member_home_context(request) -> dict:
     return {**_member_context(request), "upcoming_events": upcoming_events()}
 
 
+def _load_member_enrollments_and_registrations(
+    user,
+    catalogue: _PublicHomeCatalogue,
+) -> tuple[list[Enrollment], list[CourseRegistration]]:
+    """Load a member's enrollments and registrations in one UNION ALL query.
+
+    Uses ``catalogue`` for ``Cohort`` and ``RegistrationCampaign`` lookup so the
+    query needs zero table JOINs and only falls back to DB if an ID is absent
+    from the cached catalogue.
+    """
+
+    email = normalized_user_email(user)
+    owner = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
+    enroll_branch = (
+        Enrollment.objects.filter(student=user)
+        .order_by()
+        .annotate(
+            _kind=Value(1, output_field=IntegerField()),
+            _campaign_id=Value(0, output_field=IntegerField()),
+            _email_confirmed=Value(False, output_field=BooleanField()),
+            _status=Value("", output_field=CharField()),
+            _rollover=Value(False, output_field=BooleanField()),
+            _created_at=Value(None, output_field=DateTimeField()),
+            _updated_at=Value(None, output_field=DateTimeField()),
+            _rolled_over_at=Value(None, output_field=DateTimeField()),
+        )
+        .values_list(
+            "_kind",
+            "id",
+            "course_id",
+            "_campaign_id",
+            "_email_confirmed",
+            "_status",
+            "total_score",
+            "certificate_url",
+            "_rollover",
+            "_created_at",
+            "_updated_at",
+            "_rolled_over_at",
+        )
+    )
+    reg_branch = (
+        CourseRegistration.objects.filter(owner)
+        .order_by()
+        .annotate(
+            _kind=Value(2, output_field=IntegerField()),
+            _course_id=Coalesce("course_id", Value(0), output_field=IntegerField()),
+            _total_score=Value(0, output_field=IntegerField()),
+            _certificate_url=Value("", output_field=CharField()),
+        )
+        .values_list(
+            "_kind",
+            "id",
+            "_course_id",
+            "campaign_id",
+            "email_confirmed",
+            "status",
+            "_total_score",
+            "_certificate_url",
+            "rollover",
+            "created_at",
+            "updated_at",
+            "rolled_over_at",
+        )
+    )
+
+    enrollments: list[Enrollment] = []
+    registrations: list[CourseRegistration] = []
+    missing_cohort_ids: set[int] = set()
+    missing_campaign_ids: set[int] = set()
+
+    for (
+        kind,
+        row_id,
+        course_id,
+        campaign_id,
+        email_confirmed,
+        status,
+        total_score,
+        certificate_url,
+        rollover,
+        created_at,
+        updated_at,
+        rolled_over_at,
+    ) in enroll_branch.union(reg_branch, all=True):
+        if kind == 1:
+            enrollment = Enrollment(
+                id=row_id,
+                student_id=user.pk,
+                course_id=course_id,
+                total_score=total_score,
+                certificate_url=certificate_url or "",
+            )
+            enrollment.student = user
+            cohort = catalogue.cohorts_by_id.get(course_id)
+            if cohort is not None:
+                enrollment.course = cohort
+            else:
+                missing_cohort_ids.add(course_id)
+            enrollments.append(enrollment)
+        else:
+            cid = course_id or None
+            reg = CourseRegistration(
+                id=row_id,
+                campaign_id=campaign_id,
+                course_id=cid,
+                user_id=user.pk,
+                email_confirmed=bool(email_confirmed),
+                status=status,
+                rollover=bool(rollover),
+                created_at=created_at,
+                updated_at=updated_at,
+                rolled_over_at=rolled_over_at,
+            )
+            reg.user = user
+            campaign = catalogue.campaigns_by_id.get(campaign_id)
+            if campaign is not None:
+                reg.campaign = campaign
+            else:
+                missing_campaign_ids.add(campaign_id)
+            if cid is not None:
+                cohort = catalogue.cohorts_by_id.get(cid)
+                if cohort is not None:
+                    reg.course = cohort
+                else:
+                    missing_cohort_ids.add(cid)
+            registrations.append(reg)
+
+    if missing_cohort_ids:
+        extra_cohorts = {
+            c.id: c
+            for c in Cohort.objects.filter(id__in=missing_cohort_ids).select_related("course")
+        }
+        for e in enrollments:
+            if e.course_id in extra_cohorts:
+                e.course = extra_cohorts[e.course_id]
+        for r in registrations:
+            if r.course_id and r.course_id in extra_cohorts:
+                r.course = extra_cohorts[r.course_id]
+    if missing_campaign_ids:
+        extra_campaigns = {
+            c.id: c for c in RegistrationCampaign.objects.filter(id__in=missing_campaign_ids)
+        }
+        for r in registrations:
+            if r.campaign_id in extra_campaigns:
+                r.campaign = extra_campaigns[r.campaign_id]
+
+    enrollments.sort(key=lambda e: (-e.course.year, -e.course_id))
+    registrations.sort(
+        key=lambda r: (
+            -(r.updated_at.timestamp() if r.updated_at is not None else 0.0),
+            -r.pk,
+        )
+    )
+    return enrollments, registrations
+
+
 def _member_context(request) -> dict:
     from core.request_cache import current_memo
 
@@ -1308,16 +1555,20 @@ def _member_context(request) -> dict:
 
     registrations: list[CourseRegistration] | None = None
     if memo is not None:
-        if warm_state is not None and all(
-            es.course_id in catalogue.cohorts_by_id for es in warm_state.enrollments
-        ):
-            enrollments_list: list[Any] = list(warm_state.enrollments)
+        need_enrollments = not (
+            warm_state is not None
+            and all(es.course_id in catalogue.cohorts_by_id for es in warm_state.enrollments)
+        )
+        need_registrations = not (warm_state is not None and not warm_state.registrations)
+        if need_enrollments and need_registrations:
+            enrollments_list, registrations = _load_member_enrollments_and_registrations(
+                user, catalogue
+            )
         else:
-            enrollments_list = viewer_enrollments(user)
-        if warm_state is not None and not warm_state.registrations:
-            registrations = []
-        else:
-            registrations = viewer_registrations(user)
+            enrollments_list = (
+                viewer_enrollments(user) if need_enrollments else list(warm_state.enrollments)
+            )
+            registrations = viewer_registrations(user) if need_registrations else []
         cohorts = _my_cohorts_from_viewer(
             user,
             catalogue=catalogue,

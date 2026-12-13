@@ -394,6 +394,64 @@ def _deposit_request_shared_reads(
             pass
 
 
+_LEARNER_STATE_CHECKED_MEMO_KEY = "courses.member_home.learner_state_checked"
+
+
+def _collect_learner_state_keys(
+    memo: dict[Any, Any],
+    user: Any,
+) -> tuple[str, str, str] | None:
+    """Return ``(user_key, email_key, entry_key)`` to piggyback onto ``default.get_many``."""
+
+    if not getattr(user, "is_authenticated", False) or getattr(user, "pk", None) is None:
+        return None
+    try:
+        from core.db_router import request_has_written
+        from courses.services import learner_state as ls
+
+        if not ls.learner_value_active() or request_has_written():
+            return None
+        if ls.built_learner_state(user) is not None or memo.get(_LEARNER_STATE_CHECKED_MEMO_KEY):
+            return None
+        email = ls._normalized_email(user)
+        return (
+            ls._user_stamp_key(user.pk),
+            ls._email_stamp_key(email),
+            ls._entry_key(user.pk),
+        )
+    except Exception:
+        return None
+
+
+def _deposit_learner_state(
+    memo: dict[Any, Any],
+    found: dict[str, Any],
+    user: Any,
+    ls_keys: tuple[str, str, str] | None,
+) -> None:
+    """Populate ``learner_state``'s request memo from the batched ``default.get_many``."""
+
+    if ls_keys is None:
+        return
+    memo[_LEARNER_STATE_CHECKED_MEMO_KEY] = True
+    user_key, email_key, entry_key = ls_keys
+    entry = found.get(entry_key)
+    if not isinstance(entry, dict):
+        return
+    try:
+        from courses.services import learner_state as ls
+
+        if (
+            entry.get("user_id") == user.pk
+            and entry.get("user_stamp") == found.get(user_key)
+            and entry.get("email_stamp") == found.get(email_key)
+            and isinstance(entry.get("state"), ls.LearnerState)
+        ):
+            memo[ls._MEMO_KEY] = entry["state"]
+    except Exception:
+        pass
+
+
 def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     """``build()`` for ``user``, served from the member's entry while it is current."""
 
@@ -413,8 +471,12 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
     pairs: list[tuple[str, str]] = []
     asked_ann = False
     asked_nav = False
+    ls_keys: tuple[str, str, str] | None = None
     if in_read_request and memo is not None:
         extra_keys, pairs, asked_ann, asked_nav = _collect_request_shared_reads(memo, now)
+        ls_keys = _collect_learner_state_keys(memo, user)
+        if ls_keys is not None:
+            extra_keys.extend(ls_keys)
 
     try:
         found = backend.get_many([_STRUCTURE_GENERATION_KEY, key, *extra_keys])
@@ -422,14 +484,16 @@ def cached_member_home_context(user: Any, build: Callable[[], dict]) -> dict:
         logger.warning("member home cache read failed", exc_info=True)
         found = {}
 
-    if in_read_request and memo is not None and pairs:
-        _deposit_request_shared_reads(
-            memo,
-            found,
-            pairs,
-            asked_announcement=asked_ann,
-            asked_navigation=asked_nav,
-        )
+    if in_read_request and memo is not None:
+        if pairs:
+            _deposit_request_shared_reads(
+                memo,
+                found,
+                pairs,
+                asked_announcement=asked_ann,
+                asked_navigation=asked_nav,
+            )
+        _deposit_learner_state(memo, found, user, ls_keys)
 
     generation = _resolve_generation(found.get(_STRUCTURE_GENERATION_KEY), backend=backend)
     if generation is None:

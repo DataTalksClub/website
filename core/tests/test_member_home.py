@@ -1221,6 +1221,7 @@ class AboutYouPageTests(TestCase):
         from test_support.cache_calls import count_cache_calls
 
         with override_settings(
+            ANONYMOUS_PAGE_CACHE_ENABLED=True,
             CACHES={
                 "default": {
                     "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
@@ -1230,7 +1231,7 @@ class AboutYouPageTests(TestCase):
                     "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
                     "LOCATION": "member-warm-anon",
                 },
-            }
+            },
         ):
             self.client.force_login(self.member)
             self.client.get(reverse("home"))
@@ -1238,3 +1239,12 @@ class AboutYouPageTests(TestCase):
                 response = self.client.get(reverse("home"))
             self.assertEqual(response.status_code, 200)
             self.assertLessEqual(cc.total, 2, cc)
+
+            from courses.services.member_home_cache import forget_member_home
+
+            forget_member_home(self.member.pk)
+            with self.assertNumQueries(4), count_cache_calls() as miss_cc:
+                miss_response = self.client.get(reverse("home"))
+            self.assertEqual(miss_response.status_code, 200)
+            default_get_many = [c for c in miss_cc.calls if c == "default.get_many"]
+            self.assertEqual(len(default_get_many), 1, miss_cc)

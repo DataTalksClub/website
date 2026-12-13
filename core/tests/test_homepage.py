@@ -1823,6 +1823,34 @@ class SignedInHomeBudgetTests(TestCase):
         self.assertLessEqual(calls.total, self.CACHE_BUDGET, calls)
         self.assertEqual(calls.calls, ["default.get_many"], calls)
 
+    def test_member_home_miss_batches_enrollments_registrations_and_learner_state(self):
+        from courses.services.member_home import _build_public_catalogue
+        from courses.services.member_home_cache import forget_member_home
+
+        self._warm()
+        forget_member_home(self.user.pk)
+        self._clear_process_local_caches()
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        courses_sql = [
+            s
+            for s in sql
+            if not s.startswith('SELECT "accounts_user"')
+            and ('"courses_' in s or '"slack_access_' in s)
+        ]
+        self.assertLessEqual(len(courses_sql), 2, courses_sql)
+        default_get_many = [c for c in calls.calls if c == "default.get_many"]
+        self.assertEqual(len(default_get_many), 1, calls)
+
+        with CaptureQueriesContext(connection) as cat_captured:
+            catalogue = _build_public_catalogue()
+        self.assertLessEqual(
+            len(cat_captured), 5, [q["sql"] for q in cat_captured.captured_queries]
+        )
+        self.assertTrue(catalogue.campaigns_by_id)
+
     def test_signed_in_home_never_churns_the_root_prefetch_manifest(self):
         from django.core.cache import caches
 
