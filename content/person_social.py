@@ -7,8 +7,11 @@ line, and their photo when the media store can provide it.
 
 from __future__ import annotations
 
+import functools
 import io
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -57,6 +60,53 @@ def person_card_role(record: dict, roles: tuple[str, ...] = ()) -> str:
     return "Speaker"
 
 
+def person_roles(record: dict[str, Any]) -> tuple[str, ...]:
+    """Return a profile's role strings directly from its catalogue record."""
+
+    return tuple(
+        role.strip() for role in record.get("roles", ()) if isinstance(role, str) and role.strip()
+    )
+
+
+def shared_person_social_card(
+    slug: str,
+    portrait_loader: Callable[[dict[str, Any]], bytes | None],
+) -> bytes | None:
+    """Return the person's PNG social card from the shared cache, or ``None`` if unknown.
+
+    Cached in ``CACHES["anonymous_pages"]`` under ``CONTENT_FAMILY`` so repeat
+    requests across workers serve the PNG bytes directly without loading the
+    people catalogue, fetching the portrait from media storage, or re-rendering
+    with Pillow.
+    """
+
+    from core.page_cache import CONTENT_FAMILY
+    from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+
+    def build() -> bytes:
+        from content import catalogue
+        from content.public_prefetch import prefetch_public_stamps
+
+        prefetch_public_stamps()
+        person = catalogue.person(slug)
+        if person is None:
+            return b""
+        return render_person_social_card(
+            name=str(person.get("title") or ""),
+            role=person_card_role(person, person_roles(person)),
+            portrait=portrait_loader(person),
+        )
+
+    payload = shared_public_value(
+        "person-social-card",
+        build,
+        parts=(slug,),
+        families=(CONTENT_FAMILY,),
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
+    return payload or None
+
+
 def render_person_social_card(
     *,
     name: str,
@@ -65,20 +115,11 @@ def render_person_social_card(
 ) -> bytes:
     """Return a PNG social card (1200 x 630) for one person."""
 
-    image = Image.new("RGB", (WIDTH, HEIGHT), _CREAM)
+    image = _base_canvas().copy()
     draw = ImageDraw.Draw(image)
-    draw.rectangle((0, 0, WIDTH, _BAR), fill=_LAVENDER_STRONG)
-    # Soft lavender panel on the right behind the portrait.
-    draw.rectangle((720, _BAR, WIDTH, HEIGHT), fill=_LAVENDER)
 
-    _paste_logo(image)
     title_font = _font(64)
     role_font = _font(32)
-    badge_font = _font(22)
-    footer_font = _font(24)
-
-    draw.rounded_rectangle((64, 150, 260, 198), radius=18, fill=_INDIGO)
-    draw.text((84, 160), "Speaker", font=badge_font, fill=(255, 255, 255))
 
     name_lines = _wrapped(draw, name.strip() or "Member", title_font, 620, 2)
     y = 230
@@ -91,13 +132,13 @@ def render_person_social_card(
             y += 44
 
     _paste_portrait(image, portrait, name=name)
-    draw.text((64, HEIGHT - 64), "DataTalks.Club", font=footer_font, fill=_INDIGO)
 
     buffer = io.BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
+    image.save(buffer, format="PNG", compress_level=3)
     return buffer.getvalue()
 
 
+@functools.cache
 def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     for path in _FONT_CANDIDATES:
         if path.is_file():
@@ -106,6 +147,35 @@ def _font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
         return ImageFont.load_default(size=size)
     except TypeError:
         return ImageFont.load_default()
+
+
+@functools.cache
+def _base_canvas() -> Image.Image:
+    """Static card backdrop: bands, resized brand logo, badge, footer, and portrait ring."""
+
+    image = Image.new("RGB", (WIDTH, HEIGHT), _CREAM)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, WIDTH, _BAR), fill=_LAVENDER_STRONG)
+    # Soft lavender panel on the right behind the portrait.
+    draw.rectangle((720, _BAR, WIDTH, HEIGHT), fill=_LAVENDER)
+    _paste_logo(image)
+    badge_font = _font(22)
+    footer_font = _font(24)
+    draw.rounded_rectangle((64, 150, 260, 198), radius=18, fill=_INDIGO)
+    draw.text((84, 160), "Speaker", font=badge_font, fill=(255, 255, 255))
+    draw.text((64, HEIGHT - 64), "DataTalks.Club", font=footer_font, fill=_INDIGO)
+    # Outer lavender ring behind the circular portrait.
+    size = 360
+    box_x, box_y = 790, 135
+    draw.ellipse((box_x, box_y, box_x + size + 23, box_y + size + 23), fill=_LAVENDER_STRONG)
+    return image
+
+
+@functools.cache
+def _circle_mask(size: int) -> Image.Image:
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+    return mask
 
 
 def _wrapped(
@@ -144,26 +214,15 @@ def _paste_logo(image: Image.Image) -> None:
 def _paste_portrait(image: Image.Image, portrait: bytes | None, *, name: str) -> None:
     size = 360
     box_x, box_y = 790, 135
-    ring = Image.new("RGBA", (size + 24, size + 24), (0, 0, 0, 0))
-    ring_draw = ImageDraw.Draw(ring)
-    ring_draw.ellipse((0, 0, size + 23, size + 23), fill=_LAVENDER_STRONG)
-    face = Image.new("RGBA", (size, size), (*_INDIGO, 255))
     if portrait:
         try:
             photo = Image.open(io.BytesIO(portrait)).convert("RGB")
-            photo = _cover_square(photo, size)
-            face = photo.convert("RGBA")
+            face = _cover_square(photo, size)
         except OSError:
             face = _initials_tile(name, size)
     else:
         face = _initials_tile(name, size)
-    mask = Image.new("L", (size, size), 0)
-    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
-    circle = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    circle.paste(face, (0, 0))
-    circle.putalpha(mask)
-    ring.paste(circle, (12, 12), circle)
-    image.paste(ring, (box_x, box_y), ring)
+    image.paste(face, (box_x + 12, box_y + 12), _circle_mask(size))
 
 
 def _cover_square(photo: Image.Image, size: int) -> Image.Image:

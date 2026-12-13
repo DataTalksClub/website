@@ -356,6 +356,164 @@ def _prebuild_marker_key() -> str:
     return f"{_CACHE_KEY_PREFIX}:zzz-ended-event-values"
 
 
+def events_upcoming_hub_data() -> dict[str, Any]:
+    """Viewer-independent data for ``GET /events`` (upcoming events + sponsors).
+
+    Reads only future rows via :func:`content.event_content.upcoming_events`
+    (never grouping the 450+ past events) and caches the result under
+    ``EVENT_VALUE_FAMILIES``.  If an upcoming event crosses its start time while
+    cached, it is filtered out in memory and the small upcoming list is
+    re-grouped in <1 ms without hitting Postgres.
+    """
+
+    from django.utils import timezone
+
+    from content.event_content import event_date_groups, upcoming_events
+    from core.sponsors import public_events_hub_sponsors
+
+    def build() -> dict[str, Any]:
+        current = timezone.now()
+        if timezone.is_naive(current):
+            current = timezone.make_aware(current)
+        upcoming = upcoming_events(10_000, now=current)
+        return {
+            "upcoming": upcoming,
+            "upcoming_groups": event_date_groups(list(upcoming), now=current),
+            "events_hub_sponsors": public_events_hub_sponsors(),
+        }
+
+    data = shared_public_value(
+        "events-upcoming-hub",
+        build,
+        families=EVENT_VALUE_FAMILIES,
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
+    upcoming = data["upcoming"]
+    if upcoming:
+        now = timezone.now()
+        if timezone.is_naive(now):
+            now = timezone.make_aware(now)
+        if upcoming[0]["starts_at_value"] <= now:
+            still_upcoming = tuple(item for item in upcoming if item["starts_at_value"] > now)
+            return {
+                "upcoming": still_upcoming,
+                "upcoming_groups": event_date_groups(list(still_upcoming), now=now),
+                "events_hub_sponsors": data["events_hub_sponsors"],
+            }
+    return data
+
+
+def event_series_page_data(slug: str) -> dict[str, Any] | None:
+    """Viewer- and time-independent data for ``GET /events/series/<slug>``.
+
+    Caches the resolved ``EventSeries``, its ordered raw event records, matching
+    podcast episode links, course back-link, social card OG URL, JSON-LD, and
+    schedule label under ``EVENT_VALUE_FAMILIES`` so warm requests (and
+    authenticated viewers) avoid re-scanning ``published_event_records()``,
+    ``event_episodes()``, and ``CohortSignupEvents``.
+    """
+
+    def build() -> dict[str, Any] | None:
+        from django.utils import timezone
+
+        from content.event_content import decorate_event_record
+        from content.podcast_hub import event_episodes
+        from content.public_views import (
+            _canonical,
+            _json_ld,
+            _series_course,
+            _series_seo_description,
+        )
+        from content.social_images import subjects as social_subjects
+        from core.breadcrumbs import trail
+        from events.queries import event_series_public_detail
+
+        resolved = event_series_public_detail(slug)
+        if resolved is None:
+            return None
+        series, raw_records = resolved
+        current = timezone.now()
+        if timezone.is_naive(current):
+            current = timezone.make_aware(current)
+        decorated = [decorate_event_record(raw, now=current) for raw in raw_records]
+
+        canonical_path = f"/events/series/{series.slug}"
+        social_card = social_subjects.series_card_from_series(series, raw_records)
+        seo_description = _series_seo_description(series, len(raw_records))
+
+        episodes_by_id: dict[str, Any] = {}
+        if raw_records:
+            all_episodes = event_episodes()
+            for raw in raw_records:
+                identity_id = str(raw.get("identity_id", ""))
+                ep = all_episodes.get(identity_id)
+                if ep is not None:
+                    episodes_by_id[identity_id] = ep
+
+        sub_events = []
+        for item in decorated:
+            sub_event: dict[str, Any] = {
+                "@type": "Event",
+                "name": item["title"],
+                "startDate": item["starts_at"],
+                "url": _canonical(item["public_path"]),
+                "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",
+            }
+            if item.get("ends_at"):
+                sub_event["endDate"] = item["ends_at"]
+            sub_events.append(sub_event)
+
+        structured_data = _json_ld(
+            {
+                "@type": "EventSeries",
+                "name": series.name,
+                "url": _canonical(canonical_path),
+                "description": seo_description,
+                "organizer": {
+                    "@type": "Organization",
+                    "name": "DataTalks.Club",
+                    "url": _canonical("/"),
+                },
+                "subEvent": sub_events,
+            },
+            trail(("Events", "/events"), (series.name, canonical_path)),
+        )
+
+        schedule_label = ""
+        if series.cadence == "weekly" and series.day_of_week is not None and series.start_time:
+            schedule_label = (
+                f"Weekly on {series.get_day_of_week_display()} at "
+                f"{series.start_time.strftime('%H:%M')} {series.timezone}"
+            )
+        elif decorated:
+            noun = "session" if len(decorated) == 1 else "sessions"
+            first_date = decorated[0]["display_date"]
+            last_date = decorated[-1]["display_date"]
+            if len(decorated) == 1 or first_date == last_date:
+                schedule_label = f"{len(decorated)} {noun} · {first_date}"
+            else:
+                schedule_label = f"{len(decorated)} {noun} · {first_date} – {last_date}"
+
+        return {
+            "series": series,
+            "raw_records": raw_records,
+            "episodes_by_id": episodes_by_id,
+            "series_course": _series_course(series),
+            "seo_description": seo_description,
+            "og_image_url": social_subjects.og_image_url("series", series.slug, social_card),
+            "structured_data": structured_data,
+            "schedule_label": schedule_label,
+        }
+
+    return shared_public_value(
+        "event-series-page",
+        build,
+        parts=(slug,),
+        families=EVENT_VALUE_FAMILIES,
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
+
+
 def prebuild_ended_event_values(*, budget_seconds: float = PREBUILD_BUDGET_SECONDS) -> int:
     """Build every ended event's page value ahead of its first visitor; the count built.
 
