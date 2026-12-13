@@ -150,15 +150,18 @@ def _render_course_asset_variant(asset: SharedCurriculumAsset, checksum: str, wi
         return cached
 
     storage_key = _variant_storage_key(checksum, width)
-    if default_storage.exists(storage_key):
-        try:
-            with default_storage.open(storage_key, "rb") as handle:
-                stored = handle.read()
-            if stored:
-                _variant_cache_put(key, stored)
-                return stored
-        except OSError:
-            logger.warning("Failed reading cached course asset variant %s", storage_key)
+    # Open directly instead of ``exists()`` first: on the managed object store
+    # that is one round trip per cold variant instead of two.
+    try:
+        with default_storage.open(storage_key, "rb") as handle:
+            stored = handle.read()
+        if stored:
+            _variant_cache_put(key, stored)
+            return stored
+    except FileNotFoundError:
+        pass
+    except OSError:
+        logger.warning("Failed reading cached course asset variant %s", storage_key)
 
     with default_storage.open(asset.storage_key, "rb") as handle:
         raw = handle.read()
@@ -174,6 +177,19 @@ def _render_course_asset_variant(asset: SharedCurriculumAsset, checksum: str, wi
     return payload
 
 
+def _asset_row(public_path: str) -> SharedCurriculumAsset:
+    """The one row behind a public path, reading only what serving needs.
+
+    Serving uses the storage key and content type; the ``lesson`` join the
+    view used to select (and every other column) is never drawn.
+    """
+
+    return get_object_or_404(
+        SharedCurriculumAsset.objects.only("storage_key", "content_type"),
+        public_path=public_path,
+    )
+
+
 @require_safe
 def shared_course_asset(
     request: HttpRequest, lesson_id: str, checksum: str, filename: str
@@ -183,10 +199,7 @@ def shared_course_asset(
     public_path = f"/course-assets/lessons/{lesson_id}/{checksum}/{filename}"
     if _ASSET_PATH_RE.fullmatch(public_path) is None:
         raise Http404()
-    asset = get_object_or_404(
-        SharedCurriculumAsset.objects.select_related("lesson"),
-        public_path=public_path,
-    )
+    asset = _asset_row(public_path)
     etag = f'"{checksum}"'
     if _etag_matches(request, etag):
         return _apply_asset_headers(HttpResponseNotModified(), etag=etag)
@@ -212,10 +225,7 @@ def shared_course_asset_variant(
     public_path = f"/course-assets/lessons/{lesson_id}/{checksum}/{filename}"
     if _ASSET_PATH_RE.fullmatch(public_path) is None:
         raise Http404()
-    asset = get_object_or_404(
-        SharedCurriculumAsset.objects.select_related("lesson"),
-        public_path=public_path,
-    )
+    asset = _asset_row(public_path)
     if asset.content_type not in _RASTER_CONTENT_TYPES:
         raise Http404()
     etag = f'"{checksum}-w{target_width}"'

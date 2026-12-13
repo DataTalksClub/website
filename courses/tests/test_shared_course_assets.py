@@ -2,10 +2,13 @@
 
 import hashlib
 import io
+from unittest import mock
 
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
+from django.db import connection
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from PIL import Image
 
 from courses.models import (
@@ -124,6 +127,18 @@ class SharedCourseAssetViewTests(TestCase):
         self.assertEqual(response["ETag"], f'"{BYTES_CHECKSUM}"')
         self.assertNotIn("cookie", response.get("Vary", "").casefold())
 
+    def test_asset_reads_one_narrow_row_without_the_lesson_join(self) -> None:
+        make_asset()
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.get(PUBLIC_PATH)
+
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        self.assertEqual(len(sql), 1, sql)
+        self.assertNotIn("JOIN", sql[0])
+        self.assertNotIn("source_commit_sha", sql[0])
+
     def test_asset_returns_304_when_etag_matches(self) -> None:
         asset = make_asset()
 
@@ -213,3 +228,23 @@ class SharedCourseAssetViewTests(TestCase):
 
         bad_width = f"/images/_course/999/{LESSON_ID}/{BYTES_CHECKSUM}/architecture.svg.webp"
         self.assertEqual(self.client.get(bad_width).status_code, 404)
+
+
+class CourseAssetVariantStorageReadTests(TestCase):
+    def setUp(self) -> None:
+        super().setUp()
+        clear_variant_cache()
+
+    def test_stored_variant_is_read_without_an_exists_probe(self) -> None:
+        asset, checksum = make_raster_asset(width=1800, height=900, filename="warm.jpg")
+        url = course_asset_variant_url(LESSON_ID, checksum, "warm.jpg", 800)
+        self.assertEqual(self.client.get(url).status_code, 200)  # encodes and stores
+        clear_variant_cache()
+
+        with mock.patch.object(
+            default_storage, "exists", side_effect=AssertionError("exists probed")
+        ):
+            response = self.client.get(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "image/webp")
