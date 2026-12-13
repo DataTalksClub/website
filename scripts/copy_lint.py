@@ -27,6 +27,7 @@ narrower allowance a legal page needs for a statutory term.
 from __future__ import annotations
 
 import html
+import os
 import re
 import shutil
 import subprocess
@@ -223,10 +224,37 @@ def write_extracts(root: Path, output: Path) -> int:
     return written
 
 
+def stylint_environment() -> dict[str, str]:
+    """This process's environment without the variables that pin git to this repository.
+
+    Git exports ``GIT_DIR`` (and, in a worktree, more) to the pre-push hook;
+    ``uvx`` resolves stylint with its own git clone, which those variables
+    point back at this repository, so the fetch fails inside the hook alone.
+    """
+
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not (name.startswith("GIT_") and name not in GIT_PASSTHROUGH)
+    }
+
+
+#: Git variables that configure git itself rather than name a repository.
+GIT_PASSTHROUGH: Final = frozenset(
+    {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_ASKPASS", "GIT_TERMINAL_PROMPT"}
+)
+
+
 def ignored_tags() -> str:
     """Every stylint tag but the enforced ones, in the form ``--ignore`` takes."""
 
-    listed = subprocess.run((*STYLINT, "--list-tags"), check=True, capture_output=True, text=True)
+    listed = subprocess.run(
+        (*STYLINT, "--list-tags"),
+        check=True,
+        capture_output=True,
+        text=True,
+        env=stylint_environment(),
+    )
     return ",".join(tag for tag in listed.stdout.split() if tag not in ENFORCED_TAGS)
 
 
@@ -234,7 +262,7 @@ def check(output: Path) -> int:
     """Run stylint over an extract directory; 0 when the copy is clean."""
 
     command = (*STYLINT, str(output), "--no-next", "--ignore", ignored_tags())
-    return subprocess.run(command, check=False).returncode
+    return subprocess.run(command, check=False, env=stylint_environment()).returncode
 
 
 def main() -> int:

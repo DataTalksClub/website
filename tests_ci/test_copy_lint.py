@@ -192,3 +192,15 @@ def test_copy_lint_stays_out_of_the_versioned_release_contract() -> None:
 
 def test_these_contracts_run_on_every_push_to_main() -> None:
     assert "tests_ci/test_copy_lint.py" in CORE_PYTEST_CONTRACT_MODULES
+
+
+def test_stylint_runs_without_the_hook_repository_git_variables(monkeypatch) -> None:
+    from scripts import copy_lint
+
+    monkeypatch.setenv("GIT_DIR", "/repo/.git/worktrees/x")
+    monkeypatch.setenv("GIT_INDEX_FILE", "/repo/.git/worktrees/x/index")
+    monkeypatch.setenv("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
+    environment = copy_lint.stylint_environment()
+    assert "GIT_DIR" not in environment
+    assert "GIT_INDEX_FILE" not in environment
+    assert environment["GIT_SSH_COMMAND"] == "ssh -o BatchMode=yes"
