@@ -206,6 +206,7 @@ def batch_homework_default_reads(
     user: Any = None,
     versioned_entries: Sequence[tuple[Any, int, Hashable]] = (),
     include_synced_stamps: bool = False,
+    include_chrome: bool = True,
 ) -> None:
     """Batch shared entries, ``LearnerState``, and lapsed chrome in one ``get_many``.
 
@@ -279,18 +280,19 @@ def batch_homework_default_reads(
         except Exception:
             pass
 
-    try:
-        from core.navigation import navigation_shared_read
-        from core.site_settings import announcement_shared_read
+    if include_chrome:
+        try:
+            from core.navigation import navigation_shared_read
+            from core.site_settings import announcement_shared_read
 
-        ann = announcement_shared_read()
-        if ann is not None and _enqueue_pair(ann[0], ann[1]):
-            asked_announcement = True
-        nav = navigation_shared_read()
-        if nav is not None and _enqueue_pair(nav[0], nav[1]):
-            asked_navigation = True
-    except Exception:
-        pass
+            ann = announcement_shared_read()
+            if ann is not None and _enqueue_pair(ann[0], ann[1]):
+                asked_announcement = True
+            nav = navigation_shared_read()
+            if nav is not None and _enqueue_pair(nav[0], nav[1]):
+                asked_navigation = True
+        except Exception:
+            pass
 
     learner_keys: tuple[str, str, str] | None = None
     if (
@@ -533,9 +535,7 @@ def homework_navigation_context(
         "solution_url": solution_url,
         "instructions_url": detail.instructions_url or homework_instructions_url(course, homework),
         "homework_module": (
-            detail.terminal_module
-            if detail is not None
-            else homework_terminal_module(homework)
+            detail.terminal_module if detail is not None else homework_terminal_module(homework)
         ),
         "shared_homework_module": shared_homework_module,
         "shared_homework_module_lessons": shared_homework_module_lessons,
@@ -694,27 +694,81 @@ def homework_detail_objects(
 
     def compute() -> HomeworkDetailObjects:
         lookup: dict[str, object] = {"slug": homework_slug}
+        placement_lookup: dict[str, object] = {"terminal_homework__slug": homework_slug}
         if cohort_identifier is None:
             lookup["course__slug"] = course_slug
+            placement_lookup["terminal_homework__course__slug"] = course_slug
         else:
             lookup["course__course__slug"] = course_slug
             lookup["course__identifier"] = str(cohort_identifier)
-        solution_qs = HomeworkSolution.objects.filter(homework_id=OuterRef("pk"))
-        self_paced_qs = Cohort.objects.filter(
-            course_id=OuterRef("course__course_id"),
+            placement_lookup["terminal_homework__course__course__slug"] = course_slug
+            placement_lookup["terminal_homework__course__identifier"] = str(cohort_identifier)
+
+        placement_solution_qs = HomeworkSolution.objects.filter(
+            homework_id=OuterRef("terminal_homework_id")
+        )
+        placement_self_paced_qs = Cohort.objects.filter(
+            course_id=OuterRef("terminal_homework__course__course_id"),
             delivery_mode=DeliveryMode.SELF_PACED,
         )
-        homework = get_object_or_404(
-            Homework.objects.select_related("course__course", "terminal_module").annotate(
-                _solution_published=Subquery(solution_qs.values("published")[:1]),
-                _solution_publish_at=Subquery(solution_qs.values("publish_at")[:1]),
-                _family_runs_self_paced=Exists(self_paced_qs),
-            ),
-            **lookup,
+        placement_projects_qs = Project.objects.filter(
+            course_id=OuterRef("terminal_homework__course_id"),
+            shared_module_id=OuterRef("shared_module_id"),
+        ).exclude(state=ProjectState.CLOSED.value)
+        placement_lessons_qs = SharedLesson.objects.filter(
+            module_id=OuterRef("shared_module_id"),
+            published=True,
         )
+        placement = (
+            CohortSharedModule.objects.filter(**placement_lookup)
+            .select_related(
+                "terminal_homework",
+                "terminal_homework__course__course",
+                "terminal_homework__terminal_module",
+                "shared_module",
+                "shared_module__curriculum",
+                "shared_module__curriculum__course",
+            )
+            .defer(*(f"shared_module__{field}" for field in RAIL_MODULE_DEFERRED_FIELDS))
+            .annotate(
+                _solution_published=Subquery(placement_solution_qs.values("published")[:1]),
+                _solution_publish_at=Subquery(placement_solution_qs.values("publish_at")[:1]),
+                _family_runs_self_paced=Exists(placement_self_paced_qs),
+                _has_module_projects=Exists(placement_projects_qs),
+                _has_shared_lessons=Exists(placement_lessons_qs),
+            )
+            .first()
+        )
+        if placement is not None and placement.terminal_homework is not None:
+            homework = placement.terminal_homework
+            sol_published = getattr(placement, "_solution_published", None)
+            sol_publish_at = getattr(placement, "_solution_publish_at", None)
+            family_runs_self_paced_flag = bool(getattr(placement, "_family_runs_self_paced", False))
+            has_module_projects = bool(getattr(placement, "_has_module_projects", False))
+            has_shared_lessons = bool(getattr(placement, "_has_shared_lessons", False))
+        else:
+            solution_qs = HomeworkSolution.objects.filter(homework_id=OuterRef("pk"))
+            self_paced_qs = Cohort.objects.filter(
+                course_id=OuterRef("course__course_id"),
+                delivery_mode=DeliveryMode.SELF_PACED,
+            )
+            homework = get_object_or_404(
+                Homework.objects.select_related("course__course", "terminal_module").annotate(
+                    _solution_published=Subquery(solution_qs.values("published")[:1]),
+                    _solution_publish_at=Subquery(solution_qs.values("publish_at")[:1]),
+                    _family_runs_self_paced=Exists(self_paced_qs),
+                ),
+                **lookup,
+            )
+            placement = None
+            sol_published = getattr(homework, "_solution_published", None)
+            sol_publish_at = getattr(homework, "_solution_publish_at", None)
+            family_runs_self_paced_flag = bool(getattr(homework, "_family_runs_self_paced", False))
+            has_module_projects = False
+            has_shared_lessons = False
+
         course = homework.course
         questions = list(Question.objects.filter(homework=homework).order_by("id"))
-        placement = homework_shared_module_placement(homework, defer_module_body=True)
         shared_module = placement.shared_module if placement is not None else None
         shared_lessons = (
             list(
@@ -722,11 +776,9 @@ def homework_detail_objects(
                 .defer(*NAVIGATION_LESSON_DEFERRED_FIELDS)
                 .order_by("position", "id")
             )
-            if shared_module is not None
+            if shared_module is not None and has_shared_lessons
             else []
         )
-        sol_published = getattr(homework, "_solution_published", None)
-        sol_publish_at = getattr(homework, "_solution_publish_at", None)
         solution_pub = (
             (bool(sol_published), sol_publish_at)
             if sol_published is not None or sol_publish_at is not None
@@ -740,9 +792,7 @@ def homework_detail_objects(
             else None
         )
         family_runs_self_paced = course.delivery_mode == DeliveryMode.SELF_PACED or (
-            bool(getattr(homework, "_family_runs_self_paced", False))
-            if course.course_id is not None
-            else False
+            family_runs_self_paced_flag if course.course_id is not None else False
         )
         rail_modules: tuple[SharedModule, ...] = ()
         module_projects: tuple[Project, ...] = ()
@@ -758,12 +808,13 @@ def homework_detail_objects(
                 .annotate(lesson_count=Count("lessons", filter=published_lessons))
                 .order_by("position", "id")
             )
-            module_projects = tuple(
-                Project.objects.filter(course=course, shared_module_id=shared_module.pk)
-                .exclude(state=ProjectState.CLOSED.value)
-                .select_related("course__course", "criteria_set")
-                .order_by("submission_due_date", "pk")
-            )
+            if has_module_projects:
+                module_projects = tuple(
+                    Project.objects.filter(course=course, shared_module_id=shared_module.pk)
+                    .exclude(state=ProjectState.CLOSED.value)
+                    .select_related("course__course", "criteria_set")
+                    .order_by("submission_due_date", "pk")
+                )
         canonical_hw_url = cohort_url(course, "cohort_homework", homework_slug=homework.slug)
         solution_url_path = (
             cohort_url(course, "cohort_homework_solution", homework_slug=homework.slug)

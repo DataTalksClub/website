@@ -1551,7 +1551,7 @@ def _render_module_homework_get(
 
 def _module_for_post(course_slug: str, module_slug: str) -> tuple[Course, SharedModule]:
     cache_obj, cache_key = module_homework_bundle_cache_entry(course_slug, module_slug)
-    batch_homework_default_reads([(cache_obj, cache_key)])
+    batch_homework_default_reads([(cache_obj, cache_key)], include_chrome=False)
     if has_prefetched_shared_hit(cache_obj, cache_key):
         bundle = cache_obj.get_or_compute(
             cache_key,
@@ -1671,6 +1671,18 @@ def _module_homework_for_write(
     if draft is None:
         if token is None:
             draft = _unsaved_draft(user, assignment)
+        elif request.POST.get("intent") != "save" and "next_step" not in request.POST:
+            # Defer the first INSERT until _save_posted so an unseeded submit
+            # creates and populates the draft in one statement instead of
+            # INSERT + UPDATE.
+            draft = HomeworkDraft(
+                user=user,
+                assignment_key=assignment.key,
+                token=token,
+                revision=0,
+                answers=dict(assignment.existing_answers),
+                final_fields=dict(assignment.existing_final_fields),
+            )
         else:
             draft, _ = _seed_live_draft(
                 user,
@@ -1789,6 +1801,11 @@ def _submit(
                 return redirect(module_homework_step_path(found.course, found.module, next_step))
             messages.success(request, "Your answers are saved.", extra_tags="homework")
             return redirect(_return_path(request, page))
+        if draft.pk is None:
+            try:
+                draft.save()
+            except IntegrityError as error:
+                raise DraftConflict from error
         adapter = DtcHomeworkStepsAdapter(
             found.cohort,
             found.homework,

@@ -26,7 +26,7 @@ from community_base.homework_steps.types import (
     Question as StepQuestion,
 )
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.http import QueryDict
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -403,11 +403,26 @@ def save_draft_form(
     finally:
         if revision != draft.revision:
             saved_at = timezone.now()
-            updated = HomeworkDraft.objects.filter(
-                pk=draft.pk, revision=draft.revision, token=draft.token
-            ).update(answers=answers, final_fields=fields, revision=revision, saved_at=saved_at)
-            if not updated:
-                raise DraftConflict
+            if draft.pk is None:
+                try:
+                    created = HomeworkDraft.objects.create(
+                        user=user,
+                        assignment_key=assignment.key,
+                        token=draft.token,
+                        revision=revision,
+                        answers=answers,
+                        final_fields=fields,
+                        saved_at=saved_at,
+                    )
+                except IntegrityError as error:
+                    raise DraftConflict from error
+                draft.pk = created.pk
+            else:
+                updated = HomeworkDraft.objects.filter(
+                    pk=draft.pk, revision=draft.revision, token=draft.token
+                ).update(answers=answers, final_fields=fields, revision=revision, saved_at=saved_at)
+                if not updated:
+                    raise DraftConflict
             draft.answers = answers
             draft.final_fields = fields
             draft.revision = revision

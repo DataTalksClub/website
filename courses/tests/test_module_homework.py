@@ -357,7 +357,15 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         queries = _app_queries(captured)
         self.assertEqual(_reads_of(queries, "courses_question"), 1, queries)
         self.assertEqual(
-            sum(sql.startswith('UPDATE "cb_homework_steps_homeworkdraft"') for sql in queries),
+            sum(
+                sql.startswith(
+                    (
+                        'INSERT INTO "cb_homework_steps_homeworkdraft"',
+                        'UPDATE "cb_homework_steps_homeworkdraft"',
+                    )
+                )
+                for sql in queries
+            ),
             1,
             queries,
         )
@@ -1370,5 +1378,71 @@ class ModuleHomeworkReadAndCacheBudgetTests(EmbeddedHomeworkTestCase):
         )
         primary_sql = queries[first_write:]
         self.assertLessEqual(len(primary_sql), 8, primary_sql)
-        self.assertLessEqual(len(cache_calls), 12, cache_calls)
+        self.assertLessEqual(len(cache_calls), 8, cache_calls)
+        self.assertEqual(cache_calls.count("set_many"), 1, cache_calls)
+
+    def test_unseeded_post_submit_primary_sql_and_cache_budget(self) -> None:
+        from django.core.cache import caches
+
+        Enrollment.objects.create(student=self.learner, course=self.homework.course)
+        self.client.force_login(self.learner)
+        page = self.client.get(self.homework_page())
+        draft = page.context["embedded_draft"]
+        submit = {
+            "draft_token": str(draft.token),
+            "intent": "submit",
+            f"present-{self.key(self.choice)}": "1",
+            f"answer-{self.key(self.choice)}": "2",
+            f"present-{self.key(self.free_form)}": "1",
+            f"answer-{self.key(self.free_form)}": FREE_FORM_KEY,
+        }
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        default_backend = caches["default"]
+        cache_calls: list[str] = []
+        originals = {
+            name: getattr(default_backend, name)
+            for name in ("get", "set", "delete", "get_many", "set_many", "delete_many")
+        }
+
+        def make_spy(name: str, fn: Any) -> Any:
+            def spy(*args: Any, **kwargs: Any) -> Any:
+                cache_calls.append(name)
+                return fn(*args, **kwargs)
+
+            return spy
+
+        patches = [
+            mock.patch.object(default_backend, name, make_spy(name, fn))
+            for name, fn in originals.items()
+        ]
+        with CaptureQueriesContext(connection) as captured:
+            for p in patches:
+                p.start()
+            try:
+                response = self.client.post(self.homework_page(), submit)
+            finally:
+                for p in patches:
+                    p.stop()
+
+        self.assertEqual(response.status_code, 302)
+        queries = [
+            q["sql"]
+            for q in captured.captured_queries
+            if not q["sql"].startswith(
+                ("SAVEPOINT", "RELEASE SAVEPOINT", "ROLLBACK TO SAVEPOINT", "BEGIN")
+            )
+        ]
+        first_write = next(
+            (
+                idx
+                for idx, sql in enumerate(queries)
+                if sql.startswith(("INSERT ", "UPDATE ", "DELETE "))
+            ),
+            len(queries),
+        )
+        primary_sql = queries[first_write:]
+        self.assertLessEqual(len(primary_sql), 8, primary_sql)
+        self.assertLessEqual(len(cache_calls), 7, cache_calls)
         self.assertEqual(cache_calls.count("set_many"), 1, cache_calls)

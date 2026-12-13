@@ -383,7 +383,6 @@ def _build_state(user: Any, email: str) -> LearnerState:
 
     from courses.models.cohort import CourseRegistration, Enrollment
     from courses.models.homework import Answer, Submission
-    from courses.models.invite import InviteCode
     from courses.models.project import ProjectSubmission
 
     enrollments = tuple(
@@ -489,8 +488,7 @@ def _build_state(user: Any, email: str) -> LearnerState:
         )
         .order_by("-updated_at", "-pk")
     )
-    invite_code = InviteCode.objects.filter(user=user).values_list("code", flat=True).first()
-    slack_joined = _read_slack_flag(user)
+    invite_code, slack_joined = _read_invite_and_slack(user)
     submissions: dict[int, SubmissionSnapshot] = {}
     answers: dict[int, tuple[AnswerSnapshot, ...]] = {}
     submission_rows = list(
@@ -599,25 +597,34 @@ def _build_state(user: Any, email: str) -> LearnerState:
     )
 
 
-def _read_slack_flag(user: Any) -> bool:
-    """Whether the account is in Slack or has a live request to join it.
-
-    The same rows ``courses.views.cohort_setup.has_joined_or_requested_slack``
-    reads, as the value's one bool.
-    """
+def _read_invite_and_slack(user: Any) -> tuple[str | None, bool]:
+    """Read the learner's invite code and Slack status in one query."""
 
     from django.contrib.auth import get_user_model
-    from django.db.models import Q
+    from django.db.models import Exists, OuterRef, Q, Subquery
 
-    return (
-        get_user_model()
-        ._default_manager.filter(pk=user.pk)
-        .filter(
-            Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
-            | Q(application__state__in=("pending", "approved", "joined"))
+    from courses.models.invite import InviteCode
+
+    user_model = get_user_model()
+    row = (
+        user_model._default_manager.filter(pk=user.pk)
+        .annotate(
+            _invite_code=Subquery(
+                InviteCode.objects.filter(user_id=OuterRef("pk")).order_by("id").values("code")[:1]
+            ),
+            _slack_joined=Exists(
+                user_model._default_manager.filter(pk=OuterRef("pk")).filter(
+                    Q(slack_membership__present=True, slack_membership__banned_at__isnull=True)
+                    | Q(application__state__in=("pending", "approved", "joined"))
+                )
+            ),
         )
-        .exists()
+        .values_list("_invite_code", "_slack_joined")
+        .first()
     )
+    if row is None:
+        return None, False
+    return row[0], bool(row[1])
 
 
 def _draft_rows(user: Any) -> list[Any]:
