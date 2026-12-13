@@ -12,12 +12,15 @@ from __future__ import annotations
 
 import pickle
 import uuid
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.core.cache import caches
-from django.test import TestCase
+from django.test import RequestFactory, TestCase
 
 from core import navigation, site_settings
+from core.context_processors import site_context
 from core.navigation import (
     default_navigation_entries,
     public_primary_navigation,
@@ -130,3 +133,82 @@ class SiteContextSharedTierTests(TestCase):
                 self.assertNotIn(secret.encode(), raw)
             self.assertNotIn(b"WSGIRequest", raw)
             self.assertNotIn(b"SimpleLazyObject", raw)
+
+
+class SiteHeaderReadAliasTests(TestCase):
+    """A cold header refills from the request's read alias, not always the primary."""
+
+    def setUp(self) -> None:
+        clear_all_ttl_caches()
+        self.addCleanup(clear_all_ttl_caches)
+
+    def _render_header(self) -> dict:
+        request = RequestFactory().get("/events/1/talk/qna/")
+        request.user = AnonymousUser()
+        request.resolver_match = None
+        return site_context(request)
+
+    def test_a_cold_header_loads_from_the_routed_alias_under_the_shared_key(self) -> None:
+        with (
+            patch("core.context_processors.router.db_for_read", return_value="replica"),
+            patch.object(
+                site_settings, "_load_public_announcement", return_value=None
+            ) as announcement,
+            patch.object(navigation, "_load_public_primary_navigation", return_value=()) as menu,
+        ):
+            self._render_header()
+        announcement.assert_called_once_with(using="replica")
+        menu.assert_called_once_with(using="replica")
+        # One shared entry for every caller: the key stays the default alias.
+        self.assertTrue(site_settings._ANNOUNCEMENT_CACHE.holds("default"))
+        self.assertTrue(navigation._NAVIGATION_CACHE.holds("default"))
+        self.assertFalse(navigation._NAVIGATION_CACHE.holds("replica"))
+
+    def test_a_request_routed_to_the_primary_loads_from_the_primary(self) -> None:
+        with (
+            patch.object(
+                site_settings, "_load_public_announcement", return_value=None
+            ) as announcement,
+            patch.object(navigation, "_load_public_primary_navigation", return_value=()) as menu,
+        ):
+            self._render_header()
+        announcement.assert_called_once_with(using="default")
+        menu.assert_called_once_with(using="default")
+
+    def test_a_warm_header_reads_nothing(self) -> None:
+        self._render_header()
+        with (
+            patch("core.context_processors.router.db_for_read", return_value="replica"),
+            self.assertNumQueries(0),
+        ):
+            self._render_header()
+
+    def test_a_reset_clears_again_once_the_standby_replays_the_write(self) -> None:
+        # A render that refilled from the not-yet-replayed standby between the
+        # commit and the replay must not keep the old values.
+        def stale_refill() -> bool:
+            public_announcement()
+            public_primary_navigation()
+            return True
+
+        for module, reset, caches_ in (
+            (
+                site_settings,
+                site_settings.reset_public_announcement_cache,
+                site_settings._ANNOUNCEMENT_CACHE,
+            ),
+            (navigation, navigation.reset_public_navigation_cache, navigation._NAVIGATION_CACHE),
+        ):
+            with self.subTest(module=module.__name__):
+                with patch.object(module, "wait_for_replica_replay", side_effect=stale_refill):
+                    reset()
+                self.assertFalse(caches_.holds("default"))
+
+    def test_without_a_standby_a_reset_clears_once(self) -> None:
+        public_announcement()
+        public_primary_navigation()
+        with self.assertNumQueries(0):
+            site_settings.reset_public_announcement_cache()
+            navigation.reset_public_navigation_cache()
+        self.assertFalse(site_settings._ANNOUNCEMENT_CACHE.holds("default"))
+        self.assertFalse(navigation._NAVIGATION_CACHE.holds("default"))

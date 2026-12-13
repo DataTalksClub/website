@@ -375,6 +375,14 @@ def _public_session(
     event_id: uuid.UUID | str | int, *, user: Any = None, using: str = DEFAULT_DB_ALIAS
 ) -> EventQnaSession:
     event = _event_row(event_id, using=using)
+    return public_session_for(event, user=user, using=using)
+
+
+def public_session_for(
+    event: Event, *, user: Any = None, using: str = DEFAULT_DB_ALIAS
+) -> EventQnaSession:
+    """Resolve an already-loaded event's room and enforce public access."""
+
     if not can_attend_qna(event, user):
         raise QnaNotFound()
     session = qna_session_for(event, using=using)

@@ -460,10 +460,13 @@ def public_qna_links(events: list[Event]) -> dict[int, QnaLink | None]:
     return {event.pk: _attendee_link(event, rooms[event.pk]) for event in events}
 
 
-def shared_room_redirect(event: Event, *, user: Any = None) -> str | None:
+def shared_room_redirect(
+    event: Event, *, user: Any = None, room: QnaRoom | None = None
+) -> str | None:
     """Retain the historical redirect used by curated course Q&A links."""
-    room = resolve_qna_room(event)
-    link = _attendee_link(event, room, user)
-    if room is None or room.cohort_host is None or link is None:
+    if room is None:
+        room = resolve_qna_room(event)
+    if room is None or room.cohort_host is None or room.cohort_host.event_id == event.pk:
         return None
-    return link.path if room.cohort_host.event_id != event.pk else None
+    link = _attendee_link(event, room, user)
+    return link.path if link is not None else None

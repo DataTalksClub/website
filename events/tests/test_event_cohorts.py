@@ -7,8 +7,15 @@ the Q&A page's redirect into the shared room.
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+
+from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+from event_qna import qr
 from event_qna import services as qna_services
-from event_qna.models import EventQnaSession
+from event_qna.models import EventQnaRateLimit, EventQnaSession
 from event_qna.security import new_participant
 from event_registrants.models import EventCohort
 from events.cohorts import (
@@ -181,3 +188,45 @@ class PublicSurfaceTests(CohortFixture):
         host = self.client.get(response["Location"])
         self.assertEqual(host.status_code, 200)
         self.assertIn('<h1 class="qna-title">Course Q&amp;A</h1>', host.content.decode())
+
+
+class QnaReadBudgetTests(CohortFixture):
+    def test_public_board_and_qr_read_the_event_and_room_once(self) -> None:
+        path = f"/events/{self.first.public_id}/{self.first.slug}/qna/"
+        tables = (self.first._meta.db_table, EventQnaSession._meta.db_table)
+        for suffix in ("", "qr.svg", "qr.png"):
+            with self.subTest(suffix=suffix), CaptureQueriesContext(connection) as queries:
+                response = self.client.get(path + suffix)
+            self.assertEqual(response.status_code, 200)
+            self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
+            statements = [query["sql"] for query in queries.captured_queries]
+            self.assertTrue(all(sql.startswith("SELECT ") for sql in statements))
+            self.assertFalse(any(EventQnaRateLimit._meta.db_table in sql for sql in statements))
+            for table in tables:
+                self.assertEqual(sum(f'FROM "{table}"' in sql for sql in statements), 1)
+
+    @patch("event_qna.views._PUBLIC_RATE_LIMIT", 1)
+    @patch("event_qna.views.time", return_value=3_000_001)
+    def test_board_and_api_share_the_public_ip_budget(self, _time) -> None:
+        path = f"/events/{self.first.public_id}/{self.first.slug}/qna/"
+        self.assertEqual(self.client.get(path, REMOTE_ADDR="192.0.2.42").status_code, 200)
+        with self.assertNumQueries(0):
+            refused = self.client.get(path + "api/questions/", REMOTE_ADDR="192.0.2.42")
+        self.assertEqual(refused.status_code, 429)
+        self.assertEqual(refused["Retry-After"], "299")
+        self.assertEqual(self.client.get(path, REMOTE_ADDR="192.0.2.43").status_code, 200)
+
+    def test_qr_reuses_image_work_and_checks_room_state_on_every_request(self) -> None:
+        path = f"/events/{self.first.public_id}/{self.first.slug}/qna/qr.png"
+        qr.png.cache_clear()
+        with patch("event_qna.qr.zlib.compress", wraps=qr.zlib.compress) as compress:
+            first = self.client.get(path)
+            second = self.client.get(path)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(second.content, first.content)
+            compress.assert_called_once()
+
+        EventQnaSession.objects.filter(event=self.first).update(
+            state=EventQnaSession.State.ARCHIVED
+        )
+        self.assertEqual(self.client.get(path).status_code, 410)

@@ -666,3 +666,35 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
                 "default_options": True,
             },
         )
+
+
+class WaitForReplicaReplayTests(SimpleTestCase):
+    def test_without_a_standby_position_it_returns_at_once(self) -> None:
+        with (
+            mock.patch.object(db_router, "primary_wal_lsn", return_value=None),
+            mock.patch.object(db_router, "replica_has_replayed") as replayed,
+        ):
+            self.assertFalse(db_router.wait_for_replica_replay())
+        replayed.assert_not_called()
+
+    def test_it_polls_until_the_standby_has_replayed(self) -> None:
+        answers = iter([False, False, True])
+        with (
+            mock.patch.object(db_router, "primary_wal_lsn", return_value="0/16B3748"),
+            mock.patch.object(
+                db_router, "replica_has_replayed", side_effect=lambda _lsn: next(answers)
+            ) as replayed,
+            mock.patch.object(db_router.time, "sleep") as sleep,
+        ):
+            self.assertTrue(db_router.wait_for_replica_replay())
+        self.assertEqual(replayed.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_a_lagging_standby_bounds_the_wait(self) -> None:
+        with (
+            mock.patch.object(db_router, "primary_wal_lsn", return_value="0/16B3748"),
+            mock.patch.object(db_router, "replica_has_replayed", return_value=False),
+            mock.patch.object(db_router.time, "sleep"),
+            mock.patch.object(db_router.time, "monotonic", side_effect=[0.0, 0.5, 1.5, 2.5]),
+        ):
+            self.assertTrue(db_router.wait_for_replica_replay(max_seconds=2.0))
