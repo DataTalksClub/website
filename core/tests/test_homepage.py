@@ -1357,6 +1357,14 @@ class PodcastStalenessTests(TestCase):
         self.assertNotIn("podcast-listen", card)
         self.assertNotIn("podcast-topics", card)
 
+    def test_the_homepage_podcast_band_carries_the_show_intro(self) -> None:
+        body = self.client.get(reverse("home")).content.decode()
+        intro = (
+            "We invite people working in data and AI to talk about their projects, "
+            "share their experiences, and answer questions from the community."
+        )
+        self.assertInHTML(f"<p>{intro}</p>", body)
+
 
 class HomepageSchemaTests(TestCase):
     def test_the_homepage_publishes_the_club_organization_with_its_id_and_same_as(self) -> None:

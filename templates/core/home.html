@@ -965,11 +965,17 @@
           <div class="latest-grid">
             <div>
               <div class="band-head">
-                {% if podcast_is_stale %}
-                  <h3>From the podcast</h3>
-                {% else %}
-                  <h3>Latest podcast episode</h3>
-                {% endif %}
+                <div>
+                  {% if podcast_is_stale %}
+                    <h3>From the podcast</h3>
+                  {% else %}
+                    <h3>Latest podcast episode</h3>
+                  {% endif %}
+                  <p>
+                    We invite people working in data and AI to talk about their projects, share their
+                    experiences, and answer questions from the community.
+                  </p>
+                </div>
               </div>
               {% if podcast %}
                 {% include "public/_podcast_episode_card.html" with item=podcast compact=True only %}
