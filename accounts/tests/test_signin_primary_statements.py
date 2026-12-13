@@ -55,7 +55,7 @@ from course_management.observability.events import event_schema_version
 
 #: AC3 budgets minus production's LSN read.
 SIGNUP_PRIMARY = 7 - 1
-FIRST_LINK_PRIMARY = 12 - 1
+FIRST_LINK_PRIMARY = 9 - 1
 #: Without data-modifying ``WITH`` (SQLite) the deferred session write is the
 #: insert, the old row's delete and the UserSession insert in turn.
 SEQUENTIAL_EXTRA = 2

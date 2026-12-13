@@ -174,6 +174,14 @@ def record_signup_email_choice(
 
     now = now or timezone.now()
     if not subscribe:
+        if (
+            not user.newsletter_subscribed
+            and user.newsletter_confirmation_sent_at is None
+            and user.newsletter_consent_version == ""
+            and user.newsletter_consent_source == ""
+            and user.newsletter_consented_at is None
+        ):
+            return STATE_OFF
         user.newsletter_subscribed = False
         user.newsletter_confirmation_sent_at = None
         user.newsletter_consent_version = ""

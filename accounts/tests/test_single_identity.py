@@ -46,6 +46,7 @@ from accounts_ext.models import (
     AccountIdentityQuarantine,
     IdentityState,
     identity_state_of,
+    identity_state_row,
     set_identity_state,
 )
 from core.models import AuditEvent
@@ -468,16 +469,16 @@ class SocialLinkingTests(TestCase):
             verified=True,
         )
 
-        def change_identity_after_snapshot(*, email, user_id):
-            del email
-            IdentityState.objects.filter(user_id=user_id).update(
+        def change_identity_after_snapshot(account):
+            state_row = identity_state_row(account)
+            IdentityState.objects.filter(user_id=account.pk).update(
                 identity_state=IdentityState.States.QUARANTINED,
             )
-            return False
+            return state_row
 
         with (
             patch(
-                "accounts.auth._has_unresolved_email_collision",
+                "accounts.auth.identity_state_row",
                 side_effect=change_identity_after_snapshot,
             ),
             self.assertRaises(ImmediateHttpResponse) as raised,

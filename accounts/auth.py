@@ -411,17 +411,33 @@ def _claim_unverified_password_signup(
         address.save(update_fields=["verified"])
 
 
-def _flush_other_user_sessions(request: Any, user: Any) -> None:
-    """Revoke existing database sessions for the account before first link."""
+def _stale_user_session_keys(request: Any, user: Any) -> list[str]:
+    """Keys of this account's sessions other than the current one, read-only.
+
+    ``pre_social_login`` calls this before the first write, so the read rides
+    the standby; the deletes stay in ``link``'s transaction.  A session minted
+    by a concurrent sign-in between this read and the link survives the flush
+    -- the same window the guarded identity updates already accept, and the
+    conditional unique constraint backstops.
+    """
 
     session = getattr(request, "session", None)
     if session is None:
-        return
+        return []
     current_session_key = getattr(session, "session_key", None)
     stale_qs = UserSession.objects.filter(user_id=user.pk)
     if current_session_key:
         stale_qs = stale_qs.exclude(session_key=current_session_key)
-    stale_keys = list(stale_qs.values_list("session_key", flat=True))
+    return list(stale_qs.values_list("session_key", flat=True))
+
+
+def _flush_other_user_sessions(
+    request: Any, user: Any, *, stale_keys: list[str] | None = None
+) -> None:
+    """Revoke existing database sessions for the account before first link."""
+
+    if stale_keys is None:
+        stale_keys = _stale_user_session_keys(request, user)
     if stale_keys:
         Session.objects.filter(session_key__in=stale_keys).delete()
         UserSession.objects.filter(session_key__in=stale_keys).delete()
@@ -485,6 +501,7 @@ def _activate_verified_identity(
     link: Callable[[Any, bool], None] | None = None,
     stamp_login: bool = False,
     browser_timezone: str = "",
+    unclaimed_password_signup: bool | None = None,
 ) -> Any:
     # The identity columns now live on the identity row, so the old
     # single-row compare-and-swap becomes two guarded updates inside one
@@ -493,12 +510,18 @@ def _activate_verified_identity(
     #
     # ``link(current, unclaimed_password_signup)`` runs in the same
     # transaction once both guarded updates matched (intake 921b7eb3: the
-    # first link wrote in two transactions).  ``unclaimed_password_signup`` is
-    # decided on the row as read here, before ``stamp_login`` folds
-    # ``last_login`` into the account UPDATE (one statement fewer than the
-    # login's own UPDATE), because an empty ``last_login`` is part of that
-    # decision.  The returned account is the row read here with the written
-    # values, not a second SELECT.
+    # first link wrote in two transactions).  The caller decides
+    # ``unclaimed_password_signup`` on the standby before the transaction
+    # (``None`` computes it here, on the primary, as before); it must be
+    # decided before ``stamp_login`` folds ``last_login`` into the account
+    # UPDATE (one statement fewer than the login's own UPDATE), because an
+    # empty ``last_login`` is part of that decision.  Likewise the caller
+    # runs ``_has_unresolved_email_collision`` on the standby first: a race
+    # that slips between that read and the guarded updates below fails
+    # closed, through the re-read state check here and the conditional
+    # unique constraint ``accounts_active_normalized_email_unique`` on the
+    # identity UPDATE.  The returned account is the row read here with the
+    # written values, not a second SELECT.
     with transaction.atomic():
         current = User.objects.select_related("identity").get(pk=user.pk)
         current_state = identity_state_row(current)
@@ -507,9 +530,8 @@ def _activate_verified_identity(
             IdentityState.States.QUARANTINED,
         }:
             raise IntegrityError("identity is unavailable")
-        if _has_unresolved_email_collision(email=email, user_id=current.pk):
-            raise IntegrityError("normalized email is ambiguous")
-        unclaimed_password_signup = link is not None and _is_unclaimed_password_signup(current)
+        if unclaimed_password_signup is None:
+            unclaimed_password_signup = link is not None and _is_unclaimed_password_signup(current)
         if current_state is None:
             # A row-less bulk-created account has no state to compare
             # against; create its identity row directly.
@@ -1503,6 +1525,24 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
 
         linked = False
 
+        # Pre-write reads, on the standby (the callback reads the standby
+        # until its first write): whether any *other* account holds this
+        # address, whether this account is an unclaimed password signup, and
+        # which of its other sessions the link must revoke.  Each used to run
+        # inside ``_activate_verified_identity``'s transaction, on the
+        # primary; a race that slips between these reads and the guarded
+        # updates fails closed through the re-read state check and the
+        # conditional unique constraint there.
+        if _has_unresolved_email_collision(email=verified_email, user_id=resolved_user.pk):
+            _deny_link(
+                request=request,
+                sociallogin=sociallogin,
+                reason="normalized_email_conflict",
+                user_ids=(resolved_user.pk,),
+            )
+        unclaimed_password_signup = _is_unclaimed_password_signup(resolved_user)
+        stale_session_keys = _stale_user_session_keys(request, resolved_user)
+
         def link(current: Any, unclaimed_password_signup: bool) -> None:
             nonlocal linked
             linked = True
@@ -1510,7 +1550,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 current, verified_email, unclaimed=unclaimed_password_signup
             )
             _connect_social_account(request, sociallogin, current)
-            _flush_other_user_sessions(request, current)
+            _flush_other_user_sessions(request, current, stale_keys=stale_session_keys)
 
         try:
             resolved_user = _activate_verified_identity(
@@ -1519,6 +1559,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 link=link,
                 stamp_login=True,
                 browser_timezone=browser_timezone_name(request) if request else "",
+                unclaimed_password_signup=unclaimed_password_signup,
             )
         except IntegrityError:
             if linked:

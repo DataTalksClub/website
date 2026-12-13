@@ -159,6 +159,26 @@ class WelcomePostQueryBudgetTests(TestCase):
     def test_welcome_route_reads_the_standby_until_it_writes(self) -> None:
         self.assertIn("account_welcome", settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
 
+    def test_invalid_onboarding_post_reuses_profile_read(self) -> None:
+        self._login(username="optout@example.invalid", email="optout@example.invalid")
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.post(
+                reverse("account_welcome"),
+                {"onboarding": "1", **PROFILE},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        statements = _tables(captured)
+        self.assertFalse(
+            _touches(statements, "socialaccount_socialaccount", "account_emailaddress"),
+            statements,
+        )
+        profile_reads = [sql for sql in statements if 'FROM "courses_learnerprofile"' in sql]
+        self.assertEqual(profile_reads, [], statements)
+        user_updates = [sql for sql in statements if 'UPDATE "accounts_user"' in sql]
+        self.assertEqual(user_updates, [], statements)
+
 
 class WelcomeGetQueryBudgetTests(TestCase):
     def _login(self) -> User:
@@ -240,6 +260,19 @@ class NewsletterConfirmationCheckTests(TestCase):
             ),
             _tables(captured),
         )
+
+    def test_opt_out_when_already_off_performs_no_write(self) -> None:
+        user = User.objects.create_user(
+            username="optout-noop@example.invalid",
+            email="optout-noop@example.invalid",
+            password="pw-123456789",
+        )
+
+        with CaptureQueriesContext(connection) as captured:
+            state = record_signup_email_choice(user, subscribe=False)
+
+        self.assertEqual(state, "off")
+        self.assertEqual(captured.captured_queries, [])
 
 
 class WelcomeStandbyMissRecoveryTests(TransactionTestCase):

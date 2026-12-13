@@ -90,18 +90,21 @@ def welcome(request):
     # not asked again.
     ask_newsletter = onboarding and newsletter_state(request.user) != STATE_ACTIVE
     if request.method == "POST":
+        profile = _unbound_or_existing_profile(request.user)
         form = AboutYouForm(
             request.POST,
-            instance=_unbound_or_existing_profile(request.user),
+            instance=profile,
             ask_newsletter=ask_newsletter,
         )
         if form.is_valid():
             # Pure reads, before the first write: the welcome POST reads the
             # standby until it writes (DB_REPLICA_UNTIL_WRITE_URL_NAMES), so a
             # check done here rides the standby while the same check inside
-            # record_signup_email_choice would ride the primary.
+            # record_signup_email_choice would ride the primary.  Only needed
+            # when the member actually ticked the newsletter box.
+            subscribe_newsletter = bool(ask_newsletter and form.cleaned_data["newsletter"])
             email_already_confirmed = (
-                email_signup_already_confirmed(request.user) if ask_newsletter else None
+                email_signup_already_confirmed(request.user) if subscribe_newsletter else None
             )
             _save_welcome_form(form, request.user)
             if ask_newsletter:
@@ -130,7 +133,6 @@ def welcome(request):
             ask_newsletter=ask_newsletter,
         )
 
-    profile = learner_profile_for(request.user)
     context = {
         "form": form,
         "country_options": about_you_country_options(),
