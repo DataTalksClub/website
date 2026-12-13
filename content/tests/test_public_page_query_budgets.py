@@ -50,9 +50,14 @@ WARM_BUDGETS = {
     # The episode picture lives in the database now: two presence checks (video
     # poster, social image) and the card list, a constant three per page.
     "podcast_episode": 15,
-    "book": 12,
+    # The book page reads its metadata, summary markup, threads and pre-rendered
+    # thread HTML from one shared per-state composition (warm: no database).
+    "book": 2,
     "person": 12,
-    "wiki_page": 8,
+    # The wiki page reads its metadata and pre-rendered fragments (citations,
+    # person links, related and episode cards) from one shared per-state entry
+    # (warm: no database).
+    "wiki_page": 2,
     "event": 15,
 }
 
@@ -77,11 +82,14 @@ COLD_BUDGETS = {
     "/courses": 8,
     "article": 24,
     "podcast_episode": 24,
-    "book": 22,
+    # The composition (summary markup, threads, rendered paragraphs) builds on
+    # the record load, not beside it.
+    "book": 10,
     "person": 22,
-    # The page draws every episode about its topic as hub cards, so it reads
-    # the podcasts, people, events and graph the podcast pages read.
-    "wiki_page": 22,
+    # Cold wiki detail reads only its single page row, lightweight card titles,
+    # distinct credited speaker keys, podcasts, people and wiki graph -- never
+    # the 283-row JSONB wiki corpus or event registration counts.
+    "wiki_page": 16,
     "event": 28,
 }
 
@@ -89,9 +97,14 @@ COLD_BUDGETS = {
 def _drop_process_caches() -> None:
     """Drop the process-wide catalogue caches so the next render is cold."""
 
+    from content import book_content
+
     for cached in (
         catalogue._synced_records,
         catalogue._synced_editorial,
+        catalogue._synced_full_record_by_slug,
+        catalogue._synced_full_record_by_path,
+        catalogue._synced_editorial_detail,
         catalogue._records,
         catalogue._people,
         catalogue._synced_media,
@@ -103,8 +116,12 @@ def _drop_process_caches() -> None:
         wiki_content._published_topic_episode_weights,
         wiki_reader._wiki_state,
         wiki_reader._wiki_by_slug,
+        wiki_reader._wiki_page_by_slug,
+        wiki_reader._wiki_card_meta_by_slug,
     ):
         cached.cache_clear()
+    wiki_content._WIKI_DETAIL_CACHE.clear()
+    book_content._BOOK_PAGE_CACHE.clear()
 
 
 def _key_pages() -> list[tuple[str, str]]:

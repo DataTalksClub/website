@@ -484,58 +484,7 @@
               Each thread is addressable (#question-N) so an answer can be
               linked to.
             {% endcomment %}
-            <ol class="row-list book-threads">
-              {% for thread in threads %}
-                <li class="book-thread" id="{{ thread.anchor }}" data-book-question>
-                  <div class="book-ask">
-                    {% if thread.asker_author %}
-                      <p class="book-speaker">
-                        {% include "public/_person_chip.html" with person=thread.asker_author|person_chip chip_role="Author of the book" %}
-                      </p>
-                      <p class="book-asker">started the discussion</p>
-                    {% else %}
-                      <p class="book-asker">
-                        <strong>{{ thread.asker }}</strong>
-                        asked
-                      </p>
-                    {% endif %}
-                    {% if thread.question %}
-                      <div class="book-question">
-                        {% for paragraph in thread.question %}
-                          <p>{{ paragraph|public_text|slack_emphasis }}</p>
-                        {% endfor %}
-                      </div>
-                    {% endif %}
-                  </div>
-                  {% if thread.replies %}
-                    <div class="book-replies">
-                      {% for reply in thread.replies %}
-                        <div class="book-reply {{ reply.author|yesno:'book-reply-author,book-reply-reader' }}" data-book-answer>
-                          {% if reply.author %}
-                            <p class="book-speaker">
-                              {% include "public/_person_chip.html" with person=reply.author|person_chip chip_role="Author of the book" %}
-                            </p>
-                          {% elif reply.role == "asker" %}
-                            <p class="book-speaker">
-                              {{ reply.name }} <span class="book-followup">· follow-up</span>
-                            </p>
-                          {% else %}
-                            <p class="book-speaker">{{ reply.name }}</p>
-                          {% endif %}
-                          {% if reply.paragraphs %}
-                            <div class="book-text">
-                              {% for paragraph in reply.paragraphs %}
-                                <p>{{ paragraph|public_text|slack_emphasis }}</p>
-                              {% endfor %}
-                            </div>
-                          {% endif %}
-                        </div>
-                      {% endfor %}
-                    </div>
-                  {% endif %}
-                </li>
-              {% endfor %}
-            </ol>
+            {{ threads_html|safe }}
             {% if record.links %}
               <div class="book-closing">
                 <div class="band-head">

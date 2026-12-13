@@ -114,16 +114,20 @@ class ContentEventsPublicBudgetTests(TestCase):
 
     def test_wiki_person_links_batches_credited_and_structured_via_get_many(self) -> None:
         from content import wiki_person_links as wpl
+        from test_support.cache_clearing import clear_all_read_caches
 
         path = _first_path("wiki_page")
         if path is None:
             self.skipTest("no wiki pages in fixture catalogue")
-        _drop_process_caches()
-        # Warm the page once so stamps are known, then assert the next render
-        # batches the two person indexes in one shared-cache round trip.
-        self.assertEqual(self.client.get(path).status_code, 200)
+        clear_all_read_caches()
+        # The first render builds the page's shared fragments entry; the
+        # person indexes still ride one get_many_or_compute inside that
+        # build, and the second render reuses the entry instead of
+        # re-batching: one batched build per synced state, not one per
+        # request.
         real = wpl._WIKI_PEOPLE_CACHE.get_many_or_compute
         with mock.patch.object(wpl._WIKI_PEOPLE_CACHE, "get_many_or_compute", wraps=real) as spy:
+            self.assertEqual(self.client.get(path).status_code, 200)
             self.assertEqual(self.client.get(path).status_code, 200)
         self.assertTrue(spy.called)
         for call in spy.call_args_list:
@@ -133,6 +137,7 @@ class ContentEventsPublicBudgetTests(TestCase):
                 break
         else:
             self.fail("wiki render must batch credited + structured via get_many_or_compute")
+        self.assertEqual(spy.call_count, 1)
 
     def test_topic_reading_event_title_index_is_memoized_per_request(self) -> None:
         from content import topic_reading as tr

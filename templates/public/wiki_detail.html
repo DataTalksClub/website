@@ -208,49 +208,15 @@
             <span id="{{ fragment }}"></span>
           {% endfor %}
           <div class="prose wiki-prose">
-            {% include "public/_prose_body.html" with blocks=body_blocks %}
+            {{ body_html|safe }}
           </div>
-          {% if wiki_sources %}
-            {% comment %}
-              The article's inline references, numbered in reading order.  The
-              episode cards further down are the topic's full episode list; this
-              is only what the text cites.
-            {% endcomment %}
-            <section class="wiki-sources" id="sources" aria-labelledby="sources-heading">
-              <h2 class="wiki-section-title" id="sources-heading">Sources</h2>
-              <ol>
-                {% for source in wiki_sources %}
-                  <li id="{{ source.note_id }}">
-                    <a class="wiki-source-back" href="#{{ source.first_ref_id }}" aria-label="Back to reference {{ source.number }} in the text">&#8617;&#xFE0E;</a>
-                    <a class="app-link" href="{{ source.url }}">{{ source.title }}</a>
-                  </li>
-                {% endfor %}
-              </ol>
-            </section>
-          {% endif %}
-          {% if related_cards %}
-            <section class="wiki-related shell-breakout shell-breakout-cards" id="related-pages" aria-labelledby="related-heading">
-              <h2 class="wiki-section-title" id="related-heading">Related topics</h2>
-              {% include "public/_related_cards.html" %}
-            </section>
-          {% endif %}
-          {% if topic_episodes %}
-            <section class="wiki-episodes shell-breakout shell-breakout-cards" id="episodes" aria-labelledby="episodes-heading" data-wiki-episodes>
-              <h2 class="wiki-section-title" id="episodes-heading">Podcast episodes about {{ record.title }}</h2>
-              {% include "public/_podcast_episode_timeline.html" with items=topic_episodes only %}
-              {% if topic_episodes|length > episodes_fold %}
-                <p class="band-more">
-                  <button class="band-link wiki-episodes-more" type="button" data-wiki-episodes-more hidden>
-                    Show all {{ topic_episodes|length }} episodes
-                  </button>
-                </p>
-              {% endif %}
-            </section>
-          {% endif %}
-          {% include "public/_topic_reading.html" with reading=topic_reading subject=record.title heading_class="wiki-section-title" breakout=True only %}
-          {% if closing_blocks %}
+          {{ sources_html|safe }}
+          {{ related_html|safe }}
+          {{ episodes_html|safe }}
+          {{ reading_html|safe }}
+          {% if closing_html %}
             <div class="prose wiki-prose wiki-closing">
-              {% include "public/_prose_body.html" with blocks=closing_blocks %}
+              {{ closing_html|safe }}
             </div>
           {% endif %}
         </div>

@@ -74,8 +74,8 @@ from events.queries import (
 
 from . import catalogue, legacy_redirects, media_variants, wiki_content, wiki_reader
 from . import wiki_hub as wiki_hub_content
-from .article_content import render_body_markdown, shared_article_view
-from .book_content import book_threads, question_count
+from .article_content import shared_article_view
+from .book_content import book_page_composition, book_page_composition_at
 from .docs_reader import docs_pages
 from .event_content import (
     EventGroups,
@@ -127,7 +127,6 @@ from .podcast_hub import (
     hub_episodes,
     hub_season,
     podcast_season_path,
-    topic_episodes,
     transcript_minutes,
 )
 from .podcast_routes import podcast_season_canonical_path
@@ -138,7 +137,6 @@ from .sitemap_contract import EXPECTED_SITEMAP_LOCATIONS
 from .social_images import subjects as social_subjects
 from .topic_reading import articles_citing, topic_reading
 from .wiki_content import WIKI_ASSET_ROOT
-from .wiki_person_links import wiki_person_links
 
 WIKI_SPECIAL_CATEGORIES = {
     "guides": "guide",
@@ -446,6 +444,37 @@ def legacy_events_redirect(request: HttpRequest) -> HttpResponse:
     return permanent_public_redirect(request, target="/events")
 
 
+def _consume_prefetched_site_chrome() -> None:
+    """Warm process-local chrome caches from prefetched shared entries before ``render()``.
+
+    ``prefetch_public_stamps`` batches ``site-announcement`` and
+    ``site-primary-navigation`` into the initial stamp ``get_many``.  Consuming
+    those prefetched entries into their process-local caches here keeps
+    ``core.context_processors.site_context`` from issuing a second ``get_many``
+    inside ``render_ms``.
+    """
+
+    try:
+        from core.request_cache import current_memo
+    except Exception:
+        return
+    memo = current_memo()
+    if memo is None or not memo.get("core.ttl_cache:prefetched"):
+        return
+    try:
+        from core.site_settings import public_announcement
+
+        public_announcement()
+    except Exception:
+        pass
+    try:
+        from core.navigation import public_primary_navigation
+
+        public_primary_navigation()
+    except Exception:
+        pass
+
+
 def _render(
     request: HttpRequest,
     template: str,
@@ -476,6 +505,7 @@ def _render(
         page_context["og_image_url"] = (
             social_subjects.image_path("page", key, card.digest()) if card else ""
         )
+    _consume_prefetched_site_chrome()
     return render(
         request,
         template,
@@ -2647,21 +2677,32 @@ def book_dated_redirect(request: HttpRequest, source_slug: str) -> HttpResponse:
 @require_safe
 def book_detail(request: HttpRequest, slug: str) -> HttpResponse:
     prefetch_public_stamps()
-    book = catalogue.book_at(f"/books/{slug}.html")
+    public_path = f"/books/{slug}.html"
+    composition = book_page_composition_at(public_path)
+    if composition is None:
+        return _retired_address_redirect(request, legacy_redirects.book_target(slug, _book_path_at))
+    book = composition.book_meta or catalogue.book_at(public_path)
     if book is None:
         return _retired_address_redirect(request, legacy_redirects.book_target(slug, _book_path_at))
-    return _render_book_detail(request, book)
+    return _render_book_detail(request, book, composition=composition)
 
 
-def _render_book_detail(request: HttpRequest, book: dict) -> HttpResponse:
+def _render_book_detail(
+    request: HttpRequest,
+    book: dict,
+    *,
+    composition: Any = None,
+) -> HttpResponse:
     # The book's own summary is source Markdown, not plain text — it used to be
     # printed literally (asterisks and all).  It goes through the same
     # Markdown-then-shared-sanitizer path an article body uses
     # (content.article_content.render_body_markdown), so a source list becomes a
     # real `<ul>` and `**bold**` becomes `<strong>` without trusting the source.
-    summary_html, summary_is_block = (
-        render_body_markdown(book["summary"]) if book["summary"] else ("", False)
-    )
+    # The summary markup, the attributed threads and their rendered paragraphs
+    # are deterministic in the synced state, so they come from the one shared
+    # per-state composition instead of being recomputed per request.
+    if composition is None:
+        composition = book_page_composition(book)
     book_trail = trail(("Books", "/books"), (book["title"], book["public_path"]))
     return _render(
         request,
@@ -2672,10 +2713,11 @@ def _render_book_detail(request: HttpRequest, book: dict) -> HttpResponse:
         context={
             "record": book,
             "breadcrumbs": book_trail,
-            "summary_html": summary_html,
-            "summary_is_block": summary_is_block,
-            "threads": book_threads(book["archive"], book["author_profiles"]),
-            "question_count": question_count(book["archive"], book.get("authors", ())),
+            "summary_html": composition.summary_html,
+            "summary_is_block": composition.summary_is_block,
+            "threads": composition.threads,
+            "threads_html": composition.threads_html,
+            "question_count": composition.question_count,
             "og_type": "book",
             "og_image_url": _canonical(book["image_path"]) if book["image_path"] else "",
             "structured_data": _json_ld(
@@ -2871,40 +2913,20 @@ def _topic_guides(topics: tuple[Any, ...], *, strongest: int = 3, limit: int = 3
 @require_safe
 def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
     prefetch_public_stamps()
-    page = wiki_reader.wiki_page(slug)
-    if page is None:
-        raise Http404
-    wiki_trail = trail(("Wiki", "/wiki"), (page["title"], page["public_path"]))
     # The page's own "Related Pages" list gives way to the designed block drawn
     # from its curated ``related:`` list, so the body ends where that section
-    # starts; anything after it (a later section) still renders.
-    related_cards = wiki_content.wiki_related_cards(page, pages=wiki_reader.wiki_pages())
-    blocks = list(page["blocks"])
-    start = next(
-        (
-            index
-            for index, block in enumerate(blocks)
-            if block.get("kind") == "heading"
-            and str(block.get("text", "")).strip().casefold() == "related pages"
-        ),
-        None,
+    # starts; anything after it (a later section) still renders.  Every derived
+    # fragment below is deterministic in the synced state, so it comes from the
+    # one shared per-state entry instead of being recomputed per request.
+    fragments = wiki_content.wiki_detail_fragments_by_slug(
+        slug,
+        topic_chips=WIKI_TOPIC_CHIPS,
+        episodes_fold=WIKI_EPISODES_FOLD,
     )
-    closing: list = []
-    if start is not None and related_cards:
-        end = next(
-            (
-                index
-                for index in range(start + 1, len(blocks))
-                if blocks[index].get("kind") == "heading"
-                and blocks[index].get("level", 2) <= blocks[start].get("level", 2)
-            ),
-            len(blocks),
-        )
-        blocks, closing = blocks[:start], blocks[end:]
-    citations = wiki_content.wiki_citations(blocks, closing)
-    # Guests and speakers the prose names link to their person pages, in a new tab.
-    people_linked = wiki_person_links(page, citations.body, citations.closing)
-    further = wiki_content.wiki_relation_groups(page).further
+    if fragments is None:
+        raise Http404
+    page = fragments.page_meta
+    wiki_trail = trail(("Wiki", "/wiki"), (page["title"], page["public_path"]))
     return _render(
         request,
         "public/wiki_detail.html",
@@ -2913,20 +2935,15 @@ def wiki_detail(request: HttpRequest, slug: str) -> HttpResponse:
         description=page["summary"],
         context={
             "record": page,
-            "body_blocks": people_linked.body,
-            "closing_blocks": people_linked.closing,
-            "wiki_sources": citations.sources,
-            "related_cards": related_cards,
-            "topic_chips": related_cards[:WIKI_TOPIC_CHIPS],
-            # The guides that link this topic come first: the wiki source
-            # cannot link back to every article built on it.
-            "topic_reading": topic_reading(
-                [*articles_citing(page["public_path"]), *(item.url for item in further)],
-                event_titles=(
-                    item.label for item in further if item.kind == "event" and not item.url
-                ),
-            ),
-            "topic_episodes": topic_episodes(page["public_path"]),
+            "body_html": fragments.body_html,
+            "sources_html": fragments.sources_html,
+            "related_html": fragments.related_html,
+            "episodes_html": fragments.episodes_html,
+            "reading_html": fragments.reading_html,
+            "closing_html": fragments.closing_html,
+            "wiki_sources": fragments.wiki_sources,
+            "related_cards": fragments.related_cards,
+            "topic_chips": fragments.topic_chips,
             "episodes_fold": WIKI_EPISODES_FOLD,
             "breadcrumbs": wiki_trail,
             "og_type": "article",

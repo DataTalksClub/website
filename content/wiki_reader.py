@@ -128,9 +128,15 @@ def _wiki_state(stamp: tuple[int, str]) -> tuple[Record, ...]:
     return tuple(pages)
 
 
+_last_by_slug: tuple[tuple[int, str], dict[str, Record]] | None = None
+
+
 @lru_cache(maxsize=2)
 def _wiki_by_slug(stamp: tuple[int, str]) -> dict[str, Record]:
-    return {str(record["slug"]): record for record in _wiki_state(stamp) if record.get("slug")}
+    global _last_by_slug
+    built = {str(record["slug"]): record for record in _wiki_state(stamp) if record.get("slug")}
+    _last_by_slug = (stamp, built)
+    return built
 
 
 @lru_cache(maxsize=2)
@@ -139,6 +145,56 @@ def _wiki_by_path(stamp: tuple[int, str]) -> dict[str, Record]:
         str(record["public_path"]): record
         for record in _wiki_state(stamp)
         if record.get("public_path")
+    }
+
+
+@lru_cache(maxsize=128)
+def _wiki_page_by_slug(stamp: tuple[int, str], slug: str) -> Record | None:
+    """Load one published wiki page by ``(section, slug)`` unique index on demand.
+
+    A cold worker answering ``GET /wiki/<slug>`` (or a 404 probe) reads only the
+    addressed row (~10 kB) instead of detoasting and deserializing every wiki
+    page's JSONB ``record`` (~3 MB across 283 rows).  Wiki pages are a flat set
+    (``parent_id IS NULL`` enforced by ``KnowledgeBasePage.clean``), so
+    ``cb_kb_page_root_slug_unique`` resolves the row in one unique index probe.
+    """
+
+    if not stamp[0] or not slug:
+        return None
+    row = _published_pages().filter(parent_id__isnull=True, slug=slug).order_by().first()
+    return _record(row) if row is not None else None
+
+
+@lru_cache(maxsize=2)
+def _wiki_card_meta_by_slug(stamp: tuple[int, str]) -> dict[str, tuple[str, str, str]]:
+    """``{slug: (title, summary, public_path)}`` without loading JSONB ``record``."""
+
+    if not stamp[0]:
+        return {}
+    held = _last_by_slug
+    if (
+        held is not None
+        and held[0] == stamp
+        and _wiki_by_slug.cache_info().currsize > 0
+        and _wiki_state.cache_info().currsize > 0
+    ):
+        return {
+            slug: (
+                str(record["title"]),
+                str(record.get("summary", "")),
+                str(record["public_path"]),
+            )
+            for slug, record in held[1].items()
+        }
+    rows = _published_pages().order_by().values_list("slug", "title", "summary", "public_path")
+    return {
+        str(slug): (
+            str(title),
+            str(summary or ""),
+            str(public_path) if public_path else f"/{SECTION_WIKI}/{slug}/",
+        )
+        for slug, title, summary, public_path in rows
+        if slug
     }
 
 
@@ -154,20 +210,45 @@ def wiki_pages_by_slug() -> dict[str, Record]:
     return _wiki_by_slug(wiki_sync_stamp())
 
 
+_DEFAULT_WIKI_PAGES_BY_SLUG = wiki_pages_by_slug
+
+
 def wiki_pages_by_path() -> dict[str, Record]:
     """The wiki catalogue indexed by canonical public path for O(1) lookup."""
 
     return _wiki_by_path(wiki_sync_stamp())
 
 
+def wiki_card_meta_by_slug() -> dict[str, tuple[str, str, str]]:
+    """Lightweight ``{slug: (title, summary, public_path)}`` for related-card lookups."""
+
+    return _wiki_card_meta_by_slug(wiki_sync_stamp())
+
+
 def wiki_page(slug: str) -> Record | None:
     """One wiki page, or ``None`` when the wiki does not publish it."""
 
-    return wiki_pages_by_slug().get(slug)
+    if not slug:
+        return None
+    if wiki_pages_by_slug is not _DEFAULT_WIKI_PAGES_BY_SLUG:
+        return wiki_pages_by_slug().get(slug)
+    stamp = wiki_sync_stamp()
+    if not stamp[0]:
+        return None
+    held = _last_by_slug
+    if (
+        held is not None
+        and held[0] == stamp
+        and _wiki_by_slug.cache_info().currsize > 0
+        and _wiki_state.cache_info().currsize > 0
+    ):
+        return held[1].get(slug)
+    return _wiki_page_by_slug(stamp, slug)
 
 
 __all__ = [
     "Record",
+    "wiki_card_meta_by_slug",
     "wiki_page",
     "wiki_pages",
     "wiki_pages_by_path",

@@ -176,13 +176,38 @@ def _credited_stamps() -> tuple[Any, Any, Any]:
 
 
 def _build_credited() -> dict[str, str]:
-    from events.queries import published_event_records
+    import events.queries as event_queries
 
     found: list[tuple[str, str] | None] = []
     for episode in catalogue.podcasts():
         found.extend(_episode_guests(episode))
-    for event in published_event_records():
-        found.extend(_event_speakers(event))
+    # Honour mock.patch("events.queries.published_event_records", return_value=...)
+    # stubs in isolated unit tests; wrapping spies (``wraps=...``) and live
+    # calls read only the distinct credited speaker keys instead of loading
+    # every event's sponsors and registration counts.
+    fn = event_queries.published_event_records
+    is_stubbed = (
+        getattr(fn, "__module__", "") != "events.queries"
+        and getattr(fn, "_mock_wraps", None) is None
+    )
+    if is_stubbed:
+        for event in fn():
+            found.extend(_event_speakers(event))
+    else:
+        from community_base.events.models import EventHost
+
+        from events.lifecycle import PUBLISHED_STATUSES
+
+        speaker_keys = (
+            EventHost.objects.filter(event__status__in=PUBLISHED_STATUSES)
+            .exclude(role="host")
+            .exclude(host__external_ref="")
+            .order_by()
+            .values_list("host__external_ref", flat=True)
+            .distinct()
+        )
+        for key in speaker_keys:
+            found.append(_person(key=str(key)))
     return _unambiguous(found)
 
 

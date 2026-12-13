@@ -19,6 +19,7 @@ follows for the homepage.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from math import log
@@ -37,6 +38,7 @@ from core.graph_layout import (
     GraphPoint,
     ring_layouts,
 )
+from core.ttl_cache import TieredTTLCache
 
 from . import catalogue
 from .podcast_content import ordered_podcasts
@@ -1361,3 +1363,340 @@ def episode_topic_further(
             kept[key] = item
             counts[item.kind] += 1
     return tuple(kept.values())
+
+
+#: Cross-worker cache for one wiki detail page's derived fragments (related
+#: cards, citations, person links, further reading, episode cards).
+#:
+#: A warm anonymous render used to recompute all of these per request (the
+#: citations markdown pass, the person-link regex pass, the episode-card
+#: composition) and to pay the fallback people index its own shared-cache
+#: round trip beside the prefetched stamps.  Every fragment is deterministic
+#: in the synced state, so one entry per ``(slug, stamps)`` serves every
+#: worker until a write to one of the source families replaces the
+#: generation.  The process-local tier keeps a steady-state render to the one
+#: batched stamp prefetch; values must pickle (the shared tier);
+#: every fragment type is a module-level frozen dataclass, a tuple of them,
+#: or plain dicts/tuples of strings.
+_WIKI_DETAIL_CACHE: TieredTTLCache[Any, WikiDetailFragments] = TieredTTLCache(
+    "wiki-detail-fragments",
+    shared_ttl_seconds=600.0,
+    invalidated_by_apps=frozenset(
+        {
+            "content",
+            "cb_content_sync",
+            "cb_knowledge_base",
+            "cb_events",
+            "events",
+            "event_registrants",
+        }
+    ),
+)
+
+
+class _WikiPageNotFound(Exception):
+    """Sentinel raised inside ``TieredTTLCache.get_or_compute`` so 404s are never cached."""
+
+
+@dataclass(frozen=True, slots=True)
+class WikiDetailFragments:
+    """Everything ``wiki_detail`` derives from one wiki page, pre-rendered to draw.
+
+    Pre-rendering the prose blocks, sources, related cards, episode timeline
+    and further-reading sections once per synced state avoids re-running
+    dozens of episode-card template includes on every worker-cold or warm
+    render (where unpickled ``HubEpisode`` instances would otherwise miss
+    process-local identity caches and trigger extra catalogue/media SQL).
+    Every field is plain data (strings, ints, tuples and a flat metadata dict),
+    so the entry pickles cleanly into the shared tier.
+    """
+
+    page_meta: dict[str, Any]
+    related_cards: tuple[WikiTopicCard, ...]
+    topic_chips: tuple[WikiTopicCard, ...]
+    wiki_sources: tuple[WikiSource, ...]
+    further: tuple[WikiFurtherReading, ...]
+    body_html: str
+    sources_html: str
+    related_html: str
+    episodes_html: str
+    reading_html: str
+    closing_html: str
+
+
+def _wiki_detail_stamps() -> tuple[Any, ...]:
+    """The stamps every wiki detail fragment derives from.
+
+    The wiki pages themselves, the wiki graph/singletons, the editorial
+    collections (podcasts, articles, books, media), the people catalogue, and
+    the published events: a move in any of them rebuilds the fragments instead
+    of serving a stale mix.
+    """
+
+    from . import wiki_reader
+
+    try:
+        wiki_singleton_stamp = catalogue.synced_stamp(catalogue.WIKI_SOURCE_SLUG)
+    except Exception:
+        wiki_singleton_stamp = (0, "")
+    try:
+        editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
+    except Exception:
+        editorial_stamp = (0, "")
+    try:
+        people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
+    except Exception:
+        people_stamp = (0, "")
+    try:
+        from events.queries import _published_records_stamp
+
+        events_stamp = _published_records_stamp()
+    except Exception:
+        events_stamp = ((0, ""),)
+    return (
+        wiki_reader.wiki_sync_stamp(),
+        wiki_singleton_stamp,
+        editorial_stamp,
+        people_stamp,
+        events_stamp,
+    )
+
+
+def _related_cards_from_meta(page: Mapping[str, Any]) -> tuple[WikiTopicCard, ...]:
+    """Build related topic cards from lightweight ``(title, summary, public_path)`` metadata."""
+
+    related_slugs = page.get("related") or ()
+    if not related_slugs:
+        return ()
+    from . import wiki_reader
+
+    meta_by_slug = wiki_reader.wiki_card_meta_by_slug()
+    cards: list[WikiTopicCard] = []
+    for slug in related_slugs:
+        meta = meta_by_slug.get(str(slug))
+        if meta is not None:
+            title, summary, public_path = meta
+            cards.append(WikiTopicCard(title=title, summary=summary, url=public_path))
+    return tuple(cards)
+
+
+def _build_wiki_detail_fragments(
+    page: Mapping[str, Any],
+    *,
+    topic_chips: int,
+    episodes_fold: int = 10,
+) -> WikiDetailFragments:
+    """Derive and pre-render one wiki page's fragments (see :class:`WikiDetailFragments`)."""
+
+    from django.template.loader import render_to_string
+    from django.utils.html import escape
+
+    from .podcast_hub import topic_episodes
+    from .topic_reading import articles_citing, topic_reading
+    from .wiki_person_links import wiki_person_links
+
+    related_cards = _related_cards_from_meta(page)
+    blocks = list(page.get("blocks") or ())
+    start = next(
+        (
+            index
+            for index, block in enumerate(blocks)
+            if block.get("kind") == "heading"
+            and str(block.get("text", "")).strip().casefold() == "related pages"
+        ),
+        None,
+    )
+    closing: list[dict[str, Any]] = []
+    if start is not None and related_cards:
+        end = next(
+            (
+                index
+                for index in range(start + 1, len(blocks))
+                if blocks[index].get("kind") == "heading"
+                and blocks[index].get("level", 2) <= blocks[start].get("level", 2)
+            ),
+            len(blocks),
+        )
+        blocks, closing = blocks[:start], blocks[end:]
+    citations = wiki_citations(blocks, closing)
+    people_linked = wiki_person_links(page, citations.body, citations.closing)
+    further = wiki_relation_groups(dict(page)).further
+    public_path = str(page["public_path"])
+    title = str(page["title"])
+    reading = topic_reading(
+        [*articles_citing(public_path), *(item.url for item in further)],
+        event_titles=(item.label for item in further if item.kind == "event" and not item.url),
+    )
+    episodes = topic_episodes(public_path)
+
+    body_html = str(render_to_string("public/_prose_body.html", {"blocks": people_linked.body}))
+    if citations.sources:
+        items = "".join(
+            f'<li id="{escape(source.note_id)}">'
+            f'<a class="wiki-source-back" href="#{escape(source.first_ref_id)}" '
+            f'aria-label="Back to reference {source.number} in the text">&#8617;&#xFE0E;</a> '
+            f'<a class="app-link" href="{escape(source.url)}">{escape(source.title)}</a>'
+            "</li>"
+            for source in citations.sources
+        )
+        sources_html = (
+            '<section class="wiki-sources" id="sources" aria-labelledby="sources-heading">'
+            '<h2 class="wiki-section-title" id="sources-heading">Sources</h2>'
+            f"<ol>{items}</ol></section>"
+        )
+    else:
+        sources_html = ""
+
+    if related_cards:
+        cards_html = str(
+            render_to_string("public/_related_cards.html", {"related_cards": related_cards})
+        )
+        related_html = (
+            '<section class="wiki-related shell-breakout shell-breakout-cards" '
+            'id="related-pages" aria-labelledby="related-heading">'
+            '<h2 class="wiki-section-title" id="related-heading">Related topics</h2>'
+            f"{cards_html}</section>"
+        )
+    else:
+        related_html = ""
+
+    if episodes:
+        timeline_html = str(
+            render_to_string("public/_podcast_episode_timeline.html", {"items": episodes})
+        )
+        more_html = (
+            '<p class="band-more">'
+            '<button class="band-link wiki-episodes-more" type="button" '
+            "data-wiki-episodes-more hidden>"
+            f"Show all {len(episodes)} episodes"
+            "</button></p>"
+            if len(episodes) > episodes_fold
+            else ""
+        )
+        episodes_html = (
+            '<section class="wiki-episodes shell-breakout shell-breakout-cards" '
+            'id="episodes" aria-labelledby="episodes-heading" data-wiki-episodes>'
+            '<h2 class="wiki-section-title" id="episodes-heading">'
+            f"Podcast episodes about {escape(title)}</h2>"
+            f"{timeline_html}{more_html}</section>"
+        )
+    else:
+        episodes_html = ""
+
+    reading_html = (
+        str(
+            render_to_string(
+                "public/_topic_reading.html",
+                {
+                    "reading": reading,
+                    "subject": title,
+                    "heading_class": "wiki-section-title",
+                    "breakout": True,
+                },
+            )
+        )
+        if reading
+        else ""
+    )
+    closing_html = (
+        str(render_to_string("public/_prose_body.html", {"blocks": people_linked.closing}))
+        if people_linked.closing
+        else ""
+    )
+    page_meta = {
+        "slug": str(page.get("slug") or ""),
+        "public_path": public_path,
+        "title": title,
+        "summary": str(page.get("summary") or ""),
+        "source_path": str(page.get("source_path") or ""),
+        "unresolved_fragment_ids": tuple(
+            str(fragment) for fragment in (page.get("unresolved_fragment_ids") or ())
+        ),
+    }
+    return WikiDetailFragments(
+        page_meta=page_meta,
+        related_cards=related_cards,
+        topic_chips=related_cards[:topic_chips],
+        wiki_sources=citations.sources,
+        further=further,
+        body_html=body_html,
+        sources_html=sources_html,
+        related_html=related_html,
+        episodes_html=episodes_html,
+        reading_html=reading_html,
+        closing_html=closing_html,
+    )
+
+
+def wiki_detail_fragments(
+    page: Mapping[str, Any],
+    *,
+    topic_chips: int,
+    episodes_fold: int = 10,
+) -> WikiDetailFragments:
+    """One wiki page's derived fragments, cached per synced state."""
+
+    from core.request_cache import memoized
+
+    slug = str(page.get("slug") or "")
+
+    def read() -> WikiDetailFragments:
+        stamps = _wiki_detail_stamps()
+        return _WIKI_DETAIL_CACHE.get_or_compute(
+            ("wiki-detail", slug, topic_chips, episodes_fold, stamps),
+            lambda: _build_wiki_detail_fragments(
+                page, topic_chips=topic_chips, episodes_fold=episodes_fold
+            ),
+        )
+
+    return memoized(
+        f"content.wiki_content.wiki_detail_fragments:{slug}:{topic_chips}:{episodes_fold}",
+        read,
+    )
+
+
+def wiki_detail_fragments_by_slug(
+    slug: str,
+    *,
+    topic_chips: int,
+    episodes_fold: int = 10,
+) -> WikiDetailFragments | None:
+    """Look up or build one wiki page's fragments by ``slug``; ``None`` when unpublished.
+
+    Checking ``_WIKI_DETAIL_CACHE`` on the prefetched stamps before touching
+    ``wiki_reader.wiki_page`` lets a cold worker answer a warm shared entry
+    with zero SQL queries; a 404 slug raises a local sentinel inside the
+    compute callback so absent slugs are never written to Redis.
+    """
+
+    if not slug:
+        return None
+    from core.request_cache import memoized
+
+    from . import wiki_reader
+
+    def read() -> WikiDetailFragments | None:
+        stamps = _wiki_detail_stamps()
+        if not stamps[0][0]:
+            return None
+
+        def compute() -> WikiDetailFragments:
+            page = wiki_reader.wiki_page(slug)
+            if page is None:
+                raise _WikiPageNotFound
+            return _build_wiki_detail_fragments(
+                page, topic_chips=topic_chips, episodes_fold=episodes_fold
+            )
+
+        try:
+            return _WIKI_DETAIL_CACHE.get_or_compute(
+                ("wiki-detail", slug, topic_chips, episodes_fold, stamps),
+                compute,
+            )
+        except _WikiPageNotFound:
+            return None
+
+    return memoized(
+        f"content.wiki_content.wiki_detail_fragments:{slug}:{topic_chips}:{episodes_fold}",
+        read,
+    )
