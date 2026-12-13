@@ -114,6 +114,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/registration_totals_capabilities.py",
     "courses/services/registration_totals_admin.py",
     "courses/tests/test_course_registration_totals_admin.py",
+    # Deduped registration headcount (intake e8fa168d): the same module,
+    # plus the read-only unique-counts command and its tests.
+    "courses/management/commands/course_registration_unique_counts.py",
+    "courses/tests/test_registration_unique_counts.py",
     # Bots-management registration-totals credential (scoped read for dtc totals).
     "courses/management/commands/registration_totals_dataops_credential.py",
     "courses/tests/test_registration_totals_credential.py",

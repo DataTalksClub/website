@@ -3,12 +3,18 @@
 ``CourseRegistration.course`` is the cohort FK; a null cohort is a "next
 cohort" registration taken while the campaign promoted no cohort.  Per cohort
 the response carries the raw native row counts (all rows, email-confirmed
-true/false, per-status pending/approved/rejected) plus the campaign baseline
+true/false, per-status pending/approved/rejected) plus ``unique_emails``
+(``COUNT(DISTINCT email_normalized)`` -- one person registered in two
+cohorts counts once per cohort but once globally) plus the campaign baseline
 rule from :mod:`courses.services.registration_counts`: each campaign's
 ``registration_baseline_count`` recorded for its
 ``registration_baseline_cohort`` is added, while native rows of that same
 campaign and cohort created before ``registration_native_start_at`` are
-excluded (they would double-count the baseline).
+excluded (they would double-count the baseline).  Baselines are fixed
+historical figures with no row-level emails, so they never enter the
+``unique_emails`` counts.
+
+Output is aggregate counts only -- never emails or learner identities.
 """
 
 from __future__ import annotations
@@ -79,6 +85,7 @@ def _row_stats(queryset: Any) -> dict[Any, dict[str, int]]:
         .values("course_id")
         .annotate(
             total=Count("id"),
+            people=Count("email_normalized", distinct=True),
             confirmed=Count("id", filter=Q(email_confirmed=True)),
             unconfirmed=Count("id", filter=Q(email_confirmed=False)),
             pending=Count("id", filter=Q(status=_PENDING)),
@@ -88,6 +95,7 @@ def _row_stats(queryset: Any) -> dict[Any, dict[str, int]]:
     ):
         stats[row["course_id"]] = {
             "rows": int(row["total"] or 0),
+            "people": int(row["people"] or 0),
             "confirmed": int(row["confirmed"] or 0),
             "unconfirmed": int(row["unconfirmed"] or 0),
             "pending": int(row["pending"] or 0),
@@ -95,6 +103,30 @@ def _row_stats(queryset: Any) -> dict[Any, dict[str, int]]:
             "rejected": int(row["rejected"] or 0),
         }
     return stats
+
+
+def _family_stats(queryset: Any) -> list[dict[str, Any]]:
+    """Rows and distinct emails per course family (null-cohort rows excluded)."""
+    families: list[dict[str, Any]] = []
+    for row in (
+        queryset.filter(course_id__isnull=False)
+        .order_by()
+        .values("course__course__slug", "course__course__title")
+        .annotate(
+            total=Count("id"),
+            people=Count("email_normalized", distinct=True),
+        )
+    ):
+        families.append(
+            {
+                "family_slug": row["course__course__slug"],
+                "family_title": row["course__course__title"],
+                "rows": int(row["total"] or 0),
+                "unique_emails": int(row["people"] or 0),
+            }
+        )
+    families.sort(key=lambda item: (-item["rows"], item["family_slug"]))
+    return families
 
 
 def _baseline_adjustments(
@@ -150,7 +182,12 @@ def course_registration_totals(
     if family is not None:
         rows_qs = rows_qs.filter(course__course=family)
     stats = _row_stats(rows_qs)
+    families = _family_stats(rows_qs)
     baselines, excluded = _baseline_adjustments(set(universe))
+    distinct = rows_qs.aggregate(people=Count("email_normalized", distinct=True))
+    linked_distinct = rows_qs.filter(course_id__isnull=False).aggregate(
+        people=Count("email_normalized", distinct=True)
+    )
 
     cohorts: list[dict[str, Any]] = []
     for cohort_id, info in universe.items():
@@ -158,6 +195,7 @@ def course_registration_totals(
             cohort_id,
             {
                 "rows": 0,
+                "people": 0,
                 "confirmed": 0,
                 "unconfirmed": 0,
                 "pending": 0,
@@ -171,6 +209,7 @@ def course_registration_totals(
             {
                 **info,
                 "rows": stat["rows"],
+                "unique_emails": stat["people"],
                 "email_confirmed": {"true": stat["confirmed"], "false": stat["unconfirmed"]},
                 "status": {
                     "pending": stat["pending"],
@@ -186,7 +225,15 @@ def course_registration_totals(
 
     null_stat = stats.get(
         None,
-        {"rows": 0, "confirmed": 0, "unconfirmed": 0, "pending": 0, "approved": 0, "rejected": 0},
+        {
+            "rows": 0,
+            "people": 0,
+            "confirmed": 0,
+            "unconfirmed": 0,
+            "pending": 0,
+            "approved": 0,
+            "rejected": 0,
+        },
     )
     null_row: dict[str, Any] | None = None
     if family is None and null_stat["rows"]:
@@ -199,6 +246,7 @@ def course_registration_totals(
             "visible": None,
             "finished": None,
             "rows": null_stat["rows"],
+            "unique_emails": null_stat["people"],
             "email_confirmed": {"true": null_stat["confirmed"], "false": null_stat["unconfirmed"]},
             "status": {
                 "pending": null_stat["pending"],
@@ -227,17 +275,20 @@ def course_registration_totals(
     site_total = _sum(with_null, "site_total")
     totals = {
         "rows": rows_total,
+        "unique_emails": int(distinct["people"] or 0),
         "email_confirmed": confirmed_total,
         "status": status_total,
         "baseline_count": _sum(counted, "baseline_count"),
         "excluded_pre_cutover_rows": _sum(counted, "excluded_pre_cutover_rows"),
         "site_total": site_total,
         "rows_excluding_null_cohort": _sum(counted, "rows"),
+        "unique_emails_excluding_null_cohort": int(linked_distinct["people"] or 0),
         "site_total_excluding_null_cohort": _sum(counted, "site_total"),
     }
     return {
         "family": family.slug if family is not None else None,
         "cohorts": [*counted, null_row] if null_row is not None else counted,
+        "families": families,
         "null_cohort": null_row,
         "totals": totals,
     }
