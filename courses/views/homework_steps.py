@@ -1,10 +1,19 @@
 """DTC's site-owned bridge from cohort homework to shared draft steps."""
 
+from collections.abc import Mapping
 from copy import copy
 from dataclasses import replace
 from functools import lru_cache
 
 from community_base.coursework.answer_crypto import HomeworkAnswerCryptoError
+from community_base.homework_steps.models import HomeworkDraft
+from community_base.homework_steps.services import (
+    DraftConflict,
+    _bounded,
+    validate_answer,
+    validate_assignment,
+    validate_final_field,
+)
 from community_base.homework_steps.types import (
     AcceptedSubmission,
     Assignment,
@@ -21,6 +30,7 @@ from django.db import transaction
 from django.http import QueryDict
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.safestring import mark_safe
 
 from courses.homework_answer_checks import is_answer_correct
@@ -37,8 +47,12 @@ from courses.registration import render_markdown
 from courses.registration_wall import registration_wall_blocks_user, require_registration_approval
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.launch_validation import serialize_rows
+from courses.services.learner_state import bump_learner_for_user
 from courses.views.homework_context import homework_detail_build_context_authenticated
-from courses.views.homework_submission import HomeworkPostData, process_homework_submission
+from courses.views.homework_submission import (
+    HomeworkPostData,
+    process_homework_submission,
+)
 from courses.views.url_utils import canonical_cohort_url_kwargs
 
 LEARNING_IN_PUBLIC_KEY = "learning-in-public"
@@ -339,6 +353,66 @@ def build_assignment(
         context=context,
         question_results=results,
     )
+
+
+def draft_answers_with(answers, fields, question: StepQuestion, answer: str | list[str]):
+    validate_answer(question, answer)
+    candidate = dict(answers)
+    if answer in ("", []):
+        candidate.pop(question.key, None)
+    else:
+        candidate[question.key] = answer
+    _bounded({"answers": candidate, "final_fields": fields})
+    return candidate
+
+
+def save_draft_form(
+    user,
+    assignment: Assignment,
+    draft: HomeworkDraft,
+    *,
+    posted_answers: Mapping[str, str | list[str]],
+    posted_fields: dict[str, str] | None,
+) -> HomeworkDraft:
+    """Apply the same revisions and validation order as individual field saves.
+
+    If a field fails validation, retain the earlier valid fields so the
+    learner can correct the failing input and resume. A concurrent write
+    supersedes the whole batch via the revision and token check.
+    """
+
+    if not posted_answers and posted_fields is None:
+        return draft
+    validate_assignment(assignment)
+    answers = dict(draft.answers)
+    fields = draft.final_fields
+    revision = draft.revision
+    try:
+        for question in assignment.questions:
+            if question.key not in posted_answers:
+                continue
+            answers = draft_answers_with(answers, fields, question, posted_answers[question.key])
+            revision += 1
+        if posted_fields is not None:
+            for field in assignment.final_fields:
+                validate_final_field(field, posted_fields[field.key])
+            _bounded({"answers": answers, "final_fields": posted_fields})
+            fields = posted_fields
+            revision += 1
+    finally:
+        if revision != draft.revision:
+            saved_at = timezone.now()
+            updated = HomeworkDraft.objects.filter(
+                pk=draft.pk, revision=draft.revision, token=draft.token
+            ).update(answers=answers, final_fields=fields, revision=revision, saved_at=saved_at)
+            if not updated:
+                raise DraftConflict
+            draft.answers = answers
+            draft.final_fields = fields
+            draft.revision = revision
+            draft.saved_at = saved_at
+            bump_learner_for_user(user)
+    return draft
 
 
 class DtcHomeworkStepsAdapter:

@@ -1,3 +1,11 @@
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from courses.models.homework import Homework
 from courses.tests.homework_submission_validation_base import (
     HomeworkSubmissionValidationBase,
 )
@@ -41,7 +49,34 @@ class HomeworkSubmissionClosedTests(HomeworkSubmissionValidationBase):
 
         homework_url = self.homework_url()
         self.assertRedirects(response, homework_url)
-        self.assertContains(
-            response, "This homework is not open for submissions."
+        self.assertContains(response, "This homework is not open for submissions.")
+        self.assert_no_submission()
+
+    def test_submit_checks_primary_when_the_cached_deadline_changed(self):
+        now = timezone.now()
+        self.enterContext(
+            self.settings(
+                COMMUNITY_BASE={
+                    **settings.COMMUNITY_BASE,
+                    "COURSEWORK_DEADLINE_START_AT": (now - timedelta(days=10)).isoformat(),
+                }
+            )
         )
+        self.client.force_login(self.user)
+        self.client.get(self.homework_url())
+        Homework.objects.filter(pk=self.homework.pk).update(
+            due_date=now - timedelta(days=2),
+        )
+
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.post(
+                self.homework_url(), {f"answer_{self.question1.pk}": "1"}, follow=True
+            )
+
+        locks = [
+            query for query in captured if query["sql"].startswith('UPDATE "courses_homework"')
+        ]
+        self.assertEqual(len(locks), 2)
+        self.assertRedirects(response, self.homework_url())
+        self.assertContains(response, "This homework is not open for submissions.")
         self.assert_no_submission()

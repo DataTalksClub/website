@@ -58,7 +58,14 @@ class HomeworkAnswerBatchingTests(HomeworkDetailViewTestBase):
             f"answer_{self.question2.id}": ["Some text"],
             f"answer_{self.question3.id}": ["1", "2"],
         }
-        response = self.post_homework(partial_post)
+        with CaptureQueriesContext(connection) as captured:
+            response = self.post_homework(partial_post)
+        submission_queries = [
+            query["sql"] for query in captured if '"courses_submission"' in query["sql"]
+        ]
+        self.assertEqual(sum(sql.startswith("SELECT") for sql in submission_queries), 1)
+        self.assertEqual(sum(sql.startswith("INSERT") for sql in submission_queries), 1)
+        self.assertFalse(any(sql.startswith("UPDATE") for sql in submission_queries))
         after_create = timezone.now()
 
         self.assert_redirects_to_homework(response)

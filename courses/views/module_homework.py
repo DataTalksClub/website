@@ -33,15 +33,18 @@ from urllib.parse import urlsplit, urlunsplit
 from community_base.homework_steps.models import HomeworkDraft
 from community_base.homework_steps.services import (
     DraftConflict,
+    _bounded,
     find_draft,
     save_answer,
-    save_final_fields,
     submit_draft,
+    validate_answer,
     validate_assignment,
 )
-from community_base.homework_steps.types import Assignment, FinalField, QuestionResult
+from community_base.homework_steps.types import Assignment, QuestionResult
+from community_base.homework_steps.types import Question as StepQuestion
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import router
 from django.db.models import Count, Q
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import redirect, render
@@ -119,10 +122,11 @@ from courses.views.homework_context import (
 from courses.views.homework_steps import (
     LEARNING_IN_PUBLIC_KEY,
     DtcHomeworkStepsAdapter,
-    assignment_key,
     build_state_assignment,
+    draft_answers_with,
     learning_in_public_cap,
     question_result,
+    save_draft_form,
 )
 
 #: Modes in which the reader's inputs are live and autosave.
@@ -789,19 +793,32 @@ def _existing_draft(user: Any, key: str) -> HomeworkDraft | None:
     return HomeworkDraft.objects.filter(user=user, assignment_key=key).first()
 
 
-def draft_for_first_write(user: Any, assignment: Assignment, token: uuid.UUID) -> HomeworkDraft:
-    """The learner's draft for a save, created with the page's ``token`` when none exists."""
+def draft_for_first_write(
+    user: Any,
+    assignment: Assignment,
+    token: uuid.UUID,
+    *,
+    initial_answer: tuple[StepQuestion, str | list[str]] | None = None,
+) -> tuple[HomeworkDraft, bool]:
+    """Seed a draft, folding a valid first autosave into the insert."""
 
-    found = _existing_draft(user, assignment.key)
-    if found is not None:
-        return found
     answers, fields = _seed_values(assignment)
-    draft, _created = HomeworkDraft.objects.get_or_create(
-        user=user,
-        assignment_key=assignment.key,
-        defaults={"answers": answers, "final_fields": fields, "token": token},
+    defaults: dict[str, Any] = {"answers": answers, "final_fields": fields, "token": token}
+    if initial_answer is not None:
+        question, answer = initial_answer
+        try:
+            _bounded({"answers": answers, "final_fields": fields})
+            updated = draft_answers_with(answers, fields, question, answer)
+        except ValidationError:
+            # Keep the seed if validation fails. The normal save path will
+            # report the error after checking the actual draft's token.
+            pass
+        else:
+            defaults.update(answers=updated, revision=1)
+    draft, created = HomeworkDraft.objects.get_or_create(
+        user=user, assignment_key=assignment.key, defaults=defaults
     )
-    return draft
+    return draft, created and "revision" in defaults
 
 
 def _posted_token(request: HttpRequest) -> uuid.UUID | None:
@@ -828,7 +845,10 @@ def _reader_draft(request: HttpRequest, assignment: Assignment) -> HomeworkDraft
             # authoritative ("no saved draft") and needs no DB probe.
             return _unsaved_draft(request.user, assignment)
         return draft_for_read(request.user, assignment)
-    return draft_for_first_write(request.user, assignment, token)
+    draft = _existing_draft(request.user, assignment.key)
+    if draft is None:
+        draft, _ = draft_for_first_write(request.user, assignment, token)
+    return draft
 
 
 def _select_bundle_placement(
@@ -1527,7 +1547,7 @@ def module_homework_view(
     course, module = _module_or_404(course_slug, module_slug)
     if request.user.is_authenticated:
         request.private_response_required = True  # type: ignore[attr-defined]
-    found = embedded_homework(request, course, module, enrich=False)
+    found = _module_homework_for_write(request, course, module)
     if found is None:
         raise Http404("This module sets no homework.")
     if _answered_on_cohort_page(course, found):
@@ -1537,11 +1557,84 @@ def module_homework_view(
     return _submit(request, found)
 
 
-def _posted_answer(request: HttpRequest, row: QuestionRow) -> list[str] | str:
-    name = f"answer-{row.question.key}"
-    if row.question.kind == "checkbox":
-        return [value for value in request.POST.getlist(name) if value]
-    return request.POST.get(name, "")
+def _write_answer_mode(
+    user: Any,
+    placement: CohortSharedModule,
+    homework: Homework,
+    enrollments: ReaderEnrollments,
+) -> str:
+    # An accepted submission is only needed to distinguish practice from a
+    # read-only submission on closed homework.
+    mode = answer_mode(
+        user,
+        placement.cohort,
+        homework,
+        enrollments,
+        submission=None,
+        wall_blocked=registration_wall_blocks_user(placement.cohort, user),
+    )
+    if (
+        mode == PRACTICE
+        and not homework_accepting_submissions(homework)
+        and Submission.objects.filter(homework=homework, student=user).exists()
+    ):
+        return SUBMITTED
+    return mode
+
+
+def _seed_live_draft(
+    user: Any,
+    placement: CohortSharedModule,
+    homework: Homework,
+    questions: list[Question],
+    enrollment: Any,
+    token: uuid.UUID,
+    *,
+    initial_answer: tuple[StepQuestion, str | list[str]] | None = None,
+) -> tuple[HomeworkDraft, bool]:
+    submission = Submission.objects.filter(homework=homework, student=user).first()
+    seed = _live_assignment(placement, homework, questions, submission, enrollment)
+    return draft_for_first_write(user, seed, token, initial_answer=initial_answer)
+
+
+def _module_homework_for_write(
+    request: HttpRequest, course: Course, module: SharedModule
+) -> EmbeddedHomework | None:
+    user = request.user
+    enrollments = reader_enrollments(user, course)
+    placement = module_homework_placement(course, module, enrollments)
+    if placement is None:
+        return None
+    homework = placement.terminal_homework
+    assert homework is not None
+    cohort = placement.cohort
+    if cohort.course_id == course.pk:
+        cohort.course = course
+    if homework.course_id == cohort.pk:
+        homework.course = cohort
+    enrollment = enrollments.by_cohort.get(placement.cohort_id)
+    mode = _write_answer_mode(user, placement, homework, enrollments)
+    found = EmbeddedHomework(course=course, module=module, placement=placement, mode=mode, rows=[])
+    if mode not in EDITABLE_MODES or _answered_on_cohort_page(course, found):
+        return found
+    if mode == PRACTICE:
+        found.assignment = practice_assignment(module, public_questions(homework))
+        found.draft = _reader_draft(request, found.assignment)
+        return found
+
+    full = _full_questions(homework)
+    assignment = _live_assignment(placement, homework, full, None, enrollment)
+    token = _posted_token(request)
+    draft = _existing_draft(user, assignment.key) if token is not None else None
+    if draft is None:
+        if token is None:
+            draft = _unsaved_draft(user, assignment)
+        else:
+            draft, _ = _seed_live_draft(user, placement, homework, full, enrollment, token)
+    found.assignment = assignment
+    found.draft = draft
+    found.full_questions = full
+    return found
 
 
 def _return_path(request: HttpRequest, fallback: str) -> str:
@@ -1553,59 +1646,38 @@ def _return_path(request: HttpRequest, fallback: str) -> str:
     return fallback
 
 
+def _assignment_has_public_links(assignment: Assignment) -> bool:
+    return isinstance(assignment.context, dict) and bool(
+        assignment.context.get("learning_in_public_cap")
+    )
+
+
 def _save_posted(
-    request: HttpRequest, found: EmbeddedHomework, draft: HomeworkDraft
+    request: HttpRequest, assignment: Assignment, draft: HomeworkDraft
 ) -> HomeworkDraft:
-    """Save every answer the form posted (a ``present-<key>`` marker) into the draft."""
-
-    assert found.assignment is not None
-    for row in found.rows:
-        if f"present-{row.question.key}" not in request.POST:
-            continue
-        draft = save_answer(
-            request.user,
-            found.assignment,
-            question_key=row.question.key,
-            answer=_posted_answer(request, row),
-            revision=draft.revision,
-            token=draft.token,
-            draft=draft,
-        )
-        from courses.services.learner_state import bump_learner_for_user
-
-        bump_learner_for_user(request.user)
-    if found.mode == LIVE and found.learning_in_public is not None:
-        if LEARNING_IN_PUBLIC_KEY in request.POST:
-            draft = save_answer(
-                request.user,
-                found.assignment,
-                question_key=LEARNING_IN_PUBLIC_KEY,
-                answer=request.POST.get(LEARNING_IN_PUBLIC_KEY, ""),
-                revision=draft.revision,
-                token=draft.token,
-                draft=draft,
+    posted_answers: dict[str, str | list[str]] = {}
+    questions = assignment.questions
+    if _assignment_has_public_links(assignment):
+        questions = questions[:-1]
+    for question in questions:
+        if f"present-{question.key}" in request.POST:
+            name = f"answer-{question.key}"
+            posted_answers[question.key] = (
+                [value for value in request.POST.getlist(name) if value]
+                if question.type == "checkbox"
+                else request.POST.get(name, "")
             )
-            from courses.services.learner_state import bump_learner_for_user
-
-            bump_learner_for_user(request.user)
-    final_fields: tuple[FinalField, ...] = found.assignment.final_fields
-    if (
-        found.mode == LIVE
-        and final_fields
-        and all(item.key in request.POST for item in final_fields)
-    ):
-        draft = save_final_fields(
-            request.user,
-            found.assignment,
-            values={item.key: request.POST.get(item.key, "").strip() for item in final_fields},
-            revision=draft.revision,
-            token=draft.token,
-            draft=draft,
-        )
-        from courses.services.learner_state import bump_learner_for_user
-
-        bump_learner_for_user(request.user)
-    return draft
+    if len(questions) < len(assignment.questions) and LEARNING_IN_PUBLIC_KEY in request.POST:
+        posted_answers[LEARNING_IN_PUBLIC_KEY] = request.POST[LEARNING_IN_PUBLIC_KEY]
+    final_fields = assignment.final_fields
+    posted_fields = (
+        {item.key: request.POST[item.key].strip() for item in final_fields}
+        if final_fields and all(item.key in request.POST for item in final_fields)
+        else None
+    )
+    return save_draft_form(
+        request.user, assignment, draft, posted_answers=posted_answers, posted_fields=posted_fields
+    )
 
 
 def _changed_elsewhere(request: HttpRequest, destination: str) -> HttpResponse:
@@ -1643,9 +1715,12 @@ def _submit(
     if request.POST.get("draft_token", "") != str(found.draft.token):
         return _changed_elsewhere(request, page)
     try:
-        draft = _save_posted(request, found, found.draft)
+        draft = _save_posted(request, found.assignment, found.draft)
         if intent != "submit":
-            valid_keys = {"intro", "review"} | {row.question.key for row in found.rows}
+            questions = found.assignment.questions
+            if _assignment_has_public_links(found.assignment):
+                questions = questions[:-1]
+            valid_keys = {"intro", "review"} | {item.key for item in questions}
             if next_step and next_step in valid_keys:
                 return redirect(module_homework_step_path(found.course, found.module, next_step))
             messages.success(request, "Your answers are saved.", extra_tags="homework")
@@ -1665,6 +1740,33 @@ def _submit(
     if isinstance(result, HttpResponse) and result.status_code not in (301, 302, 303):
         return result
     return redirect(page)
+
+
+def _autosave_draft(
+    user: Any,
+    assignment: Assignment,
+    initial_answer: tuple[StepQuestion, str | list[str]],
+    revision: int,
+    token: uuid.UUID,
+    *,
+    live_seed: tuple[CohortSharedModule, Homework, list[Question], Any] | None,
+) -> tuple[HomeworkDraft | None, bool]:
+    draft = _existing_draft(user, assignment.key)
+    if draft is None and revision == 0:
+        if live_seed is not None:
+            return _seed_live_draft(user, *live_seed, token, initial_answer=initial_answer)
+        return draft_for_first_write(user, assignment, token, initial_answer=initial_answer)
+    primary = router.db_for_write(HomeworkDraft)
+    if router.db_for_read(HomeworkDraft) != primary and (
+        draft is None or draft.token != token or draft.revision != revision
+    ):
+        # A stale standby read cannot prove that the posted version is gone.
+        draft = (
+            HomeworkDraft.objects.using(primary)
+            .filter(user=user, assignment_key=assignment.key)
+            .first()
+        )
+    return draft, False
 
 
 @require_POST
@@ -1690,29 +1792,13 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     homework = placement.terminal_homework
     assert homework is not None
     enrollments: ReaderEnrollments = reader_enrollments(request.user, course)
-    submission = Submission.objects.filter(homework=homework, student=request.user).first()
-    mode = answer_mode(
-        request.user,
-        placement.cohort,
-        homework,
-        enrollments,
-        submission=submission,
-        wall_blocked=registration_wall_blocks_user(placement.cohort, request.user),
-    )
+    mode = _write_answer_mode(request.user, placement, homework, enrollments)
+    enrollment = enrollments.by_cohort.get(placement.cohort_id)
     if mode == LIVE and embedded_homework_enabled(course):
-        enrollment = enrollments.by_cohort.get(placement.cohort_id)
         full = _full_questions(homework)
-        existing = _existing_draft(request.user, assignment_key(homework))
-        submission_answers = (
-            list(Answer.objects.filter(submission=submission))
-            if existing is None and submission is not None
-            else []
-        )
-        assignment = _live_assignment(
-            placement, homework, full, submission, enrollment, answers=submission_answers
-        )
+        assignment = _live_assignment(placement, homework, full, None, enrollment)
     elif mode == PRACTICE:
-        existing = None
+        full = []
         assignment = practice_assignment(module, public_questions(homework))
     else:
         return JsonResponse({"error": "This homework is not open for answers."}, status=403)
@@ -1728,20 +1814,28 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
             raise ValueError
     except ValueError:
         return JsonResponse({"error": "Invalid revision"}, status=400)
-    if existing is not None:
-        draft: HomeworkDraft | None = existing
-    elif revision == 0:
-        draft = draft_for_first_write(request.user, assignment, token)
-    else:
-        draft = _existing_draft(request.user, assignment.key)
-    if draft is None or draft.token != token:
-        return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     answer: list[str] | str = (
         request.POST.getlist("answer")
         if question.type == "checkbox"
         else request.POST.get("answer", "")
     )
+    user = request.user
+    draft, saved_on_insert = _autosave_draft(
+        user,
+        assignment,
+        (question, answer),
+        revision,
+        token,
+        live_seed=(placement, homework, full, enrollment) if mode == LIVE else None,
+    )
+    if saved_on_insert and draft is not None:
+        return JsonResponse({"revision": draft.revision, "saved": True})
+    if draft is None or draft.token != token:
+        return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     try:
+        if draft.revision != revision:
+            validate_answer(question, answer)
+            raise DraftConflict
         draft = save_answer(
             request.user,
             assignment,

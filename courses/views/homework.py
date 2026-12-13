@@ -236,21 +236,17 @@ def authenticated_homework_post_light(data: HomeworkRequestData):
 
     A successful submit redirects, so the page context (answers, navigation,
     campaign, wall display flags) it would have built is thrown away; the
-    failure path builds its own from the POST.  Only the two rows the write
-    needs are read here: the submission and the enrollment it submits
-    against (created when missing, as the GET render never enrolls).
+    failure path builds its own from the POST. The write reads the current
+    submission under the homework lock and reuses it for validation errors.
     """
 
-    submission = Submission.objects.filter(
-        homework=data.homework, student=data.request.user
-    ).first()
     enrollment, _ = enroll_learner(data.request.user, data.course)
     post_data = HomeworkPostData(
         request=data.request,
         course=data.course,
         homework=data.homework,
         questions=data.questions,
-        submission=submission,
+        submission=None,
         enrollment=enrollment,
     )
     return authenticated_homework_post_result(data, post_data)
@@ -264,10 +260,6 @@ def authenticated_homework_post_result(
     if not isinstance(post_result, dict):
         if post_result.status_code in (301, 302, 303):
             clear_draft(data.request.user, assignment_key(data.homework))
-            from courses.services.learner_state import bump_learner_for_user
-
-            # ``clear_draft`` is a queryset ``delete()``: no ``post_delete``.
-            bump_learner_for_user(data.request.user)
         return post_result
 
     response = render(data.request, "homework/homework.html", post_result)
@@ -539,7 +531,10 @@ def homework_view(
                 submission_loaded=submission_loaded,
             )
             adapter = DtcHomeworkStepsAdapter(course, homework, questions, wall_checked_clear=True)
-            step_url_builder = lambda step: homework_step_url(course, homework, step)
+
+            def step_url_builder(step: str) -> str:
+                return homework_step_url(course, homework, step)
+
             if (
                 request.method == "GET"
                 and homework_step is None
