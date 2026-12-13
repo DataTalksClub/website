@@ -1119,17 +1119,38 @@ class ContentFamilyInvalidationTests(TestCase):
 
     def test_global_write_still_invalidates_every_page(self) -> None:
         self._store(self.transcript_path, self.event_path)
-        for label in ("content.synceddocument", "core.operationalsetting"):
-            with self.subTest(model=label):
-                self._commit_write(label)
-                self.assertFalse(self._is_hit(self.transcript_path))
-                self.assertFalse(self._is_hit(self.event_path))
-                self._store(self.transcript_path, self.event_path)
+        self._commit_write("core.operationalsetting")
+        self.assertFalse(self._is_hit(self.transcript_path))
+        self.assertFalse(self._is_hit(self.event_path))
+
+    def test_a_content_write_invalidates_content_reading_pages(self) -> None:
+        # Intake 51f0348a: a synced-document write used to bump the global
+        # generation and orphan every stored page, like the operational
+        # setting above still does.  The transcript and the event page read
+        # synced rows (the episode, its speakers), so they re-render; pages
+        # that read no synced content keep serving (pinned by
+        # ContentScopedPageTests in test_page_cache_families).
+        self._store(self.transcript_path, self.event_path)
+        self._commit_write("content.synceddocument")
+        self.assertFalse(self._is_hit(self.transcript_path))
+        self.assertFalse(self._is_hit(self.event_path))
 
     def test_email_verification_writes_invalidate_nothing(self) -> None:
         self._store(self.transcript_path, self.event_path, "/courses")
         generation = cache_generation()
         self._commit_write("courses.emailverification")
+        self.assertEqual(cache_generation(), generation)
+        self.assertTrue(self._is_hit(self.transcript_path))
+        self.assertTrue(self._is_hit(self.event_path))
+        self.assertTrue(self._is_hit("/courses"))
+
+    def test_contenttype_writes_invalidate_nothing(self) -> None:
+        # Intake 51f0348a: post_migrate writes one contenttypes row per new
+        # model on a boot after a release that adds one, which orphaned every
+        # stored page on that deploy although no public page renders them.
+        self._store(self.transcript_path, self.event_path, "/courses")
+        generation = cache_generation()
+        self._commit_write("contenttypes.contenttype")
         self.assertEqual(cache_generation(), generation)
         self.assertTrue(self._is_hit(self.transcript_path))
         self.assertTrue(self._is_hit(self.event_path))

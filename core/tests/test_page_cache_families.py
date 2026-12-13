@@ -48,6 +48,7 @@ from content.tests.test_sync_parsers import (
 from core import shared_public_cache
 from core.page_cache import (
     _COUNTS_CHANGED_KEY,
+    CONTENT_FAMILY,
     COUNT_FRESHNESS_SECONDS,
     COURSES_FAMILY,
     EVENTS_FAMILY,
@@ -359,8 +360,122 @@ class KnowledgeBaseSyncTests(TestCase):
             self.assertEqual(
                 _write_family(model, SyncedDocument(content_kind=kind)), KNOWLEDGE_BASE_FAMILY
             )
-        self.assertIsNone(_write_family(model, SyncedDocument(content_kind="article")))
-        self.assertIsNone(_write_family(model))
+        # Every other synced kind joins the content family (intake 51f0348a):
+        # a content sync orphans only the pages that read the synced tables.
+        for kind in (
+            "article",
+            "podcast",
+            "book",
+            "people",
+            "faq",
+            "download_worksheet",
+            "media",
+            "slack_page",
+            "podcast_platforms",
+            "course",
+        ):
+            self.assertEqual(
+                _write_family(model, SyncedDocument(content_kind=kind)), CONTENT_FAMILY
+            )
+        self.assertEqual(_write_family(model), CONTENT_FAMILY)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class ContentSyncTests(TestCase):
+    """A docs/knowledge-base sync and a content sync orphan at most the pages
+    that read the synced tables, at most once per sync run (intake 51f0348a).
+
+    On 9 Dec 2026 the docs sync committed each page separately, so the
+    per-commit batch did not merge and 112 knowledge-base writes each bumped
+    the global generation; content syncs, a contenttypes row written by the
+    boot after a model-adding release, and a resource-settings write did the
+    same.  Each global bump orphaned all ~2,500 stored pages.
+    """
+
+    def test_a_content_sync_bumps_the_content_family_once_per_run(self) -> None:
+        from content.models import SyncedDocument
+
+        model = apps.get_model("content.synceddocument")
+        rows = [SyncedDocument(content_kind=kind) for kind in ("article", "podcast")]
+        with (
+            mock.patch("core.page_cache.invalidate_anonymous_page_cache") as bump,
+            self.captureOnCommitCallbacks(execute=True),
+            coalesced_invalidations(),
+        ):
+            for row in rows:
+                _handle_model_write(sender=model, instance=row)
+        self.assertEqual(
+            [call.kwargs.get("family") for call in bump.call_args_list],
+            [CONTENT_FAMILY],
+        )
+
+    def test_uncoalesced_content_commits_stay_inside_the_content_family(self) -> None:
+        from content.models import SyncedDocument
+
+        model = apps.get_model("content.synceddocument")
+        rows = [SyncedDocument(content_kind=kind) for kind in ("article", "podcast")]
+        with mock.patch("core.page_cache.invalidate_anonymous_page_cache") as bump:
+            for row in rows:
+                with self.captureOnCommitCallbacks(execute=True):
+                    _handle_model_write(sender=model, instance=row)
+        # One bump per commit, but never the global one: even an uncoalesced
+        # sync leaves every page that reads no synced content alone.
+        self.assertEqual(
+            [call.kwargs.get("family") for call in bump.call_args_list],
+            [CONTENT_FAMILY, CONTENT_FAMILY],
+        )
+
+    def test_a_resource_settings_write_bumps_the_content_family(self) -> None:
+        with (
+            mock.patch("core.page_cache.invalidate_anonymous_page_cache") as bump,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            _handle_model_write(sender=apps.get_model("content.resourcepagesettings"))
+        self.assertEqual(
+            [call.kwargs.get("family") for call in bump.call_args_list],
+            [CONTENT_FAMILY],
+        )
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class ContentScopedPageTests(_PageFixture):
+    """A content sync refreshes only the pages that read the synced tables."""
+
+    def _kept(self, pages: dict[str, str]) -> list[str]:
+        kept = [path for view, path in pages.items() if CONTENT_FAMILY not in view_families(view)]
+        self.assertTrue(kept, "fixture needs a page that reads no synced content")
+        return kept
+
+    def test_a_content_sync_leaves_pages_that_read_no_synced_content(self) -> None:
+        from content.models import SyncedDocument
+
+        pages = self.pages()
+        kept = self._kept(pages)
+        refreshed = [
+            pages["content.public_views.article_detail"],
+            pages["content.public_views.podcast_detail"],
+        ]
+        self.store(*refreshed, *kept)
+        with self.captureOnCommitCallbacks(execute=True):
+            _handle_model_write(
+                sender=apps.get_model("content.synceddocument"),
+                instance=SyncedDocument(content_kind="article"),
+            )
+        for path in kept:
+            self.assertTrue(self.is_hit(path), path)
+        for path in refreshed:
+            self.assertFalse(self.is_hit(path), path)
+
+    def test_a_resource_settings_write_refreshes_only_content_reading_pages(self) -> None:
+        pages = self.pages()
+        kept = self._kept(pages)
+        refreshed = [pages["content.public_views.article_detail"]]
+        self.store(*refreshed, *kept)
+        self.commit_write("content.resourcepagesettings")
+        for path in kept:
+            self.assertTrue(self.is_hit(path), path)
+        for path in refreshed:
+            self.assertFalse(self.is_hit(path), path)
 
 
 class PodwikiChecksumTests(TestCase):

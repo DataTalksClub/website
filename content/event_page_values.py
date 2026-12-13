@@ -28,15 +28,22 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from core.page_cache import COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
+from core.page_cache import (
+    CONTENT_FAMILY,
+    COURSE_CATALOGUE_FAMILY,
+    EVENTS_FAMILY,
+)
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 from events.lifecycle import has_ended
 from events.stream_location import effective_location
 
 #: The families an event page's shared values read: the event rows (and its
-#: hosts) and the cohorts it may name.  Catalogue records (speakers' people
-#: pages, podcast episodes) move with the global generation every key carries.
-EVENT_VALUE_FAMILIES = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY)
+#: hosts), the cohorts it may name, and the synced catalogue records it joins
+#: in (speakers' people pages, podcast episodes).  They moved with the global
+#: generation every key carried until a content sync orphaned every stored
+#: page to refresh them; now they name the content family instead, so only
+#: content, event and catalogue writes refresh them (intake 51f0348a).
+EVENT_VALUE_FAMILIES = (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY)
 
 #: Longer than a past event page's day at the origin, so the values outlive it.
 PAST_EVENT_VALUE_TTL_SECONDS = 3 * 24 * 3600

@@ -325,11 +325,18 @@ COURSES_FAMILY = "courses"
 #: one docs push re-saved ~110 pages and, with no family, each save orphaned
 #: every stored page (intake 78b03d11).
 KNOWLEDGE_BASE_FAMILY = "knowledge-base"
+#: Every other synced editorial row: articles, episodes, books, people, FAQs,
+#: downloads, media, the course catalogue copies and a resource page's website
+#: overrides (``content``).  On 9 Dec 2026 a content sync's row writes bumped
+#: the global generation and orphaned every stored page, including lessons and
+#: homework that never read the synced rows (intake 51f0348a).
+CONTENT_FAMILY = "content"
 FAMILIES: tuple[str, ...] = (
     EVENTS_FAMILY,
     COURSE_CATALOGUE_FAMILY,
     COURSES_FAMILY,
     KNOWLEDGE_BASE_FAMILY,
+    CONTENT_FAMILY,
 )
 #: The public project gallery's per-repository enrichment and facet rows
 #: (``courses.projectrepo*``).  An enrichment import saved them one row per
@@ -357,6 +364,9 @@ _FAMILY_BY_MODEL: dict[str, str] = {
     "content.eventmergedidentity": EVENTS_FAMILY,
     "courses.projectrepoenrichment": PROJECT_GALLERY_FAMILY,
     "courses.projectrepofacet": PROJECT_GALLERY_FAMILY,
+    # A resource page's website overrides: only the downloads pages read them,
+    # but every other content-reading page may share the family (intake 51f0348a).
+    "content.resourcepagesettings": CONTENT_FAMILY,
     # A cohort's event series binding: the cohort page's series link (intake 8885c3d4).
     "event_registrants.cohortsignupevents": COURSES_FAMILY,
 }
@@ -374,14 +384,19 @@ _FAMILY_BY_APP: dict[str, str] = {
     "cb_homework_steps": COURSES_FAMILY,
     "academy": COURSES_FAMILY,
     "cb_knowledge_base": KNOWLEDGE_BASE_FAMILY,
+    # Synced editorial rows (articles, episodes, books, people, FAQs,
+    # downloads, media, course copies) and the resource overrides; the event
+    # identity rows above and the private social pictures below keep their own
+    # mapping (intake 51f0348a).
+    "content": CONTENT_FAMILY,
 }
 
 #: ``content.synceddocument`` rows by ``content_kind``: the kinds only the
-#: wiki reads join the knowledge-base family.  Any other kind -- and a write
-#: whose row is unknown (a queryset update) -- still bumps the global
-#: generation, because catalogue kinds (articles, episodes, books, people)
-#: reach nearly every page.  Pinned against the podwiki parser's kinds by
-#: ``core.tests.test_page_cache_families``.
+#: wiki reads join the knowledge-base family.  Every other kind -- and a write
+#: whose row is unknown (a queryset update) -- joins the content family, so a
+#: content sync orphans only the pages that read the synced tables instead of
+#: every stored page (intake 51f0348a).  Pinned against the podwiki parser's
+#: kinds by ``core.tests.test_page_cache_families``.
 SYNCED_DOCUMENT_MODEL = "content.synceddocument"
 _FAMILY_BY_DOCUMENT_KIND: dict[str, str] = {
     "wiki_graph": KNOWLEDGE_BASE_FAMILY,
@@ -396,43 +411,61 @@ _FAMILY_BY_DOCUMENT_KIND: dict[str, str] = {
 #: over-invalidate.  ``core.tests.test_anonymous_page_cache`` renders each
 #: listed view cold and fails if it reads a table of a family it does not list.
 VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
-    "content.public_views.podcast_transcript": (),
+    "content.public_views.podcast_transcript": (CONTENT_FAMILY,),
     # Intake a76a3764: unlisted, these were orphaned by every course project
     # or curriculum write, so anonymous books/people/wiki pages rarely hit.
     # Person and wiki pages credit event speakers (catalogue.people,
-    # wiki_person_links), whose records carry their course.
-    "content.public_views.book_detail": (),
-    "content.public_views.wiki_hub": (KNOWLEDGE_BASE_FAMILY,),
-    "content.public_views.person_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    # wiki_person_links), whose records carry their course.  Intake 51f0348a:
+    # books, people and transcripts are synced rows, so they join the content
+    # family and survive docs syncs, event edits and imports alike.
+    "content.public_views.book_detail": (CONTENT_FAMILY,),
+    "content.public_views.wiki_hub": (KNOWLEDGE_BASE_FAMILY, CONTENT_FAMILY),
+    "content.public_views.person_detail": (
+        EVENTS_FAMILY,
+        COURSE_CATALOGUE_FAMILY,
+        CONTENT_FAMILY,
+    ),
     "content.public_views.wiki_detail": (
         EVENTS_FAMILY,
         COURSE_CATALOGUE_FAMILY,
         KNOWLEDGE_BASE_FAMILY,
+        CONTENT_FAMILY,
     ),
-    "content.public_views.wiki_graph": (KNOWLEDGE_BASE_FAMILY,),
+    "content.public_views.wiki_graph": (KNOWLEDGE_BASE_FAMILY, CONTENT_FAMILY),
     "content.public_views.wiki_search": (
         EVENTS_FAMILY,
         COURSE_CATALOGUE_FAMILY,
         KNOWLEDGE_BASE_FAMILY,
+        CONTENT_FAMILY,
     ),
     # Intake 78b03d11: unlisted, lessons, episodes, docs, blog, Academy and
     # FAQ pages were orphaned by every event edit (and, once the knowledge
     # base had a family, by every docs sync).  The cold-render test lists the
-    # families each one reads.
-    "content.public_views.collection_hub": (),
-    "content.public_views.article_detail": (),
-    "content.public_views.podcast_hub": (EVENTS_FAMILY, KNOWLEDGE_BASE_FAMILY),
-    "content.public_views.podcast_detail": (EVENTS_FAMILY, KNOWLEDGE_BASE_FAMILY),
+    # families each one reads.  Intake 51f0348a: the ones that read synced
+    # rows join the content family, so a content sync re-renders them but a
+    # docs sync, an event edit or an import leaves them alone.
+    "content.public_views.collection_hub": (CONTENT_FAMILY,),
+    "content.public_views.article_detail": (CONTENT_FAMILY,),
+    "content.public_views.podcast_hub": (
+        EVENTS_FAMILY,
+        KNOWLEDGE_BASE_FAMILY,
+        CONTENT_FAMILY,
+    ),
+    "content.public_views.podcast_detail": (
+        EVENTS_FAMILY,
+        KNOWLEDGE_BASE_FAMILY,
+        CONTENT_FAMILY,
+    ),
     "content.review_views.docs_home": (
         COURSE_CATALOGUE_FAMILY,
         COURSES_FAMILY,
         KNOWLEDGE_BASE_FAMILY,
     ),
-    "content.review_views.docs_page": (KNOWLEDGE_BASE_FAMILY,),
-    "content.review_views.faq_home": (),
-    "content.review_views.course_faq": (COURSE_CATALOGUE_FAMILY,),
-    "content.review_views.course_faq_module": (COURSE_CATALOGUE_FAMILY,),
-    "academy.views.page": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    "content.review_views.docs_page": (KNOWLEDGE_BASE_FAMILY, CONTENT_FAMILY),
+    "content.review_views.faq_home": (CONTENT_FAMILY,),
+    "content.review_views.course_faq": (COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
+    "content.review_views.course_faq_module": (COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
+    "academy.views.page": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
     # The two-segment shape (``/courses/<family>/<segment>``) is owned by
     # ``course_view``, which renders a cohort page or dispatches to the shared
     # module page (``cache_view_override``).  The page cache keys and validates
@@ -459,13 +492,22 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
         COURSES_FAMILY,
         PROJECT_GALLERY_FAMILY,
     ),
-    "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    "content.public_views.event_detail_without_slug": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    "content.public_views.event_series_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    # Articles are synced documents: only the global generation moves them.
-    FEED_VIEW_PATH: (),
+    "content.public_views.events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
+    "content.public_views.events_past": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
+    "content.public_views.event_detail": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
+    "content.public_views.event_detail_without_slug": (
+        EVENTS_FAMILY,
+        COURSE_CATALOGUE_FAMILY,
+        CONTENT_FAMILY,
+    ),
+    "content.public_views.event_series_detail": (
+        EVENTS_FAMILY,
+        COURSE_CATALOGUE_FAMILY,
+        CONTENT_FAMILY,
+    ),
+    # The feed renders synced articles, so a content sync refreshes it -- but
+    # a registration, course or event write leaves it alone (intake 51f0348a).
+    FEED_VIEW_PATH: (CONTENT_FAMILY,),
 }
 
 #: The families each section sitemap lists (intake 3d5da444): one view serves
@@ -474,20 +516,24 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
 #: section absent here depends on every family.  Pinned by the same
 #: cold-render test as ``VIEW_FAMILIES``.
 SECTION_SITEMAP_FAMILIES: dict[str, tuple[str, ...]] = {
-    "main": (),
+    # The static entries name the database-owned Slack and resource pages,
+    # both synced rows (intake 51f0348a).
+    "main": (CONTENT_FAMILY,),
     # Cohorts, curricula and the gallery's existence (passed submissions);
     # unscoped, each gallery enrichment row re-rendered it (10 Dec 2026).
     "courses": (COURSE_CATALOGUE_FAMILY, COURSES_FAMILY),
-    "blog": (),
-    "podcast": (),
-    "books": (),
+    "blog": (CONTENT_FAMILY,),
+    "podcast": (CONTENT_FAMILY,),
+    "books": (CONTENT_FAMILY,),
     # Docs and wiki pages are knowledge-base rows (91d877a6 gave them a family).
     "docs": (KNOWLEDGE_BASE_FAMILY,),
-    "faq": (),
+    # FAQ courses are synced rows, as their lastmods are (intake 51f0348a).
+    "faq": (CONTENT_FAMILY,),
     "wiki": (KNOWLEDGE_BASE_FAMILY,),
-    # The people list credits event speakers, as the person pages do.
-    "people": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
-    "events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY),
+    # The people list credits event speakers, as the person pages do, and the
+    # rows it lists are synced (intake 51f0348a).
+    "people": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
+    "events": (EVENTS_FAMILY, COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY),
 }
 
 
@@ -905,6 +951,10 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
     {
         "core.auditevent",
         "core.indexnowpingstate",
+        # Django's model registry rows: post_migrate writes one per new model on
+        # a boot after a release that adds one, which orphaned every stored
+        # page on that deploy although no page renders them (intake 51f0348a).
+        "contenttypes.contenttype",
         # The Relay catalog version each mail purpose pins; only durable mail
         # delivery reads it.  The boot's import_mail_templates writes it on
         # any deploy that ships a mail template change, which orphaned every
@@ -1046,7 +1096,6 @@ _PUBLIC_CACHE_MODELS = frozenset(
         # A resource page's website overrides (title, lead, target URL).
         "content.resourcepagesettings",
         "content.synceddocument",
-        "contenttypes.contenttype",
         "core.operationalsetting",
         "core.sitenavigationentry",
         "core.sitenavigationmenu",
@@ -1373,7 +1422,9 @@ def _write_family(sender: Any, instance: Any = None) -> str | None:
     if meta is None:
         return None
     if meta.label_lower == SYNCED_DOCUMENT_MODEL:
-        return _FAMILY_BY_DOCUMENT_KIND.get(str(getattr(instance, "content_kind", "") or ""))
+        return _FAMILY_BY_DOCUMENT_KIND.get(
+            str(getattr(instance, "content_kind", "") or ""), CONTENT_FAMILY
+        )
     return _FAMILY_BY_MODEL.get(meta.label_lower) or _FAMILY_BY_APP.get(meta.app_label)
 
 

@@ -97,13 +97,14 @@ def _refresh_pages_after_replica_replay() -> None:
     """
 
     from core.db_router import primary_wal_lsn, replica_has_replayed
+    from core.page_cache import CONTENT_FAMILY
 
     lsn = primary_wal_lsn()
     if lsn is not None:
         deadline = time.monotonic() + REPLICA_REPLAY_WAIT_SECONDS
         while not replica_has_replayed(lsn) and time.monotonic() < deadline:
             time.sleep(0.05)
-    invalidate_anonymous_page_cache(reason="content.resourcepagesettings")
+    invalidate_anonymous_page_cache(reason="content.resourcepagesettings", family=CONTENT_FAMILY)
 
 
 def page_metadata(record: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:

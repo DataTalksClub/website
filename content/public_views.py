@@ -3301,18 +3301,17 @@ def _downloads_entries() -> tuple[tuple[str, str], ...]:
 def _section_records(section: str) -> tuple[tuple[str, str], ...]:
     # /slack is a database-owned page: it is listed when a row publishes it and
     # absent when none does, rather than being a permanent entry that 404s.
-    slack_entries = ((SLACK_PUBLIC_PATH, ""),) if catalogue.slack_page() is not None else ()
-    static_sections = {
-        "main": (
+    # Read lazily: only the main section lists it, and every other section
+    # must not pay a synced-table read (nor the content family) for it.
+    if section == "main":
+        slack_entries = ((SLACK_PUBLIC_PATH, ""),) if catalogue.slack_page() is not None else ()
+        return (
             ("/", ""),
             ("/newsletter", ""),
             # The legal pages (/terms, /privacy, /impressum) carry noindex, so they stay out.
             *slack_entries,
             *_downloads_entries(),
-        ),
-    }
-    if section in static_sections:
-        return static_sections[section]
+        )
     if section == "docs":
         # The docs read model is the single source of the published tree, so the
         # sitemap enumerates every synced page instead of a hand-picked sample

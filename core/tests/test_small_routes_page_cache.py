@@ -25,6 +25,7 @@ from content import catalogue
 from content.tests.test_public_page_query_budgets import _drop_process_caches
 from core.page_cache import (
     CACHEABLE_VIEWS,
+    CONTENT_FAMILY,
     COUNT_FREE_VIEWS,
     FAMILIES,
     SECTION_SITEMAP_FAMILIES,
@@ -82,10 +83,11 @@ class _PageCacheCase(TestCase):
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
 class FeedPageCacheTests(_PageCacheCase):
-    def test_feed_is_a_reviewed_count_free_page_of_no_family(self) -> None:
+    def test_feed_is_a_reviewed_count_free_page_of_the_content_family(self) -> None:
         self.assertIn("content.feeds.site_feed", CACHEABLE_VIEWS)
         self.assertIn("content.feeds.site_feed", COUNT_FREE_VIEWS)
-        self.assertEqual(view_families("content.feeds.site_feed"), ())
+        # The feed renders synced articles: only a content write moves it.
+        self.assertEqual(view_families("content.feeds.site_feed"), (CONTENT_FAMILY,))
 
     def test_repeat_request_is_a_hit_with_no_statement_and_no_markdown(self) -> None:
         first = self.client.get(FEED)
@@ -300,7 +302,9 @@ class ResourcePagesTests(_PageCacheCase):
         ):
             resource_page_settings._refresh_pages_after_replica_replay()
         self.assertEqual(replayed.call_count, 3)
-        invalidate.assert_called_once_with(reason="content.resourcepagesettings")
+        invalidate.assert_called_once_with(
+            reason="content.resourcepagesettings", family=CONTENT_FAMILY
+        )
 
     def test_without_a_standby_position_pages_refresh_at_once(self) -> None:
         from content import resource_page_settings
