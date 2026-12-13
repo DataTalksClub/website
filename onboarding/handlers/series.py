@@ -10,20 +10,27 @@ from community_base.kernel.access import can_access
 from django.core.exceptions import ValidationError
 from django.urls import reverse
 
+from core.request_cache import memoized
+
 from ..models import PendingIntent
 from ..registry import CompletionResult, HandlerBase, PageCopy
 
 SERIES_KEY = "series"
 
 
-def _active_series(context: Mapping[str, Any]) -> EventSeries | None:
+def _active_series(context: Mapping[str, Any], *, fresh: bool = False) -> EventSeries | None:
     raw = context.get(SERIES_KEY)
     if not isinstance(raw, str) or not raw.isdigit():
         return None
     from events.series_registration import series_signup_available
 
-    series = EventSeries.objects.filter(pk=int(raw), is_active=True).first()
-    return series if series is not None and series_signup_available(series) else None
+    series_id = int(raw)
+
+    def load() -> EventSeries | None:
+        series = EventSeries.objects.filter(pk=series_id, is_active=True).first()
+        return series if series is not None and series_signup_available(series) else None
+
+    return load() if fresh else memoized(("onboarding.series", series_id), load)
 
 
 class SeriesHandler(HandlerBase):
@@ -58,7 +65,7 @@ class SeriesHandler(HandlerBase):
     def complete(self, user: Any, intent: PendingIntent) -> CompletionResult:
         from events.registration import register_for_event_series
 
-        series = _active_series(intent.context or {})
+        series = _active_series(intent.context or {}, fresh=True)
         if series is None or not can_access(user, series):
             return CompletionResult(
                 url=reverse("events"),

@@ -33,6 +33,8 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from core.request_cache import memoized
+
 from ..models import PendingIntent
 from ..registry import CompletionResult, HandlerBase, PageCopy
 
@@ -55,15 +57,21 @@ class Worksheet:
     interest: Any
 
 
-def _worksheet(context: Mapping[str, Any]) -> Worksheet:
+def _worksheet(context: Mapping[str, Any], *, fresh: bool = False) -> Worksheet:
+    slug = context.get(DOWNLOAD_KEY)
+    if not isinstance(slug, str) or not slug:
+        raise ValidationError("Choose a worksheet.")
+    if fresh:
+        return _load_worksheet(slug)
+    return memoized(("onboarding.download", slug), lambda: _load_worksheet(slug))
+
+
+def _load_worksheet(slug: str) -> Worksheet:
     from django.conf import settings
 
     from accounts.services import course_interest, downloads_catalog
     from content import catalogue
 
-    slug = context.get(DOWNLOAD_KEY)
-    if not isinstance(slug, str) or not slug:
-        raise ValidationError("Choose a worksheet.")
     if getattr(settings, "DOWNLOADS_CATALOG_ENABLED", False):
         item = downloads_catalog.resource(slug)
         if item is None:
@@ -107,7 +115,7 @@ class DownloadHandler(HandlerBase):
         from accounts.services import course_interest, downloads_catalog
 
         try:
-            sheet = _worksheet(intent.context or {})
+            sheet = _worksheet(intent.context or {}, fresh=True)
         except ValidationError:
             return CompletionResult(
                 url="/resources", message="This worksheet is no longer available."

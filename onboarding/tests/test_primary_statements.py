@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 import sys
 import unittest
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
@@ -63,6 +64,7 @@ from slack_access.models import (
     SharedLink,
     Suspension,
 )
+from test_support.cache_calls import count_cache_calls
 
 ANSWERS = {"about_me": "Synthetic data"}
 #: The Join Slack form on /slack (AC revisions 4-5) asks only the profile.
@@ -216,6 +218,10 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         primary = _real(routed.primary)
         self.assertLessEqual(len(primary), SUBMIT_MAILS_LINK_BUDGET, routed.describe())
         self.assert_no_purge(primary)
+        standby = [sql for alias, sql in routed.statements if alias == "standby"]
+        self.assertLessEqual(len(standby), 4, routed.describe())
+        self.assertEqual(sum('"django_session"' in sql for sql in standby), 1)
+        self.assertEqual(sum('UPDATE "django_session"' in sql for sql in primary), 1)
         # Session, member state and campaign read the standby before the write.
         self.assertFalse(
             [sql for sql in primary if "django_session" in sql and sql.startswith("SELECT")]
@@ -227,6 +233,17 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
                 handler=jobs.DELIVER_HANDLER, payload={"delivery_id": str(delivery.pk)}
             ).count(),
             1,
+        )
+        client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        repeat, routed = self.course_submit(client, email, member=True)
+        self.assertEqual(repeat["Location"], response["Location"])
+        self.assertFalse(
+            [
+                sql
+                for sql in routed.primary
+                if sql.startswith("SELECT") and 'FROM "accounts_user"' in sql
+            ],
+            routed.describe(),
         )
 
     def test_visitor_submit_that_mails_the_link(self) -> None:
@@ -241,6 +258,10 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         CohortSignupEvents.objects.create(cohort=self.cohort)
         email = _address("member-at-once")
         user = self.member(email, verified=True)
+        prior = RegistrationCampaign.objects.create(slug="prior-campaign")
+        CourseRegistration.objects.create(
+            campaign=prior, user=user, email=email, email_confirmed=True
+        )
         EmailVerification.objects.create(
             email_normalized=email,
             confirmed_at=timezone.now(),
@@ -252,6 +273,9 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
         primary = _real(routed.primary)
+        standby = [sql for alias, sql in routed.statements if alias == "standby"]
+        self.assertLessEqual(len(standby), 4, routed.describe())
+        self.assertTrue(any("reg_row AS (INSERT" in sql for sql in primary), routed.describe())
         self.assertLessEqual(len(primary), SUBMIT_COURSE_AT_ONCE_BUDGET, routed.describe())
         self.assert_course_confirmed(email)
 
@@ -412,7 +436,9 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
     # -- AC1: confirms --------------------------------------------------------
 
     def assert_course_confirmed(self, email: str) -> None:
-        registration = CourseRegistration.objects.get(email_normalized=email)
+        registration = CourseRegistration.objects.get(
+            campaign=self.campaign, email_normalized=email
+        )
         self.assertTrue(registration.email_confirmed)
         self.assertEqual(registration.status, CourseRegistration.Status.APPROVED)
         account = User.objects.get(email=email)
@@ -459,6 +485,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         self.assert_course_confirmed(email)
         # AC3: the session, the member and the token's intent read the standby.
         standby = [sql for alias, sql in routed.statements if alias == "standby"]
+        self.assertLessEqual(len(standby), 3, routed.describe())
         self.assertTrue([sql for sql in standby if "django_session" in sql])
         self.assertTrue([sql for sql in standby if '"onboarding_pendingintent"' in sql])
         # No second lock of the address after the click's own upsert.
@@ -469,16 +496,81 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
         )
 
     def test_course_signed_out_existing_account_confirm(self) -> None:
+        from surveys.models import Survey, SurveyResponse, SurveyVersion
+
         CohortSignupEvents.objects.create(cohort=self.cohort)
         email = _address("existing-visitor-confirm")
-        self.member(email, verified=False)
+        user = self.member(email, verified=False)
+        survey = Survey.objects.create(slug="onboarding-certificate", account_after_submit=True)
+        version = SurveyVersion.objects.create(survey=survey, number=1, definition={})
+        SurveyResponse.objects.create(
+            version=version, user=user, submission_token=uuid.uuid4(), certificate_requested=True
+        )
         client = Client()
         self.course_submit(client, email, member=False)
-        response, routed = self.click(client, email)
+        with patch("surveys.respondents.queue_pending_certificates") as queue_certificate:
+            response, routed = self.click(client, email)
         self.assertEqual(response.status_code, 302)
+        queue_certificate.assert_called_once_with(user.pk)
         primary = _real(routed.primary)
         self.assertLessEqual(len(primary), CONFIRM_COURSE_BUDGET, routed.describe())
         self.assert_course_confirmed(email)
+
+    def test_confirm_new_campaign_for_returning_learner(self) -> None:
+        email = _address("returning-learner")
+        user = self.member(email, verified=False)
+        EmailAddress.objects.filter(user=user).delete()
+        prior = RegistrationCampaign.objects.create(slug="earlier-course")
+        CourseRegistration.objects.create(
+            campaign=prior, user=user, email=email, email_confirmed=True
+        )
+        client = Client()
+        client.force_login(user)
+        self.course_submit(client, email, member=True)
+        services._COURSE_PREP_CACHE.clear()
+
+        with count_cache_calls() as calls:
+            response, routed = self.click(client, email)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], f"{self.page}#register")
+        standby = [sql for alias, sql in routed.statements if alias == "standby"]
+        self.assertLessEqual(len(standby), 3, routed.describe())
+        self.assertLessEqual(len(_real(routed.primary)), CONFIRM_COURSE_BUDGET, routed.describe())
+        self.assertLessEqual(calls.total, 3, repr(calls))
+        self.assertTrue(
+            any(
+                "reg_row AS (INSERT" in sql and "pi_row AS (UPDATE" in sql for sql in routed.primary
+            ),
+            routed.describe(),
+        )
+        self.assertEqual(CourseRegistration.objects.filter(user=user).count(), 2)
+        self.assertTrue(EmailAddress.objects.get(user=user, email=email).verified)
+
+    def test_suppressed_verify_mail_stays_in_the_intent_write(self) -> None:
+        email = _address("suppressed")
+        client = Client()
+        client.post(self.action, self.course_form(email))
+        with patch(
+            "course_management.mail_preferences.get_bool_setting", return_value=True
+        ) as policy:
+            response, routed = self.routed(
+                client, "/onboarding/course/", {"email": email, **ANSWERS}
+            )
+        self.assertEqual(response.status_code, 302)
+        policy.assert_called_once_with("relay.transactional_dry_run")
+        delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE, recipient_email=email)
+        self.assertEqual(delivery.state, EmailDelivery.State.SUPPRESSED)
+        self.assertEqual(delivery.reason_code, "transactional_dry_run")
+        self.assertFalse(
+            JobIntent.objects.filter(payload={"delivery_id": str(delivery.pk)}).exists()
+        )
+        self.assertTrue(
+            any(
+                "saved_intent AS (INSERT" in sql and "delivery AS (INSERT" in sql
+                for sql in routed.primary
+            ),
+            routed.describe(),
+        )
 
     def test_course_visitor_confirm(self) -> None:
         CohortSignupEvents.objects.create(cohort=self.cohort)

@@ -43,6 +43,7 @@ from django.utils import timezone
 
 from accounts.services import newsletter_consent
 
+from .jobs import MailPolicy
 from .models import PendingIntent
 from .registry import ActionHandler, CompletionResult
 
@@ -113,10 +114,18 @@ def _compile_insert(
 
 
 def _model_select_columns(
-    model: Any, alias: str, *, using: str = DEFAULT_DB_ALIAS
+    model: Any,
+    alias: str,
+    *,
+    using: str = DEFAULT_DB_ALIAS,
+    selected: tuple[str, ...] | None = None,
 ) -> tuple[str, list[str]]:
     quote = connections[using].ops.quote_name
-    fields = list(model._meta.concrete_fields)
+    fields = (
+        [model._meta.get_field(name) for name in selected]
+        if selected is not None
+        else list(model._meta.concrete_fields)
+    )
     cols = ", ".join(f"{alias}.{quote(f.column)}" for f in fields)
     names = [f.attname for f in fields]
     return cols, names
@@ -130,13 +139,87 @@ def _hydrate_model(
     using: str = DEFAULT_DB_ALIAS,
 ) -> Any:
     connection = connections[using]
-    fields = list(model._meta.concrete_fields)
     converted: list[Any] = []
-    for field, value in zip(fields, values, strict=True):
+    for name, value in zip(names, values, strict=True):
+        field = model._meta.get_field(name)
         for converter in field.get_db_converters(connection):
             value = converter(value, field, connection)
         converted.append(value)
     return model.from_db(using, names, tuple(converted))
+
+
+def pg_token_lookup(
+    token_hash: str, *, using: str
+) -> tuple[PendingIntent | None, tuple[Any, Any, bool] | None]:
+    """Fetch the link and its promoted course offer in one standby read."""
+
+    from courses.models.cohort import Cohort, Course, RegistrationCampaign
+    from event_registrants.models import CohortSignupEvents
+
+    connection = connections[using]
+    quote = connection.ops.quote_name
+    pi = quote(PendingIntent._meta.db_table)
+    campaign = quote(RegistrationCampaign._meta.db_table)
+    cohort = quote(Cohort._meta.db_table)
+    family = quote(Course._meta.db_table)
+    events = quote(CohortSignupEvents._meta.db_table)
+    models = (
+        (PendingIntent, pi, None),
+        (RegistrationCampaign, "campaign", None),
+        (Cohort, "cohort", ("id", "course", "slug", "title", "year", "visible")),
+        (Course, "family", ("id", "slug", "title", "visible")),
+    )
+    selections = [
+        _model_select_columns(model, alias, using=using, selected=fields)
+        for model, alias, fields in models
+    ]
+    cols = ", ".join(column_list for column_list, _ in selections)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f"""
+            SELECT {cols},
+                   EXISTS (SELECT 1 FROM {events} WHERE cohort_id = cohort.id),
+                   EXISTS (
+                       SELECT 1 FROM {campaign} rival
+                       JOIN {cohort} edition ON edition.id = rival.current_course_id
+                       WHERE rival.is_active AND edition.visible
+                         AND edition.course_id = family.id
+                         AND (edition.year, edition.id, -rival.id)
+                             > (cohort.year, cohort.id, -campaign.id)
+                   )
+            FROM {pi}
+            LEFT JOIN {campaign} campaign ON {pi}.action = 'course'
+                AND {pi}.completed_at IS NULL
+                AND campaign.slug = {pi}.context->>'campaign' AND campaign.is_active
+            LEFT JOIN {cohort} cohort ON cohort.id = campaign.current_course_id
+            LEFT JOIN {family} family ON family.id = cohort.course_id
+            WHERE {pi}.token_hash = %s
+            """,
+            [token_hash],
+        )
+        row = cursor.fetchone()
+    if row is None:
+        return None, None
+
+    objects: list[Any] = []
+    start = 0
+    for (model, _, _), (_, names) in zip(models, selections, strict=True):
+        end = start + len(names)
+        obj = _hydrate_model(model, names, row[start:end], using=using) if row[start] else None
+        objects.append(obj)
+        start = end
+    intent, offer, edition, host = objects
+    if offer is None:
+        return intent, None
+    offer.current_course = edition
+    if edition is not None:
+        edition.course = host
+    if not getattr(settings, "REGISTRATION_ON_COURSE_PAGE", True):
+        host = None
+    elif not (edition and edition.visible and host and host.visible and not row[start + 1]):
+        # The family can still bind via a published registration URL.
+        return intent, None
+    return intent, (offer, host, bool(row[start]))
 
 
 # ---- Phase 1: Confirm lock + EmailVerification + account prep -------------
@@ -148,23 +231,18 @@ class PgConfirmPrep:
     already_done: bool
     expired: bool
     changed: bool
-    ev_confirmed: bool
     has_wait_reg: bool
     has_wait_pcr: bool
     has_wait_seat: bool
     user: Any | None
     ambiguous: bool
     username_taken: bool
-    ea_verified_in_cte: bool
-    ea_already_verified: bool
-    ea_id: int | None
-    ea_has_primary: bool
-    has_survey_cert: bool
+    queue_survey_certificate: bool
     newsletter_activated_in_cte: bool
     has_enrollments: bool
     has_user_registrations: bool
-    has_email_registrations: bool
     has_slack_application: bool
+    has_campaign_registration: bool
 
 
 def pg_lock_and_prepare_confirm(
@@ -231,6 +309,31 @@ def pg_lock_and_prepare_confirm(
     can_activate_nl = not handler.owns_newsletter_consent
     nl_version = settings.SIGNUP_NEWSLETTER_CONSENT_VERSION
 
+    # Older registrations in other campaigns do not prevent a new signup.
+    # Use the same user-or-address ownership rule as registration_flow.
+    def campaign_registration(owner: str) -> str:
+        return f"""EXISTS(
+            SELECT 1 FROM {cr_table} cr
+            JOIN {camp_table} camp ON camp.id = cr.campaign_id
+            WHERE li.action = 'course' AND camp.slug = li.context->>'campaign'
+              AND (cr.user_id = {owner} OR cr.email_normalized = li.email_normalized)
+        )"""
+
+    def add_missing_address(owner: str, source: str) -> str:
+        # A newly created verified row does not trigger the survey update
+        # receiver. Only an existing matching row takes the UPDATE above.
+        return f"""INSERT INTO {ea_table} (user_id, email, verified, "primary")
+            SELECT {owner}, li.email_normalized, TRUE, NOT EXISTS (
+                SELECT 1 FROM {ea_table} ea WHERE ea.user_id = {owner} AND ea."primary"
+            )
+            FROM {source}
+            WHERE EXISTS (SELECT 1 FROM confirmed_ev)
+              AND NOT EXISTS (
+                  SELECT 1 FROM {ea_table} ea
+                  WHERE ea.user_id = {owner} AND UPPER(ea.email) = UPPER(li.email_normalized)
+              )
+        """
+
     if intent.user_id is not None:
         sql = f"""
         WITH
@@ -282,6 +385,7 @@ def pg_lock_and_prepare_confirm(
             )
             RETURNING id
         ),
+        added_email AS ({add_missing_address("li.user_id", "locked_intent li")}),
         activated_nl AS (
             UPDATE {user_table}
             SET newsletter_subscribed = TRUE,
@@ -302,14 +406,6 @@ def pg_lock_and_prepare_confirm(
             {pi_cols},
             {u_cols},
             {lp_cols},
-            EXISTS(SELECT 1 FROM confirmed_ev),
-            EXISTS(SELECT 1 FROM verified_email),
-            EXISTS(
-                SELECT 1 FROM {ea_table} ea
-                WHERE ea.user_id = li.user_id
-                  AND UPPER(ea.email) = UPPER(li.email_normalized)
-                  AND ea.verified
-            ),
             EXISTS(SELECT 1 FROM activated_nl),
             EXISTS(
                 SELECT 1 FROM {cr_table} cr
@@ -334,7 +430,8 @@ def pg_lock_and_prepare_confirm(
             EXISTS(SELECT 1 FROM {enr_table} e WHERE e.student_id = li.user_id),
             EXISTS(SELECT 1 FROM {cr_table} cr WHERE cr.email_normalized = li.email_normalized),
             EXISTS(SELECT 1 FROM {cr_table} cr WHERE cr.user_id = li.user_id),
-            EXISTS(SELECT 1 FROM {app_table} a WHERE a.user_id = li.user_id)
+            EXISTS(SELECT 1 FROM {app_table} a WHERE a.user_id = li.user_id),
+            {campaign_registration("li.user_id")}
         FROM locked_intent li
         LEFT JOIN {user_table} u ON u.id = li.user_id
         LEFT JOIN {lp_table} lp ON lp.user_id = li.user_id
@@ -369,9 +466,6 @@ def pg_lock_and_prepare_confirm(
         u_vals = row[n_pi : n_pi + n_u]
         lp_vals = row[n_pi + n_u : n_pi + n_u + n_lp]
         (
-            ev_confirmed,
-            ea_updated,
-            ea_already_verified,
             nl_activated,
             has_wait_reg,
             has_wait_pcr,
@@ -380,6 +474,7 @@ def pg_lock_and_prepare_confirm(
             has_email_regs,
             has_user_regs,
             has_slack_app,
+            has_campaign_reg,
         ) = row[n_pi + n_u + n_lp :]
         user = _hydrate_model(User, u_names, u_vals, using=using) if u_vals[0] is not None else None
         if user is not None:
@@ -401,7 +496,6 @@ def pg_lock_and_prepare_confirm(
             and not expired
             and (user is None or (user.email or "").strip().lower() != locked.email_normalized)
         )
-        locked._ob_user_verified = bool(ea_already_verified or ea_updated)
         locked._ob_user_enrolled = bool(has_enrollments)
         locked._ob_email_reg = bool(has_email_regs)
         locked._ob_user_reg = bool(has_user_regs)
@@ -410,23 +504,18 @@ def pg_lock_and_prepare_confirm(
             already_done=already_done,
             expired=expired,
             changed=changed,
-            ev_confirmed=bool(ev_confirmed),
             has_wait_reg=bool(has_wait_reg),
             has_wait_pcr=bool(has_wait_pcr),
             has_wait_seat=bool(has_wait_seat),
             user=user,
             ambiguous=False,
             username_taken=False,
-            ea_verified_in_cte=bool(ea_updated),
-            ea_already_verified=bool(ea_already_verified),
-            ea_id=None,
-            ea_has_primary=False,
-            has_survey_cert=False,
+            queue_survey_certificate=False,
             newsletter_activated_in_cte=bool(nl_activated),
             has_enrollments=bool(has_enrollments),
             has_user_registrations=bool(has_user_regs),
-            has_email_registrations=bool(has_email_regs),
             has_slack_application=bool(has_slack_app),
+            has_campaign_registration=bool(has_campaign_reg),
         )
 
     # Signed-out start (intent.user_id IS NULL): lock intent, confirm EV,
@@ -435,6 +524,7 @@ def pg_lock_and_prepare_confirm(
     if norm is None:
         raise IntentError("ambiguous")
     base = re.sub(r"[^a-z0-9._-]", "", norm.split("@", 1)[0].lower())[:120] or "member"
+    address_source = "locked_intent li CROSS JOIN single_email_user su"
 
     sql = f"""
     WITH
@@ -498,15 +588,12 @@ def pg_lock_and_prepare_confirm(
                     AND UPPER(ea2.email) = UPPER(%s)
                     AND ea2.verified
               )
-              AND NOT EXISTS (
-                  SELECT 1 FROM {sr_table} sr
-                  WHERE sr.user_id = su.uid AND sr.certificate_requested = TRUE
-              )
             ORDER BY ea.id
             LIMIT 1
         )
         RETURNING id
     ),
+    added_email AS ({add_missing_address("su.uid", address_source)}),
     activated_nl AS (
         UPDATE {user_table}
         SET newsletter_subscribed = TRUE,
@@ -528,19 +615,7 @@ def pg_lock_and_prepare_confirm(
         {u_cols},
         {lp_cols},
         COALESCE(c.matched_email, FALSE),
-        EXISTS(SELECT 1 FROM confirmed_ev),
-        EXISTS(SELECT 1 FROM verified_email),
-        EXISTS(
-            SELECT 1 FROM {ea_table} ea
-            WHERE ea.user_id = u.id AND UPPER(ea.email) = UPPER(%s) AND ea.verified
-        ),
-        (
-            SELECT ea.id FROM {ea_table} ea
-            WHERE ea.user_id = u.id AND UPPER(ea.email) = UPPER(%s)
-            ORDER BY ea.id LIMIT 1
-        ),
-        EXISTS(SELECT 1 FROM {ea_table} ea WHERE ea.user_id = u.id AND ea.primary),
-        EXISTS(
+        EXISTS(SELECT 1 FROM verified_email) AND EXISTS(
             SELECT 1 FROM {sr_table} sr
             WHERE sr.user_id = u.id AND sr.certificate_requested = TRUE
         ),
@@ -568,7 +643,8 @@ def pg_lock_and_prepare_confirm(
         EXISTS(SELECT 1 FROM {enr_table} e WHERE e.student_id = u.id),
         EXISTS(SELECT 1 FROM {cr_table} cr WHERE cr.email_normalized = li.email_normalized),
         EXISTS(SELECT 1 FROM {cr_table} cr WHERE cr.user_id = u.id),
-        EXISTS(SELECT 1 FROM {app_table} a WHERE a.user_id = u.id)
+        EXISTS(SELECT 1 FROM {app_table} a WHERE a.user_id = u.id),
+        {campaign_registration("CASE WHEN c.matched_email THEN u.id END")}
     FROM locked_intent li
     LEFT JOIN candidate_ids c ON TRUE
     LEFT JOIN {user_table} u ON u.id = c.uid
@@ -594,8 +670,6 @@ def pg_lock_and_prepare_confirm(
         stamped,
         newsletter_source,
         can_activate_nl,
-        norm,
-        norm,
         reg_cutoff,
         stamped,
         pending_seat_status,
@@ -633,102 +707,43 @@ def pg_lock_and_prepare_confirm(
         if (user_obj.username or "").lower() == base.lower():
             username_taken = True
 
-    first_tail = first[n_pi + n_u + n_lp :]
-    ev_confirmed = bool(first_tail[1])
-    has_wait_reg = bool(first_tail[8])
-    has_wait_pcr = bool(first_tail[9])
-    has_wait_seat = bool(first_tail[10])
-    has_email_regs = bool(first_tail[12])
+    user, tail = email_matches[0] if len(email_matches) == 1 else (None, first[n_pi + n_u + n_lp :])
+    (
+        _matched,
+        survey_certificate,
+        nl_activated,
+        has_wait_reg,
+        has_wait_pcr,
+        has_wait_seat,
+        has_enrollments,
+        has_email_regs,
+        has_user_regs,
+        has_slack_app,
+        has_campaign_reg,
+    ) = tail
     already_done = locked.completed_at is not None
-    expired = not already_done and locked.expires_at <= now
-    locked._ob_email_reg = has_email_regs
-
-    if len(email_matches) > 1:
-        return PgConfirmPrep(
-            intent=locked,
-            already_done=already_done,
-            expired=expired,
-            changed=False,
-            ev_confirmed=ev_confirmed,
-            has_wait_reg=has_wait_reg,
-            has_wait_pcr=has_wait_pcr,
-            has_wait_seat=has_wait_seat,
-            user=None,
-            ambiguous=True,
-            username_taken=username_taken,
-            ea_verified_in_cte=False,
-            ea_already_verified=False,
-            ea_id=None,
-            ea_has_primary=False,
-            has_survey_cert=False,
-            newsletter_activated_in_cte=False,
-            has_enrollments=False,
-            has_user_registrations=False,
-            has_email_registrations=has_email_regs,
-            has_slack_application=False,
-        )
-
-    if len(email_matches) == 1:
-        matched_user, mtail = email_matches[0]
-        ea_updated = bool(mtail[2])
-        ea_already_verified = bool(mtail[3])
-        ea_id = mtail[4]
-        ea_has_primary = bool(mtail[5])
-        has_survey_cert = bool(mtail[6])
-        nl_activated = bool(mtail[7])
-        has_enrollments = bool(mtail[11])
-        has_user_regs = bool(mtail[13])
-        has_slack_app = bool(mtail[14])
-        if nl_activated:
-            newsletter_consent._activate(matched_user, now, newsletter_source)
-            matched_user.newsletter_preference_changed_at = now
-            matched_user._loaded_newsletter_subscribed = True
-        return PgConfirmPrep(
-            intent=locked,
-            already_done=already_done,
-            expired=expired,
-            changed=False,
-            ev_confirmed=ev_confirmed,
-            has_wait_reg=has_wait_reg,
-            has_wait_pcr=has_wait_pcr,
-            has_wait_seat=has_wait_seat,
-            user=matched_user,
-            ambiguous=False,
-            username_taken=username_taken,
-            ea_verified_in_cte=ea_updated,
-            ea_already_verified=ea_already_verified,
-            ea_id=ea_id,
-            ea_has_primary=ea_has_primary,
-            has_survey_cert=has_survey_cert,
-            newsletter_activated_in_cte=nl_activated,
-            has_enrollments=has_enrollments,
-            has_user_registrations=has_user_regs,
-            has_email_registrations=has_email_regs,
-            has_slack_application=has_slack_app,
-        )
-
+    locked._ob_email_reg = bool(has_email_regs)
+    if user is not None and nl_activated:
+        newsletter_consent._activate(user, now, newsletter_source)
+        user.newsletter_preference_changed_at = now
+        user._loaded_newsletter_subscribed = True
     return PgConfirmPrep(
         intent=locked,
         already_done=already_done,
-        expired=expired,
+        expired=not already_done and locked.expires_at <= now,
         changed=False,
-        ev_confirmed=ev_confirmed,
-        has_wait_reg=has_wait_reg,
-        has_wait_pcr=has_wait_pcr,
-        has_wait_seat=has_wait_seat,
-        user=None,
-        ambiguous=False,
+        has_wait_reg=bool(has_wait_reg),
+        has_wait_pcr=bool(has_wait_pcr),
+        has_wait_seat=bool(has_wait_seat),
+        user=user,
+        ambiguous=len(email_matches) > 1,
         username_taken=username_taken,
-        ea_verified_in_cte=False,
-        ea_already_verified=False,
-        ea_id=None,
-        ea_has_primary=False,
-        has_survey_cert=False,
-        newsletter_activated_in_cte=False,
-        has_enrollments=False,
-        has_user_registrations=False,
-        has_email_registrations=has_email_regs,
-        has_slack_application=False,
+        queue_survey_certificate=bool(user is not None and survey_certificate),
+        newsletter_activated_in_cte=bool(user is not None and nl_activated),
+        has_enrollments=bool(user is not None and has_enrollments),
+        has_user_registrations=bool(user is not None and has_user_regs),
+        has_slack_application=bool(user is not None and has_slack_app),
+        has_campaign_registration=bool(has_campaign_reg),
     )
 
 
@@ -748,18 +763,16 @@ def try_pg_complete_course_cte(
     activate_newsletter_in_cte: bool,
     queue_newsletter_job: bool,
     lock_address_in_cte: bool,
-    known_zero_regs: bool,
     has_enrollments: bool,
     using: str = DEFAULT_DB_ALIAS,
 ) -> tuple[Any, CompletionResult] | None:
     """Complete a clean first-time ``course`` registration + intent + jobs in 1 SQL CTE.
 
-    Returns ``(user, CompletionResult)`` on success, or ``None`` to fall back to
-    the standard ORM path (non-PostgreSQL, existing/stale registration, closed
-    campaign, invite attribution, partner code, or self-paced intent).
+    Returns ``(user, CompletionResult)`` on success, or ``None`` when the
+    campaign has closed. The caller handles existing registrations.
     """
 
-    if not is_postgres(using) or not known_zero_regs:
+    if not is_postgres(using):
         return None
 
     from community_base.jobs.dispatch import _best_effort_submit
@@ -785,6 +798,8 @@ def try_pg_complete_course_cte(
     from courses.models.email_verification import EmailVerification
     from courses.models.learner_profile import LearnerProfile, learner_profile_for
     from courses.services import registration_flow as flow
+    from courses.services import self_paced
+    from courses.services.invite_links import attribute_remembered_invite
     from courses.services.learner_state import bump_learner_state
     from courses.services.member_home_cache import forget_member_home, note_user_created_in_request
     from event_registrants.signup_events import (
@@ -806,19 +821,15 @@ def try_pg_complete_course_cte(
         _registration_memo_key,
         course_page_path,
     )
-    from .partners import PARTNER_CODE_KEY, clean_partner_code
-    from .services import profile_step_values
+    from .partners import run_partner_hooks
+    from .services import _mark_new_user_skip, profile_step_values
 
     context = intent.context or {}
-    if context.get(INVITE_KEY) or clean_partner_code(context.get(PARTNER_CODE_KEY)):
-        return None
     payload = {
         key: value
         for key, value in (intent.answers or {}).items()
         if key in flow.PAYLOAD_KEYS and key != "accepted_newsletter"
     }
-    if str(payload.get("intent") or "").strip():
-        return None
     try:
         campaign = _campaign(context)
     except ValidationError:
@@ -1232,6 +1243,7 @@ def try_pg_complete_course_cte(
         user_obj._state.db = using
         if will_login:
             user_obj._dtc_last_login_written = True
+        _mark_new_user_skip(user_obj.pk)
         note_user_created_in_request(user_obj.pk)
         record_user_created(sender=User, instance=user_obj, created=True)
     if no_profile:
@@ -1252,6 +1264,8 @@ def try_pg_complete_course_cte(
     memo = current_memo()
     if memo is not None:
         memo[_registration_memo_key(campaign, user_obj.pk)] = registration
+    self_paced.apply_intent(registration, str(payload.get("intent") or ""))
+    attribute_remembered_invite(registration, context.get(INVITE_KEY))
     if not create_user:
         forget_member_home(user_obj.pk)
         bump_learner_state(user_ids=[user_obj.pk], emails=[registration.email_normalized])
@@ -1266,6 +1280,7 @@ def try_pg_complete_course_cte(
                 using=using,
             )
     flow.record_submitted(registration, user=user_obj)
+    run_partner_hooks(user_obj, intent)
 
     created_uuids = [
         jid if isinstance(jid, uuid.UUID) else uuid.UUID(str(jid))
@@ -1512,13 +1527,13 @@ def pg_save_intent_and_queue_verify_mail(
     action_title: str,
     confirm_url: str,
     purpose: str,
+    policy: MailPolicy,
     using: str = DEFAULT_DB_ALIAS,
 ) -> bool | None:
     """Save ``intent`` and queue its verification email + job in 1 PostgreSQL CTE.
 
     Returns ``confirmation_queued`` (``bool``) if executed via CTE, or ``None``
-    to fall back to the standard path (non-PostgreSQL, suppressed mail, or
-    conflict).
+    to fall back to the standard path on a non-PostgreSQL backend.
     """
 
     if not is_postgres(using):
@@ -1528,15 +1543,11 @@ def pg_save_intent_and_queue_verify_mail(
     from community_base.jobs.models import JobIntent
     from community_base.jobs.registry import get_handler as get_job_handler
     from community_base.jobs.registry import validate_payload
-    from community_base.kernel.conf import get as kernel_get
     from community_base.kernel.context import current_context
-    from community_base.kernel.hooks import resolve as kernel_resolve
     from community_base.mail.models import EmailDelivery
     from community_base.mail.service import (
         _context_hash,
-        _preference_decision,
         _related_reference,
-        _template_version,
         _transport_options,
         _validate_identifier,
     )
@@ -1555,24 +1566,7 @@ def pg_save_intent_and_queue_verify_mail(
     transport_options = _transport_options(extra)
     context_hash = _context_hash(context)
     related_type, related_id = _related_reference(None)
-    template_version = _template_version(purpose)
-    resolver = kernel_get("MAIL_PREFERENCE_RESOLVER")
-    resolver = kernel_resolve(resolver) if isinstance(resolver, str) else resolver
-    decision = resolver(
-        purpose=purpose,
-        category=category_value,
-        to=to,
-        user=intent.user,
-    )
-    allowed, _reason = _preference_decision(decision)
-    if not allowed:
-        return None
-
-    get_job_handler(DELIVER_HANDLER)
     delivery_id = uuid.uuid4()
-    job_payload = validate_payload({"delivery_id": str(delivery_id)})
-    job_payload_hash = hash_payload(job_payload)
-    job_id = uuid.uuid4()
 
     connection = connections[using]
     ops = connection.ops
@@ -1614,16 +1608,16 @@ def pg_save_intent_and_queue_verify_mail(
     delivery = EmailDelivery(
         id=delivery_id,
         idempotency_key="__placeholder__",
-        state=EmailDelivery.State.PENDING,
-        reason_code="",
+        state=EmailDelivery.State.PENDING if policy.allowed else EmailDelivery.State.SUPPRESSED,
+        reason_code=policy.reason,
         context_data=dict(context),
         job=None,
-        template_version=template_version,
+        template_version=policy.template_version,
         purpose=purpose,
         category=category_value,
         template_key=purpose,
         recipient_email=to,
-        recipient_user_id=getattr(intent.user, "pk", None),
+        recipient_user_id=intent.user_id,
         context_hash=context_hash,
         transport_options=transport_options,
         sender_id="",
@@ -1643,35 +1637,38 @@ def pg_save_intent_and_queue_verify_mail(
     ctes.append(f"delivery AS ({del_sql})")
     params.extend(del_params)
 
-    # Compile JobIntent INSERT referencing delivery.idempotency_key
-    job_intent = JobIntent(
-        id=job_id,
-        handler=DELIVER_HANDLER,
-        key_hash="__placeholder__",
-        payload=job_payload,
-        payload_hash=job_payload_hash,
-        max_attempts=DELIVER_MAX_ATTEMPTS,
-        available_at=timezone.now(),
-        correlation_id=current_context().correlation_id or "",
-    )
-    job_key_expr = _pg_job_key_hash_sql("'mail:' || delivery.idempotency_key")
-    job_sql, job_params = _compile_insert(
-        job_intent,
-        using=using,
-        include_pk=True,
-        references={"key_hash": job_key_expr},
-        source="delivery",
-        on_conflict="ON CONFLICT DO NOTHING",
-        returning="id",
-    )
-    ctes.append(f"job AS ({job_sql})")
-    params.extend(job_params)
+    if policy.allowed:
+        get_job_handler(DELIVER_HANDLER)
+        job_payload = validate_payload({"delivery_id": str(delivery_id)})
+        job_intent = JobIntent(
+            id=uuid.uuid4(),
+            handler=DELIVER_HANDLER,
+            key_hash="__placeholder__",
+            payload=job_payload,
+            payload_hash=hash_payload(job_payload),
+            max_attempts=DELIVER_MAX_ATTEMPTS,
+            available_at=timezone.now(),
+            correlation_id=current_context().correlation_id or "",
+        )
+        job_key_expr = _pg_job_key_hash_sql("'mail:' || delivery.idempotency_key")
+        job_sql, job_params = _compile_insert(
+            job_intent,
+            using=using,
+            include_pk=True,
+            references={"key_hash": job_key_expr},
+            source="delivery",
+            on_conflict="ON CONFLICT DO NOTHING",
+            returning="id",
+        )
+        ctes.append(f"job AS ({job_sql})")
+        params.extend(job_params)
 
+    job_result = "(SELECT id FROM job)" if policy.allowed else "NULL::uuid"
     sql = (
         f"WITH {', '.join(ctes)} "
         f"SELECT (SELECT id FROM saved_intent), "
         f"(SELECT id FROM delivery), "
-        f"(SELECT id FROM job)"
+        f"{job_result}"
     )
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
@@ -1682,7 +1679,5 @@ def pg_save_intent_and_queue_verify_mail(
     intent._state.db = using
 
     if created_del_id is not None and created_job_id is not None:
-        transaction.on_commit(lambda: _best_effort_submit(job_id), using=using, robust=True)
-        return True
-    # Rare conflict fallback (never happens with fresh random token_hash_prefix)
-    return created_del_id is not None
+        transaction.on_commit(lambda: _best_effort_submit(created_job_id), using=using, robust=True)
+    return policy.allowed and created_del_id is not None

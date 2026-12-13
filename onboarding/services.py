@@ -42,6 +42,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
 from allauth.account.models import EmailAddress
@@ -58,7 +59,7 @@ from core.ttl_cache import MonotonicTTLCache
 from course_management.package_mail import mail_idempotency_key
 
 from . import pg_writes
-from .jobs import queue_mail
+from .jobs import MailPolicy, mail_policy, queue_mail
 from .models import PendingIntent
 from .partners import PARTNER_CODE_KEY, clean_partner_code, run_partner_hooks
 from .registry import ActionHandler, CompletionResult, get_handler
@@ -162,6 +163,9 @@ class MemberState:
     slack_application_state: str | None = None
     in_slack: bool | None = None
     asks_slack_newsletter: bool = False
+    asks_newsletter: bool | None = None
+    course_campaign: str = ""
+    has_campaign_registration: bool = True
 
     @property
     def has_bio(self) -> bool:
@@ -188,7 +192,13 @@ _MEMBER_STATE_ATTR = "_onboarding_member_state"
 _NO_MEMBER = MemberState(email_verified=False, address_confirmed=False)
 
 
-def member_state(user: Any, *, slack_join: Literal["panel", "submit"] | None = None) -> MemberState:
+def member_state(
+    user: Any,
+    *,
+    slack_join: Literal["panel", "submit"] | None = None,
+    newsletter_offer: bool = False,
+    course_campaign: str = "",
+) -> MemberState:
     """The member's profile, verified account address and confirmed address.
 
     One read for the questionnaire's ``member_can_reuse`` and
@@ -205,10 +215,15 @@ def member_state(user: Any, *, slack_join: Literal["panel", "submit"] | None = N
     if user is None or not getattr(user, "pk", None):
         return _NO_MEMBER
     email = (user.email or "").strip()
-    if not email and not slack_join:
+    if not email and not slack_join and not newsletter_offer:
         return _NO_MEMBER
     cached = getattr(user, _MEMBER_STATE_ATTR, None)
-    if isinstance(cached, MemberState) and (not slack_join or cached.in_slack is not None):
+    if (
+        isinstance(cached, MemberState)
+        and (not slack_join or cached.in_slack is not None)
+        and (not newsletter_offer or cached.asks_newsletter is not None)
+        and (not course_campaign or cached.course_campaign == course_campaign)
+    ):
         return cached
     from allauth.socialaccount.models import SocialAccount
     from django.contrib.auth import get_user_model
@@ -232,21 +247,43 @@ def member_state(user: Any, *, slack_join: Literal["panel", "submit"] | None = N
             "_ob_user_reg": Exists(CourseRegistration.objects.filter(user_id=OuterRef("pk"))),
             "_ob_email_reg": Exists(CourseRegistration.objects.filter(email_normalized=email_norm)),
         }
+    if course_campaign:
+        completion_fields["_ob_campaign_reg"] = Exists(
+            CourseRegistration.objects.filter(
+                Q(user_id=OuterRef("pk")) | Q(email_normalized=email_norm),
+                campaign__slug=course_campaign,
+            )
+        )
     applications = Application.objects.filter(user_id=OuterRef("pk"))
     slack_fields: dict[str, Any] = {"_ob_slack_app": Exists(applications)}
-    if slack_join:
+    newsletter_history: dict[str, Any] = {}
+    if slack_join or newsletter_offer:
         from community_base.events.models import EventRegistration
 
+        if (
+            newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_OFF
+            and user.newsletter_preference_changed_at is None
+        ):
+            newsletter_history["_ob_newsletter_history"] = Exists(
+                CourseRegistration.objects.filter(
+                    Q(user_id=OuterRef("pk"))
+                    | (Q(email_normalized=email_norm) if email_norm else Q()),
+                    accepted_newsletter=True,
+                )
+            ) | Exists(
+                EventRegistration.objects.filter(
+                    Q(user_id=OuterRef("pk"))
+                    | (Q(normalized_email=email_norm) if email_norm else Q()),
+                    newsletter_consent=True,
+                )
+            )
+        else:
+            newsletter_history["_ob_newsletter_history"] = Value(True)
+    if slack_join:
         from accounts.identity_resolution import IDENTITY_ELIGIBLE_STATES
         from accounts_ext.models import IdentityState
         from slack_access.existing_member import trusted_memberships
 
-        # Same consent history as has_newsletter_decision(), without loading the
-        # viewer's registration rows to answer a yes/no question.
-        ask = bool(
-            newsletter_consent.newsletter_state(user) == newsletter_consent.STATE_OFF
-            and user.newsletter_preference_changed_at is None
-        )
         slack_fields = {
             "_ob_slack_state": Subquery(applications.values("state")[:1]),
             "_ob_slack_roster": Exists(trusted_memberships(OuterRef("pk"))),
@@ -255,32 +292,13 @@ def member_state(user: Any, *, slack_join: Literal["panel", "submit"] | None = N
                     identity_state__in=IDENTITY_ELIGIBLE_STATES
                 )
             ),
-            "_ob_newsletter_history": (
-                Exists(
-                    CourseRegistration.objects.filter(
-                        Q(user_id=OuterRef("pk"))
-                        | (Q(email_normalized=email_norm) if email_norm else Q()),
-                        accepted_newsletter=True,
-                    )
-                )
-                | Exists(
-                    EventRegistration.objects.filter(
-                        Q(user_id=OuterRef("pk"))
-                        | (Q(normalized_email=email_norm) if email_norm else Q()),
-                        newsletter_consent=True,
-                    )
-                )
-                if ask
-                else Value(True)
-            ),
         }
     users = get_user_model().objects.filter(pk=user.pk)
-    profile_cached = bool(slack_join and LearnerProfile.user.field.remote_field.is_cached(user))
+    profile_cached = LearnerProfile.user.field.remote_field.is_cached(user)
     if not profile_cached:
         users = users.select_related("learner_profile")
-    if slack_join:
-        selected = ("pk", "is_active") if profile_cached else ("pk", "is_active", "learner_profile")
-        users = users.only(*selected)
+    selected = ("pk", "is_active") if profile_cached else ("pk", "is_active", "learner_profile")
+    users = users.only(*selected)
     row: Any = users.annotate(
         _ob_verified=(
             Exists(
@@ -298,12 +316,13 @@ def member_state(user: Any, *, slack_join: Literal["panel", "submit"] | None = N
         ),
         **completion_fields,
         **slack_fields,
+        **newsletter_history,
     ).first()
     if row is None:
         return _NO_MEMBER
     profile = learner_profile_for(user if profile_cached else row)
     if not profile_cached:
-        if slack_join and profile is not None:
+        if profile is not None:
             profile.user = user
         LearnerProfile.user.field.remote_field.set_cached_value(user, profile)
     state = MemberState(
@@ -330,6 +349,9 @@ def member_state(user: Any, *, slack_join: Literal["panel", "submit"] | None = N
             else None
         ),
         asks_slack_newsletter=bool(slack_join and not row._ob_newsletter_history),
+        asks_newsletter=not row._ob_newsletter_history if newsletter_history else None,
+        course_campaign=course_campaign,
+        has_campaign_registration=bool(getattr(row, "_ob_campaign_reg", True)),
     )
     if slack_join != "panel":
         setattr(user, _MEMBER_STATE_ATTR, state)
@@ -376,39 +398,74 @@ def _warm_course_context(context: Mapping[str, Any] | None) -> None:
         if f"courses.hosting_family:{cached_campaign.pk}" in memo:
             return
 
-    if _COURSE_PREP_CACHE.holds(slug):
+    try:
         campaign, family, has_events = _COURSE_PREP_CACHE.get_or_compute(
-            slug, lambda: (None, None, False)
+            slug, lambda: _load_course_context(slug)
         )
-    else:
-        from courses.models.cohort import RegistrationCampaign
-        from courses.services.registration_campaigns import hosting_family
-        from event_registrants.signup_events import cohort_has_signup_events
-
-        found = (
-            RegistrationCampaign.objects.select_related("current_course", "current_course__course")
-            .filter(slug=slug, is_active=True)
-            .first()
-        )
-        if found is None:
-            memo[campaign_key] = None
-            return
-        campaign, family, has_events = _COURSE_PREP_CACHE.get_or_compute(
-            slug,
-            lambda: (
-                found,
-                hosting_family(found),
-                cohort_has_signup_events(found.current_course_id),
-            ),
-        )
-    if campaign is None:
+    except ValidationError:
+        memo[campaign_key] = None
         return
-    memo[campaign_key] = campaign
+    _seed_course_context(memo, campaign, family, has_events)
+
+
+def _seed_course_context(
+    memo: dict[Any, Any], campaign: Any, family: Any, has_events: bool
+) -> None:
+    memo[("onboarding.course.campaign", campaign.slug)] = campaign
     memo[f"courses.hosting_family:{campaign.pk}"] = family
     if campaign.current_course_id is not None:
         memo[("event_registrants.cohort_has_signup_events", campaign.current_course_id)] = (
             has_events
         )
+
+
+def _load_course_context(slug: str) -> tuple[Any, Any, bool]:
+    from courses.models.cohort import RegistrationCampaign
+    from courses.services.registration_campaigns import hosting_family
+    from event_registrants.models import CohortSignupEvents
+
+    # A family offers the campaign promoting its newest visible edition, with
+    # campaign id breaking a tie on the same edition. Resolve that common case
+    # with the campaign and signup-event flag in one read.
+    competitors = RegistrationCampaign.objects.filter(
+        is_active=True,
+        current_course__visible=True,
+        current_course__course_id=OuterRef("current_course__course_id"),
+    ).filter(
+        Q(current_course__year__gt=OuterRef("current_course__year"))
+        | Q(
+            current_course__year=OuterRef("current_course__year"),
+            current_course_id__gt=OuterRef("current_course_id"),
+        )
+        | Q(current_course_id=OuterRef("current_course_id"), pk__lt=OuterRef("pk"))
+    )
+    campaign: Any = (
+        RegistrationCampaign.objects.select_related("current_course__course")
+        .filter(slug=slug, is_active=True)
+        .annotate(
+            _ob_competing_offer=Exists(competitors),
+            _ob_has_events=Exists(
+                CohortSignupEvents.objects.filter(cohort_id=OuterRef("current_course_id"))
+            ),
+        )
+        .first()
+    )
+    if campaign is None:
+        raise ValidationError("Registration for this course is closed.")
+    cohort = campaign.current_course
+    if not getattr(settings, "REGISTRATION_ON_COURSE_PAGE", True):
+        family = None
+    elif (
+        cohort
+        and cohort.visible
+        and cohort.course
+        and cohort.course.visible
+        and not campaign._ob_competing_offer
+    ):
+        family = cohort.course
+    else:
+        family = hosting_family(campaign)
+    return campaign, family, bool(campaign._ob_has_events)
 
 
 #: Per-request deferred cache invalidation for the confirm hot path.
@@ -528,7 +585,6 @@ def _mark_new_user_skip(user_id: Any) -> None:
     memo = current_memo()
     if memo is not None and user_id is not None:
         memo.setdefault(_CACHE_SKIP_KEY, set()).add(user_id)
-    _discard_cache_batch()
 
 
 def _flush_cache_batch() -> None:
@@ -640,7 +696,9 @@ def member_can_reuse(user: Any) -> bool:
     return member_state(user).can_reuse
 
 
-def member_questionnaire_initial(user: Any) -> tuple[dict[str, str], bool]:
+def member_questionnaire_initial(
+    user: Any, *, course_campaign: str = ""
+) -> tuple[dict[str, str], bool]:
     """The questionnaire's prefills and verification flag in the one member read.
 
     The start view rendered both from separate round trips: the profile row
@@ -653,7 +711,7 @@ def member_questionnaire_initial(user: Any) -> tuple[dict[str, str], bool]:
 
     if user is None or not getattr(user, "is_authenticated", False):
         return {}, False
-    state = member_state(user)
+    state = member_state(user, course_campaign=course_campaign)
     profile = state.profile
     if profile is None:
         return {}, not state.email_verified
@@ -707,7 +765,7 @@ def address_has_account(intent: PendingIntent) -> bool:
     return User.objects.filter(pk__in=RawSQL(union, (email, email))).exists()
 
 
-def _completes_at_once(handler: ActionHandler, user: Any) -> bool:
+def _completes_at_once(handler: ActionHandler, user: Any, *, course_campaign: str = "") -> bool:
     """A signed-in member skips the emailed link when the address is already proven.
 
     Every action needs the account address verified; an event, course or
@@ -717,7 +775,7 @@ def _completes_at_once(handler: ActionHandler, user: Any) -> bool:
 
     if user is None:
         return False
-    state = member_state(user)
+    state = member_state(user, course_campaign=course_campaign)
     if not state.email_verified:
         return False
     return state.address_confirmed or not handler.requires_confirmed_address
@@ -799,7 +857,9 @@ def _issue_token(intent: PendingIntent, now: datetime) -> str:
     return token
 
 
-def _send_verify_mail(intent: PendingIntent, token: str) -> bool:
+def _send_verify_mail(
+    intent: PendingIntent, token: str, *, policy: MailPolicy | None = None
+) -> bool:
     from community_base.mail.models import EmailDelivery
 
     delivery = queue_mail(
@@ -812,6 +872,7 @@ def _send_verify_mail(intent: PendingIntent, token: str) -> bool:
         category="account",
         user=intent.user,
         extra=({"reply_to": settings.SITE_CONTACT_EMAIL} if settings.SITE_CONTACT_EMAIL else None),
+        policy=policy,
     )
     return delivery.state == EmailDelivery.State.PENDING
 
@@ -845,6 +906,10 @@ def start_intent(
     email_normalized = normalized(user.email if user is not None else email)
     if not email_normalized:
         raise ValidationError("An email address is required.")
+    campaign = (context or {}).get("campaign") if action == "course" else None
+    at_once = _completes_at_once(
+        handler, user, course_campaign=campaign if isinstance(campaign, str) else ""
+    )
     cleaned_context = clean_context(handler, context, email_normalized)
     fields: dict[str, Any] = {
         "entrance": dict(entrance or {}),
@@ -855,7 +920,6 @@ def start_intent(
     # Read before the transaction (the standby until the first write): the
     # member state is one read, and expired intents are purged by the
     # worker's daily schedule, not here (intake 3ce11420).
-    at_once = _completes_at_once(handler, user)
     if at_once:
         intent = PendingIntent(
             action=action,
@@ -873,16 +937,10 @@ def start_intent(
             # Saved once as a completed row at the end of ``_complete``
             # instead of an ``INSERT`` followed by an ``UPDATE``.
             completion = _complete(intent, handler, proven=False, now=now)
-        if not completion.created_account:
-            _flush_cache_batch()
+        _flush_cache_batch()
         return StartResult(completion.intent)
-    from core.mail_templates import published_version
-    from core.runtime_config import get_bool_setting
-
-    # Prime the package's mail resolvers and action title while these reads
-    # can still use the standby. The enqueue uses the same cached policy.
-    published_version(VERIFY_PURPOSE)
-    get_bool_setting("relay.transactional_dry_run")
+    # Resolve once before the write transaction, while policy reads can use the standby.
+    policy = mail_policy(VERIFY_PURPOSE, category="account", to=email_normalized, user=user)
     preview_intent = PendingIntent(action=action, context=cleaned_context)
     verify_title = action_title(preview_intent)
     with transaction.atomic():
@@ -891,6 +949,8 @@ def start_intent(
         )
         if existing is not None:
             intent = existing
+            # The locked lookup matched this very starter by user_id.
+            intent.user = user
         else:
             intent = PendingIntent(
                 action=action,
@@ -917,12 +977,13 @@ def start_intent(
             action_title=verify_title,
             confirm_url=_confirm_url(token),
             purpose=VERIFY_PURPOSE,
+            policy=policy,
         )
         if pg_queued is not None:
             confirmation_queued = pg_queued
         else:
             intent.save()
-            confirmation_queued = _send_verify_mail(intent, token)
+            confirmation_queued = _send_verify_mail(intent, token, policy=policy)
     return StartResult(intent, confirmation_queued=confirmation_queued)
 
 
@@ -1055,16 +1116,20 @@ def resend(intent: PendingIntent, now: datetime | None = None, *, from_link: boo
         if recent_other >= DAILY_ADDRESS_INTENTS:
             return LIMIT
         token = _issue_token(current, now)
+        policy = mail_policy(
+            VERIFY_PURPOSE, category="account", to=current.email_normalized, user=current.user
+        )
         pg_queued = pg_writes.pg_save_intent_and_queue_verify_mail(
             current,
             token_hash_prefix=current.token_hash[:24],
             action_title=verify_title,
             confirm_url=_confirm_url(token),
             purpose=VERIFY_PURPOSE,
+            policy=policy,
         )
         if pg_queued is None:
             current.save(update_fields=["token_hash", "expires_at", "send_count", "last_sent_at"])
-            _send_verify_mail(current, token)
+            _send_verify_mail(current, token, policy=policy)
     # Keep caller's token_hash untouched so stale-token snapshots cannot bypass token checks.
     intent.expires_at = current.expires_at
     intent.send_count = current.send_count
@@ -1083,7 +1148,7 @@ def decline(intent: PendingIntent) -> bool:
     return True
 
 
-def intent_for_token(token: str) -> PendingIntent | None:
+def intent_for_token(token: str, *, prepare_course: bool = False) -> PendingIntent | None:
     """The intent an emailed link names.
 
     The confirm route reads the standby until its first write
@@ -1095,6 +1160,18 @@ def intent_for_token(token: str) -> PendingIntent | None:
     if not token:
         return None
     token_hash = _token_hash(token)
+    if prepare_course:
+        using = router.db_for_read(PendingIntent)
+        if pg_writes.is_postgres(using):
+            from core.request_cache import current_memo
+
+            intent, course = pg_writes.pg_token_lookup(token_hash, using=using)
+            if intent is None and _reads_standby():
+                intent, course = pg_writes.pg_token_lookup(token_hash, using=DEFAULT_DB_ALIAS)
+            memo = current_memo()
+            if memo is not None and course is not None:
+                _seed_course_context(memo, *course)
+            return intent
     intent = PendingIntent.objects.filter(token_hash=token_hash).first()
     if intent is None and _reads_standby():
         intent = PendingIntent.objects.using(DEFAULT_DB_ALIAS).filter(token_hash=token_hash).first()
@@ -1575,8 +1652,7 @@ def complete_intent(
             if intent.expires_at <= now:
                 raise IntentError("expired")
             completion = _complete(intent, handler, proven=proven, now=now, will_login=will_login)
-    if not completion.created_account:
-        _flush_cache_batch()
+    _flush_cache_batch()
     return completion
 
 
@@ -1619,28 +1695,17 @@ def _complete(
                 if pg_prep.user is not None:
                     user = pg_prep.user
                     created = False
-                    if not pg_prep.ea_already_verified and not pg_prep.ea_verified_in_cte:
-                        if intent.user_id is not None:
-                            _mark_member_address_verified(user, intent.email_normalized)
-                        elif pg_prep.ea_id is None:
-                            EmailAddress.objects.create(
-                                user=user,
-                                email=intent.email_normalized,
-                                verified=True,
-                                primary=not pg_prep.ea_has_primary,
-                            )
-                        else:
-                            address = EmailAddress.objects.filter(pk=pg_prep.ea_id).first()
-                            if address is not None and not address.verified:
-                                address.verified = True
-                                address.save(update_fields=["verified"])
-                    known_zero_regs = bool(
-                        not pg_prep.has_email_registrations
-                        and not pg_prep.has_user_registrations
+                    if pg_prep.queue_survey_certificate:
+                        from surveys.respondents import queue_pending_certificates
+
+                        transaction.on_commit(
+                            partial(queue_pending_certificates, user.pk), robust=True
+                        )
+                    if (
+                        handler.kind == "course"
+                        and not pg_prep.has_campaign_registration
                         and not cascaded_registrations
-                        and normalized(getattr(user, "email", "") or "") == intent.email_normalized
-                    )
-                    if handler.kind == "course":
+                    ):
                         cte_done = pg_writes.try_pg_complete_course_cte(
                             intent=intent,
                             user=user,
@@ -1653,7 +1718,6 @@ def _complete(
                             activate_newsletter_in_cte=False,
                             queue_newsletter_job=pg_prep.newsletter_activated_in_cte,
                             lock_address_in_cte=False,
-                            known_zero_regs=known_zero_regs,
                             has_enrollments=pg_prep.has_enrollments,
                         )
                         if cte_done is not None:
@@ -1693,10 +1757,11 @@ def _complete(
                     fold_newsletter = bool(
                         intent.newsletter_consent and not handler.owns_newsletter_consent
                     )
-                    known_zero_regs = bool(
-                        not pg_prep.has_email_registrations and not cascaded_registrations
-                    )
-                    if handler.kind == "course":
+                    if (
+                        handler.kind == "course"
+                        and not pg_prep.has_campaign_registration
+                        and not cascaded_registrations
+                    ):
                         cte_done = pg_writes.try_pg_complete_course_cte(
                             intent=intent,
                             user=None,
@@ -1709,12 +1774,10 @@ def _complete(
                             activate_newsletter_in_cte=fold_newsletter,
                             queue_newsletter_job=fold_newsletter,
                             lock_address_in_cte=False,
-                            known_zero_regs=known_zero_regs,
                             has_enrollments=False,
                         )
                         if cte_done is not None:
                             user, _result = cte_done
-                            _mark_new_user_skip(user.pk)
                             transaction.on_commit(
                                 lambda: logger.info(
                                     "onboarding_intent_completed",
@@ -1769,11 +1832,11 @@ def _complete(
                 ):
                     at_once_user = intent.user
                     at_once_member = getattr(at_once_user, _MEMBER_STATE_ATTR, None)
-                    at_once_zero = bool(
+                    at_once_new_campaign = bool(
                         at_once_user is not None
                         and isinstance(at_once_member, MemberState)
-                        and not at_once_member.has_email_registrations
-                        and not at_once_member.has_user_registrations
+                        and at_once_member.course_campaign == intent.context.get("campaign")
+                        and not at_once_member.has_campaign_registration
                         and normalized(getattr(at_once_user, "email", "") or "")
                         == intent.email_normalized
                     )
@@ -1787,7 +1850,7 @@ def _complete(
                         isinstance(at_once_member, MemberState)
                         and at_once_member.email_signup_confirmed(at_once_user)
                     )
-                    if at_once_zero and can_fold_nl:
+                    if at_once_new_campaign and can_fold_nl:
                         cte_done = pg_writes.try_pg_complete_course_cte(
                             intent=intent,
                             user=at_once_user,
@@ -1800,7 +1863,6 @@ def _complete(
                             activate_newsletter_in_cte=wants_nl,
                             queue_newsletter_job=wants_nl,
                             lock_address_in_cte=True,
-                            known_zero_regs=True,
                             has_enrollments=bool(
                                 isinstance(at_once_member, MemberState)
                                 and at_once_member.has_enrollments

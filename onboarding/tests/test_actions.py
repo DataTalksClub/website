@@ -20,7 +20,9 @@ from unittest.mock import patch
 from allauth.account.models import EmailAddress
 from community_base.events.models import Event, EventRegistration
 from community_base.mail.models import EmailDelivery
+from django.db import connection
 from django.test import Client, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -144,8 +146,16 @@ class EventOnEngineTests(RegistrantMailTestCase):
         # The event form already asked the newsletter question: not twice.
         self.assertNotContains(page, 'name="newsletter"')
 
-        sent = self.client.post("/onboarding/event/", {"email": email, **PROFILE})
+        with CaptureQueriesContext(connection) as submit_queries:
+            sent = self.client.post("/onboarding/event/", {"email": email, **PROFILE})
         self.assertEqual(sent.status_code, 302)
+        event_table = connection.ops.quote_name(Event._meta.db_table)
+        event_reads = [
+            query
+            for query in submit_queries
+            if query["sql"].startswith("SELECT") and f"FROM {event_table} " in query["sql"]
+        ]
+        self.assertEqual(len(event_reads), 1)
         self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
         delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE)
         self.assertEqual(delivery.context_data["action_title"], "register for A Zoom session")

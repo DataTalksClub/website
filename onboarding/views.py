@@ -152,6 +152,8 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         raise Http404("Start from the page you want to sign up on.")
     carried_context = dict((carry or {}).get("context") or {})
     carried_newsletter = (carry or {}).get("newsletter")
+    campaign = carried_context.get("campaign") if action == "course" else None
+    campaign = campaign if isinstance(campaign, str) and request.method == "POST" else ""
     already_subscribed = (
         handler.newsletter_is_action
         and user is not None
@@ -159,7 +161,12 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
     )
     ask_newsletter = carried_newsletter is None and (
         handler.newsletter_is_action
-        or (user is None or newsletter_consent.registration_asks_newsletter(user))
+        or (
+            user is None
+            or services.member_state(
+                user, newsletter_offer=True, course_campaign=campaign
+            ).asks_newsletter
+        )
     )
     initial: dict[str, Any] = {}
     needs_verification = False
@@ -170,13 +177,15 @@ def start(request: HttpRequest, action: str) -> HttpResponse:
         # step fills an empty bio. The member confirms or edits them.
         # One member read covers both the prefills and the verification
         # flag (services.member_questionnaire_initial), not two.
-        member_initial, needs_verification = services.member_questionnaire_initial(user)
+        member_initial, needs_verification = services.member_questionnaire_initial(
+            user, course_campaign=campaign
+        )
         initial.update(member_initial)
     form = EntranceForm(
         request.POST if request.method == "POST" else None,
         initial=initial,
         ask_email=user is None,
-        ask_newsletter=ask_newsletter and not already_subscribed,
+        ask_newsletter=bool(ask_newsletter and not already_subscribed),
         newsletter_required=handler.newsletter_is_action,
     )
     start_context = _start_context(
@@ -304,14 +313,17 @@ def sent(request: HttpRequest, public_id: Any) -> HttpResponse:
 @private
 @require_http_methods(["GET", "HEAD", "POST"])
 def confirm(request: HttpRequest, token: str) -> HttpResponse:
-    intent = services.intent_for_token(token)
+    post_action = request.POST.get("action") if request.method == "POST" else None
+    intent = services.intent_for_token(
+        token, prepare_course=request.method == "POST" and post_action not in {"decline", "resend"}
+    )
     if intent is None:
         return _confirm_page(request, None, "invalid", status=404)
     if intent.completed_at is not None:
         _remember(request, intent)
         request.META[OUTCOME_ENVIRON_KEY] = "replayed"
         return redirect("onboarding:done", public_id=intent.public_id)
-    if request.method == "POST" and request.POST.get("action") == "decline":
+    if post_action == "decline":
         try:
             declined = services.decline(intent)
         except services.IntentError:
@@ -319,7 +331,7 @@ def confirm(request: HttpRequest, token: str) -> HttpResponse:
         if not declined:
             return _confirm_page(request, None, "invalid", status=404)
         return _confirm_page(request, None, "declined")
-    if request.method == "POST" and request.POST.get("action") == "resend":
+    if post_action == "resend":
         try:
             resend_status = services.resend(intent, from_link=True)
         except services.IntentError:

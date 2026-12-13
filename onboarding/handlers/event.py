@@ -19,6 +19,8 @@ from typing import Any
 
 from django.core.exceptions import ValidationError
 
+from core.request_cache import memoized
+
 from ..models import PendingIntent
 from ..registry import CompletionResult, HandlerBase, PageCopy
 
@@ -28,14 +30,18 @@ EVENT_KEY = "event"
 CONFIRMED_QUERY = "confirmed=email"
 
 
-def _event(context: Mapping[str, Any]) -> Any:
+def _event(context: Mapping[str, Any], *, fresh: bool = False) -> Any:
     from community_base.events.models import Event
 
     raw = context.get(EVENT_KEY)
     if not isinstance(raw, str) or not raw.isdigit():
         raise ValidationError("Choose an event to register for.")
     event_id = int(raw)
-    event = Event.objects.select_related("operator_config").filter(pk=event_id).first()
+
+    def load() -> Event | None:
+        return Event.objects.select_related("operator_config").filter(pk=event_id).first()
+
+    event = load() if fresh else memoized(("onboarding.event", event_id), load)
     if event is None:
         raise ValidationError("This event is not available.")
     return event
@@ -76,7 +82,7 @@ class EventHandler(HandlerBase):
         from events.registration import register_seat
         from events.registration_rules import may_register
 
-        event = _event(intent.context or {})
+        event = _event(intent.context or {}, fresh=True)
         page = canonical_detail_path(event)
         if not accepts_registrations(event):
             return CompletionResult(

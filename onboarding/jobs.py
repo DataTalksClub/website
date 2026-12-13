@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from community_base.jobs import schedule
@@ -37,6 +38,27 @@ PURGE_HANDLER = "onboarding.purge-expired"
 PURGE_SCHEDULE = "onboarding.purge-expired"
 
 
+@dataclass(frozen=True)
+class MailPolicy:
+    template_version: int
+    allowed: bool
+    reason: str
+
+
+def mail_policy(purpose: str, *, category: str, to: str, user: Any) -> MailPolicy:
+    from community_base.kernel.conf import get
+    from community_base.kernel.hooks import resolve
+    from community_base.mail.service import _preference_decision, _template_version
+
+    template_version = _template_version(purpose)
+    resolver = get("MAIL_PREFERENCE_RESOLVER")
+    resolver = resolve(resolver) if isinstance(resolver, str) else resolver
+    allowed, reason = _preference_decision(
+        resolver(purpose=purpose, category=category or None, to=to, user=user)
+    )
+    return MailPolicy(template_version, allowed, reason)
+
+
 def queue_mail(
     *,
     purpose: str,
@@ -46,6 +68,7 @@ def queue_mail(
     category: str,
     user: Any = None,
     extra: dict[str, Any] | None = None,
+    policy: MailPolicy | None = None,
 ) -> Any:
     """Record one onboarding email in the caller's transaction; return its delivery.
 
@@ -69,18 +92,14 @@ def queue_mail(
     )
     from community_base.jobs.models import JobIntent
     from community_base.jobs.registry import get_handler, validate_payload
-    from community_base.kernel.conf import get
     from community_base.kernel.context import current_context
-    from community_base.kernel.hooks import resolve
     from community_base.mail.idempotency import IDEMPOTENCY_PATTERN
     from community_base.mail.models import EmailDelivery
     from community_base.mail.service import (
         MailConflict,
         MailError,
         _context_hash,
-        _preference_decision,
         _related_reference,
-        _template_version,
         _transport_options,
         _validate_identifier,
     )
@@ -120,16 +139,8 @@ def queue_mail(
         "related_object_type": related_type,
         "related_object_id": related_id,
     }
-    template_version = _template_version(purpose)
-    resolver = get("MAIL_PREFERENCE_RESOLVER")
-    resolver = resolve(resolver) if isinstance(resolver, str) else resolver
-    decision = resolver(
-        purpose=purpose,
-        category=category_value or None,
-        to=to,
-        user=user,
-    )
-    allowed, reason = _preference_decision(decision)
+    policy = policy or mail_policy(purpose, category=category_value, to=to, user=user)
+    allowed, reason = policy.allowed, policy.reason
 
     delivery_id = uuid.uuid4()
     delivery = EmailDelivery(
@@ -139,7 +150,7 @@ def queue_mail(
         reason_code="" if allowed else reason,
         context_data=dict(context),
         job=None,
-        template_version=template_version,
+        template_version=policy.template_version,
         **immutable,
     )
     delivery_query = InsertQuery(EmailDelivery, on_conflict=OnConflict.IGNORE)
