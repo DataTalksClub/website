@@ -252,3 +252,127 @@ class MonitoringTests(TestCase):
         )
         counts = self.poll(SlackMember("UTIMED1", user.email, joined_at=timezone.now()))
         self.assertEqual(counts["website_approved"], 1)
+
+    def test_steady_state_noop_poll_uses_lean_projections_and_skips_email_scan_and_graph_lock(self):
+        user = self.user("steady")
+        members = [
+            SlackMember("USTEADY1", user.email),
+            SlackMember("USTEADY2"),
+        ]
+        self.baseline(*members)
+        with CaptureQueriesContext(connection) as queries:
+            counts = self.poll(*members)
+        self.assertEqual(sum(counts.values()), 0)
+        sqls = [
+            query["sql"]
+            for query in queries
+            if not query["sql"].lstrip().upper().startswith(("SAVEPOINT", "RELEASE SAVEPOINT"))
+        ]
+        self.assertLessEqual(len(sqls), 6, sqls)
+        self.assertFalse(
+            any("account_emailaddress" in sql for sql in sqls),
+            f"Expected zero EmailAddress queries on steady-state poll: {sqls}",
+        )
+        self.assertFalse(
+            any("'graph'" in sql for sql in sqls),
+            f"Expected no global graph _lock() on steady-state no-op poll: {sqls}",
+        )
+        jo_queries = [sql for sql in sqls if "slack_access_joinobservation" in sql]
+        self.assertEqual(len(jo_queries), 1, jo_queries)
+        self.assertNotIn("classification", jo_queries[0])
+        self.assertNotIn("observed_at", jo_queries[0])
+        membership_queries = [sql for sql in sqls if "slack_access_membership" in sql]
+        self.assertEqual(len(membership_queries), 1, membership_queries)
+        self.assertNotIn("public_id", membership_queries[0])
+        self.assertNotIn("banned_at", membership_queries[0])
+        self.assertNotIn("observed_at", membership_queries[0])
+
+    def test_presence_only_poll_updates_via_queryset_after_reads_without_email_scan(self):
+        user = self.user("presence")
+        members = [SlackMember("UPRES10", user.email), SlackMember("UPRES11")]
+        self.baseline(*members)
+        with CaptureQueriesContext(connection) as queries:
+            counts = self.poll(SlackMember("UPRES11"))
+        self.assertEqual(sum(counts.values()), 0)
+        self.assertFalse(Membership.objects.get(slack_user_id="UPRES10").present)
+        sqls = [query["sql"] for query in queries]
+        self.assertFalse(
+            any("account_emailaddress" in sql for sql in sqls),
+            f"Expected zero EmailAddress queries on presence-only poll: {sqls}",
+        )
+        update_sqls = [
+            sql
+            for sql in sqls
+            if sql.lstrip().upper().startswith("UPDATE") and "slack_access_membership" in sql
+        ]
+        self.assertEqual(len(update_sqls), 1, update_sqls)
+        self.assertNotIn("CASE", update_sqls[0].upper())
+        # Lean scans must run BEFORE acquiring MonitorState / graph _lock().
+        lock_indices = [
+            i
+            for i, sql in enumerate(sqls)
+            if "slack_access_monitorstate" in sql and "'graph'" in sql
+        ]
+        read_indices = [
+            i
+            for i, sql in enumerate(sqls)
+            if sql.lstrip().upper().startswith("SELECT")
+            and ("slack_access_joinobservation" in sql or "slack_access_membership" in sql)
+        ]
+        self.assertTrue(lock_indices and read_indices, sqls)
+        self.assertLess(max(read_indices), min(lock_indices), sqls)
+
+    def test_small_candidate_poll_uses_indexed_upper_email_lookup_and_preserves_ambiguity(self):
+        existing_user = self.user("existing-alias")
+        second_alias = "dev+existing-alias-2@dtcdev.click"
+        EmailAddress.objects.create(user=existing_user, email=second_alias, verified=True)
+        self.baseline(SlackMember("UEXIST1", existing_user.email))
+
+        new_user = self.user("fresh-join")
+        with CaptureQueriesContext(connection) as queries:
+            counts = self.poll(
+                SlackMember("UEXIST1", existing_user.email),
+                SlackMember("UFRESH1", new_user.email.upper()),
+                SlackMember("UALIASX", second_alias),
+            )
+        self.assertEqual(counts["outside_flow"], 1)
+        self.assertEqual(counts["unknown"], 1)
+        self.assertEqual(Membership.objects.get(slack_user_id="UFRESH1").user, new_user)
+        self.assertIsNone(Membership.objects.get(slack_user_id="UALIASX").user_id)
+        email_sqls = [query["sql"] for query in queries if "account_emailaddress" in query["sql"]]
+        self.assertTrue(email_sqls)
+        # First lookup is verified_identities(); it must use indexed UPPER(email) filter.
+        self.assertIn("UPPER(", email_sqls[0].upper())
+
+        # Repeat poll with the same ambiguous second alias must not call observe_join again.
+        with patch("slack_access.monitoring.observe_join") as observe:
+            counts = self.poll(
+                SlackMember("UEXIST1", existing_user.email),
+                SlackMember("UFRESH1", new_user.email.upper()),
+                SlackMember("UALIASX", second_alias),
+            )
+        self.assertEqual(sum(counts.values()), 0)
+        observe.assert_not_called()
+
+    def test_late_application_binding_links_existing_bound_member_observation(self):
+        user = self.user("late-app")
+        self.baseline(SlackMember("ULATEA1", user.email))
+        self.assertIsNone(JoinObservation.objects.get(slack_user_id="ULATEA1").application_id)
+        application = Application.objects.create(
+            user=user,
+            state=Application.State.APPROVED,
+            approved_at=timezone.now(),
+        )
+        self.assertEqual(sum(self.poll(SlackMember("ULATEA1", user.email)).values()), 0)
+        self.assertEqual(
+            JoinObservation.objects.get(slack_user_id="ULATEA1").application_id,
+            application.pk,
+        )
+
+    def test_verified_identities_empty_input_runs_zero_queries(self):
+        self.user("unused")
+        with CaptureQueriesContext(connection) as queries:
+            unique, verified = roster.verified_identities([])
+        self.assertEqual(unique, {})
+        self.assertEqual(verified, set())
+        self.assertEqual(len(queries), 0)

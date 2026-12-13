@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.db import transaction
+from django.db.models.functions import Upper
 from django.utils import timezone
 
 from . import graph
@@ -41,21 +42,35 @@ def client_from_settings() -> SlackReadClient:
     )
 
 
+_INDEXED_EMAIL_LOOKUP_LIMIT = 200
+
+
 def verified_identities(emails: Iterable[str]) -> tuple[dict[str, int], set[str]]:
     """Bind an address only to one verified account claimed by one roster account.
 
     Returns ``(unique, verified)``: casefolded address -> user id for reliable matches,
     and every casefolded verified address (to tell ambiguous from unknown). Resolved in
-    memory; one unbounded SQL IN-list exceeds SQLite's variable limit for a real roster.
+    memory for large rosters; small ASCII candidate sets use the indexed ``UPPER(email)``
+    lookup to avoid scanning every verified address.
     """
-    emails = [email.casefold() for email in emails]
+    casefolded = [email.casefold() for email in emails if email]
+    if not casefolded:
+        return {}, set()
+    distinct = set(casefolded)
+    if len(distinct) <= _INDEXED_EMAIL_LOOKUP_LIMIT and all(email.isascii() for email in distinct):
+        rows = (
+            EmailAddress.objects.filter(verified=True)
+            .annotate(_email_upper=Upper("email"))
+            .filter(_email_upper__in=[email.upper() for email in distinct])
+            .values_list("email", "user_id")
+        )
+    else:
+        rows = EmailAddress.objects.filter(verified=True).values_list("email", "user_id")
     claims: dict[str, list[int]] = {}
-    for email, user_id in EmailAddress.objects.filter(verified=True).values_list(
-        "email", "user_id"
-    ):
+    for email, user_id in rows:
         claims.setdefault(email.casefold(), []).append(user_id)
     unique = {email: user_ids[0] for email, user_ids in claims.items() if len(user_ids) == 1}
-    roster_claims = Counter(unique[email] for email in emails if email in unique)
+    roster_claims = Counter(unique[email] for email in casefolded if email in unique)
     unique = {email: user_id for email, user_id in unique.items() if roster_claims[user_id] == 1}
     return unique, set(claims)
 
