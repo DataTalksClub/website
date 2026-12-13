@@ -137,7 +137,8 @@
 /* The course family page draws the same hero with its lede, its one
    state line and the family drawing beside the copy (dropped on a
    phone, as the homepage hero drops its own). */
-.course-hero-lede {
+.course-hero-lede,
+.course-hero-summary {
   color: var(--body-text);
   font-size: clamp(0.95rem, 1.5vw, 1.05rem);
   line-height: 1.6;

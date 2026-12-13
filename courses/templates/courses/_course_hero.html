@@ -37,6 +37,9 @@
     {% if hero.lede %}
       <p class="course-hero-lede">{{ hero.lede }}</p>
     {% endif %}
+    {% if hero.illustration_slug == "llm-zoomcamp" %}
+      <p class="course-hero-summary">LLM Zoomcamp is a free 11-week course by Alexey Grigorev at DataTalks.Club where you build an LLM application with vector search, agentic RAG, evaluation and monitoring. Start self-paced today, certificate in the live cohort.</p>
+    {% endif %}
     {% if hero.pills %}
       <div class="registration-hero-pills">
         {% for pill in hero.pills %}

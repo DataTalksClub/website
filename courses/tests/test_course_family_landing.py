@@ -1792,3 +1792,60 @@ class SignedInFamilyBudgetTests(TestCase):
                 Path(__file__).resolve().parents[2] / "courses" / "templates" / "courses" / name
             ).read_text(encoding="utf-8")
             self.assertNotIn("{% url 'cohort'", source, name)
+
+
+class LlmZoomcampHeroSummaryTests(TestCase):
+    SUMMARY = (
+        "LLM Zoomcamp is a free 11-week course by Alexey Grigorev at DataTalks.Club "
+        "where you build an LLM application with vector search, agentic RAG, "
+        "evaluation and monitoring. Start self-paced today, certificate in the live cohort."
+    )
+
+    def test_llm_zoomcamp_renders_answer_first_lines_under_subtitle_only_on_its_family_page(
+        self,
+    ) -> None:
+        llm = Course.objects.create(
+            slug="llm-zoomcamp",
+            title="LLM Zoomcamp",
+            outcome="Build, evaluate, and monitor production LLM applications.",
+        )
+        cohort = make_cohort(llm, 2026)
+        RegistrationCampaign.objects.create(
+            slug="llm-zoomcamp",
+            title="LLM Zoomcamp",
+            current_course=cohort,
+        )
+        other = Course.objects.create(
+            slug="de-zoomcamp",
+            title="Data Engineering Zoomcamp",
+            outcome="Learn data engineering from scratch.",
+        )
+        make_cohort(other, 2026)
+
+        response = self.client.get(reverse("course_family", args=["llm-zoomcamp"]))
+        self.assertEqual(response.status_code, 200)
+        body = response.content.decode()
+
+        lede_html = (
+            '<p class="course-hero-lede">'
+            "Build, evaluate, and monitor production LLM applications.</p>"
+        )
+        summary_html = f'<p class="course-hero-summary">{self.SUMMARY}</p>'
+        self.assertIn(lede_html, body)
+        self.assertIn(summary_html, body)
+        self.assertLess(body.index(lede_html), body.index(summary_html))
+        self.assertLess(body.index(summary_html), body.index('class="registration-state'))
+        self.assertIn(
+            '<meta name="description" '
+            'content="Build, evaluate, and monitor production LLM applications.">',
+            body,
+        )
+
+        other_response = self.client.get(reverse("course_family", args=["de-zoomcamp"]))
+        self.assertNotContains(other_response, "course-hero-summary")
+        self.assertNotContains(other_response, self.SUMMARY)
+
+        reg_response = self.client.get(
+            reverse("registration_campaign", kwargs={"campaign_slug": "llm-zoomcamp"})
+        )
+        self.assertNotContains(reg_response, "course-hero-summary")
