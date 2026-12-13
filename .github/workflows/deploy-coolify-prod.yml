@@ -16,6 +16,13 @@ name: Promote Website Prod Coolify (Same Digest)
 # workflow with `scheduled=true` at minutes 07 and 37. GitHub's own cron
 # below is only a backup: for this repository it fired about twice a day.
 #
+# Peak-hour hold (intake 731f29f2): a scheduled promotion (cron, or the timer's
+# `scheduled=true`) that starts inside the peak UTC hours promotes nothing and
+# ends `deferred_peak_hours`; the first off-peak tick ships the batch. Peak
+# hours come from `vars.PROD_PROMOTE_PEAK_UTC_HOURS` (default `18-19,1-3`, i.e.
+# 18:00-19:59 and 01:00-03:59 UTC; `none` disables the hold). A manual dispatch
+# (`scheduled=false`, the default) never holds and always promotes at once.
+#
 # Release at once: `gh workflow run deploy-coolify-prod.yml --ref main`
 # (newest certified release), or `-f target_version=<YYYYMMDD-HHMMSS-<7sha>>`
 # for an exact release or a rollback; see
@@ -71,6 +78,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PROD_PIN_VERSION: ${{ vars.PROD_PIN_VERSION }}
+          # Minutes inside the peak hours, in which scheduled promotion holds
+          # on purpose, do not count towards the 45-minute lag.
+          PROD_PROMOTE_PEAK_UTC_HOURS: ${{ vars.PROD_PROMOTE_PEAK_UTC_HOURS || '18-19,1-3' }}
           RELAY_OPS_ALERT_API_KEY: ${{ secrets.RELAY_OPS_ALERT_API_KEY }}
         run: |
           python3 -m deploy.coolify_promote check-lag \
@@ -127,9 +137,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET_VERSION: ${{ inputs.target_version }}
           IGNORE_PIN: ${{ inputs.ignore_pin }}
+          # Only a scheduled promotion holds in the peak UTC hours; a manual
+          # dispatch (scheduled=false) always promotes at once.
+          SCHEDULED_PROMOTION: ${{ github.event_name == 'schedule' || inputs.scheduled == true }}
+          PROD_PROMOTE_PEAK_UTC_HOURS: ${{ vars.PROD_PROMOTE_PEAK_UTC_HOURS || '18-19,1-3' }}
         run: |
           set -euo pipefail
           extra_args=()
+          if [[ "${SCHEDULED_PROMOTION:-false}" == "true" ]]; then
+            extra_args+=(--scheduled)
+          fi
           if [[ -n "${TARGET_VERSION:-}" ]]; then
             extra_args+=(--target-version "$TARGET_VERSION")
           fi
@@ -173,6 +190,9 @@ jobs:
               echo "- **Digest Equal:** \`${eq}\`"
               echo "- **Promote Duration:** \`${secs}s\`"
             } >> "$GITHUB_STEP_SUMMARY"
+          elif [[ "$status" == "deferred_peak_hours" ]]; then
+            next="$(jq -er '.next_off_peak_at' <<< "$result")"
+            echo "Scheduled promotion held for the peak UTC hours; next off-peak window from ${next}. Dispatch manually to release now." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Promotion skipped/noop: $result" >> "$GITHUB_STEP_SUMMARY"
           fi

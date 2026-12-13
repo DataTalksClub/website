@@ -18,10 +18,13 @@ AC16, AC17, AC19):
   (``build_pack="dockerimage"``, zero rebuild, zero re-test, zero downtime)
   and ``website-production-worker`` (``k7iwuoavkuajhiyhrvpgovr2``), verifying digest equality on
   ``https://datatalks.club/health/ready``. Supports ``--target-version`` for
-  instant rollback.
+  instant rollback. With ``--scheduled`` it holds during the peak UTC hours
+  (``PROD_PROMOTE_PEAK_UTC_HOURS``, default ``18-19,1-3``) and exits
+  ``deferred_peak_hours``; a manual release (no ``--scheduled``) never holds.
 - ``check-lag``: alerts ``dev@dtcdev.click`` if unpinned production lags the
   newest certified green release by more than ``--max-lag-minutes`` (default 45;
-  production promotes on a 30-minute schedule).
+  production promotes on a 30-minute schedule), not counting minutes inside the
+  peak UTC hours in which scheduled promotion holds on purpose.
 """
 
 from __future__ import annotations
@@ -38,7 +41,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +55,15 @@ PROD_WORKER_SERVICE_UUID = "k7iwuoavkuajhiyhrvpgovr2"
 #: Production promotes every 30 minutes (deploy-coolify-prod.yml schedule), so
 #: a certified release waits up to 30 minutes plus the rollout; alert after 45.
 DEFAULT_MAX_LAG_MINUTES = 45.0
+
+#: Scheduled promotions hold during these UTC hours (prod traffic peaks at
+#: 18:00-19:59 and 01:00-03:59 UTC; a rollout then pushed contabo-a load to
+#: 11.9-14.5 and PgBouncer avg_qry to 31-58 ms). ``vars.PROD_PROMOTE_PEAK_UTC_HOURS``
+#: overrides it; ``none`` (or an empty value) disables the hold. Manual releases
+#: never hold.
+PEAK_HOURS_ENV = "PROD_PROMOTE_PEAK_UTC_HOURS"
+DEFAULT_PEAK_UTC_HOURS = "18-19,1-3"
+_PEAK_DISABLED_VALUES = frozenset({"", "none", "off", "false"})
 
 DEV_HEALTH_URL = "https://dev.datatalks.club/health/ready"
 PROD_HEALTH_URL = "https://datatalks.club/health/ready"
@@ -1304,6 +1316,97 @@ def adopt_newest_built_head(
     return {"adopted": False, "reason": "no_qualifying_build"}
 
 
+def parse_peak_hours(spec: str | None) -> frozenset[int]:
+    """Parse a peak-hour spec such as ``18,19,1,2,3`` or ``18-19,1-3`` (UTC hours).
+
+    ``None`` (variable unset) means the default; ``""``/``none``/``off`` disable
+    the hold. A range may wrap past midnight (``22-2``). Every hour of the day
+    being peak is refused, since scheduled promotion would then never run.
+    """
+
+    if spec is None:
+        spec = DEFAULT_PEAK_UTC_HOURS
+    text = spec.strip().lower()
+    if text in _PEAK_DISABLED_VALUES:
+        return frozenset()
+    hours: set[int] = set()
+    for raw in text.replace(" ", ",").split(","):
+        part = raw.strip()
+        if not part:
+            continue
+        start_text, sep, end_text = part.partition("-")
+        try:
+            start = int(start_text)
+            end = int(end_text) if sep else start
+        except ValueError as exc:
+            raise ValueError(f"{PEAK_HOURS_ENV}: invalid hour or range {part!r}") from exc
+        if not (0 <= start <= 23 and 0 <= end <= 23):
+            raise ValueError(f"{PEAK_HOURS_ENV}: hours must be 0-23, got {part!r}")
+        hour = start
+        hours.add(hour)
+        while hour != end:
+            hour = (hour + 1) % 24
+            hours.add(hour)
+    if len(hours) == 24:
+        raise ValueError(f"{PEAK_HOURS_ENV}: all 24 hours are peak; promotion would never run")
+    return frozenset(hours)
+
+
+def _as_utc(moment: datetime) -> datetime:
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=UTC)
+    return moment.astimezone(UTC)
+
+
+def next_off_peak(now: datetime, peak_hours: frozenset[int]) -> datetime:
+    """The first moment at or after ``now`` outside the peak hours."""
+
+    moment = _as_utc(now)
+    if moment.hour not in peak_hours:
+        return moment
+    moment = moment.replace(minute=0, second=0, microsecond=0)
+    while moment.hour in peak_hours:
+        moment += timedelta(hours=1)
+    return moment
+
+
+def peak_deferral(
+    *, scheduled: bool, now: datetime, peak_hours: frozenset[int]
+) -> dict[str, Any] | None:
+    """Return a deferral verdict when a scheduled promotion falls in a peak hour.
+
+    A manual release (``scheduled=False``) is never deferred.
+    """
+
+    if not scheduled or not peak_hours:
+        return None
+    moment = _as_utc(now)
+    if moment.hour not in peak_hours:
+        return None
+    return {
+        "status": "deferred_peak_hours",
+        "now": moment.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "peak_utc_hours": sorted(peak_hours),
+        "next_off_peak_at": next_off_peak(moment, peak_hours).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
+def peak_overlap_seconds(start: datetime, end: datetime, peak_hours: frozenset[int]) -> float:
+    """Seconds of ``[start, end)`` that fall inside the peak UTC hours."""
+
+    cursor, stop = _as_utc(start), _as_utc(end)
+    if not peak_hours or cursor >= stop:
+        return 0.0
+    total = 0.0
+    while cursor < stop:
+        hour_end = cursor.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        segment_end = min(hour_end, stop)
+        if cursor.hour in peak_hours:
+            total += (segment_end - cursor).total_seconds()
+        cursor = segment_end
+    return total
+
+
 def check_prod_lag(
     *,
     newest_green: CertifiedRelease,
@@ -1311,8 +1414,15 @@ def check_prod_lag(
     pin_version: str = "",
     max_lag_minutes: float = DEFAULT_MAX_LAG_MINUTES,
     now: datetime | None = None,
+    peak_hours: frozenset[int] = frozenset(),
 ) -> dict[str, Any]:
-    """Evaluate whether unpinned prod lags the newest certified green release > N minutes."""
+    """Evaluate whether unpinned prod lags the newest certified green release > N minutes.
+
+    Minutes inside ``peak_hours`` do not count: scheduled promotion holds then
+    on purpose, so a release certified before or during a peak waits for the
+    first off-peak tick without an alert. Production still stuck after that
+    tick (or lagging already before the peak) alerts as before.
+    """
 
     if pin_version.strip():
         return {"lagging": False, "reason": "pinned", "pin_version": pin_version.strip()}
@@ -1323,14 +1433,29 @@ def check_prod_lag(
 
     current_time = now or datetime.now(UTC)
     certified_dt = datetime.fromisoformat(newest_green.certified_at.replace("Z", "+00:00"))
-    lag_minutes = round((current_time - certified_dt).total_seconds() / 60.0, 2)
+    lag_seconds = (current_time - certified_dt).total_seconds()
+    lag_minutes = round(lag_seconds / 60.0, 2)
+    peak_seconds = peak_overlap_seconds(certified_dt, current_time, peak_hours)
+    effective_lag_minutes = round((lag_seconds - peak_seconds) / 60.0, 2)
+    lagging = effective_lag_minutes > max_lag_minutes
+    peak_fields: dict[str, Any] = {}
+    if peak_hours:
+        peak_fields["peak_utc_hours"] = sorted(peak_hours)
+        peak_fields["next_off_peak_at"] = next_off_peak(current_time, peak_hours).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        if not lagging and lag_minutes > max_lag_minutes:
+            peak_fields["reason"] = "peak_hour_deferral"
     return {
-        "lagging": lag_minutes > max_lag_minutes,
+        "lagging": lagging,
         "lag_minutes": lag_minutes,
+        "effective_lag_minutes": effective_lag_minutes,
+        "peak_deferred_minutes": round(peak_seconds / 60.0, 2),
         "max_lag_minutes": max_lag_minutes,
         "newest_green_version": newest_green.version,
         "newest_green_sha": newest_green.source_sha,
         "prod_served_sha": served_sha,
+        **peak_fields,
     }
 
 
@@ -1370,6 +1495,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         default="",
         help="Write the selected release here before promoting (read even if promotion fails).",
     )
+    p_prom.add_argument(
+        "--scheduled",
+        action="store_true",
+        help=(
+            "Scheduled (timer/cron) promotion: hold during the peak UTC hours. "
+            "Without it (manual dispatch) the release always promotes at once."
+        ),
+    )
+    p_prom.add_argument(
+        "--peak-utc-hours",
+        default=os.environ.get(PEAK_HOURS_ENV),
+        help=f"Peak UTC hours, e.g. 18-19,1-3 (default {DEFAULT_PEAK_UTC_HOURS}; none disables).",
+    )
 
     p_sup = sub.add_parser(
         "superseded-check",
@@ -1394,6 +1532,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--repository", default=os.environ.get("GITHUB_REPOSITORY", "DataTalksClub/website")
     )
     p_lag.add_argument("--max-lag-minutes", type=float, default=DEFAULT_MAX_LAG_MINUTES)
+    p_lag.add_argument(
+        "--peak-utc-hours",
+        default=os.environ.get(PEAK_HOURS_ENV),
+        help="Minutes inside these UTC hours do not count towards the lag.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -1521,6 +1664,17 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.cmd == "promote-prod":
         explicit_target = bool(args.target_version.strip())
+        # Only a scheduled promotion reads the peak hours, so a malformed
+        # variable can never block a manual hotfix or rollback.
+        if args.scheduled and not explicit_target:
+            deferral = peak_deferral(
+                scheduled=True,
+                now=datetime.now(UTC),
+                peak_hours=parse_peak_hours(args.peak_utc_hours),
+            )
+            if deferral is not None:
+                print(json.dumps(deferral))
+                return 0
         if args.release_file:
             release = CertifiedRelease.from_dict(
                 json.loads(Path(args.release_file).read_text(encoding="utf-8"))
@@ -1563,6 +1717,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             prod_health_payload=prod_payload,
             pin_version=os.environ.get("PROD_PIN_VERSION", ""),
             max_lag_minutes=args.max_lag_minutes,
+            peak_hours=parse_peak_hours(args.peak_utc_hours),
         )
         run_id = os.environ.get("GITHUB_RUN_ID", "0")
         run_url = f"https://github.com/{args.repository}/actions/runs/{run_id}"
@@ -1577,7 +1732,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             summary = (
                 f"Production lags newest certified green main release by "
-                f"{verdict['lag_minutes']} min (threshold {args.max_lag_minutes} min).\n"
+                f"{verdict['lag_minutes']} min, {verdict['effective_lag_minutes']} min "
+                f"outside the peak hours (threshold {args.max_lag_minutes} min).\n"
                 f"Newest green: {verdict['newest_green_version']} ({verdict['newest_green_sha']})\n"
                 f"Prod serving: {verdict['prod_served_sha']}\n"
                 f"Tracking issue: {issue_action}"
