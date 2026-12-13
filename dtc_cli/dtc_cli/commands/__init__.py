@@ -6,6 +6,7 @@ from dtc_cli.commands.certificates import certificates
 from dtc_cli.commands.courses import courses
 from dtc_cli.commands.events import events
 from dtc_cli.commands.podcast import podcast
+from dtc_cli.commands.privacy import privacy
 from dtc_cli.commands.projects import projects
 from dtc_cli.commands.resources import resources
 from dtc_cli.commands.slack import slack
@@ -24,4 +25,5 @@ commands = [
     projects,
     slack,
     accounts,
+    privacy,
 ]

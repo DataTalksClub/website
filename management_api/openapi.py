@@ -463,6 +463,58 @@ def _oauth_provider_schema() -> dict[str, Any]:
     }
 
 
+def _privacy_erasure_schemas() -> dict[str, Any]:
+    email = {"type": "string", "format": "email", "maxLength": 254}
+    token = {"type": "string", "minLength": 1, "maxLength": 256}
+    counts = {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}}
+    scope = {"const": "website_database"}
+    return {
+        "PrivacyErasureInspect": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["email", "mode"],
+            "properties": {"email": email, "mode": {"enum": ["preview", "verify"]}},
+        },
+        "PrivacyErasureApply": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["email", "preview_token", "confirmed"],
+            "properties": {
+                "email": email,
+                "preview_token": token,
+                "confirmed": {"const": True},
+                "certificates_handled": {"type": "boolean", "default": False},
+            },
+        },
+        "PrivacyErasureInspection": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["scope", "counts"],
+            "oneOf": [
+                {"required": ["preview_token", "certificate_references"]},
+                {"required": ["verified"]},
+            ],
+            "properties": {
+                "scope": scope,
+                "counts": counts,
+                "preview_token": token,
+                "certificate_references": {"type": "integer", "minimum": 0},
+                "verified": {"type": "boolean"},
+            },
+        },
+        "PrivacyErasureResult": {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["scope", "deleted_counts", "replayed"],
+            "properties": {
+                "scope": scope,
+                "deleted_counts": counts,
+                "replayed": {"type": "boolean"},
+            },
+        },
+    }
+
+
 def generate_document() -> dict[str, Any]:
     paths: dict[str, Any] = {}
     for capability in CAPABILITY_REGISTRY:
@@ -596,6 +648,7 @@ def generate_document() -> dict[str, Any]:
                 **slack_schemas(),
                 **_resource_page_schemas(),
                 **_project_repo_schemas(),
+                **_privacy_erasure_schemas(),
                 "EventSpeakerTitleUpdate": {
                     "type": "object",
                     "additionalProperties": False,
