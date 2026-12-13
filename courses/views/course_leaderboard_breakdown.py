@@ -1,5 +1,8 @@
+import json
+
 from django.core.cache import cache
-from django.db.models import Case, IntegerField, Value, When
+from django.db.models import Case, F, IntegerField, TextField, Value, When
+from django.db.models.functions import Cast, JSONObject
 
 from courses.models.homework import (
     HomeworkState,
@@ -36,39 +39,68 @@ def invalidate_learner_profile_breakdown_cache(user_id: int | None) -> None:
         _bump_version(_profile_version_key(user_id))
 
 
-def _serialize_homework_submission(submission: Submission) -> dict:
-    return {
-        "homework": {
-            "title": submission.homework.title,
-            "is_scored": submission.homework.is_scored(),
-        },
-        "total_score": submission.total_score,
-        "questions_score": submission.questions_score,
-        "faq_score": submission.faq_score,
-        "learning_in_public_score": submission.learning_in_public_score,
-        "homework_link": submission.homework_link,
-        "faq_contribution_url": submission.faq_contribution_url,
-        "learning_in_public_links": list(submission.learning_in_public_links or []),
-    }
-
-
-def _serialize_project_submission(submission: ProjectSubmission) -> dict:
-    return {
-        "project": {
-            "title": submission.project.title,
-            "state": submission.project.state,
-        },
-        "passed": submission.passed,
-        "total_score": submission.total_score,
-        "project_score": submission.project_score,
-        "peer_review_score": submission.peer_review_score,
-        "project_learning_in_public_score": submission.project_learning_in_public_score,
-        "peer_review_learning_in_public_score": submission.peer_review_learning_in_public_score,
-        "project_faq_score": submission.project_faq_score,
-        "github_link": submission.github_link,
-        "faq_contribution_url": submission.faq_contribution_url,
-        "learning_in_public_links": list(submission.learning_in_public_links or []),
-    }
+def _submission_breakdown(enrollment) -> tuple[list[dict], list[dict]]:
+    """Read both sections in one statement, projecting only what the record uses."""
+    homeworks = (
+        Submission.objects.filter(enrollment=enrollment)
+        .order_by()
+        .annotate(
+            section=Value(0),
+            state_order=leaderboard_homework_state_order(),
+            assignment_id=F("homework_id"),
+            payload=JSONObject(
+                homework=JSONObject(title="homework__title", state="homework__state"),
+                total_score="total_score",
+                questions_score="questions_score",
+                faq_score="faq_score",
+                learning_in_public_score="learning_in_public_score",
+                homework_link="homework_link",
+                faq_contribution_url="faq_contribution_url",
+                learning_in_public_links=Cast("learning_in_public_links", TextField()),
+            ),
+        )
+        .values_list("section", "state_order", "assignment_id", "payload")
+    )
+    projects = (
+        ProjectSubmission.objects.filter(enrollment=enrollment, volunteer_review_only=False)
+        .order_by()
+        .annotate(
+            section=Value(1),
+            state_order=Value(0),
+            assignment_id=F("project_id"),
+            payload=JSONObject(
+                project=JSONObject(title="project__title", state="project__state"),
+                passed="passed",
+                total_score="total_score",
+                project_score="project_score",
+                peer_review_score="peer_review_score",
+                project_learning_in_public_score="project_learning_in_public_score",
+                peer_review_learning_in_public_score="peer_review_learning_in_public_score",
+                project_faq_score="project_faq_score",
+                github_link="github_link",
+                faq_contribution_url="faq_contribution_url",
+                learning_in_public_links=Cast("learning_in_public_links", TextField()),
+            ),
+        )
+        .values_list("section", "state_order", "assignment_id", "payload")
+    )
+    homework_rows, project_rows = [], []
+    for section, _, _, payload in homeworks.union(projects, all=True).order_by(
+        "section", "state_order", "assignment_id"
+    ):
+        # A JSONField is native JSON on PostgreSQL and text on SQLite. Decode
+        # the same projection on both before applying the existing list default.
+        links = payload["learning_in_public_links"]
+        payload["learning_in_public_links"] = list(json.loads(links) or []) if links else []
+        if section == 0:
+            homework = payload["homework"]
+            homework["is_scored"] = homework.pop("state") == HomeworkState.SCORED.value
+            homework_rows.append(payload)
+        else:
+            # SQLite represents booleans as integers inside a JSON object.
+            payload["passed"] = bool(payload["passed"])
+            project_rows.append(payload)
+    return homework_rows, project_rows
 
 
 def _serialize_public_profile(profile) -> dict | None:
@@ -93,9 +125,7 @@ def _breakdown_cache_key(enrollment) -> str:
     versions = cache.get_many(keys)
     course_ver = versions.get(keys[0], 1)
     enrollment_ver = versions.get(keys[1], 1)
-    profile_ver = (
-        versions.get(keys[2], 1) if enrollment.display_public_profile else 0
-    )
+    profile_ver = versions.get(keys[2], 1) if enrollment.display_public_profile else 0
     return (
         f"leaderboard_breakdown:c{enrollment.course_id}:cv{course_ver}"
         f":e{enrollment.id}:ev{enrollment_ver}:p{int(enrollment.display_public_profile)}:pv{profile_ver}"
@@ -123,22 +153,8 @@ def _cached_enrollment_breakdown(enrollment, *, use_cache: bool = True) -> dict:
 
     public_profile = None
     if enrollment.display_public_profile:
-        public_profile = _serialize_public_profile(
-            learner_profile_for(enrollment.student)
-        )
-    submissions = [
-        _serialize_homework_submission(sub)
-        for sub in leaderboard_homework_submissions(enrollment)
-    ]
-    project_submissions = [
-        _serialize_project_submission(sub)
-        for sub in ProjectSubmission.objects.filter(
-            enrollment=enrollment,
-            volunteer_review_only=False,
-        )
-        .select_related("project")
-        .order_by("project__id")
-    ]
+        public_profile = _serialize_public_profile(learner_profile_for(enrollment.student))
+    submissions, project_submissions = _submission_breakdown(enrollment)
     payload = {
         "public_profile": public_profile,
         "submissions": submissions,
@@ -150,16 +166,10 @@ def _cached_enrollment_breakdown(enrollment, *, use_cache: bool = True) -> dict:
 
 
 def leaderboard_score_breakdown_context(enrollment, user):
-    is_own_record = (
-        user.is_authenticated and user.id == enrollment.student_id
-    )
+    is_own_record = user.is_authenticated and user.id == enrollment.student_id
     # The prompt is about the opt-in, not about whether the row exists yet.
-    show_public_profile_settings_link = (
-        is_own_record and not enrollment.display_public_profile
-    )
-    breakdown = _cached_enrollment_breakdown(
-        enrollment, use_cache=bool(user.is_authenticated)
-    )
+    show_public_profile_settings_link = is_own_record and not enrollment.display_public_profile
+    breakdown = _cached_enrollment_breakdown(enrollment, use_cache=bool(user.is_authenticated))
 
     return {
         "enrollment": enrollment,
@@ -170,13 +180,6 @@ def leaderboard_score_breakdown_context(enrollment, user):
         "project_submissions": breakdown["project_submissions"],
     }
 
-
-def leaderboard_homework_submissions(enrollment):
-    submissions = Submission.objects.filter(
-        enrollment=enrollment
-    ).select_related("homework")
-    state_order = leaderboard_homework_state_order()
-    return submissions.order_by(state_order, "homework__id")
 
 def leaderboard_homework_state_order():
     scored_homework = Value(0)

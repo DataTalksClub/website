@@ -746,3 +746,40 @@ class SignedInCohortPageCostTests(CohortWorld):
             response,
             f'href="/courses/{family_slug}/{identifier}/leaderboard"',
         )
+
+    def test_shared_flow_reuses_public_urls_and_keeps_each_learners_homework(self) -> None:
+        from courses.models.cohort import CurriculumFormat
+        from courses.models.shared_curriculum import (
+            CohortSharedModule,
+            SharedCurriculum,
+            SharedModule,
+        )
+
+        self.cohort.curriculum_format = CurriculumFormat.SHARED
+        self.cohort.save(update_fields=["curriculum_format"])
+        curriculum = SharedCurriculum.objects.create(course=self.family)
+        module = SharedModule.objects.create(
+            curriculum=curriculum, slug="sample-module", title="Sample module", position=1
+        )
+        CohortSharedModule.objects.create(
+            cohort=self.cohort,
+            shared_module=module,
+            terminal_homework=self.homeworks[0],
+            position=1,
+        )
+
+        first = self.client.get(self.cohort_url())
+        self.assertEqual(first.status_code, 200)
+        first_flow = first.context["curriculum_flow"][0]
+        self.assertEqual(first_flow.homework.score, 0)
+
+        self.client.force_login(self.enrollments[1].student)
+        with mock.patch("courses.views.course_page_context.build_curriculum_flow") as build_flow:
+            second = self.client.get(self.cohort_url())
+
+        build_flow.assert_not_called()
+        self.assertEqual(second.status_code, 200)
+        second_flow = second.context["curriculum_flow"][0]
+        self.assertEqual(second_flow.url, first_flow.url)
+        self.assertIs(second_flow.homework, second.context["homeworks"][0])
+        self.assertEqual(second_flow.homework.score, 1)
