@@ -632,18 +632,19 @@ def _newsletter_direct_allowed(user: Any, normalized_email: str) -> bool:
     ``onboarding-verify`` link proves the address first.
     """
 
-    from accounts.services.newsletter_consent import email_signup_already_confirmed
-    from courses.services import email_verification
-    from onboarding import entry as onboarding_entry
+    from onboarding import services as onboarding_services
 
-    if onboarding_entry.needs_questionnaire(user):
+    if user is None or not getattr(user, "is_authenticated", False):
         return False
     if normalized_email != (getattr(user, "email", "") or "").strip().lower():
         return False
+    state = onboarding_services.member_state(user)
+    if not state.can_reuse:
+        return False
     return bool(
         getattr(user, "newsletter_subscribed", False)
-        or email_signup_already_confirmed(user)
-        or email_verification.is_confirmed(normalized_email)
+        or state.email_signup_confirmed(user)
+        or state.address_confirmed
     )
 
 

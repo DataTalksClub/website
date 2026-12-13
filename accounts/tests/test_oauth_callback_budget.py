@@ -229,6 +229,37 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
         self.assertEqual(updates, [])
         self.assertEqual(SocialAccount.objects.filter(user=user).count(), 1)
         self.assertEqual(stored.pk, SocialAccount.objects.get(user=user).pk)
+        # Returning lookup annotates sibling provider-uid conflict in the same
+        # SELECT instead of issuing a second query against socialaccount_socialaccount.
+        social_selects = [
+            q["sql"]
+            for q in captured
+            if q["sql"].lstrip().upper().startswith("SELECT")
+            and 'FROM "socialaccount_socialaccount"' in q["sql"]
+        ]
+        self.assertEqual(len(social_selects), 1, social_selects)
+
+    def test_returning_google_conflict_detected_from_annotated_lookup(self) -> None:
+        user = self.imported_user(email="conflict.returning@example.invalid")
+        SocialAccount.objects.create(user=user, provider="google", uid="google-uid-primary")
+        SocialAccount.objects.create(user=user, provider="google", uid="google-uid-sibling")
+
+        client, response, captured = self._callback_with_capture(
+            provider="google",
+            routes=self.google_routes(
+                uid="google-uid-primary",
+                email="conflict.returning@example.invalid",
+            ),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertNotIn("_auth_user_id", client.session)
+        social_selects = [
+            q["sql"]
+            for q in captured
+            if q["sql"].lstrip().upper().startswith("SELECT")
+            and 'FROM "socialaccount_socialaccount"' in q["sql"]
+        ]
+        self.assertEqual(len(social_selects), 1, social_selects)
 
     def test_github_volatile_counts_do_not_rewrite_the_social_account(self) -> None:
         """Follower/repo counts move without the member; they must not rewrite.

@@ -17,8 +17,16 @@ from django.utils.cache import add_never_cache_headers
 from accounts.account_entry import log_missing_providers, signup_is_open
 from accounts.identity_values import normalize_account_email
 from accounts.navigation import safe_next_path
+from management_auth import rate_counters
 from management_auth.models import APIRateAdmission
-from management_auth.rate_limits import RateLimitExceeded, RateLimitUnavailable, admit
+from management_auth.rate_limits import (
+    RateLimitExceeded,
+    RateLimitUnavailable,
+    adaptive_counter_name,
+    admit,
+    limit_for_cost_class,
+    rate_window_seconds,
+)
 
 
 def _login_subject(value: str) -> str:
@@ -26,22 +34,38 @@ def _login_subject(value: str) -> str:
 
 
 def _admit_login_attempt(email: str) -> None:
-    """Database-backed per-address limit, shared by every worker.
+    """Shared per-address limit across every worker (10 attempts/minute).
 
     allauth's own login throttles live in the process-local default cache, so
     on their own they multiply by the worker count and reset on a recycle.
-    This keeps a durable ceiling per address (``management_auth`` adaptive
-    class: 10 attempts a minute).  It is keyed by address only: behind the
-    proxy ``REMOTE_ADDR`` is not the visitor, and a per-IP key there would be
-    one global bucket.
+    This keeps a shared ceiling per address (``management_auth`` adaptive
+    class: 10 attempts a minute) in the shared ``management_rate`` Redis cache
+    (one ``EVAL``, zero SQL, and no early primary-pinning before auth).  While
+    that cache is unavailable the durable database limiter (:func:`admit`)
+    takes over so the ceiling never silently disappears.  It is keyed by
+    address only: behind the proxy ``REMOTE_ADDR`` is not the visitor, and a
+    per-IP key there would be one global bucket.
     """
 
     normalized = normalize_account_email(email) or "invalid"
-    admit(
-        cost_class=APIRateAdmission.CostClass.ADAPTIVE,
-        cost=1,
-        invalid_prefix=f"login-identity-{_login_subject(normalized)}",
-    )
+    prefix = f"login-identity-{_login_subject(normalized)}"
+    seconds = rate_window_seconds()
+    try:
+        _, admitted = rate_counters.reserve(
+            adaptive_counter_name(prefix),
+            1,
+            limit=limit_for_cost_class(APIRateAdmission.CostClass.ADAPTIVE),
+            window_seconds=seconds,
+        )
+    except rate_counters.CounterUnavailable:
+        admit(
+            cost_class=APIRateAdmission.CostClass.ADAPTIVE,
+            cost=1,
+            invalid_prefix=prefix,
+        )
+        return
+    if not admitted:
+        raise RateLimitExceeded(rate_counters.window(seconds)[1])
 
 
 def _optional_signup_url() -> str | None:

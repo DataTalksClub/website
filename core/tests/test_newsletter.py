@@ -457,6 +457,89 @@ class NewsletterSignupTests(TestCase):
         self.assertEqual(response.status_code, 405)
         self.assertIn("no-store", response.headers["Cache-Control"])
 
+    def test_direct_newsletter_post_skips_redundant_selects(self) -> None:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.models import User
+        from onboarding.tests.helpers import answered_member
+
+        # 1. EmailVerification-confirmed member with newsletter_subscribed=False
+        # reuses onboarding member_state and skips pre-insert SELECT.
+        self.answered_member_session("direct-budget@example.invalid")
+        with CaptureQueriesContext(connection) as captured:
+            response = self.client.post(
+                reverse("newsletter"),
+                data=json.dumps({"email": "direct-budget@example.invalid", "company": ""}),
+                content_type="application/json",
+                HTTP_ACCEPT="application/json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "subscribed")
+        sqls = [q["sql"] for q in captured]
+        self.assertFalse(
+            [s for s in sqls if 'FROM "core_pendingnewslettersignup"' in s],
+            sqls,
+        )
+        self.assertFalse(
+            [
+                s
+                for s in sqls
+                if s.lstrip().upper().startswith("SELECT")
+                and (
+                    'FROM "socialaccount_socialaccount"' in s
+                    or 'FROM "account_emailaddress"' in s
+                    or 'FROM "courses_emailverification"' in s
+                )
+                and 'FROM "accounts_user"' not in s
+            ],
+            sqls,
+        )
+
+        # 2. Signed-in member posting a different address skips member_state.
+        with CaptureQueriesContext(connection) as captured:
+            other = self.client.post(
+                reverse("newsletter"),
+                data=json.dumps({"email": "other-budget@example.invalid", "company": ""}),
+                content_type="application/json",
+                HTTP_ACCEPT="application/json",
+            )
+        self.assertEqual(other.status_code, 200)
+        self.assertEqual(other.json()["status"], "questionnaire")
+        other_sqls = [q["sql"] for q in captured]
+        self.assertFalse(
+            [s for s in other_sqls if "onboarding_pendingintent" in s],
+            other_sqls,
+        )
+
+        # 3. Signed-in unconfirmed social member reuses member_state.address_confirmed.
+        social = User.objects.create_user(
+            username="social-budget", email="social-budget@example.invalid"
+        )
+        social.set_unusable_password()
+        social.save()
+        self.client.force_login(answered_member(social))
+        with CaptureQueriesContext(connection) as captured:
+            unconfirmed = self.client.post(
+                reverse("newsletter"),
+                data=json.dumps({"email": social.email, "company": ""}),
+                content_type="application/json",
+                HTTP_ACCEPT="application/json",
+            )
+        self.assertEqual(unconfirmed.status_code, 200)
+        self.assertEqual(unconfirmed.json()["status"], "questionnaire")
+        unconfirmed_sqls = [q["sql"] for q in captured]
+        self.assertFalse(
+            [
+                s
+                for s in unconfirmed_sqls
+                if s.lstrip().upper().startswith("SELECT")
+                and 'FROM "courses_emailverification"' in s
+                and 'FROM "accounts_user"' not in s
+            ],
+            unconfirmed_sqls,
+        )
+
 
 NEWSLETTER_SCRIPT = Path(settings.BASE_DIR) / "core" / "static" / "core" / "newsletter_signup.js"
 NEWSLETTER_HARNESS = r"""

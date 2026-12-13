@@ -268,33 +268,48 @@ def _queue_pending_signup(normalized_email: str, page: str) -> tuple[int, int] |
     from core.models import PendingNewsletterSignup
 
     now = timezone.now()
-    with transaction.atomic():
-        row = PendingNewsletterSignup.objects.filter(normalized_email=normalized_email).first()
-        if row is None:
-            # The unique address makes a concurrent create raise IntegrityError.
+    # Optimistic INSERT skips the redundant pre-insert SELECT on the common
+    # new-signup path; the unique ``normalized_email`` constraint routes
+    # duplicates and stale re-queues into the fallback branch below.
+    try:
+        with transaction.atomic():
             row = PendingNewsletterSignup.objects.create(
                 normalized_email=normalized_email, page=page, queued_at=now
             )
-        elif row.queued_at > now - NEWSLETTER_REQUEUE_AFTER:
+            dispatch_after_commit(
+                NEWSLETTER_SUBSCRIBE_HANDLER,
+                f"newsletter-signup:{row.pk}:{row.dispatches}",
+                {"signup_id": row.pk, "dispatch": row.dispatches},
+                available_at=now + NEWSLETTER_JOB_DELAY,
+            )
             return row.pk, row.dispatches
-        else:
-            # Conditional on the count read above, so of two concurrent
-            # re-queues only one moves the row and queues a job.  A worker
-            # submitting the row holds it locked, so this waits for it and
-            # then finds the row gone (submitted) or unchanged.
-            moved = PendingNewsletterSignup.objects.filter(
-                pk=row.pk, dispatches=row.dispatches
-            ).update(dispatches=row.dispatches + 1, queued_at=now)
-            if not moved:
-                return None
-            row.dispatches += 1
+    except IntegrityError:
+        pass
+
+    existing = PendingNewsletterSignup.objects.filter(normalized_email=normalized_email).first()
+    if existing is None:
+        return None
+    if existing.queued_at > now - NEWSLETTER_REQUEUE_AFTER:
+        return existing.pk, existing.dispatches
+
+    # Conditional on the count read above, so of two concurrent re-queues only
+    # one moves the row and queues a job.  A worker submitting the row holds it
+    # locked, so this waits for it and then finds the row gone (submitted) or
+    # unchanged.
+    with transaction.atomic():
+        moved = PendingNewsletterSignup.objects.filter(
+            pk=existing.pk, dispatches=existing.dispatches
+        ).update(dispatches=existing.dispatches + 1, queued_at=now)
+        if not moved:
+            return None
+        next_dispatch = existing.dispatches + 1
         dispatch_after_commit(
             NEWSLETTER_SUBSCRIBE_HANDLER,
-            f"newsletter-signup:{row.pk}:{row.dispatches}",
-            {"signup_id": row.pk, "dispatch": row.dispatches},
+            f"newsletter-signup:{existing.pk}:{next_dispatch}",
+            {"signup_id": existing.pk, "dispatch": next_dispatch},
             available_at=now + NEWSLETTER_JOB_DELAY,
         )
-        return row.pk, row.dispatches
+        return existing.pk, next_dispatch
 
 
 def _outcome_key(signup_id: int, dispatch: int) -> str:
