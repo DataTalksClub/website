@@ -30,6 +30,7 @@ render budgets so a page-cache miss still answers fast:
 from __future__ import annotations
 
 import pickle
+from typing import Any
 from unittest import mock
 
 from django.core.cache import caches
@@ -416,3 +417,149 @@ class WikiBookAnonSpeedTests(TestCase):
                     kb_row.save()
                     _WIKI_DETAIL_CACHE.clear()
                     clear_all_read_caches()
+
+
+#: Write-heavy rows no wiki page reads: as whole apps (``events``,
+#: ``event_registrants``, ``content``, ``cb_content_sync``) they replaced every
+#: wiki page's pre-rendered fragments on each signup, reminder run, webhook or
+#: social card, so the next readers paid a full cold rebuild (~260-300 ms,
+#: 13-14 statements on the prod copy) for an unchanged page.
+_NOISY_WRITE_MODELS = (
+    "events.eventregistration",
+    "events.seriesregistration",
+    "events.eventreminder",
+    "events.eventfeedback",
+    "events.eventintegrationattempt",
+    "event_registrants.eventregistration",
+    "event_registrants.eventregistrationmeta",
+    "event_registrants.eventregistrantidentity",
+    "event_registrants.eventregistrantinterestsignal",
+    "cb_content_sync.synclog",
+    "cb_content_sync.webhooklog",
+    "content.socialimage",
+)
+
+#: Rows a wiki fragment or the credited-people index is drawn from.
+_WIKI_SOURCE_MODELS = (
+    "content.synceddocument",
+    "cb_content_sync.contentsource",
+    "cb_knowledge_base.knowledgebasepage",
+    "events.event",
+    "events.eventhost",
+    "events.host",
+    "event_registrants.eventsponsor",
+)
+
+
+class WikiCacheMissChurnTests(TestCase):
+    """Unrelated writes keep the wiki's shared entries (speed/wiki-cache-miss-deep)."""
+
+    def _model(self, label: str):
+        from django.apps import apps
+
+        return apps.get_model(label)
+
+    def test_noisy_writes_leave_the_wiki_and_catalogue_caches_alone(self) -> None:
+        from content.wiki_person_links import _WIKI_PEOPLE_CACHE
+
+        caches_under_test: dict[str, Any] = {
+            "wiki-detail-fragments": _WIKI_DETAIL_CACHE,
+            "wiki-person-links": _WIKI_PEOPLE_CACHE,
+            "wiki-sync-stamp": wiki_reader._WIKI_STAMP_CACHE,
+            "catalogue-synced-stamps": catalogue._SYNCED_STAMPS_CACHE,
+            "catalogue-event-credit-stamp": catalogue._EVENT_CREDIT_STAMP_CACHE,
+        }
+        for label in _NOISY_WRITE_MODELS:
+            model = self._model(label)
+            for name, cache in caches_under_test.items():
+                with self.subTest(model=label, cache=name):
+                    self.assertFalse(cache.matches_model(model))
+            with self.subTest(model=label, cache="media-index"):
+                self.assertFalse(catalogue._MEDIA_INDEX_HOLDER.matches_model(model))
+
+    def test_source_writes_still_replace_the_wiki_entries(self) -> None:
+        from content.wiki_person_links import _WIKI_PEOPLE_CACHE
+
+        for label in _WIKI_SOURCE_MODELS:
+            model = self._model(label)
+            with self.subTest(model=label):
+                self.assertTrue(_WIKI_DETAIL_CACHE.matches_model(model))
+                self.assertTrue(_WIKI_PEOPLE_CACHE.matches_model(model))
+        for label in ("content.synceddocument", "cb_content_sync.contentsource"):
+            with self.subTest(model=label, cache="catalogue-synced-stamps"):
+                self.assertTrue(catalogue._SYNCED_STAMPS_CACHE.matches_model(self._model(label)))
+                self.assertTrue(catalogue._MEDIA_INDEX_HOLDER.matches_model(self._model(label)))
+        self.assertTrue(
+            wiki_reader._WIKI_STAMP_CACHE.matches_model(
+                self._model("cb_knowledge_base.knowledgebasepage")
+            )
+        )
+        self.assertTrue(
+            catalogue._EVENT_CREDIT_STAMP_CACHE.matches_model(self._model("events.event"))
+        )
+
+    def test_wiki_event_stamp_drops_only_the_registration_tables(self) -> None:
+        import events.queries as event_queries
+
+        stamp = tuple((index, f"t{index}") for index in range(7))
+        registration_positions = event_queries._REGISTRATION_STAMP_POSITIONS
+        moved = tuple(
+            (part[0] + 100, "moved") if index in registration_positions else part
+            for index, part in enumerate(stamp)
+        )
+        with mock.patch.object(event_queries, "_published_records_stamp", return_value=stamp):
+            before = wiki_reader.wiki_event_stamp()
+        with mock.patch.object(event_queries, "_published_records_stamp", return_value=moved):
+            after = wiki_reader.wiki_event_stamp()
+        self.assertEqual(before, after)
+        self.assertEqual(len(before), len(stamp) - len(event_queries._REGISTRATION_STAMP_POSITIONS))
+        for index in event_queries._REGISTRATION_STAMP_POSITIONS:
+            self.assertNotIn(stamp[index], before)
+
+        # Any other events table moving still moves the wiki's stamp.
+        bumped = (((stamp[0][0] + 1), "new-event"), *stamp[1:])
+        with mock.patch.object(event_queries, "_published_records_stamp", return_value=bumped):
+            self.assertNotEqual(wiki_reader.wiki_event_stamp(), before)
+
+    def test_a_registration_does_not_rebuild_a_warm_wiki_page(self) -> None:
+        import events.queries as event_queries
+        from core.ttl_cache import invalidate_ttl_caches_for_model
+
+        wiki_path = _rich_wiki_path()
+        if wiki_path is None:
+            self.skipTest("no wiki rows in the reference fixture")
+        _drop_process_caches()
+        clear_all_read_caches()
+        real_stamp = event_queries._published_records_stamp
+        bump = {"registrations": 0}
+
+        def stamp_with_registrations():
+            parts = list(real_stamp())
+            for index in event_queries._REGISTRATION_STAMP_POSITIONS:
+                total, latest = parts[index]
+                parts[index] = (total + bump["registrations"], latest)
+            return tuple(parts)
+
+        with (
+            mock.patch.object(event_queries, "_published_records_stamp", stamp_with_registrations),
+            mock.patch.object(
+                wiki_content,
+                "_build_wiki_detail_fragments",
+                wraps=wiki_content._build_wiki_detail_fragments,
+            ) as build,
+        ):
+            self.assertEqual(self.client.get(wiki_path).status_code, 200)
+            self.assertEqual(build.call_count, 1)
+
+            # A signup lands: both registration tables signal and their stamps move.
+            bump["registrations"] += 1
+            invalidate_ttl_caches_for_model(self._model("events.eventregistration"))
+            invalidate_ttl_caches_for_model(self._model("event_registrants.eventregistration"))
+            invalidate_ttl_caches_for_model(self._model("cb_content_sync.webhooklog"))
+            self.assertEqual(self.client.get(wiki_path).status_code, 200)
+            self.assertEqual(build.call_count, 1, "a registration rebuilt the wiki fragments")
+
+            # An event write still rebuilds the page.
+            invalidate_ttl_caches_for_model(self._model("events.event"))
+            self.assertEqual(self.client.get(wiki_path).status_code, 200)
+            self.assertEqual(build.call_count, 2)

@@ -227,12 +227,19 @@ def records(kind: str) -> tuple[Record, ...]:
 _SYNCED_STAMPS_CACHE: TieredTTLCache[Any, dict[str, tuple[int, str]] | tuple[int, str]] = (
     TieredTTLCache(
         "catalogue-synced-stamps",
-        invalidated_by_apps=frozenset({"content", "cb_content_sync"}),
+        # The aggregate reads synced documents and their source's ``is_enabled``
+        # only: a social card, sync log or webhook log row no longer replaces
+        # every worker's stamps (each public render then paid the aggregate).
+        invalidated_by_labels=frozenset(
+            {"content.synceddocument", "cb_content_sync.contentsource"}
+        ),
     )
 )
 _EVENT_CREDIT_STAMP_CACHE: TieredTTLCache[str, tuple[int, str, int, str]] = TieredTTLCache(
     "catalogue-event-credit-stamp",
-    invalidated_by_apps=frozenset({"cb_events", "events"}),
+    # One aggregate over ``Event`` rows: a registration, reminder or feedback
+    # row in the events app does not move it.
+    invalidated_by_labels=frozenset({"events.event"}),
 )
 
 
@@ -1229,8 +1236,12 @@ class _MediaIndexHolder:
         self._checked_at = 0.0
         self._dirty = False
         self._refreshing = False
-        self.invalidated_by_models = frozenset({("content", "synceddocument")})
-        self.invalidated_by_apps = frozenset({"cb_content_sync"})
+        # A synced document or its source's ``is_enabled``: the sync and
+        # webhook log rows in ``cb_content_sync`` never change an image record.
+        self.invalidated_by_models = frozenset(
+            {("content", "synceddocument"), ("cb_content_sync", "contentsource")}
+        )
+        self.invalidated_by_apps: frozenset[str] = frozenset()
         from core.ttl_cache import _registered_caches, _registry_lock
 
         with _registry_lock:

@@ -44,6 +44,7 @@ from . import catalogue
 from .podcast_content import ordered_podcasts
 from .podcast_routes import podcast_canonical_path
 from .public_graph import safe_public_graph_url
+from .wiki_reader import WIKI_DERIVED_SOURCE_LABELS, wiki_event_stamp
 
 #: The wiki's default social-card image. It is a design asset that ships with
 #: the app, not editorial content, so it stays a file; the route that serves it
@@ -1381,16 +1382,7 @@ def episode_topic_further(
 _WIKI_DETAIL_CACHE: TieredTTLCache[Any, WikiDetailFragments] = TieredTTLCache(
     "wiki-detail-fragments",
     shared_ttl_seconds=600.0,
-    invalidated_by_apps=frozenset(
-        {
-            "content",
-            "cb_content_sync",
-            "cb_knowledge_base",
-            "cb_events",
-            "events",
-            "event_registrants",
-        }
-    ),
+    invalidated_by_labels=WIKI_DERIVED_SOURCE_LABELS,
 )
 
 
@@ -1430,7 +1422,9 @@ def _wiki_detail_stamps() -> tuple[Any, ...]:
     The wiki pages themselves, the wiki graph/singletons, the editorial
     collections (podcasts, articles, books, media), the people catalogue, and
     the published events: a move in any of them rebuilds the fragments instead
-    of serving a stale mix.
+    of serving a stale mix.  The events part leaves out the registration-count
+    tables (:func:`content.wiki_reader.wiki_event_stamp`): a signup used to
+    rebuild every wiki page although none of them is count-sensitive.
     """
 
     from . import wiki_reader
@@ -1447,18 +1441,12 @@ def _wiki_detail_stamps() -> tuple[Any, ...]:
         people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
     except Exception:
         people_stamp = (0, "")
-    try:
-        from events.queries import _published_records_stamp
-
-        events_stamp = _published_records_stamp()
-    except Exception:
-        events_stamp = ((0, ""),)
     return (
         wiki_reader.wiki_sync_stamp(),
         wiki_singleton_stamp,
         editorial_stamp,
         people_stamp,
-        events_stamp,
+        wiki_event_stamp(),
     )
 
 
