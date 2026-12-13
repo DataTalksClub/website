@@ -6,6 +6,11 @@ suggestions — each of which used to query ``CourseRegistration`` and
 ``Enrollment`` independently for the same viewer.  Loading each table once
 per request (keyed through ``core.request_cache``) collapses those 7–8
 round trips into 2 queries while preserving live reads outside a request.
+
+Budget: :func:`viewer_snapshot` costs exactly 2 SQL statements on the first
+call of a request (one per table, both indexed point lookups) and 0 after
+that; anonymous viewers cost 0.  Keep it that way: every reader must go
+through these helpers instead of querying the tables directly.
 """
 
 from __future__ import annotations
@@ -64,3 +69,16 @@ def viewer_registrations(user) -> list[CourseRegistration]:
     if current_memo() is None:
         return _load()
     return memoized(f"courses.viewer_registrations:{user.pk}:{email}", _load)
+
+
+def viewer_snapshot(user) -> tuple[list[Enrollment], list[CourseRegistration]]:
+    """Both viewer snapshots, each loaded at most once per request.
+
+    The one entry point for views that need the viewer's own rows: the
+    enrollments first, then the registrations.  The two loaders stay
+    memoized under their own keys (other readers call them directly), so
+    this costs exactly 2 SQL statements on a request's first call and 0
+    after that — never one per reader.
+    """
+
+    return (viewer_enrollments(user), viewer_registrations(user))

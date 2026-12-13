@@ -59,8 +59,7 @@
       {% include "core/_button.html" with href=action.secondary_href label=action.secondary_label variant="secondary" target=action.secondary_target rel=action.secondary_rel %}
     {% endif %}
   {% elif action.asks_to_sign_up %}
-    {% if self_paced_cohort %}
-      {% url 'cohort' course_family.slug self_paced_cohort.identifier as family_self_paced_url %}
+    {% if self_paced_cohort and family_self_paced_url %}
       {% include "core/_button.html" with href=family_self_paced_url label="Start self-paced now" variant="secondary" %}
     {% elif materials_on_platform %}
       {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}

@@ -28,14 +28,13 @@
               <a class="band-link" href="{{ card.certificate_url }}" target="_blank" rel="noopener noreferrer">Certificate →</a>
             {% endif %}
             {% if card.offers_self_paced %}
-              <form method="post" action="{% url 'continue_self_paced' card.cohort.pk %}">
+              <form method="post" action="{{ card.continue_self_paced_url }}">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
                 {% button "Continue self-paced and join the next cohort" variant="primary" compact=True tag="button" type="submit" data_continue_self_paced=True %}
               </form>
             {% elif card.next_edition_campaign %}
-              {% url 'registration_campaign' card.next_edition_campaign.slug as next_edition_url %}
-              {% include "core/_button.html" with href=next_edition_url label="Register for the next edition" variant="primary" compact=True %}
+              {% include "core/_button.html" with href=card.next_edition_url label="Register for the next edition" variant="primary" compact=True %}
             {% endif %}
           </div>
         </div>

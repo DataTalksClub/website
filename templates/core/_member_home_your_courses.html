@@ -53,7 +53,7 @@
                 {% if card.self_paced.modules_total %}{{ card.self_paced.modules_done }} of {{ card.self_paced.modules_total }} modules · {% endif %}{% if card.self_paced.rolled_into %}In the {{ card.self_paced.rolled_into.year }} cohort{% elif card.self_paced.rollover %}On the list for the next cohort{% else %}Not joining the next cohort{% endif %}
               </p>
               {% if card.self_paced.registration_id %}
-                <form method="post" action="{% url 'self_paced_rollover' card.self_paced.registration_id %}" class="mono-note your-course-invite">
+                <form method="post" action="{{ card.self_paced_rollover_url }}" class="mono-note your-course-invite">
                   {% csrf_token %}
                   <input type="hidden" name="next" value="{{ request.get_full_path }}">
                   {% if card.self_paced.rolled_into %}

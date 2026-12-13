@@ -25,6 +25,7 @@ from courses.views.course import course_view
 from courses.views.course_aliases import legacy_course_redirect
 from courses.views.course_list import course_list
 from courses.views.family_primary_action import PROGRAM_ANCHOR
+from test_support.cache_calls import count_cache_calls
 from test_support.course_catalog import build_reviewed_catalog
 from test_support.css_rules import foreign_stylesheets, links_the_design_system
 
@@ -1659,3 +1660,203 @@ class HomepageDesignReviewTests(TestCase):
         tile = self.rule(self.home, "body.dark-mode .sponsor-card")
         self.assertIn("background: #fdfaf3;", tile)
         self.assertIn("border: var(--border-soft);", tile)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SignedInHomeBudgetTests(TestCase):
+    """A prod-like signed-in ``GET /`` stays within its warm-read budgets.
+
+    The viewer holds an active enrollment and a confirmed registration, an
+    unconfirmed registration on another campaign, a finished edition with a
+    next-edition campaign, a self-paced enrollment with a rollover row, a
+    complete profile and an invite code.  Warm, the page is the session and
+    account loads plus the member entry and the events strip; every
+    per-render link is a plain string, never a ``{% url %}`` pass.
+    """
+
+    #: Warm signed-in render budget (this environment: LocMem default cache,
+    #: DatabaseCache-backed anonymous pages).  Production counts Redis round
+    #: trips instead of statements, but the same reads are what must stay
+    #: bounded: the session, the account, the member entry and the strip.
+    SQL_BUDGET = 3
+    CACHE_BUDGET = 4
+
+    def setUp(self):
+        build_reviewed_catalog()
+        User = get_user_model()
+        self.user = User.objects.create_user(
+            username="home-budget", email="home-budget@example.com"
+        )
+        from courses.models.learner_profile import LearnerProfile
+
+        LearnerProfile.objects.create(
+            user=self.user,
+            certificate_name="Home Budget",
+            country="DE",
+            registration_role="dev",
+        )
+        from courses.services.invite_links import invite_code_for
+
+        invite_code_for(self.user)
+
+        active_cohort = (
+            Cohort.objects.filter(course__slug="llm-zoomcamp", visible=True)
+            .order_by("-year", "-id")
+            .first()
+        )
+        assert active_cohort is not None
+        from courses.models import CourseRegistration, Enrollment, RegistrationCampaign
+        from courses.models.cohort import Course as Family
+
+        Enrollment.objects.create(student=self.user, course=active_cohort)
+        campaign = RegistrationCampaign.objects.create(
+            slug="llm-zoomcamp", title="LLM Zoomcamp", current_course=active_cohort
+        )
+        CourseRegistration.objects.create(
+            campaign=campaign,
+            course=active_cohort,
+            user=self.user,
+            email=self.user.email,
+            email_normalized=self.user.email.lower(),
+            name="Home Budget",
+            country="DE",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+            email_confirmation_confirmed_at=timezone.now(),
+        )
+        other_cohort = Cohort.objects.filter(visible=True).exclude(pk=active_cohort.pk).first()
+        assert other_cohort is not None
+        other_campaign = RegistrationCampaign.objects.create(
+            slug="home-budget-other", title="Other", current_course=other_cohort
+        )
+        CourseRegistration.objects.create(
+            campaign=other_campaign,
+            course=other_cohort,
+            user=self.user,
+            email=self.user.email,
+            email_normalized=self.user.email.lower(),
+            name="Home Budget",
+            country="DE",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=False,
+        )
+        # A finished edition whose campaign promotes the next one: the
+        # finished card's "Register for the next edition" link.
+        finished_family = Family.objects.create(slug="finished-zoomcamp", title="Finished Zoomcamp")
+        finished = Cohort.objects.create(
+            course=finished_family,
+            slug="finished-zoomcamp-2024",
+            identifier="2024",
+            year=2024,
+            title="Finished Zoomcamp 2024",
+            start_date=date(2024, 1, 8),
+            end_date=date(2024, 4, 1),
+            finished=True,
+            visible=True,
+        )
+        Enrollment.objects.create(student=self.user, course=finished)
+        next_campaign = RegistrationCampaign.objects.create(
+            slug="finished-next", title="Finished Zoomcamp", current_course=None
+        )
+        finished.registration_url = "https://courses.datatalks.club/register/finished-next/"
+        finished.save(update_fields=["registration_url"])
+        # A self-paced enrollment with a registration the family can move:
+        # the row's own rollover form.
+        paced_family = Family.objects.create(slug="paced-zoomcamp", title="Paced Zoomcamp")
+        paced = Cohort.objects.create(
+            course=paced_family,
+            slug="paced-zoomcamp-2026",
+            identifier="2026",
+            year=2026,
+            title="Paced Zoomcamp 2026",
+            start_date=date(2026, 1, 8),
+            visible=True,
+        )
+        Cohort.objects.filter(pk=paced.pk).update(delivery_mode="self_paced")
+        Enrollment.objects.create(student=self.user, course=paced)
+        paced_campaign = RegistrationCampaign.objects.create(
+            slug="paced-zoomcamp", title="Paced Zoomcamp", current_course=paced
+        )
+        CourseRegistration.objects.create(
+            campaign=paced_campaign,
+            course=paced,
+            user=self.user,
+            email=self.user.email,
+            email_normalized=self.user.email.lower(),
+            name="Home Budget",
+            country="DE",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+            email_confirmation_confirmed_at=timezone.now(),
+        )
+        self.next_campaign_slug = next_campaign.slug
+        self.client.force_login(self.user)
+
+    def _warm(self):
+        for _ in range(3):
+            self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+
+    def test_warm_signed_in_home_stays_within_budget(self):
+        self._warm()
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        self.assertFalse(
+            [
+                s
+                for s in sql
+                if 'FROM "courses_enrollment"' in s or 'FROM "courses_courseregistration"' in s
+            ],
+            sql,
+        )
+        self.assertLessEqual(len(captured), self.SQL_BUDGET, sql)
+        self.assertLessEqual(calls.total, self.CACHE_BUDGET, calls)
+
+    def test_static_paths_match_the_urlconf(self):
+        from core.views import (
+            DISMISS_HOME_PATH,
+            MEMBER_HOME_COURSE_LIST_PATH,
+            MEMBER_HOME_EVENTS_PATH,
+            RESEND_CONFIRMATION_PATH,
+            _continue_self_paced_path,
+            _registration_campaign_path,
+            _self_paced_rollover_path,
+        )
+
+        self.assertEqual(DISMISS_HOME_PATH, reverse("dismiss_home_item"))
+        self.assertEqual(MEMBER_HOME_COURSE_LIST_PATH, reverse("course_list"))
+        self.assertEqual(MEMBER_HOME_EVENTS_PATH, reverse("events"))
+        self.assertEqual(RESEND_CONFIRMATION_PATH, reverse("registration_confirmation_resend"))
+        self.assertEqual(
+            _registration_campaign_path("llm-zoomcamp"),
+            reverse("registration_campaign", args=["llm-zoomcamp"]),
+        )
+        self.assertEqual(_continue_self_paced_path(12), reverse("continue_self_paced", args=[12]))
+        self.assertEqual(_self_paced_rollover_path(34), reverse("self_paced_rollover", args=[34]))
+
+    def test_rendered_links_come_precomputed(self):
+        self._warm()
+        response = self.client.get(reverse("home"))
+        self.assertContains(response, 'action="/accounts/home/dismiss/"')
+        self.assertContains(response, 'href="/courses"')
+        self.assertContains(response, 'href="/events"')
+        self.assertContains(response, 'action="/courses/register/resend-confirmation/"')
+        self.assertContains(response, f'href="/courses/register/{self.next_campaign_slug}/"')
+        self.assertContains(response, 'action="/courses/self-paced/registration/')
+
+    def test_no_per_row_reverses_remain_in_the_member_partials(self):
+        import pathlib
+
+        for name in (
+            "_member_home_your_courses.html",
+            "_member_home_finished.html",
+            "_member_home_checklist.html",
+            "_member_home_discover.html",
+            "_member_home_events.html",
+            "_member_home_unconfirmed.html",
+        ):
+            source = (
+                pathlib.Path(__file__).resolve().parents[2] / "templates" / "core" / name
+            ).read_text(encoding="utf-8")
+            self.assertNotIn("{% url", source, name)

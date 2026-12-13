@@ -1,13 +1,17 @@
 import re
 from datetime import timedelta
+from pathlib import Path
 
 from django.contrib import admin
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
 from courses.course_page_content import schedule_date
 from courses.models import (
+    Cohort,
     CohortSharedModule,
     Course,
     CourseRegistration,
@@ -21,11 +25,13 @@ from courses.models import (
     SharedModule,
     User,
 )
+from courses.services.viewer_state import viewer_snapshot
 from courses.views.course_page_context import (
     FAMILY_GALLERY_PREVIEW_LIMIT,
     FAMILY_SHOWCASE_POOL,
     showcase_pick,
 )
+from test_support.cache_calls import count_cache_calls
 from test_support.course_catalog import make_cohort
 
 
@@ -1508,3 +1514,166 @@ class CourseFamilyFaqPreviewTests(TestCase):
         # Each question is drawn once: a common item is dropped, not repeated.
         for question in quick_questions:
             self.assertEqual(body.count(f">{question}</h3>"), 1)
+
+
+@override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+class SignedInFamilyBudgetTests(TestCase):
+    """A prod-like signed-in family landing stays within its read budgets.
+
+    The viewer is enrolled and registered in the front cohort, holds an
+    unconfirmed registration on another campaign, and has a complete
+    profile and an invite code -- the shape production's ``auth=user``
+    evidence measures.  The public half is shared-cached, so a warm render
+    is the session and account loads, the page-cache generations, the one
+    shared page value, and the two viewer snapshots; the per-row cohort
+    links are plain strings, never a ``{% url %}`` pass each.
+    """
+
+    #: Warm signed-in render budget (this environment: DatabaseCache-backed
+    #: anonymous pages, LocMem default).  Production counts Redis round
+    #: trips instead of statements, but the same reads are what must stay
+    #: bounded: session, account, generations, shared page, two snapshots.
+    SQL_BUDGET = 7
+    CACHE_BUDGET = 5
+
+    def setUp(self):
+        self.family = Course.objects.create(slug="budget-course", title="Budget Course")
+        today = timezone.localdate()
+        self.cohort = make_cohort(
+            self.family, 2026, start_date=today - timedelta(days=30), project_count=1
+        )
+        Cohort.objects.filter(pk=self.cohort.pk).update(end_date=today + timedelta(days=60))
+        project = self.cohort.project_set.get()
+        project.submission_due_date = timezone.now() + timedelta(days=20)
+        project.peer_review_due_date = timezone.now() + timedelta(days=27)
+        project.save(update_fields=["submission_due_date", "peer_review_due_date"])
+        # Two finished editions: the state-driven "Previous cohorts" pills.
+        for year in (2024, 2025):
+            past = make_cohort(self.family, year, start_date=today - timedelta(days=700))
+            Cohort.objects.filter(pk=past.pk).update(finished=True)
+        # A self-paced edition: the self-paced card's own way in.  Dated
+        # older than the running cohort so the family's state stays the
+        # live one, not the self-paced-only one.
+        self_paced = make_cohort(self.family, 2023, start_date=today - timedelta(days=700))
+        Cohort.objects.filter(pk=self_paced.pk).update(
+            delivery_mode=DeliveryMode.SELF_PACED, finished=False
+        )
+        self.self_paced = Cohort.objects.get(pk=self_paced.pk)
+        self.campaign = RegistrationCampaign.objects.create(
+            slug="budget-course",
+            title=self.family.title,
+            current_course=self.cohort,
+        )
+        other = Course.objects.create(slug="budget-other", title="Budget Other")
+        other_cohort = make_cohort(other, 2026)
+        other_campaign = RegistrationCampaign.objects.create(
+            slug="budget-other", title=other.title, current_course=other_cohort
+        )
+        self.user = User.objects.create_user(username="budget-learner", email="budget@example.com")
+        Enrollment.objects.create(student=self.user, course=self.cohort)
+        CourseRegistration.objects.create(
+            campaign=self.campaign,
+            course=self.cohort,
+            user=self.user,
+            email=self.user.email,
+            email_normalized=self.user.email.lower(),
+            name="Budget Learner",
+            country="DE",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=True,
+            email_confirmation_confirmed_at=timezone.now(),
+        )
+        CourseRegistration.objects.create(
+            campaign=other_campaign,
+            course=other_cohort,
+            user=self.user,
+            email=self.user.email,
+            email_normalized=self.user.email.lower(),
+            name="Budget Learner",
+            country="DE",
+            role=CourseRegistration.Role.DATA_ENGINEER,
+            email_confirmed=False,
+        )
+        from courses.services.invite_links import invite_code_for
+
+        invite_code_for(self.user)
+        self.client.force_login(self.user)
+        self.url = reverse("course_family", args=[self.family.slug])
+
+    def _warm(self):
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+
+    def test_warm_signed_in_render_stays_within_budget(self):
+        self._warm()
+        with CaptureQueriesContext(connection) as captured, count_cache_calls() as calls:
+            response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        sql = [query["sql"] for query in captured.captured_queries]
+        viewer_reads = [
+            s
+            for s in sql
+            if 'FROM "courses_courseregistration"' in s or 'FROM "courses_enrollment"' in s
+        ]
+        # At most the two viewer snapshots (0 when the per-learner state value
+        # serves them warm); nothing else reads the member's own course rows on
+        # this page.
+        self.assertLessEqual(len(viewer_reads), 2, sql)
+        self.assertLessEqual(len(captured), self.SQL_BUDGET, sql)
+        self.assertLessEqual(calls.total, self.CACHE_BUDGET, calls)
+
+    def test_viewer_snapshot_costs_two_statements_once(self):
+        from core.request_cache import bind_request_memo, reset_request_memo
+
+        self._warm()
+        token = bind_request_memo()
+        try:
+            with CaptureQueriesContext(connection) as captured:
+                enrollments, registrations = viewer_snapshot(self.user)
+            self.assertLessEqual(len(captured), 2, [q["sql"] for q in captured.captured_queries])
+            self.assertTrue(enrollments)
+            self.assertTrue(registrations)
+            with CaptureQueriesContext(connection) as repeat:
+                viewer_snapshot(self.user)
+            self.assertEqual(len(repeat), 0, [q["sql"] for q in repeat.captured_queries])
+        finally:
+            reset_request_memo(token)
+
+    def test_edition_links_come_precomputed(self):
+        """The pills and rows render plain strings, not a ``{% url %}`` tag each."""
+
+        self._warm()
+        response = self.client.get(self.url)
+        self.assertEqual(response.status_code, 200)
+        for edition in response.context["family_course_state"].past_editions:
+            expected = f"/courses/{self.family.slug}/{edition.cohort.identifier}"
+            self.assertEqual(edition.cohort.cohort_page_url, expected)
+            self.assertContains(response, f'href="{expected}"')
+        self_paced_url = response.context["family_self_paced_url"]
+        self.assertEqual(
+            self_paced_url, f"/courses/{self.family.slug}/{self.self_paced.identifier}"
+        )
+        self.assertContains(response, f'href="{self_paced_url}"')
+
+    def test_precomputed_paths_match_the_urlconf(self):
+        """The f-string paths name the same routes the URLconf serves."""
+
+        from courses.views.course import _family_cohort_path
+
+        self.assertEqual(
+            _family_cohort_path(self.family.slug, self.cohort.identifier),
+            reverse("cohort", args=[self.family.slug, self.cohort.identifier]),
+        )
+
+    def test_no_per_row_reverses_remain_in_the_family_shell(self):
+        """The per-request shell renders no cohort ``{% url %}`` tags at all."""
+
+        for name in (
+            "course_family.html",
+            "_family_join_cards.html",
+            "_family_primary_action.html",
+        ):
+            source = (
+                Path(__file__).resolve().parents[2] / "courses" / "templates" / "courses" / name
+            ).read_text(encoding="utf-8")
+            self.assertNotIn("{% url 'cohort'", source, name)

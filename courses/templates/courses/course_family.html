@@ -168,9 +168,8 @@
                   I'm not why do I see it?").
                 {% endcomment %}
                 <div class="featured-actions family-card-actions">
-                  {% if self_paced_cohort %}
-                    {% url 'cohort' course_family.slug self_paced_cohort.identifier as self_paced_url %}
-                    {% include "core/_button.html" with href=self_paced_url label="Start the self-paced course" variant="secondary" %}
+                  {% if self_paced_cohort and family_self_paced_url %}
+                    {% include "core/_button.html" with href=family_self_paced_url label="Start the self-paced course" variant="secondary" %}
                   {% elif materials_on_platform and family_can_start_module %}
                     {% include "core/_button.html" with href=materials_url label="Start module 1" variant="secondary" %}
                   {% elif materials_on_platform %}
@@ -215,7 +214,7 @@
                 <li>
                   <a
                     class="filter-pill interactive-lift"
-                    href="{% url 'cohort' course_family.slug edition.cohort.identifier %}"
+                    href="{{ edition.cohort.cohort_page_url }}"
                     title="{{ edition.cohort.title }}, {{ edition.ended_words }}"
                   >{{ edition.year }}</a>
                 </li>
@@ -235,7 +234,7 @@
             {% if current_edition_row %}
               <article class="list-row family-edition-row family-edition-current">
                 <h3>
-                  <a href="{% url 'cohort' course_family.slug current_edition_row.cohort.identifier %}">{{ current_edition_row.cohort.title }}</a>
+                  <a href="{{ current_edition_row.cohort.cohort_page_url }}">{{ current_edition_row.cohort.title }}</a>
                 </h3>
                 <div class="family-edition-meta">
                   <span class="status-pill {{ current_edition_row.state_pill_class }}">{{ current_edition_row.state_words }}</span>
@@ -245,7 +244,7 @@
             {% for row in previous_edition_rows %}
               <article class="list-row family-edition-row">
                 <h3>
-                  <a href="{% url 'cohort' course_family.slug row.cohort.identifier %}">{{ row.cohort.title }}</a>
+                  <a href="{{ row.cohort.cohort_page_url }}">{{ row.cohort.title }}</a>
                 </h3>
               </article>
             {% endfor %}

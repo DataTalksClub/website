@@ -18,7 +18,7 @@
             <p class="checklist-item-description">{{ registration.email_normalized }} — Unconfirmed</p>
           </div>
           <div class="checklist-row-actions">
-            <form method="post" action="{% url 'registration_confirmation_resend' %}">
+            <form method="post" action="{{ registration_resend_url }}">
               {% csrf_token %}
               <input type="hidden" name="token" value="{{ registration.confirmation_management_token|default:'' }}">
               {% include "core/_button.html" with tag="button" type="submit" label="Resend confirmation" variant="secondary" compact=True only %}

@@ -108,6 +108,7 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         # keeps this request out of both page caches, so the view always sees it.
         remember_invite_visit(request, family_campaign(family))
     context = course_family_page_context(family, request.user, path=request.path)
+    _attach_family_cohort_paths(family, context)
     campaign = context["family_registration"].campaign
     if (
         campaign is not None
@@ -165,6 +166,51 @@ def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
         "courses/course_family.html",
         context,
     )
+
+
+def _family_cohort_path(family_slug: str, identifier) -> str:
+    """The canonical ``<family>/<identifier>`` cohort path, without the resolver.
+
+    The same shape the ``cohort`` route serves (and the cohort page's own
+    ``cohort_page_url`` uses): a plain string so the family landing's
+    per-row links render without a ``{% url %}`` pass each.
+    """
+
+    return f"/courses/{family_slug}/{identifier}"
+
+
+def _attach_family_cohort_paths(family, context: dict) -> None:
+    """Precompute the family landing's per-row cohort links as plain strings.
+
+    The past-editions pills, the current/previous edition rows and the
+    self-paced card each link to a cohort page; resolving the ``cohort``
+    route once per row on every signed-in render (the public body is cached,
+    this shell is not) is pure resolver overhead on top of an unchanged
+    path.  The cohorts come from the request's own fresh copy of the shared
+    public value, so annotating them never leaks into another request (the
+    same pattern the cohort page's ``cohort_page_url`` uses).
+    """
+
+    self_paced = context.get("self_paced_cohort")
+    context["family_self_paced_url"] = (
+        _family_cohort_path(family.slug, self_paced.identifier)
+        if self_paced is not None and getattr(self_paced, "identifier", None)
+        else ""
+    )
+    cohorts: list = []
+    state = context.get("family_course_state")
+    if state is not None:
+        cohorts.extend(getattr(edition, "cohort", None) for edition in (state.past_editions or ()))
+    current = context.get("current_edition_row")
+    if current is not None:
+        cohorts.append(getattr(current, "cohort", None))
+    cohorts.extend(
+        getattr(row, "cohort", None) for row in (context.get("previous_edition_rows") or ())
+    )
+    for cohort in cohorts:
+        identifier = getattr(cohort, "identifier", None)
+        if cohort is not None and identifier:
+            cohort.cohort_page_url = _family_cohort_path(family.slug, identifier)
 
 
 def _on_page_register_href(href: str, campaign_url: str) -> str:

@@ -14,7 +14,7 @@
       {% if checklist_complete %}
         <div class="checklist-ready-head">
           <h2 id="checklist-heading">You're ready to go</h2>
-          <form method="post" action="{% url 'dismiss_home_item' %}">
+          <form method="post" action="{{ dismiss_home_url }}">
             {% csrf_token %}
             <input type="hidden" name="key" value="getting_started_checklist">
             {% include "core/_button.html" with tag="button" type="submit" label="×" variant="text" classes="checklist-dismiss interactive-lift" aria_label="Dismiss the getting started checklist" %}
@@ -42,7 +42,7 @@
                 <div class="checklist-row-actions">
                   {% include "core/_button.html" with href=item.action_url label=item.action_label variant="primary" compact=True only %}
                   {% if item.skip_key %}
-                    <form method="post" action="{% url 'dismiss_home_item' %}">
+                    <form method="post" action="{{ dismiss_home_url }}">
                       {% csrf_token %}
                       <input type="hidden" name="key" value="{{ item.skip_key }}">
                       {% include "core/_button.html" with tag="button" type="submit" label="Skip" variant="text" classes="checklist-skip interactive-lift" aria_label="Skip: "|add:item.title %}

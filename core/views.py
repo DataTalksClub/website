@@ -158,6 +158,64 @@ HOME_STAGES: tuple[dict[str, str], ...] = (
 )
 
 
+#: Static member-home destinations, without the resolver.  The same shapes
+#: the named routes serve (``courses/...`` under ``/courses``, the account
+#: dismissal under ``/accounts``): plain strings so the signed-in home's
+#: per-card and per-form links render without a ``{% url %}`` pass each.
+#: ``test_home_static_paths_match_the_urlconf`` pins every one to its route.
+DISMISS_HOME_PATH = "/accounts/home/dismiss/"
+MEMBER_HOME_COURSE_LIST_PATH = "/courses"
+MEMBER_HOME_EVENTS_PATH = "/events"
+RESEND_CONFIRMATION_PATH = "/courses/register/resend-confirmation/"
+
+
+def _registration_campaign_path(campaign_slug: str) -> str:
+    return f"/courses/register/{campaign_slug}/"
+
+
+def _continue_self_paced_path(cohort_id: int) -> str:
+    return f"/courses/self-paced/continue/{cohort_id}/"
+
+
+def _self_paced_rollover_path(registration_id: int) -> str:
+    return f"/courses/self-paced/registration/{registration_id}/"
+
+
+def _attach_member_home_paths(context: dict) -> None:
+    """Precompute the member home's per-render links as plain strings.
+
+    The member context itself is cached per member, but the template renders
+    on every signed-in ``GET /``: resolving the same few routes again for
+    every finished card (next edition, continue self-paced), every
+    self-paced row (rollover) and every form (dismiss, resend, catalogue,
+    events) is pure resolver overhead on an unchanged path.  The cards are
+    this request's own objects (or shared-cached copies the context builder
+    hands out per request), so annotating them never leaks into another
+    request.
+    """
+
+    context["dismiss_home_url"] = DISMISS_HOME_PATH
+    context["member_home_course_list_url"] = MEMBER_HOME_COURSE_LIST_PATH
+    context["member_home_events_url"] = MEMBER_HOME_EVENTS_PATH
+    context["registration_resend_url"] = RESEND_CONFIRMATION_PATH
+    for card in context.get("finished_cards") or ():
+        campaign = getattr(card, "next_edition_campaign", None)
+        slug = getattr(campaign, "slug", "")
+        card.next_edition_url = _registration_campaign_path(slug) if slug else ""
+        cohort = getattr(card, "cohort", None)
+        card.continue_self_paced_url = (
+            _continue_self_paced_path(cohort.pk)
+            if getattr(card, "offers_self_paced", False) and cohort is not None
+            else ""
+        )
+    for card in context.get("your_courses_cards") or ():
+        self_paced = getattr(card, "self_paced", None)
+        registration_id = getattr(self_paced, "registration_id", None)
+        card.self_paced_rollover_url = (
+            _self_paced_rollover_path(registration_id) if registration_id else ""
+        )
+
+
 @require_safe
 def home(request: HttpRequest):
     if request.user.is_authenticated:
@@ -167,7 +225,9 @@ def home(request: HttpRequest):
         # (`core.middleware.ResponsePolicyMiddleware` already forces
         # `Cache-Control: private, no-store` on every credential-bearing
         # request, `/` included).
-        return render(request, "core/member_home.html", member_home_context(request))
+        context = member_home_context(request)
+        _attach_member_home_paths(context)
+        return render(request, "core/member_home.html", context)
     events_unavailable = False
     try:
         events = event_groups()
