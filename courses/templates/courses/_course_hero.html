@@ -5,6 +5,7 @@
     title / heading_id   the h1 (sr-only under a title card image)
     image_url            the campaign's title card, drawn instead of the h1
     lede                 one-line outcome under the h1
+    summary              the family's answer-first summary under the lede
     illustration_slug    the family's drawing beside the copy (family page)
     pills                edition and application rule, as plain .chip (no mono)
     count_line           "890 already registered for the 2027 cohort"
@@ -36,6 +37,9 @@
     {% endif %}
     {% if hero.lede %}
       <p class="course-hero-lede">{{ hero.lede }}</p>
+    {% endif %}
+    {% if hero.summary %}
+      <p class="course-hero-summary">{{ hero.summary }}</p>
     {% endif %}
     {% if hero.pills %}
       <div class="registration-hero-pills">

@@ -2342,6 +2342,7 @@ def _family_public_context(family: Course, today, page_path: str) -> dict:
             title=heading,
             heading_id="family-heading",
             lede=family_lede(family),
+            summary=family.hero_summary.strip(),
             illustration_slug=family.slug,
             state_title=course_state.hero_line if state_driven else "",
             state_line=state_line,

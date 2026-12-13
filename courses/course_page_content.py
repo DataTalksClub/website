@@ -620,6 +620,8 @@ class CourseHero:
     heading_id: str
     image_url: str = ""
     lede: str = ""
+    #: The family's answer-first summary (``Course.hero_summary``) under the lede.
+    summary: str = ""
     illustration_slug: str = ""
     pills: tuple[str, ...] = ()
     count_line: str = ""

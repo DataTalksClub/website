@@ -118,6 +118,16 @@ class Course(SourceProvenanceModel):
         validators=[validate_course_progression],
     )
     outcome = models.TextField(blank=True, default="")
+    hero_summary = models.TextField(
+        blank=True,
+        default="",
+        db_default="",
+        help_text=(
+            "Optional answer-first summary, one or two sentences, drawn under "
+            "the lede on the course family page. Curated in the database; "
+            "never synced from the course repository."
+        ),
+    )
     project_summary = models.TextField(
         blank=True,
         default="",

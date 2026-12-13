@@ -1792,3 +1792,41 @@ class SignedInFamilyBudgetTests(TestCase):
                 Path(__file__).resolve().parents[2] / "courses" / "templates" / "courses" / name
             ).read_text(encoding="utf-8")
             self.assertNotIn("{% url 'cohort'", source, name)
+
+
+class FamilyHeroSummaryTests(TestCase):
+    """``Course.hero_summary`` draws one answer-first paragraph under the lede."""
+
+    SUMMARY = (
+        "LLM Zoomcamp is a free 11-week course by Alexey Grigorev at DataTalks.Club "
+        "where you build an LLM application with vector search, agentic RAG, "
+        "evaluation and monitoring. Start self-paced today, certificate in the live cohort."
+    )
+
+    def test_summary_renders_under_the_lede_only_where_the_family_has_one(self) -> None:
+        llm = Course.objects.create(
+            slug="llm-zoomcamp",
+            title="LLM Zoomcamp",
+            outcome="Build, evaluate, and monitor production LLM applications.",
+            hero_summary=self.SUMMARY,
+        )
+        make_cohort(llm, 2026)
+        other = Course.objects.create(
+            slug="de-zoomcamp",
+            title="Data Engineering Zoomcamp",
+            outcome="Learn data engineering from scratch.",
+        )
+        make_cohort(other, 2026)
+
+        body = self.client.get(reverse("course_family", args=["llm-zoomcamp"])).content.decode()
+        lede_html = (
+            '<p class="course-hero-lede">'
+            "Build, evaluate, and monitor production LLM applications.</p>"
+        )
+        summary_html = f'<p class="course-hero-summary">{self.SUMMARY}</p>'
+        self.assertIn(summary_html, body)
+        self.assertLess(body.index(lede_html), body.index(summary_html))
+        self.assertLess(body.index(summary_html), body.index('class="registration-state'))
+
+        other_response = self.client.get(reverse("course_family", args=["de-zoomcamp"]))
+        self.assertNotContains(other_response, "course-hero-summary")
