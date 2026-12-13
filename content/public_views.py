@@ -66,7 +66,6 @@ from events.lifecycle import accepts_registrations
 from events.qna_links import render_native_qna_links
 from events.queries import (
     event_public_record,
-    event_series_public_detail,
     public_event_series_for_sitemap,
     published_event_records,
     speaker_titles_by_short,
@@ -87,6 +86,8 @@ from .event_page_values import (
     ended_event_page,
     ended_event_qna_link,
     event_page_parts,
+    event_series_page_data,
+    events_upcoming_hub_data,
     host_titles,
 )
 from .faq_data import faq_courses
@@ -106,8 +107,10 @@ from .pagination import (
     pagination_title,
     public_page_url,
 )
-from .person_content import person_view
-from .person_social import person_card_role, render_person_social_card, social_public_path
+from .person_social import (
+    shared_person_social_card,
+    social_public_path,
+)
 from .podcast_content import (
     PlatformLink,
     detail_episode,
@@ -627,22 +630,34 @@ def _render_events(
     groups: EventGroups | None = None,
 ) -> HttpResponse:
     prefetch_public_stamps()
-    if groups is None:
-        groups = event_groups()
-    upcoming_groups = groups.upcoming_groups or event_date_groups(list(groups.upcoming))
     if past:
+        if groups is None:
+            groups = event_groups()
         assert pagination is not None
         timeline_groups = event_date_groups(_with_episodes(pagination.items), descending=True)
         canonical_path = pagination.canonical_path
         title = pagination_title("Past events", pagination.page_number)
         extra_context = _pagination_context(pagination)
         count = pagination.total_items
+        upcoming_events_ctx = groups.upcoming
+        recent_events_ctx = groups.recent
+        sponsors_ctx: tuple[Any, ...] = ()
     else:
-        timeline_groups = upcoming_groups
+        if groups is None:
+            hub = events_upcoming_hub_data()
+            upcoming_events_ctx = hub["upcoming"]
+            recent_events_ctx = ()
+            timeline_groups = hub["upcoming_groups"]
+            sponsors_ctx = hub["events_hub_sponsors"]
+        else:
+            upcoming_events_ctx = groups.upcoming
+            recent_events_ctx = groups.recent
+            timeline_groups = groups.upcoming_groups or event_date_groups(list(groups.upcoming))
+            sponsors_ctx = public_events_hub_sponsors()
         canonical_path = "/events"
         title = "Events — DataTalks.Club"
         extra_context = {}
-        count = len(groups.upcoming)
+        count = len(upcoming_events_ctx)
 
     response = _render(
         request,
@@ -655,15 +670,15 @@ def _render_events(
             "and AI."
         ),
         context={
-            "upcoming_events": groups.upcoming,
-            "recent_events": groups.recent,
+            "upcoming_events": upcoming_events_ctx,
+            "recent_events": recent_events_ctx,
             "timeline_groups": timeline_groups,
             "event_mode": "past" if past else "upcoming",
             "is_past_events": past,
             "upcoming_path": "/events",
             "past_path": "/events/past",
             "count": count,
-            "events_hub_sponsors": () if past else public_events_hub_sponsors(),
+            "events_hub_sponsors": sponsors_ctx,
             **extra_context,
         },
     )
@@ -722,10 +737,13 @@ def _series_course(series) -> dict[str, str] | None:
 
 @_public_event_route
 def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
-    resolved = event_series_public_detail(slug)
-    if resolved is None:
+    prefetch_public_stamps()
+    data = event_series_page_data(slug)
+    if data is None:
         raise Http404("Event series not found.")
-    series, raw_records = resolved
+    series = data["series"]
+    raw_records = data["raw_records"]
+    episodes_by_id = data["episodes_by_id"]
 
     current = timezone.now()
     if timezone.is_naive(current):
@@ -738,13 +756,17 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
     past.sort(key=lambda item: (item["starts_at_value"], item["title"].casefold()), reverse=True)
 
     upcoming_groups = event_date_groups(upcoming, now=current) if upcoming else ()
-    past_groups = (
-        event_date_groups(_with_episodes(past), descending=True, now=current) if past else ()
-    )
+    if past:
+        past_with_episodes = [
+            {**event, "episode": episodes_by_id.get(str(event.get("identity_id", "")))}
+            for event in past
+        ]
+        past_groups = event_date_groups(past_with_episodes, descending=True, now=current)
+    else:
+        past_groups = ()
 
     canonical_path = f"/events/series/{series.slug}"
-    social_card = social_subjects.series_card_from_series(series, raw_records)
-    seo_description = _series_seo_description(series, len(raw_records))
+    seo_description = data["seo_description"]
 
     # The shared registration modal: a signed-out visitor gets the social
     # logins and the email form (the page stays free of CSRF cookies, the
@@ -766,50 +788,6 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
             outcome=request.GET.get("registered", ""),
         )
 
-    sub_events = []
-    for item in decorated:
-        sub_event: dict[str, Any] = {
-            "@type": "Event",
-            "name": item["title"],
-            "startDate": item["starts_at"],
-            "url": _canonical(item["public_path"]),
-            "eventAttendanceMode": "https://schema.org/OnlineEventAttendanceMode",
-        }
-        if item.get("ends_at"):
-            sub_event["endDate"] = item["ends_at"]
-        sub_events.append(sub_event)
-
-    structured_data = _json_ld(
-        {
-            "@type": "EventSeries",
-            "name": series.name,
-            "url": _canonical(canonical_path),
-            "description": seo_description,
-            "organizer": {
-                "@type": "Organization",
-                "name": "DataTalks.Club",
-                "url": _canonical("/"),
-            },
-            "subEvent": sub_events,
-        },
-        trail(("Events", "/events"), (series.name, canonical_path)),
-    )
-
-    schedule_label = ""
-    if series.cadence == "weekly" and series.day_of_week is not None and series.start_time:
-        schedule_label = (
-            f"Weekly on {series.get_day_of_week_display()} at "
-            f"{series.start_time.strftime('%H:%M')} {series.timezone}"
-        )
-    elif decorated:
-        noun = "session" if len(decorated) == 1 else "sessions"
-        first_date = decorated[0]["display_date"]
-        last_date = decorated[-1]["display_date"]
-        if len(decorated) == 1 or first_date == last_date:
-            schedule_label = f"{len(decorated)} {noun} · {first_date}"
-        else:
-            schedule_label = f"{len(decorated)} {noun} · {first_date} – {last_date}"
-
     response = _render(
         request,
         "public/event_series.html",
@@ -818,11 +796,11 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
         description=seo_description,
         context={
             "series": series,
-            "series_course": _series_course(series),
+            "series_course": data["series_course"],
             "series_login_providers": series_login_providers,
             "series_register_form": series_register_form,
             "series_register_outcome": request.GET.get("registered", ""),
-            "schedule_label": schedule_label,
+            "schedule_label": data["schedule_label"],
             "upcoming_groups": upcoming_groups,
             "past_groups": past_groups,
             "upcoming_count": len(upcoming),
@@ -830,8 +808,8 @@ def event_series_detail(request: HttpRequest, slug: str) -> HttpResponse:
             "total_count": len(decorated),
             "next_upcoming_event": upcoming[0] if upcoming else None,
             "is_noindex": series.is_hidden,
-            "og_image_url": social_subjects.og_image_url("series", series.slug, social_card),
-            "structured_data": structured_data,
+            "og_image_url": data["og_image_url"],
+            "structured_data": data["structured_data"],
         },
     )
     if series.is_hidden:
@@ -2763,16 +2741,9 @@ def _truncate_meta_description(text: str, max_length: int = 160) -> str:
 def person_social_image(request: HttpRequest, slug: str) -> HttpResponse:
     """Serve the designed 1200 x 630 social card for one public profile."""
 
-    person = catalogue.person(slug)
-    if person is None:
+    payload = shared_person_social_card(slug, _person_portrait_bytes)
+    if payload is None:
         raise Http404
-    profile = person_view(person)
-    portrait = _person_portrait_bytes(person)
-    payload = render_person_social_card(
-        name=person["title"],
-        role=person_card_role(person, profile.roles),
-        portrait=portrait,
-    )
     response = HttpResponse(payload, content_type="image/png")
     response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
     return response

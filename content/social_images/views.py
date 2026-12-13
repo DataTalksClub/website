@@ -22,8 +22,8 @@ from django.http import (
 
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 
-from .store import get_or_render
-from .subjects import KINDS, card_for, image_path
+from .store import get_or_render, get_stored_by_digest
+from .subjects import KINDS, card_for, image_path, shared_card_digest
 
 #: A digest URL names immutable bytes; browsers and the edge may keep them a year.
 IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable"
@@ -48,18 +48,24 @@ def _card(kind: str, key: str):
 def social_redirect(request: HttpRequest, kind: str, key: str) -> HttpResponse:
     if request.method not in {"GET", "HEAD"}:
         return HttpResponseNotAllowed(("GET", "HEAD"))
-    card = _card(kind, key)
-    return _redirect(image_path(kind, key, card.digest()))
+    current = shared_card_digest(kind, key)
+    if current is None:
+        raise Http404
+    return _redirect(image_path(kind, key, current))
 
 
 def social_image(request: HttpRequest, kind: str, key: str, digest: str) -> HttpResponse:
     if request.method not in {"GET", "HEAD"}:
         return HttpResponseNotAllowed(("GET", "HEAD"))
-    card = _card(kind, key)
-    current = card.digest()
+    current = shared_card_digest(kind, key)
+    if current is None:
+        raise Http404
     if digest != current:
         return _redirect(image_path(kind, key, current))
-    stored = get_or_render(kind, key, card)
+    stored = get_stored_by_digest(digest)
+    if stored is None:
+        card = _card(kind, key)
+        stored = get_or_render(kind, key, card)
     response = HttpResponse(stored.png, content_type="image/png")
     response["Cache-Control"] = IMMUTABLE_CACHE_CONTROL
     response["Content-Length"] = str(len(stored.png))

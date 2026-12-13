@@ -830,3 +830,70 @@ class WorkerRegenerationAndFallbackTests(_ReferenceData):
                 self.assertEqual(image.status_code, 200)
                 self.assertIn("render;dur=0", image["Server-Timing"])
             draw.assert_not_called()
+
+
+class SocialImageCachingTests(_ReferenceData):
+    def test_person_social_card_skips_person_view_and_caches_png_bytes(self) -> None:
+        from django.test import override_settings
+
+        person = next(item for item in catalogue.people() if item.get("slug"))
+        path = f"/people/{person['slug']}/social.png"
+
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            page_cache.reset_page_cache_state()
+            with patch(
+                "content.person_content.person_view",
+                side_effect=AssertionError("person_view must not be called for social PNG"),
+            ):
+                first = self.client.get(path)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(first["Content-Type"], "image/png")
+            self.assertEqual(_size(first.content), (1200, 630))
+
+            with (
+                patch(
+                    "content.person_social.render_person_social_card",
+                    side_effect=AssertionError("warm person social card must hit shared cache"),
+                ),
+                patch(
+                    "content.catalogue.person",
+                    side_effect=AssertionError("warm person social card must not scan catalogue"),
+                ),
+            ):
+                second = self.client.get(path)
+            self.assertEqual(second.status_code, 200)
+            self.assertEqual(second.content, first.content)
+
+    def test_podcast_social_card_skips_wiki_topics_and_caches_digest_and_png(self) -> None:
+        from django.test import override_settings
+
+        record = next(item for item in catalogue.podcasts() if item.get("slug"))
+        slug = str(record["slug"])
+        with patch(
+            "content.podcast_hub.hub_episode",
+            side_effect=AssertionError("episode_card_from_record must not call hub_episode"),
+        ):
+            card = subjects.episode_card_from_record(dict(record))
+        digest = card.digest()
+        path = f"/podcast/{slug}/social/{digest}.png"
+
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            page_cache.reset_page_cache_state()
+            first = self.client.get(path)
+            self.assertEqual(first.status_code, 200)
+            self.assertEqual(_size(first.content), (1200, 630))
+
+            with (
+                patch(
+                    "content.social_images.subjects.card_for",
+                    side_effect=AssertionError("warm social image must not rebuild card"),
+                ),
+                patch(
+                    "content.social_images.store.render_png",
+                    side_effect=AssertionError("warm social image must not re-render"),
+                ),
+            ):
+                second = self.client.get(path)
+            self.assertEqual(second.status_code, 200)
+            self.assertEqual(second.content, first.content)
+            self.assertIn("render;dur=0,", second["Server-Timing"])

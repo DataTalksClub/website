@@ -202,15 +202,16 @@ def _event_record(key: str) -> dict[str, Any] | None:
 def episode_card_from_record(record: dict[str, Any]) -> SocialCard:
     """The card of a published podcast episode record (``catalogue.podcast``)."""
 
-    from content.podcast_hub import hub_episode
+    from content import catalogue
+    from content.podcast_content import episode_view
 
-    item = hub_episode(dict(record))
-    episode = item.episode
+    by_slug, by_path, _ = catalogue.raw_people_indexes()
+    episode = episode_view(dict(record), people_by_slug=by_slug, include_transcript=False)
     return SocialCard(
         kind="podcast",
         chip="podcast",
         title=art_headline(episode.title),
-        people=people(item.people),
+        people=people(episode.guests, people_by_slug=by_slug, people_by_path=by_path),
         date_line=f"DataTalks.Club · S{episode.season} E{episode.episode}",
     )
 
@@ -381,7 +382,13 @@ def series_card_from_series(series: Any, events: Iterable[Mapping[str, Any]]) ->
             seen_speakers.add(identity)
             unique_speakers.append(speaker)
 
-    faces = people(unique_speakers)
+    if unique_speakers:
+        from content import catalogue
+
+        by_slug, by_path, _ = catalogue.raw_people_indexes()
+        faces = people(unique_speakers, people_by_slug=by_slug, people_by_path=by_path)
+    else:
+        faces = ()
     if len(faces) == 1:
         subtitle = f"with {faces[0].name}"
     elif len(faces) > 3:
@@ -495,6 +502,50 @@ def all_subjects() -> Iterable[tuple[str, str]]:
     for record in catalogue.articles():
         if record.get("slug") and article_uses_in_app_social_card(record):
             yield "article", str(record["slug"])
+
+
+def shared_card_digest(kind: str, key: str) -> str | None:
+    """The current card digest of ``(kind, key)`` from the shared cache, or ``None``.
+
+    Caches the digest under the subject's invalidation families so repeat image
+    requests and redirects do not re-load the full catalogue or event index just
+    to verify whether a digest URL is still current.
+    """
+
+    if kind not in KINDS:
+        return None
+    if kind == "page":
+        card = page_card(key)
+        return card.digest() if card is not None else None
+
+    from core.page_cache import CONTENT_FAMILY, COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
+    from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+
+    if kind in {"event", "series"}:
+        families: tuple[str, ...] = (EVENTS_FAMILY, CONTENT_FAMILY)
+    elif kind == "course":
+        families = (COURSE_CATALOGUE_FAMILY, CONTENT_FAMILY)
+    else:
+        families = (CONTENT_FAMILY,)
+
+    bucket = timezone.localdate().isoformat() if kind == "course" else ""
+
+    def build() -> str:
+        from content.public_prefetch import prefetch_public_stamps
+
+        prefetch_public_stamps()
+        card = card_for(kind, key)
+        return card.digest() if card is not None else ""
+
+    digest = shared_public_value(
+        "social-card-digest",
+        build,
+        parts=(kind, key),
+        bucket=bucket,
+        families=families,
+        ttl=CONTENT_VALUE_TTL_SECONDS,
+    )
+    return digest or None
 
 
 def og_image_url(kind: str, key: str, card: SocialCard | None = None) -> str:

@@ -152,3 +152,71 @@ class ContentEventsPublicBudgetTests(TestCase):
         self.assertLessEqual(len(second), len(first))
         # Second call in the same request hits the per-request memo: no new SQL.
         self.assertLessEqual(len(second), 1)
+
+    def test_events_upcoming_uses_upcoming_only_hub_data_without_full_archive(self) -> None:
+        from django.test import override_settings
+
+        from core import page_cache
+
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            page_cache.reset_page_cache_state()
+            _drop_process_caches()
+            with mock.patch(
+                "content.public_views.event_groups",
+                side_effect=AssertionError("/events must not call event_groups()"),
+            ):
+                first = self.client.get("/events")
+            self.assertEqual(first.status_code, 200)
+
+            _drop_process_caches()
+            with mock.patch(
+                "content.event_content.upcoming_events",
+                side_effect=AssertionError("warm /events must hit shared upcoming-hub cache"),
+            ):
+                second = self.client.get("/events")
+            self.assertEqual(second.status_code, 200)
+
+    def test_event_series_detail_prefetches_stamps_and_caches_series_data(self) -> None:
+        from datetime import UTC, datetime
+
+        from community_base.events.models import Event, EventSeries
+        from django.test import override_settings
+
+        from core import page_cache
+        from core.ttl_cache import prefetch_shared_entries
+
+        series = EventSeries.objects.create(
+            name="Budget Series",
+            slug="budget-series",
+            cadence="none",
+            is_active=True,
+        )
+        Event.objects.create(
+            public_id=9491,
+            slug="budget-session-1",
+            title="Budget Session 1",
+            start_datetime=datetime(2027, 1, 14, 17, 0, tzinfo=UTC),
+            status="upcoming",
+            event_series=series,
+            series_position=1,
+        )
+
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            page_cache.reset_page_cache_state()
+            _drop_process_caches()
+            with mock.patch(
+                "core.ttl_cache.prefetch_shared_entries",
+                wraps=prefetch_shared_entries,
+            ) as spy:
+                first = self.client.get("/events/series/budget-series")
+            self.assertEqual(first.status_code, 200)
+            self.assertTrue(spy.called)
+            self.assertGreaterEqual(max(len(call.args[0]) for call in spy.call_args_list), 4)
+
+            _drop_process_caches()
+            with mock.patch(
+                "events.queries.event_series_public_detail",
+                side_effect=AssertionError("warm series page must hit shared cache"),
+            ):
+                second = self.client.get("/events/series/budget-series")
+            self.assertEqual(second.status_code, 200)

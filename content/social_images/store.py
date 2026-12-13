@@ -30,15 +30,64 @@ class StoredImage:
     created: bool
 
 
-def get_or_render(kind: str, key: str, card: SocialCard) -> StoredImage:
-    """The stored picture of ``card``, rendering and storing it on first use."""
+_PNG_CACHE_PREFIX = "social-image:v1"
+
+
+def _png_cache_key(digest: str) -> str:
+    return f"{_PNG_CACHE_PREFIX}:{digest}"
+
+
+def _png_cache_backend():
+    from django.conf import settings
+
+    if not getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False):
+        return None
+    from core.page_cache import _backend
+
+    return _backend()
+
+
+def _cache_stored_png(digest: str, png: bytes, render_ms: int) -> None:
+    backend = _png_cache_backend()
+    if backend is None:
+        return
+    from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS
+
+    try:
+        backend.set(_png_cache_key(digest), (png, render_ms), CONTENT_VALUE_TTL_SECONDS)
+    except Exception:
+        logger.debug("social image cache write failed for digest %s", digest, exc_info=True)
+
+
+def get_stored_by_digest(digest: str) -> StoredImage | None:
+    """Return an already-stored picture for ``digest`` from cache or DB, else ``None``."""
+
+    backend = _png_cache_backend()
+    if backend is not None:
+        try:
+            cached = backend.get(_png_cache_key(digest))
+        except Exception:
+            cached = None
+        if isinstance(cached, tuple) and len(cached) == 2 and isinstance(cached[0], bytes):
+            return StoredImage(cached[0], digest, int(cached[1]), created=False)
 
     from content.models import SocialImage
 
-    digest = card.digest()
     row = SocialImage.objects.filter(digest=digest).only("image", "render_ms").first()
-    if row is not None:
-        return StoredImage(bytes(row.image), digest, row.render_ms, created=False)
+    if row is None:
+        return None
+    png = bytes(row.image)
+    _cache_stored_png(digest, png, row.render_ms)
+    return StoredImage(png, digest, row.render_ms, created=False)
+
+
+def get_or_render(kind: str, key: str, card: SocialCard) -> StoredImage:
+    """The stored picture of ``card``, rendering and storing it on first use."""
+
+    digest = card.digest()
+    stored = get_stored_by_digest(digest)
+    if stored is not None:
+        return stored
     return _store(kind, key, card, digest)
 
 
@@ -67,6 +116,7 @@ def _store(kind: str, key: str, card: SocialCard, digest: str) -> StoredImage:
     except IntegrityError:
         # A concurrent first request stored the same digest; its bytes are equal.
         logger.info("social image %s:%s stored concurrently", kind, key)
+    _cache_stored_png(digest, rendered.png, rendered.render_ms)
     logger.info(
         "social image rendered",
         extra={"kind": kind, "key": key, "digest": digest, "render_ms": rendered.render_ms},
@@ -80,7 +130,19 @@ def regenerate(kind: str, key: str) -> StoredImage | None:
     from content.models import SocialImage
 
     card = card_for(kind, key)
+    old_digests = list(
+        SocialImage.objects.filter(subject_kind=kind, subject_key=key).values_list(
+            "digest", flat=True
+        )
+    )
     SocialImage.objects.filter(subject_kind=kind, subject_key=key).delete()
+    backend = _png_cache_backend()
+    if backend is not None:
+        for old_digest in old_digests:
+            try:
+                backend.delete(_png_cache_key(old_digest))
+            except Exception:
+                pass
     if card is None:
         return None
     return _store(kind, key, card, card.digest())
