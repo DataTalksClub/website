@@ -18,6 +18,7 @@ stuck jobs at most hourly, gap and staleness alerts at most daily.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from datetime import timedelta
 
 from django.conf import settings
@@ -336,3 +337,59 @@ def send_transactional_test_alert(now=None) -> object:
         {"drill": 1},
         period=now.strftime("transactional-test-%Y%m%d%H%M%S"),
     )
+
+
+# -- Dead transactional delivery listing (Relay WAF edge-block follow-up) --
+# Intake d44bb080: the Relay CloudFront per-IP rate limit answers bare HTTP
+# 403 above 300 requests per 5 minutes; community-base marks that
+# relay_http_error non-retryable, so the affected transactional deliveries go
+# DEAD instead of retrying.  The WAF exemption lives in aws-infra (not this
+# repo); the website-side follow-up lists the dead rows by id only -- never
+# recipient addresses -- so the owner can approve a resend.  Listing never
+# resends: a resend is a new audited delivery (community-base mail resend
+# API) and happens only after explicit owner approval.
+def list_dead_transactional_deliveries(
+    *,
+    since,
+    until,
+    reasons: Iterable[str] | None = None,
+    limit: int = 1000,
+) -> list[dict[str, str]]:
+    """Dead transactional deliveries in ``[since, until)``, ids only, no PII.
+
+    Only rows with a Relay transport/rejection ``reason_code`` (default
+    ``TRANSACTIONAL_DEAD_REASONS``) count; the ops-alert channel itself is
+    excluded like in :func:`transactional_problems`, so a dead alert never
+    shows up as learner mail still owed.  Each entry carries the delivery
+    id, purpose, reason code and timestamps -- never the recipient address.
+    """
+
+    from community_base.mail.models import EmailDelivery
+
+    if since is None or until is None or since >= until:
+        raise ValueError("since must be before until")
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("limit must be a positive integer")
+    wanted = sorted(TRANSACTIONAL_DEAD_REASONS if reasons is None else reasons)
+    if not wanted or any(not isinstance(reason, str) or not reason for reason in wanted):
+        raise ValueError("reasons must be non-empty reason codes")
+    rows = (
+        EmailDelivery.objects.filter(
+            state=EmailDelivery.State.DEAD,
+            reason_code__in=wanted,
+            updated_at__gte=since,
+            updated_at__lt=until,
+        )
+        .exclude(purpose=PURPOSE_OPS_ALERT)
+        .order_by("updated_at", "id")[:limit]
+    )
+    return [
+        {
+            "id": str(row.id),
+            "purpose": row.purpose,
+            "reason_code": row.reason_code,
+            "created_at": row.created_at.isoformat(),
+            "updated_at": row.updated_at.isoformat(),
+        }
+        for row in rows
+    ]

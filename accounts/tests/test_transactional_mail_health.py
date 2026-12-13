@@ -7,6 +7,7 @@ flood, never to a person's mailbox.  Drills are labelled and ops-only.
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import timedelta
 from io import StringIO
@@ -222,3 +223,89 @@ class TransactionalMailHealthTests(TestCase):
         self.assertEqual(health.transactional_problems(), {})
         self.assertEqual(health.check_and_alert_transactional(), {})
         self.assertFalse(self.ops_alerts().exists())
+
+
+class DeadDeliveryListingTests(TestCase):
+    """AC2 (intake d44bb080): list dead edge-block rows by id, never addresses."""
+
+    def test_lists_ids_in_window_without_personal_data(self):
+        now = timezone.now()
+        since = now - timedelta(days=2)
+        until = now + timedelta(hours=1)
+        target = make_dead_delivery("relay_http_error", purpose="course-registration-confirmation")
+        EmailDelivery.objects.filter(pk=target.pk).update(updated_at=now - timedelta(hours=1))
+        other = make_dead_delivery("relay_mail_rejected", purpose="course-registered")
+        EmailDelivery.objects.filter(pk=other.pk).update(updated_at=now - timedelta(hours=2))
+
+        deliveries = health.list_dead_transactional_deliveries(since=since, until=until)
+
+        ids = {row["id"] for row in deliveries}
+        self.assertEqual(ids, {str(target.pk), str(other.pk)})
+        for row in deliveries:
+            self.assertEqual(
+                set(row),
+                {"id", "purpose", "reason_code", "created_at", "updated_at"},
+            )
+        self.assertNotIn("learner@example.invalid", json.dumps(deliveries))
+
+    def test_excludes_ops_alerts_outside_reasons_and_outside_window(self):
+        now = timezone.now()
+        since = now - timedelta(days=2)
+        until = now + timedelta(hours=1)
+        ops = EmailDelivery.objects.create(
+            idempotency_key=f"ops-{uuid.uuid4().hex}",
+            purpose=health.PURPOSE_OPS_ALERT,
+            category="",
+            template_key=health.PURPOSE_OPS_ALERT,
+            template_version=1,
+            recipient_email=OPS,
+            context_hash="h",
+            context_data={},
+            state=EmailDelivery.State.DEAD,
+            reason_code="relay_http_error",
+        )
+        EmailDelivery.objects.filter(pk=ops.pk).update(updated_at=now - timedelta(hours=1))
+        pending = make_dead_delivery("relay_http_error")
+        EmailDelivery.objects.filter(pk=pending.pk).update(
+            state=EmailDelivery.State.PENDING, updated_at=now - timedelta(hours=1)
+        )
+        stale = make_dead_delivery("relay_http_error")
+        EmailDelivery.objects.filter(pk=stale.pk).update(updated_at=since - timedelta(hours=1))
+
+        deliveries = health.list_dead_transactional_deliveries(since=since, until=until)
+
+        self.assertEqual(deliveries, [])
+
+    def test_reason_filter_and_command_output_carry_no_addresses(self):
+        now = timezone.now()
+        since = now - timedelta(days=2)
+        until = now + timedelta(hours=1)
+        target = make_dead_delivery("relay_http_error")
+        EmailDelivery.objects.filter(pk=target.pk).update(updated_at=now - timedelta(hours=1))
+        rejected = make_dead_delivery("relay_mail_rejected")
+        EmailDelivery.objects.filter(pk=rejected.pk).update(updated_at=now - timedelta(hours=1))
+
+        filtered = health.list_dead_transactional_deliveries(
+            since=since, until=until, reasons=["relay_http_error"]
+        )
+        self.assertEqual([row["id"] for row in filtered], [str(target.pk)])
+
+        output = StringIO()
+        call_command(
+            "transactional_dead_deliveries",
+            f"--since={since.isoformat()}",
+            f"--until={until.isoformat()}",
+            "--reason=relay_http_error",
+            stdout=output,
+        )
+        payload = json.loads(output.getvalue())
+        self.assertEqual(payload["count"], 1)
+        self.assertEqual(payload["deliveries"][0]["id"], str(target.pk))
+        self.assertNotIn("learner@example.invalid", output.getvalue())
+
+    def test_rejects_an_empty_or_inverted_window(self):
+        now = timezone.now()
+        with self.assertRaises(ValueError):
+            health.list_dead_transactional_deliveries(since=now, until=now)
+        with self.assertRaises(ValueError):
+            health.list_dead_transactional_deliveries(since=now, until=now - timedelta(hours=1))

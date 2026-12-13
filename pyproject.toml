@@ -388,6 +388,7 @@ module = [
     "accounts.services.newsletter_sync_health",
     "accounts.management.commands.newsletter_reconcile",
     "accounts.management.commands.newsletter_sync_health",
+    "accounts.management.commands.transactional_dead_deliveries",
     "accounts.tests.test_newsletter_reconcile",
     "accounts.services.course_interest",
     "accounts.services.newsletter_relay",
