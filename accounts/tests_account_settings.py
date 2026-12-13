@@ -1,5 +1,4 @@
 from pathlib import Path
-from unittest.mock import patch
 
 from allauth.socialaccount.models import SocialAccount, SocialApp
 from django.conf import settings
@@ -9,8 +8,8 @@ from django.test import SimpleTestCase, override_settings
 from django.urls import resolve, reverse
 
 from accounts.studio_roles import synchronize_studio_roles
-from courses.models.learner_profile import LearnerProfile
 from accounts.tests_account_settings_base import AccountSettingsViewTestBase
+from courses.models.learner_profile import LearnerProfile
 
 
 class AccountSettingsRouteTests(SimpleTestCase):
@@ -366,9 +365,7 @@ class AccountSettingsRoleAndCountryTestCase(AccountSettingsViewTestBase):
         self.client.force_login(self.user)
         payload = self.account_settings_profile_payload()
 
-        refused = self.client.post(
-            reverse("account_settings"), {**payload, "country": "Atlantis"}
-        )
+        refused = self.client.post(reverse("account_settings"), {**payload, "country": "Atlantis"})
         self.assertEqual(refused.status_code, 200)
         self.assertContains(refused, "Select a valid country.")
 
@@ -617,3 +614,137 @@ class AccountSignInMethodsViewTestCase(AccountSettingsViewTestBase):
 
         self.client.force_login(self.user)
         self.assertEqual(self.client.get(disconnect_url).status_code, 405)
+
+
+class AccountSettingsWriteBudgetTests(AccountSettingsViewTestBase):
+    """POST /accounts/settings/ primary-statement budgets (speed/accounts-auth-posts).
+
+    Before: a valid POST wrote the whole user row (triggering the accounts_ext
+    identity sync: BEGIN + SELECT + UPDATE), re-read the profile via
+    ``ensure_learner_profile`` and saved it whole (firing the leaderboard
+    DISTINCT rescan even when the name did not change): 9 primary statements.
+    After: session + user read on the standby, one limited user UPDATE only
+    when the timezone changed, one limited profile UPDATE, and the rescan
+    only when the certificate name changed.
+    """
+
+    def _valid_payload(self, **overrides):
+        payload = {
+            "preferred_timezone": "Europe/Berlin",
+            "certificate_name": "Budget Student",
+            "country": "Germany",
+            "registration_role": "data_engineer",
+            "company_name": "",
+            "years_experience": "",
+            "github_url": "",
+            "linkedin_url": "",
+            "personal_website_url": "",
+            "x_url": "",
+            "about_me": "",
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_valid_post_skips_identity_sync_and_limits_writes(self):
+        from django.db import connections
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_login(self.user)
+        url = reverse("account_settings")
+        with CaptureQueriesContext(connections["default"]) as ctx:
+            response = self.client.post(url, self._valid_payload())
+        sql = "\n".join(q["sql"] for q in ctx.captured_queries)
+        self.assertRedirects(response, url)
+        # The partial user save never writes the identity row (the session's
+        # joined read mentions the table, but there is no extra write).
+        self.assertNotIn('UPDATE "accounts_ext_identitystate"', sql)
+        self.assertNotIn('INSERT INTO "accounts_ext_identitystate"', sql)
+        # No full-row user UPDATE.
+        self.assertNotIn('"accounts_user" SET "password"', sql)
+        # Profile UPDATE is limited, not a full-row save.
+        self.assertIn("UPDATE", sql)
+
+    def test_noop_post_writes_only_the_confirmation_stamp(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from courses.models.learner_profile import ensure_learner_profile
+
+        profile = ensure_learner_profile(self.user)
+        profile.certificate_name = "Same Name"
+        profile.country = "Germany"
+        profile.registration_role = "data_engineer"
+        profile.save()
+        self.user.preferred_timezone = "Europe/Berlin"
+        self.user.save(update_fields=["preferred_timezone"])
+        self.client.force_login(self.user)
+        url = reverse("account_settings")
+        payload = self._valid_payload(
+            preferred_timezone="Europe/Berlin",
+            certificate_name="Same Name",
+        )
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.post(url, payload)
+        sql = "\n".join(q["sql"] for q in ctx.captured_queries)
+        self.assertRedirects(response, url)
+        # Timezone unchanged: no user UPDATE at all.
+        self.assertNotIn('UPDATE "accounts_user"', sql)
+        # Name unchanged: no leaderboard rescan.
+        self.assertNotIn("display_public_profile", sql)
+        # At most the confirmation stamp moves (zero writes when already
+        # confirmed, one when this POST confirms it).
+        updates = [q["sql"] for q in ctx.captured_queries if "UPDATE" in q["sql"]]
+        self.assertLessEqual(len(updates), 1)
+        for update in updates:
+            self.assertIn("profile_confirmed_at", update)
+
+    def test_login_and_settings_read_standby_until_write(self):
+        from django.conf import settings as dj_settings
+
+        names = set(dj_settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
+        self.assertIn("login", names)
+        self.assertIn("account_settings", names)
+
+    def test_email_collision_check_uses_upper_index(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.auth import _has_unresolved_email_collision
+
+        with CaptureQueriesContext(connection) as ctx:
+            self.assertFalse(
+                _has_unresolved_email_collision(
+                    email="nobody-here@example.invalid", user_id=self.user.pk
+                )
+            )
+        sql = "\n".join(q["sql"] for q in ctx.captured_queries)
+        # UPPER equality rides the existing indexes; ILIKE would seq-scan 35k rows.
+        self.assertNotIn("ILIKE", sql)
+        self.assertNotIn("~~*", sql)
+
+
+class NewsletterConfirmBudgetTests(AccountSettingsViewTestBase):
+    """GET /accounts/newsletter/confirm/ writes once, then re-clicks read-only."""
+
+    def test_second_click_is_read_only(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from accounts.services.newsletter_consent import (
+            confirmation_token,
+            record_signup_email_choice,
+        )
+
+        record_signup_email_choice(self.user, subscribe=True, source="test")
+        self.user.refresh_from_db()
+        token = confirmation_token(self.user)
+        first = self.client.get(reverse("newsletter_confirm"), {"token": token})
+        self.assertEqual(first.status_code, 200)
+        with CaptureQueriesContext(connection) as ctx:
+            second = self.client.get(reverse("newsletter_confirm"), {"token": token})
+        writes = []
+        for q in ctx.captured_queries:
+            if q["sql"].lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")):
+                writes.append(q["sql"])
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(writes, [])

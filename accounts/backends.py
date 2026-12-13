@@ -107,7 +107,17 @@ class DurableAccountBackend(AuthenticationBackend):
         return tuple(matches)
 
     def _authenticate_by_username(self, username, password, *, request):
-        candidates = tuple(self._eligible().filter(username__iexact=username).order_by("pk")[:2])
+        from django.db.models.functions import Upper
+
+        # ``username__iexact`` is an ILIKE sequential scan; the UPPER equality
+        # rides ``accounts_user_uname_upper_idx`` (same fix as the email
+        # collision check in accounts.auth).
+        candidates = tuple(
+            self._eligible()
+            .annotate(username_upper=Upper("username"))
+            .filter(username_upper=username.upper())
+            .order_by("pk")[:2]
+        )
         if len(candidates) != 1:
             return None
         return self._checked_candidate(candidates[0], password, request=request)

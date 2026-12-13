@@ -369,8 +369,25 @@ class AccountSettingsForm(forms.ModelForm):
         return timezone_name
 
     def save(self, commit=True):
-        user = super().save(commit=commit)
-        profile = ensure_learner_profile(user)
+        # ``super().save(commit=commit)`` would write the whole user row,
+        # which triggers the accounts_ext identity sync (a transaction with
+        # its own SELECT + UPDATE) even though the email never changes here.
+        # Saving only ``preferred_timezone`` -- and only when it changed --
+        # skips that sync entirely (the receiver ignores partial saves
+        # without ``email``), saving three primary statements.
+        user = super().save(commit=False)
+        if commit and "preferred_timezone" in self.changed_data:
+            user.save(update_fields=["preferred_timezone"])
+        # ``get_user`` already joined the profile row, so reuse it instead of
+        # another SELECT; only a row-less bulk-seeded account pays for
+        # ``ensure_learner_profile``'s lookup, and only when committing.
+        profile = learner_profile_for(user)
+        if profile is None and commit:
+            profile = ensure_learner_profile(user)
+        elif profile is None:
+            from courses.models.learner_profile import LearnerProfile
+
+            profile = LearnerProfile(user=user)
         for field_name in PROFILE_FORM_FIELDS:
             if field_name == "x_url" and field_name not in self.data:
                 # A post from an older page without the X field keeps it.
@@ -385,7 +402,15 @@ class AccountSettingsForm(forms.ModelForm):
         if not missing_required_fields(profile):
             mark_profile_confirmed(profile)
         if commit:
-            profile.save()
+            # A full ``profile.save()`` always fires the leaderboard's
+            # post_save rescan (a DISTINCT enrollment read) even when the
+            # certificate name did not change; limit the UPDATE like
+            # ``AboutYouForm`` does so that read is skipped.
+            update_fields = set(self.changed_data) & set(PROFILE_FORM_FIELDS)
+            if "country" in update_fields:
+                update_fields.add("region")
+            update_fields.add("profile_confirmed_at")
+            profile.save(update_fields=sorted(update_fields))
             self._save_newsletter(user)
         return user
 

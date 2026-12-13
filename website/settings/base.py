@@ -342,6 +342,22 @@ DB_REPLICA_UNTIL_WRITE_URL_NAMES = frozenset(
         # primary); a series row the standby has not replayed yet is re-read
         # under lock on the primary inside that transaction.
         "event-series-register",
+        # The password sign-in POST reads the session and the member (by pk,
+        # already joined to identity and profile) before its first write
+        # (the login rate-limit admission). A member row the standby has not
+        # replayed yet is at most seconds old; the browser's own signup pins
+        # it to the primary for 5 s, and a miss only fails this attempt
+        # closed (the member retries). The rate-limit's subject lookup rides
+        # along: a lagging read may INSERT a duplicate subject row, which
+        # loses on its unique constraint and re-reads the existing one.
+        "login",
+        # The account settings POST reads the session, the member and the
+        # profile row before its first write (the ``preferred_timezone``
+        # UPDATE by pk); a profile row the standby has not replayed yet
+        # collides on the ``user_id`` unique constraint via
+        # ``ensure_learner_profile`` and is re-read on the primary. The
+        # member's own previous write pins them to the primary for 5 s.
+        "account_settings",
     }
 )
 

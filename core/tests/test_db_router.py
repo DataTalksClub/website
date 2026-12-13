@@ -171,12 +171,14 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
 
     def test_post_that_writes_nothing_reads_primary_but_does_not_pin(self) -> None:
-        """A rejected POST (e.g. a 400 settings form) has no write to read back.
+        """A rejected POST (e.g. a 400 form) has no write to read back.
 
         Pinning it sent the visitor's next page views to the remote primary
-        for 5 s (intake fd400b73).  The timezone update, the original example,
-        now reads the standby until it writes (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``,
-        intake 3503a4c2), so the case is held by a route that reads the primary.
+        for 5 s (intake fd400b73).  The timezone update and the account
+        settings POST, the original examples, now read the standby until they
+        write (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``, intakes 3503a4c2 and
+        speed/accounts-auth-posts), so the case is held by a route outside
+        that set, which still reads the primary.
         """
 
         observed: list[str] = []
@@ -188,7 +190,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
 
         middleware = ReadReplicaMiddleware(view)
         with override_settings(DATABASES=_databases_with_replica()):
-            response = middleware(self.factory.post("/accounts/settings/"))
+            response = middleware(self.factory.post("/submit/"))
 
         self.assertEqual(observed, ["default"])
         self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, response.cookies)
@@ -282,6 +284,33 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertEqual(observed, ["replica", "default"])
         self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374D848")
 
+    def test_auth_posts_read_replica_until_their_first_write(self) -> None:
+        """The password sign-in and settings POSTs read the standby first.
+
+        Both read the session, the member and (for settings) the profile row
+        before their first write (speed/accounts-auth-posts); a first write
+        moves the rest of the request to the primary and pins the visitor.
+        """
+
+        for path in ("/accounts/login/", "/accounts/settings/"):
+            with self.subTest(path=path):
+                observed: list[str] = []
+
+                def view(_request, observed=observed):
+                    observed.append(self.router.db_for_read(object))
+                    _execute_on_primary('UPDATE "accounts_user" SET "preferred_timezone" = %s')
+                    observed.append(self.router.db_for_read(object))
+                    return HttpResponse("", status=302)
+
+                with (
+                    override_settings(DATABASES=_databases_with_replica()),
+                    mock.patch.object(db_router, "primary_wal_lsn", return_value="16/B374D848"),
+                ):
+                    response = ReadReplicaMiddleware(view)(self.factory.post(path))
+
+                self.assertEqual(observed, ["replica", "default"])
+                self.assertEqual(response.cookies[READ_YOUR_OWN_WRITES_COOKIE].value, "16-B374D848")
+
     def test_homework_step_post_after_a_write_waits_for_the_standby(self) -> None:
         for cookie, replayed, expected in (
             ("16-B374D848", True, ["replica"]),
@@ -310,7 +339,6 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
     def test_other_posts_stay_on_primary(self) -> None:
         for path in (
             "/courses/llm-zoomcamp/2026/project/final-project",
-            "/accounts/login/",
             "/no/such/route/at/all/here/x",
         ):
             with self.subTest(path=path):
