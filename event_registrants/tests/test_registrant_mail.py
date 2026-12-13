@@ -226,6 +226,23 @@ class HostReminderTests(RegistrantMailTestCase):
         with self.assertNumQueries(4):
             self.assertEqual(host_reminders.assign_default_hosts(), 0)
 
+    def test_idle_host_planner_tick_cost_is_constant_across_events_and_attendees(self) -> None:
+        """An idle per-minute tick uses cheap read-only guards with no N+1 config lookups."""
+
+        for idx in range(4):
+            create_event_identity(
+                title=f"Idle event {idx}",
+                event_type="webinar",
+                speakers=[("janedoe", "Jane Doe")],
+                description="Upcoming session outside reminder window.",
+                starts_at=self.starts_at + timedelta(hours=idx + 1),
+            )
+            self.seat(f"attendee-{idx}@example.invalid")
+        host_reminders.assign_default_hosts()
+        idle_now = self.starts_at - timedelta(days=2)
+        with self.assertNumQueries(6):
+            self.assertEqual(host_reminders.plan_host_reminders(now=idle_now), 0)
+
     def test_a_host_already_registered_keeps_one_seat_and_gets_no_second_email(self) -> None:
         own = self.seat("host@example.invalid")
         cancelled_event = create_event_identity(
@@ -479,6 +496,39 @@ class ReminderTests(RegistrantMailTestCase):
         self.assertEqual(registrant_mail._starts_in(timedelta(hours=24)), "tomorrow")
         self.assertEqual(registrant_mail._starts_in(timedelta(hours=1)), "in 1 hour")
         self.assertEqual(registrant_mail._starts_in(timedelta(minutes=20)), "in 20 minutes")
+
+    def test_planning_and_claiming_batch_across_registrants(self) -> None:
+        """Planning, claiming and queueing stay O(1) in registrant and event count."""
+
+        for idx in range(8):
+            self.seat(f"batch-{idx}@example.invalid")
+        for idx in range(3):
+            create_event_identity(
+                title=f"Later event {idx}",
+                event_type="webinar",
+                speakers=[("janedoe", "Jane Doe")],
+                description="Upcoming session.",
+                starts_at=self.starts_at + timedelta(days=2, hours=idx),
+            )
+
+        idle_now = self.starts_at - timedelta(days=2)
+        with patch.object(timezone, "now", return_value=idle_now), self.assertNumQueries(2):
+            registrant_mail.plan_reminders_job(None, {})
+
+        due_now = self.starts_at - timedelta(hours=23, minutes=59)
+        with self.assertNumQueries(8):
+            self.assertEqual(registrant_mail.plan_due_reminders(now=due_now), 8)
+        with self.assertNumQueries(7):
+            self.assertEqual(registrant_mail.plan_due_reminders(now=due_now), 0)
+        with self.captureOnCommitCallbacks(execute=False):
+            with patch.object(timezone, "now", return_value=due_now), self.assertNumQueries(14):
+                registrant_mail.plan_reminders_job(None, {})
+        self.assertEqual(
+            EventReminder.objects.filter(status=EventReminder.Status.CLAIMED).count(), 8
+        )
+        self.assertEqual(JobIntent.objects.filter(handler=registrant_mail.SEND_HANDLER).count(), 8)
+        with patch.object(timezone, "now", return_value=due_now), self.assertNumQueries(3):
+            registrant_mail.plan_reminders_job(None, {})
 
 
 class ImportSourceTests(TestCase):

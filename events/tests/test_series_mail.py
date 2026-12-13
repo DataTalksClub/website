@@ -465,3 +465,37 @@ class SeriesBatchBindingBudgetTests(TestCase):
             ).count(),
             6,
         )
+
+    def test_skipped_batch_members_are_suppressed_per_reason_not_per_member(self):
+        from events.series_mail import _suppress_invitations
+
+        event = make_event("Skipped budget session")
+        deliveries = []
+        for index in range(5):
+            delivery = send(
+                COHORT_SESSION_INVITATION,
+                f"skip-{index}@example.invalid",
+                {"event_title": event.title},
+                f"skip-budget:{index}",
+                category="course-updates",
+                enqueue=False,
+            )
+            EventAudienceInvitation.objects.create(
+                event=event,
+                audience_key="cohort:1",
+                audience_label="Budget cohort",
+                recipient_email=f"skip-{index}@example.invalid",
+                status=EventAudienceInvitation.Status.QUEUED,
+                delivery=delivery,
+            )
+            deliveries.append(delivery.pk)
+
+        with self.assertNumQueries(1):
+            _suppress_invitations(deliveries, reason="hard_bounced")
+
+        self.assertEqual(
+            EventAudienceInvitation.objects.filter(
+                status=EventAudienceInvitation.Status.SUPPRESSED, reason="hard_bounced"
+            ).count(),
+            5,
+        )

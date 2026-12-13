@@ -43,6 +43,7 @@ from typing import Any
 
 from community_base.events.audiences import INVITE_AUDIENCES_HANDLER
 from community_base.events.models import Event, EventRegistration
+from community_base.jobs.dispatch import hash_key
 from community_base.jobs.models import JobIntent
 from community_base.jobs.registry import JobContext, JobPayload, register_handler
 from community_base.jobs.runner import RetryableJobError
@@ -126,16 +127,26 @@ def linked_events(link: CohortSignupEvents | None) -> list[Event]:
 
     if link is None:
         return []
+    query = Q()
+    if link.kickoff_event_id:
+        query |= Q(pk=link.kickoff_event_id)
+    if link.event_series_id:
+        query |= Q(event_series_id=link.event_series_id)
+    if not query:
+        return []
+    fetched = list(
+        Event.objects.select_related("operator_config")
+        .filter(query)
+        .order_by("start_datetime", "pk")
+    )
     events: dict[int, Event] = {}
     if link.kickoff_event_id:
-        kickoff = Event.objects.filter(pk=link.kickoff_event_id).first()
-        if kickoff is not None:
-            events[kickoff.pk] = kickoff
-    if link.event_series_id:
-        for event in Event.objects.filter(event_series_id=link.event_series_id).order_by(
-            "start_datetime", "pk"
-        ):
-            events.setdefault(event.pk, event)
+        for event in fetched:
+            if event.pk == link.kickoff_event_id:
+                events[event.pk] = event
+                break
+    for event in fetched:
+        events.setdefault(event.pk, event)
     return list(events.values())
 
 
@@ -185,7 +196,12 @@ def _create_seat(event: Event, user: Any, registration_id: int, now) -> tuple[st
     if not normalized_email:
         return "skipped", None
     with transaction.atomic():
-        locked = Event.objects.select_for_update().filter(pk=event.pk).first()
+        locked = (
+            Event.objects.select_for_update(of=("self",))
+            .select_related("operator_config")
+            .filter(pk=event.pk)
+            .first()
+        )
         if locked is None or not event_accepts_signup_seat(locked, user, now=now):
             return "skipped", None
         if _holds_seat(locked, user, normalized_email):
@@ -269,34 +285,22 @@ def register_signup_events(
     result = SignupEventsResult(reason="done")
     events = linked_events(link)
     if signup_cutoff is not None:
-        # A newly joined occurrence can have an older publication date when
-        # the operator attaches it already published. Its invitation intent
-        # records when it joined the cohort's series.
-        newly_joined = set(
-            JobIntent.objects.filter(
-                handler=INVITE_AUDIENCES_HANDLER,
-                payload__series_id=link.event_series_id,
-                payload__event_id__in=[event.pk for event in events],
-                created_at__gt=signup_cutoff,
-            ).values_list("payload__event_id", flat=True)
-        )
         events = [
             event
             for event in events
-            if event.pk not in newly_joined
-            and (event.published_at is None or event.published_at <= signup_cutoff)
+            if event.published_at is None or event.published_at <= signup_cutoff
         ]
     new_seats = []
     # Pure-Python filters first (status, clock, access): a series with past,
     # draft or cancelled occurrences settles those without touching the
-    # database.  The gated rule rides one prefetched relation instead of one
-    # query per event.  Then one query for the seats this account already
-    # holds and one grouped count for the capped events, instead of an EXISTS
-    # and a COUNT per event inside POST /internal/jobs/run.  The locked path
-    # in ``_create_seat`` still rechecks everything before writing, so a
+    # database.  ``linked_events`` already selected ``operator_config``, so
+    # ``is_gated`` costs zero queries.  Only live series occurrences check
+    # ``JobIntent`` by unique ``key_hash`` (O(k) index lookup instead of a
+    # table scan).  Then one query for the seats this account already holds
+    # and one grouped count for the capped events, instead of an EXISTS and a
+    # COUNT per event inside POST /internal/jobs/run.  The locked path in
+    # ``_create_seat`` still rechecks everything before writing, so a
     # concurrent run stays idempotent; this only skips work already decided.
-    from django.db.models.query import prefetch_related_objects
-
     from events.lifecycle import is_published
     from events.registration_rules import is_gated
 
@@ -306,8 +310,23 @@ def register_signup_events(
             result.skipped.append(event.pk)
         else:
             live.append(event)
-    if live:
-        prefetch_related_objects(live, "operator_config")
+    if signup_cutoff is not None and link.event_series_id is not None and live:
+        # A newly joined occurrence can have an older publication date when
+        # the operator attaches it already published. Its invitation intent
+        # records when it joined the cohort's series.
+        key_to_event = {
+            hash_key(f"{INVITE_AUDIENCES_HANDLER}:{event.pk}:{link.event_series_id}"): event.pk
+            for event in live
+        }
+        newly_joined = {
+            key_to_event[key_hash]
+            for key_hash in JobIntent.objects.filter(
+                key_hash__in=list(key_to_event),
+                created_at__gt=signup_cutoff,
+            ).values_list("key_hash", flat=True)
+        }
+        if newly_joined:
+            live = [event for event in live if event.pk not in newly_joined]
     candidates = []
     for event in live:
         if is_gated(event) or not can_access(user, event):

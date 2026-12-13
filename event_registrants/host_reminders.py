@@ -45,6 +45,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Max, Q
 from django.utils import timezone
 
+from core.db_router import replica_reads
 from event_registrants import registrant_mail
 from event_registrants.models import DefaultEventHost, EventRegistrationMeta
 from events.lifecycle import PUBLISHED_STATUSES
@@ -58,9 +59,7 @@ SEAT_SOURCE = "default-event-host"
 
 def default_hosts() -> list[DefaultEventHost]:
     return list(
-        DefaultEventHost.objects.using("default")
-        .select_related("email_address__user")
-        .filter(host__is_active=True)
+        DefaultEventHost.objects.select_related("email_address__user").filter(host__is_active=True)
     )
 
 
@@ -131,41 +130,46 @@ def assign_default_hosts(
     A created seat gets the normal confirmation (once per seat version).
     """
 
-    hosts = default_hosts() if hosts is None else hosts
-    if not hosts:
-        return 0
     now = timezone.now()
-    upcoming = Event.objects.using("default").filter(
-        status__in=PUBLISHED_STATUSES, start_datetime__gt=now
-    )
-    if event_id is not None:
-        upcoming = upcoming.filter(pk=event_id)
-    ids = set(upcoming.values_list("pk", flat=True))
-    if not ids:
-        return 0
-    # One statement per relation for all hosts, not one per host: the
-    # per-minute planner runs inside POST /internal/jobs/run.  Per-host seat
-    # sets are rebuilt in Python from those two reads, preserving the
-    # per-host "every eligible host holds a seat" rule below.
-    linked_by_event: dict[int, set[int]] = {}
-    for event_pk, host_pk in EventHost.objects.filter(event_id__in=ids, role="host").values_list(
-        "event_id", "host_id"
-    ):
-        linked_by_event.setdefault(event_pk, set()).add(host_pk)
-    seated_by_user: dict[int, set[int]] = {}
-    seated_by_email: dict[str, set[int]] = {}
-    eligible = [default for default in hosts if _can_hold_seat(default)]
-    if eligible:
-        wanted_users = {default.email_address.user_id for default in eligible}
-        wanted_emails = {default.email_address.email.strip().lower() for default in eligible}
-        for event_pk, user_id, email in EventRegistration.objects.filter(
-            event_id__in=ids
-        ).values_list("event_id", "user_id", "normalized_email"):
-            if user_id in wanted_users:
-                seated_by_user.setdefault(user_id, set()).add(event_pk)
-            normalized = (email or "").lower()
-            if normalized in wanted_emails:
-                seated_by_email.setdefault(normalized, set()).add(event_pk)
+    with replica_reads():
+        hosts = default_hosts() if hosts is None else hosts
+        if not hosts:
+            return 0
+        upcoming_precheck = Event.objects.filter(
+            status__in=PUBLISHED_STATUSES, start_datetime__gt=now
+        )
+        if event_id is not None:
+            upcoming_precheck = upcoming_precheck.filter(pk=event_id)
+        ids = set(upcoming_precheck.values_list("pk", flat=True))
+        if not ids:
+            return 0
+        # One statement per relation for all hosts, not one per host: the
+        # per-minute planner runs inside POST /internal/jobs/run.  Filter
+        # registrations to the default hosts in SQL so PostgreSQL uses the
+        # (event_id, user_id) / (event_id, normalized_email) indexes instead
+        # of transferring every attendee of every upcoming event every minute.
+        linked_by_event: dict[int, set[int]] = {}
+        for event_pk, host_pk in EventHost.objects.filter(
+            event_id__in=ids, role="host"
+        ).values_list("event_id", "host_id"):
+            linked_by_event.setdefault(event_pk, set()).add(host_pk)
+        seated_by_user: dict[int, set[int]] = {}
+        seated_by_email: dict[str, set[int]] = {}
+        eligible = [default for default in hosts if _can_hold_seat(default)]
+        if eligible:
+            wanted_users = {default.email_address.user_id for default in eligible}
+            wanted_emails = {default.email_address.email.strip().lower() for default in eligible}
+            host_seat_filter = Q(user_id__in=wanted_users) | Q(normalized_email__in=wanted_emails)
+            for event_pk, user_id, email in (
+                EventRegistration.objects.filter(event_id__in=ids)
+                .filter(host_seat_filter)
+                .values_list("event_id", "user_id", "normalized_email")
+            ):
+                if user_id in wanted_users:
+                    seated_by_user.setdefault(user_id, set()).add(event_pk)
+                normalized = (email or "").lower()
+                if normalized in wanted_emails:
+                    seated_by_email.setdefault(normalized, set()).add(event_pk)
     host_ids = {default.host_id for default in hosts}
     todo: set[int] = set()
     for event_pk in ids:
@@ -177,6 +181,13 @@ def assign_default_hosts(
             address.email.strip().lower(), set()
         )
         todo |= ids - seated
+    if not todo:
+        return 0
+    upcoming = Event.objects.using("default").filter(
+        status__in=PUBLISHED_STATUSES, start_datetime__gt=now
+    )
+    if event_id is not None:
+        upcoming = upcoming.filter(pk=event_id)
     created = 0
     for pk in sorted(todo):
         with transaction.atomic():
@@ -197,14 +208,19 @@ def assign_default_hosts(
 def plan_host_reminders(*, now=None) -> int:
     """Assign hosts, then plan, claim and queue the hosts' due reminders."""
 
-    hosts = default_hosts()
+    with replica_reads():
+        hosts = default_hosts()
     assign_default_hosts(hosts=hosts)
     seats = host_seats(hosts)
     if seats is None:
         return 0
+    current = now or timezone.now()
+    with replica_reads():
+        if not registrant_mail.has_reminder_work(now=current, seats=seats):
+            return 0
     with transaction.atomic():
-        registrant_mail.plan_due_reminders(now=now, seats=seats)
-        claimed = registrant_mail.claim_due_seat_reminders(seats, now=now)
+        registrant_mail.plan_due_reminders(now=current, seats=seats)
+        claimed = registrant_mail.claim_due_seat_reminders(seats, now=current)
         registrant_mail.queue_claimed_reminders(claimed)
     return len(claimed)
 
