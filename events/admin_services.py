@@ -18,7 +18,7 @@ from community_base.kernel.services import ServiceContext
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.mail import send_mail
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Prefetch, Q, QuerySet
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, QuerySet
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.utils.text import slugify
@@ -27,9 +27,10 @@ from content.catalogue import people_by_slug
 from content.models import EventMergedIdentity
 from core.audit import AuditWriteContext, record_audit_event
 from core.cyrillic import CYRILLIC_PATTERN
-from core.models import AuditEvent
+from core.models import AuditEvent, Sponsor, SponsorPlacementAssignment
 from core.runtime_config import get_str_setting
 from core.security import UnsafeInputError, validate_url
+from core.sponsors import SPONSOR_PLACEMENT_PUBLIC_DIRECTORY
 from event_registrants.models import (
     EventBannerUploadChunk,
     EventOperatorConfig,
@@ -75,7 +76,7 @@ from .pictures import (
 )
 from .publication import EventNotPublishable, completeness_gaps, require_publishable
 from .queries import admin_qna_link, admin_qna_links
-from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries
+from .sponsors import UnknownEventSponsor, set_event_sponsors, sponsor_entries, sponsor_entry
 from .stream_location import effective_location
 
 if TYPE_CHECKING:
@@ -172,21 +173,15 @@ MAX_EVENT_LIST_LIMIT = 200
 _SPEAKER_LINKS_ATTR = "admin_speaker_links"
 
 
-def admin_event_queryset() -> QuerySet[Event]:
-    """Events with everything :func:`serialize_admin_event` reads, in a fixed number of statements.
-
-    Intake cc786590: the list serialised each event with ~4 statements of its
-    own (operator config, speakers, sponsors, Q&A room); an unfiltered list
-    of 200 events ran 810 statements.  Q&A links come from
-    :func:`events.queries.admin_qna_links` (one statement through the read
-    router, not the primary-pinned ``events.cohorts.public_qna_links``).
-    """
+def _admin_event_base_queryset() -> QuerySet[Event]:
+    """Events with core 1:1 relations and speakers prefetched, without sponsors."""
 
     return Event.objects.select_related(
         "event_series",
         "cohort_link__cohort__course",
         "operator_config__referral_campaign",
         "operator_config__referral_cohort",
+        "qna_session",
     ).prefetch_related(
         Prefetch(
             "event_host_links",
@@ -195,12 +190,64 @@ def admin_event_queryset() -> QuerySet[Event]:
             .order_by("position", "pk"),
             to_attr=_SPEAKER_LINKS_ATTR,
         ),
-        Prefetch(
-            "event_sponsors",
-            queryset=EventSponsor.objects.select_related("sponsor").prefetch_related(
-                "sponsor__assignments"
-            ),
-        ),
+    )
+
+
+def _admin_sponsor_queryset() -> QuerySet[EventSponsor]:
+    """Event sponsors with public-directory listing checked via EXISTS (no assignments query)."""
+
+    return (
+        EventSponsor.objects.select_related("sponsor")
+        .annotate(
+            _public_directory_listed=Exists(
+                SponsorPlacementAssignment.objects.filter(
+                    sponsor_id=OuterRef("sponsor_id"),
+                    placement_key=SPONSOR_PLACEMENT_PUBLIC_DIRECTORY,
+                    enabled=True,
+                )
+            )
+        )
+        .order_by("position", "id")
+    )
+
+
+def _sponsor_entry_from_link(link: EventSponsor) -> dict[str, Any]:
+    if not hasattr(link, "_public_directory_listed"):
+        return sponsor_entry(link.sponsor)
+    sponsor = link.sponsor
+    listed = sponsor.lifecycle == Sponsor.Lifecycle.ACTIVE and bool(link._public_directory_listed)
+    page_url = f"/sponsors#{slugify(sponsor.name)}" if listed else sponsor.url
+    return {
+        "key": sponsor.key,
+        "name": sponsor.name,
+        "logo_url": sponsor.logo_url,
+        "url": page_url,
+        "external": bool(page_url) and not page_url.startswith("/"),
+    }
+
+
+def _admin_sponsor_entries(event: Event) -> list[dict[str, Any]]:
+    prefetched = getattr(event, "_prefetched_objects_cache", {}).get("event_sponsors")
+    if prefetched is not None:
+        return [_sponsor_entry_from_link(link) for link in prefetched]
+    return sponsor_entries(event)
+
+
+def admin_event_queryset() -> QuerySet[Event]:
+    """Events with everything :func:`serialize_admin_event` reads, in a fixed number of statements.
+
+    Intake cc786590: the list serialised each event with ~4 statements of its
+    own (operator config, speakers, sponsors, Q&A room); an unfiltered list
+    of 200 events ran 810 statements.  Q&A links come from
+    :func:`events.queries.admin_qna_links` (using the preloaded ``qna_session``
+    for standalone rows and at most one read-router statement for series/cohort
+    rooms), and sponsor directory visibility is folded into the sponsor
+    prefetch via ``EXISTS`` so ``core_sponsorplacementassignment`` never costs
+    an extra round trip.
+    """
+
+    return _admin_event_base_queryset().prefetch_related(
+        Prefetch("event_sponsors", queryset=_admin_sponsor_queryset()),
     )
 
 
@@ -238,6 +285,7 @@ def serialize_admin_event(
     include_registrations: bool = False,
     qna_link: QnaLink | None | object = _UNRESOLVED,
     origin: str | None = None,
+    sponsors: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     # ``origin`` is the ``site.origin.canonical`` setting the caller already
     # read: the list passes one value for every row instead of resolving the
@@ -308,7 +356,7 @@ def serialize_admin_event(
         # Who may register (``events.registration_rules``).
         **_registration_rule_payload(config),
         # Directory sponsors of a sponsored event (``events.sponsors``), in order.
-        "sponsors": sponsor_entries(event),
+        "sponsors": _admin_sponsor_entries(event) if sponsors is None else sponsors,
         # The course cohort (``events.cohorts``): ref, title, page path and
         # whether this event hosts the cohort's shared Q&A room.
         "cohort": cohort_entry(event),
@@ -502,7 +550,7 @@ def _audit_snapshot(event: Event) -> dict[str, Any]:
         "collect_company": config.collect_company if config is not None else None,
         "sponsor_name": config.sponsor_name if config is not None else None,
         **_registration_rule_payload(config),
-        "sponsors": [item["key"] for item in sponsor_entries(event)],
+        "sponsors": [item["key"] for item in _admin_sponsor_entries(event)],
         "cohort": _cohort_audit(event),
         # A replaced picture shows as a changed digest; the bytes stay out of the trail.
         "picture_sha256_12": (
@@ -625,7 +673,12 @@ def list_events(
     del context
     params = dict(payload or {})
     limit = _list_limit(params.get("limit"))
-    qs = admin_event_queryset().order_by("-start_datetime", "pk")
+    qs = (
+        _admin_event_base_queryset()
+        .annotate(_has_sponsors=Exists(EventSponsor.objects.filter(event_id=OuterRef("pk"))))
+        .defer("description_html")
+        .order_by("-start_datetime", "pk")
+    )
     now = timezone.now()
     status = str(params.get("status") or "").strip()
     if status:
@@ -646,12 +699,24 @@ def list_events(
     events = list(qs[: limit + 1])
     has_more = len(events) > limit
     events = events[:limit]
-    # One origin for every row (not one setting resolution per event), and one
-    # Q&A statement through the read router (not the primary-pinned helper).
+    # Fetch sponsors only when at least one row on this page actually has any
+    # (0 queries when none are sponsored, 1 EXISTS-annotated query otherwise).
+    sponsored_ids = [event.pk for event in events if getattr(event, "_has_sponsors", True)]
+    sponsors_by_event: dict[int, list[dict[str, Any]]] = {}
+    if sponsored_ids:
+        for link in _admin_sponsor_queryset().filter(event_id__in=sponsored_ids):
+            sponsors_by_event.setdefault(link.event_id, []).append(_sponsor_entry_from_link(link))
+    # One origin for every row (not one setting resolution per event), and at
+    # most one Q&A statement through the read router (0 for standalone pages).
     origin = get_str_setting("site.origin.canonical")
     qna_links = admin_qna_links(events)
     items = [
-        serialize_admin_event(event, qna_link=qna_links[event.pk], origin=origin)
+        serialize_admin_event(
+            event,
+            qna_link=qna_links[event.pk],
+            origin=origin,
+            sponsors=sponsors_by_event.get(event.pk, []),
+        )
         for event in events
     ]
     return {"items": items, "total_count": len(items), "limit": limit, "has_more": has_more}
@@ -667,7 +732,7 @@ def get_event_detail(
     target = event_id if event_id is not None else (payload or {}).get("event_id")
     if target is None:
         raise EventAdminError("event_id is required.")
-    event = _resolve_event(target)
+    event = _resolve_event(target, queryset=admin_event_queryset())
     return {"event": serialize_admin_event(event, include_registrations=True)}
 
 
@@ -1126,6 +1191,7 @@ def _forget_loaded_relations(event: Event, relation: str) -> None:
         getattr(event, "_prefetched_objects_cache", {}).pop("event_sponsors", None)
     elif relation == "cohort":
         event._state.fields_cache.pop("cohort_link", None)
+        event._state.fields_cache.pop("qna_session", None)
 
 
 def _unpublish_event(

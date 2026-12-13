@@ -18,7 +18,8 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
-from core.models import Sponsor
+from core.models import Sponsor, SponsorPlacementAssignment
+from core.sponsors import SPONSOR_PLACEMENT_PUBLIC_DIRECTORY
 from event_qna.models import EventQnaSession
 from event_registrants.models import EventOperatorConfig
 from events.admin_services import DEFAULT_EVENT_LIST_LIMIT, serialize_admin_event
@@ -78,6 +79,12 @@ class EventAdminListQueryTests(TestCase):
             lifecycle=Sponsor.Lifecycle.ACTIVE,
             source="studio",
         )
+        SponsorPlacementAssignment.objects.create(
+            sponsor=sponsor,
+            placement_key=SPONSOR_PLACEMENT_PUBLIC_DIRECTORY,
+            position=start + 1,
+            enabled=True,
+        )
         events = []
         for index in range(start, start + count):
             event = make_event(f"Rich Event {index}", days=3 + index)
@@ -108,7 +115,7 @@ class EventAdminListQueryTests(TestCase):
         fifty, body = self.list_statements(limit=200)
         self.assertEqual(len(body["items"]), 50)
         self.assertEqual(fifty, one)
-        self.assertLessEqual(fifty, 15)
+        self.assertLessEqual(fifty, 8)
 
     def test_list_rows_match_the_single_event_serialisation(self) -> None:
         events = self.make_rich_events(3)

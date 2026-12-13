@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
+
+from community_base.events.models import Event
+from community_base.kernel.services import ServiceContext
 
 from core.capabilities import (
     AdapterMetadata,
@@ -13,7 +17,54 @@ from core.capabilities import (
     staff_or_active_principal,
 )
 
-from .services import configure_livestream, get_livestream, retry_livestream
+from .models import EventLivestream
+from .services import (
+    LivestreamError,
+    configure_livestream,
+    retry_livestream,
+    serialize,
+)
+
+
+def _read_livestream(
+    payload: dict[str, Any] | None = None,
+    *,
+    event_id: uuid.UUID | str,
+    context: ServiceContext | None = None,
+) -> dict[str, Any]:
+    """Read an event's livestream state in one LEFT OUTER JOIN query.
+
+    Most events have no ``EventLivestream`` row yet; resolving ``Event`` with
+    ``select_related("livestream")`` handles configured rows, missing rows, and
+    unknown event refs (404) in a single read-router query instead of an INNER
+    JOIN followed by a fallback ``Event`` lookup.
+    """
+
+    del payload, context
+    events = Event.objects.select_related("livestream").defer(
+        "description", "description_html", "materials", "tags"
+    )
+    if isinstance(event_id, uuid.UUID):
+        event = events.filter(content_id=event_id).order_by().first()
+    elif isinstance(event_id, int) or (isinstance(event_id, str) and event_id.isdigit()):
+        event = events.filter(public_id=int(event_id)).order_by().first()
+    elif isinstance(event_id, str):
+        try:
+            parsed = uuid.UUID(event_id)
+        except ValueError:
+            event = events.filter(slug=event_id).first()
+        else:
+            event = events.filter(content_id=parsed).order_by().first()
+    else:
+        event = None
+    if event is None:
+        raise LivestreamError("Unknown event.", status=404, code="not_found")
+    try:
+        row = event.livestream
+    except EventLivestream.DoesNotExist:
+        row = EventLivestream(event=event)
+    return {"livestream": serialize(row)}
+
 
 _REDACTED = ("authorization", "cookie", "csrfmiddlewaretoken")
 
@@ -77,7 +128,7 @@ LIVESTREAM_CAPABILITIES = (
         key="events.livestream.read",
         description="Read an event's livestream automation status",
         kind=ServiceKind.QUERY,
-        service=get_livestream,
+        service=_read_livestream,
         permission="event_registrants.view_event_admin",
         studio_route="studio:event-livestream-read",
         route=ROUTE,

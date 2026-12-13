@@ -1,8 +1,10 @@
 """Query budget for the operator livestream read.
 
 ``GET /api/v1/admin/events/<event_id>/livestream`` used to resolve the event
-and then read its automation row in two statements; the row carries its event
-along, so one statement is enough when the row exists.
+and then read its automation row in two statements, and even after joining from
+``EventLivestream`` still fell back to a second statement when no row existed
+(most events).  Resolving ``Event`` with ``select_related("livestream")`` handles
+configured rows, missing rows, and 404s in a single read-router statement.
 """
 
 from __future__ import annotations
@@ -77,16 +79,20 @@ class LivestreamReadBudgetTests(TestCase):
         self.assertEqual(body["livestream"]["mode"], "off")
         self.assertEqual(body["livestream"]["event_id"], str(self.event.content_id))
 
-    def test_missing_row_falls_back_to_the_event(self) -> None:
+    def test_missing_row_is_one_service_statement(self) -> None:
         statements, body = self.measured_get()
 
-        self.assertLessEqual(statements, 6)
+        # Four auth reads plus the single LEFT OUTER JOIN read.
+        self.assertLessEqual(statements, 5)
         self.assertEqual(body["livestream"]["mode"], "off")
         self.assertEqual(body["livestream"]["event_id"], str(self.event.content_id))
 
-    def test_unknown_event_is_not_found(self) -> None:
-        response = self.client.get(
-            "/api/v1/admin/events/00000000-0000-0000-0000-000000000000/livestream",
-            headers=self.auth,
-        )
+    def test_unknown_event_is_not_found_in_one_service_statement(self) -> None:
+        url = "/api/v1/admin/events/00000000-0000-0000-0000-000000000000/livestream"
+        clear_management_rate_counters()
+        self.client.get(url, headers=self.auth)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(url, headers=self.auth)
         self.assertEqual(response.status_code, 404)
+        # Four auth reads plus the single LEFT OUTER JOIN read.
+        self.assertLessEqual(len(queries), 5)

@@ -3,7 +3,8 @@
 ``GET /api/v1/admin/events`` used to fan out per event (intake cc786590:
 810 statements for 200 rows); the Q&A resolution additionally pinned every
 list to the primary through ``using="default"``.  These tests pin the fixed
-statement count and the read-router path for the list.
+statement count, the ``EXISTS``-folded sponsor directory check, the standalone
+fast-paths (0 sponsor / 0 Q&A queries when unneeded), and the read-router path.
 """
 
 from __future__ import annotations
@@ -108,15 +109,65 @@ class AdminEventListBudgetTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         return len(queries), response.json()
 
-    def test_rich_list_stays_nine_statements(self) -> None:
+    def test_rich_list_stays_eight_statements(self) -> None:
         self.rich(3)
 
         statements, body = self.measured_list(limit=200)
 
         self.assertEqual(len(body["items"]), 3)
-        # Four auth reads plus five service reads (events, speaker links,
-        # sponsor links, sponsor assignments, Q&A rooms); no per-event growth.
-        self.assertLessEqual(statements, 9)
+        # Four auth reads plus four service reads (events with qna_session and
+        # _has_sponsors, speaker links, sponsor links with EXISTS directory
+        # check, Q&A shared rooms); no sponsor-assignment query and no
+        # per-event growth.
+        self.assertLessEqual(statements, 8)
+
+    def test_standalone_unsponsored_list_stays_six_statements(self) -> None:
+        for index in range(3):
+            event = make_event(f"Standalone Budget Event {index}", days=3 + index)
+            EventOperatorConfig.objects.get_or_create(event=event)
+            EventQnaSession.objects.update_or_create(
+                event=event, defaults={"state": EventQnaSession.State.OPEN}
+            )
+
+        clear_management_rate_counters()
+        self.client.get("/api/v1/admin/events", {"limit": 200}, headers=self.auth)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get("/api/v1/admin/events", {"limit": 200}, headers=self.auth)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()
+        self.assertEqual(len(body["items"]), 3)
+        self.assertTrue(all(item["qna_url"] for item in body["items"]))
+        # Four auth reads plus two service reads (events with qna_session +
+        # _has_sponsors, speaker links); skips both sponsor and Q&A queries.
+        self.assertLessEqual(len(queries), 6)
+        self.assertFalse(
+            any(
+                "event_qna_eventqnasession" in q["sql"]
+                and "FROM" in q["sql"]
+                and 'FROM "event_qna_eventqnasession"' in q["sql"]
+                for q in queries.captured_queries
+            )
+        )
+
+    def test_detail_uses_fixed_statement_budget(self) -> None:
+        event = make_event("Standalone Detail Budget Event", days=4)
+        EventOperatorConfig.objects.get_or_create(event=event)
+        EventQnaSession.objects.update_or_create(
+            event=event, defaults={"state": EventQnaSession.State.OPEN}
+        )
+
+        clear_management_rate_counters()
+        url = f"/api/v1/admin/events/{event.content_id}"
+        self.client.get(url, headers=self.auth)
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.get(url, headers=self.auth)
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["event"]["qna_url"])
+        # Four auth reads plus four service reads (event, speakers, sponsors,
+        # registration counts aggregate); standalone Q&A rides on select_related.
+        self.assertLessEqual(len(queries), 8)
 
     def test_statement_count_does_not_grow_with_the_number_of_events(self) -> None:
         self.rich(1)

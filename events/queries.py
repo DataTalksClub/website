@@ -54,6 +54,7 @@ from event_registrants.models import EventRegistration as ProviderRegistration
 
 from .cohorts import (
     QnaLink,
+    QnaRoom,
     _attendee_link,
     cohort_entry,
     resolve_qna_room,
@@ -120,23 +121,57 @@ def _qna_using() -> str:
     return router.db_for_read(Event)
 
 
+def _preloaded_standalone_qna_room(event: Event) -> tuple[bool, QnaRoom | None]:
+    """Resolve an event's Q&A room from its ``select_related`` cache when possible.
+
+    When ``admin_event_queryset()`` loaded ``qna_session`` (and ``cohort_link``)
+    in the main event query, an occurrence with ``is_event_override=True`` or a
+    standalone occurrence (no series, no cohort) needs no second query to
+    ``event_qna_eventqnasession``.  Returns ``(resolved, room)``.
+    """
+
+    cache = event._state.fields_cache
+    if "qna_session" not in cache:
+        return False, None
+    own = cache["qna_session"]
+    if own is not None and own.is_event_override:
+        return True, QnaRoom(own)
+    if event.event_series_id is None and "cohort_link" in cache and cache["cohort_link"] is None:
+        return True, QnaRoom(own) if own is not None else None
+    return False, None
+
+
 def admin_qna_link(event: Event) -> QnaLink | None:
     """One event's admin Q&A link, read through :func:`_qna_using`."""
 
+    resolved, room = _preloaded_standalone_qna_room(event)
+    if resolved:
+        return _attendee_link(event, room)
     return _attendee_link(event, resolve_qna_room(event, using=_qna_using()))
 
 
 def admin_qna_links(events: Iterable[Event]) -> dict[int, QnaLink | None]:
-    """Every event's admin Q&A link in one statement, read through :func:`_qna_using`.
+    """Every event's admin Q&A link in at most one statement, read through :func:`_qna_using`.
 
-    The batch adapter for the admin list: the same fixed statement count as
-    ``events.cohorts.public_qna_links`` without its primary pin.
+    Standalone events and event-override rooms already loaded through
+    ``select_related("qna_session", "cohort_link")`` resolve in memory with zero
+    extra queries; only events that may inherit a series or cohort room query
+    :func:`resolve_qna_rooms` through the read router.
     """
 
     items = list(events)
     if not items:
         return {}
-    rooms = resolve_qna_rooms(items, using=_qna_using())
+    rooms: dict[int, QnaRoom | None] = {}
+    unresolved: list[Event] = []
+    for event in items:
+        resolved, room = _preloaded_standalone_qna_room(event)
+        if resolved:
+            rooms[event.pk] = room
+        else:
+            unresolved.append(event)
+    if unresolved:
+        rooms.update(resolve_qna_rooms(unresolved, using=_qna_using()))
     return {event.pk: _attendee_link(event, rooms[event.pk]) for event in items}
 
 
