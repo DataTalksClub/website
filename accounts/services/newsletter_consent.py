@@ -362,10 +362,267 @@ def _queue_confirmed_registration_contacts(registration_ids: list[int]) -> None:
             report_contacts_failure(registration_id, error)
 
 
+def _activate_and_enqueue_confirmation(user, *, moment, registration_ids: list[int]) -> None:
+    """Persist confirmed newsletter consent and enqueue Relay sync jobs in <=1-2 primary SQL.
+
+    On PostgreSQL, updates ``accounts_user`` (including ``User.save``'s
+    ``newsletter_preference_changed_at`` local-decision stamp) and inserts the
+    account-consent ``JobIntent`` plus any confirmed ``registration-contacts``
+    ``JobIntent`` rows in one autocommitted data-modifying ``WITH`` CTE (zero
+    ``BEGIN``/``COMMIT`` round trips).  On SQLite, performs one ``UPDATE`` on
+    ``accounts_user`` and one multi-row ``INSERT ... ON CONFLICT DO NOTHING
+    RETURNING`` on ``cb_jobs_jobintent``.  If durable job creation fails, the
+    user's confirmed consent is still saved and ops failure reporting runs as
+    before.
+    """
+
+    import json
+    import uuid
+    from functools import partial
+
+    from community_base.jobs.backends import is_parallel_handler
+    from community_base.jobs.dispatch import (
+        _best_effort_submit,
+        hash_key,
+        hash_payload,
+    )
+    from community_base.jobs.models import JobIntent
+    from community_base.jobs.registry import get_handler, validate_payload
+    from community_base.kernel.conf import get as cb_get
+    from community_base.kernel.context import current_context
+    from django.db import DEFAULT_DB_ALIAS, connections, transaction
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    from accounts.services.newsletter_relay import (
+        CHECKED_CONSENT_HANDLER,
+        CONSENT_HANDLER,
+        _check_submission,
+        _stamp,
+    )
+    from accounts.services.newsletter_relay import (
+        MAX_ATTEMPTS as NEWSLETTER_MAX_ATTEMPTS,
+    )
+    from accounts.services.newsletter_relay import (
+        report_failure as report_newsletter_failure,
+    )
+    from accounts.session_store import combined_cycle_write
+    from courses.services.registration_contacts import (
+        HANDLER as REG_CONTACTS_HANDLER,
+    )
+    from courses.services.registration_contacts import (
+        MAX_ATTEMPTS as REG_CONTACTS_MAX_ATTEMPTS,
+    )
+    from courses.services.registration_contacts import (
+        report_contacts_failure,
+    )
+
+    _activate(user, moment)
+    changed_at = timezone.now()
+    user.newsletter_preference_changed_at = changed_at
+    user._loaded_newsletter_subscribed = True  # type: ignore[attr-defined]
+
+    consent_handler = (
+        CONSENT_HANDLER
+        if user.newsletter_consent_source == ACCOUNT_SETTINGS_SOURCE
+        else CHECKED_CONSENT_HANDLER
+    )
+    consent_prefix = (
+        "newsletter-consent" if consent_handler == CONSENT_HANDLER else "newsletter-consent-checked"
+    )
+    consent_key = f"{consent_prefix}:{user.pk}:{_stamp(user.newsletter_consented_at)}"
+    check_relay_submit = cb_get("JOBS_BACKEND") == "relay" and not cb_get("RELAY_SUBMIT_ASYNC")
+
+    specs: list[tuple[str, str, dict[str, Any], int, Any]] = [
+        (
+            consent_handler,
+            consent_key,
+            {"user_id": user.pk},
+            NEWSLETTER_MAX_ATTEMPTS,
+            partial(_check_submission, hash_key(consent_key), {"user_id": user.pk})
+            if check_relay_submit
+            else None,
+        ),
+        *(
+            (
+                REG_CONTACTS_HANDLER,
+                f"registration-contacts:{reg_id}:newsletter-confirmed",
+                {"registration_id": reg_id},
+                REG_CONTACTS_MAX_ATTEMPTS,
+                None,
+            )
+            for reg_id in registration_ids
+        ),
+    ]
+
+    from core.db_router import replica_reads
+
+    using = DEFAULT_DB_ALIAS
+    connection = connections[using]
+    now_jobs = timezone.now()
+    correlation_id = current_context().correlation_id or ""
+    with replica_reads():
+        deferred_handlers = cb_get("JOBS_DEFERRED_HANDLERS")
+        parallel_handlers = {handler for handler, *_rest in specs if is_parallel_handler(handler)}
+
+    def _fallback_user_only(error: Exception) -> None:
+        from accounts.models import User
+
+        User.objects.using(using).filter(pk=user.pk, newsletter_subscribed=False).update(
+            newsletter_subscribed=True,
+            newsletter_preference_changed_at=changed_at,
+            newsletter_confirmation_sent_at=None,
+            newsletter_consent_version=user.newsletter_consent_version,
+            newsletter_consent_source=user.newsletter_consent_source,
+            newsletter_consented_at=user.newsletter_consented_at,
+        )
+        report_newsletter_failure({"user_id": user.pk}, error)
+        for reg_id in registration_ids:
+            report_contacts_failure(reg_id, error)
+
+    try:
+        intents: list[JobIntent] = []
+        after_submits: dict[uuid.UUID, Any] = {}
+        for handler, key, raw_payload, max_attempts, after_cb in specs:
+            get_handler(handler)
+            normalized_payload = validate_payload(raw_payload)
+            intent_id = uuid.uuid4()
+            intents.append(
+                JobIntent(
+                    id=intent_id,
+                    handler=handler,
+                    key_hash=hash_key(key),
+                    payload=normalized_payload,
+                    payload_hash=hash_payload(normalized_payload),
+                    status=JobIntent.Status.PENDING,
+                    attempts=0,
+                    max_attempts=max_attempts,
+                    available_at=now_jobs,
+                    correlation_id=correlation_id,
+                )
+            )
+            after_submits[intent_id] = (handler, after_cb)
+
+        created_ids: list[uuid.UUID] = []
+        if combined_cycle_write(using):
+            ops = connection.ops
+            users_table = ops.quote_name(type(user)._meta.db_table)
+            jobs_table = ops.quote_name(JobIntent._meta.db_table)
+            changed_db = ops.adapt_datetimefield_value(changed_at)
+            consented_db = ops.adapt_datetimefield_value(user.newsletter_consented_at)
+            now_db = ops.adapt_datetimefield_value(now_jobs)
+            values_sql = ", ".join(["(%s, %s, %s, %s, %s, %s::integer)"] * len(intents))
+            sql = (
+                f"WITH updated_user AS ("
+                f"UPDATE {users_table} SET "
+                '"newsletter_subscribed" = TRUE, '
+                '"newsletter_preference_changed_at" = %s, '
+                '"newsletter_confirmation_sent_at" = NULL, '
+                '"newsletter_consent_version" = %s, '
+                '"newsletter_consent_source" = %s, '
+                '"newsletter_consented_at" = %s '
+                'WHERE "id" = %s AND NOT "newsletter_subscribed" '
+                'RETURNING "id"'
+                "), inserted_jobs AS ("
+                f"INSERT INTO {jobs_table} ("
+                '"id", "handler", "key_hash", "payload", "payload_hash", '
+                '"status", "attempts", "max_attempts", "available_at", '
+                '"lease_token", "lease_expires_at", "correlation_id", '
+                '"external_id", "last_error", "created_at", "updated_at"'
+                ") SELECT "
+                'v."id"::uuid, v."handler", v."key_hash", v."payload"::jsonb, v."payload_hash", '
+                '%s, 0, v."max_attempts", %s, '
+                "NULL, NULL, %s, "
+                "'', '', %s, %s "
+                f"FROM (VALUES {values_sql}) AS v("
+                '"id", "handler", "key_hash", "payload", "payload_hash", "max_attempts"'
+                ") "
+                "WHERE EXISTS (SELECT 1 FROM updated_user) "
+                'ON CONFLICT ("key_hash") DO NOTHING '
+                'RETURNING "id"::text'
+                ') SELECT "id" FROM inserted_jobs'
+            )
+            params: list[Any] = [
+                changed_db,
+                user.newsletter_consent_version,
+                user.newsletter_consent_source,
+                consented_db,
+                user.pk,
+                JobIntent.Status.PENDING,
+                now_db,
+                correlation_id,
+                now_db,
+                now_db,
+            ]
+            for intent in intents:
+                params.extend(
+                    [
+                        str(intent.id),
+                        intent.handler,
+                        intent.key_hash,
+                        json.dumps(intent.payload, sort_keys=True, separators=(",", ":")),
+                        intent.payload_hash,
+                        intent.max_attempts,
+                    ]
+                )
+            with connection.cursor() as cursor:
+                cursor.execute(sql, params)
+                created_ids = [uuid.UUID(str(row[0])) for row in cursor.fetchall()]
+        else:
+            from accounts.models import User
+
+            updated = (
+                User.objects.using(using)
+                .filter(pk=user.pk, newsletter_subscribed=False)
+                .update(
+                    newsletter_subscribed=True,
+                    newsletter_preference_changed_at=changed_at,
+                    newsletter_confirmation_sent_at=None,
+                    newsletter_consent_version=user.newsletter_consent_version,
+                    newsletter_consent_source=user.newsletter_consent_source,
+                    newsletter_consented_at=user.newsletter_consented_at,
+                )
+            )
+            if updated:
+                query = InsertQuery(JobIntent, on_conflict=OnConflict.IGNORE)
+                query.insert_values(JobIntent._meta.concrete_fields, intents)
+                ((ins_sql, ins_params),) = query.get_compiler(using=using).as_sql()
+                pk_col = connection.ops.quote_name(JobIntent._meta.pk.column)
+                with connection.cursor() as cursor:
+                    cursor.execute(f"{ins_sql} RETURNING {pk_col}", ins_params)
+                    for (raw_id,) in cursor.fetchall():
+                        created_ids.append(
+                            raw_id if isinstance(raw_id, uuid.UUID) else uuid.UUID(str(raw_id))
+                        )
+    except Exception as error:
+        if connection.in_atomic_block:
+            raise
+        _fallback_user_only(error)
+        return
+
+    if not created_ids:
+        return
+
+    def _submit_created() -> None:
+        for intent_id in created_ids:
+            handler_name, after_cb = after_submits[intent_id]
+            if handler_name in deferred_handlers or handler_name in parallel_handlers:
+                continue
+            _best_effort_submit(intent_id)
+            if after_cb is not None:
+                after_cb()
+
+    if connection.in_atomic_block:
+        transaction.on_commit(_submit_created, using=using, robust=True)
+    else:
+        _submit_created()
+
+
 def confirm_from_token(token: str, now=None):
     """Activate the subscription a confirm link names; return the user."""
 
     from accounts.models import User
+    from core.db_router import replica_reads
 
     try:
         payload = signing.loads(token or "", salt=CONFIRM_SALT, max_age=CONFIRM_MAX_AGE_SECONDS)
@@ -373,25 +630,30 @@ def confirm_from_token(token: str, now=None):
         raise NewsletterConfirmError("expired") from error
     except signing.BadSignature as error:
         raise NewsletterConfirmError("invalid") from error
-    user = User.objects.filter(pk=payload.get("u")).first()
+    user_id = payload.get("u")
+    with replica_reads():
+        user = User.objects.filter(pk=user_id).first()
+    if user is None and user_id is not None:
+        # Lagging standby fallback so a brand-new account's click never 400s.
+        user = User.objects.using("default").filter(pk=user_id).first()
     if user is None or (user.email or "").lower() != payload.get("e"):
         raise NewsletterConfirmError("invalid")
     if not user.newsletter_subscribed:
         from courses.models.cohort import CourseRegistration
 
-        # Pure read before the first write: on GET /accounts/newsletter/confirm/
-        # this rides the local standby instead of adding a primary round trip
-        # after ``user.save()``.
-        registration_ids = list(
-            CourseRegistration.objects.filter(user=user, email_confirmed=True).values_list(
-                "pk", flat=True
+        # Pure read before the first write: rides the local standby even if the
+        # browser carries an unrelated recent-write pin cookie.
+        with replica_reads():
+            registration_ids = list(
+                CourseRegistration.objects.filter(
+                    user_id=user.pk, email_confirmed=True
+                ).values_list("pk", flat=True)
             )
+        _activate_and_enqueue_confirmation(
+            user,
+            moment=now or timezone.now(),
+            registration_ids=registration_ids,
         )
-        _activate(user, now or timezone.now())
-        user.save(update_fields=list(_FIELDS))
-        _push_if_active(user)
-        if registration_ids:
-            _queue_confirmed_registration_contacts(registration_ids)
     return user
 
 

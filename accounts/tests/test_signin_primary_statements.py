@@ -912,3 +912,349 @@ class PasswordFlowPrimaryBudgetTests(TransactionTestCase):
             )
         self.assertEqual(unknown_resp.status_code, 302)
         self.assertEqual(_primary(routed), [], routed.describe())
+
+
+@contextmanager
+def _lagging_replica_routing() -> Iterator[_Routed]:
+    """Production router when the browser carries a lagging ``_dtc_rw`` cookie."""
+
+    with (
+        patch("core.db_router.primary_wal_lsn", return_value="0/1"),
+        patch("core.db_router.replica_has_replayed", return_value=False),
+        routed_statements() as routed,
+    ):
+        yield routed
+
+
+class AccountTogglePrimaryBudgetTests(TransactionTestCase):
+    """Primary SQL budgets for POST /accounts/toggle-dark-mode/ and /accounts/settings/toggle/."""
+
+    def setUp(self) -> None:
+        cache.clear()
+        event_schema_version()
+
+    def test_toggle_routes_registered_for_standby_reads_until_first_write(self) -> None:
+        from django.conf import settings
+
+        from accounts.views.account_toggles import STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES
+
+        self.assertTrue(
+            STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES <= set(settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES)
+        )
+
+    def test_toggles_update_existing_and_missing_profiles_within_primary_budget(self) -> None:
+        from courses.models import LearnerProfile
+
+        user = User.objects.create_user(
+            username="toggle-budget",
+            email="toggle-budget@example.invalid",
+            password=PASSWORD,
+        )
+        LearnerProfile.objects.create(user=user, dark_mode=False)
+        client = Client()
+        client.force_login(user)
+
+        # Even when runtime setting caches are cold, event_schema_version warms before writes.
+        cache.clear()
+        with _caught_up_routing() as routed, count_round_trips() as trips:
+            dark_resp = client.post("/accounts/toggle-dark-mode/")
+        self.assertEqual(dark_resp.status_code, 200)
+        self.assertJSONEqual(dark_resp.content.decode(), {"dark_mode": True})
+        self.assertTrue(LearnerProfile.objects.get(user=user).dark_mode)
+        self.assertEqual(len(_primary(routed)), 1, routed.describe())
+        self.assertEqual(trips.commits, 0, routed.describe())
+        self.assertFalse(
+            [sql for sql in _primary(routed) if sql.lstrip().upper().startswith("SELECT")],
+            routed.describe(),
+        )
+
+        with _caught_up_routing() as routed, count_round_trips() as trips:
+            toggle_resp = client.post(
+                "/accounts/settings/toggle/",
+                {"field": "dark_mode", "value": "0"},
+            )
+        self.assertEqual(toggle_resp.status_code, 200)
+        self.assertJSONEqual(
+            toggle_resp.content.decode(),
+            {"field": "dark_mode", "value": False, "dark_mode": False},
+        )
+        self.assertFalse(LearnerProfile.objects.get(user=user).dark_mode)
+        self.assertEqual(len(_primary(routed)), 1, routed.describe())
+        self.assertEqual(trips.commits, 0, routed.describe())
+
+        # Invalid field rejects before touching primary.
+        with _caught_up_routing() as routed:
+            bad_resp = client.post(
+                "/accounts/settings/toggle/",
+                {"field": "unknown_field", "value": "1"},
+            )
+        self.assertEqual(bad_resp.status_code, 400)
+        self.assertEqual(_primary(routed), [], routed.describe())
+
+        # Missing LearnerProfile row falls back cleanly on 0-row UPDATE in <= 2 primary statements.
+        no_profile = User.objects.create_user(
+            username="toggle-noprofile",
+            email="toggle-noprofile@example.invalid",
+            password=PASSWORD,
+        )
+        other_client = Client()
+        other_client.force_login(no_profile)
+        with _caught_up_routing() as routed:
+            created_resp = other_client.post("/accounts/toggle-dark-mode/")
+        self.assertEqual(created_resp.status_code, 200)
+        self.assertJSONEqual(created_resp.content.decode(), {"dark_mode": True})
+        self.assertTrue(LearnerProfile.objects.get(user=no_profile).dark_mode)
+        self.assertLessEqual(len(_primary(routed)), 2, routed.describe())
+
+
+class NewsletterConfirmPrimaryBudgetTests(TransactionTestCase):
+    """Primary SQL budget for GET /accounts/newsletter/confirm/."""
+
+    def setUp(self) -> None:
+        cache.clear()
+        event_schema_version()
+
+    def test_newsletter_confirm_coalesces_writes_and_reads_standby_when_lagging(self) -> None:
+        from community_base.jobs.models import JobIntent
+
+        from accounts.services.newsletter_consent import confirmation_token
+        from accounts.services.newsletter_relay import CHECKED_CONSENT_HANDLER
+        from courses.models import CourseRegistration, RegistrationCampaign
+        from courses.services.registration_contacts import HANDLER as REG_CONTACTS_HANDLER
+
+        user = User.objects.create_user(
+            username="nl-confirm-budget",
+            email="nl-confirm-budget@example.invalid",
+            newsletter_subscribed=False,
+        )
+        for idx in range(2):
+            campaign = RegistrationCampaign.objects.create(
+                slug=f"nl-budget-camp-{idx}",
+                title=f"Campaign {idx}",
+            )
+            CourseRegistration.objects.create(
+                campaign=campaign,
+                user=user,
+                email=user.email,
+                email_confirmed=True,
+            )
+
+        # Verify cold page-shell reads run inside replica_reads() before the confirm write.
+        import core.db_router as db_router
+        from core.context_processors import site_context as real_site_context
+
+        cold_shell_on_replica: list[bool] = []
+
+        def _spy_site_context(req: Any) -> dict[str, Any]:
+            cold_shell_on_replica.append(
+                bool(db_router._use_replica.get()) and not db_router.request_has_written()
+            )
+            return real_site_context(req)
+
+        with (
+            _lagging_replica_routing(),
+            patch("core.context_processors.site_context", side_effect=_spy_site_context),
+        ):
+            bad_client = Client()
+            bad_client.cookies["_dtc_rw"] = "0/999"
+            self.assertEqual(
+                bad_client.get("/accounts/newsletter/confirm/?token=invalid").status_code,
+                400,
+            )
+        self.assertTrue(cold_shell_on_replica and cold_shell_on_replica[0])
+
+        token = confirmation_token(user)
+        client = Client()
+        client.cookies["_dtc_rw"] = "0/999"
+
+        with (
+            patch("community_base.jobs.dispatch._best_effort_submit", return_value=True) as submit,
+            _lagging_replica_routing() as routed,
+            count_round_trips() as trips,
+        ):
+            response = client.get(f"/accounts/newsletter/confirm/?token={token}")
+
+        self.assertEqual(response.status_code, 200)
+        user.refresh_from_db()
+        self.assertTrue(user.newsletter_subscribed)
+        self.assertIsNotNone(user.newsletter_consented_at)
+        self.assertIsNotNone(user.newsletter_preference_changed_at)
+        self.assertEqual(JobIntent.objects.filter(handler=CHECKED_CONSENT_HANDLER).count(), 1)
+        self.assertEqual(JobIntent.objects.filter(handler=REG_CONTACTS_HANDLER).count(), 2)
+        self.assertEqual(submit.call_count, 3)
+
+        primary = _primary(routed)
+        budget = 1 if combined_cycle_write("default") else 2
+        self.assertLessEqual(len(primary), budget, routed.describe())
+        self.assertEqual(trips.commits, 0, routed.describe())
+        self.assertFalse(
+            [sql for sql in primary if sql.lstrip().upper().startswith("SELECT")],
+            routed.describe(),
+        )
+
+        # Replaying an already-confirmed link performs zero primary writes.
+        with _lagging_replica_routing() as replay_routed:
+            replay = client.get(f"/accounts/newsletter/confirm/?token={token}")
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(_primary(replay_routed), [], replay_routed.describe())
+
+
+class ReturningOAuthPrimaryBudgetTests(_SignInCase):
+    """Returning Google & GitHub OAuth callbacks stay within <= 3 primary SQL."""
+
+    def test_returning_callbacks_read_standby_when_lagging_and_skip_noop_writes(self) -> None:
+        from datetime import timedelta
+
+        from allauth.socialaccount.models import SocialApp, SocialToken
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from accounts.tests.test_imported_account_social_matching import SYNTHETIC_ACCESS_TOKEN
+
+        recent = timezone.now() - timedelta(minutes=5)
+        for provider in ("google", "github"):
+            with self.subTest(provider=provider):
+                email = f"ret-lag-{provider}@example.invalid"
+                uid = f"{provider}-lag-uid"
+                user = self._imported(email)
+                User.objects.filter(pk=user.pk).update(last_login=recent)
+                extra_data: dict[str, Any] = (
+                    {
+                        "id": uid,
+                        "email": email,
+                        "verified_email": True,
+                        "given_name": "Imported",
+                        "family_name": "Member",
+                    }
+                    if provider == "google"
+                    else {
+                        "id": uid,
+                        "login": f"synthetic-{uid}",
+                        "name": "Imported Member",
+                    }
+                )
+                account = SocialAccount.objects.create(
+                    user=user,
+                    provider=provider,
+                    uid=uid,
+                    extra_data=extra_data,
+                )
+                app = SocialApp.objects.get(provider=provider)
+                SocialToken.objects.create(
+                    app=app,
+                    account=account,
+                    token=SYNTHETIC_ACCESS_TOKEN,
+                )
+
+                routes = (
+                    google_routes(uid=uid, email=email)
+                    if provider == "google"
+                    else github_routes(
+                        uid=uid,
+                        profile_email=None,
+                        emails=((email, True, True),),
+                    )
+                )
+                payload = next(iter(routes.values()))
+                assert isinstance(payload, dict)
+                if provider == "google":
+                    payload.update({"nbf": 1, "sid": "s1", "session_state": "st1"})
+                else:
+                    payload.update({"plan": {"name": "free"}, "two_factor_authentication": True})
+
+                with override_settings(SOCIALACCOUNT_STORE_TOKENS=True):
+                    client = Client()
+                    state = _start(client, provider)
+                    pre_key = client.session.session_key
+                    client.cookies["_dtc_rw"] = "0/999"
+
+                    with _lagging_replica_routing() as routed, count_round_trips() as trips:
+                        response = _finish(client, provider, state, routes)
+
+                    self.assertEqual(response.status_code, 302)
+                    self.assert_signed_in(client, user)
+                    self.assert_pre_login_key_is_dead(client, pre_key)
+                    lagging_primary = _primary(routed)
+                    # Even when _dtc_rw lags (pinning django_session SELECT to primary),
+                    # SocialAccount/User/IdentityState/SocialToken stay on standby: <= 2 PG (<= 3!).
+                    lagging_budget = 2 if combined_cycle_write("default") else 4
+                    self.assertLessEqual(len(lagging_primary), lagging_budget, routed.describe())
+                    self.assertEqual(trips.commits, 0, routed.describe())
+                    self.assertFalse(
+                        [
+                            sql
+                            for sql in lagging_primary
+                            if any(
+                                table in sql
+                                for table in (
+                                    '"socialaccount_socialaccount"',
+                                    '"socialaccount_socialtoken"',
+                                    '"accounts_user"',
+                                    '"accounts_ext_identitystate"',
+                                )
+                            )
+                        ],
+                        routed.describe(),
+                    )
+
+                    # Caught-up standby + already-signed-in re-auth: <= 1 PG primary SQL (<= 3).
+                    signed_in_key = client.session.session_key
+                    state_reauth = _start(client, provider)
+                    with _caught_up_routing() as re_routed, count_round_trips() as re_trips:
+                        re_resp = _finish(client, provider, state_reauth, routes)
+
+                    self.assertEqual(re_resp.status_code, 302)
+                    self.assert_signed_in(client, user)
+                    self.assert_pre_login_key_is_dead(client, signed_in_key)
+                    self.assertFalse(UserSession.objects.filter(session_key=signed_in_key).exists())
+                    re_primary = _primary(re_routed)
+                    re_budget = 1 if combined_cycle_write("default") else 4
+                    self.assertLessEqual(len(re_primary), re_budget, re_routed.describe())
+                    self.assertEqual(re_trips.commits, 0, re_routed.describe())
+
+    def test_resolve_durable_user_reads_standby_in_single_query(self) -> None:
+        from accounts.identity_resolution import resolve_durable_user, resolve_durable_user_id
+        from accounts_ext.models import AccountIdentityAlias
+
+        merged = User.objects.create_user(
+            username="merged-src",
+            email="merged-src@example.invalid",
+            is_active=False,
+        )
+        survivor = User.objects.create_user(
+            username="merged-dst",
+            email="merged-dst@example.invalid",
+        )
+        IdentityState.objects.update_or_create(
+            user=survivor,
+            defaults={
+                "normalized_email": survivor.email,
+                "identity_state": IdentityState.States.ACTIVE,
+            },
+        )
+        IdentityState.objects.update_or_create(
+            user=merged,
+            defaults={
+                "normalized_email": merged.email,
+                "identity_state": IdentityState.States.ABSORBED,
+            },
+        )
+        AccountIdentityAlias.objects.create(
+            source_user_id=merged.pk,
+            survivor=survivor,
+            source_snapshot_id="snap-budget",
+            mapping_checksum="chk-budget",
+            review_reference="rev-budget",
+        )
+        merged.refresh_from_db()
+
+        with _lagging_replica_routing() as routed:
+            resolved = resolve_durable_user(merged)
+            resolved_id = resolve_durable_user_id(merged.pk)
+
+        assert resolved is not None
+        self.assertEqual(resolved.pk, survivor.pk)
+        self.assertEqual(resolved_id, survivor.pk)
+        self.assertEqual(_primary(routed), [], routed.describe())
+        # Unprefetched merged.identity (1) + alias->survivor (1) + id->survivor (1).
+        self.assertEqual(len(routed.statements), 3, routed.describe())

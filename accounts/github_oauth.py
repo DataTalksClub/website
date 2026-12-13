@@ -29,8 +29,28 @@ from django.http import HttpRequest
 from accounts.auth import lookup_socialaccount_with_conflict
 
 
+def _profile_verified_emails(extra_data: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Return synthesized ``emails`` only when ``/user`` carries an explicit verified boolean.
+
+    GitHub's public ``/user`` ``email`` field has no verification flag of its
+    own and can be set to an unverified address, so a bare ``email`` string is
+    never accepted as ownership evidence.  Only an explicit boolean assertion
+    (``email_verified is True`` or ``verified_email is True``) allows skipping
+    ``GET /user/emails`` for an unlinked ``(provider, uid)``.
+    """
+
+    raw_email = extra_data.get("email")
+    if not isinstance(raw_email, str) or not raw_email.strip():
+        return None
+    if extra_data.get("email_verified") is True or extra_data.get("verified_email") is True:
+        return [{"email": raw_email.strip(), "verified": True, "primary": True}]
+    return None
+
+
 class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
-    """``GitHubOAuth2Adapter`` that skips ``/user/emails`` for returning logins."""
+    """``GitHubOAuth2Adapter`` that skips ``/user/emails`` when verified email is known."""
+
+    headers = {"Accept": "application/json"}
 
     def _get_profile(self, headers: dict[str, str]) -> dict[str, Any]:
         with get_adapter().get_requests_session() as sess:
@@ -45,7 +65,10 @@ class ConcurrentGitHubOAuth2Adapter(GitHubOAuth2Adapter):
         uid = str(uid_raw) if uid_raw is not None else ""
         account = lookup_socialaccount_with_conflict(self.provider_id, uid) if uid else None
         if account is None and app_settings.QUERY_EMAIL:
-            if addresses := self.get_emails(headers):
+            verified_from_profile = _profile_verified_emails(extra_data)
+            if verified_from_profile is not None:
+                extra_data["emails"] = verified_from_profile
+            elif addresses := self.get_emails(headers):
                 extra_data["emails"] = addresses
         login = self.get_provider().sociallogin_from_response(request, extra_data)
         if hasattr(login, "__dict__"):

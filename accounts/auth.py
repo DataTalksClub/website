@@ -259,6 +259,8 @@ def _any_address_claimed_by_any_account(emails: tuple[str, ...]) -> bool:
 
     if not emails:
         return False
+    from core.db_router import replica_reads
+
     user_model = get_user_model()
     upper_emails = [email.upper() for email in emails]
     account_columns = user_model.objects.annotate(email_upper=Upper("email")).filter(
@@ -271,11 +273,12 @@ def _any_address_claimed_by_any_account(emails: tuple[str, ...]) -> bool:
     # database evaluates each once and the outer row only carries the answer;
     # an address row implies an account row (foreign key), so the outer table
     # is never empty when either check holds.
-    return (
-        user_model.objects.filter(Q(Exists(account_columns)) | Q(Exists(address_rows)))
-        .order_by()[:1]
-        .exists()
-    )
+    with replica_reads():
+        return (
+            user_model.objects.filter(Q(Exists(account_columns)) | Q(Exists(address_rows)))
+            .order_by()[:1]
+            .exists()
+        )
 
 
 def _email_claimed_for_signup(normalized: str) -> bool:
@@ -431,30 +434,35 @@ def _candidate_users_for_verified_emails(
         .values_list("pk", "matched_address")
     )
 
+    from core.db_router import replica_reads
+
     verified_emails_by_user: dict[int, set[str]] = {}
     candidate_pks: set[int] = set()
-    for user_id, raw_email in verified_rows.union(identity_rows, account_rows, all=True):
-        if raw_email is None:
-            candidate_pks.add(user_id)
-            continue
-        normalized = normalize_account_email(raw_email)
-        if normalized in email_set:
-            verified_emails_by_user.setdefault(user_id, set()).add(normalized)
+    with replica_reads():
+        for user_id, raw_email in verified_rows.union(identity_rows, account_rows, all=True):
+            if raw_email is None:
+                candidate_pks.add(user_id)
+                continue
+            normalized = normalize_account_email(raw_email)
+            if normalized in email_set:
+                verified_emails_by_user.setdefault(user_id, set()).add(normalized)
 
-    candidate_pks |= set(verified_emails_by_user)
-    if not candidate_pks:
-        return {}, {}
+        candidate_pks |= set(verified_emails_by_user)
+        if not candidate_pks:
+            return {}, {}
 
-    user_qs = User.objects.select_related("identity").filter(pk__in=candidate_pks).order_by("pk")
-    if provider and uid:
-        sibling_account = SocialAccount.objects.filter(
-            provider=provider,
-            user_id=OuterRef("pk"),
-        ).exclude(uid=uid)
-        user_qs = user_qs.annotate(
-            _dtc_has_provider_uid_conflict=Exists(sibling_account),
+        user_qs = (
+            User.objects.select_related("identity").filter(pk__in=candidate_pks).order_by("pk")
         )
-    users = user_qs
+        if provider and uid:
+            sibling_account = SocialAccount.objects.filter(
+                provider=provider,
+                user_id=OuterRef("pk"),
+            ).exclude(uid=uid)
+            user_qs = user_qs.annotate(
+                _dtc_has_provider_uid_conflict=Exists(sibling_account),
+            )
+        users = list(user_qs)
     candidates_by_id: dict[int, Any] = {}
     matched_email_by_id: dict[int, str] = {}
     for user in users:
@@ -494,11 +502,12 @@ def _is_unclaimed_password_signup(user: Any) -> bool:
     (``_claim_unverified_password_signup``).
     """
 
-    return (
-        user.has_usable_password()
-        and user.last_login is None
-        and not EmailAddress.objects.filter(user_id=user.pk, verified=True).exists()
-    )
+    if not user.has_usable_password() or user.last_login is not None:
+        return False
+    from core.db_router import replica_reads
+
+    with replica_reads():
+        return not EmailAddress.objects.filter(user_id=user.pk, verified=True).exists()
 
 
 def _claim_unverified_password_signup(
@@ -531,11 +540,14 @@ def _stale_user_session_keys(request: Any, user: Any) -> list[str]:
     session = getattr(request, "session", None)
     if session is None:
         return []
+    from core.db_router import replica_reads
+
     current_session_key = getattr(session, "session_key", None)
     stale_qs = UserSession.objects.filter(user_id=user.pk)
     if current_session_key:
         stale_qs = stale_qs.exclude(session_key=current_session_key)
-    return list(stale_qs.values_list("session_key", flat=True))
+    with replica_reads():
+        return list(stale_qs.values_list("session_key", flat=True))
 
 
 def _flush_other_user_sessions(
@@ -592,13 +604,16 @@ def _has_unresolved_email_collision(*, email: str, user_id: int) -> bool:
         .annotate(email_upper=Upper("email"))
         .filter(email_upper=upper_email)
     )
-    return (
-        User.objects.filter(
-            Q(Exists(active_match)) | Q(Exists(empty_key_match)) | Q(Exists(rowless_match))
+    from core.db_router import replica_reads
+
+    with replica_reads():
+        return (
+            User.objects.filter(
+                Q(Exists(active_match)) | Q(Exists(empty_key_match)) | Q(Exists(rowless_match))
+            )
+            .order_by()[:1]
+            .exists()
         )
-        .order_by()[:1]
-        .exists()
-    )
 
 
 def _activate_verified_identity(
@@ -760,9 +775,13 @@ def _signup_email_addresses(
     held: set[str] = set()
     held_verified: set[str] = set()
     if unique_email and to_check:
-        for held_email, verified in EmailAddress.objects.lookup(sorted(to_check)).values_list(
-            "email", "verified"
-        ):
+        from core.db_router import replica_reads
+
+        with replica_reads():
+            held_rows = list(
+                EmailAddress.objects.lookup(sorted(to_check)).values_list("email", "verified")
+            )
+        for held_email, verified in held_rows:
             held.add(held_email.lower())
             if verified:
                 held_verified.add(held_email.lower())
@@ -837,9 +856,14 @@ def _provider_uid_conflicts(sociallogin: object, user: Any) -> bool:
     # row (so no other row holds this uid); a first link missed it (so no row
     # holds it at all).  A concurrent insert in between would hit the unique
     # constraint on save, which fails closed.
-    return (
-        SocialAccount.objects.filter(provider=provider, user_id=user.pk).exclude(uid=uid).exists()
-    )
+    from core.db_router import replica_reads
+
+    with replica_reads():
+        return (
+            SocialAccount.objects.filter(provider=provider, user_id=user.pk)
+            .exclude(uid=uid)
+            .exists()
+        )
 
 
 #: allauth's email templates -> the site's package mail purposes
@@ -1224,6 +1248,29 @@ class AccountAdapter(DefaultAccountAdapter):
             message=message,
         )
 
+    def logout(self, request):
+        session = getattr(request, "session", None)
+        prepare_relogin = getattr(session, "prepare_relogin", None)
+        if getattr(request, "_dtc_social_signin", False) and prepare_relogin is not None:
+            from django.contrib.auth.models import AnonymousUser
+            from django.contrib.auth.signals import user_logged_out
+
+            user = getattr(request, "user", None)
+            if not getattr(user, "is_authenticated", False):
+                user = None
+            user_logged_out.send(
+                sender=user.__class__ if user is not None else None,
+                request=request,
+                user=user,
+            )
+            prepare_relogin()
+            if hasattr(request, "user"):
+                request.user = AnonymousUser()
+            if hasattr(request, "_cached_user"):
+                delattr(request, "_cached_user")
+            return
+        super().logout(request)
+
     def post_login(
         self,
         request,
@@ -1506,6 +1553,10 @@ def keep_provider_connections_warm(session: requests.Session | None = None) -> i
 
 def _keepwarm_loop() -> None:
     session = _keepwarm_session()
+    try:
+        keep_provider_connections_warm(session)
+    except Exception:
+        logger.debug("provider_keepwarm_round_failed", exc_info=True)
     while not _keepwarm_stop.wait(random.uniform(*PROVIDER_KEEPWARM_INTERVAL)):  # nosec B311
         try:
             keep_provider_connections_warm(session)
@@ -1584,11 +1635,14 @@ VOLATILE_EXTRA_DATA_KEYS = frozenset(
     {
         "iat",
         "exp",
+        "nbf",
         "at_hash",
         "c_hash",
         "nonce",
         "auth_time",
         "jti",
+        "sid",
+        "session_state",
         "followers",
         "following",
         "public_repos",
@@ -1598,6 +1652,8 @@ VOLATILE_EXTRA_DATA_KEYS = frozenset(
         "owned_private_repos",
         "disk_usage",
         "collaborators",
+        "plan",
+        "two_factor_authentication",
         "updated_at",
     }
 )
@@ -1610,34 +1666,108 @@ def _stable_extra_data(data: object) -> object:
 
 
 def lookup_socialaccount_with_conflict(provider: str, uid: str) -> SocialAccount | None:
-    """Load ``(provider, uid)`` with its user, identity state, and conflict flag."""
+    """Load ``(provider, uid)`` with its user, identity state, and conflict flag on standby."""
+
+    from core.db_router import replica_reads
 
     sibling_account = SocialAccount.objects.filter(
         provider=OuterRef("provider"),
         user_id=OuterRef("user_id"),
     ).exclude(uid=OuterRef("uid"))
+    with replica_reads():
+        try:
+            return (
+                SocialAccount.objects.select_related("user", "user__identity")
+                .annotate(_dtc_has_provider_uid_conflict=Exists(sibling_account))
+                .get(provider=provider, uid=uid)
+            )
+        except SocialAccount.DoesNotExist:
+            return None
+
+
+def _prepare_looked_up_token(sociallogin: SocialLogin, account: SocialAccount) -> None:
+    """Compare incoming ``SocialToken`` on standby before writes; defer any write."""
+
+    if not socialaccount_app_settings.STORE_TOKENS or not sociallogin.token:
+        return
+    from allauth.socialaccount.models import SocialToken
+
+    from core.db_router import replica_reads
+
+    incoming = sociallogin.token
+    app = incoming.app
+    if app and not app.pk:
+        app = None
+    with replica_reads():
+        existing = SocialToken.objects.filter(account=account, app=app).first()
+    if existing is None:
+        sociallogin._dtc_token_plan = ("create", incoming, app)  # type: ignore[attr-defined]
+        return
+    update_fields: list[str] = []
+    if existing.token != incoming.token:
+        existing.token = incoming.token
+        update_fields.append("token")
+    if incoming.token_secret and existing.token_secret != incoming.token_secret:
+        existing.token_secret = incoming.token_secret
+        update_fields.append("token_secret")
+    if existing.expires_at != incoming.expires_at:
+        existing.expires_at = incoming.expires_at
+        update_fields.append("expires_at")
+    sociallogin.token = existing
+    if update_fields:
+        sociallogin._dtc_token_plan = ("update", existing, update_fields)  # type: ignore[attr-defined]
+    else:
+        sociallogin._dtc_token_plan = None  # type: ignore[attr-defined]
+
+
+def _persist_looked_up_token(sociallogin: SocialLogin) -> None:
+    """Persist a new or changed ``SocialToken`` after existing-connection validation."""
+
+    plan = getattr(sociallogin, "_dtc_token_plan", None)
+    if plan is None:
+        return
+    sociallogin._dtc_token_plan = None  # type: ignore[attr-defined]
+    kind = plan[0]
+    if kind == "update":
+        existing, update_fields = plan[1], plan[2]
+        existing.save(update_fields=update_fields)
+        return
+    from allauth.socialaccount.models import SocialToken
+
+    incoming, app = plan[1], plan[2]
+    incoming.account = sociallogin.account
+    incoming.app = app
     try:
-        return (
-            SocialAccount.objects.select_related("user", "user__identity")
-            .annotate(_dtc_has_provider_uid_conflict=Exists(sibling_account))
-            .get(provider=provider, uid=uid)
-        )
-    except SocialAccount.DoesNotExist:
-        return None
+        incoming.save()
+    except IntegrityError:
+        existing = SocialToken.objects.get(account=sociallogin.account, app=app)
+        update_fields = []
+        if existing.token != incoming.token:
+            existing.token = incoming.token
+            update_fields.append("token")
+        if incoming.token_secret and existing.token_secret != incoming.token_secret:
+            existing.token_secret = incoming.token_secret
+            update_fields.append("token_secret")
+        if existing.expires_at != incoming.expires_at:
+            existing.expires_at = incoming.expires_at
+            update_fields.append("expires_at")
+        if update_fields:
+            existing.save(update_fields=update_fields)
+        sociallogin.token = existing
 
 
 def _lookup_by_socialaccount(self: SocialLogin) -> bool:
-    """``SocialLogin._lookup_by_socialaccount`` with one read and no write.
+    """``SocialLogin._lookup_by_socialaccount`` with one standby read and no write.
 
     allauth reads the social account, then its user in a second query, and
     rewrites the account row on every sign-in.  That ``UPDATE`` was the
     callback's first write, so every later read -- the identity state and
     the provider-uid conflict check included -- went to the remote primary
     (intake f4482c77).  Here the account, its user and the user's identity
-    state come in one joined read, and the row is written later, by
-    ``_save_looked_up_account`` after the identity checks passed, and only
-    when the provider data actually changed.  No result is cached across
-    requests: every sign-in reads the identity state afresh.
+    state come in one joined read, and the row (and any changed ``SocialToken``)
+    is written later, by ``_save_looked_up_account`` after the identity checks
+    passed, and only when the data actually changed.  No result is cached
+    across requests: every sign-in reads the identity state afresh.
     """
 
     assert not self.is_existing  # nosec
@@ -1660,7 +1790,7 @@ def _lookup_by_socialaccount(self: SocialLogin) -> bool:
     # Read in this request, so ``is_existing`` need not ask again.
     self._dtc_loaded_user_pk = account.user.pk  # type: ignore[attr-defined]
     self._dtc_account_changed = changed  # type: ignore[attr-defined]
-    self._store_token()
+    _prepare_looked_up_token(self, account)
     return True
 
 
@@ -1683,7 +1813,7 @@ def _is_existing(self: SocialLogin) -> bool:
 
 
 def _save_looked_up_account(request: HttpRequest | None, sociallogin: SocialLogin) -> None:
-    """Write the social account row deferred by ``_lookup_by_socialaccount``."""
+    """Write the social account/token rows deferred by ``_lookup_by_socialaccount``."""
 
     if not hasattr(sociallogin, "_dtc_account_changed"):
         return
@@ -1691,6 +1821,7 @@ def _save_looked_up_account(request: HttpRequest | None, sociallogin: SocialLogi
         # ``last_login`` is ``auto_now``: the save stamps it.
         sociallogin.account.save(update_fields=["extra_data", "last_login"])
         sociallogin._dtc_account_changed = False
+    _persist_looked_up_token(sociallogin)
     socialaccount_signals.social_account_updated.send(
         sender=SocialLogin, request=request, sociallogin=sociallogin
     )
@@ -1902,7 +2033,10 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         return False
 
     def pre_social_login(self, request, sociallogin):
+        from course_management.observability.events import event_schema_version
+
         _mark_social_signin(request)
+        event_schema_version()
         if sociallogin.is_existing:
             self._validate_existing_connection(request, sociallogin)
             return
@@ -2094,6 +2228,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         # account row is written only after they passed.
         _save_looked_up_account(request, sociallogin)
         sociallogin.user = user
+        sociallogin._dtc_loaded_user_pk = user.pk  # type: ignore[attr-defined]
 
 
 def _bearer_error_response(error) -> JsonResponse:

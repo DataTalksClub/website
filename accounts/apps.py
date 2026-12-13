@@ -17,6 +17,7 @@ def _install_signin_shortcuts() -> None:
     """Sign-in callback statement savings (intake f4482c77); see ``accounts.auth``."""
 
     from allauth.socialaccount.models import SocialApp
+    from django.conf import settings
     from django.contrib.auth.signals import user_logged_in
     from django.db.models.signals import m2m_changed
 
@@ -25,6 +26,13 @@ def _install_signin_shortcuts() -> None:
         invalidate_social_app_cache,
         update_last_login,
     )
+    from accounts.views.account_toggles import STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES
+
+    configured_routes = frozenset(getattr(settings, "DB_REPLICA_UNTIL_WRITE_URL_NAMES", ()))
+    if not STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES <= configured_routes:
+        settings.DB_REPLICA_UNTIL_WRITE_URL_NAMES = (
+            configured_routes | STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES
+        )
 
     install_social_login_lookup()
     # Same dispatch_uid as django.contrib.auth's receiver: whichever app is

@@ -159,29 +159,47 @@ def _resolve_email_candidates(
     )
 
 
-def resolve_durable_user_id(user_id: int) -> int | None:
-    alias = (
-        AccountIdentityAlias.objects.select_related("survivor")
-        .filter(source_user_id=user_id)
-        .first()
-    )
+def _resolve_durable_survivor(user_id: int) -> tuple[bool, User | None]:
+    """Return ``(has_alias, eligible_survivor_or_none)`` in one standby-eligible read."""
+
+    from core.db_router import replica_reads
+
+    with replica_reads():
+        alias = (
+            AccountIdentityAlias.objects.select_related("survivor", "survivor__identity")
+            .filter(source_user_id=user_id)
+            .first()
+        )
     if alias is None:
-        return user_id
+        return False, None
     survivor = alias.survivor
     if not survivor.is_active or identity_state_of(survivor) not in IDENTITY_ELIGIBLE_STATES:
         # A quarantined survivor is just as unavailable as a disabled or
         # absorbed one: alias continuity never rescues a quarantined account
         # back into access (audit BE-08).
-        return None
-    return survivor.pk
+        return True, None
+    return True, survivor
+
+
+def resolve_durable_user_id(user_id: int) -> int | None:
+    has_alias, survivor = _resolve_durable_survivor(user_id)
+    if not has_alias:
+        return user_id
+    return survivor.pk if survivor is not None else None
 
 
 def resolve_durable_user(user: Any) -> User | None:
     if user is None or getattr(user, "pk", None) is None:
         return None
-    if identity_state_of(user) != IdentityState.States.ABSORBED:
+    from core.db_router import replica_reads
+
+    with replica_reads():
+        state = identity_state_of(user)
+    if state != IdentityState.States.ABSORBED:
         return user
-    survivor_id = resolve_durable_user_id(user.pk)
-    if survivor_id is None or survivor_id == user.pk:
+    has_alias, survivor = _resolve_durable_survivor(user.pk)
+    if not has_alias:
         return None
-    return User.objects.filter(pk=survivor_id).first()
+    if survivor is None or survivor.pk == user.pk:
+        return None
+    return survivor

@@ -58,9 +58,19 @@ def _record_user_session(request, user) -> None:
 
 def _remove_user_session(request) -> None:
     session = getattr(request, "session", None)
-    session_key = getattr(session, "session_key", None) if session is not None else None
+    if session is None:
+        return
+    if getattr(request, "_dtc_social_signin", False):
+        defer = getattr(session, "defer_retire_user_mapping", None)
+        if defer is not None and defer():
+            return
+    session_key = getattr(session, "session_key", None)
     if session_key:
-        UserSession.objects.filter(session_key=session_key).delete()
+        using = router.db_for_write(UserSession)
+        if transaction.get_connection(using).in_atomic_block:
+            UserSession.objects.filter(session_key=session_key).delete()
+        else:
+            UserSession.objects.filter(session_key=session_key)._raw_delete(using)
 
 
 @receiver(user_logged_in)

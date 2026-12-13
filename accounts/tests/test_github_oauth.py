@@ -51,6 +51,70 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         path = reverse("github_callback")
         self.assertEqual(path, "/accounts/github/login/callback/")
         self.assertIs(resolve(path).func, github_oauth.oauth2_callback)
+        self.assertEqual(
+            github_oauth.ConcurrentGitHubOAuth2Adapter.headers,
+            {"Accept": "application/json"},
+        )
+
+    def test_profile_with_explicit_verified_email_flag_skips_emails_endpoint(self) -> None:
+        routes = self.github_routes(
+            uid="gh-verified-flag-skip",
+            profile_email="verified-flag@example.com",
+            emails=(("verified-flag@example.com", True, True),),
+        )
+        profile_payload = routes[GITHUB_PROFILE_URL]
+        assert isinstance(profile_payload, dict)
+        profile_payload["email_verified"] = True
+
+        urls_called: list[str] = []
+        plain_get = _FakeProviderSession.get
+
+        def recording_get(
+            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+        ) -> _FakeResponse:
+            urls_called.append(url)
+            return plain_get(self, url, headers=headers, **kwargs)
+
+        with patch.object(_FakeProviderSession, "get", recording_get):
+            client, response = self.sign_in(provider="github", routes=routes, follow=False)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(urls_called, [GITHUB_PROFILE_URL])
+        user = User.objects.get(email="verified-flag@example.com")
+        self.assert_signed_in_as(client, user)
+
+    def test_profile_with_unverified_public_email_still_fetches_emails_endpoint(self) -> None:
+        routes = self.github_routes(
+            uid="gh-unverified-public-email",
+            profile_email="public-only@example.com",
+            emails=(("verified-primary@example.com", True, True),),
+        )
+        urls_called: list[str] = []
+        plain_get = _FakeProviderSession.get
+
+        def recording_get(
+            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+        ) -> _FakeResponse:
+            urls_called.append(url)
+            return plain_get(self, url, headers=headers, **kwargs)
+
+        with patch.object(_FakeProviderSession, "get", recording_get):
+            client, response = self.sign_in(provider="github", routes=routes, follow=False)
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(urls_called, [GITHUB_PROFILE_URL, GITHUB_EMAILS_URL])
+        user = User.objects.get(pk=int(client.session["_auth_user_id"]))
+        self.assert_signed_in_as(client, user)
+        from allauth.account.models import EmailAddress
+
+        self.assertTrue(
+            EmailAddress.objects.filter(
+                user=user,
+                email="verified-primary@example.com",
+                verified=True,
+                primary=True,
+            ).exists()
+        )
 
     def test_new_github_member_signs_in_and_returning_login_skips_emails(self) -> None:
         routes = self.github_routes(
@@ -273,3 +337,39 @@ class GitHubApiKeepWarmTests(ImportedAccountSignInTestCase):
         self.assertEqual(reusable, most_open)
         # Every connection goes back to the shared pool.
         self.assertEqual(set(open_now.values()), {0})
+
+    def test_keepwarm_loop_warms_immediately_before_sleeping(self) -> None:
+        """Newly booted worker warms provider TLS sockets before its first interval wait."""
+
+        from accounts import auth as accounts_auth
+
+        events: list[str] = []
+
+        def _record_warm(_session: object) -> int:
+            events.append("warm")
+            return 4
+
+        def _stop_on_first_wait(_timeout: float) -> bool:
+            events.append("wait")
+            return True
+
+        with (
+            patch.object(
+                accounts_auth,
+                "_keepwarm_session",
+                return_value=object(),
+            ),
+            patch.object(
+                accounts_auth,
+                "keep_provider_connections_warm",
+                side_effect=_record_warm,
+            ),
+            patch.object(
+                accounts_auth._keepwarm_stop,
+                "wait",
+                side_effect=_stop_on_first_wait,
+            ),
+        ):
+            accounts_auth._keepwarm_loop()
+
+        self.assertEqual(events, ["warm", "wait"])

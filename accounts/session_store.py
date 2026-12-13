@@ -71,6 +71,7 @@ class SessionStore(DatabaseSessionStore):
         # and the user id to map the new key to.
         self._cycled = False
         self._replaced_key: str | None = None
+        self._retired_user_mapping = False
         self._mapped_user_id: int | None = None
         self._stamped_user: Any = None
 
@@ -86,6 +87,26 @@ class SessionStore(DatabaseSessionStore):
             self._replaced_key = self.session_key
         self._session_key = self._get_new_session_key()
         self._session_cache = data
+        self._cycled = True
+        self.modified = True
+
+    def defer_retire_user_mapping(self) -> bool:
+        """Defer removing the pre-login ``UserSession`` row to the cycled write."""
+
+        if self._replaced_key or self.session_key:
+            self._retired_user_mapping = True
+            return True
+        return False
+
+    def prepare_relogin(self) -> None:
+        """Clear an authenticated session in memory; retire its DB rows on cycle write."""
+
+        if not self._cycled:
+            self._replaced_key = self.session_key
+        if self._replaced_key:
+            self._retired_user_mapping = True
+        self._session_cache = {}
+        self._session_key = self._get_new_session_key()
         self._cycled = True
         self.modified = True
 
@@ -154,6 +175,7 @@ class SessionStore(DatabaseSessionStore):
     def _forget_cycle(self) -> None:
         self._cycled = False
         self._replaced_key = None
+        self._retired_user_mapping = False
         self._mapped_user_id = None
         self._stamped_user = None
 
@@ -167,7 +189,7 @@ class SessionStore(DatabaseSessionStore):
             else:
                 self._write_cycled_statement(using)
             return
-        # Three statements: insert the new row, then retire the old one.
+        # Sequential fallback (SQLite): insert the new row, then retire the old one.
         if connection.in_atomic_block:
             with transaction.atomic(using=using):
                 self._insert_cycled_row(using)
@@ -175,6 +197,10 @@ class SessionStore(DatabaseSessionStore):
             self._insert_cycled_row(using)
         if self._replaced_key:
             self.delete(self._replaced_key)
+            if self._retired_user_mapping and self._replaced_key != self.session_key:
+                from accounts.models import UserSession
+
+                UserSession.objects.filter(session_key=self._replaced_key)._raw_delete(using)
         if self._mapped_user_id is not None:
             from accounts.signals import _map_session_to_user
 
@@ -196,13 +222,18 @@ class SessionStore(DatabaseSessionStore):
         ops = connection.ops
         obj = self.create_model_instance(self._get_session(no_load=True))  # type: ignore[attr-defined]
         sessions = ops.quote_name(self.model._meta.db_table)
+        mappings = ops.quote_name(UserSession._meta.db_table)
         clauses: list[str] = []
         params: list[Any] = []
         if self._replaced_key:
             clauses.append(f"retired AS (DELETE FROM {sessions} WHERE session_key = %s)")
             params.append(self._replaced_key)
+            if self._retired_user_mapping and self._replaced_key != obj.session_key:
+                clauses.append(
+                    f"retired_mapping AS (DELETE FROM {mappings} WHERE session_key = %s)"
+                )
+                params.append(self._replaced_key)
         if self._mapped_user_id is not None:
-            mappings = ops.quote_name(UserSession._meta.db_table)
             clauses.append(
                 f"mapped AS (INSERT INTO {mappings} (user_id, session_key, created_at) "
                 "VALUES (%s, %s, %s) ON CONFLICT (session_key) "
@@ -239,9 +270,15 @@ class SessionStore(DatabaseSessionStore):
             if self._cycled:
                 # The new key was never written; retire the stored one.
                 replaced = self._replaced_key
+                retire_mapping = self._retired_user_mapping
                 self._forget_cycle()
                 if replaced:
                     self.delete(replaced)
+                    if retire_mapping:
+                        from accounts.models import UserSession
+
+                        using = router.db_for_write(UserSession)
+                        UserSession.objects.filter(session_key=replaced)._raw_delete(using)
                 return
             if self.session_key is None:
                 return
