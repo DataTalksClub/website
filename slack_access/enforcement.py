@@ -42,6 +42,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from accounts.services.email_verification import is_account_email_verified
+from core.operator_alerts import OperatorAlertError, queue_ops_alert
 
 from . import moderator, services
 from .models import (
@@ -67,6 +68,7 @@ SYNC_SCHEDULE = "slack_access.join-enforcement-sync"
 SYNC_BATCH = 50
 #: The durable job owns the first attempt; the sync retries only after this.
 RETRY_AFTER = timedelta(minutes=10)
+BAN_ALERT_AFTER = timedelta(minutes=15)
 #: Moderator refusals that a retry cannot fix.
 PERMANENT_ERRORS = frozenset(
     {
@@ -562,8 +564,41 @@ def sync(*, client: ModeratorClient | None = None, now: datetime | None = None) 
 def run_sync(context: JobContext, payload: JobPayload) -> None:
     del context, payload
     sync()
+    alert_overdue_bans()
 
 
-# Every ten minutes on the worker (``WORKER_LOCAL_SCHEDULES``); a no-op until
-# ``MOD_API_URL`` and ``MOD_API_TOKEN`` are set.
+def alert_overdue_bans(*, now: datetime | None = None) -> None:
+    """Queue one notice per destination for each still-unconfirmed ban."""
+
+    overdue = MemberJoinEvent.objects.using("default").filter(
+        enforcement_requested_at__lt=(now or timezone.now()) - BAN_ALERT_AFTER,
+        deactivation_confirmed_at__isnull=True,
+    )
+    for join_id in overdue.values_list("pk", flat=True).iterator():
+        try:
+            with transaction.atomic():
+                join = overdue.select_for_update().filter(pk=join_id).first()
+                if join is None or join.enforcement_requested_at is None:
+                    continue
+                queued_at = join.enforcement_requested_at.isoformat()
+                context = {
+                    "alert_kind": "Slack join ban overdue",
+                    "alert_summary": (
+                        f"Slack has yet to confirm deactivation for website join {join_id}. "
+                        f"The website queued its ban at {queued_at}. "
+                        "The policy requires banning anyone without approval in the Dapier DB "
+                        "right away. Check the join and the Moderator queue."
+                    ),
+                }
+                key = f"slack-join-ban-overdue:{join_id}"
+                queue_ops_alert(f"{key}:ops", context)
+                queue_ops_alert(f"{key}:owner", context, recipient="alexey@datatalks.club")
+        except OperatorAlertError as error:
+            logger.warning(
+                "slack_join_ban_alert_failed", extra={"join_id": join_id, "code": error.code}
+            )
+
+
+# Every ten minutes on the worker (``WORKER_LOCAL_SCHEDULES``), including alerts
+# when the Moderator connection is unavailable.
 schedule(SYNC_HANDLER, cron="*/10 * * * *", payload={}, name=SYNC_SCHEDULE)

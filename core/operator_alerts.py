@@ -138,12 +138,13 @@ def notify_operator_alert(event: str, identifiers: Mapping, *, now=None) -> None
             continue
         if state is not None:
             return
-        _queue(key, {"alert_kind": event, "alert_summary": summary})
+        queue_ops_alert(key, {"alert_kind": event, "alert_summary": summary})
         return
     raise OperatorAlertError("hourly_budget_exhausted")
 
 
-def _queue(key: str, context: dict) -> None:
+def queue_ops_alert(key: str, context: dict, *, recipient: str | None = None) -> None:
+    """Queue an ops notice with a caller-provided deduplication key."""
     from community_base.mail.models import EmailDelivery
     from community_base.mail.service import MailConflict
     from django.conf import settings
@@ -156,7 +157,7 @@ def _queue(key: str, context: dict) -> None:
     from course_management.package_mail import send_package_mail
 
     try:
-        recipient = ops_recipient()
+        address = recipient if recipient is not None else ops_recipient()
     except OpsAlertRecipientError:
         raise OperatorAlertError("invalid_recipient") from None
     sender = (getattr(settings, "OPS_ALERT_RELAY_SENDER_ID", "") or "").strip() or None
@@ -166,7 +167,7 @@ def _queue(key: str, context: dict) -> None:
         with transaction.atomic():
             delivery = send_package_mail(
                 purpose=PURPOSE_OPS_ALERT,
-                to=recipient,
+                to=address,
                 context=context,
                 idempotency_key=key,
                 category="",
@@ -212,7 +213,7 @@ def resend_dead_notices(now=None) -> int:
     for event, delivery in sorted(latest.items()):
         if delivery.state != EmailDelivery.State.DEAD:
             continue
-        _queue(
+        queue_ops_alert(
             mail_idempotency_key(KEY_PREFIX, event, f"resend-{delivery.pk}"),
             dict(delivery.context_data),
         )

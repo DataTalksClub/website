@@ -393,6 +393,52 @@ class EnqueueTests(EnforcementBase):
 
 
 class ConfirmationTests(EnforcementBase):
+    @override_settings(OPS_ALERT_EMAIL="dev@dtcdev.click")
+    def test_overdue_ban_alerts_once_per_recipient_then_clears(self):
+        from community_base.jobs.registry import JobContext
+
+        _, join = self.join(email="unapproved@example.invalid")
+        queued_at = timezone.now() - timedelta(minutes=15)
+        MemberJoinEvent.objects.filter(pk=join.pk).update(enforcement_requested_at=queued_at)
+        alerts = EmailDelivery.objects.filter(purpose="ops-alert")
+        enforcement.alert_overdue_bans(now=queued_at + timedelta(minutes=15))
+        self.assertFalse(alerts.exists())
+
+        past_threshold = queued_at + timedelta(minutes=15, seconds=1)
+        context = mock.Mock(spec=JobContext)
+        with (
+            mock.patch("slack_access.enforcement.timezone.now", return_value=past_threshold),
+            mock.patch("community_base.mail.backends.memory.outbox", []) as delivered,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            enforcement.run_sync(context, {})
+            enforcement.run_sync(context, {})
+        self.assertCountEqual(
+            [message.recipient_email for message in delivered],
+            ["dev@dtcdev.click", "alexey@datatalks.club"],
+        )
+        self.assertCountEqual(
+            alerts.values_list("recipient_email", flat=True),
+            ["dev@dtcdev.click", "alexey@datatalks.club"],
+        )
+        self.assertFalse(
+            alerts.exclude(
+                sender_id="ops-alerts", state=EmailDelivery.State.PROVIDER_ACCEPTED
+            ).exists()
+        )
+        self.assertTrue(
+            all(f"website join {join.pk}." in row.context_data["alert_summary"] for row in alerts)
+        )
+
+        self.fake.deactivate()
+        enforcement.run_sync(context, {})
+        join.refresh_from_db()
+        self.assertIsNotNone(join.deactivation_confirmed_at)
+        with mock.patch("slack_access.enforcement.queue_ops_alert") as queue:
+            enforcement.alert_overdue_bans(now=past_threshold + timedelta(hours=1))
+        queue.assert_not_called()
+        self.assertEqual(alerts.count(), 2)
+
     def test_no_email_before_confirmation_and_exactly_one_after(self):
         user = self.person("w4b-confirm")
         services.apply(user)

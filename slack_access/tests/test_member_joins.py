@@ -581,9 +581,48 @@ class MemberJoinReportTests(TestCase):
         self.assertEqual(report["status"], {"moderator_configured": False})
         self.assertEqual([row["id"] for row in report["joins"]], [target.pk])
         self.assertEqual(report["joins"][0]["classification"], "website_approved")
+        for field in (
+            "queued_at",
+            "deactivated_at",
+            "ban_delay_seconds",
+            "pending_ban_age_seconds",
+        ):
+            self.assertIsNone(report["joins"][0][field])
         output = io.StringIO()
         call_command("slack_join_report", actor_id=self.staff.pk, stdout=output, **filters)
         self.assertEqual(json.loads(output.getvalue()), report)
+
+    def test_ban_timing_in_api_cli_and_studio(self):
+        queued_at = timezone.now().replace(microsecond=0) - timedelta(minutes=21)
+        deactivated_at = queued_at + timedelta(minutes=12)
+        pending, _, _, confirmed = self.joins
+        pending.enforcement_requested_at = queued_at
+        pending.save(update_fields=["enforcement_requested_at"])
+        confirmed.enforcement_requested_at = queued_at
+        confirmed.deactivation_confirmed_at = deactivated_at
+        confirmed.save(update_fields=["enforcement_requested_at", "deactivation_confirmed_at"])
+
+        with mock.patch(
+            "slack_access.join_management.timezone.now",
+            return_value=queued_at + timedelta(minutes=21),
+        ):
+            report = self.api("get", "/api/v1/admin/slack/member-joins").json()
+            output = io.StringIO()
+            call_command("slack_join_report", actor_id=self.staff.pk, stdout=output)
+            page = self.studio.get(reverse("studio:slack-member-joins"))
+
+        self.assertEqual(json.loads(output.getvalue()), report)
+        rows = {row["id"]: row for row in report["joins"]}
+        self.assertEqual(rows[pending.pk]["queued_at"], queued_at.isoformat())
+        self.assertEqual(rows[pending.pk]["pending_ban_age_seconds"], 1260)
+        self.assertIsNone(rows[pending.pk]["deactivated_at"])
+        self.assertIsNone(rows[pending.pk]["ban_delay_seconds"])
+        self.assertEqual(rows[confirmed.pk]["queued_at"], queued_at.isoformat())
+        self.assertEqual(rows[confirmed.pk]["deactivated_at"], deactivated_at.isoformat())
+        self.assertEqual(rows[confirmed.pk]["ban_delay_seconds"], 720)
+        self.assertIsNone(rows[confirmed.pk]["pending_ban_age_seconds"])
+        self.assertContains(page, "Pending for 1260 s")
+        self.assertContains(page, "(720 s after queueing)")
 
     def test_cli_records_an_idempotent_outcome_for_one_join(self):
         target = self.joins[1]

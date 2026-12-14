@@ -20,6 +20,7 @@ def member_join_schemas():
     nullable_date = {"type": ["string", "null"], "format": "date-time"}
     date = {"type": "string", "format": "date-time"}
     count = {"type": "integer", "minimum": 0}
+    duration = {"type": ["integer", "null"], "minimum": 0}
     outcome = _enum(value for value in MemberJoinEvent.Outcome.values)
     recorded = _enum(value for value in MemberJoinEvent.Outcome.values if value)
     return {
@@ -44,6 +45,10 @@ def member_join_schemas():
                 "moderator_item": {"type": ["string", "null"]},
                 "ban_requested_at": nullable_date,
                 "deactivation_confirmed_at": nullable_date,
+                "queued_at": nullable_date,
+                "deactivated_at": nullable_date,
+                "ban_delay_seconds": duration,
+                "pending_ban_age_seconds": duration,
                 "moderator_error": {"type": "string", "maxLength": 32},
                 "suspension": _enum(MemberJoinEvent.Suspension.values),
                 "slack_status": _enum(["", "active", "deactivated"]),

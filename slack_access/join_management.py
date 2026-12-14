@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
@@ -35,7 +36,12 @@ def _iso(value):
     return value.isoformat() if value else None
 
 
-def _row(join: MemberJoinEvent) -> dict[str, Any]:
+def _row(join: MemberJoinEvent, *, now: datetime) -> dict[str, Any]:
+    queued_at = join.enforcement_requested_at
+    deactivated_at = join.deactivation_confirmed_at
+    elapsed = (
+        max(0, int(((deactivated_at or now) - queued_at).total_seconds())) if queued_at else None
+    )
     return {
         "id": join.pk,
         "event_id": join.event_id,
@@ -54,8 +60,12 @@ def _row(join: MemberJoinEvent) -> dict[str, Any]:
         "outcome": join.outcome,
         "outcome_recorded_at": _iso(join.outcome_recorded_at),
         "moderator_item": join.moderator_id or None,
-        "ban_requested_at": _iso(join.enforcement_requested_at),
-        "deactivation_confirmed_at": _iso(join.deactivation_confirmed_at),
+        "ban_requested_at": _iso(queued_at),
+        "deactivation_confirmed_at": _iso(deactivated_at),
+        "queued_at": _iso(queued_at),
+        "deactivated_at": _iso(deactivated_at),
+        "ban_delay_seconds": elapsed if deactivated_at else None,
+        "pending_ban_age_seconds": elapsed if deactivated_at is None else None,
         "moderator_error": join.moderator_error,
         "suspension": join.suspension,
         "slack_status": join.slack_status,
@@ -171,11 +181,12 @@ def member_join_report(payload, *, context: ServiceContext):
     _audit(
         "slack.member_joins.report", context, actor, metadata={"row_count": min(len(rows), limit)}
     )
+    now = timezone.now()
     return {
         "status": {"moderator_configured": enforcement.connected()},
         "counts": counts,
         "agreement": agreement_summary,
-        "joins": [_row(row) for row in rows[:limit]],
+        "joins": [_row(row, now=now) for row in rows[:limit]],
         "next_after": rows[limit - 1].pk if len(rows) > limit else None,
     }
 
