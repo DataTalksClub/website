@@ -608,6 +608,34 @@ class MemberJoinReportTests(TestCase):
         client = authenticated_studio_client(other)
         self.assertEqual(client.get(reverse("studio:slack-member-joins")).status_code, 403)
 
+    def test_callback_report_render_rides_standby_after_list_audit(self):
+        """GET /studio/slack/joins/callback/ renders from the standby with lag.
+
+        The report audit writes one AuditEvent row that nothing below reads
+        back. The render must ride the standby anyway instead of waiting for
+        the standby to replay the fresh audit LSN (which with healthy lag
+        almost always reports unreplayed and would pin the render to the
+        remote primary over WireGuard). post_write is inert when the request
+        arrived pinned or runs in a transaction, so those stay on primary.
+        """
+
+        from unittest.mock import patch
+
+        from slack_access import join_studio_views
+
+        original = join_studio_views.post_write_standby_reads
+        with (
+            patch("core.db_router.primary_wal_lsn", return_value="16/B374D848"),
+            patch("core.db_router.replica_has_replayed", return_value=False),
+            patch.object(
+                join_studio_views, "post_write_standby_reads", wraps=original
+            ) as post_write_spy,
+        ):
+            response = self.studio.get(reverse("studio:slack-member-joins"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "UREPORT1")
+        self.assertEqual(post_write_spy.call_count, 1)
+
 
 class CallbackCredentialCommandTests(TestCase):
     def test_issues_a_scoped_service_token_once_and_rotates(self):

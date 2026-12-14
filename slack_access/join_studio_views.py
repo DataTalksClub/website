@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_http_methods
 
-from core.db_router import caught_up_replica_reads
+from core.db_router import caught_up_replica_reads, post_write_standby_reads
 from core.idempotency import IdempotencyConflict, IdempotencyInProgress
 from management_registry import CAPABILITY_REGISTRY
 from studio.auth import capability_required
@@ -91,7 +91,16 @@ def report(request):
         for row in result["joins"]
     ]
     counts = result["counts"]
-    with caught_up_replica_reads():
+    # The report audit just wrote one AuditEvent row that nothing below reads
+    # back, so the render must not wait for the standby to replay it. A
+    # caught-up block here would poll the primary LSN plus the standby and,
+    # with healthy replay lag (p50 9 ms), almost always find the fresh LSN
+    # unreplayed and pin the whole render -- template plus context
+    # processors -- to the remote primary over WireGuard. post_write rides
+    # the standby for tables this request never wrote instead (inert when
+    # the request arrived pinned or runs in a transaction, so those stay on
+    # the primary). Route-local: the service audit and its row are unchanged.
+    with post_write_standby_reads():
         return render(
             request,
             "slack_access/member_joins.html",
