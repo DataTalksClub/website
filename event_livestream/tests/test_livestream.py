@@ -448,6 +448,60 @@ class LivestreamStateMachineTests(TestCase):
         self.assertEqual(second["scheduled_start"], new_start.isoformat())
         self.assertEqual(row.prepared_for_start, new_start)
 
+    def test_rescheduled_poster_refreshes_once_before_replacement_publish(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=59))
+        self.assertEqual(len(self.fake.thumbnails), 1)
+        new_start = self.start + timedelta(minutes=20)
+        self.event.start_datetime = new_start
+        self.event.end_datetime = new_start + timedelta(hours=1)
+        self.event.save(update_fields=("start_datetime", "end_datetime"))
+        # The date in the artwork changed with the move: new poster bytes.
+        new_png = PNG + b"-rescheduled"
+        self.poster = (new_png, hashlib.sha256(new_png).hexdigest())
+        seen: dict[str, Any] = {}
+        original = FakeDapier.__call__
+
+        def spy(fake, op, payload, **kwargs):
+            if op == "thumbnail":
+                seen["calendar_at_thumbnail"] = JobIntent.objects.filter(
+                    handler=STREAM_CALENDAR_HANDLER
+                ).count()
+            return original(fake, op, payload, **kwargs)
+
+        with patch.object(FakeDapier, "__call__", spy):
+            row = self._tick(self.start - timedelta(minutes=29))
+        # Same broadcast is reused, but the fresh date art went out once.
+        self.assertEqual(self.fake.ops(), ["prepare", "prepare"])
+        self.assertEqual(len(self.fake.thumbnails), 2)
+        refresh = self.fake.thumbnails[1]
+        self.assertEqual(refresh["broadcast_id"], "abcDeFG1234")
+        self.assertEqual(base64.b64decode(refresh["image_b64"]), new_png)
+        self.assertEqual(row.thumbnail_broadcast_id, "abcDeFG1234")
+        self.assertEqual(row.thumbnail_sha256, self.poster[1])
+        self.assertTrue(serialize(row)["thumbnail"]["set"])
+        # The refresh ran before any replacement calendar/Join publishing tick.
+        self.assertEqual(seen.get("calendar_at_thumbnail"), 1)
+        # A further tick with the same poster does not upload again.
+        row = self._tick(new_start - timedelta(minutes=28))
+        self.assertEqual(len(self.fake.thumbnails), 2)
+
+    def test_reschedule_with_unchanged_poster_avoids_duplicate_upload(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=59))
+        self.assertEqual(len(self.fake.thumbnails), 1)
+        new_start = self.start + timedelta(minutes=20)
+        self.event.start_datetime = new_start
+        self.event.end_datetime = new_start + timedelta(hours=1)
+        self.event.save(update_fields=("start_datetime", "end_datetime"))
+        row = self._tick(self.start - timedelta(minutes=29))
+        self.assertEqual(row.prepared_for_start, new_start)
+        self.assertEqual(row.broadcast_id, "abcDeFG1234")
+        # Same artwork: the reused broadcast keeps its single upload.
+        self.assertEqual(len(self.fake.thumbnails), 1)
+        self.assertEqual(row.thumbnail_sha256, self.poster[1])
+        self.assertTrue(serialize(row)["thumbnail"]["set"])
+
     def test_manual_suspends_every_provider_call(self) -> None:
         self._enable()
         configure_livestream({"mode": "manual"}, event_id=self.event.content_id)

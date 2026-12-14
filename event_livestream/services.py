@@ -432,7 +432,9 @@ def _alert_thumbnail(row: EventLivestream, event: Event, now: datetime, message:
     )
 
 
-def ensure_thumbnail(row: EventLivestream, event: Event, now: datetime) -> bool:
+def ensure_thumbnail(
+    row: EventLivestream, event: Event, now: datetime, *, force: bool = False
+) -> bool:
     """Put the event's own poster on the broadcast; True when it is there.
 
     Idempotent per broadcast and poster: nothing is uploaded again while the
@@ -442,16 +444,21 @@ def ensure_thumbnail(row: EventLivestream, event: Event, now: datetime) -> bool:
     (visible in the Studio panel and the API), retried every few minutes and
     emailed to the ops mailbox, so the channel default is never left behind
     silently.  Calendar/Join publishing stays independent: callers run this
-    first, then publish the link even when this returns False.
+    first, then publish the link even when this returns False.  Pass
+    ``force=True`` right after a successful (re-)prepare: the reused
+    broadcast keeps its old ``thumbnail_sha256``, so the current poster is
+    rendered and compared instead of exiting early, and the retry back-off is
+    bypassed once so the fresh date art goes out before the replacement link.
     """
 
     if not row.broadcast_id:
         return False
     done = row.thumbnail_broadcast_id == row.broadcast_id and bool(row.thumbnail_sha256)
-    if done and not row.thumbnail_error:
-        return True
-    if row.thumbnail_attempted_at and now - row.thumbnail_attempted_at < THUMBNAIL_RETRY:
-        return done
+    if not force:
+        if done and not row.thumbnail_error:
+            return True
+        if row.thumbnail_attempted_at and now - row.thumbnail_attempted_at < THUMBNAIL_RETRY:
+            return done
     row.thumbnail_attempted_at = now
     try:
         image, digest = _poster(event)
@@ -808,6 +815,9 @@ def advance(row: EventLivestream, now: datetime) -> None:
         ):
             _prepare(row, event, now)
             row.save()
+            just_prepared = True
+        else:
+            just_prepared = False
         if (
             row.state == State.WAITING
             and row.broadcast_id
@@ -819,7 +829,10 @@ def advance(row: EventLivestream, now: datetime) -> None:
             # The poster goes on first: the broadcast shows the right art before
             # any calendar/Join link goes out. A thumbnail failure never blocks
             # the publishing below; it stays visible on the row and is retried.
-            ensure_thumbnail(row, event, now)
+            # After a (re-)prepare the reused broadcast keeps its old hash, so
+            # force one poster re-check: a rescheduled date renders new art and
+            # uploads it once, an unchanged poster skips the duplicate upload.
+            ensure_thumbnail(row, event, now, force=just_prepared)
         if row.state == State.PREPARED:
             event = _publish_prepared_calendar(row, event)
             row.event = event
