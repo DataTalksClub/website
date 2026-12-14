@@ -6,7 +6,7 @@ from unittest import mock
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from content import catalogue, wiki_reader
 from content.docs_reader import docs_page, docs_pages
@@ -611,3 +611,56 @@ class PublicRouteAndSeoTests(TestCase):
         expected.update(path for path in catalogue.people_by_path())
         self.assertTrue(expected.issubset(seen))
         self.assertIn("/people", seen)
+
+    @override_settings(NOINDEX=False)
+    def test_no_sitemap_entry_renders_noindex(self) -> None:
+        # A URL Google is asked to index must never answer ``noindex``: the
+        # apex lifts the environment header for public pages, but a
+        # view- or template-level ``noindex`` (hidden series, cohort page,
+        # query-scoped FAQ results, private form) survives the lift and lands
+        # the URL in Search Console under "Excluded by 'noindex' tag".  This
+        # walks the whole sitemap the way a crawler would and fails on the
+        # first entry that renders one.
+        from academy.tests.content import publish
+
+        publish()
+        root = self.client.get("/sitemap.xml")
+        self.assertEqual(root.status_code, 200)
+        index = ElementTree.fromstring(root.content)
+        sitemap_locations: list[str] = [
+            node.text or "" for node in index.findall("s:sitemap/s:loc", SITEMAP_NAMESPACE)
+        ]
+        self.assertEqual(
+            sitemap_locations,
+            list(EXPECTED_SITEMAP_LOCATIONS),
+        )
+        checked = 0
+        for location in sitemap_locations:
+            section_path = urlsplit(location).path
+            section = self.client.get(section_path)
+            self.assertEqual(section.status_code, 200)
+            document = ElementTree.fromstring(section.content)
+            for url_node in document.findall("s:url", SITEMAP_NAMESPACE):
+                public_url = url_node.findtext("s:loc", namespaces=SITEMAP_NAMESPACE)
+                self.assertIsNotNone(public_url)
+                parsed = urlsplit(public_url or "")
+                response = self.client.get(parsed.path, follow=False)
+                self.assertEqual(response.status_code, 200, parsed.path)
+                self.assertNotIn(
+                    "noindex",
+                    response.headers.get("X-Robots-Tag", "").lower(),
+                    parsed.path,
+                )
+                if parsed.path in ACADEMY_OVERVIEW_PDFS:
+                    continue
+                body = response.content.decode()
+                self.assertIsNone(
+                    re.search(
+                        r'<meta[^>]+name=["\']robots["\'][^>]*noindex',
+                        body,
+                        re.IGNORECASE,
+                    ),
+                    parsed.path,
+                )
+                checked += 1
+        self.assertGreater(checked, 0)
