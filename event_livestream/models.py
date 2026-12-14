@@ -8,6 +8,8 @@ resource ids Dapier returned, and the last safe error.  Provider secrets
 
 from __future__ import annotations
 
+import uuid
+
 from community_base.events.models import Event
 from django.db import models
 
@@ -89,3 +91,61 @@ class EventLivestream(models.Model):
 
     def __str__(self) -> str:
         return f"livestream:{self.event_id}:{self.state}"
+
+
+class LivestreamRehearsal(models.Model):
+    """Isolated DataOps rehearsal: no Event, no registrants, no public listing.
+
+    One row per ``idempotency_key``. The website owns hard-coded Unlisted
+    privacy and all provider calls through Dapier; the row never stores an
+    ingest address, stream key or Zoom host credential. Provider ids and the
+    watch URL are kept through finish so the replay stays under the same ID.
+    """
+
+    class State(models.TextChoices):
+        WAITING = "waiting", "Waiting for prepare time"
+        PREPARED = "prepared", "Prepared"
+        STARTING = "starting", "Starting"
+        LIVE = "live", "Live"
+        FINISHED = "finished", "Finished"
+        FAILED = "failed", "Needs attention"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    idempotency_key = models.CharField(max_length=128, unique=True)
+    title = models.CharField(max_length=200)
+    scheduled_start = models.DateTimeField()
+    zoom_meeting_id = models.CharField(max_length=20, blank=True, default="")
+    zoom_meeting_created = models.BooleanField(default=False)
+    state = models.CharField(max_length=12, choices=State.choices, default=State.WAITING)
+    privacy = models.CharField(max_length=10, default="unlisted")
+    broadcast_id = models.CharField(max_length=64, blank=True, default="")
+    stream_id = models.CharField(max_length=128, blank=True, default="")
+    watch_url = models.URLField(max_length=300, blank=True, default="")
+    studio_url = models.URLField(max_length=300, blank=True, default="")
+    #: Authoritative provider privacy (from Dapier check/readback), never the request.
+    provider_privacy = models.CharField(max_length=20, blank=True, default="")
+    zoom_livestream_configured = models.BooleanField(default=False)
+    provider_ready = models.BooleanField(null=True, blank=True)
+    prepared_for_start = models.DateTimeField(null=True, blank=True)
+    prepared_at = models.DateTimeField(null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    live_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    thumbnail_broadcast_id = models.CharField(max_length=64, blank=True, default="")
+    thumbnail_sha256 = models.CharField(max_length=64, blank=True, default="")
+    thumbnail_set_at = models.DateTimeField(null=True, blank=True)
+    thumbnail_attempted_at = models.DateTimeField(null=True, blank=True)
+    thumbnail_error = models.CharField(max_length=300, blank=True, default="")
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error_code = models.CharField(max_length=64, blank=True, default="")
+    last_error_message = models.CharField(max_length=300, blank=True, default="")
+    last_error_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = (models.Index(fields=("state", "scheduled_start"), name="rehearsal_state_start"),)
+
+    def __str__(self) -> str:
+        return f"rehearsal:{self.id}:{self.state}"

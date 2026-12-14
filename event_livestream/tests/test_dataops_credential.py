@@ -39,10 +39,41 @@ class DataOpsLivestreamCredentialTests(TestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(client.get("/api/v1/admin/events", headers=headers).status_code, 403)
+        # The same scoped credential reaches the isolated rehearsal API.
+        import datetime
+
+        start = (datetime.datetime.now(datetime.UTC) + datetime.timedelta(hours=2)).isoformat()
+        created = client.post(
+            "/api/v1/admin/livestream-rehearsals",
+            data=json.dumps(
+                {
+                    "idempotency_key": "dataops-credential-check",
+                    "scheduled_start": start,
+                    "title": "Synthetic credential rehearsal test",
+                }
+            ),
+            content_type="application/json",
+            headers=headers,
+        )
+        self.assertEqual(created.status_code, 200, created.content)
+        rehearsal_id = created.json()["rehearsal"]["id"]
+        self.assertEqual(
+            client.get(
+                f"/api/v1/admin/livestream-rehearsals/{rehearsal_id}", headers=headers
+            ).status_code,
+            200,
+        )
         credential = APICredential.objects.get()
         self.assertEqual(
             sorted(credential.scopes),
-            ["events.livestream.read", "events.livestream.retry", "events.livestream.write"],
+            [
+                "events.livestream.read",
+                "events.livestream.rehearsals.create",
+                "events.livestream.rehearsals.finish",
+                "events.livestream.rehearsals.read",
+                "events.livestream.retry",
+                "events.livestream.write",
+            ],
         )
         self.assertEqual(credential.principal.kind, APIPrincipal.Kind.SERVICE)
 

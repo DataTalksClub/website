@@ -41,7 +41,7 @@ from courses.registration_totals_capabilities import COURSE_REGISTRATION_TOTALS_
 from courses.self_paced_capabilities import COURSE_SELF_PACED_CAPABILITIES
 from courses.sponsor_capabilities import COURSE_SPONSOR_CAPABILITIES
 from courses.testimonial_capabilities import TESTIMONIAL_CAPABILITIES
-from event_livestream.capabilities import LIVESTREAM_CAPABILITIES
+from event_livestream.capabilities import LIVESTREAM_CAPABILITIES, LIVESTREAM_REHEARSAL_CAPABILITIES
 from event_qna.capabilities import QNA_CAPABILITIES
 from events.admin_capabilities import EVENT_ADMIN_CAPABILITIES
 from events.capabilities import EVENT_IDENTITY_CAPABILITIES
@@ -223,6 +223,7 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *EVENT_REGISTRATION_TOTALS_CAPABILITIES,
         *QNA_CAPABILITIES,
         *LIVESTREAM_CAPABILITIES,
+        *LIVESTREAM_REHEARSAL_CAPABILITIES,
         *SLACK_CAPABILITIES,
         *MEMBER_JOIN_CAPABILITIES,
         *RECONCILIATION_CAPABILITIES,

@@ -2104,6 +2104,40 @@ def generate_document() -> dict[str, Any]:
                         "published_only": {"type": "boolean"},
                     },
                 },
+                "EventLivestreamResponse": {
+                    "type": "object",
+                    "required": ["livestream"],
+                    "properties": {"livestream": {"type": "object"}},
+                },
+                "EventLivestreamUpdate": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {
+                        "mode": {"type": "string"},
+                        "zoom_meeting_id": {"type": "string"},
+                        "source_ref": {"type": "string"},
+                        "privacy": {"type": "string"},
+                    },
+                },
+                "LivestreamRehearsalCreate": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["idempotency_key", "scheduled_start"],
+                    "properties": {
+                        "idempotency_key": {"type": "string", "maxLength": 128},
+                        "scheduled_start": {"type": "string", "format": "date-time"},
+                        "title": {"type": "string", "maxLength": 200},
+                        "zoom_meeting_id": {"type": "string", "maxLength": 20},
+                    },
+                },
+                "LivestreamRehearsalResponse": {
+                    "type": "object",
+                    "required": ["rehearsal"],
+                    "properties": {
+                        "rehearsal": {"type": "object"},
+                        "replayed": {"type": "boolean"},
+                    },
+                },
                 "APIError": _error_schema(),
             },
         },

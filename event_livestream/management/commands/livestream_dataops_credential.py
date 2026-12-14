@@ -2,10 +2,10 @@
 
 Creates (or reuses) the service principal ``service:dataops-event-livestream``
 holding only the two event permissions the livestream capabilities check, and
-issues one credential with only ``events.livestream.read``, ``.write`` and
-``.retry``. The raw token is written to stdout and nowhere else (only its digest
-is stored); metadata goes to stderr. Pipe stdout straight into the DataOps team
-store, for example::
+issues one credential with ``events.livestream.read``, ``.write``, ``.retry``
+plus the isolated rehearsal scopes (create/read/finish). The raw token is
+written to stdout and nowhere else (only its digest is stored); metadata goes
+to stderr. Pipe stdout straight into the DataOps team store, for example::
 
     manage.py livestream_dataops_credential | dataops secrets set \\
         website-production.orin-dtc-livestream-token \\
@@ -35,7 +35,14 @@ PERMISSIONS = (
     ("event_registrants", "view_event_admin"),
     ("event_registrants", "manage_events"),
 )
-SCOPES = ("events.livestream.read", "events.livestream.write", "events.livestream.retry")
+SCOPES = (
+    "events.livestream.read",
+    "events.livestream.write",
+    "events.livestream.retry",
+    "events.livestream.rehearsals.create",
+    "events.livestream.rehearsals.read",
+    "events.livestream.rehearsals.finish",
+)
 
 
 class Command(BaseCommand):

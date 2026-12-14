@@ -515,6 +515,21 @@ urlpatterns = [
         livestream_api.livestream_retry,
         name="admin-event-livestream-retry",
     ),
+    path(
+        "livestream-rehearsals",
+        livestream_api.rehearsal_collection,
+        name="admin-livestream-rehearsal-list",
+    ),
+    path(
+        "livestream-rehearsals/<uuid:rehearsal_id>",
+        livestream_api.rehearsal_item,
+        name="admin-livestream-rehearsal-detail",
+    ),
+    path(
+        "livestream-rehearsals/<uuid:rehearsal_id>/finish",
+        livestream_api.rehearsal_finish_view,
+        name="admin-livestream-rehearsal-finish",
+    ),
     path("events/<str:event_id>/publish", event_views.event_publish, name="admin-event-publish"),
     path("events/<str:event_id>/cancel", event_views.event_cancel, name="admin-event-cancel"),
     path("events/<str:event_id>/complete", event_views.event_complete, name="admin-event-complete"),

@@ -59,6 +59,9 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # Event livestream automation: T-60 prepare, host-gated start,
             # live check, then the one launch batch (intake 9571d53a).
             "events.livestream-reconcile,"
+            # Isolated rehearsals share the same T-60 prepare without any
+            # Event, mail or public listing (intake 442901e1).
+            "events.livestream-rehearsal-reconcile,"
             # Independent stall signal for the per-minute reconcile above:
             # its own schedule, so a break in the reconcile schedule entry
             # cannot silence it (intake 9bd73a78).

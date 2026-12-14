@@ -13,6 +13,7 @@ from management_api.errors import APIError
 from management_api.json_input import parse_json_object
 from management_registry import CAPABILITY_REGISTRY
 
+from .rehearsals import RehearsalError
 from .services import LivestreamError
 
 
@@ -58,4 +59,77 @@ livestream_item.management_capability_keys = (  # type: ignore[attr-defined]
 livestream_item.management_capability_views = {  # type: ignore[attr-defined]
     "GET": livestream_detail,
     "PUT": livestream_update,
+}
+
+
+def _invoke_rehearsal(
+    request: Any, key: str, payload: dict[str, Any], rehearsal_id: str | None = None
+) -> JsonResponse:
+    capability = CAPABILITY_REGISTRY.require(key)
+    context = ServiceContext.from_current(
+        actor_ref=f"api_principal:{request.api_identity.principal.pk}"
+    )
+    try:
+        if rehearsal_id is None:
+            result = capability.service(payload, context=context)
+        else:
+            result = capability.service(payload, rehearsal_id=rehearsal_id, context=context)
+    except RehearsalError as exc:
+        raise APIError(exc.status, exc.code, str(exc)) from exc
+    return JsonResponse(result)
+
+
+@admin_capability("events.livestream.rehearsals.create")
+def rehearsal_create(request: Any) -> JsonResponse:
+    return _invoke_rehearsal(
+        request, "events.livestream.rehearsals.create", parse_json_object(request)
+    )
+
+
+@admin_capability("events.livestream.rehearsals.read")
+def rehearsal_detail(request: Any, rehearsal_id: str) -> JsonResponse:
+    return _invoke_rehearsal(request, "events.livestream.rehearsals.read", {}, rehearsal_id)
+
+
+@admin_capability("events.livestream.rehearsals.finish")
+def rehearsal_finish(request: Any, rehearsal_id: str) -> JsonResponse:
+    return _invoke_rehearsal(request, "events.livestream.rehearsals.finish", {}, rehearsal_id)
+
+
+@csrf_exempt
+def rehearsal_collection(request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
+    return rehearsal_create(request, *args, **kwargs)
+
+
+rehearsal_collection.management_capability_keys = (  # type: ignore[attr-defined]
+    "events.livestream.rehearsals.create",
+)
+rehearsal_collection.management_capability_views = {  # type: ignore[attr-defined]
+    "POST": rehearsal_create,
+}
+
+
+@csrf_exempt
+def rehearsal_item(request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
+    return rehearsal_detail(request, *args, **kwargs)
+
+
+rehearsal_item.management_capability_keys = (  # type: ignore[attr-defined]
+    "events.livestream.rehearsals.read",
+)
+rehearsal_item.management_capability_views = {  # type: ignore[attr-defined]
+    "GET": rehearsal_detail,
+}
+
+
+@csrf_exempt
+def rehearsal_finish_view(request: Any, *args: Any, **kwargs: Any) -> HttpResponse:
+    return rehearsal_finish(request, *args, **kwargs)
+
+
+rehearsal_finish_view.management_capability_keys = (  # type: ignore[attr-defined]
+    "events.livestream.rehearsals.finish",
+)
+rehearsal_finish_view.management_capability_views = {  # type: ignore[attr-defined]
+    "POST": rehearsal_finish,
 }
