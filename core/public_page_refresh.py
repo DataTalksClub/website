@@ -21,7 +21,8 @@ started at gunicorn boot (``manage.py refresh_public_pages``) renews, every
    /courses catalogue's (``refresh_course_list_public_entry``), and
 2. every family's anonymous page and /courses, through an ordinary anonymous ``GET`` of
    the full middleware stack, exactly as ``core.page_cache_warm`` does: the
-   stored entry is dropped first so the request renders and stores a new one.
+   stored entry is dropped first so the request renders and stores a new one; and
+3. the anonymous homepage, renewing it in place whenever it is old or stale.
 
 A refresh also runs at once when the page-cache generation moved (a content
 write orphaned every page) or the day changed (the family entry is bucketed
@@ -180,7 +181,7 @@ def _refresh_course_list_entry() -> list[str]:
         reset_request_memo(token)
 
 
-def _refresh_stale_entry(client: Any, path: str) -> str:
+def _refresh_stale_entry(client: Any, path: str, *, renew_before: float | None = None) -> str:
     """Re-render one queued stale page: ``"refreshed"``, ``"stale"`` or ``"failed"``.
 
     Unlike ``_render_anonymous_page`` the stored stale bytes are *not* deleted
@@ -194,7 +195,7 @@ def _refresh_stale_entry(client: Any, path: str) -> str:
     from core.page_cache_warm import _outcome
 
     try:
-        with page_cache.force_sync_render():
+        with page_cache.force_sync_render(renew_before=renew_before):
             response = client.get(path, secure=True)
     except Exception:
         logger.warning("stale_page_refresh_request_failed", exc_info=True)
@@ -371,15 +372,26 @@ def refresh_once(*, force: bool = False) -> RefreshResult:
             backend.set(_owner_key(), release, _STATE_TTL_SECONDS)
         client = Client(HTTP_HOST=_canonical_host(), raise_request_exception=False)
         if reason:
+            renew_home_before = (
+                now if reason in ("first", "forced", "day") else now - REFRESH_AGE_SECONDS
+            )
             # Public rows only, read like an anonymous GET would read them.
             with replica_reads():
                 paths = refresh_course_family_public_entries()
                 paths.extend(_refresh_course_list_entry())
+            paths.insert(0, "/")
             result.entries = len(paths)
             for path in paths:
                 client.cookies.clear()
                 try:
-                    if _render_anonymous_page(client, path):
+                    if path == "/":
+                        ready = (
+                            _refresh_stale_entry(client, path, renew_before=renew_home_before)
+                            == "refreshed"
+                        )
+                    else:
+                        ready = _render_anonymous_page(client, path)
+                    if ready:
                         result.pages_stored += 1
                     else:
                         result.pages_failed += 1

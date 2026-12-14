@@ -1850,11 +1850,9 @@ class SignedInHomeBudgetTests(TestCase):
             and ('"courses_' in s or '"slack_access_' in s)
         ]
         self.assertLessEqual(len(courses_sql), 2, courses_sql)
-        # A miss on a fresh process also reads the shared catalogue. The
-        # warm path above skips that payload entirely.
-        self.assertEqual(
-            calls.calls, ["default.get_many", "default.get_many", "default.set"], calls
-        )
+        # A miss on a fresh process consumes the catalogue from the same
+        # batch as the member context. Redis only decodes it if needed.
+        self.assertEqual(calls.calls, ["default.get_many", "default.set"], calls)
 
         with CaptureQueriesContext(connection) as cat_captured:
             catalogue = _build_public_catalogue()

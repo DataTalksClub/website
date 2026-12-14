@@ -28,6 +28,7 @@ from django.urls import reverse
 from core import page_cache, page_refresh_process, public_page_refresh
 from core.db_router import _is_write_sql
 from core.page_cache import PAGE_CACHE_TABLE, invalidate_anonymous_page_cache
+from core.views import anonymous_home_sections
 from courses.models import RegistrationCampaign
 from courses.tests import test_signed_in_shared_cache_family as shared_family_tests
 from courses.views.family_primary_action import REGISTER, REGISTERED
@@ -73,6 +74,28 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
         self.client.logout()
         response = self.client.get(self.path)
         self.assertEqual(response.headers.get("X-Page-Cache"), "HIT")
+
+    def test_homepage_is_prewarmed_and_renewed_in_place(self) -> None:
+        self.client.logout()
+        public_page_refresh.refresh_once()
+        before = self.client.get("/")
+        self.assertEqual(before.headers.get("X-Page-Cache"), "HIT")
+        key = page_cache.lookup_key(before.wsgi_request)
+        backend = page_cache._backend()
+        original_time = backend.get(key)["stored_at"]
+
+        def render_with_existing_entry():
+            self.assertEqual(backend.get(key)["stored_at"], original_time)
+            return anonymous_home_sections()
+
+        with patch("core.views.anonymous_home_sections", side_effect=render_with_existing_entry):
+            renewed = public_page_refresh.refresh_once(force=True)
+
+        self.assertEqual(renewed.pages_failed, 0)
+        after = self.client.get("/")
+        self.assertEqual(after.headers.get("X-Page-Cache"), "HIT")
+        self.assertGreater(backend.get(key)["stored_at"], original_time)
+        self.assertEqual(after.content, before.content)
 
     def test_refreshed_page_is_the_anonymous_render(self) -> None:
         self.client.logout()
@@ -122,8 +145,8 @@ class FamilyPageRefreshTests(shared_family_tests.SignedInFamilySharedCacheTests)
             # The visitor's request after the refresh does not build again.
             self._get(self.visitor)
         self.assertEqual(result.pages_stored, result.entries)
-        # One build per family; the last entry is the /courses catalogue.
-        self.assertEqual(build.call_count, result.entries - 1)
+        # One build per family, plus the homepage and /courses entries.
+        self.assertEqual(build.call_count, result.entries - 2)
         self.client.logout()
         self.assertEqual(self.client.get(self.path).headers.get("X-Page-Cache"), "HIT")
         self.assertEqual(self.client.get(reverse("course_list")).headers.get("X-Page-Cache"), "HIT")

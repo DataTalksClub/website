@@ -160,6 +160,7 @@ PAGE_CACHE_TABLE = "django_anonymous_page_cache"
 #: pages were never read.  Its anonymous traffic is capped route-wide in
 #: ``core.anonymous_rate_limit`` instead.
 BREAKDOWN_VIEW_PATH = "courses.views.course_leaderboard.leaderboard_score_breakdown_view"
+HOME_VIEW_PATH = "core.views.home"
 FEED_VIEW_PATH = "content.feeds.site_feed"
 SECTION_SITEMAP_VIEW_PATH = "content.public_views.section_sitemap"
 ACADEMY_SITEMAP_VIEW_PATH = "academy.views.sitemap"
@@ -169,7 +170,7 @@ SITE_PROJECT_GALLERY_VIEW = "courses.views.site_project_gallery.site_project_gal
 
 CACHEABLE_VIEWS = frozenset(
     {
-        "core.views.home",
+        HOME_VIEW_PATH,
         "accounts.views.downloads.downloads_index",
         "accounts.views.downloads.download_detail",
         "core.views.sponsors",
@@ -1631,7 +1632,7 @@ CLIENT_ONLY_QUERY_KEYS: dict[str, frozenset[str]] = {
 #: project galleries (any query makes the page ``noindex``), Wrapped, the
 #: registration providers fragment and redirect-only routes.
 QUERY_READ_KEYS: dict[str, frozenset[str]] = {
-    "core.views.home": frozenset(),
+    HOME_VIEW_PATH: frozenset(),
     "core.views.sponsors": frozenset(),
     "core.views.tour": frozenset(),
     "content.public_views.collection_hub": frozenset(),
@@ -2121,23 +2122,36 @@ def store_response(
 #: request must render synchronously (and store the fresh entry) instead of
 #: being served the stale copy its tick is draining.
 _FORCE_SYNC_REFRESH: ContextVar[bool] = ContextVar("page_cache_force_sync_refresh", default=False)
+_RENEW_BEFORE: ContextVar[float | None] = ContextVar("page_cache_renew_before", default=None)
 
 
 @contextmanager
-def force_sync_render() -> Iterator[None]:
+def force_sync_render(*, renew_before: float | None = None) -> Iterator[None]:
     """Render synchronously inside the block, never serving a stale copy.
 
     The worker's stale-queue drain (``core.public_page_refresh``) wraps its
     re-render request in this: a token mismatch renders and stores fresh
     bytes instead of returning ``X-Page-Cache: STALE``, so the drain converges
-    instead of re-queueing its own work.  Visitor requests never set it.
+    instead of re-queueing its own work. A refresher can also renew a fresh
+    entry older than ``renew_before`` without deleting it before rendering.
+    Visitor requests never set it.
     """
 
     token = _FORCE_SYNC_REFRESH.set(True)
+    renewal = _RENEW_BEFORE.set(renew_before)
     try:
         yield
     finally:
+        _RENEW_BEFORE.reset(renewal)
         _FORCE_SYNC_REFRESH.reset(token)
+
+
+def _due_for_renewal(entry: dict[str, Any]) -> bool:
+    cutoff = _RENEW_BEFORE.get()
+    if cutoff is None:
+        return False
+    stored_at = entry.get("stored_at")
+    return not isinstance(stored_at, (int, float)) or stored_at <= cutoff
 
 
 def _stale_pending_key(page_key: str) -> str:
@@ -2254,6 +2268,9 @@ RECENT_PATHS_SECONDS = 24 * 3600
 
 def _recent_path_visit(request: HttpRequest) -> tuple[str, str, float, int] | None:
     """Describe a cacheable public path visit from the production WSGI server."""
+    # The release warmer always starts with the homepage.
+    if request.path_info == "/":
+        return None
     if not request.META.get("SERVER_SOFTWARE", "").startswith("gunicorn/"):
         return None
     if request.META.get("HTTP_USER_AGENT", "").startswith("dtc-edge-warm/"):
@@ -2344,7 +2361,7 @@ def cached_response(
         counts_changed_at=found.get(_COUNTS_CHANGED_KEY),
     )
     if freshness == "fresh":
-        return _response_from_entry(entry, "HIT")
+        return None if _due_for_renewal(entry) else _response_from_entry(entry, "HIT")
     if freshness == "unknown" or _FORCE_SYNC_REFRESH.get():
         # The worker's own re-render is never served the stale copy it is
         # draining, so the drain converges instead of re-queueing its work.
@@ -2486,6 +2503,8 @@ def cached_response_for_candidates(
             counts_changed_at=counts_changed_at,
         )
         if freshness == "fresh":
+            if _due_for_renewal(entry):
+                continue
             response = _response_from_entry(entry, "HIT")
             if response is not None:
                 return response, key, view_path

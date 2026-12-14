@@ -382,7 +382,7 @@ def _resolve_generation(
 def _collect_request_shared_reads(
     memo: dict[Any, Any],
     now: Any,
-) -> tuple[list[str], list[tuple[str, str]], list[tuple[Any, Any, str]], bool, bool]:
+) -> tuple[list[str], list[tuple[str, str]], list[tuple[Any, Any, str]], set[str], bool, bool]:
     """SharedTTLCache keys to piggyback onto ``GET /``'s ``default.get_many`` call.
 
     On a quiet worker whose 5 s process-local ``MonotonicTTLCache`` /
@@ -403,6 +403,7 @@ def _collect_request_shared_reads(
     extra_keys: list[str] = []
     pairs: list[tuple[str, str]] = []
     gen_refreshes: list[tuple[Any, Any, str]] = []
+    deferred_keys: set[str] = set()
     asked_announcement = False
     asked_navigation = False
 
@@ -437,10 +438,12 @@ def _collect_request_shared_reads(
     try:
         from courses.services.member_home import _PUBLIC_CATALOGUE_CACHE
 
-        if not _PUBLIC_CATALOGUE_CACHE.holds(
-            "default"
-        ) and _PUBLIC_CATALOGUE_CACHE.has_generation_entry("default"):
-            _enqueue_generation_only(_PUBLIC_CATALOGUE_CACHE, "default")
+        if not _PUBLIC_CATALOGUE_CACHE.holds("default"):
+            if _PUBLIC_CATALOGUE_CACHE.has_generation_entry("default"):
+                _enqueue_generation_only(_PUBLIC_CATALOGUE_CACHE, "default")
+            elif _enqueue(_PUBLIC_CATALOGUE_CACHE._shared, "default"):
+                # Only a member context miss consumes the catalogue.
+                deferred_keys.add(pairs[-1][1])
     except Exception:
         pass
 
@@ -457,7 +460,7 @@ def _collect_request_shared_reads(
     except Exception:
         pass
 
-    return extra_keys, pairs, gen_refreshes, asked_announcement, asked_navigation
+    return extra_keys, pairs, gen_refreshes, deferred_keys, asked_announcement, asked_navigation
 
 
 def _deposit_request_shared_reads(
@@ -600,13 +603,14 @@ def collect_member_home_lookup_for_user_id(
     extra_keys: list[str] = []
     pairs: list[tuple[str, str]] = []
     gen_refreshes: list[tuple[Any, Any, str]] = []
+    deferred: set[str] = set()
     asked_ann = False
     asked_nav = False
     ls_keys: tuple[str, str, str] | None = None
 
     if in_read_request and memo is not None:
-        extra_keys, pairs, gen_refreshes, asked_ann, asked_nav = _collect_request_shared_reads(
-            memo, now
+        extra_keys, pairs, gen_refreshes, deferred, asked_ann, asked_nav = (
+            _collect_request_shared_reads(memo, now)
         )
         ls_keys = _collect_learner_state_keys_for_user_id(
             memo,
@@ -616,11 +620,11 @@ def collect_member_home_lookup_for_user_id(
         )
         if ls_keys is not None:
             extra_keys.extend(ls_keys)
+            deferred.add(ls_keys[2])
 
-    deferred = frozenset({ls_keys[2]}) if ls_keys is not None else frozenset()
     return MemberHomeLookupPlan(
         lookup_keys=[_STRUCTURE_GENERATION_KEY, key, *extra_keys],
-        deferred_keys=deferred,
+        deferred_keys=frozenset(deferred),
         pairs=pairs,
         gen_refreshes=gen_refreshes,
         asked_ann=asked_ann,

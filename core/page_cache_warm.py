@@ -279,7 +279,7 @@ def _cacheable_path(path: str) -> bool:
 
 
 def warm_candidates(current_scope: str) -> list[str]:
-    """Interleave podcast and other paths, newest observed visits first.
+    """Start with the homepage, then interleave podcast and other paths.
 
     The full sitemap (``sitemap_paths``) is deliberately not here (intake
     949f18e6); the twice-daily edge warm walks it.
@@ -301,7 +301,7 @@ def warm_candidates(current_scope: str) -> list[str]:
     )
     podcast: list[str] = []
     other: list[str] = []
-    seen: set[str] = set()
+    seen = {"/"}
     for source in (
         lambda: recent,
         lambda: previous_release_paths(current_scope),
@@ -318,7 +318,10 @@ def warm_candidates(current_scope: str) -> list[str]:
                 continue
             seen.add(path)
             (podcast if _is_podcast(path) else other).append(path)
-    return [path for pair in zip_longest(podcast, other) for path in pair if path is not None]
+    return [
+        "/",
+        *(path for pair in zip_longest(podcast, other) for path in pair if path is not None),
+    ]
 
 
 def _is_podcast(path: str) -> bool:

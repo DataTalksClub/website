@@ -52,7 +52,7 @@ class PageCacheWarmTests(SharedWorldTestCase):
         self.assertTrue(result.claimed)
         self.assertGreater(result.stored, 0)
         self.assertEqual(result.failed, 0)
-        for path in (self.lesson_url(), self._episode_path()):
+        for path in ("/", self.lesson_url(), self._episode_path()):
             with self.subTest(path=path):
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
@@ -99,11 +99,11 @@ class PageCacheWarmTests(SharedWorldTestCase):
 
     def test_boot_candidates_leave_the_full_sitemap_to_the_edge_warm(self) -> None:
         # Intake 949f18e6: rendering every sitemap URL on every release took
-        # 8-10 minutes; the boot warm keeps lessons and episodes only.
+        # 8-10 minutes; the boot warm keeps the homepage, lessons and episodes.
         sitemap = page_cache_warm.sitemap_paths()
         candidates = set(page_cache_warm.warm_candidates(page_cache.current_key_scope()))
         self.assertTrue(sitemap)
-        expected = set(page_cache_warm.lesson_paths()) | set(page_cache_warm.episode_paths())
+        expected = {"/", *page_cache_warm.lesson_paths(), *page_cache_warm.episode_paths()}
         self.assertEqual(candidates, expected)
         books = [path for path in sitemap if path.startswith("/books/")]
         self.assertTrue(books)
@@ -122,9 +122,22 @@ class PageCacheWarmTests(SharedWorldTestCase):
             candidates = page_cache_warm.warm_candidates("current")
 
         backend.recent_paths.assert_called_once_with(page_cache.RECENT_PATHS_KEY, 13_600)
-        self.assertEqual(candidates[:2], [episode, "/"])
+        self.assertEqual(candidates[:3], ["/", episode, lesson])
+        self.assertEqual(candidates.count("/"), 1)
         self.assertEqual(candidates.count(lesson), 1)
         self.assertNotIn("/accounts/login/", candidates)
+
+    def test_homepage_hit_needs_no_recent_path_write(self) -> None:
+        backend_type = type(page_cache._backend())
+        with (
+            patch("core.cache_backends.FailOpenRedisCache", backend_type),
+            patch.object(backend_type, "record_recent_path", create=True) as record,
+        ):
+            self.assertEqual(self.client.get("/", SERVER_SOFTWARE="gunicorn/25").status_code, 200)
+            hit = self.client.get("/", SERVER_SOFTWARE="gunicorn/25")
+
+        self.assertEqual(hit.headers.get("X-Page-Cache"), "HIT")
+        record.assert_not_called()
 
     def test_real_podcast_miss_and_cued_hit_record_only_the_public_path(self) -> None:
         path = self._episode_path()
