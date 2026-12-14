@@ -19,6 +19,7 @@ from django.utils import timezone
 from accounts.studio_roles import set_single_studio_role, synchronize_studio_roles
 from accounts.studio_test_support import make_studio_user
 from event_livestream import dapier
+from event_livestream import services as livestream_services
 from event_livestream.dapier import DapierError
 from event_livestream.models import EventLivestream
 from event_livestream.services import (
@@ -38,6 +39,7 @@ from management_auth.tokens import encode_secret, generate_token
 
 User = get_user_model()
 REAL_CALL = dapier.call
+REAL_POSTER = livestream_services._poster
 ZOOM = "81234567890"
 WATCH = "https://www.youtube.com/watch?v=abcDeFG1234"
 STUDIO = "https://studio.youtube.com/video/abcDeFG1234/livestreaming"
@@ -248,6 +250,87 @@ class LivestreamStateMachineTests(TestCase):
         # Later ticks do not upload it again.
         self._tick(self.start - timedelta(minutes=30))
         self.assertEqual(len(self.fake.thumbnails), 1)
+
+    def test_poster_is_attempted_before_calendar_and_join_publish(self) -> None:
+        self._enable()
+        seen: dict[str, Any] = {}
+        original = FakeDapier.__call__
+
+        def spy(fake, op, payload, **kwargs):
+            if op == "thumbnail":
+                seen["calendar_at_thumbnail"] = JobIntent.objects.filter(
+                    handler=STREAM_CALENDAR_HANDLER
+                ).count()
+                from community_base.events.models import Event as LiveEvent
+
+                seen["location_at_thumbnail"] = LiveEvent.objects.get(pk=self.event.pk).location
+            return original(fake, op, payload, **kwargs)
+
+        with patch.object(FakeDapier, "__call__", spy):
+            row = self._tick(self.start - timedelta(minutes=59))
+        # The provider poster update ran before any calendar/Join publishing.
+        self.assertEqual(len(self.fake.thumbnails), 1)
+        self.assertEqual(seen.get("calendar_at_thumbnail"), 0)
+        self.assertNotEqual(seen.get("location_at_thumbnail"), WATCH)
+        # The same tick still publishes the link and queues the calendar update.
+        self.assertEqual(row.thumbnail_sha256, self.poster[1])
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.location, WATCH)
+
+    def test_calendar_and_join_publish_even_when_poster_fails(self) -> None:
+        self._enable()
+        self.fake.fail["thumbnail"] = DapierError("provider_error", "YouTube is down.")
+        with patch("accounts.services.newsletter_sync_health.send_ops_alert"):
+            row = self._tick(self.start - timedelta(minutes=59))
+        self.assertEqual(row.state, "prepared")
+        self.assertIn("provider_error", row.thumbnail_error)
+        self.assertFalse(serialize(row)["thumbnail"]["set"])
+        # Attendee-facing publishing stayed independent of the thumbnail failure.
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.location, WATCH)
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
+        join = self.client.get(reverse("public-event-join", args=[self.event.public_id]))
+        self.assertRedirects(join, WATCH, fetch_redirect_response=False)
+
+    def test_unconfirmed_thumbnail_response_is_a_visible_retryable_failure(self) -> None:
+        self._enable()
+        original = FakeDapier.__call__
+
+        def no_confirm(fake, op, payload, **kwargs):
+            if op == "thumbnail":
+                fake.thumbnails.append(payload)
+                return {"thumbnail_set": False}
+            return original(fake, op, payload, **kwargs)
+
+        with (
+            patch.object(FakeDapier, "__call__", no_confirm),
+            patch("accounts.services.newsletter_sync_health.send_ops_alert"),
+        ):
+            row = self._tick(self.start - timedelta(minutes=59))
+        self.assertIn("thumbnail_unexpected", row.thumbnail_error)
+        self.assertFalse(serialize(row)["thumbnail"]["set"])
+        # The stream link still went out; the missing art stays visible for retry.
+        self.event.refresh_from_db()
+        self.assertEqual(self.event.location, WATCH)
+        self.assertEqual(JobIntent.objects.filter(handler=STREAM_CALENDAR_HANDLER).count(), 1)
+
+    def test_poster_must_be_valid_1280x720_website_artwork(self) -> None:
+        with patch(
+            "events.picture_services.download_event_picture",
+            return_value={
+                "pictures": {
+                    "poster": {
+                        "width": 1000,
+                        "height": 1000,
+                        "image_base64": base64.b64encode(PNG).decode("ascii"),
+                    }
+                }
+            },
+        ):
+            with self.assertRaises(DapierError) as raised:
+                REAL_POSTER(self.event)
+        self.assertEqual(raised.exception.code, "thumbnail_unavailable")
 
     def test_waiting_for_zoom_alerts_once_without_stopping_automatic_retries(self) -> None:
         self._enable()

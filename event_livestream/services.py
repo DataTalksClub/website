@@ -5,8 +5,10 @@ Timeline for an ``auto`` row (all provider work goes through Dapier):
 * before start − 60 min: ``waiting``;
 * from start − 60 min: ``prepare`` creates or reconciles the YouTube broadcast
   and stream and points the Zoom meeting's custom livestream at them
-  (``prepared``). The event and its attendee calendar invites then point at
-  the YouTube link. A reschedule re-prepares against the same ids;
+  (``prepared``). The event's own 1280x720 poster is uploaded as the broadcast
+  thumbnail first; only then do the event and its attendee calendar invites
+  point at the YouTube link, so a thumbnail failure never blocks the link.
+  A reschedule re-prepares against the same ids;
 * from start − 10 min: when the row holds a real prepared watch URL, the
   existing launch path queues the one launch email batch. The row
   stays ``prepared``: the notice is tracked by ``published_ref``, never by the
@@ -395,6 +397,12 @@ def _poster(event: Event) -> tuple[bytes, str]:
     try:
         result = download_event_picture({"format": "youtube"}, event_id=event.content_id)
         picture = result["pictures"]["poster"]
+        if picture.get("width") != 1280 or picture.get("height") != 720:
+            raise DapierError(
+                "thumbnail_unavailable",
+                f"The event poster is {picture.get('width')}x{picture.get('height')}, "
+                "expected 1280x720.",
+            )
         image = base64.b64decode(picture["image_base64"])
     except (EventAdminError, KeyError, ValueError) as error:
         raise DapierError(
@@ -428,10 +436,13 @@ def ensure_thumbnail(row: EventLivestream, event: Event, now: datetime) -> bool:
     """Put the event's own poster on the broadcast; True when it is there.
 
     Idempotent per broadcast and poster: nothing is uploaded again while the
-    recorded poster hash matches the current one.  A failure never blocks the
-    stream: it is kept on the row (visible in the Studio panel and the API),
-    retried every few minutes and emailed to the ops mailbox, so the channel
-    default is never left behind silently.
+    recorded poster hash matches the current one.  The Dapier answer is
+    confirmed (``thumbnail_set`` must be true), otherwise the row keeps the
+    failure.  A failure never blocks the stream: it is kept on the row
+    (visible in the Studio panel and the API), retried every few minutes and
+    emailed to the ops mailbox, so the channel default is never left behind
+    silently.  Calendar/Join publishing stays independent: callers run this
+    first, then publish the link even when this returns False.
     """
 
     if not row.broadcast_id:
@@ -445,7 +456,7 @@ def ensure_thumbnail(row: EventLivestream, event: Event, now: datetime) -> bool:
     try:
         image, digest = _poster(event)
         if not (done and row.thumbnail_sha256 == digest):
-            dapier.call(
+            result = dapier.call(
                 "thumbnail",
                 {
                     "event_ref": event_ref(event),
@@ -454,6 +465,10 @@ def ensure_thumbnail(row: EventLivestream, event: Event, now: datetime) -> bool:
                     "image_b64": base64.b64encode(image).decode("ascii"),
                 },
             )
+            if not isinstance(result, dict) or result.get("thumbnail_set") is not True:
+                raise DapierError(
+                    "thumbnail_unexpected", "Dapier did not confirm the thumbnail upload."
+                )
         row.thumbnail_broadcast_id = row.broadcast_id
         row.thumbnail_sha256 = digest
         row.thumbnail_set_at = now
@@ -800,11 +815,14 @@ def advance(row: EventLivestream, now: datetime) -> None:
         ):
             # Resumed from manual with resources still prepared for this start.
             row.state = State.PREPARED
+        if row.state in {State.PREPARED, State.STARTING, State.LIVE} and row.broadcast_id:
+            # The poster goes on first: the broadcast shows the right art before
+            # any calendar/Join link goes out. A thumbnail failure never blocks
+            # the publishing below; it stays visible on the row and is retried.
+            ensure_thumbnail(row, event, now)
         if row.state == State.PREPARED:
             event = _publish_prepared_calendar(row, event)
             row.event = event
-        if row.state in {State.PREPARED, State.STARTING, State.LIVE} and row.broadcast_id:
-            ensure_thumbnail(row, event, now)
         noticed = True
         if row.state == State.PREPARED and now >= notice_at(event):
             noticed = _notice(row, event, now)
