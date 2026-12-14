@@ -5499,6 +5499,13 @@
               "null"
             ]
           },
+          "ban_delay_seconds": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "ban_requested_at": {
             "format": "date-time",
             "type": [
@@ -5522,6 +5529,13 @@
               "outside_flow"
             ],
             "type": "string"
+          },
+          "deactivated_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "deactivation_confirmed_at": {
             "format": "date-time",
@@ -5599,6 +5613,20 @@
               "null"
             ]
           },
+          "pending_ban_age_seconds": {
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "queued_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reason": {
             "maxLength": 32,
             "type": "string"
@@ -5654,6 +5682,10 @@
           "moderator_item",
           "ban_requested_at",
           "deactivation_confirmed_at",
+          "queued_at",
+          "deactivated_at",
+          "ban_delay_seconds",
+          "pending_ban_age_seconds",
           "moderator_error",
           "suspension",
           "slack_status",

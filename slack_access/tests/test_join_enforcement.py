@@ -14,6 +14,7 @@ from unittest import mock
 
 from allauth.account.models import EmailAddress
 from community_base.jobs.models import JobIntent
+from community_base.mail.backends.memory import MemoryMessage
 from community_base.mail.models import EmailDelivery
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -406,9 +407,10 @@ class ConfirmationTests(EnforcementBase):
 
         past_threshold = queued_at + timedelta(minutes=15, seconds=1)
         context = mock.Mock(spec=JobContext)
+        delivered: list[MemoryMessage] = []
         with (
             mock.patch("slack_access.enforcement.timezone.now", return_value=past_threshold),
-            mock.patch("community_base.mail.backends.memory.outbox", []) as delivered,
+            mock.patch("community_base.mail.backends.memory.outbox", delivered),
             self.captureOnCommitCallbacks(execute=True),
         ):
             enforcement.run_sync(context, {})
