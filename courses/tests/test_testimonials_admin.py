@@ -98,6 +98,16 @@ class TestimonialSetApiTests(TestCase):
         self.assertEqual(row.quote, "An earlier quote.")
         self.assertEqual(row.position, 4)
 
+    def test_unpublishing_removes_the_quote_from_the_homepage(self) -> None:
+        payload = {"name": "New Member", "attribution": "AI Solution Engineer", "quote": QUOTE}
+        self.assertEqual(self._set(payload).status_code, 200)
+        self.assertContains(self.client.get(reverse("home")), QUOTE)
+
+        hidden = self._set({"name": "New Member", "published": False})
+        self.assertEqual(hidden.status_code, 200, hidden.content)
+        self.assertTrue(hidden.json()["changed"])
+        self.assertNotContains(self.client.get(reverse("home")), QUOTE)
+
     def test_refuses_bad_input(self) -> None:
         cases = (
             ({"name": "X", "quote": "Q", "course": "data-engineering-zoomcamp"}, "unknown_fields"),
