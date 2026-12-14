@@ -61,6 +61,7 @@ from slack_access.models import (
     Membership,
     MonitorState,
     RosterMember,
+    RulesAcknowledgement,
     SharedLink,
     Suspension,
 )
@@ -91,10 +92,12 @@ SUBMIT_MAILS_LINK_BUDGET = 4
 SUBMIT_MAILS_LINK_WARM_BUDGET = 2
 #: Verified+confirmed course member completing at once: single CTE + session + WAL LSN.
 SUBMIT_COURSE_AT_ONCE_BUDGET = 3
-#: Wave 21+: graph lock, Slack writes, intent+follow-up CTE, and WAL position.
-# +1: the rules-acknowledgement INSERT (three mandatory community-rules boxes).
-SUBMIT_SLACK_AT_ONCE_BUDGET = 5
-SUBMIT_SLACK_TOTAL_BUDGET = 9
+#: The graph lock, the rules-acknowledgement INSERT and the Slack request +
+#: profile + intent + follow-up CTE in one round trip, then the WAL position
+#: (intake 9d9d2331: was 4 -- the lock and the acknowledgement on their own).
+SUBMIT_SLACK_AT_ONCE_BUDGET = 2
+#: Plus the standby's session, user and one ``member_state`` read.
+SUBMIT_SLACK_TOTAL_BUDGET = 5
 FOLLOWUP_HANDLER = jobs.FOLLOWUP_HANDLER
 
 
@@ -213,6 +216,8 @@ class _OnboardingHarness:
 
 @unittest.skipUnless(connection.vendor == "postgresql", "measures PostgreSQL round trips")
 class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
+    cache_calls: Any = None
+
     def setUp(self) -> None:
         cache.clear()
         self.make_campaign()
@@ -367,6 +372,201 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
                 )
                 self.assert_lock_not_held_across_mail(primary)
 
+    def _slack_join(self, name: str) -> tuple[HttpResponse, Any, User]:
+        """A verified member's at-once Join Slack POST; ``self.cache_calls`` counts only it."""
+
+        user = self.member(_address(name))
+        client = Client()
+        client.force_login(user)
+        data = {**SLACK_PROFILE, "linkedin_url": "https://www.linkedin.com/in/synthetic-join"}
+        with (
+            patch("slack_access.rate_limits._admit_redis", return_value=True) as admit,
+            count_cache_calls() as self.cache_calls,
+        ):
+            response, routed = self.routed(client, SLACK_JOIN, data)
+        # The rate-limit admission: the request's one other Redis round trip.
+        self.assertEqual(admit.call_count, 1)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.wsgi_request.META[OUTCOME_ENVIRON_KEY], "at_once")
+        return response, routed, user
+
+    def test_slack_at_once_sends_the_graph_lock_with_the_writes(self) -> None:
+        """Intake 9d9d2331: lock + writes in one primary round trip, then the WAL position.
+
+        The standby reads are the session, the user and one ``member_state``
+        (``submit``'s; ``start_intent`` reuses it rather than reading again).
+        """
+
+        self._slack_join("slack-batch-warm")
+        _, routed, user = self._slack_join("slack-batch")
+        primary = _real(routed.primary)
+        self.assertEqual(len(primary), SUBMIT_SLACK_AT_ONCE_BUDGET, routed.describe())
+        batch, wal = primary
+        self.assertIn("pg_current_wal_lsn", wal)
+        lock_at = batch.index('FROM "slack_access_monitorstate"')
+        self.assertIn("FOR UPDATE;", batch[lock_at:])
+        writes_at = batch.index("WITH ", lock_at)
+        self.assertLess(batch.index("FOR UPDATE;", lock_at), writes_at)
+        self.assertIn('INSERT INTO "slack_access_application"', batch[writes_at:])
+        # The rules acknowledgement rides the batch: after the lock, before the CTE.
+        ack_at = batch.index('INSERT INTO "slack_access_rulesacknowledgement"')
+        self.assertLess(lock_at, ack_at)
+        self.assertLess(ack_at, writes_at)
+        self.assertTrue(RulesAcknowledgement.objects.filter(user=user).exists())
+        self.assertIn('"onboarding_pendingintent"', batch[writes_at:])
+        standby = [sql for alias, sql in routed.statements if alias == "standby"]
+        self.assertEqual(
+            sum('"onboarding_pendingintent"' in sql for sql in standby), 1, routed.describe()
+        )
+        self.assertLessEqual(len(routed.statements), SUBMIT_SLACK_TOTAL_BUDGET, routed.describe())
+        # Without the production backend's one-trip ``set_many_pickled``: the
+        # batched invalidations are one ``delete_many`` and one ``set_many``.
+        self.assertEqual(
+            sorted(self.cache_calls.calls),
+            ["default.delete_many", "default.set_many"],
+            self.cache_calls,
+        )
+        self.assertTrue(Application.objects.filter(user=user).exists())
+
+    def test_rules_acknowledgement_survives_a_rolled_back_batch(self) -> None:
+        """The acknowledgement rode a batch whose transaction rolled back: written on its own."""
+
+        from django.core.exceptions import ValidationError
+
+        from onboarding import pg_writes
+
+        user = self.member(_address("slack-ack-rollback"))
+        client = Client()
+        client.force_login(user)
+        sent: list[str] = []
+        fetch = pg_writes._fetch_under_graph_lock
+        record = {"title": "Synthetic Slack", "lead": "Join", "public_path": "/slack"}
+
+        def fetch_then_fail(cursor: Any, graph_lock: Any, sql: str, params: list[Any]) -> Any:
+            fetch(cursor, graph_lock, sql, params)
+            sent.append(graph_lock.sql)
+            raise ValidationError("synthetic failure after the batch")
+
+        with (
+            patch("slack_access.rate_limits._admit_redis", return_value=True),
+            patch.object(pg_writes, "_fetch_under_graph_lock", fetch_then_fail),
+            patch("content.review_views.catalogue.slack_page", return_value=record),
+        ):
+            response = client.post(SLACK_JOIN, dict(SLACK_PROFILE))
+        # The form again, with the error.
+        self.assertContains(response, "synthetic failure after the batch")
+        self.assertIn("slack_access_rulesacknowledgement", sent[0])
+        self.assertFalse(Application.objects.filter(user=user).exists())
+        self.assertTrue(RulesAcknowledgement.objects.filter(user=user).exists())
+
+    def test_slack_at_once_creates_a_missing_graph_lock_row_in_the_same_batch(self) -> None:
+        self._slack_join("slack-row-warm")
+        MonitorState.objects.filter(key="graph").delete()
+        _, routed, user = self._slack_join("slack-row")
+        self.assertEqual(len(_real(routed.primary)), SUBMIT_SLACK_AT_ONCE_BUDGET, routed.describe())
+        self.assertTrue(MonitorState.objects.filter(key="graph").exists())
+        self.assertTrue(Application.objects.filter(user=user).exists())
+
+    def test_slack_at_once_cache_invalidations_are_one_round_trip(self) -> None:
+        """The member-home and learner-state invalidations: one write on Redis.
+
+        Production's backend writes them in one ``set_many_pickled`` (a Lua
+        ``EVAL``); with the rate-limit admission that is the request's two
+        Redis round trips (it logged six before 34e637cd).
+        """
+
+        import pickle
+
+        from django.core.cache import caches
+
+        self._slack_join("slack-cache-warm")
+        backend = caches["default"]
+        batches: list[list[str]] = []
+
+        def set_many_pickled(items: dict[str, tuple[bytes, int]]) -> None:
+            batches.append(sorted(items))
+            for key, (blob, ttl) in items.items():
+                backend.set(key, pickle.loads(blob), ttl)
+
+        with patch.object(backend, "set_many_pickled", set_many_pickled, create=True):
+            _, _, user = self._slack_join("slack-cache")
+        calls = self.cache_calls
+        self.assertEqual(len(batches), 1, batches)
+        self.assertTrue(any(f"member-home:v1:{user.pk}" in key for key in batches[0]), batches)
+        self.assertTrue(any(f"learner-state:user:{user.pk}" in key for key in batches[0]), batches)
+        # Nothing else touched the cache: the fake's own replay of the batch
+        # (one ``set`` per key) is all the counter saw.
+        self.assertEqual(calls.calls, ["default.set"] * len(batches[0]), calls)
+
+    def test_batched_graph_lock_sees_what_committed_while_it_waited(self) -> None:
+        """The batch is separate statements: the writes run on a snapshot taken after the lock.
+
+        A concurrent graph decision holding the lock commits a row while this
+        batch waits; the statement after the lock sees it.  (One CTE holding
+        ``FOR UPDATE`` would not: it keeps the snapshot from before its wait.)
+        """
+
+        import threading
+        import time
+
+        import psycopg
+
+        from onboarding import pg_writes
+
+        MonitorState.objects.get_or_create(key="graph")
+        holder = psycopg.connect(**connection.get_connection_params())
+        seen: list[Any] = []
+        failures: list[BaseException] = []
+
+        def batched() -> None:
+            try:
+                with transaction.atomic():
+                    lock = pg_writes._graph_lock_batch("default")
+                    assert lock is not None
+                    with connection.cursor() as cursor:
+                        seen.append(
+                            pg_writes._fetch_under_graph_lock(
+                                cursor,
+                                lock,
+                                'SELECT COUNT(*) FROM "slack_access_monitorstate" WHERE "key" = %s',
+                                ["committed-while-waiting"],
+                            )
+                        )
+            except BaseException as error:  # pragma: no cover - reported below
+                failures.append(error)
+            finally:
+                connection.close()
+
+        try:
+            holder.execute(
+                'SELECT "key" FROM "slack_access_monitorstate" WHERE "key" = %s FOR UPDATE',
+                ["graph"],
+            )
+            holder.execute(
+                'INSERT INTO "slack_access_monitorstate" ("key") VALUES (%s)',
+                ["committed-while-waiting"],
+            )
+            worker = threading.Thread(target=batched)
+            worker.start()
+            deadline = time.monotonic() + 10
+            waiting = False
+            while not waiting and time.monotonic() < deadline:
+                with psycopg.connect(**connection.get_connection_params()) as probe:
+                    row = probe.execute(
+                        "SELECT EXISTS(SELECT 1 FROM pg_stat_activity"
+                        " WHERE wait_event_type = 'Lock' AND query LIKE %s)",
+                        ['%"slack_access_monitorstate"%FOR UPDATE;%'],
+                    ).fetchone()
+                    waiting = bool(row and row[0])
+                time.sleep(0.05)
+            self.assertTrue(waiting, "the batch never waited for the graph lock")
+            holder.commit()
+            worker.join(10)
+        finally:
+            holder.close()
+        self.assertFalse(failures, failures)
+        self.assertEqual(seen, [(1,)])
+
     @override_settings(SLACK_WORKSPACE_ID="TSPEEDJOIN")
     def test_slack_join_read_budget(self) -> None:
         user = self.member(_address("slack-get"))
@@ -401,9 +601,7 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
 
     @override_settings(SLACK_WORKSPACE_ID="TSPEEDJOIN")
     def test_slack_standby_precheck_cannot_override_new_primary_standing(self) -> None:
-        from slack_access import services as slack_services
-
-        lock = slack_services._lock
+        warm = services._warm_confirm_reads
         for mode in ("revoked", "suspended", "member", "unverified", "inactive"):
             with self.subTest(mode=mode):
                 user = self.member(_address(f"slack-stale-{mode}"))
@@ -428,17 +626,20 @@ class OnboardingPrimaryStatementTests(_OnboardingHarness, TransactionTestCase):
                 elif mode == "unverified":
                     EmailAddress.objects.filter(user=user).update(verified=False)
 
-                def lock_after_account_change(inactive=mode == "inactive", user_id=user.pk):
+                def change_after_precheck(intent, inactive=mode == "inactive", user_id=user.pk):
+                    # After the (stale) precheck, before the locked write batch.
                     if inactive:
                         User.objects.filter(pk=user_id).update(is_active=False)
-                    lock()
+                    warm(intent)
 
                 with (
                     patch.object(
                         services, "member_state", return_value=services.MemberState(True, False)
                     ),
                     patch("slack_access.rate_limits._admit_redis", return_value=True),
-                    patch.object(slack_services, "_lock", side_effect=lock_after_account_change),
+                    patch.object(
+                        services, "_warm_confirm_reads", side_effect=change_after_precheck
+                    ),
                 ):
                     response, _ = self.routed(client, SLACK_JOIN, dict(SLACK_PROFILE))
                 self.assertEqual(response.status_code, 302)

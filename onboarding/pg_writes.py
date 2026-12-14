@@ -30,6 +30,9 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -3863,6 +3866,125 @@ def try_pg_complete_newsletter_cte(
 # ---- Phase 2: Single-CTE Slack completion after graph lock ----------------
 
 
+#: The Slack graph lock row (``slack_access.services._lock``).
+_GRAPH_LOCK_KEY = "graph"
+
+
+@dataclass
+class SlackBatchPrelude:
+    """Write-only statements that ride the Slack completion batch after the lock.
+
+    The Join Slack submit's rules-acknowledgement ``INSERT`` was its own
+    autocommitted primary round trip ahead of the completion (intake
+    9d9d2331).  Offered here, it goes out in the completion's one
+    ``execute`` instead -- in the same transaction, so it commits or rolls
+    back with the request.  ``sent`` tells the caller whether it did; when it
+    did not (no at-once Slack completion, a fallback path, a rollback), the
+    caller writes it on its own as before.
+    """
+
+    statements: list[tuple[str, list[Any]]]
+    sent: bool = False
+
+
+_slack_batch_prelude: ContextVar[SlackBatchPrelude | None] = ContextVar(
+    "onboarding_slack_batch_prelude", default=None
+)
+
+
+@contextmanager
+def slack_batch_prelude(prelude: SlackBatchPrelude | None) -> Iterator[None]:
+    """Offer ``prelude`` to a Slack completion batch run inside this block."""
+
+    token = _slack_batch_prelude.set(prelude)
+    try:
+        yield
+    finally:
+        _slack_batch_prelude.reset(token)
+
+
+@dataclass(frozen=True)
+class _GraphLockBatch:
+    sql: str
+    params: list[Any]
+    #: Result sets before the completion's own: row INSERT, lock, prelude writes.
+    skipped: int
+    prelude: SlackBatchPrelude | None
+
+
+def _graph_lock_batch(using: str) -> _GraphLockBatch | None:
+    """The Slack graph lock as statements to send ahead of the write CTE.
+
+    ``slack_services._lock()`` is its own primary round trip; the completion
+    CTE follows it as a second (intake 9d9d2331: POST ``/slack?join=1`` paid
+    the rules acknowledgement, lock, CTE and the WAL position read, four
+    primary round trips over WireGuard).  Sent in one ``execute`` as separate
+    statements -- create the lock row if it is missing, lock it, any offered
+    ``SlackBatchPrelude`` writes, then the CTE -- the lock is still taken
+    before the CTE starts, and under READ COMMITTED each statement of a
+    multi-statement query takes its own snapshot, so the CTE's eligibility
+    checks see everything a concurrent graph decision committed while this one
+    waited for the lock.  (Folding the lock *into* the CTE would not: one
+    statement keeps the snapshot it took before the wait.)
+
+    ``None`` when that batch cannot be sent: outside a transaction (the lock
+    would end with its statement) or on a server-side binding cursor (psycopg
+    sends several statements in one query only with client-side binding).
+    The caller then takes the lock on its own, as before.
+    """
+
+    import psycopg
+
+    from slack_access.models import MonitorState
+
+    connection = connections[using]
+    if not connection.in_atomic_block:
+        return None
+    connection.ensure_connection()
+    factory = getattr(connection.connection, "cursor_factory", None)
+    if not (isinstance(factory, type) and issubclass(factory, psycopg.ClientCursor)):
+        return None
+    quote = connection.ops.quote_name
+    table = quote(MonitorState._meta.db_table)
+    key = quote(MonitorState._meta.pk.column)
+    sql = (
+        f"INSERT INTO {table} ({key}) SELECT %s "
+        f"WHERE NOT EXISTS (SELECT 1 FROM {table} WHERE {key} = %s) "
+        f"ON CONFLICT ({key}) DO NOTHING; "
+        f"SELECT {key} FROM {table} WHERE {key} = %s FOR UPDATE; "
+    )
+    params: list[Any] = [_GRAPH_LOCK_KEY, _GRAPH_LOCK_KEY, _GRAPH_LOCK_KEY]
+    prelude = _slack_batch_prelude.get()
+    if prelude is not None and (prelude.sent or using != DEFAULT_DB_ALIAS):
+        prelude = None
+    for statement, statement_params in prelude.statements if prelude is not None else ():
+        sql += f"{statement}; "
+        params.extend(statement_params)
+    skipped = 2 + (len(prelude.statements) if prelude is not None else 0)
+    return _GraphLockBatch(sql=sql, params=params, skipped=skipped, prelude=prelude)
+
+
+def _fetch_under_graph_lock(
+    cursor: Any, graph_lock: _GraphLockBatch | None, sql: str, params: list[Any]
+) -> Any:
+    """Run ``sql`` (after the batched graph lock, when given) and return its one row."""
+
+    if graph_lock is None:
+        cursor.execute(sql, params)
+        return cursor.fetchone()
+    cursor.execute(graph_lock.sql + sql, [*graph_lock.params, *params])
+    if graph_lock.prelude is not None:
+        graph_lock.prelude.sent = True
+    # Results: the row-ensuring INSERT, the locked row, the prelude writes,
+    # then the CTE's row.
+    cursor.nextset()
+    if cursor.fetchone() is None:  # pragma: no cover - the INSERT just ensured it
+        raise RuntimeError("the Slack graph lock row is missing")
+    for _ in range(graph_lock.skipped - 1):
+        cursor.nextset()
+    return cursor.fetchone()
+
+
 def try_pg_complete_slack_cte(
     *,
     intent: PendingIntent,
@@ -3958,8 +4080,11 @@ def try_pg_complete_slack_cte(
     res_url = result.url[:500]
     res_msg = result.message[:500]
 
-    # Acquire the Slack graph lock first (preserves lock ordering and test hooks).
-    slack_services._lock()
+    # The Slack graph lock comes first: batched ahead of the CTE in its one
+    # round trip where it can be, otherwise taken on its own right here.
+    graph_lock = _graph_lock_batch(using)
+    if graph_lock is None:
+        slack_services._lock()
     intent._slack_graph_locked = True  # type: ignore[attr-defined]
 
     connection = connections[using]
@@ -4108,8 +4233,9 @@ def try_pg_complete_slack_cte(
             f"(SELECT id FROM pi_row), ARRAY(SELECT id FROM new_jobs)"
         )
         with connection.cursor() as cursor:
-            cursor.execute(final_sql, params)
-            u_id, app_id, has_ev, lp_id, pi_id, inserted_job_ids = cursor.fetchone()
+            u_id, app_id, has_ev, lp_id, pi_id, inserted_job_ids = _fetch_under_graph_lock(
+                cursor, graph_lock, final_sql, params
+            )
 
         new_user.pk = u_id
         new_user._state.adding = False
@@ -4389,8 +4515,7 @@ def try_pg_complete_slack_cte(
         f"FROM opened LEFT JOIN saved_profile ON TRUE"
     )
     with connection.cursor() as cursor:
-        cursor.execute(final_sql, params)
-        row = cursor.fetchone()
+        row = _fetch_under_graph_lock(cursor, graph_lock, final_sql, params)
     if row is None:
         return None
 

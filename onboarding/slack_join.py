@@ -28,7 +28,7 @@ from django.core.exceptions import ValidationError
 from django.http import HttpRequest, HttpResponse, HttpResponseRedirect
 from django.urls import reverse
 
-from . import services
+from . import pg_writes, services
 from .forms import SlackEntranceForm
 from .partner_codes import remembered_code_value, usable_code
 from .partners import PARTNER_CODE_KEY, clean_partner_code
@@ -151,6 +151,29 @@ def join_panel(request: HttpRequest, *, form: SlackEntranceForm | None = None) -
     }
 
 
+def _acknowledgement_prelude(user: Any) -> pg_writes.SlackBatchPrelude | None:
+    """The rules-acknowledgement ``INSERT``, to ride the at-once completion's batch.
+
+    The same row ``slack_access.rules.record_acknowledgement`` writes (an
+    ``INSERT ... ON CONFLICT DO NOTHING``: a repeat submit keeps the first);
+    sent with the graph lock and the completion CTE it costs no round trip of
+    its own (intake 9d9d2331).  ``None`` off PostgreSQL.
+    """
+
+    if not pg_writes.is_postgres():
+        return None
+    from django.utils import timezone
+
+    from slack_access.forms import RULES_DOCUMENT_PATHS
+    from slack_access.models import RulesAcknowledgement
+
+    row = RulesAcknowledgement(
+        user=user, acknowledged_at=timezone.now(), documents=list(RULES_DOCUMENT_PATHS)
+    )
+    sql, params = pg_writes._compile_insert(row, on_conflict="ON CONFLICT DO NOTHING")
+    return pg_writes.SlackBatchPrelude(statements=[(sql, params)])
+
+
 def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     """Handle the panel's POST: a response, or the bound form to show again.
 
@@ -178,17 +201,20 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     if not form.is_valid():
         return form
     cleaned = form.cleaned_data
-    record_acknowledgement(user)
+    acknowledgement = _acknowledgement_prelude(user)
+    started = False
     try:
-        result = services.start_intent(
-            action="slack",
-            email="",
-            user=user,
-            entrance=None,
-            answers=form.profile_answers(),
-            context=_start_context(request, request.POST),
-            newsletter=cleaned.get("newsletter") is True,
-        )
+        with pg_writes.slack_batch_prelude(acknowledgement):
+            result = services.start_intent(
+                action="slack",
+                email="",
+                user=user,
+                entrance=None,
+                answers=form.profile_answers(),
+                context=_start_context(request, request.POST),
+                newsletter=cleaned.get("newsletter") is True,
+            )
+        started = True
     except ApplicationAlreadyExists:
         return redirect_to_join(request.POST)
     except services.IntentError as error:
@@ -199,6 +225,10 @@ def submit(request: HttpRequest) -> HttpResponse | SlackEntranceForm:
     except ValidationError as error:
         form.add_error(None, error)
         return form
+    finally:
+        # Unless it committed with the at-once completion, write it on its own.
+        if not (started and acknowledgement is not None and acknowledgement.sent):
+            record_acknowledgement(user)
     intent = result.intent
     if intent.completed_at is not None:
         request.META[OUTCOME_ENVIRON_KEY] = "at_once"
