@@ -1,4 +1,4 @@
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404, render
 
 from courses.models.cohort import (
@@ -20,7 +20,6 @@ from studio_courses.deadline_extension import (
     project_extension_plan,
 )
 
-from .campaign_metrics import registration_campaign_metrics
 from .helpers import staff_required
 
 
@@ -75,35 +74,84 @@ def course_projects_for_admin(course):
 
 
 def course_support_metrics(course):
-    enrollments = Enrollment.objects.filter(course=course)
-    disabled_lip = enrollments.filter(disable_learning_in_public=True).count()
-    zero_score = enrollments.filter(total_score=0).count()
-    hidden_leaderboard = enrollments.filter(display_on_leaderboard=False).count()
+    # One aggregate over the course's enrollments instead of four separate
+    # COUNTs plus the duplicate total in the caller: same numbers, 2 queries
+    # total with the complaints count below instead of 5.
+    aggregate = Enrollment.objects.filter(course=course).aggregate(
+        total=Count("id"),
+        disabled_lip=Count("id", filter=Q(disable_learning_in_public=True)),
+        zero_score=Count("id", filter=Q(total_score=0)),
+        hidden_leaderboard=Count("id", filter=Q(display_on_leaderboard=False)),
+    )
     open_complaints = LeaderboardComplaint.objects.filter(
         enrollment__course=course,
         resolved=False,
     ).count()
     return {
-        "disabled_lip": disabled_lip,
-        "zero_score": zero_score,
-        "hidden_leaderboard": hidden_leaderboard,
+        "total_enrollments": int(aggregate["total"] or 0),
+        "disabled_lip": int(aggregate["disabled_lip"] or 0),
+        "zero_score": int(aggregate["zero_score"] or 0),
+        "hidden_leaderboard": int(aggregate["hidden_leaderboard"] or 0),
         "open_complaints": open_complaints,
     }
 
 
 def course_registration_metrics(course):
-    campaigns = (
+    # Batch the per-campaign breakdowns into 4 queries total (totals, roles,
+    # countries, regions grouped by campaign) instead of 4 per campaign.
+    # Output shape matches campaign_metrics.registration_campaign_metrics so
+    # the template sees identical rows; that helper stays untouched for the
+    # registrations-list route.
+    from courses.models.cohort import CourseRegistration
+
+    campaigns = list(
         RegistrationCampaign.objects.filter(current_course=course)
         .select_related("current_course")
         .order_by("title", "slug")
     )
+    if not campaigns:
+        return {
+            "registration_metrics": [],
+            "primary_campaign": None,
+        }
+    campaign_ids = [campaign.pk for campaign in campaigns]
+    registrations = CourseRegistration.objects.filter(campaign_id__in=campaign_ids)
+
+    totals = dict(
+        registrations.values("campaign_id")
+        .annotate(total=Count("id"))
+        .values_list("campaign_id", "total")
+    )
+
+    def _breakdown(field):
+        rows = (
+            registrations.values("campaign_id", field)
+            .annotate(count=Count("id"))
+            .order_by("campaign_id", "-count", field)
+        )
+        grouped: dict[int, list[dict]] = {}
+        for row in rows:
+            grouped.setdefault(row["campaign_id"], []).append(
+                {field: row[field], "count": row["count"]}
+            )
+        return grouped
+
+    by_role = _breakdown("role")
+    by_country = _breakdown("country")
+    by_region = _breakdown("region")
+
     registration_metrics = []
-    primary_campaign = None
+    primary_campaign = campaigns[0]
     for campaign in campaigns:
-        if primary_campaign is None:
-            primary_campaign = campaign
-        metric = registration_campaign_metrics(campaign)
-        registration_metrics.append(metric)
+        registration_metrics.append(
+            {
+                "campaign": campaign,
+                "total": int(totals.get(campaign.pk, 0)),
+                "by_role": by_role.get(campaign.pk, []),
+                "by_country": by_country.get(campaign.pk, []),
+                "by_region": by_region.get(campaign.pk, []),
+            }
+        )
 
     return {
         "registration_metrics": registration_metrics,
@@ -111,30 +159,69 @@ def course_registration_metrics(course):
     }
 
 
-def course_admin_context(course):
+def _announcement_relay_statuses(announcements):
+    """Fetch Relay statuses concurrently with a bounded wait.
+
+    Route-local: the Relay client keeps a 10s per-request timeout, so 10
+    sequential announcements cost ~N*RTT on this page (the production tail).
+    Fetching with up to 5 workers cuts that to ~max(RTT) while preserving
+    order and the skip-on-None contract. A 1.5s overall budget keeps a slow
+    Relay from blocking course admin: pending/slow items are dropped, which
+    renders the same as an unconfigured Relay (section hidden).
+    """
+    import concurrent.futures as futures
+
+    items = list(announcements)
+    if not items:
+        return []
     from course_management.relay_campaigns import get_campaign_status
+
+    external_keys = [f"announcement-{item.pk}" for item in items]
+    statuses: list = [None] * len(items)
+    executor = futures.ThreadPoolExecutor(
+        max_workers=min(5, len(items)),
+        thread_name_prefix="studio-course-relay",
+    )
+    try:
+        future_to_index = {
+            executor.submit(get_campaign_status, key): index
+            for index, key in enumerate(external_keys)
+        }
+        try:
+            for future in futures.as_completed(future_to_index, timeout=1.5):
+                index = future_to_index[future]
+                try:
+                    statuses[index] = future.result()
+                except Exception:
+                    statuses[index] = None
+        except futures.TimeoutError:
+            pass
+        finally:
+            for future in future_to_index:
+                future.cancel()
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+    combined = []
+    for item, status in zip(items, statuses, strict=True):
+        if status is not None:
+            combined.append({"announcement": item, **status})
+    return combined
+
+
+def course_admin_context(course):
     from courses.models import Announcement
 
     context = course_registration_metrics(course)
     homeworks = course_homeworks_for_admin(course)
     projects = course_projects_for_admin(course)
-    total_enrollments = course.enrollment_set.count()
     support_metrics = course_support_metrics(course)
+    total_enrollments = support_metrics.pop("total_enrollments")
     announcements = Announcement.objects.filter(
         cohort=course,
         channel="email",
         status__in=("submitted", "sent"),
     ).order_by("-id")[:10]
-    announcement_relay_statuses = []
-    for announcement in announcements:
-        relay_status = get_campaign_status(f"announcement-{announcement.pk}")
-        if relay_status is not None:
-            announcement_relay_statuses.append(
-                {
-                    "announcement": announcement,
-                    **relay_status,
-                }
-            )
+    announcement_relay_statuses = _announcement_relay_statuses(announcements)
     context.update(
         {
             "course": course,
