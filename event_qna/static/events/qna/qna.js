@@ -205,7 +205,10 @@
       return typeof sort === "function" ? sort() : sort;
     }
     function delay() {
-      return document.hidden ? 30000 : visibleMs;
+      // Visible polls run every 8-10s (base plus jitter) so herd polls spread
+      // instead of landing on the same second; hidden tabs stay at 30s.
+      if (document.hidden) return 30000;
+      return visibleMs + Math.floor(Math.random() * 2000);
     }
     function run() {
       poll(currentSort(), callback);

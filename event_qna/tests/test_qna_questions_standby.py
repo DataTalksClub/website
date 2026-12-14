@@ -12,6 +12,7 @@ from unittest import mock
 
 from community_base.events.models import EventSeries
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import connections, router
 from django.db.backends.sqlite3.base import DatabaseWrapper as SQLiteDatabaseWrapper
 from django.test import Client, RequestFactory, TestCase
@@ -107,6 +108,9 @@ def _app_sql(statements: list[str]) -> list[str]:
 
 class QnaQuestionsStandbyTests(TestCase):
     def setUp(self) -> None:
+        # Test rollbacks reuse public ids while LocMem persists: start
+        # uncached so no earlier poll can answer for this event.
+        cache.clear()
         self.event = create_event_identity(
             picture=TEST_EVENT_PICTURE,
             description=TEST_EVENT_DESCRIPTION,
@@ -197,9 +201,9 @@ class QnaQuestionsStandbyTests(TestCase):
         self.assertEqual(not_modified.status_code, 304)
         self.assertEqual(not_modified.content, b"")
         self.assertEqual(_app_sql(primary_304), [])
-        # Revision-only ETag: event+session join only, no question
-        # query on a matching If-None-Match (<=1-2 SQL, 0 dbp).
-        self.assertEqual(len(_app_sql(replica_304)), 1)
+        # ETag-without-DB: the cached room snapshot answers a matching
+        # If-None-Match with zero SQL (was: event+session join, 1 read).
+        self.assertEqual(_app_sql(replica_304), [])
 
     def test_signed_in_participants_and_unelevated_staff_read_standby_without_extra_user_queries(
         self,

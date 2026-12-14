@@ -19,6 +19,7 @@ from community_base.events.models import Event
 from community_base.jobs.dispatch import dispatch_after_commit
 from community_base.jobs.models import JobIntent
 from django.conf import settings
+from django.core.cache import cache
 from django.db import DEFAULT_DB_ALIAS, IntegrityError, transaction
 from django.db.models import Exists, F, OuterRef
 from django.utils import timezone
@@ -435,6 +436,7 @@ def _bump_session(session: EventQnaSession, *, fields: tuple[str, ...] = ()) -> 
     )
     if updated != 1:
         raise RevisionConflict(expected=previous_revision, actual=session.revision)
+    _invalidate_poll_state_for_session(session.pk)
     if "state" in fields or ("q_total" in fields and session.q_total <= 1):
         note_model_write(Event)
 
@@ -476,6 +478,12 @@ def set_event_qna_room(
     own.is_event_override = separate
     own.save(update_fields=("is_event_override", "updated_at"))
     note_model_write(Event)
+    try:
+        cache.delete(_poll_state_key(event.public_id))
+    except Exception:
+        pass
+    _invalidate_poll_state_for_session(current.pk)
+    _invalidate_poll_state_for_session(own.pk)
     _audit(
         "events.qna.room_scope_changed",
         own,
@@ -808,6 +816,7 @@ def _submit_question_write(
                     is_event_override=True
                 )
                 session.is_event_override = True
+        _invalidate_poll_state_for_session(session.pk)
         return question
 
 
@@ -900,6 +909,7 @@ def _submit_question_cte(
     ) = row
     session.revision = int(new_revision)
     session.q_total = int(new_total)
+    _invalidate_poll_state_for_session(session.pk)
     return EventQnaQuestion(
         question_id=qid,
         session_id=session.pk,
@@ -1114,6 +1124,7 @@ def _vote_question_write(
                 revision=previous_revision + 1, updated_at=timezone.now()
             )
             session.revision = previous_revision + 1
+            _invalidate_poll_state_for_session(session.pk)
             return old_score + 1, True
         deleted, _ = (
             EventQnaVote.objects.using(using)
@@ -1129,6 +1140,7 @@ def _vote_question_write(
             revision=previous_revision + 1, updated_at=timezone.now()
         )
         session.revision = previous_revision + 1
+        _invalidate_poll_state_for_session(session.pk)
         return new_score, False
 
 
@@ -1227,12 +1239,111 @@ def _vote_question_cte(
         row = cursor.fetchone()
     if row is None:
         raise QnaNotFound()
-    score, found, sess_open, _changed = row
+    score, found, sess_open, changed = row
     if int(found or 0) == 0:
         raise QnaNotFound()
     if int(sess_open or 0) == 0:
         raise QnaError(409, "voting_closed", "Voting is closed for this Q&A session.")
+    if int(changed or 0) > 0:
+        _invalidate_poll_state_for_session(session.pk)
     return int(score or 0), bool(add)
+
+
+QNA_POLL_STATE_TTL_SECONDS = 4.0
+QNA_POLL_FULL_TTL_SECONDS = 4.0
+QNA_POLL_SESSMAP_TTL_SECONDS = 300.0
+
+
+def _poll_state_key(event_public_id: object) -> str:
+    return f"qna:poll-state:v1:{event_public_id}"
+
+
+def _poll_full_key(etag: str) -> str:
+    return f"qna:poll-full:v1:{etag}"
+
+
+def _poll_sessmap_key(session_pk: object) -> str:
+    return f"qna:poll-sess:v1:{session_pk}"
+
+
+def compute_poll_etag(
+    *,
+    session_pk: object,
+    state: str,
+    revision: int,
+    answered_placement: str,
+    effective_sort: str,
+    statuses_key: str,
+    moderator: bool,
+    digest: str | None,
+) -> str:
+    """The list validator, computable from cached room fields with no SQL."""
+
+    etag_base = (
+        f"{session_pk}:{state}:{revision}:"
+        f"{answered_placement}:{effective_sort}:{statuses_key}:"
+        f"{int(bool(moderator))}:{digest or ''}"
+    )
+    return f'W/"{hashlib.sha256(etag_base.encode()).hexdigest()[:20]}"'
+
+
+def get_cached_poll_state(event_public_id: object) -> dict[str, Any] | None:
+    """The cached room fields for one event, or None on any miss/failure."""
+
+    try:
+        payload = cache.get(_poll_state_key(event_public_id))
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def store_cached_poll_state(event_public_id: object, payload: dict[str, Any]) -> None:
+    """Cache room fields for ETag-without-DB 304s plus the reverse lookup."""
+
+    try:
+        cache.set(_poll_state_key(event_public_id), payload, QNA_POLL_STATE_TTL_SECONDS)
+        session_pk = payload.get("session_pk")
+        if session_pk is not None:
+            cache.set(
+                _poll_sessmap_key(session_pk),
+                str(event_public_id),
+                QNA_POLL_SESSMAP_TTL_SECONDS,
+            )
+    except Exception:
+        pass
+
+
+def get_cached_poll_full(etag: str) -> dict[str, Any] | None:
+    """A cached short-TTL 200 payload keyed by its ETag, else None."""
+
+    try:
+        payload = cache.get(_poll_full_key(etag))
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def store_cached_poll_full(etag: str, payload: dict[str, Any]) -> None:
+    try:
+        cache.set(_poll_full_key(etag), payload, QNA_POLL_FULL_TTL_SECONDS)
+    except Exception:
+        pass
+
+
+def _invalidate_poll_state_for_session(session_pk: object) -> None:
+    """Drop the cached room fields after a revision-bumping write.
+
+    Old full-200 entries need no deletion: they are keyed by the old ETag,
+    which a bumped revision never recomputes, so they expire unseen.
+    Best-effort and fail-open; a missed delete only costs one DB poll.
+    """
+
+    try:
+        public_id = cache.get(_poll_sessmap_key(session_pk))
+        if public_id is not None:
+            cache.delete(_poll_state_key(public_id))
+    except Exception:
+        pass
 
 
 def _rank_questions(
@@ -1344,17 +1455,24 @@ def list_questions(
     # the raw token: per-participant voted/own flags ride the same validator,
     # so a validator reused across a cookie-identity change must not match.
     # When the client already holds the ETag for the current revision,
-    # answer 304 with no question query and no cache round trips
-    # (GET poll 3 SQL -> 1 SQL, 0 dbp; 4 cache ops -> 2).
+    # answer 304 with no question query. The view serves this from the
+    # short-TTL room snapshot with zero SQL; reached directly, this service
+    # path only needs the already-resolved session (no question read).
     read_db = session._state.db or using
-    digest = participant_digest(participant) if participant else None
+    # Fresh cookies never had a vote to overlay, so they share one digest
+    # (and one cached 200) instead of one validator per minted token.
+    digest = participant_digest(participant) if (participant and check_votes) else None
     statuses_key = ",".join(sorted(selected_statuses))
-    etag_base = (
-        f"{session.pk}:{session.state}:{session.revision}:"
-        f"{session.answered_placement}:{effective_sort}:{statuses_key}:"
-        f"{int(bool(moderator))}:{digest or ''}"
+    etag = compute_poll_etag(
+        session_pk=session.pk,
+        state=session.state,
+        revision=session.revision,
+        answered_placement=session.answered_placement,
+        effective_sort=effective_sort,
+        statuses_key=statuses_key,
+        moderator=moderator,
+        digest=digest,
     )
-    etag = f'W/"{hashlib.sha256(etag_base.encode()).hexdigest()[:20]}"'
     if if_none_match is not None and if_none_match == etag:
         fast_counts = {
             "visible": max(0, int(session.q_total or 0) - int(session.q_answered or 0)),

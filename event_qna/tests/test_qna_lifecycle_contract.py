@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from django.core.cache import cache
 from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -84,6 +85,9 @@ class EventQnaLifecycleEtagTests(TestCase):
 
 class EventQnaLifecyclePollContractTests(TestCase):
     def setUp(self) -> None:
+        # Same static source key reuses the public id across rollbacks while
+        # LocMem persists: start uncached.
+        cache.clear()
         self.event = create_event_identity(
             picture=TEST_EVENT_PICTURE,
             description=TEST_EVENT_DESCRIPTION,

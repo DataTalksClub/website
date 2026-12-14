@@ -31,6 +31,7 @@ from accounts.studio_authorization import (
 from accounts.studio_sessions import session_reference
 from core.audit import AuditWriteContext
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
+from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
 from core.models import RevisionConflict
 from events.cohorts import (
     can_attend_qna,
@@ -558,6 +559,136 @@ def _rate_public(request: HttpRequest) -> None:
         _rate_ip(request, "public", window=window, limit=limit)
 
 
+def _poll_cached_response(request: HttpRequest, event_id: str, slug: str) -> HttpResponse | None:
+    """Serve a poll from Redis with zero SQL: an ETag 304 or short-TTL 200.
+
+    The cached room snapshot (session pk, state, revision, placement, sort)
+    rebuilds the exact validator the database path would compute; a matching
+    ``If-None-Match`` answers 304, otherwise a full-200 entry keyed by that
+    validator answers directly. Anything unexpected — a privileged or pinned
+    reader, an uncacheable filter, an expiry, a lifecycle state the database
+    must arbitrate — misses on purpose so the database path below stays the
+    authority. Reversible: deleting the keys (or losing Redis) only costs one
+    database poll per viewer.
+    """
+
+    try:
+        if READ_YOUR_OWN_WRITES_COOKIE in request.COOKIES:
+            return None
+        if _may_be_moderator(request):
+            return None
+        if set(request.GET) - {"sort", "status"}:
+            return None
+        sort = request.GET.get("sort") or None
+        valid_sorts = {choice.value for choice in services.EventQnaSession.DefaultSort}
+        if sort is not None and sort not in valid_sorts:
+            return None
+        raw_statuses = request.GET.get("status", "")
+        requested = {item for item in raw_statuses.split(",") if item} or None
+        selected = set(requested) if requested else set(services.PUBLIC_STATUSES)
+        statuses = services.EventQnaQuestion.Status
+        if statuses.DELETED in selected:
+            return None
+        if not selected.issubset(set(services.QUESTION_STATUSES)):
+            return None
+        selected &= set(services.PUBLIC_STATUSES)
+        participant, token = _participant(request)
+        if token is not None:
+            digest = ""
+        elif participant:
+            digest = services.participant_digest(participant)
+        else:
+            digest = ""
+        if_none_match = request.headers.get("If-None-Match")
+        cached = services.get_cached_poll_state(str(event_id))
+        if cached is None or cached.get("slug") != slug:
+            return None
+        cached_state = cached.get("state")
+        cached_revision = cached.get("revision")
+        cached_pk = cached.get("session_pk")
+        cached_placement = cached.get("answered_placement")
+        if not (
+            isinstance(cached_state, str)
+            and isinstance(cached_revision, int)
+            and isinstance(cached_pk, str)
+            and isinstance(cached_placement, str)
+        ):
+            return None
+        if cached_state in (
+            services.EventQnaSession.State.ARCHIVED,
+            services.EventQnaSession.State.DRAFT,
+        ):
+            return None
+        expires_at_ts = cached.get("expires_at_ts")
+        if expires_at_ts is not None and expires_at_ts <= time():
+            return None
+        default_sort = cached.get("default_sort")
+        if default_sort not in valid_sorts:
+            return None
+        etag = services.compute_poll_etag(
+            session_pk=cached_pk,
+            state=cached_state,
+            revision=cached_revision,
+            answered_placement=cached_placement,
+            effective_sort=sort or default_sort,
+            statuses_key=",".join(sorted(selected)),
+            moderator=False,
+            digest=digest,
+        )
+        if if_none_match is not None and if_none_match == etag:
+            response = HttpResponse(status=304)
+            response["ETag"] = etag
+            return _with_participant(_private(response), token)
+        full = services.get_cached_poll_full(etag)
+        if full is None or full.get("state") != cached_state:
+            return None
+        open_now = full.get("state") == services.EventQnaSession.State.OPEN
+        response = JsonResponse(
+            {
+                "items": full.get("items", []),
+                "counts": full.get("counts", {}),
+                "etag": etag,
+                "state": full.get("state"),
+                "capabilities": {"can_ask": open_now, "can_vote": open_now},
+            }
+        )
+        response["ETag"] = etag
+        return _with_participant(_private(response), token)
+    except Exception:
+        return None
+
+
+def _store_poll_cache(
+    event: Any,
+    current: Any,
+    *,
+    etag: str,
+    items: list[dict[str, Any]],
+    counts: dict[str, int],
+) -> None:
+    """Snapshot a database 200 for zero-SQL polls until the short TTL lapses."""
+
+    try:
+        expires_at = current.expires_at
+        services.store_cached_poll_state(
+            str(event.public_id),
+            {
+                "session_pk": str(current.pk),
+                "slug": event.slug,
+                "state": current.state,
+                "revision": int(current.revision),
+                "answered_placement": current.answered_placement,
+                "default_sort": current.default_sort,
+                "expires_at_ts": expires_at.timestamp() if expires_at is not None else None,
+            },
+        )
+        services.store_cached_poll_full(
+            etag, {"items": items, "counts": counts, "state": current.state}
+        )
+    except Exception:
+        pass
+
+
 def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     try:
         safe = request.method in {"GET", "HEAD"}
@@ -568,6 +699,10 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
             # (public-event-qna-questions) read the standby until their first
             # primary write via DB_REPLICA_UNTIL_WRITE_URL_NAMES.
             using = router.db_for_read(services.Event)
+        if safe:
+            cached = _poll_cached_response(request, event_id, slug)
+            if cached is not None:
+                return cached
         event, session, actor = _api_context(request, event_id, slug, using=using)
         if safe:
             unknown = set(request.GET) - {"sort", "status"}
@@ -608,6 +743,8 @@ def qna_questions(request: HttpRequest, event_id: str, slug: str) -> HttpRespons
                 }
             )
             response["ETag"] = etag
+            if actor is None:
+                _store_poll_cache(event, current, etag=etag, items=items, counts=counts)
             return _with_participant(_private(response), token)
         if request.method == "POST":
             participant, token = _participant(request)

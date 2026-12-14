@@ -248,5 +248,5 @@
         release();
       });
   });
-  qna.startPolling(function () { return sort ? sort.value : "popular"; }, render, 4000);
+  qna.startPolling(function () { return sort ? sort.value : "popular"; }, render, 8000);
 }());
