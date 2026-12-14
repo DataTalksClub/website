@@ -26,7 +26,7 @@ existing design-system primitives at the shared column width.
 7. **Final project (capstone)** — what you ship, who uses it, how you show it.
 8. **Interview preparation** — its own block, separate from the capstone.
 9. **Instructor** — relevant experience + why I built this program + who it's for. Short.
-10. **Schedule** — daily rhythm (Mon–Fri 09:00–16:30 Berlin), start date, where.
+10. **Schedule** — daily rhythm (Mon–Fri 08:30–16:45 Berlin), start date, where.
 11. **(Testimonials)** — only when real ones exist; never a placeholder.
 12. **FAQ** — prerequisites, time commitment, missed sessions, deliverables, who it's NOT
     for, funding, location; ends with the contact line.

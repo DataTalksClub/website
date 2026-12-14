@@ -289,7 +289,8 @@ def build_export(source: Source) -> dict[str, Any]:
         ),
         (
             "full_day_availability",
-            "Can you study full days, Monday to Friday, 09:00 to 16:30, for 3 months?",
+            "Can you study full days, Monday to Friday, 08:30 to 16:45, "
+            "for 54 teaching days (5 April – 22 June 2027)?",
             (("yes", "Yes"), ("no", "No")),
         ),
     ):
