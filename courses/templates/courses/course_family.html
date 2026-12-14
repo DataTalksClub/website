@@ -74,6 +74,10 @@
       {% endcomment %}
       {{ family_public_body }}
 
+      {% if course_family.slug == "ai-dev-tools-zoomcamp" or course_family.slug == "llm-zoomcamp" %}
+        {% include "courses/_academy_next_step.html" %}
+      {% endif %}
+
       {% if family_registration and family_state_driven %}
         {% include "courses/_family_join_cards.html" %}
       {% elif family_registration %}

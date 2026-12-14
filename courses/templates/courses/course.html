@@ -578,6 +578,9 @@
               </ul>
             </section>
           {% endif %}
+          {% if course_family.slug == "ai-dev-tools-zoomcamp" or course_family.slug == "llm-zoomcamp" %}
+            {% include "courses/_academy_next_step.html" %}
+          {% endif %}
           <section aria-labelledby="next-heading">
             <h2 id="next-heading" class="sr-only">Registration and deadlines</h2>
             <div class="course-closing">
