@@ -8,9 +8,12 @@
    word is read from the page, which renders the synced Academy copy; this file
    holds only the request contract.
 
-   The site's shared analytics consent (core/analytics_preferences.js) owns
-   measurement: no page view beacon and no custom events are sent from here,
-   and the confirmation token goes nowhere but the one /confirm request.  No
+   Measurement: one cookieless page view beacon (POST /academy/api/pageview)
+   per page load, as the retired site sent: the page path and the campaign
+   parameters, nothing that identifies a reader.  The server only adds one to a
+   daily counter (academy/pageviews.py) that DataOps reads next to the signups.
+   The confirmation page sends none, and its token goes nowhere but the one
+   /confirm request.  The site's consent-gated Umami pageview is separate.  No
    cookies, no storage. */
 (function () {
   'use strict';
@@ -104,6 +107,22 @@
     }
     button.disabled = on;
     button.textContent = on ? button.dataset.pendingLabel || button.dataset.idleLabel : button.dataset.idleLabel;
+  }
+
+  /* 0. The page view: a daily counter, no identity (academy/pageviews.py). */
+  if (!one('[data-academy-confirm]') && typeof fetch === 'function') {
+    try {
+      var view = assign({ page: pagePath() }, utm());
+      delete view.utm_term;
+      fetch(BASE + '/api/pageview', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(view),
+        keepalive: true
+      }).catch(function () {});
+    } catch (error) {
+      /* Measurement never blocks the page. */
+    }
   }
 
   /* 1. The home page shows its two programs in a random order, as the

@@ -12,6 +12,7 @@ urlpatterns = [
     # The forms' own endpoints (``academy.api``) and the emailed syllabus link.
     path("api/signup", api.signup, name="api_signup"),
     path("api/confirm", api.confirm, name="api_confirm"),
+    path("api/pageview", api.pageview, name="api_pageview"),
     re_path(
         r"^syllabus/(?P<name>[a-z0-9][a-z0-9-]*-(?:en|de))\.pdf$", api.syllabus, name="syllabus"
     ),

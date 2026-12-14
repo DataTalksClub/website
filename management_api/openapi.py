@@ -582,6 +582,17 @@ def generate_document() -> dict[str, Any]:
         parameters = slack_parameters(capability.key, parameters)
         if capability.key == "events.manage.list":
             parameters.extend(_event_list_parameters())
+        if capability.key == "academy.report":
+            parameters.extend(
+                {
+                    "name": name,
+                    "in": "query",
+                    "required": False,
+                    "description": f"UTC day {name} (YYYY-MM-DD), inclusive.",
+                    "schema": {"type": "string", "format": "date"},
+                }
+                for name in ("from", "to")
+            )
         if capability.key == "courses.registrations.totals":
             parameters.append(
                 {
@@ -1935,6 +1946,44 @@ def generate_document() -> dict[str, Any]:
                         "baseline_count": {"type": "integer", "minimum": 0},
                         "excluded_pre_cutover_rows": {"type": "integer", "minimum": 0},
                         "site_total": {"type": "integer", "minimum": 0},
+                    },
+                },
+                "AcademyReportResponse": {
+                    "type": "object",
+                    "required": ["pageviews", "signups"],
+                    "properties": {
+                        "pageviews": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["date", "page", "count"],
+                                "properties": {
+                                    "date": {"type": "string", "format": "date"},
+                                    "page": {"type": "string"},
+                                    "utm_source": {"type": "string"},
+                                    "utm_medium": {"type": "string"},
+                                    "utm_campaign": {"type": "string"},
+                                    "utm_content": {"type": "string"},
+                                    "count": {"type": "integer", "minimum": 0},
+                                },
+                            },
+                        },
+                        "signups": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["date", "kind", "signups", "confirmed"],
+                                "properties": {
+                                    "date": {"type": "string", "format": "date"},
+                                    "kind": {"type": "string"},
+                                    "program": {"type": "string"},
+                                    "origin": {"type": "string"},
+                                    "is_test": {"type": "boolean"},
+                                    "signups": {"type": "integer", "minimum": 0},
+                                    "confirmed": {"type": "integer", "minimum": 0},
+                                },
+                            },
+                        },
                     },
                 },
                 "CourseRegistrationTotalsResponse": {

@@ -7,6 +7,7 @@ from typing import Any
 from community_base.kernel.services import ServiceContext
 from django.http import JsonResponse
 
+from academy.report import AcademyReportError
 from courses.services.course_catalog_admin import CourseCatalogError
 from courses.services.registration_totals_admin import CourseRegistrationTotalsError
 from management_api.dispatch import admin_capability
@@ -35,6 +36,17 @@ def course_registration_totals(request: Any) -> JsonResponse:
     try:
         result = capability.service(request.GET.dict(), context=_context(request))
     except CourseRegistrationTotalsError as exc:
+        raise APIError(exc.status, exc.code, str(exc)) from exc
+    return JsonResponse(result, status=200)
+
+
+@admin_capability("academy.report")
+def academy_report(request: Any) -> JsonResponse:
+    """Academy page-view counters and signup counts (aggregates only)."""
+    capability = CAPABILITY_REGISTRY.require("academy.report")
+    try:
+        result = capability.service(request.GET.dict(), context=_context(request))
+    except AcademyReportError as exc:
         raise APIError(exc.status, exc.code, str(exc)) from exc
     return JsonResponse(result, status=200)
 

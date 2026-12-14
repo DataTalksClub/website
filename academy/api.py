@@ -26,7 +26,7 @@ from django.views.decorators.http import require_POST, require_safe
 
 from content import catalogue
 
-from . import documents, signups
+from . import documents, pageviews, signups
 from .presentation import ACADEMY_ROOT
 
 NOINDEX = "noindex, nofollow"
@@ -85,6 +85,19 @@ def signup(request: HttpRequest) -> HttpResponse:
     except signups.SignupRefused as refusal:
         return _reply(400, {"ok": False, "error": str(refusal)})
     return _reply(200, {"ok": True})
+
+
+@csrf_exempt
+@require_POST
+def pageview(request: HttpRequest) -> HttpResponse:
+    """Count one Academy page view (cookieless daily counter; see ``academy.pageviews``)."""
+    data = _checked(request)
+    if isinstance(data, HttpResponse):
+        return data
+    outcome = pageviews.record(data, request.headers.get("User-Agent", ""))
+    if outcome == "invalid_page":
+        return _reply(400, {"ok": False, "error": "invalid_page"})
+    return _private(HttpResponse(status=204))
 
 
 @csrf_exempt

@@ -212,6 +212,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     # The forms' JSON endpoints and the emailed syllabus link (signed token).
     "academy.api.signup": PRIVATE_DYNAMIC,
     "academy.api.confirm": PRIVATE_DYNAMIC,
+    "academy.api.pageview": PRIVATE_DYNAMIC,
     "academy.api.syllabus": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_read": PRIVATE_DYNAMIC,
     "management_api.launch_views.launch_write": PRIVATE_DYNAMIC,
@@ -682,6 +683,7 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "management_api.urls.course_catalog": PRIVATE_DYNAMIC,
     "management_api.catalog_views.course_catalog_list": PRIVATE_DYNAMIC,
     "management_api.catalog_views.course_registration_totals": PRIVATE_DYNAMIC,
+    "management_api.catalog_views.academy_report": PRIVATE_DYNAMIC,
     # Management credential downloads of a podcast episode's artwork.
     "management_api.podcast_views.episode_picture_download": PRIVATE_DYNAMIC,
     "management_api.podcast_views.episode_draft_picture_download": PRIVATE_DYNAMIC,

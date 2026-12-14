@@ -55,6 +55,89 @@
         ],
         "type": "object"
       },
+      "AcademyReportResponse": {
+        "properties": {
+          "pageviews": {
+            "items": {
+              "properties": {
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "date": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "page": {
+                  "type": "string"
+                },
+                "utm_campaign": {
+                  "type": "string"
+                },
+                "utm_content": {
+                  "type": "string"
+                },
+                "utm_medium": {
+                  "type": "string"
+                },
+                "utm_source": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "date",
+                "page",
+                "count"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "signups": {
+            "items": {
+              "properties": {
+                "confirmed": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "date": {
+                  "format": "date",
+                  "type": "string"
+                },
+                "is_test": {
+                  "type": "boolean"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "origin": {
+                  "type": "string"
+                },
+                "program": {
+                  "type": "string"
+                },
+                "signups": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "date",
+                "kind",
+                "signups",
+                "confirmed"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "pageviews",
+          "signups"
+        ],
+        "type": "object"
+      },
       "AdminHealth": {
         "additionalProperties": false,
         "properties": {
@@ -6593,6 +6676,170 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/academy/report": {
+      "get": {
+        "operationId": "admin.academy.report",
+        "parameters": [
+          {
+            "description": "UTC day from (YYYY-MM-DD), inclusive.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          },
+          {
+            "description": "UTC day to (YYYY-MM-DD), inclusive.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "format": "date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcademyReportResponse"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "405": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIError"
+                }
+              }
+            },
+            "description": "Safe management API error"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": [
+              "academy.report"
+            ]
+          }
+        ],
+        "summary": "Academy page-view counters and signup counts (admin read, aggregates only)",
+        "x-audit-action": "academy.report",
+        "x-capability-key": "academy.report",
+        "x-concurrency": "none",
+        "x-django-permission": "courses.view_course",
+        "x-idempotency": "none",
+        "x-rate-class": "read",
+        "x-rate-cost": 1
+      }
+    },
     "/auth/providers": {
       "get": {
         "operationId": "accounts.oauth_providers.read",

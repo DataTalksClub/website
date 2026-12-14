@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from academy.capabilities import ACADEMY_CAPABILITIES
 from accounts.capabilities import OAUTH_PROVIDER_CAPABILITIES
 from accounts.privacy_capabilities import PRIVACY_ERASURE_CAPABILITIES
 from content.resource_capabilities import RESOURCE_CAPABILITIES
@@ -202,6 +203,7 @@ CAPABILITY_REGISTRY = CapabilityRegistry(
         *CERTIFICATE_TEMPLATE_CAPABILITIES,
         *COURSE_CATALOG_CAPABILITIES,
         *COURSE_REGISTRATION_TOTALS_CAPABILITIES,
+        *ACADEMY_CAPABILITIES,
         *PROJECT_REPO_CAPABILITIES,
         *RESOURCE_CAPABILITIES,
         *CERTIFICATE_GENERATION_CAPABILITIES,

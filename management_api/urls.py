@@ -621,6 +621,7 @@ urlpatterns = [
         views.event_qna_cohost_revoke,
         name="admin-event-qna-cohost-revoke",
     ),
+    path("academy/report", catalog_views.academy_report, name="admin-academy-report"),
     path(
         "courses/registrations/totals",
         catalog_views.course_registration_totals,

@@ -75,3 +75,34 @@ class AcademySignup(models.Model):
     @property
     def is_confirmed(self) -> bool:
         return self.confirmed_at is not None
+
+
+class AcademyPageview(models.Model):
+    """A day's count of Academy page views for one page and campaign.
+
+    The same cookieless daily counter the retired Academy site kept: one row
+    per UTC day, page and ``utm_source`` / ``utm_medium`` / ``utm_campaign`` /
+    ``utm_content`` (``-`` when absent), incremented by ``POST
+    /academy/api/pageview``.  No visitor, address, IP, user agent or referrer is
+    stored, so a count can never be tied to a person.  DataOps reads the rows
+    through the admin API (``academy.report``).
+    """
+
+    day = models.DateField()
+    page = models.CharField(max_length=82)
+    utm_source = models.CharField(max_length=200, default="-")
+    utm_medium = models.CharField(max_length=200, default="-")
+    utm_campaign = models.CharField(max_length=200, default="-")
+    utm_content = models.CharField(max_length=200, default="-")
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["day", "page", "utm_source", "utm_medium", "utm_campaign", "utm_content"],
+                name="academy_pageview_one_row_per_day_page_campaign",
+            )
+        ]
+
+    def __str__(self) -> str:
+        return f"academy pageviews {self.day} {self.page} ({self.count})"
