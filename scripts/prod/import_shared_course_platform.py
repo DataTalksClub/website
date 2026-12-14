@@ -667,6 +667,7 @@ def _mapping() -> dict[
             "shared_module": "copied as module",
             "position": "copied as sort_order",
             "terminal_homework": "stays site-side (decision 2)",
+            "homework_due_at": _STAYS,
         },
         frozenset({"cohort", "module", "sort_order"}),
         frozenset(),

@@ -663,7 +663,7 @@ class PublicPaginationSeoAndRepositoryTests(TestCase):
             ".pagination {",
             ".pagination-pills {",
             ".pagination-number {",
-            ".pagination-step.filter-pill {",
+            ".pagination-step {",
             ".pagination-gap.status-pill {",
         ):
             self.assertIn(rule, design_system)
