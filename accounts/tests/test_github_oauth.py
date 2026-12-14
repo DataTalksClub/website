@@ -1,15 +1,22 @@
-"""GitHub callback: profile-first fetch that skips /user/emails on returning logins.
+"""GitHub callback: concurrent ``/user`` + ``/user/emails`` fetch with early return.
 
-The callback fetches ``GET /user`` on the request thread via the pooled
-provider session, checks whether ``(provider, uid)`` is already linked, and
-skips ``GET /user/emails`` on returning logins.  New sign-ups and first-time
-links still fetch ``GET /user/emails`` on the same keep-alive connection.
+Both endpoints fire at once on the warm 2-connection ``api.github.com``
+pool, so a new sign-up waits on ``max(/user, /user/emails)`` instead of
+their sum.  The profile result is awaited first: a returning
+``(provider, uid)`` -- or a profile carrying an explicit verified-email
+boolean -- returns without waiting for ``/user/emails`` (its payload is
+discarded), so verified-email ownership rules are unchanged: a bare public
+``/user`` ``email`` never counts, only an explicit boolean or GitHub's own
+verified ``emails`` list does.
 """
 
 from __future__ import annotations
 
 import re
+import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import Future
 from typing import Any
 from unittest.mock import patch
 
@@ -46,6 +53,30 @@ class _Token:
     token = "synthetic-access-token-not-a-secret"  # nosec B105
 
 
+class _InlineExecutor:
+    """Run submitted work on the calling thread, for deterministic URL assertions."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+
+    def submit(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> Future:
+        future: Future[Any] = Future()
+        try:
+            future.set_result(func(*args, **kwargs))
+        except BaseException as error:  # Workers capture their own errors; belt and braces.
+            future.set_exception(error)
+        return future
+
+    def shutdown(self, *args: Any, **kwargs: Any) -> None:
+        del args, kwargs
+
+
+def _inline_concurrency() -> Any:
+    """Patch the callback's pool to run inline so both fetches are observed in order."""
+
+    return patch.object(github_oauth, "ThreadPoolExecutor", _InlineExecutor)
+
+
 class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
     def test_callback_route_resolves_to_the_concurrent_adapter(self) -> None:
         path = reverse("github_callback")
@@ -56,11 +87,11 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             {"Accept": "application/json"},
         )
 
-    def test_profile_with_explicit_verified_email_flag_skips_emails_endpoint(self) -> None:
+    def test_profile_with_explicit_verified_email_flag_ignores_fetched_emails(self) -> None:
         routes = self.github_routes(
             uid="gh-verified-flag-skip",
             profile_email="verified-flag@example.com",
-            emails=(("verified-flag@example.com", True, True),),
+            emails=(("unrelated-fetched@example.com", True, True),),
         )
         profile_payload = routes[GITHUB_PROFILE_URL]
         assert isinstance(profile_payload, dict)
@@ -75,11 +106,15 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             urls_called.append(url)
             return plain_get(self, url, headers=headers, **kwargs)
 
-        with patch.object(_FakeProviderSession, "get", recording_get):
+        with (
+            patch.object(_FakeProviderSession, "get", recording_get),
+            _inline_concurrency(),
+        ):
             client, response = self.sign_in(provider="github", routes=routes, follow=False)
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(urls_called, [GITHUB_PROFILE_URL])
+        # Both endpoints fire at once; the synthesized profile address wins.
+        self.assertEqual(urls_called, [GITHUB_PROFILE_URL, GITHUB_EMAILS_URL])
         user = User.objects.get(email="verified-flag@example.com")
         self.assert_signed_in_as(client, user)
 
@@ -116,7 +151,7 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             ).exists()
         )
 
-    def test_new_github_member_signs_in_and_returning_login_skips_emails(self) -> None:
+    def test_new_github_member_signs_in_and_returning_login_discards_emails(self) -> None:
         routes = self.github_routes(
             uid="9faef1b6-returning-skip",
             profile_email=None,
@@ -131,7 +166,10 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             urls_called.append(url)
             return plain_get(self, url, headers=headers, **kwargs)
 
-        with patch.object(_FakeProviderSession, "get", recording_get):
+        with (
+            patch.object(_FakeProviderSession, "get", recording_get),
+            _inline_concurrency(),
+        ):
             client, _ = self.sign_in(provider="github", routes=routes)
             self.assertEqual(urls_called, [GITHUB_PROFILE_URL, GITHUB_EMAILS_URL])
 
@@ -146,7 +184,12 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
             urls_called.clear()
             returning_client, _ = self.sign_in(provider="github", routes=routes)
             self.assert_signed_in_as(returning_client, user)
-            self.assertEqual(urls_called, [GITHUB_PROFILE_URL])
+            # Both endpoints still fire at once, but the returning sign-in
+            # never inspects the fetched addresses: no ``emails`` key, so the
+            # stored row keeps its shape and is not rewritten for them.
+            self.assertEqual(urls_called, [GITHUB_PROFILE_URL, GITHUB_EMAILS_URL])
+            stored = SocialAccount.objects.get(provider="github", uid="9faef1b6-returning-skip")
+            self.assertNotIn("emails", stored.extra_data)
 
     def _complete(self, session: _FakeProviderSession) -> dict[str, Any]:
         request = RequestFactory().get("/accounts/github/login/callback/")
@@ -191,6 +234,130 @@ class ConcurrentGitHubCallbackTests(ImportedAccountSignInTestCase):
         routes = self.github_routes(uid="45", profile_email=None, emails=())
         with self.assertRaises(requests.HTTPError):
             self._complete(_StatusSession(routes, {GITHUB_EMAILS_URL: 500}))
+
+    def test_profile_and_emails_start_together(self) -> None:
+        """Both fetches overlap on the pool: ``/user`` does not wait for ``/user/emails``."""
+
+        routes = self.github_routes(
+            uid="overlap-1", profile_email=None, emails=(("o@example.com", True, True),)
+        )
+        entered = {
+            GITHUB_PROFILE_URL: threading.Event(),
+            GITHUB_EMAILS_URL: threading.Event(),
+        }
+        saw_overlap: list[bool] = []
+        plain_get = _FakeProviderSession.get
+
+        def overlapping_get(
+            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+        ) -> _FakeResponse:
+            entered[url].set()
+            if url == GITHUB_PROFILE_URL:
+                saw_overlap.append(entered[GITHUB_EMAILS_URL].wait(timeout=5.0))
+            return plain_get(self, url, headers=headers, **kwargs)
+
+        with patch.object(_FakeProviderSession, "get", overlapping_get):
+            data = self._complete(_FakeProviderSession(routes))
+
+        self.assertTrue(entered[GITHUB_PROFILE_URL].is_set())
+        self.assertTrue(entered[GITHUB_EMAILS_URL].is_set())
+        self.assertTrue(
+            saw_overlap and saw_overlap[0], "profile fetch never overlapped emails fetch"
+        )
+        self.assertEqual(data["emails"], routes[GITHUB_EMAILS_URL])
+
+    def test_returning_login_returns_without_waiting_for_emails(self) -> None:
+        """A linked ``(provider, uid)`` returns once ``/user`` answers; ``emails`` is discarded."""
+
+        user = User.objects.create_user(username="early-return", email="early-return@example.com")
+        SocialAccount.objects.create(user=user, provider="github", uid="early-return-uid")
+        routes = self.github_routes(
+            uid="early-return-uid",
+            profile_email=None,
+            emails=(("early-return@example.com", True, True),),
+        )
+        started = threading.Event()
+        finished = threading.Event()
+        release = threading.Event()
+        plain_get = _FakeProviderSession.get
+
+        def blocking_get(
+            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+        ) -> _FakeResponse:
+            if url == GITHUB_EMAILS_URL:
+                started.set()
+                release.wait(timeout=10.0)
+                finished.set()
+            return plain_get(self, url, headers=headers, **kwargs)
+
+        with patch.object(_FakeProviderSession, "get", blocking_get):
+            captured = self._complete(_FakeProviderSession(routes))
+
+        # The sign-in returned while ``/user/emails`` was still blocked.
+        self.assertTrue(started.wait(timeout=5.0), "emails fetch was never fired")
+        self.assertFalse(finished.is_set(), "returning sign-in waited for /user/emails")
+        self.assertNotIn("emails", captured)
+        release.set()
+        self.assertTrue(finished.wait(timeout=5.0), "background emails fetch never finished")
+
+    def test_emails_failure_does_not_fail_returning_login(self) -> None:
+        user = User.objects.create_user(username="emails-500", email="emails-500@example.com")
+        SocialAccount.objects.create(user=user, provider="github", uid="emails-500-uid")
+        routes = self.github_routes(
+            uid="emails-500-uid",
+            profile_email=None,
+            emails=(("emails-500@example.com", True, True),),
+        )
+        phases = SignInPhases(started=0.0)
+        token = _current.set(phases)
+        plain_get = _FakeProviderSession.get
+
+        def failing_get(
+            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+        ) -> _FakeResponse:
+            if url == GITHUB_EMAILS_URL:
+                return _FakeResponse({}, status_code=500)
+            return plain_get(self, url, headers=headers, **kwargs)
+
+        try:
+            with (
+                patch.object(_FakeProviderSession, "get", failing_get),
+                _inline_concurrency(),
+            ):
+                captured = self._complete(_FakeProviderSession(routes))
+        finally:
+            _current.reset(token)
+        self.assertNotIn("emails", captured)
+        # Only the waited ``/user`` call is recorded.
+        self.assertEqual(phases.counts.get("provider"), 1)
+
+    def test_query_email_off_fetches_profile_only(self) -> None:
+        from allauth.socialaccount import app_settings as social_app_settings
+
+        routes = self.github_routes(
+            uid="query-off-1",
+            profile_email="q@example.com",
+            emails=(("q@example.com", True, True),),
+        )
+        urls_called: list[str] = []
+        plain_get = _FakeProviderSession.get
+
+        def recording_get(
+            self: _FakeProviderSession, url: str, headers: object = None, **kwargs: object
+        ) -> _FakeResponse:
+            urls_called.append(url)
+            return plain_get(self, url, headers=headers, **kwargs)
+
+        with (
+            patch.object(_FakeProviderSession, "get", recording_get),
+            patch.object(social_app_settings, "QUERY_EMAIL", False, create=True),
+            _inline_concurrency(),
+        ):
+            data = self._complete(_FakeProviderSession(routes))
+
+        self.assertEqual(urls_called, [GITHUB_PROFILE_URL])
+        self.assertEqual(data["email"], "q@example.com")
+        self.assertNotIn("emails", data)
 
     def test_phase_log_records_pooled_provider_calls(self) -> None:
         from accounts.auth import _PooledProviderSession
