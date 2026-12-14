@@ -89,9 +89,13 @@ def guest_role(summary: str) -> str:
 
 
 def transcript_minutes(record: dict[str, Any]) -> int | None:
-    if "transcript_minutes" in record and "transcript" not in record:
-        value = record["transcript_minutes"]
-        return value if isinstance(value, int) and not isinstance(value, bool) else None
+    # Prefer the precomputed catalogue_metadata value when it is a valid int,
+    # even when the full transcript blob is present: it is derived from the
+    # same entries at sync time (``catalogue_metadata.build_catalogue_metadata``)
+    # so the value matches the scan below with no O(transcript) pass.
+    precomputed = record.get("transcript_minutes")
+    if isinstance(precomputed, int) and not isinstance(precomputed, bool):
+        return precomputed
     seconds = [
         entry["sec"]
         for entry in record.get("transcript") or ()

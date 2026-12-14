@@ -925,6 +925,45 @@ def podcast(slug: str) -> Record | None:
     )
 
 
+def podcast_transcript_bundle(season: int, episode: int) -> tuple[Record | None, Record | None]:
+    """Lightweight route metadata plus full transcript record, from one stamp.
+
+    Both halves are read under the single ``synced_stamp`` resolved on entry,
+    so the precomputed ``transcript_chapters``/``transcript_minutes``/
+    ``transcript_max_seconds`` in the metadata always describe the full
+    ``record`` blob returned beside them.  Reading the two public helpers
+    separately could straddle a sync (old metadata with a new transcript),
+    which would stale the chapter ticks the transcript page derives from the
+    metadata.  Same published filter, canonical paths and invalidation as
+    the separate helpers.
+    """
+
+    stamp = synced_stamp(EDITORIAL_SOURCE_SLUG)
+    route: Record | None = next(
+        (
+            candidate
+            for candidate in _synced_records(stamp, EDITORIAL_SOURCE_SLUG, "podcast")
+            if candidate.get("season") == season and candidate.get("episode") == episode
+        ),
+        None,
+    )
+    if route is None:
+        return None, None
+    slug = route.get("slug")
+    if not isinstance(slug, str) or not slug:
+        return route, None
+    raw = _synced_full_record_by_slug(stamp, EDITORIAL_SOURCE_SLUG, "podcast", slug)
+    if raw is None:
+        return route, None
+    from . import public_records
+
+    derived = dict(raw)
+    image_path = public_records.image_public_path(raw)
+    derived["image_path"] = image_path
+    derived["media_available"] = bool(image_path)
+    return route, derived
+
+
 def podcast_path_for_slug(slug: str) -> str | None:
     """Resolve a redirect from the episode metadata without loading its transcript."""
 

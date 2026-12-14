@@ -120,6 +120,7 @@ from .podcast_content import (
     podcast_platform_links,
     podcast_seasons,
     related_episodes,
+    transcript_episode,
     transcript_text,
 )
 from .podcast_hub import (
@@ -2648,13 +2649,61 @@ def podcast_transcript(
 
     if request.method not in {"GET", "HEAD"}:
         return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
-    record = _podcast_by_number(season, episode)
-    page_path = f"{record['public_path']}/transcript"
+    # The transcript page needs only numbering + canonical path to redirect:
+    # route records are the lightweight metadata projection (no people
+    # derivation), unlike _podcast_by_number's full podcasts() list which the
+    # episode detail page needs for related/navigation.  On cold misses this
+    # skips the people-index read and per-episode derivation.
+    # Both halves come from one stamp (catalogue.podcast_transcript_bundle)
+    # so the precomputed chapters/minutes/max describe the full blob.
+    try:
+        season_number, episode_number = int(season), int(episode)
+    except (TypeError, ValueError) as error:
+        raise Http404 from error
+    # Canonical redirect first, without the full transcript blob: the probe
+    # is the lightweight metadata projection only (no people derivation, no
+    # transcript JSONB).  A wrong-slug hit redirects with no blob DB read.
+    probe = next(
+        (
+            candidate
+            for candidate in catalogue.podcast_route_records()
+            if candidate.get("season") == season_number
+            and candidate.get("episode") == episode_number
+        ),
+        None,
+    )
+    if probe is None:
+        raise Http404
+    probe_path = f"{probe['public_path']}/transcript"
+    if request.path_info != probe_path:
+        return permanent_public_redirect(request, target=probe_path)
+    # Same-stamp route + blob for the render, so the precomputed
+    # chapters/minutes/max describe this exact transcript.
+    route_record, record = catalogue.podcast_transcript_bundle(season_number, episode_number)
+    if route_record is None or record is None:
+        raise Http404
+    page_path = f"{route_record['public_path']}/transcript"
     if request.path_info != page_path:
         return permanent_public_redirect(request, target=page_path)
-    if "transcript" not in record and record.get("has_transcript"):
-        record = catalogue.podcast(str(record["slug"])) or record
-    episode_page = episode_view(record, people_by_slug=catalogue.chip_people_by_slug())
+    # Reuse the metadata's precomputed minutes/max for the player and audio
+    # clock: same values the transcript scans would compute (the bundle is
+    # one stamp, so they describe this blob), with no O(transcript) passes.
+    # Copied onto the full record only for this request's composition; the
+    # transcript template never reads these keys directly.
+    for _key in ("transcript_minutes", "transcript_max_seconds"):
+        _value = route_record.get(_key)
+        if isinstance(_value, int) and not isinstance(_value, bool):
+            record[_key] = _value
+        elif isinstance(_value, float):
+            record[_key] = _value
+    # Load the full blob without people-derived credits: the transcript
+    # template never reads guests/resources, so catalogue.podcast()'s people
+    # read is pure overhead on this path.  Same published filter, canonical
+    # path and stamp invalidation, so redirects and cache behaviour match.
+    episode_page = transcript_episode(
+        record,
+        transcript_chapters=route_record.get("transcript_chapters"),
+    )
     if not episode_page.transcript:
         raise Http404
     # "Podcast / Season 25 / <episode>": the trail stops at the episode, the

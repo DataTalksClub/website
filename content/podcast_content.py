@@ -1054,7 +1054,15 @@ def _audio_source(record: dict[str, Any]) -> AudioSource | None:
         return None
     duration = record.get("duration_seconds")
     duration = duration if isinstance(duration, int) and not isinstance(duration, bool) else None
-    if "transcript" in record:
+    # Prefer the precomputed max when it is valid: the metadata split derives
+    # it from the same transcript entries at sync time, so a transcript page
+    # serving the full blob skips a second O(transcript) scan with identical
+    # shares_clock values.  Fall back to the scan for synthetic records that
+    # carry a transcript but no precomputed metadata.
+    raw_max = record.get("transcript_max_seconds")
+    if isinstance(raw_max, (int, float)) and not isinstance(raw_max, bool):
+        max_seconds: int | float | None = raw_max
+    elif "transcript" in record:
         seconds = [
             entry["sec"]
             for entry in record.get("transcript") or ()
@@ -1062,12 +1070,9 @@ def _audio_source(record: dict[str, Any]) -> AudioSource | None:
             and isinstance(entry.get("sec"), (int, float))
             and not isinstance(entry.get("sec"), bool)
         ]
-        max_seconds: int | float | None = max(seconds) if seconds else None
+        max_seconds = max(seconds) if seconds else None
     else:
-        raw_max = record.get("transcript_max_seconds")
-        max_seconds = (
-            raw_max if isinstance(raw_max, (int, float)) and not isinstance(raw_max, bool) else None
-        )
+        max_seconds = None
     low, high = AUDIO_CLOCK_SLACK
     shares_clock = bool(
         duration and max_seconds is not None and low <= duration - max_seconds <= high
@@ -1125,6 +1130,71 @@ def episode_view(
         timestamp_entries=timestamp_entries,
         summary_paragraphs=_summary_paragraphs(record),
         has_transcript=has_transcript,
+    )
+
+
+def transcript_episode(
+    record: dict[str, Any],
+    *,
+    transcript_chapters: list[dict[str, Any]] | tuple[dict[str, Any], ...] | None = None,
+) -> Episode:
+    """Return one episode as its transcript page renders it, without people hydration.
+
+    The transcript template (``public/podcast_transcript.html`` plus
+    ``public/_podcast_player.html``) reads only the identity (title,
+    public path, season/episode), the player (audio, video, watch URL),
+    the transcript body and its chapter ticks.  It never reads guests,
+    resources, platform links, Spotify embeds, summaries, pictures or
+    publication display, so this builds those as empty values with no
+    people-index read, no resource normalization and no summary split.
+
+    ``transcript_chapters`` is the precomputed ``catalogue_metadata`` value
+    from the lightweight route record when the caller has it: chapter ticks
+    then come from that O(chapters) list instead of a second O(transcript)
+    marker pass over the parsed body, with identical values (the metadata
+    builder mirrors ``_timestamp_entries``).  ``None`` (or a malformed
+    value) falls back to deriving ticks from the parsed transcript, so
+    synthetic records without metadata render unchanged.
+    """
+
+    published = str(record.get("published") or "")
+    watch_url, watch_label = _watch_destination(record)
+    video = _video_embed(record)
+    seekable = video is not None
+    transcript = _transcript(record, seekable=seekable) if "transcript" in record else ()
+    if transcript_chapters is None:
+        raw_chapters = record.get("transcript_chapters")
+        transcript_chapters = raw_chapters if isinstance(raw_chapters, (list, tuple)) else None
+    if transcript_chapters is not None and isinstance(transcript_chapters, (list, tuple)):
+        timestamp_entries = _timestamp_entries_from_chapters(transcript_chapters, seekable=seekable)
+        # A malformed precomputed value must not empty the chapter rail:
+        # fall back to the parsed body, exactly as episode_view would.
+        if not timestamp_entries and transcript:
+            timestamp_entries = _timestamp_entries(transcript)
+    else:
+        timestamp_entries = _timestamp_entries(transcript) if transcript else ()
+    return Episode(
+        title=_required_text(record, "title"),
+        description=_required_text(record, "description"),
+        public_path=podcast_public_path(record),
+        season=_required_number(record, "season"),
+        episode=_required_number(record, "episode"),
+        guests=(),
+        published=published,
+        published_display=published_display(published),
+        image_path=str(record.get("image_path") or ""),
+        media_available=bool(record.get("media_available")) and bool(record.get("image_path")),
+        platform_links=(),
+        watch_url=watch_url,
+        watch_label=watch_label,
+        resources=(),
+        video=video,
+        spotify=None,
+        audio=_audio_source(record),
+        transcript=transcript,
+        timestamp_entries=timestamp_entries,
+        summary_paragraphs=(),
+        has_transcript=bool(transcript),
     )
 
 
