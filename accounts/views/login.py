@@ -211,12 +211,15 @@ def get_available_providers(safe_next="/"):
     if cached_providers is not None:
         return _providers_with_next(cached_providers, safe_next)
 
+    from core.db_router import replica_reads
+
     providers = []
     site_id = settings.SITE_ID
     provider_choices = registry.as_choices()
-    enabled_providers = set(
-        SocialApp.objects.filter(sites__id=site_id).values_list("provider", flat=True)
-    )
+    with replica_reads():
+        enabled_providers = set(
+            SocialApp.objects.filter(sites__id=site_id).values_list("provider", flat=True)
+        )
     for provider, name in provider_choices:
         if provider not in enabled_providers:
             continue

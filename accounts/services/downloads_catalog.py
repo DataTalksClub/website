@@ -44,7 +44,8 @@ from django.utils.http import urlencode
 from django.utils.text import slugify
 
 from content import resource_page_settings
-from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
+from core.db_router import replica_reads
+from core.ttl_cache import MonotonicTTLCache, TieredTTLCache
 
 logger = logging.getLogger(__name__)
 
@@ -57,10 +58,24 @@ _VISIBLE_FAMILIES_CACHE: MonotonicTTLCache[str, dict[str, str]] = MonotonicTTLCa
     ttl_seconds=300.0,
     invalidated_by_labels=frozenset({"courses.course"}),
 )
-_RESOURCE_OVERRIDES_CACHE: SharedTTLCache[str, dict[str, Any]] = SharedTTLCache(
+_RESOURCE_OVERRIDES_CACHE: TieredTTLCache[str, dict[str, Any]] = TieredTTLCache(
     "accounts:downloads:resource-overrides",
-    ttl_seconds=300.0,
+    ttl_seconds=60.0,
+    shared_ttl_seconds=300.0,
     invalidated_by_labels=frozenset({"content.resourcepagesettings"}),
+)
+#: The next-cohort offer per course slug: campaign id plus the display fields
+#: the resource card renders.  The offer changes only when a campaign, cohort
+#: or family changes, so a short shared entry removes the per-GET family +
+#: cohorts + campaigns round trips (prod 13 Dec 2026: 3-4 replica statements,
+#: ~200 ms on the p95 miss) while model writes still clear it at once.
+_OFFER_CACHE: TieredTTLCache[str, dict[str, Any]] = TieredTTLCache(
+    "accounts:downloads:next-offer",
+    ttl_seconds=60.0,
+    shared_ttl_seconds=300.0,
+    invalidated_by_labels=frozenset(
+        {"courses.course", "courses.cohort", "courses.registrationcampaign"}
+    ),
 )
 
 #: How long a "Download the PDF" link works: as long as the confirmation
@@ -210,10 +225,11 @@ class CohortOffer:
 def _visible_families() -> dict[str, str]:
     from courses.models import Course
 
-    return _VISIBLE_FAMILIES_CACHE.get_or_compute(
-        "visible",
-        lambda: dict(Course.objects.filter(visible=True).values_list("slug", "title")),
-    )
+    def _read() -> dict[str, str]:
+        with replica_reads():
+            return dict(Course.objects.filter(visible=True).values_list("slug", "title"))
+
+    return _VISIBLE_FAMILIES_CACHE.get_or_compute("visible", _read)
 
 
 def _cached_resource_overrides() -> dict[str, Any]:
@@ -290,6 +306,42 @@ def categories() -> tuple[Category, ...]:
     )
 
 
+def _build_offer_config(course_slug: str) -> dict[str, Any]:
+    """The cached offer inputs for ``course_slug`` (campaign id + display fields).
+
+    Slow-changing course/campaign configuration only: the per-request ``today``
+    check stays outside the cache so midnight rollover needs no invalidation.
+    Read from the standby: a POST's config lookup must not pay a primary round
+    trip before its first write.
+    """
+
+    from courses.models import Course
+    from courses.services.registration_campaigns import family_registration
+    from courses.services.registration_flow import campaign_requires_approval
+
+    with replica_reads():
+        family = Course.objects.filter(slug=course_slug, visible=True).first()
+        if family is None:
+            return {"has_offer": False}
+        campaign = family_registration(family).campaign
+        if campaign is None or not campaign.is_active or campaign_requires_approval(campaign):
+            return {"has_offer": False}
+        cohort = campaign.current_course
+        start_date = getattr(cohort, "start_date", None) if cohort is not None else None
+        start_date_label = ""
+        if start_date is not None:
+            start_date_label = date_format(start_date, "D j M Y")
+        return {
+            "has_offer": True,
+            "campaign_id": campaign.pk,
+            "course_title": family.title,
+            "course_slug": family.slug,
+            "start_date_label": start_date_label,
+            "course_url": reverse("course_family", args=[family.slug]),
+            "register_url": reverse("registration_campaign", args=[campaign.slug]),
+        }
+
+
 def next_cohort_offer(item: Resource, *, today=None) -> CohortOffer | None:
     """The eligible next cohort of the resource's course, or ``None``.
 
@@ -297,36 +349,46 @@ def next_cohort_offer(item: Resource, *, today=None) -> CohortOffer | None:
     not ask for an application, promoting either no edition yet ("the next
     cohort") or a live edition that has not started.  A running, finished or
     self-paced edition is never offered as "the next cohort".
+
+    The campaign lookup is cached per course slug (60 s local, 300 s shared);
+    only the campaign row itself is re-read, from the standby, so an
+    anonymous miss no longer pays the family + cohorts + campaigns round
+    trips on every render.
     """
 
-    from courses.models import Course
-    from courses.services.registration_campaigns import family_registration
-    from courses.services.registration_flow import campaign_requires_approval
+    from courses.models import RegistrationCampaign
     from courses.views.family_primary_action import cohort_is_upcoming
 
     if not item.course_slug:
         return None
-    family = Course.objects.filter(slug=item.course_slug, visible=True).first()
-    if family is None:
+    config = _OFFER_CACHE.get_or_compute(
+        item.course_slug, lambda: _build_offer_config(item.course_slug)
+    )
+    if not config.get("has_offer"):
         return None
-    campaign = family_registration(family).campaign
-    if campaign is None or not campaign.is_active or campaign_requires_approval(campaign):
+    with replica_reads():
+        campaign = (
+            RegistrationCampaign.objects.filter(pk=config["campaign_id"], is_active=True)
+            .select_related("current_course", "current_course__course")
+            .first()
+        )
+    if campaign is None:
+        return None
+    from courses.services.registration_flow import campaign_requires_approval
+
+    if campaign_requires_approval(campaign):
         return None
     cohort = campaign.current_course
     today = today or timezone.localdate()
     if cohort is not None and not cohort_is_upcoming(cohort, today):
         return None
-    start_date_label = ""
-    start_date = getattr(cohort, "start_date", None) if cohort is not None else None
-    if start_date is not None:
-        start_date_label = date_format(start_date, "D j M Y")
     return CohortOffer(
         campaign=campaign,
-        course_title=family.title,
-        course_slug=family.slug,
-        start_date_label=start_date_label,
-        course_url=reverse("course_family", args=[family.slug]),
-        register_url=reverse("registration_campaign", args=[campaign.slug]),
+        course_title=str(config["course_title"]),
+        course_slug=str(config["course_slug"]),
+        start_date_label=str(config["start_date_label"]),
+        course_url=str(config["course_url"]),
+        register_url=str(config["register_url"]),
     )
 
 

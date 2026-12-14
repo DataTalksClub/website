@@ -354,11 +354,21 @@ def _handle_signed_in(
 @csrf_exempt
 @require_http_methods(["GET", "HEAD", "POST"])
 def download_detail(request: HttpRequest, slug: str) -> HttpResponse:
+    from core.db_router import replica_reads
+
     _enabled()
-    item = downloads_catalog.resource(slug)
-    if item is None:
-        raise Http404
-    offer = downloads_catalog.next_cohort_offer(item)
+    # Catalogue + offer configuration never changes on this request: read it
+    # from the standby even on POST, instead of paying primary round trips
+    # before the first write.
+    with replica_reads():
+        item = downloads_catalog.resource(slug)
+        if item is None:
+            raise Http404
+        # The anonymous card never renders the offer (no enroll checkbox, no
+        # registration confirm): skip the campaign lookup entirely on that
+        # path.  Prod 14 Dec 2026: the anon miss paid 3-4 replica statements
+        # for an offer the template ignores.
+        offer = downloads_catalog.next_cohort_offer(item) if request.user.is_authenticated else None
 
     if request.user.is_authenticated:
         return _handle_signed_in(request, item, offer)

@@ -532,6 +532,20 @@ VIEW_FAMILIES: dict[str, tuple[str, ...]] = {
     FEED_VIEW_PATH: (CONTENT_FAMILY,),
     # The Academy sitemap lists synced Academy rows and their lastmods only.
     ACADEMY_SITEMAP_VIEW_PATH: (CONTENT_FAMILY,),
+    # The resource catalogue reads only synced worksheets, visible families,
+    # website overrides and the next-cohort campaign: an event edit or a docs
+    # sync must not orphan it (prod 14 Dec 2026: unscoped, every such write
+    # re-rendered /resources/<slug> and held its p95 at seconds).
+    "accounts.views.downloads.downloads_index": (
+        CONTENT_FAMILY,
+        COURSE_CATALOGUE_FAMILY,
+        COURSES_FAMILY,
+    ),
+    "accounts.views.downloads.download_detail": (
+        CONTENT_FAMILY,
+        COURSE_CATALOGUE_FAMILY,
+        COURSES_FAMILY,
+    ),
 }
 
 #: The families each section sitemap lists (intake 3d5da444): one view serves
