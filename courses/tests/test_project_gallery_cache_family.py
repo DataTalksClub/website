@@ -272,10 +272,15 @@ class GalleryFamilySharedValueTests(_CoursePages):
 
     def test_gallery_values_and_the_landing_showcase_refresh_on_a_gallery_bump(self) -> None:
         from courses.views import site_project_gallery
+        from courses.views.course_page_context import _family_public_key
 
         builds: mock.Mock = mock.Mock()
         builds.side_effect = lambda: builds.call_count
         self.age_gallery_token()
+        family_slug = self.cohort.course.slug
+        today = timezone.localdate()
+        landing_key = _family_public_key(family_slug, today, f"/courses/{family_slug}")
+        self.assertIsNotNone(landing_key)
         self.assertEqual(self._value(builds, families=ALL_FAMILIES), 1)
         invalidate_anonymous_page_cache(family=PROJECT_GALLERY_FAMILY)
         self.assertEqual(self._value(builds, families=ALL_FAMILIES), 2)
@@ -283,10 +288,9 @@ class GalleryFamilySharedValueTests(_CoursePages):
             shared_public_cache.value_families(site_project_gallery.optional_all_projects_url),
             ALL_FAMILIES,
         )
-        from courses.views.course_page_context import _family_public_entry
-
-        entry = _family_public_entry(self.cohort.course, timezone.localdate(), "/courses/x")
-        self.assertEqual(entry["families"], ALL_FAMILIES)
+        self.assertNotEqual(
+            _family_public_key(family_slug, today, f"/courses/{family_slug}"), landing_key
+        )
 
     @override_settings(SHARED_PUBLIC_FAMILY_AUDIT=True)
     def test_signed_in_gallery_and_landing_values_declare_what_they_read(self) -> None:

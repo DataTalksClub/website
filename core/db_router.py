@@ -54,6 +54,9 @@ _SAFE_METHODS = frozenset({"GET", "HEAD"})
 _PLAIN_PIN = "1"
 # ``pg_lsn`` text form: two hex numbers of up to 8 digits each.
 _LSN_RE = re.compile(r"[0-9A-F]{1,8}/[0-9A-F]{1,8}")
+# Give an immediate post-write course navigation a brief chance to stay on
+# the local standby before paying for remote primary authentication reads.
+_COURSE_FAMILY_REPLAY_GRACE_SECONDS = 0.025
 
 logger = logging.getLogger(__name__)
 
@@ -224,7 +227,7 @@ def primary_wal_lsn() -> str | None:
     return value if _LSN_RE.fullmatch(value) else None
 
 
-def replica_has_replayed(lsn: str) -> bool:
+def replica_has_replayed(lsn: str, *, wait_seconds: float = 0) -> bool:
     """Whether the standby has replayed the primary up to ``lsn``.
 
     One query on the local standby.  Any doubt (bad value, not a standby,
@@ -235,7 +238,19 @@ def replica_has_replayed(lsn: str) -> bool:
         return False
     try:
         with connections["replica"].cursor() as cursor:
-            cursor.execute("SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn", [lsn])
+            if wait_seconds:
+                # CASE skips the sleep when replay has already caught up.
+                # Evaluate the second watermark after the function scan, in
+                # the same local standby round trip.
+                cursor.execute(
+                    "SELECT CASE WHEN pg_last_wal_replay_lsn() >= %s::pg_lsn THEN TRUE "
+                    "WHEN pg_is_in_recovery() THEN "
+                    "(SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn FROM pg_sleep(%s)) "
+                    "ELSE FALSE END",
+                    [lsn, lsn, wait_seconds],
+                )
+            else:
+                cursor.execute("SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn", [lsn])
             row = cursor.fetchone()
     except Exception:
         logger.warning("read-your-own-writes: standby replay position unavailable", exc_info=True)
@@ -271,12 +286,29 @@ def _cookie_value(lsn: str | None) -> str:
     return lsn.replace("/", "-") if lsn else _PLAIN_PIN
 
 
-def _pinned_to_primary(cookie: str | None) -> bool:
+def _pinned_to_primary(request: HttpRequest) -> bool:
+    cookie = request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE)
     if not cookie:
         return False
     if cookie == _PLAIN_PIN:
         return True
-    return not replica_has_replayed(cookie.upper().replace("-", "/"))
+    lsn = cookie.upper().replace("-", "/")
+    if (
+        _LSN_RE.fullmatch(lsn)
+        and request.method in _SAFE_METHODS
+        and settings.SESSION_COOKIE_NAME in request.COOKIES
+        and request.path_info.startswith("/courses/")
+    ):
+        try:
+            match = resolve(request.path_info, getattr(request, "urlconf", None))
+        except Resolver404:
+            pass
+        else:
+            if match.view_name == "course_family":
+                return not replica_has_replayed(
+                    lsn, wait_seconds=_COURSE_FAMILY_REPLAY_GRACE_SECONDS
+                )
+    return not replica_has_replayed(lsn)
 
 
 def _reads_replica_until_write(request: HttpRequest) -> bool:
@@ -308,9 +340,7 @@ class ReadReplicaMiddleware:
         # Other unsafe requests read the primary anyway; only a request that
         # may read the standby pays for the standby check.
         replica_eligible = is_safe or _reads_replica_until_write(request)
-        pinned = replica_eligible and _pinned_to_primary(
-            request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE)
-        )
+        pinned = replica_eligible and _pinned_to_primary(request)
         token_use = _use_replica.set(replica_eligible and not pinned)
         token_wrote = _wrote_in_request.set(False)
         token_lsn = _committed_lsn.set(None)

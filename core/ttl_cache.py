@@ -166,6 +166,8 @@ class SharedTTLCache[K: Hashable, V]:
             pass
 
     def get_or_compute(self, key: K, compute: Callable[[], V]) -> V:
+        from core.cache_backends import DeferredCacheValue
+
         self._local.last_generation = ""
         backend = self._backend()
         generation_key = self._generation_key()
@@ -177,6 +179,11 @@ class SharedTTLCache[K: Hashable, V]:
         generation = raw_generation if isinstance(raw_generation, str) else ""
         self._local.last_generation = generation
         entry = found.get(entry_key)
+        if isinstance(entry, DeferredCacheValue):
+            try:
+                entry = entry.load()
+            except Exception:
+                entry = None
         if isinstance(entry, tuple) and len(entry) == 3 and entry[0] == generation:
             if entry[1] == repr(key):
                 return entry[2]  # type: ignore[no-any-return]
@@ -279,21 +286,22 @@ def prefetch_shared_entries(entries: Sequence[tuple[SharedTTLCache[Any, Any], Ha
     nothing.
     """
 
+    from core.db_router import request_has_written
     from core.request_cache import current_memo
 
     memo = current_memo()
     if memo is None or not entries:
         return
-    keys: list[str] = []
-    for cache, key in entries:
-        keys.extend((cache._generation_key(), cache._entry_key(key)))
+    held = memo.setdefault(_PREFETCH_MEMO_KEY, {})
+    pairs = [(cache._generation_key(), cache._entry_key(key)) for cache, key in entries]
+    missing = pairs if request_has_written() else [pair for pair in pairs if pair not in held]
+    if not missing:
+        return
     try:
-        found = SharedTTLCache._backend().get_many(keys)
+        found = SharedTTLCache._backend().get_many([key for pair in missing for key in pair])
     except Exception:  # The backend fails open; anything else reads one by one.
         return
-    held = memo.setdefault(_PREFETCH_MEMO_KEY, {})
-    for index in range(0, len(keys), 2):
-        pair = (keys[index], keys[index + 1])
+    for pair in missing:
         held[pair] = {name: found[name] for name in pair if name in found}
 
 

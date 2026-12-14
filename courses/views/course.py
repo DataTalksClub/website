@@ -1,7 +1,7 @@
 import dataclasses
 
 from django.conf import settings
-from django.http import Http404, HttpRequest, HttpResponse
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 from django.urls import reverse
 
@@ -15,8 +15,7 @@ from courses.views.course_page_context import (
     cohort_public_cache_entry,
     cohort_public_or_none,
     cohort_series_path,
-    course_family_page_context,
-    course_family_page_data,
+    course_family_request_context,
     course_page_context,
     course_page_data,
 )
@@ -100,19 +99,14 @@ def _render_cohort_page(
 
 
 def course_family_view(request: HttpRequest, course_slug: str) -> HttpResponse:
-    try:
-        family = course_family_page_data(
-            course_slug,
-            user=request.user,
-            batch_default_reads=True,
-        )
-    except Http404:
+    context = course_family_request_context(course_slug, request.user, request.path)
+    if context is None:
         # A small fixture/management shim for old edition-slug requests. Public
         # links are generated from the family/identifier route below.
         request.cache_view_override = "courses.views.course.course_view"  # type: ignore[attr-defined]
         return course_view(request, course_slug)
+    family = context["course_family"]
     request._resolved_course_family_slug = family.slug  # type: ignore[attr-defined]
-    context = course_family_page_context(family, request.user, path=request.path)
     _attach_family_cohort_paths(family, context)
     campaign = context["family_registration"].campaign
     if INVITE_QUERY_PARAM in request.GET:

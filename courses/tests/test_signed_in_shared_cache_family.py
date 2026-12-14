@@ -5,7 +5,7 @@ the reader's primary action (register, registered, continue), the
 registration wall and panel, the account menu and a CSRF token.  Everything
 else -- the rows, counts, hero, syllabus, gallery, stories and the rendered
 public chapters -- is the same for every reader, so it is built once in
-``core.shared_public_cache`` and only the reader's own state is computed per
+the default shared cache and only the reader's own state is computed per
 request.  These tests pin:
 
 * a warm signed-in request spends fewer queries with the shared cache on;
@@ -19,13 +19,17 @@ request.  These tests pin:
 
 from __future__ import annotations
 
-import base64
+import pickle
 import re
 from datetime import timedelta
+from unittest import mock
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core.cache import caches
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.http import HttpResponse
+from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -47,16 +51,6 @@ _CSRF_VALUES = re.compile(rb'(?:name="csrfmiddlewaretoken"|id="csrf-token") valu
 # CSRF values, plus the timestamp and signature of any django.core.signing
 # token: two renders a second apart sign the same payload differently.
 _TOKEN = re.compile(rb'value="[A-Za-z0-9]{32,}"|:[0-9A-Za-z]{6}:[A-Za-z0-9_-]{43}')
-
-
-def _stored_shared_values() -> list[bytes]:
-    with connection.cursor() as cursor:
-        cursor.execute(
-            f"SELECT value FROM {PAGE_CACHE_TABLE} WHERE cache_key LIKE %s",
-            ["%anon-page:shared:%course-family-page%"],
-        )
-        rows = cursor.fetchall()
-    return [base64.b64decode(value) for (value,) in rows]
 
 
 @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
@@ -130,17 +124,76 @@ class SignedInFamilySharedCacheTests(TestCase):
         self.assertLess(with_shared, without)
 
     def test_shared_entries_hold_no_per_user_content(self) -> None:
+        from courses.views.course_page_context import _family_public_key
+
         secrets: list[bytes] = [self.submission.github_link.encode()]
         for user in (self.learner, self.visitor, self.learner):
             secrets.extend(value.encode() for value in (user.email, user.username, user.first_name))
             secrets.extend(_CSRF_VALUES.findall(self._get(user).content))
-        stored = _stored_shared_values()
-        self.assertTrue(stored, "the family page stored no shared public value")
-        for value in stored:
-            for secret in secrets:
-                self.assertNotIn(secret, value)
-            self.assertNotIn(b"WSGIRequest", value)
-            self.assertNotIn(b"csrfmiddlewaretoken", value)
+        key = _family_public_key(self.family.slug, timezone.localdate(), self.path)
+        public = caches["default"].get(key)
+        self.assertIsNotNone(public, "the family page stored no shared public value")
+        value = pickle.dumps(public)
+        for secret in secrets:
+            self.assertNotIn(secret, value)
+        self.assertNotIn(b"WSGIRequest", value)
+        self.assertNotIn(b"csrfmiddlewaretoken", value)
+
+    def test_warm_family_uses_two_cache_reads_and_only_authentication_sql(self) -> None:
+        self.visitor.newsletter_preference_changed_at = timezone.now()
+        self.visitor.save(update_fields=["newsletter_preference_changed_at"])
+        self.client.force_login(self.visitor, backend="accounts.backends.DurableAccountBackend")
+        self.assertEqual(self.client.get(self.path).status_code, 200)
+        _drop_process_caches()
+        default = caches["default"]
+        pages = caches["anonymous_pages"]
+        with (
+            mock.patch.object(default, "get_many", wraps=default.get_many) as default_reads,
+            mock.patch.object(default, "get", wraps=default.get) as default_single,
+            mock.patch.object(pages, "get_many", wraps=pages.get_many) as generation_reads,
+            mock.patch.object(pages, "get", wraps=pages.get) as page_single,
+            CaptureQueriesContext(connection) as captured,
+        ):
+            response = self.client.get(self.path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(default_reads.call_count, 1)
+        self.assertEqual(generation_reads.call_count, 1)
+        keys = default_reads.call_args.args[0]
+        # LocMemCache implements get_many using its own get method.
+        self.assertEqual([call.args[0] for call in default_single.call_args_list], keys)
+        page_single.assert_not_called()
+        self.assertTrue(any("course-family-page" in key for key in keys))
+        tables = [
+            match.group(1)
+            for row in captured
+            if PAGE_CACHE_TABLE not in row["sql"]
+            if (match := re.search(r'FROM "([a-z_]+)"', row["sql"]))
+        ]
+        self.assertEqual(tables, ["django_session", "accounts_user"])
+
+    def test_cold_family_reads_both_learner_row_sets_in_one_query(self) -> None:
+        from courses.models import CourseRegistration
+        from courses.views.course_page_context import _build_family_learner_state
+
+        campaign = RegistrationCampaign.objects.get(slug="shared-family")
+        campaign.current_course = None
+        campaign.save(update_fields=["current_course"])
+        registration = CourseRegistration.objects.create(
+            campaign=campaign,
+            email=self.learner.email,
+            email_normalized=self.learner.email.lower(),
+            name="Learner",
+            role="other",
+            email_confirmed=True,
+        )
+        with self.assertNumQueries(1):
+            state = _build_family_learner_state(self.learner, self.learner.email.lower())
+        self.assertEqual([row.course_id for row in state.enrollments], [self.cohort.pk])
+        self.assertEqual(state.enrollments[0].family_id, self.family.pk)
+        self.assertEqual(state.enrollments[0].start_date, self.cohort.start_date)
+        self.assertEqual([row.id for row in state.registrations], [registration.pk])
+        self.assertEqual(state.registrations[0].created_at, registration.created_at)
+        self.assertIsNone(state.registrations[0].course)
 
     def test_each_viewer_gets_their_own_primary_action(self) -> None:
         expected = {self.learner: REGISTERED, self.visitor: REGISTER, None: REGISTER}
@@ -190,13 +243,31 @@ class SignedInFamilySharedCacheTests(TestCase):
             b"Prerequisites rewritten after the cache was warm", self._get(self.visitor).content
         )
 
+    def test_hidden_family_invalidates_the_batched_public_value(self) -> None:
+        self._get(self.visitor)
+        self.family.visible = False
+        self.family.save(update_fields=["visible"])
+        self.assertEqual(self.client.get(self.path).status_code, 404)
+
+    @override_settings(SHARED_PUBLIC_FAMILY_AUDIT=True)
+    def test_event_generation_change_keeps_the_family_public_value(self) -> None:
+        from core.page_cache import EVENTS_FAMILY, invalidate_anonymous_page_cache
+        from courses.views import course_page_context
+
+        self._get(self.visitor)
+        invalidate_anonymous_page_cache(family=EVENTS_FAMILY)
+        with mock.patch.object(
+            course_page_context,
+            "_build_and_store_family_public",
+            wraps=course_page_context._build_and_store_family_public,
+        ) as build:
+            response = self.client.get(self.path)
+        self.assertEqual(response.status_code, 200)
+        build.assert_not_called()
+
     def test_between_cohorts_worker_cold_renders_batch_default_and_skip_campaign_queries(
         self,
     ) -> None:
-        from unittest import mock
-
-        from django.core.cache import caches
-
         from core import ttl_cache
         from courses.models import CourseRegistration, DeliveryMode
         from courses.models.learner_profile import ensure_learner_profile
@@ -500,3 +571,48 @@ class SignedInFamilySharedCacheTests(TestCase):
             if PAGE_CACHE_TABLE not in q["sql"] and "courses_registrationcampaign" in q["sql"]
         ]
         self.assertEqual(campaign_queries, [])
+
+
+class CourseFamilyWritePinTests(SimpleTestCase):
+    def test_get_after_post_uses_standby_only_when_it_has_replayed_the_write(self) -> None:
+        from core import db_router
+
+        factory = RequestFactory()
+        router = db_router.PrimaryReplicaRouter()
+        write_position = "16/B374D848"
+        primary_state = {"registered": False}
+        replica_state = {"registered": False}
+
+        def view(request):
+            if request.method == "POST":
+                db_router._mark_writes(lambda *_: None, "UPDATE registration", None, False, {})
+                primary_state["registered"] = True
+            alias = router.db_for_read(object)
+            state = replica_state if alias == "replica" else primary_state
+            return HttpResponse(f"{alias}:{state['registered']}")
+
+        middleware = db_router.ReadReplicaMiddleware(view)
+        databases = {**settings.DATABASES, "replica": settings.DATABASES["default"]}
+        with (
+            override_settings(DATABASES=databases),
+            mock.patch.object(db_router, "primary_wal_lsn", return_value=write_position),
+        ):
+            response = middleware(factory.post("/courses/register/shared-family/"))
+            self.assertEqual(response.content, b"default:True")
+            cookie = response.cookies[db_router.READ_YOUR_OWN_WRITES_COOKIE].value
+            request = factory.get(
+                "/courses/shared-family",
+                HTTP_COOKIE=(
+                    f"{db_router.READ_YOUR_OWN_WRITES_COOKIE}={cookie}; "
+                    f"{settings.SESSION_COOKIE_NAME}=test-session"
+                ),
+            )
+            for caught_up, expected in ((False, b"default:True"), (True, b"replica:True")):
+                replica_state["registered"] = caught_up
+                with mock.patch.object(
+                    db_router, "replica_has_replayed", return_value=caught_up
+                ) as replayed:
+                    self.assertEqual(middleware(request).content, expected)
+                replayed.assert_called_once_with(
+                    write_position, wait_seconds=db_router._COURSE_FAMILY_REPLAY_GRACE_SECONDS
+                )

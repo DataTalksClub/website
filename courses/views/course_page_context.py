@@ -5,6 +5,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import UUID
 
 from django.contrib.auth.models import AnonymousUser
 from django.db import connection
@@ -19,9 +20,15 @@ from django.utils.text import Truncator
 from content.docs_reader import docs_children, docs_page
 from content.faq_data import faq_course_for_family_slug, rendered_faq_preview_questions
 from content.social_images.subjects import course_card_from_course, og_image_url
-from core.page_cache import COUNT_FRESHNESS_SECONDS
+from core.page_cache import (
+    CONTENT_FAMILY,
+    COUNT_FRESHNESS_SECONDS,
+    COURSE_CATALOGUE_FAMILY,
+    COURSES_FAMILY,
+    KNOWLEDGE_BASE_FAMILY,
+    PROJECT_GALLERY_FAMILY,
+)
 from core.runtime_config import get_str_setting
-from core.shared_public_cache import shared_public_value
 from core.ttl_cache import SharedTTLCache
 from courses.course_page_content import (
     CourseHero,
@@ -878,17 +885,104 @@ def _family_learner_entry_key(user_id: Any) -> str:
     return f"learner-state:family:v{_FAMILY_LEARNER_STATE_VERSION}:{user_id}"
 
 
-def _build_family_learner_state(user: Any, email: str) -> Any:
-    """Build a family-landing ``LearnerState`` holding only enrollments and registrations.
+_FAMILY_ENROLLMENT_FIELDS = {
+    "id": "pk",
+    "course_id": "course_id",
+    "family_id": "course__course_id",
+    "delivery_mode": "course__delivery_mode",
+    "visible": "course__visible",
+    "year": "course__year",
+    "identifier": "course__identifier",
+    "start_date": "course__start_date",
+    "end_date": "course__end_date",
+    "finished": "course__finished",
+    "total_score": "total_score",
+    "certificate_url": "certificate_url",
+    "disable_learning_in_public": "disable_learning_in_public",
+    "course_slug": "course__slug",
+    "family_slug": "course__course__slug",
+}
+_FAMILY_REGISTRATION_FIELDS = {
+    "id": "pk",
+    "user_id": "user_id",
+    "campaign_id": "campaign_id",
+    "course_id": "course_id",
+    "course_slug": "course__slug",
+    "course_title": "course__title",
+    "course_identifier": "course__identifier",
+    "course_requires_approval": "course__requires_registration_approval",
+    "family_slug": "course__course__slug",
+    "campaign_slug": "campaign__slug",
+    "campaign_title": "campaign__title",
+    "campaign_current_course_id": "campaign__current_course_id",
+    "campaign_requires_approval": "campaign__requires_approval",
+    "status": "status",
+    "email_confirmed": "email_confirmed",
+    "email": "email",
+    "email_normalized": "email_normalized",
+    "accepted_newsletter": "accepted_newsletter",
+    "referred_by_id": "referred_by_id",
+    "created_at": "created_at",
+    "rollover": "rollover",
+}
 
-    ``/courses/<slug>`` reads only ``learner_enrollments`` and
-    ``learner_registrations`` (never submissions, answers, drafts, lesson
-    reads, invite codes or Slack membership).  Loading just these two tables
-    cuts a cold signed-in landing from eight per-learner queries to two, and
-    keeps the result in its own stamp-validated cache key so full
-    ``learner-state:v1:<uid>`` readers on cohort/homework/lesson pages still
-    build their complete value.
-    """
+
+def _family_learner_rows(user: Any, email: str) -> tuple[list[dict], list[dict]]:
+    """Read both ordered snapshots with one portable UNION ALL."""
+
+    from django.conf import settings
+    from django.db import connections
+    from django.db.models import F, Value, Window
+    from django.db.models.functions import JSONObject, RowNumber
+    from django.utils.dateparse import parse_date, parse_datetime
+
+    def snapshot_rows(query, kind, fields, ordering):
+        return (
+            query.order_by()
+            .annotate(
+                snapshot_kind=Value(kind),
+                snapshot_position=Window(RowNumber(), order_by=ordering),
+                snapshot_payload=JSONObject(**{name: F(field) for name, field in fields.items()}),
+            )
+            .values_list("snapshot_kind", "snapshot_position", "snapshot_payload")
+        )
+
+    enrollments = snapshot_rows(
+        Enrollment.objects.filter(student_id=user.pk),
+        "enrollment",
+        _FAMILY_ENROLLMENT_FIELDS,
+        ["-course__year", "-course_id"],
+    )
+    registrations = snapshot_rows(
+        CourseRegistration.objects.filter(
+            Q(user_id=user.pk) | Q(email_normalized=email) if email else Q(user_id=user.pk)
+        ),
+        "registration",
+        _FAMILY_REGISTRATION_FIELDS,
+        ["-updated_at", "-pk"],
+    )
+    rows = enrollments.union(registrations, all=True).order_by("snapshot_kind", "snapshot_position")
+    enrollment_rows: list[dict] = []
+    registration_rows: list[dict] = []
+    for kind, _, row in rows:
+        if kind == "enrollment":
+            if row["family_id"] is not None:
+                row["family_id"] = UUID(row["family_id"])
+            for field in ("start_date", "end_date"):
+                if row[field] is not None:
+                    row[field] = parse_date(row[field])
+            enrollment_rows.append(row)
+        else:
+            created_at = parse_datetime(row["created_at"])
+            if created_at is not None and settings.USE_TZ and timezone.is_naive(created_at):
+                created_at = timezone.make_aware(created_at, connections[rows.db].timezone)
+            row["created_at"] = created_at
+            registration_rows.append(row)
+    return enrollment_rows, registration_rows
+
+
+def _build_family_learner_state(user: Any, email: str) -> Any:
+    """Load only the enrollments and registrations a family page can display."""
 
     from courses.services.learner_state import (
         EnrollmentSnapshot,
@@ -896,114 +990,19 @@ def _build_family_learner_state(user: Any, email: str) -> Any:
         RegistrationSnapshot,
     )
 
-    enrollments = tuple(
-        EnrollmentSnapshot(
-            id=row.pk,
-            course_id=row.course_id,
-            family_id=row.course.course_id if row.course_id else None,
-            delivery_mode=row.course.delivery_mode,
-            visible=row.course.visible,
-            year=row.course.year,
-            identifier=row.course.identifier,
-            start_date=row.course.start_date,
-            end_date=row.course.end_date,
-            finished=row.course.finished,
-            total_score=row.total_score,
-            certificate_url=row.certificate_url,
-            disable_learning_in_public=row.disable_learning_in_public,
-            course_slug=row.course.slug,
-            family_slug=row.course.course.slug if row.course_id and row.course.course_id else "",
-        )
-        for row in Enrollment.objects.filter(student=user)
-        .select_related("course", "course__course")
-        .only(
-            "id",
-            "course_id",
-            "total_score",
-            "certificate_url",
-            "disable_learning_in_public",
-            "course__id",
-            "course__course_id",
-            "course__delivery_mode",
-            "course__visible",
-            "course__year",
-            "course__identifier",
-            "course__start_date",
-            "course__end_date",
-            "course__finished",
-            "course__slug",
-            "course__course__id",
-            "course__course__slug",
-        )
-        .order_by("-course__year", "-course_id")
-    )
-    registrations = tuple(
-        RegistrationSnapshot(
-            id=row.pk,
-            user_id=row.user_id,
-            campaign_id=row.campaign_id,
-            course_id=row.course_id,
-            course_slug=row.course.slug if row.course is not None else "",
-            course_title=row.course.title if row.course is not None else "",
-            course_identifier=row.course.identifier if row.course is not None else "",
-            course_requires_approval=bool(
-                row.course is not None and row.course.requires_registration_approval
-            ),
-            family_slug=(
-                row.course.course.slug if row.course is not None and row.course.course_id else ""
-            ),
-            campaign_slug=row.campaign.slug,
-            campaign_title=row.campaign.title,
-            campaign_current_course_id=row.campaign.current_course_id,
-            campaign_requires_approval=row.campaign.requires_approval,
-            status=row.status,
-            email_confirmed=row.email_confirmed,
-            email=row.email,
-            email_normalized=row.email_normalized,
-            accepted_newsletter=row.accepted_newsletter,
-            referred_by_id=row.referred_by_id,
-            created_at=row.created_at,
-            rollover=row.rollover,
-        )
-        for row in CourseRegistration.objects.filter(
-            Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
-        )
-        .select_related("campaign", "course", "course__course")
-        .only(
-            "id",
-            "user_id",
-            "campaign_id",
-            "course_id",
-            "status",
-            "email_confirmed",
-            "email",
-            "email_normalized",
-            "accepted_newsletter",
-            "referred_by_id",
-            "created_at",
-            "updated_at",
-            "rollover",
-            "course__id",
-            "course__course_id",
-            "course__slug",
-            "course__title",
-            "course__identifier",
-            "course__requires_registration_approval",
-            "course__course__id",
-            "course__course__slug",
-            "campaign__id",
-            "campaign__slug",
-            "campaign__title",
-            "campaign__current_course_id",
-            "campaign__requires_approval",
-        )
-        .order_by("-updated_at", "-pk")
-    )
+    enrollments, registrations = _family_learner_rows(user, email)
+    for row in enrollments:
+        row["family_slug"] = row["family_slug"] or ""
+    for row in registrations:
+        for field in ("course_slug", "course_title", "course_identifier", "family_slug"):
+            row[field] = row[field] or ""
+        row["course_requires_approval"] = bool(row["course_requires_approval"])
+
     return LearnerState(
         user_id=user.pk,
         email=email,
-        enrollments=enrollments,
-        registrations=registrations,
+        enrollments=tuple(EnrollmentSnapshot(**row) for row in enrollments),
+        registrations=tuple(RegistrationSnapshot(**row) for row in registrations),
     )
 
 
@@ -1011,154 +1010,90 @@ def _batch_family_default_reads(
     course_slug: str,
     scope: tuple[str, ...],
     user: Any,
-) -> tuple[str, Any, Any, Any, str] | None:
-    """Batch ``_FAMILY_ROW_CACHE``, chrome, synced stamps, and learner keys in one ``get_many``.
+    public_key: str | None,
+) -> tuple[dict | None, tuple[str, Any, Any, Any, str] | None]:
+    """Fetch the public page, its fallback row, chrome and learner state together."""
 
-    Returns pending family-learner metadata when the full ``LearnerState``
-    entry missed so ``course_family_page_data`` can seed or build the narrow
-    family learner entry only after confirming ``course_slug`` names a real
-    ``Course`` family (never an edition-slug fallback to ``course_view``).
-    """
-
+    from content.catalogue import _SYNCED_STAMPS_CACHE
     from core import ttl_cache
+    from core.cache_backends import DeferredCacheValue
+    from core.db_router import request_has_written
+    from core.navigation import navigation_shared_read
     from core.request_cache import current_memo
+    from core.site_settings import announcement_shared_read
+    from courses.services import learner_state as ls
 
     memo = current_memo()
     if memo is None:
-        return None
+        return None, None
 
-    prefetched = memo.get(ttl_cache._PREFETCH_MEMO_KEY)
-    already_held = prefetched if isinstance(prefetched, dict) else {}
+    held = memo.setdefault(ttl_cache._PREFETCH_MEMO_KEY, {})
+    row_key = (course_slug, scope)
+    entries: list[tuple[SharedTTLCache[Any, Any], Any]] = [(_FAMILY_ROW_CACHE, row_key)]
+    if not _SYNCED_STAMPS_CACHE.holds("all"):
+        entries.append((_SYNCED_STAMPS_CACHE._shared, "all"))
+    entries.extend(
+        entry for entry in (announcement_shared_read(), navigation_shared_read()) if entry
+    )
+    pairs = [(cache._generation_key(), cache._entry_key(key)) for cache, key in entries]
+    keys = [key for pair in pairs if pair not in held for key in pair]
+    deferred_keys = {
+        _FAMILY_ROW_CACHE._entry_key(row_key),
+        _SYNCED_STAMPS_CACHE._shared._entry_key("all"),
+    }
+    if public_key is not None:
+        keys.append(public_key)
 
-    ordered_keys: list[str] = []
-    seen_keys: set[str] = set()
-    pairs: list[tuple[str, str]] = []
-    asked_announcement = False
-    asked_navigation = False
-
-    def _add_key(name: str) -> None:
-        if name not in seen_keys:
-            seen_keys.add(name)
-            ordered_keys.append(name)
-
-    def _enqueue_pair(cache_obj: SharedTTLCache[Any, Any], cache_key: Any) -> bool:
-        gen_key = cache_obj._generation_key()
-        entry_key = cache_obj._entry_key(cache_key)
-        pair = (gen_key, entry_key)
-        if pair in already_held:
-            return False
-        _add_key(gen_key)
-        _add_key(entry_key)
-        pairs.append(pair)
-        return True
-
-    _enqueue_pair(_FAMILY_ROW_CACHE, (course_slug, scope))
-
-    try:
-        from content import catalogue as _catalogue
-
-        stamps_cache = _catalogue._SYNCED_STAMPS_CACHE
-        with stamps_cache._lock:
-            local_stamps = stamps_cache._entries.get("all")
-        if local_stamps is None or ttl_cache._monotonic() >= local_stamps[0]:
-            _enqueue_pair(stamps_cache._shared, "all")
-    except Exception:
-        pass
-
-    try:
-        from core.navigation import navigation_shared_read
-        from core.site_settings import announcement_shared_read
-
-        ann = announcement_shared_read()
-        if ann is not None and _enqueue_pair(ann[0], ann[1]):
-            asked_announcement = True
-        nav = navigation_shared_read()
-        if nav is not None and _enqueue_pair(nav[0], nav[1]):
-            asked_navigation = True
-    except Exception:
-        pass
-
-    learner_keys: tuple[str, str, str, str, str] | None = None
+    learner_keys = None
     if (
-        user is not None
-        and getattr(user, "is_authenticated", False)
-        and getattr(user, "pk", None) is not None
+        getattr(user, "is_authenticated", False)
+        and user.pk is not None
+        and ls.learner_value_active()
+        and ls.built_learner_state(user) is None
+        and not request_has_written()
     ):
-        try:
-            from core.db_router import request_has_written
-            from courses.services import learner_state as ls
-
-            if (
-                ls.learner_value_active()
-                and ls.built_learner_state(user) is None
-                and not request_has_written()
-            ):
-                email = ls._normalized_email(user)
-                u_key = ls._user_stamp_key(user.pk)
-                e_key = ls._email_stamp_key(email)
-                s_key = ls._entry_key(user.pk)
-                f_key = _family_learner_entry_key(user.pk)
-                _add_key(u_key)
-                _add_key(e_key)
-                _add_key(s_key)
-                _add_key(f_key)
-                learner_keys = (email, u_key, e_key, s_key, f_key)
-        except Exception:
-            learner_keys = None
-
-    if not ordered_keys:
-        return None
+        email = ls._normalized_email(user)
+        u_key = ls._user_stamp_key(user.pk)
+        e_key = ls._email_stamp_key(email)
+        s_key = ls._entry_key(user.pk)
+        f_key = _family_learner_entry_key(user.pk)
+        keys.extend((u_key, e_key, s_key, f_key))
+        deferred_keys.add(s_key)
+        learner_keys = (email, u_key, e_key, s_key, f_key)
 
     try:
-        found = SharedTTLCache._backend().get_many(ordered_keys)
-    except Exception:
-        return None
-
-    if pairs:
-        held = memo.setdefault(ttl_cache._PREFETCH_MEMO_KEY, {})
-        for gen_key, entry_key in pairs:
-            held[(gen_key, entry_key)] = {
-                name: found[name] for name in (gen_key, entry_key) if name in found
-            }
-
-    def _pair_hit(cache_obj: Any, cache_key: Any) -> bool:
-        gen_key = cache_obj._generation_key()
-        entry_key = cache_obj._entry_key(cache_key)
-        raw_entry = found.get(entry_key)
-        return (
-            isinstance(raw_entry, tuple)
-            and len(raw_entry) == 3
-            and raw_entry[0] == (found.get(gen_key) or "")
+        backend = SharedTTLCache._backend()
+        keys = list(dict.fromkeys(keys))
+        found = (
+            backend.get_many(keys, deferred_keys=deferred_keys)
+            if getattr(backend, "supports_deferred_get_many", False)
+            else backend.get_many(keys)
         )
+    except Exception:
+        return None, None
 
-    if asked_announcement:
-        try:
-            from core.site_settings import _ANNOUNCEMENT_SHARED_CACHE, public_announcement
-
-            if _pair_hit(_ANNOUNCEMENT_SHARED_CACHE, "default"):
-                public_announcement()
-        except Exception:
-            pass
-
-    if asked_navigation:
-        try:
-            from core.navigation import _NAVIGATION_SHARED_CACHE, public_primary_navigation
-
-            if _pair_hit(_NAVIGATION_SHARED_CACHE, "default"):
-                public_primary_navigation()
-        except Exception:
-            pass
+    public = _family_public_from_entry(
+        found.get(public_key) if public_key is not None else None,
+        found.get(_FAMILY_ROW_CACHE._generation_key()) or "",
+    )
+    for pair in pairs:
+        held.setdefault(pair, {key: found[key] for key in pair if key in found})
 
     if learner_keys is None:
-        return None
+        return public, None
 
-    try:
-        from courses.services import learner_state as ls
-
-        email, u_key, e_key, s_key, f_key = learner_keys
-        u_stamp = found.get(u_key)
-        e_stamp = found.get(e_key)
+    email, u_key, e_key, s_key, f_key = learner_keys
+    u_stamp = found.get(u_key)
+    e_stamp = found.get(e_key)
+    raw_family = found.get(f_key)
+    # A validated family entry already has everything this page uses.
+    if not _valid_family_learner_entry(raw_family, user.pk, u_stamp, e_stamp):
         raw_full = found.get(s_key)
+        try:
+            if isinstance(raw_full, DeferredCacheValue):
+                raw_full = raw_full.load()
+        except Exception:
+            raw_full = None
         if (
             isinstance(raw_full, dict)
             and raw_full.get("user_id") == user.pk
@@ -1167,17 +1102,26 @@ def _batch_family_default_reads(
             and isinstance(raw_full.get("state"), ls.LearnerState)
         ):
             memo[ls._MEMO_KEY] = raw_full["state"]
-            return None
-        return (email, u_stamp, e_stamp, found.get(f_key), f_key)
-    except Exception:
-        return None
+            return public, None
+    return public, (email, u_stamp, e_stamp, raw_family, f_key)
+
+
+def _valid_family_learner_entry(raw: Any, user_id: Any, user_stamp: Any, email_stamp: Any) -> bool:
+    return (
+        isinstance(raw, dict)
+        and raw.get("user_id") == user_id
+        and raw.get("user_stamp") == user_stamp
+        and raw.get("email_stamp") == email_stamp
+        and isinstance(raw.get("enrollments"), tuple)
+        and isinstance(raw.get("registrations"), tuple)
+    )
 
 
 def _seed_or_build_family_learner_state(
     user: Any,
     pending_learner: tuple[str, Any, Any, Any, str],
 ) -> None:
-    """Seed ``memo[ls._MEMO_KEY]`` from ``learner-state:family`` or build it in 2 queries."""
+    """Seed the request from the family snapshot or load its two row sets."""
 
     from core.db_router import request_has_written
     from core.request_cache import current_memo
@@ -1190,14 +1134,7 @@ def _seed_or_build_family_learner_state(
         return
 
     email, u_stamp, e_stamp, raw_family, f_key = pending_learner
-    if (
-        isinstance(raw_family, dict)
-        and raw_family.get("user_id") == user.pk
-        and raw_family.get("user_stamp") == u_stamp
-        and raw_family.get("email_stamp") == e_stamp
-        and isinstance(raw_family.get("enrollments"), tuple)
-        and isinstance(raw_family.get("registrations"), tuple)
-    ):
+    if _valid_family_learner_entry(raw_family, user.pk, u_stamp, e_stamp):
         memo[ls._MEMO_KEY] = ls.LearnerState(
             user_id=user.pk,
             email=email,
@@ -1226,18 +1163,10 @@ def _seed_or_build_family_learner_state(
         logger.warning("family learner state store failed", exc_info=True)
 
 
-def course_family_page_data(
-    course_slug: str,
-    *,
-    user: Any = None,
-    batch_default_reads: bool = False,
-):
-    """The visible family with its cohorts, shared across workers (``_FAMILY_ROW_CACHE``)."""
+def course_family_page_data(course_slug: str) -> Course:
+    """The visible family with its cohorts, shared across workers."""
 
     scope = _savepoint_scope()
-    pending_learner = (
-        _batch_family_default_reads(course_slug, scope, user) if batch_default_reads else None
-    )
 
     def load() -> Course | None:
         family = (
@@ -1254,8 +1183,6 @@ def course_family_page_data(
     family = _FAMILY_ROW_CACHE.get_or_compute((course_slug, scope), load)
     if family is None:
         raise Http404("No Course matches the given query.")
-    if pending_learner is not None:
-        _seed_or_build_family_learner_state(user, pending_learner)
     return family
 
 
@@ -2236,6 +2163,13 @@ def _family_program_inputs(
 #: the TTL bounds the registration and enrollment counts, which move with
 #: count-only writes, to the anonymous page's own count freshness.
 _FAMILY_PUBLIC_TTL_SECONDS = COUNT_FRESHNESS_SECONDS
+_FAMILY_PUBLIC_FAMILIES = (
+    COURSE_CATALOGUE_FAMILY,
+    COURSES_FAMILY,
+    KNOWLEDGE_BASE_FAMILY,
+    CONTENT_FAMILY,
+    PROJECT_GALLERY_FAMILY,
+)
 
 #: Public context keys the per-viewer half reads; never rendered as such.
 _VIEWER_INPUTS = "_family_viewer_inputs"
@@ -2313,25 +2247,48 @@ def _seed_family_request_caches(
             state.values[count_key] = inputs.approval_registration_count
 
 
-def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
-    """The family landing context: a shared public half plus the reader's own state.
+def course_family_request_context(course_slug: str, user: Any, path: str) -> dict | None:
+    """Resolve and render context for a real family before the edition fallback."""
 
-    Everything that is the same for every reader -- the rows, counts, hero,
-    syllabus, gallery, stories and the rendered public chapters
-    (``courses/_family_public_body.html``) -- is built once per family, path,
-    day and content generation in ``core.shared_public_cache`` (intake
-    912defc0).  Only the registration wall, the primary action and the
-    signed-in flag are computed per request.
-    """
-
-    today = timezone.localdate(timezone.now())
-    page_path = path or reverse("course_family", kwargs={"course_slug": family.slug})
-    public = shared_public_value(
-        "course-family-page",
-        lambda: _family_public_context(family, today, page_path),
-        prefetch=False,
-        **_family_public_entry(family, today, page_path),
+    today = timezone.localdate()
+    key = _family_public_key(course_slug, today, path)
+    public, pending_learner = _batch_family_default_reads(
+        course_slug, _savepoint_scope(), user, key
     )
+    if public is None:
+        try:
+            family = course_family_page_data(course_slug)
+        except Http404:
+            return None
+    else:
+        family = public["course_family"]
+    if pending_learner is not None:
+        _seed_or_build_family_learner_state(user, pending_learner)
+    if public is None:
+        public = _build_and_store_family_public(family, today, path, key)
+    else:
+        from core.shared_public_cache import _note
+
+        _note("hit")
+    return _family_context_for_viewer(family, public, user, today)
+
+
+def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
+    """Warm the shared family context without reading a viewer's state into it."""
+
+    today = timezone.localdate()
+    page_path = path or reverse("course_family", kwargs={"course_slug": family.slug})
+    key = _family_public_key(family.slug, today, page_path)
+    public = _family_public_from_entry(
+        SharedTTLCache._backend().get(key) if key else None,
+        getattr(_FAMILY_ROW_CACHE._local, "last_generation", ""),
+    )
+    if public is None:
+        public = _build_and_store_family_public(family, today, page_path, key)
+    return _family_context_for_viewer(family, public, user, today)
+
+
+def _family_context_for_viewer(family: Course, public: dict, user: Any, today) -> dict:
     inputs: _FamilyViewerInputs = public[_VIEWER_INPUTS]
     _seed_family_request_caches(public["family_registration"].campaign, inputs)
     context = {key: value for key, value in public.items() if key != _VIEWER_INPUTS}
@@ -2352,21 +2309,50 @@ def course_family_page_context(family: Course, user, *, path: str = "") -> dict:
     return context
 
 
-def _family_public_entry(family: Course, today, page_path: str) -> dict:
-    """The shared-tier key parts, TTL and families of one family landing's public half.
+def _family_public_key(slug: str, today, path: str) -> str | None:
+    from core.shared_public_cache import _enabled, shared_public_key
 
-    The half carries the project showcase (``_family_gallery_preview``), so it
-    keys on the opt-in project-gallery family too (intake 5dc7f3e2).
-    """
+    if not _enabled():
+        return None
+    # Keep the existing public generation and day boundary, with the payload
+    # in the default cache so it can ride the same MGET as the viewer state.
+    return shared_public_key(
+        "course-family-page",
+        (slug, path, _savepoint_scope()),
+        today.isoformat(),
+        _family_public_context,
+        _FAMILY_PUBLIC_FAMILIES,
+    )
 
-    from core.page_cache import ALL_FAMILIES
 
-    return {
-        "parts": (family.pk, family.slug, page_path),
-        "bucket": today.isoformat(),
-        "ttl": _FAMILY_PUBLIC_TTL_SECONDS,
-        "families": ALL_FAMILIES,
-    }
+def _family_public_from_entry(entry: Any, row_generation: str) -> dict | None:
+    # The row cache invalidates a hide or cohort edit immediately, before
+    # the public-page generation turns over at commit.
+    if isinstance(entry, tuple) and len(entry) == 2 and entry[0] == row_generation:
+        return entry[1]  # type: ignore[no-any-return]
+    return None
+
+
+def _build_and_store_family_public(family: Course, today, path: str, key: str | None) -> dict:
+    from core.shared_public_cache import _audited_build, _note, _store
+
+    row_generation = getattr(_FAMILY_ROW_CACHE._local, "last_generation", "")
+    if key is not None:
+        _note("miss")
+    public = _audited_build(
+        "course-family-page",
+        lambda: _family_public_context(family, today, path),
+        _FAMILY_PUBLIC_FAMILIES,
+    )
+    if key is not None:
+        _store(
+            SharedTTLCache._backend(),
+            None,
+            key,
+            (row_generation, public),
+            _FAMILY_PUBLIC_TTL_SECONDS,
+        )
+    return public
 
 
 def refresh_course_family_public_entries() -> list[str]:
@@ -2381,7 +2367,6 @@ def refresh_course_family_public_entries() -> list[str]:
     """
 
     from core.request_cache import bind_request_memo, reset_request_memo
-    from core.shared_public_cache import store_shared_public_value
 
     paths: list[str] = []
     slugs = list(
@@ -2393,13 +2378,9 @@ def refresh_course_family_public_entries() -> list[str]:
             family = course_family_page_data(slug)
             today = timezone.localdate(timezone.now())
             page_path = reverse("course_family", kwargs={"course_slug": family.slug})
-            store_shared_public_value(
-                "course-family-page",
-                lambda family=family, today=today, page_path=page_path: _family_public_context(
-                    family, today, page_path
-                ),
-                **_family_public_entry(family, today, page_path),
-            )
+            key = _family_public_key(slug, today, page_path)
+            if key is not None:
+                _build_and_store_family_public(family, today, page_path, key)
             paths.append(page_path)
         except Exception:
             logger.warning("course_family_refresh_failed slug=%s", slug, exc_info=True)
