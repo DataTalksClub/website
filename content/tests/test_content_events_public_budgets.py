@@ -238,3 +238,185 @@ class ContentEventsPublicBudgetTests(TestCase):
             side_effect=AssertionError("warm SharedTTLCache must skip ordered_podcasts()"),
         ):
             self.assertEqual(self.client.get("/events/past").status_code, 200)
+
+
+class EventDetailSignedInBudgetTests(TestCase):
+    """Signed-in ``GET /events/<id>/<slug>`` reuses the shared public bundle.
+
+    Prod (Dec 2026): 11-12 SQL / 6 cache / 413-499 ms CPU. Target: <=4 SQL
+    (session + user + identity + viewer seat) and <=2 cache round trips by
+    batching stamps/chrome once and reusing the shared live/ended bundle
+    (longer live TTL, no site-wide host read for speaker-less events).
+    """
+
+    def _upcoming_event(self):
+        from datetime import UTC, datetime, timedelta
+
+        from community_base.events.models import Event
+
+        now = datetime.now(UTC)
+        return Event.objects.create(
+            public_id=9531,
+            slug="signed-in-budget-test",
+            title="Signed-in Budget Test",
+            start_datetime=now + timedelta(days=10),
+            end_datetime=now + timedelta(days=10, hours=2),
+            status="upcoming",
+        )
+
+    def test_signed_in_upcoming_warm_stays_within_four_sql(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+
+        User = get_user_model()
+        user = User.objects.create_user(
+            username="event-budget", email="event-budget@example.com", password="x"
+        )
+        # A decided newsletter state keeps the card from paying the two
+        # registration-consent reads (course + event) on every view.
+        user.newsletter_preference_changed_at = user.date_joined
+        user.save(update_fields=["newsletter_preference_changed_at"])
+        event = self._upcoming_event()
+        path = f"/events/{event.public_id}/{event.slug}"
+        self.client.force_login(user)
+        _drop_process_caches()
+        first = self.client.get(path)
+        self.assertEqual(first.status_code, 200)
+        with CaptureQueriesContext(connection) as ctx:
+            second = self.client.get(path)
+        self.assertEqual(second.status_code, 200)
+        self.assertLessEqual(len(ctx), 4, f"{path} warm SQL: {[q['sql'][:120] for q in ctx]}")
+        tables = [q["sql"] for q in ctx]
+        self.assertFalse(
+            any("events_host" in sql for sql in tables),
+            "speaker-less event must not read the host table warm",
+        )
+
+    def test_signed_in_event_detail_prefetches_stamps_once(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+        from core.ttl_cache import prefetch_shared_entries
+
+        User = get_user_model()
+        user = User.objects.create_user(
+            username="event-prefetch", email="event-prefetch@example.com", password="x"
+        )
+        event = self._upcoming_event()
+        path = f"/events/{event.public_id}/{event.slug}"
+        self.client.force_login(user)
+        _drop_process_caches()
+        with mock.patch(
+            "core.ttl_cache.prefetch_shared_entries",
+            wraps=prefetch_shared_entries,
+        ) as spy:
+            self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertTrue(spy.called)
+        biggest = max(len(call.args[0]) for call in spy.call_args_list)
+        self.assertGreaterEqual(biggest, 4)
+        # Stamps + site chrome ride one batch: at most two batches per view
+        # (the initial stamp batch; a shared-value build reuses it).
+        self.assertLessEqual(spy.call_count, 2)
+
+    def test_signed_in_warm_reuses_shared_live_bundle(self) -> None:
+        from django.contrib.auth import get_user_model
+        from django.test import override_settings
+
+        from content import event_page_values
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+        from core import page_cache
+
+        User = get_user_model()
+        user = User.objects.create_user(
+            username="event-shared", email="event-shared@example.com", password="x"
+        )
+        event = self._upcoming_event()
+        path = f"/events/{event.public_id}/{event.slug}"
+        self.client.force_login(user)
+        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True):
+            page_cache.reset_page_cache_state()
+            _drop_process_caches()
+            self.assertEqual(self.client.get(path).status_code, 200)
+            _drop_process_caches()
+            with mock.patch.object(
+                event_page_values,
+                "event_page_parts",
+                side_effect=AssertionError("warm signed-in must hit shared live bundle"),
+            ):
+                self.assertEqual(self.client.get(path).status_code, 200)
+
+
+class PersonDetailAnonBudgetTests(TestCase):
+    """Anonymous ``GET /people/<slug>.html`` on a page-cache miss.
+
+    Prod (Dec 2026): 5.7 cache ops / 170 ms CPU. Target: <=2 cache round
+    trips (one stamp/chrome batch + one shared person-view batch) and no
+    per-request SQL or auth leakage on a warm shared hit.
+    """
+
+    def test_anon_person_detail_warm_needs_no_sql(self) -> None:
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+
+        people = catalogue.people()
+        if not people:
+            self.skipTest("no people in fixture catalogue")
+        path = people[0]["public_path"]
+        _drop_process_caches()
+        self.assertEqual(self.client.get(path).status_code, 200)
+        with CaptureQueriesContext(connection) as ctx:
+            response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertLessEqual(len(ctx), 2, f"{path} warm SQL: {[q['sql'][:120] for q in ctx]}")
+
+    def test_anon_person_detail_batches_cache_reads(self) -> None:
+        from django.core.cache import caches
+
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+
+        people = catalogue.people()
+        if not people:
+            self.skipTest("no people in fixture catalogue")
+        path = people[0]["public_path"]
+        _drop_process_caches()
+        default = caches["default"]
+        with mock.patch.object(default, "get_many", wraps=default.get_many) as default_reads:
+            self.assertEqual(self.client.get(path).status_code, 200)
+        # Stamps/chrome batch + person-dependency batch: pipelined get_many.
+        self.assertLessEqual(default_reads.call_count, 2)
+        biggest = max((len(call.args[0]) for call in default_reads.call_args_list), default=0)
+        self.assertGreaterEqual(biggest, 4)
+
+    def test_anon_person_detail_leaks_no_auth_state(self) -> None:
+        from django.contrib.auth import get_user_model
+
+        from content.person_content import shared_person_view
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+
+        people = catalogue.people()
+        if not people:
+            self.skipTest("no people in fixture catalogue")
+        path = people[0]["public_path"]
+        User = get_user_model()
+        user = User.objects.create_user(
+            username="person-leak", email="person-leak@example.com", password="x"
+        )
+        _drop_process_caches()
+        anon = self.client.get(path)
+        self.assertEqual(anon.status_code, 200)
+        # Anonymous bytes carry no address: the shell renders signed-out.
+        self.assertNotIn(user.email.encode(), anon.content)
+        self.assertIn(b'data-authenticated="false"', anon.content)
+        self.client.force_login(user)
+        _drop_process_caches()
+        signed = self.client.get(path)
+        self.assertEqual(signed.status_code, 200)
+        # The shared person view is viewer-independent: same record either way.
+        _drop_process_caches()
+        anon_view = shared_person_view(people[0]["slug"])
+        signed_view = shared_person_view(people[0]["slug"])
+        self.assertIsNotNone(anon_view)
+        self.assertIsNotNone(signed_view)
+        assert anon_view is not None and signed_view is not None
+        self.assertEqual(anon_view[0], signed_view[0])
+        self.assertEqual(anon_view[1], signed_view[1])

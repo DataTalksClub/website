@@ -858,8 +858,13 @@ def _event_page_record(identity) -> tuple[dict, str]:
 def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     from django.urls import reverse
 
+    from content.public_prefetch import prefetch_public_stamps
     from events.stream_location import effective_location
 
+    # Batch the catalogue stamps and site chrome before any shared read: the
+    # builders reuse this batch on a miss, and the render reuses it for the
+    # header instead of issuing its own round trips.
+    prefetch_public_stamps(event_detail=True)
     try:
         identity = resolve_public_id(event_id)
         redirect_path = redirect_for_supplied_slug(identity, slug)

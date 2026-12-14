@@ -286,7 +286,11 @@ def ended_event_page(identity: Any, event_id: str) -> dict[str, Any] | None:
         event = {**item, "public_path": canonical_detail_path(identity)}
         if not event_has_ended(event):
             return None
-        parts = event_page_parts(identity, event, "past", event_id, titles=host_titles(), held=True)
+        # Speaker-less events (tests, quiet meetups) skip the site-wide host
+        # titles read: no host_id means no title lookup.
+        host_ids = [s["host_id"] for s in event.get("speakers", ()) if "host_id" in s]
+        titles = host_titles() if host_ids else {}
+        parts = event_page_parts(identity, event, "past", event_id, titles=titles, held=True)
         return {**parts, "event_state": "past"}
 
     return shared_public_value(
@@ -299,7 +303,13 @@ def ended_event_page(identity: Any, event_id: str) -> dict[str, Any] | None:
 
 
 def live_event_page(identity: Any, event_id: str) -> dict[str, Any]:
-    """Share the composed event while tracking its start and live counts."""
+    """Share the composed event while tracking its start and live counts.
+
+    The value re-keys on the lifecycle state (upcoming/in_progress/past), so a
+    longer TTL is safe: an event crossing its start gets a new key, and the
+    registration count the bundle carries is refreshed by the page's own
+    count fragment (``event_registration_count``) rather than a re-render.
+    """
 
     from django.utils import timezone
 
@@ -313,9 +323,9 @@ def live_event_page(identity: Any, event_id: str) -> dict[str, Any]:
     def build() -> dict[str, Any]:
         prefetch_public_stamps(event_detail=True)
         event, event_state = _event_page_record(identity)
-        parts = event_page_parts(
-            identity, event, event_state, event_id, titles=host_titles(), held=True
-        )
+        host_ids = [s["host_id"] for s in event.get("speakers", ()) if "host_id" in s]
+        titles = host_titles() if host_ids else {}
+        parts = event_page_parts(identity, event, event_state, event_id, titles=titles, held=True)
         return {**parts, "event_state": event_state}
 
     return shared_public_value(
@@ -323,7 +333,7 @@ def live_event_page(identity: Any, event_id: str) -> dict[str, Any]:
         build,
         parts=(identity.pk, event_id, state),
         families=EVENT_VALUE_FAMILIES,
-        ttl=60,
+        ttl=3600,
     )
 
 
