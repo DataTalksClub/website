@@ -527,8 +527,10 @@ class FirstLinkTests(_SignInCase):
         self.assert_signed_in(client, imported)
         self.assert_pre_login_key_is_dead(client, pre_login_key)
         self.assertLessEqual(len(_primary(routed)), _budget(FIRST_LINK_PRIMARY), routed.describe())
-        # Was two transactions (activation, then link).
-        self.assertEqual(commits, 1)
+        from accounts.session_store import combined_cycle_write as _combined
+
+        # Autocommitted CTE on PostgreSQL (0 commits); atomic block on SQLite (1 commit).
+        self.assertEqual(commits, 0 if _combined("default") else 1)
         self.assertEqual(added, [imported.pk])
         imported.refresh_from_db()
         self.assertIsNotNone(imported.last_login)
@@ -577,7 +579,9 @@ class FirstLinkTests(_SignInCase):
                 self.assert_signed_in(client, imported)
                 imported.refresh_from_db()
                 self.assertEqual(imported.preferred_timezone, "")
-                self.assertEqual(commits, 1)
+                from accounts.session_store import combined_cycle_write as _combined
+
+                self.assertEqual(commits, 0 if _combined("default") else 1)
                 self.assertLessEqual(
                     len(_primary(routed)), _budget(FIRST_LINK_PRIMARY), routed.describe()
                 )

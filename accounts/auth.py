@@ -2154,6 +2154,28 @@ def update_last_login(
         # the INSERT.
         delattr(user, "_dtc_last_login_written")
         return
+    session = getattr(request, "session", None)
+    if session is not None and getattr(user, "pk", None) is not None:
+        # First link stashed its other-session revocation on the user (no
+        # standby SELECT first); it rides in the same session write, no extra
+        # primary statement, even when ``last_login`` is still fresh.
+        flush_user_id = getattr(user, "_dtc_deferred_flush_user_id", None)
+        if flush_user_id == getattr(user, "pk", None):
+            flush_defer = getattr(session, "defer_flush_other_sessions", None)
+            if flush_defer is not None and flush_defer(flush_user_id):
+                try:
+                    delattr(user, "_dtc_deferred_flush_user_id")
+                except AttributeError:
+                    pass
+        # The link_succeeded trail rides with the session for the same reason.
+        deferred_audit = getattr(user, "_dtc_deferred_audit", None)
+        if isinstance(deferred_audit, dict):
+            audit_defer = getattr(session, "defer_audit_event", None)
+            if audit_defer is not None and audit_defer(**deferred_audit):
+                try:
+                    delattr(user, "_dtc_deferred_audit")
+                except AttributeError:
+                    pass
     last_login = getattr(user, "last_login", None)
     if (
         getattr(request, "_dtc_social_signin", False)
@@ -2164,31 +2186,8 @@ def update_last_login(
     # ``login()`` has just cycled the session key in memory: the stamp rides
     # in the session's own write at the response (accounts.session_store,
     # intake 921b7eb3) instead of its own UPDATE now.
-    session = getattr(request, "session", None)
     defer = getattr(session, "defer_last_login", None)
     if defer is not None and getattr(user, "pk", None) is not None:
-        # First link stashed its other-session revocation on the user (no
-        # standby SELECT first); it rides in the same session write, no extra
-        # primary statement.
-        flush_user_id = getattr(user, "_dtc_deferred_flush_user_id", None)
-        if flush_user_id == getattr(user, "pk", None):
-            flush_defer = getattr(session, "defer_flush_other_sessions", None)
-            if flush_defer is not None:
-                if flush_defer(flush_user_id):
-                    try:
-                        delattr(user, "_dtc_deferred_flush_user_id")
-                    except AttributeError:
-                        pass
-        # The link_succeeded trail rides with the session for the same reason.
-        deferred_audit = getattr(user, "_dtc_deferred_audit", None)
-        if isinstance(deferred_audit, dict):
-            audit_defer = getattr(session, "defer_audit_event", None)
-            if audit_defer is not None:
-                if audit_defer(**deferred_audit):
-                    try:
-                        delattr(user, "_dtc_deferred_audit")
-                    except AttributeError:
-                        pass
         user.last_login = timezone.now()
         if defer(user):
             return
