@@ -1427,6 +1427,9 @@ class WelcomeLoginConfirmCutTests(TransactionTestCase):
     def test_pending_newsletter_cte_folds_the_pin_lsn_on_postgres(self) -> None:
         """The pending-newsletter CTE carries its own WAL position (intake 00087aae)."""
 
+        from django.conf import settings
+        from django.test import override_settings
+
         from accounts.services.newsletter_consent import record_signup_email_choice
         from core import db_router
 
@@ -1435,17 +1438,21 @@ class WelcomeLoginConfirmCutTests(TransactionTestCase):
             email="pending-lsn-cut@example.invalid",
             password=PASSWORD,
         )
-        db_router._committed_lsn.set(None)
-        with patch("community_base.jobs.dispatch._best_effort_submit", return_value=True):
-            record_signup_email_choice(
-                user, subscribe=True, already_confirmed=False, defer_confirmation_mail=True
-            )
-        if combined_cycle_write("default"):
-            folded = db_router._committed_lsn.get()
-            self.assertIsNotNone(folded, "the CTE should fold pg_current_wal_insert_lsn()")
-            assert folded is not None
-            self.assertRegex(folded, r"^[0-9A-F]{1,8}/[0-9A-F]{1,8}$")
-        db_router._committed_lsn.set(None)
+        # The pin LSN is only captured when a standby is configured, exactly
+        # as the read-your-writes middleware requires.
+        databases = {**settings.DATABASES, "replica": settings.DATABASES["default"]}
+        with override_settings(DATABASES=databases):
+            db_router._committed_lsn.set(None)
+            with patch("community_base.jobs.dispatch._best_effort_submit", return_value=True):
+                record_signup_email_choice(
+                    user, subscribe=True, already_confirmed=False, defer_confirmation_mail=True
+                )
+            if combined_cycle_write("default"):
+                folded = db_router._committed_lsn.get()
+                self.assertIsNotNone(folded, "the CTE should fold pg_current_wal_insert_lsn()")
+                assert folded is not None
+                self.assertRegex(folded, r"^[0-9A-F]{1,8}/[0-9A-F]{1,8}$")
+            db_router._committed_lsn.set(None)
 
     def test_confirm_reuses_the_write_lsn_for_the_replay_check(self) -> None:
         """``caught_up_replica_reads`` skips its own LSN query when folded (intake 00087aae)."""
