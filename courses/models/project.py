@@ -507,15 +507,21 @@ def criteria_for_project(project):
         "project_assignments__position",
         "project_assignments__id",
     )
-    if assigned.exists():
+    # One round trip: evaluating here fills the queryset's result cache, so
+    # the caller's iteration and any later ``.exists()`` read no database
+    # (the eval-submit page paid EXISTS + fetch, two standby round trips,
+    # per render).
+    if list(assigned):
         return assigned
 
     if getattr(project.course, "curriculum_format", "legacy") != "legacy":
         return assigned
 
-    return ReviewCriteria.objects.filter(
+    legacy = ReviewCriteria.objects.filter(
         course_id=project.course_id,
     ).order_by("id")
+    list(legacy)
+    return legacy
 
 
 def project_has_review_criteria(project) -> bool:

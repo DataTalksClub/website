@@ -47,6 +47,26 @@ def update_project_vote(user, submission, action="vote") -> None:
         )
 
 
+def get_project_vote_state(user, course) -> tuple[set[int], dict[int, int]]:
+    """One query for both halves of the vote UI: voted ids and per-project counts.
+
+    The eval-submit page and the submission votes view rendered both from two
+    identical-filter queries (two standby round trips per render).
+    """
+    if not user.is_authenticated:
+        return set(), {}
+    voted_submission_ids: set[int] = set()
+    project_vote_counts: dict[int, int] = {}
+    rows = ProjectVote.objects.filter(
+        voter=user,
+        submission__project__course=course,
+    ).values_list("submission_id", "submission__project_id")
+    for submission_id, project_id in rows:
+        voted_submission_ids.add(submission_id)
+        project_vote_counts[project_id] = project_vote_counts.get(project_id, 0) + 1
+    return voted_submission_ids, project_vote_counts
+
+
 def get_voted_submission_ids(user, course) -> set[int]:
     if not user.is_authenticated:
         return set()

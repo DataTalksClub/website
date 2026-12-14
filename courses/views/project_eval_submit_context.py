@@ -18,8 +18,7 @@ from courses.services.attempt_flow import project_rail_context
 from courses.services.deadline_availability import project_accepting_reviews
 from courses.votes import (
     PROJECT_VOTES_PER_PROJECT,
-    get_project_vote_counts,
-    get_voted_submission_ids,
+    get_project_vote_state,
 )
 
 logger = logging.getLogger(__name__)
@@ -121,12 +120,11 @@ def project_eval_review_context(
 
 
 def add_project_eval_vote_context(request, page, context):
-    voted_submission_ids = get_voted_submission_ids(
+    voted_submission_ids, project_vote_counts = get_project_vote_state(
         request.user,
         page.course,
     )
     context["voted_submission_ids"] = voted_submission_ids
-    project_vote_counts = get_project_vote_counts(request.user, page.course)
     submission = context["submission"]
     project_votes_count = project_vote_counts.get(submission.project_id, 0)
     vote_limit_reached = (
@@ -153,7 +151,9 @@ def project_eval_criteria_response_pairs(
 
 def project_eval_responses_by_criteria_id(review):
     responses_by_criteria_id = {}
-    criteria_responses = review.criteria_responses.all()
+    # Joined: without this every response pays one round trip for its
+    # criterion (one standby read per rubric row, per render).
+    criteria_responses = review.criteria_responses.select_related("criteria").all()
     for response in criteria_responses:
         responses_by_criteria_id[response.criteria.id] = response
     return responses_by_criteria_id

@@ -5,8 +5,7 @@ from django.shortcuts import get_object_or_404, redirect
 from courses.models.project import ProjectSubmission
 from courses.votes import (
     PROJECT_VOTES_PER_PROJECT,
-    get_project_vote_counts,
-    get_voted_submission_ids,
+    get_project_vote_state,
     update_project_vote,
 )
 from courses.views.url_utils import canonical_cohort_url_kwargs
@@ -69,8 +68,7 @@ def _project_submission_vote_count(submission):
 
 
 def _project_vote_payload(user, course, project, submission):
-    voted_submission_ids = get_voted_submission_ids(user, course)
-    project_vote_counts = get_project_vote_counts(user, course)
+    voted_submission_ids, project_vote_counts = get_project_vote_state(user, course)
     project_vote_count = project_vote_counts.get(project.id, 0)
     votes_left = max(PROJECT_VOTES_PER_PROJECT - project_vote_count, 0)
     vote_limit_reached = project_vote_count >= PROJECT_VOTES_PER_PROJECT

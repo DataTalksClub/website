@@ -49,7 +49,12 @@ def locked_peer_reviewing_project(project: Project) -> Project:
     scored.
     """
 
-    locked = lock_project_rows(Project.objects.all()).get(pk=project.pk)
+    # Joined: the state gate reads locked.course and the submit event reads
+    # locked.course.slug, and without this each is a primary round trip while
+    # the row lock is held.
+    locked = lock_project_rows(Project.objects.select_related("course")).get(
+        pk=project.pk
+    )
     if not project_accepting_reviews(locked):
         raise ValidationError("Peer review form is closed.")
     return locked
@@ -261,13 +266,37 @@ def save_project_eval_criteria_responses(
     review_criteria,
     answers_by_field,
 ):
+    """Store one answer per rubric row in three statements, not 2N.
+
+    The loop of ``update_or_create`` paid a SELECT plus a savepoint pair per
+    criterion on the primary, all while holding the project row lock; one
+    SELECT plus one bulk INSERT and one bulk UPDATE hold it for three round
+    trips however long the rubric is.
+    """
+    review_criteria = list(review_criteria)
+    existing = {
+        response.criteria_id: response
+        for response in CriteriaResponse.objects.filter(
+            review=review,
+            criteria_id__in=[criteria.id for criteria in review_criteria],
+        )
+    }
+    to_create = []
+    to_update = []
     for criteria in review_criteria:
         answer = answers_by_field.get(f"answer_{criteria.id}")
-        CriteriaResponse.objects.update_or_create(
-            review=review,
-            criteria=criteria,
-            defaults={"answer": answer},
-        )
+        response = existing.get(criteria.id)
+        if response is None:
+            to_create.append(
+                CriteriaResponse(review=review, criteria=criteria, answer=answer)
+            )
+        elif response.answer != answer:
+            response.answer = answer
+            to_update.append(response)
+    if to_create:
+        CriteriaResponse.objects.bulk_create(to_create)
+    if to_update:
+        CriteriaResponse.objects.bulk_update(to_update, ["answer"])
 
 
 def apply_review_learning_in_public_links(request, project, review):

@@ -226,8 +226,17 @@ def projects_eval_submit(
     cohort_identifier=None,
 ):
     course = get_cohort_or_404(course_slug, cohort_identifier)
+    # Joined up front: the page reads project.course (cohort + family),
+    # project.criteria_set (YAML rubric) and project.shared_module (rail)
+    # during render, and without this each is its own round trip.
     project = get_object_or_404(
-        Project, slug=project_slug, course=course
+        Project.objects.select_related(
+            "course__course",
+            "criteria_set",
+            "shared_module",
+        ),
+        slug=project_slug,
+        course=course,
     )
     request._resolved_cohort = course  # type: ignore[attr-defined]
     review = get_object_or_404(
