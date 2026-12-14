@@ -1995,7 +1995,8 @@ body:has(main > .band-ink:last-child) .site-footer {
 
 /* --- calls to action ---------------------------------------------- */
 
-.cta {
+.cta,
+.cta-status {
   align-items: center;
   appearance: none;
   border: var(--border-strong);
@@ -2027,27 +2028,23 @@ body:has(main > .band-ink:last-child) .site-footer {
   color: var(--ink);
 }
 
-/* A standing state set beside a call to action, never clickable: "You're
-   registered" next to "Course materials" in a course hero (owner t4431u: the
-   small pill read as broken beside the button).  It shares the CTA's box --
-   height, radius, edge, type -- so the row lines up, and drops the CTA's
-   shadow so it does not read as a button; the check mark and the mint
-   ground say "done".  --green-ship on --mint is >= 6:1 in both themes. */
+/* A state beside a call to action, never clickable: "You're registered"
+   next to "Course materials" (owner t4431u: the small pill read as broken).
+   It shares the .cta box above so the row lines up; no shadow, so it reads
+   as a state, full width on a phone like the CTA. --green-ship on --mint
+   is >= 6:1. */
 .cta-status {
-  align-items: center;
   background: var(--mint);
-  border: var(--border-strong);
-  border-radius: var(--radius-control);
+  box-shadow: none;
   color: var(--green-ship);
-  display: inline-flex;
-  font-size: 1.05rem;
-  font-weight: 700;
+  cursor: default;
   gap: var(--space-2);
-  justify-content: center;
-  max-width: 100%;
-  min-height: 3.25rem;
-  padding: var(--space-3) var(--space-5);
-  text-align: center;
+}
+
+@media (max-width: 47.99rem) {
+  .cta-status {
+    width: 100%;
+  }
 }
 
 .cta-status::before {
