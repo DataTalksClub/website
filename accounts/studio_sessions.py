@@ -16,8 +16,32 @@ from django.http import HttpRequest
 from django.utils import timezone
 
 from core.models import StaffSession
+from core.request_cache import current_memo, memoized
 
 SESSION_REFERENCE_KEY = "studio_staff_session_id"
+
+#: Memo prefix for the per-request staff-session evidence cache.  Every
+#: Studio page authorizes once per navigation capability (intake t4439u),
+#: and each bare ``resolve`` both re-reads the session row and rewrites its
+#: ``last_seen_at`` on the primary.  One resolve per request is the same
+#: evidence with ~19 fewer primary writes per render.
+_SESSION_EVIDENCE_MEMO_PREFIX = ("accounts.studio_sessions", "evidence")
+
+
+def _invalidate_session_evidence_cache(user_id: Any = None) -> None:
+    """Drop memoized staff-session evidence, e.g. after revoke/create."""
+
+    memo = current_memo()
+    if not memo:
+        return
+    for key in [
+        key
+        for key in memo
+        if isinstance(key, tuple)
+        and key[:2] == _SESSION_EVIDENCE_MEMO_PREFIX
+        and (user_id is None or (len(key) > 3 and key[3] == user_id))
+    ]:
+        memo.pop(key, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +59,12 @@ class DatabaseStaffSessionAdapter:
     """Resolve an opaque model UUID without retaining Django's raw session key."""
 
     def resolve(self, *, reference: object, user_id: Any) -> StaffSessionEvidence | None:
+        return memoized(
+            (*_SESSION_EVIDENCE_MEMO_PREFIX, str(reference), user_id),
+            lambda: self._resolve_uncached(reference=reference, user_id=user_id),
+        )
+
+    def _resolve_uncached(self, *, reference: object, user_id: Any) -> StaffSessionEvidence | None:
         try:
             session_id = uuid.UUID(str(reference))
         except (AttributeError, TypeError, ValueError):
@@ -117,6 +147,7 @@ def create_staff_session(
         revoke_staff_session(existing_id, user=user)
     session = StaffSession.objects.create(user=user, authenticated_at=at or timezone.now())
     request.session[SESSION_REFERENCE_KEY] = str(session.id)
+    _invalidate_session_evidence_cache(getattr(user, "pk", user))
     return session
 
 
@@ -136,6 +167,8 @@ def revoke_staff_session(
     if revoked_at < session.authenticated_at:
         raise ValueError("revocation time cannot predate authentication")
     changed = queryset.update(revoked_at=revoked_at)
+    if changed:
+        _invalidate_session_evidence_cache(getattr(user, "pk", user))
     return changed == 1
 
 
@@ -145,7 +178,10 @@ def revoke_all_staff_sessions(user: Any, *, at: datetime | None = None) -> int:
         revoked_at = at or timezone.now()
         if sessions.filter(authenticated_at__gt=revoked_at).exists():
             raise ValueError("revocation time cannot predate authentication")
-        return sessions.update(revoked_at=revoked_at)
+        changed = sessions.update(revoked_at=revoked_at)
+    if changed:
+        _invalidate_session_evidence_cache(getattr(user, "pk", user))
+    return changed
 
 
 def session_reference(request: HttpRequest) -> object:
