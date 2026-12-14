@@ -9,7 +9,6 @@ An ordinary event behaves exactly as before.
 
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import timedelta
 
@@ -314,13 +313,12 @@ class GatedDetailPageTests(ReferralGateBase):
         body = self.get(self.signed_in())
         self.assertIn("3 of 3 confirmed", body)
         self.assertIn(">Register</button>", body)
-        # One visible primary action on the card: the Register trigger.  The
-        # modal's own submit (1712262c) shows only once the dialog is open.
+        # One visible primary action on the card: the inline one-click submit
+        # (t4430u, no confirm modal for a signed-in member).
         card = _card(body)
-        self.assertIn("<dialog", card)
-        self.assertEqual(
-            re.sub(r"<dialog\b.*?</dialog>", "", card, flags=re.S).count("cta-primary"), 1
-        )
+        self.assertNotIn("<dialog", card)
+        self.assertIn('id="event-register-one-click-form"', card)
+        self.assertEqual(card.count("cta-primary"), 1)
         self.assertNotIn("data-invite-copy", body)
 
     def test_a_registered_member_keeps_their_registered_state(self) -> None:

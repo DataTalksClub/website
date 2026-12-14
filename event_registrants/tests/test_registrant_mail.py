@@ -659,9 +659,14 @@ class AcademySessionSenderTests(RegistrantMailTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def assert_from_alexey(self, delivery) -> None:
+    def assert_from_alexey(self, delivery, *, calendar: bool = False) -> None:
         self.assertEqual(delivery.sender_id, "alexey")
-        self.assertEqual(delivery.transport_options, {"reply_to": ["alexey@datatalks.club"]})
+        options = dict(delivery.transport_options)
+        self.assertEqual(options.pop("reply_to", None), ["alexey@datatalks.club"])
+        if calendar:
+            # The confirmation is a real calendar invite (t4430u, AISL parity).
+            self.assertEqual(options.pop("calendar_alternative", {}).get("method"), "REQUEST")
+        self.assertEqual(options, {})
 
     def test_verify_confirmed_and_reminder_come_from_alexey(self) -> None:
         self.guest_link("guest@example.invalid")
@@ -670,7 +675,7 @@ class AcademySessionSenderTests(RegistrantMailTestCase):
         verify_url = verify.context_data["verify_url"]
         with self.captureOnCommitCallbacks(execute=True):
             self.client.get(verify_url[verify_url.index("/events/") :])
-        self.assert_from_alexey(self.confirmed_mail().get())
+        self.assert_from_alexey(self.confirmed_mail().get(), calendar=True)
 
         moment = self.starts_at - timedelta(minutes=19)
         registrant_mail.plan_due_reminders(now=moment)
@@ -688,7 +693,10 @@ class AcademySessionSenderTests(RegistrantMailTestCase):
 
         delivery = registrant_mail.send_registration_confirmed(registration)
         self.assertEqual(delivery.sender_id, "")
-        self.assertEqual(delivery.transport_options, {})
+        options = dict(delivery.transport_options)
+        # The confirmation is a real calendar invite (t4430u, AISL parity).
+        self.assertEqual(options.pop("calendar_alternative", {}).get("method"), "REQUEST")
+        self.assertEqual(options, {})
 
 
 class ScheduledJobStandbyPrecheckTests(TestCase):
