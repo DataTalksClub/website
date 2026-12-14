@@ -88,7 +88,7 @@ class ProjectViewTestCase(ProjectViewTestBase):
         self.assertContains(response, "Save submission")
         self.assertContains(
             response,
-            "Links to social media posts where you share your progress",
+            "Add up to 7 public progress links.",
         )
         self.assertContains(
             response,
@@ -100,10 +100,9 @@ class ProjectViewTestCase(ProjectViewTestBase):
         response = self.authenticated_project_response()
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(
-            response,
-            "Paste the first 7 characters of the commit ID.",
-        )
+        self.assertContains(response, "Where do I find the commit ID?", count=1)
+        self.assertContains(response, "git rev-parse --short HEAD")
+        self.assertNotContains(response, "data-cb-form-help")
 
     def test_project_detail_authenticated_with_submission_copy(self):
         ProjectSubmission.objects.create(

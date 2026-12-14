@@ -1,5 +1,6 @@
 """Project attempts as module rail rows, with sub-steps on the attempt's own pages."""
 
+from community_base.coursework.attempt_flow import SUBMIT_PAGE
 from django import template
 from django.conf import settings
 
@@ -10,6 +11,7 @@ from courses.services.attempt_flow import (
     attempt_rows,
     attempt_steps,
     cohort_projects,
+    has_project_guide,
     learner_attempts,
     read_cohort_projects,
 )
@@ -150,20 +152,30 @@ def rail_attempts(context, module, cohort, unplaced=False):
         unplaced=unplaced,
     )
     rows = []
+    is_authenticated = getattr(user, "is_authenticated", False)
     for row in attempt_rows(attempts):
         project = row["project"]
         is_current = current_project is not None and project.pk == current_project.pk
+        steps = (
+            attempt_steps(attempts, project, page=page, current_review_id=current_review_id)
+            if is_current and is_authenticated
+            else ()
+        )
+        has_guide = has_project_guide(project)
+        if has_guide:
+            steps = tuple(step for step in steps if step.key != "submit")
+            if row["url"] and row["url"] != row["project_url"]:
+                row["review_url"] = row["url"]
+            row["url"] = row["project_url"]
         rows.append(
             {
                 **row,
                 "pill": ATTEMPT_STATUS_PILLS.get(row["status_key"], coursework_badges.PAST),
-                "show_status": getattr(user, "is_authenticated", False),
+                "show_status": is_authenticated and not (has_guide and row["status_key"] == "open"),
+                "has_guide": has_guide,
                 "is_current": is_current,
-                "steps": attempt_steps(
-                    attempts, project, page=page, current_review_id=current_review_id
-                )
-                if is_current and getattr(user, "is_authenticated", False)
-                else (),
+                "link_is_current": is_current and (not has_guide or page == SUBMIT_PAGE),
+                "steps": steps,
             }
         )
     return {"rows": rows, "unplaced": unplaced}

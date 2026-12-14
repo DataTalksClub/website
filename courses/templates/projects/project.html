@@ -50,6 +50,12 @@
     font-size: 0.85rem;
   }
 
+  .project-guide-link {
+    align-items: center;
+    display: inline-flex;
+    min-height: 2.75rem;
+  }
+
   .project-toolbar {
     align-items: center;
     display: flex;
@@ -112,12 +118,13 @@
     color: var(--muted);
   }
 
-  .cb-project-submission .cb-form-help summary,
   .cb-project-submission .cb-disclosure summary {
     color: var(--indigo);
     cursor: pointer;
     font-size: 0.85rem;
     font-weight: 700;
+    min-height: 2.75rem;
+    padding-block: var(--space-3);
   }
 
   .cb-project-submission .cb-disclosure {
@@ -189,6 +196,20 @@
     color: var(--ink);
   }
 
+  .cb-project-submission [data-add-learning-in-public-link] {
+    border: var(--border-field);
+    box-shadow: none;
+    font-size: 0.875rem;
+    gap: var(--space-1);
+    justify-self: start;
+    min-height: 2.75rem;
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .cb-project-submission [data-add-learning-in-public-link][hidden] {
+    display: none;
+  }
+
   @media (max-width: 47.99rem) {
     .cb-project-submission .cb-form-actions {
       display: grid;
@@ -234,7 +255,11 @@
       <span class="submission-meta-note" title="Deadlines are shown in your timezone.">in your timezone</span>
     {% endif %}
   </p>
-  {% if project_instructions_url or project_criteria_url %}
+  {% if project_guide_url %}
+    <div class="submission-meta-links">
+      <a class="band-link project-guide-link" href="{{ project_guide_url }}">Project guide and evaluation criteria</a>
+    </div>
+  {% elif project_instructions_url or project_criteria_url %}
     <div class="submission-meta-links">
       {% if project_instructions_url %}
         {% include "core/_button.html" with href=project_instructions_url label=project_instructions_label variant="subtle" compact=True target="_blank" rel="noopener noreferrer" %}

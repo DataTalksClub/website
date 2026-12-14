@@ -186,6 +186,13 @@
         text-decoration: none;
       }
 
+      @media (max-width: 51.25rem), (pointer: coarse) {
+        .rail-attempt-step--guide .rail-unit-link,
+        .rail-attempt-step--guide .rail-unit-status a {
+          min-height: 2.75rem;
+        }
+      }
+
       .rail-unit-link:hover .rail-unit-title {
         color: var(--indigo);
         text-decoration: underline;

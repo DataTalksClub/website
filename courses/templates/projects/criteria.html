@@ -8,10 +8,28 @@
 {% endcomment %}
 
 {% block document_title %}
-  Evaluation criteria — {{ course.title }} — DataTalks.Club
+  {% if is_project_guide %}Capstone project guide{% else %}Evaluation criteria{% endif %} — {{ course.title }} — DataTalks.Club
 {% endblock %}
 
 {% block extra_styles %}
+  {% if is_project_guide %}
+  .project-header-band > .shell,
+  .project-content-band > .shell {
+    max-width: 50rem;
+  }
+
+  .project-guide-brief {
+    color: var(--body-text);
+    overflow-wrap: anywhere;
+  }
+
+  .project-guide-attempts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  {% endif %}
+
   .criteria-row {
     --row-cols: minmax(0, 1fr) auto;
   }
@@ -44,8 +62,11 @@
 {% endblock %}
 
 {% block breadcrumb_trail %}
-  {% url 'cohort_project' course_slug=course.course.slug cohort_identifier=course.identifier project_slug=project.slug as project_url %}
-  {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url project.title project_url %}
+  {% if is_project_guide %}
+    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url %}
+  {% else %}
+    {% breadcrumbs "Courses" course_list_url course_family.title course_family_url course.identifier cohort_url project.title project_url %}
+  {% endif %}
 {% endblock %}
 
 {% block meta_robots %}
@@ -56,31 +77,57 @@
 
 {% block page_head %}
   <div class="project-head">
-    <h1>Evaluation criteria</h1>
-    {% if project_criteria %}
-      <p class="project-lede">
-        Your peers score each project attempt with these criteria, {{ project_criteria.totals_label }}.
-      </p>
+    {% if is_project_guide %}
+      <h1>Capstone project guide</h1>
     {% else %}
-      <p class="project-lede">
-        The evaluation criteria for {{ project.title }} are not published yet.
-      </p>
-    {% endif %}
-    {% if open_project %}
-      <div class="project-toolbar">
-        {% include "core/_button.html" with href=open_project_url label="Submit "|add:open_project.title variant="primary" compact=True %}
-      </div>
+      <h1>Evaluation criteria</h1>
+      {% if project_criteria %}
+        <p class="project-lede">
+          Your peers score each project attempt with these criteria, {{ project_criteria.totals_label }}.
+        </p>
+      {% else %}
+        <p class="project-lede">
+          The evaluation criteria for {{ project.title }} are not published yet.
+        </p>
+      {% endif %}
+      {% if open_project %}
+        <div class="project-toolbar">
+          {% include "core/_button.html" with href=open_project_url label="Submit "|add:open_project.title variant="primary" compact=True %}
+        </div>
+      {% endif %}
     {% endif %}
   </div>
 {% endblock %}
 
 {% block project_content %}
+  {% if is_project_guide %}
+    {% if project_description_html %}
+      <section class="project-section" aria-label="Project requirements">
+        <div class="prose project-guide-brief">{{ project_description_html }}</div>
+      </section>
+    {% endif %}
+    <section class="project-section" aria-labelledby="project-attempts-heading">
+      <div class="project-section-head"><h2 id="project-attempts-heading">Submission attempts</h2></div>
+      <div class="project-guide-attempts">
+        {% for title, url in project_attempt_links %}
+          {% include "core/_button.html" with href=url label=title variant="secondary" %}
+        {% endfor %}
+      </div>
+    </section>
+  {% endif %}
   {% if not project_criteria %}
-    {% include "core/_callout.html" with tone="info" title="No criteria yet" message="Course staff publish the rubric before peer review starts. Until then, the project page has the requirements." link_url=project_url link_label="Back to "|add:project.title %}
+    {% if is_project_guide %}
+      {% include "core/_callout.html" with tone="info" title="No criteria yet" message="Course staff publish the rubric before peer review starts." %}
+    {% else %}
+      {% include "core/_callout.html" with tone="info" title="No criteria yet" message="Course staff publish the rubric before peer review starts. Until then, the project page has the requirements." link_url=project_url link_label="Back to "|add:project.title %}
+    {% endif %}
   {% else %}
     <section class="project-section" aria-labelledby="criteria-heading">
       <div class="project-section-head">
-        <h2 id="criteria-heading">Criteria</h2>
+        <h2 id="criteria-heading">{% if is_project_guide %}Evaluation criteria{% else %}Criteria{% endif %}</h2>
+        {% if is_project_guide %}
+          <p>Your peers score your project {{ project_criteria.totals_label }}.</p>
+        {% endif %}
       </div>
       <div class="row-list">
         {% for criterion in project_criteria.criteria %}

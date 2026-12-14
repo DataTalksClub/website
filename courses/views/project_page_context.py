@@ -16,6 +16,7 @@ from courses.models.project import (
     ProjectSubmission,
 )
 from courses.registration_wall import registration_wall_context
+from courses.services.attempt_flow import project_guide_url
 from courses.services.deadline_availability import project_accepting_submissions
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.project_description import project_description_html
@@ -82,7 +83,10 @@ def project_build_context(
         user_details = ProjectContextUserDetails(None, None, None)
     disable_learning_in_public = learning_in_public_disabled(user_details.enrollment)
 
-    if description_html is None:
+    guide_url = project_guide_url(project)
+    if guide_url:
+        description_html = ""
+    elif description_html is None:
         description_html = cached_project_description_html(project)
 
     wall_status = wall_context.get("registration_wall_status")
@@ -108,6 +112,7 @@ def project_build_context(
         "accepting_submissions": accepting_submissions,
         **project_timing_context(project, request),
         "project_description_html": description_html,
+        "project_guide_url": guide_url,
         **project_instructions_context(
             course,
             project,

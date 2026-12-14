@@ -17,7 +17,7 @@ from course_management.observability import record_event
 from courses.models.cohort import Cohort, DeliveryMode, RegistrationCampaign
 from courses.models.project import Project, ProjectState, project_yaml_criteria
 from courses.models.shared_curriculum import SharedLesson, SharedModule
-from courses.services.attempt_flow import criteria_url
+from courses.services.attempt_flow import criteria_url, has_project_guide
 from courses.services.course_rail import (
     NAVIGATION_LESSON_DEFERRED_FIELDS,
     RAIL_MODULE_DEFERRED_FIELDS,
@@ -339,7 +339,9 @@ def project_page_objects(
         return ProjectPageObjects(
             course=course,
             project=project,
-            description_html=str(project_page_context.project_description_html(project)),
+            description_html=""
+            if has_project_guide(project)
+            else str(project_page_context.project_description_html(project)),
             shared_lessons=shared_lessons,
             rail_modules=rail_modules,
             module_projects=module_projects,

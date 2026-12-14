@@ -6,13 +6,13 @@
   `courses/_rail_substeps.html` the homework uses.
 {% endcomment %}
 {% for row in rows %}
-  <li class="rail-unit rail-homework-step rail-attempt-step{% if row.is_current %} is-current{% endif %}" data-attempt="{{ row.project.slug }}">
-    <a class="rail-unit-link" href="{{ row.url|default:row.project_url }}"{% if row.is_current %} aria-current="page"{% endif %}>
+  <li class="rail-unit rail-homework-step rail-attempt-step{% if row.has_guide %} rail-attempt-step--guide{% endif %}{% if row.is_current %} is-current{% endif %}" data-attempt="{{ row.project.slug }}">
+    <a class="rail-unit-link" href="{{ row.url|default:row.project_url }}"{% if row.link_is_current %} aria-current="page"{% endif %}>
       <span class="read-indicator rail-homework-mark" aria-hidden="true">PR</span>
       <span class="rail-unit-title">{{ row.project.title }}</span>
     </a>
     {% if row.show_status and row.status %}
-      <p class="rail-unit-status"><span class="status-pill {{ row.pill }}" data-attempt-status="{{ row.status_key }}">{{ row.status }}</span></p>
+      <p class="rail-unit-status">{% if row.review_url %}<a class="status-pill {{ row.pill }}" data-attempt-status="{{ row.status_key }}" href="{{ row.review_url }}">{{ row.status }}</a>{% else %}<span class="status-pill {{ row.pill }}" data-attempt-status="{{ row.status_key }}">{{ row.status }}</span>{% endif %}</p>
     {% endif %}
     {% if row.steps %}
       {% include "courses/_rail_substeps.html" with items=row.steps label="Project steps" done_suffix=", done" testid="attempt-rail-steps" %}

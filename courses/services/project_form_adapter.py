@@ -116,6 +116,10 @@ class ProjectSubmissionForm(BaseProjectSubmissionForm):
             auth_headers=auth_headers,
             **kwargs,
         )
+        # The shared template already has dedicated guidance for these fields.
+        self.fields["commit_id"].help_text = ""
+        if "learning_in_public_links" in self.fields:
+            self.fields["learning_in_public_links"].help_text = ""
         if not project.faq_contribution_field:
             self.fields.pop("faq_contribution_url", None)
 

@@ -30,7 +30,23 @@ from courses.models.project import (
     ProjectSubmission,
     project_yaml_criteria,
 )
-from courses.views.url_utils import canonical_cohort_url_kwargs
+from courses.views.url_utils import canonical_cohort_url_kwargs, cohort_url
+
+PROJECT_GUIDE_COHORT = ("production-ai-agents-generative-media", "2026")
+PROJECT_GUIDE_ATTEMPTS = ("project-attempt-1", "project-attempt-2")
+
+
+def has_project_guide(project: Project) -> bool:
+    cohort = project.course
+    return (
+        project.slug in PROJECT_GUIDE_ATTEMPTS
+        and cohort.course_id is not None
+        and (cohort.course.slug, cohort.identifier) == PROJECT_GUIDE_COHORT
+    )
+
+
+def project_guide_url(project: Project) -> str:
+    return cohort_url(project.course, "cohort_project_guide") if has_project_guide(project) else ""
 
 
 def _url(name: str, project: Project, **extra) -> str:

@@ -135,6 +135,11 @@ urlpatterns = [
         name="cohort_update_enrollment_toggle",
     ),
     path(
+        "<slug:course_slug>/<slug:cohort_identifier>/project-guide",
+        project_criteria.project_guide,
+        name="cohort_project_guide",
+    ),
+    path(
         "<slug:course_slug>/<slug:cohort_identifier>/project/<slug:project_slug>",
         project.project_view,
         name="cohort_project",

@@ -10,10 +10,15 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from community_base.coursework.models import ReviewCriteriaSet
+from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
 
+from accounts.models import User
 from content_sync.course_repository import CourseRepositoryValidationError, parse_course_repository
 from courses.models import Project, ProjectState, SharedModule
+from courses.services.attempt_flow import criteria_url, project_guide_url, submit_url
 from courses.services.curriculum_import import import_course_repository_curriculum
 from courses.tests.test_shared_curriculum_import import fixture_snapshot, make_command
 
@@ -231,3 +236,66 @@ class AttemptRailTests(TestCase):
 
         submit_page = self.client.get(reverse("cohort_project", kwargs=kwargs))
         self.assertContains(submit_page, 'data-step-done="true"')
+
+
+class MediaGenProjectGuideTests(TestCase):
+    first: Project
+    second: Project
+    user: User
+
+    @classmethod
+    def setUpTestData(cls):
+        import_course_repository_curriculum(make_command(project_snapshot()))
+        cls.first = Project.objects.select_related("course__course").get(slug="project-attempt-1")
+        family = cls.first.course.course
+        family.slug = "production-ai-agents-generative-media"
+        family.save(update_fields=["slug"])
+        cls.first.description = (
+            "# Production Multimodal Agent\n\n"
+            "Build a multimodal agent. Attempt 1 closes on 15 January."
+        )
+        cls.first.submission_due_date = timezone.now() + timedelta(days=7)
+        cls.first.save(update_fields=["description", "submission_due_date"])
+        cls.second = Project.objects.create(
+            course=cls.first.course,
+            shared_module=cls.first.shared_module,
+            slug="project-attempt-2",
+            title="Project Attempt 2",
+            description=cls.first.description,
+            criteria_set=cls.first.criteria_set,
+            submission_due_date=cls.first.submission_due_date + timedelta(days=14),
+            peer_review_due_date=cls.first.submission_due_date + timedelta(days=21),
+        )
+        cls.user = get_user_model().objects.create_user("mediagen-learner")
+
+    def test_both_attempts_link_to_one_guide_with_requirements_and_rubric(self):
+        url = project_guide_url(self.first)
+        response = self.client.get(url)
+        self.assertContains(response, "<h2>Production Multimodal Agent</h2>", html=True)
+        self.assertContains(response, "Attempt 1 closes on 15 January.")
+        self.assertContains(response, 'data-criterion="problem"')
+        self.assertNotContains(response, "data-project-submission-form")
+        for attempt in (self.first, self.second):
+            with self.subTest(attempt=attempt.slug):
+                self.assertContains(response, f'href="{submit_url(attempt)}"')
+                self.assertRedirects(self.client.get(criteria_url(attempt)), url)
+
+    def test_attempt_pages_show_form_and_flat_rail(self):
+        self.client.force_login(self.user)
+        for attempt in (self.first, self.second):
+            with self.subTest(attempt=attempt.slug):
+                response = self.client.get(submit_url(attempt))
+                self.assertContains(response, 'data-project-editable="true"')
+                self.assertContains(response, f'href="{project_guide_url(attempt)}"')
+                self.assertNotContains(response, "Build a multimodal agent.")
+                self.assertContains(response, 'data-attempt="project-attempt-1"')
+                self.assertContains(response, 'data-attempt="project-attempt-2"')
+                self.assertNotContains(response, 'data-attempt-status="open"')
+                self.assertNotContains(response, 'data-testid="attempt-rail-steps"')
+
+    def test_unknown_cohort_guide_returns_not_found(self):
+        url = reverse(
+            "cohort_project_guide",
+            kwargs={"course_slug": "llm-zoomcamp", "cohort_identifier": "2026"},
+        )
+        self.assertEqual(self.client.get(url).status_code, 404)
