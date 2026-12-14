@@ -33,6 +33,7 @@ from courses.views.shared_course_assets import (
 from events import series_registration_views
 from onboarding import views as onboarding_views
 from slack_access import join_views as slack_join_views
+from studio import mail_views as studio_mail_views
 from studio_courses import urls as studio_course_urls
 
 #: The media kit is published from its own repository, DataTalksClub/mediakit,
@@ -360,8 +361,17 @@ urlpatterns = [
     path("health/live", core_views.liveness, name="health-live"),
     path("health/ready", core_views.readiness, name="health-ready"),
     path("studio", core_views.management_slash_redirect, name="studio-slash-redirect"),
-    # Package studio mail routes (D1.2a) mount before the site studio shell so
-    # their exact paths are owned by the package delivery and catalog views.
+    # Package studio mail routes (D1.2a) mount before the site
+    # studio shell so their exact paths are owned by the package delivery and
+    # catalog views. The deliveries list (t4442u) resolves to the route-scoped
+    # shadow in studio.mail_views first: identical behavior, but only the
+    # template's columns are fetched. The package pattern stays mounted so the
+    # URL name keeps reversing to the same path.
+    path(
+        "studio/mail/mail/",
+        studio_mail_views.deliveries_list,
+        name="community_base_mail_deliveries",
+    ),
     path("studio/mail/", include("community_base.mail.studio_urls")),
     # Package content sync studio routes (D2.2a) mount before the site
     # studio shell; the package owns the exact studio/content-sync/* paths.

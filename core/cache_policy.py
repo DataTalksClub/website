@@ -491,6 +491,9 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "community_base.mail.catalog_studio.template_list": PRIVATE_DYNAMIC,
     "community_base.mail.studio.deliveries_list": PRIVATE_DYNAMIC,
     "community_base.mail.studio.delivery_detail": PRIVATE_DYNAMIC,
+    # t4442u route shadow: /studio/mail/mail/ resolves here first; same staff
+    # surface as the package list view it mirrors, never shared.
+    "studio.mail_views.deliveries_list": PRIVATE_DYNAMIC,
     "community_base.mail.views.public_unsubscribe": PRIVATE_DYNAMIC,
     "core.views.liveness": PRIVATE_DYNAMIC,
     "core.views.readiness": PRIVATE_DYNAMIC,
