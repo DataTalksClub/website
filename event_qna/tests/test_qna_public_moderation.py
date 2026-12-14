@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from django.test import Client, RequestFactory, TestCase, override_settings
+from django.urls import reverse
 
 from accounts.studio_sessions import (
     SESSION_REFERENCE_KEY,
@@ -287,6 +288,23 @@ class AuthorizedModerationTests(PublicModerationTestBase):
         host_response = client.get(urls["host"])
 
         self.assertEqual(host_response.status_code, 200)
+
+    def test_staff_board_exposes_studio_and_present_actions(self):
+        event = self.make_event()
+        urls = _qna_urls(event)
+        client, user, session = self.make_staff_client()
+        studio_url = reverse("studio:event-qna-detail", args=[event.pk])
+
+        board = client.get(urls["page"])
+        self.assertContains(board, f'href="{studio_url}"')
+        self.assertContains(board, f'href="{urls["present"]}"')
+        self.assertEqual(client.get(studio_url).status_code, 200)
+        self.assertEqual(client.get(urls["present"]).status_code, 200)
+
+        revoke_staff_session(session.id, user=user)
+        board = client.get(urls["page"])
+        self.assertNotContains(board, f'href="{studio_url}"')
+        self.assertNotContains(board, f'href="{urls["present"]}"')
 
 
 class CohostModerationTests(PublicModerationTestBase):

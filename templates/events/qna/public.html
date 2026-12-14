@@ -29,6 +29,14 @@
       {% endif %}
     </p>
   {% endif %}
+  {% if can_open_qna_studio %}
+    {% url "studio:event-qna-detail" event_id=event.pk as studio_url %}
+    {% url "public-event-qna-present" event_id=event.public_id slug=event.slug as present_url %}
+    <nav class="qna-host-actions" aria-label="Q&amp;A management">
+      {% include "core/_button.html" with href=studio_url label="Studio" variant="secondary" %}
+      {% include "core/_button.html" with href=present_url label="Present" variant="secondary" %}
+    </nav>
+  {% endif %}
   {# UX-07: connection trouble reports here; the banner stays lifecycle-only. #}
   <p id="qna-connection" class="qna-connection" role="status" hidden></p>
 {% endblock %}

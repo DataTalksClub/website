@@ -322,6 +322,7 @@ def _render_public_qna(
                 "qna_cohort": _hosted_cohort(event) if not session.is_event_override else None,
                 "qna_config": _config(session, event, moderator=actor is not None),
                 "moderator": actor is not None,
+                "can_open_qna_studio": actor is not None and actor.user_id is not None,
                 "form_error": form_error,
                 "form_text": form_text,
                 "form_name": form_name,
