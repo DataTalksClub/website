@@ -69,9 +69,10 @@ VIEWPORTS = (
 
 def _open(page: Page, url: str) -> int:
     if urlsplit(url).path.startswith("/academy/"):
-        with page.expect_response("**/academy/api/pageview") as pageview:
+        with page.expect_request_finished(
+            lambda request: request.url.endswith("/academy/api/pageview")
+        ):
             response = page.goto(url, wait_until="load")
-        pageview.value.finished()
     else:
         response = page.goto(url, wait_until="load")
     page.add_style_tag(content=HIDE_CONSENT)
