@@ -611,11 +611,53 @@ class _PersonNotPublished(Exception):
     """Keep unknown slugs out of the shared cache."""
 
 
+#: Process-local copy of the shared person view (5 s, same bound as the
+#: catalogue Tiered locals): a warm render in this worker serves the composed
+#: profile with no Redis round trip, so a page-cache miss with the shared view
+#: warm is lookup + store (``<=2`` total) instead of lookup + stamps + shared
+#: + store.  Five seconds of staleness after a write is within the existing
+#: local bound; the shared generation still refreshes Redis for other workers.
+_PERSON_VIEW_LOCAL_TTL_SECONDS = 5.0
+
+_PERSON_VIEW_LOCAL_CACHE: Any = None
+
+
+def _person_view_local() -> Any:
+    """The process-local person-view cache, created on first use (test-clearable)."""
+
+    from core.ttl_cache import MonotonicTTLCache
+
+    global _PERSON_VIEW_LOCAL_CACHE  # noqa: PLW0603
+    if _PERSON_VIEW_LOCAL_CACHE is None:
+        _PERSON_VIEW_LOCAL_CACHE = MonotonicTTLCache[str, Any](
+            ttl_seconds=_PERSON_VIEW_LOCAL_TTL_SECONDS
+        )
+    return _PERSON_VIEW_LOCAL_CACHE
+
+
+def person_view_holds_locally(slug: str) -> bool:
+    """Whether this worker already holds the composed profile (no Redis needed)."""
+
+    try:
+        return _person_view_local().holds(slug)
+    except Exception:
+        return False
+
+
 def shared_person_view(slug: str) -> tuple[dict[str, Any], Person] | None:
     """Share the record and composed biography and contributions across viewers."""
 
     from core.page_cache import CONTENT_FAMILY, COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
     from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+
+    try:
+        local = _person_view_local()
+        if local.holds(slug):
+            cached = local.get_or_compute(slug, lambda: None)  # type: ignore[arg-type]
+            if cached is not None:
+                return cached  # type: ignore[no-any-return]
+    except Exception:
+        local = None
 
     people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
     editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)
@@ -655,7 +697,7 @@ def shared_person_view(slug: str) -> tuple[dict[str, Any], Person] | None:
         return record, _profile_for_render(record)
 
     try:
-        return shared_public_value(
+        found = shared_public_value(
             "person-view",
             build,
             parts=(
@@ -671,3 +713,9 @@ def shared_person_view(slug: str) -> tuple[dict[str, Any], Person] | None:
         )
     except _PersonNotPublished:
         return None
+    if found is not None and local is not None:
+        try:
+            local.get_or_compute(slug, lambda: found)
+        except Exception:
+            pass
+    return found

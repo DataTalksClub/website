@@ -478,6 +478,33 @@ def _consume_prefetched_site_chrome() -> None:
         pass
 
 
+def _site_chrome_holds_locally() -> bool:
+    """Whether header chrome would need no Redis round trip (both Monotonics held)."""
+
+    try:
+        from core.navigation import navigation_shared_read
+        from core.site_settings import announcement_shared_read
+    except Exception:
+        return False
+    try:
+        return announcement_shared_read() is None and navigation_shared_read() is None
+    except Exception:
+        return False
+
+
+def _person_warm_locally(slug: str) -> bool:
+    """Whether the person render needs no stamp batch (profile + chrome held)."""
+
+    try:
+        from content.person_content import person_view_holds_locally
+    except Exception:
+        return False
+    try:
+        return bool(person_view_holds_locally(slug)) and _site_chrome_holds_locally()
+    except Exception:
+        return False
+
+
 def _render(
     request: HttpRequest,
     template: str,
@@ -854,6 +881,90 @@ def _event_page_record(identity) -> tuple[dict, str]:
     return event, event_state
 
 
+#: Process-local copy of the viewer-independent event bundle (5 s, same bound
+#: as the catalogue Tiered locals): a warm render in this worker reuses the
+#: composed parts with no Redis round trip, so a warm signed-in render is
+#: identity + seat (``<=2`` app cache ops for stamps/chrome skipped) instead
+#: of stamps + generation + bundle.  Five seconds of staleness after a write
+#: is within the existing local bound.
+_EVENT_BUNDLE_LOCAL_TTL_SECONDS = 5.0
+
+_EVENT_BUNDLE_LOCAL_CACHE: Any = None
+
+
+def _event_bundle_local() -> Any:
+    """The process-local event-bundle cache, created on first use (test-clearable)."""
+
+    from core.ttl_cache import MonotonicTTLCache
+
+    global _EVENT_BUNDLE_LOCAL_CACHE  # noqa: PLW0603
+    if _EVENT_BUNDLE_LOCAL_CACHE is None:
+        _EVENT_BUNDLE_LOCAL_CACHE = MonotonicTTLCache[str, Any](
+            ttl_seconds=_EVENT_BUNDLE_LOCAL_TTL_SECONDS
+        )
+    return _EVENT_BUNDLE_LOCAL_CACHE
+
+
+def _event_bundle_key(identity: Any, event_id: str) -> str:
+    """Local key for the bundle: identity + lifecycle state (no Redis, just time)."""
+
+    try:
+        from django.utils import timezone
+
+        from events.lifecycle import has_ended, time_status
+
+        now = timezone.now()
+        if has_ended(identity.start_datetime, identity.end_datetime):
+            state = "ended"
+        else:
+            state = str(time_status(identity.start_datetime, identity.end_datetime, now))
+    except Exception:
+        state = ""
+    return f"{identity.pk}:{event_id}:{state}"
+
+
+def _event_bundle_holds_locally(identity: Any, event_id: str) -> bool:
+    """Whether this worker already holds the composed bundle (no Redis needed)."""
+
+    try:
+        return _event_bundle_local().holds(_event_bundle_key(identity, event_id))
+    except Exception:
+        return False
+
+
+def _get_event_parts(identity: Any, event_id: str) -> dict[str, Any]:
+    """Viewer-independent parts, from the process-local copy when warm."""
+
+    try:
+        local = _event_bundle_local()
+        key = _event_bundle_key(identity, event_id)
+        if local.holds(key):
+            cached = local.get_or_compute(key, lambda: None)  # type: ignore[arg-type]
+            if cached is not None:
+                return cached  # type: ignore[no-any-return]
+    except Exception:
+        local = None
+        key = ""
+    parts = ended_event_page(identity, event_id)
+    if parts is None:
+        parts = live_event_page(identity, event_id)
+    if local is not None and key:
+        try:
+            local.get_or_compute(key, lambda: parts)
+        except Exception:
+            pass
+    return parts
+
+
+def _event_warm_locally(identity: Any, event_id: str) -> bool:
+    """Whether the event render needs no stamp batch (bundle + chrome held)."""
+
+    try:
+        return _event_bundle_holds_locally(identity, event_id) and _site_chrome_holds_locally()
+    except Exception:
+        return False
+
+
 @_public_event_route
 def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse:
     from django.urls import reverse
@@ -861,10 +972,6 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
     from content.public_prefetch import prefetch_public_stamps
     from events.stream_location import effective_location
 
-    # Batch the catalogue stamps and site chrome before any shared read: the
-    # builders reuse this batch on a miss, and the render reuses it for the
-    # header instead of issuing its own round trips.
-    prefetch_public_stamps(event_detail=True)
     try:
         identity = resolve_public_id(event_id)
         redirect_path = redirect_for_supplied_slug(identity, slug)
@@ -877,12 +984,22 @@ def event_detail(request: HttpRequest, event_id: str, slug: str) -> HttpResponse
         return permanent_public_redirect(request, target=redirect_path)
     if not is_published(identity):
         raise Http404
+    # Warm in this worker (bundle + site chrome held locally): skip the stamp
+    # batch so a warm signed-in render pays no Redis round trip for stamps.
+    # Cold (bundle miss or chrome miss) batches stamps + chrome once before
+    # the shared read, as before: the builders reuse it on a miss and the
+    # render reuses it for the header.
+    if not _event_warm_locally(identity, event_id):
+        prefetch_public_stamps(event_detail=True)
     # Both lifecycle paths share their public composition across viewers. The
-    # builders batch catalogue stamps only when the composition needs a rebuild.
-    parts = ended_event_page(identity, event_id)
-    ended = parts is not None
-    if parts is None:
-        parts = live_event_page(identity, event_id)
+    # process-local copy serves warm renders with no shared read.
+    parts = _get_event_parts(identity, event_id)
+    try:
+        from events.lifecycle import has_ended as _has_ended
+
+        ended = bool(_has_ended(identity.start_datetime, identity.end_datetime))
+    except Exception:
+        ended = parts.get("event_state") == "past"
     event_state = parts["event_state"]
     signed_in = request.user.is_authenticated
     studio_url = ""
@@ -2790,8 +2907,13 @@ def _person_portrait_bytes(person: dict[str, Any]) -> bytes | None:
 
 @require_safe
 def person_detail(request: HttpRequest, slug: str) -> HttpResponse:
-    prefetch_public_stamps()
     from content.person_content import shared_person_view
+
+    # Warm in this worker (composed profile + site chrome held locally): skip
+    # the stamp batch so a page-cache miss is lookup + store (``<=2`` total)
+    # instead of lookup + stamps + shared + store.
+    if not _person_warm_locally(slug):
+        prefetch_public_stamps()
 
     found = shared_person_view(slug)
     if found is None:
