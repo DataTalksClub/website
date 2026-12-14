@@ -103,6 +103,21 @@ jobs:
           version="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA:0:7}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
+      # Every self-hosted runner on contabo-ci (website, relay, hub, aisl-*...)
+      # shares /home/gha-runner/.docker/config.json, which holds one ghcr.io
+      # login. Another repository's job logging in between our login and our
+      # push replaced the credential with a token scoped to that repository, and
+      # the push failed "unauthorized" (14 Dec 2026, 09:30-10:30 UTC, eight runs).
+      # A per-run Docker config keeps this job's login its own.
+      - name: Isolate this run's Docker credentials
+        if: steps.head.outputs.superseded != 'true'
+        run: |
+          set -euo pipefail
+          dir="${RUNNER_TEMP}/docker-config-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$dir"
+          chmod 700 "$dir"
+          echo "DOCKER_CONFIG=${dir}" >> "$GITHUB_ENV"
+
       - name: Log in to GHCR
         if: steps.head.outputs.superseded != 'true'
         env:
