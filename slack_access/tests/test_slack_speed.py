@@ -69,9 +69,8 @@ class SlackSpeedReviewTests(TestCase):
             Application.objects.create(user=_person(f"listed{index}"))
         self._review_queries()  # Warms per-process caches, like production workers.
         client = authenticated_studio_client(self.reviewer)
-        # 772b8f24 coalesced staff nav permission checks into 1 query (14 -> 11);
-        # use_studio_principal avoids re-querying _actor after @capability_required (11 -> 10).
-        with self.assertNumQueries(10):
+        # Studio reuses the authorization read in the sidebar and throttles session touches.
+        with self.assertNumQueries(7):
             response = client.get(reverse("studio:slack-review"))
         self.assertEqual(response.status_code, 200)
 
@@ -534,9 +533,11 @@ class SlackStudioGetSpeedTests(TransactionTestCase):
         )
         self.assertEqual(prev_response.status_code, 200)
         self.assertContains(prev_response, "UMROOT01")
-        prev_standby = [sql for alias, sql in _after_studio_auth(prev_routed) if alias == "standby"]
-        self.assertTrue(
-            any('"auth_permission"' in sql for sql in prev_standby),
+        prev_statements = _routed_orm_statements(prev_routed)
+        permission_reads = [alias for alias, sql in prev_statements if '"auth_permission"' in sql]
+        self.assertEqual(permission_reads, ["standby"], prev_routed.describe())
+        self.assertFalse(
+            any('"auth_permission"' in sql for _, sql in _after_studio_auth(prev_routed)),
             prev_routed.describe(),
         )
 
