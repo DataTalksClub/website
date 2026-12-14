@@ -16,13 +16,16 @@ from __future__ import annotations
 from typing import Any
 from unittest import mock
 
+from django.core.cache import caches
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
+from core import page_cache, shared_public_cache
 from core.page_cache import PAGE_CACHE_TABLE, force_sync_render, reset_page_cache_state
 from core.public_page_refresh import refresh_stale_pending
-from core.ttl_cache import clear_all_ttl_caches
+from core.ttl_cache import SharedTTLCache, clear_all_ttl_caches
 from courses.models import PeerReview, Project, ProjectSubmission, User
 from courses.models.project import PeerReviewState, ProjectVote
 from courses.views import site_project_gallery
@@ -211,3 +214,98 @@ class ProjectListPageCacheTests(ProjectListViewTestBase):
         self.assertEqual(rows[self.other_submission.pk].vote_count, 1)
         self.assertContains(pages[0], "csrfmiddlewaretoken")
         self.assertTrue(any(b'aria-label="Remove vote"' in page.content for page in pages))
+
+    def test_warm_miss_and_hit_stay_within_cache_and_sql_budgets(self) -> None:
+        class _CountingBackend:
+            def __init__(self, real: Any) -> None:
+                self.real = real
+                self.ops: list[tuple[str, int]] = []
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self.real, name)
+
+            def get(self, key: Any, *args: Any, **kwargs: Any) -> Any:
+                self.ops.append(("get", 1))
+                return self.real.get(key, *args, **kwargs)
+
+            def set(self, key: Any, value: Any, *args: Any, **kwargs: Any) -> Any:
+                self.ops.append(("set", 1))
+                return self.real.set(key, value, *args, **kwargs)
+
+            def get_many(self, keys: Any, *args: Any, **kwargs: Any) -> Any:
+                key_list = list(keys)
+                self.ops.append(("get_many", len(key_list)))
+                return self.real.get_many(key_list, *args, **kwargs)
+
+            def set_many(self, data: Any, *args: Any, **kwargs: Any) -> Any:
+                self.ops.append(("set_many", len(data)))
+                return self.real.set_many(data, *args, **kwargs)
+
+        for label, url in (
+            ("cohort_project_list", self.project_list_url()),
+            (
+                "project_list",
+                reverse(
+                    "project_list",
+                    kwargs={"course_slug": self.course.slug, "project_slug": self.project.slug},
+                ),
+            ),
+        ):
+            with self.subTest(route=label):
+                # Warm the shared scope, facets, max-score, and row tuples on page 1.
+                self.assertEqual(self.client.get(url).status_code, 200)
+                # Warm ?page=2 miss: 1 page-cache get_many + 1 shared get_many + 1 page-cache set.
+                anon_backend = _CountingBackend(page_cache._backend())
+                default_backend = _CountingBackend(caches["default"])
+                with (
+                    mock.patch.object(page_cache, "_backend", lambda b=anon_backend: b),
+                    mock.patch.object(shared_public_cache, "_backend", lambda b=anon_backend: b),
+                    mock.patch.object(
+                        SharedTTLCache, "_backend", staticmethod(lambda b=default_backend: b)
+                    ),
+                    CaptureQueriesContext(connection) as miss_queries,
+                ):
+                    miss = self.client.get(url + "?page=2")
+                self.assertEqual(miss.status_code, 200)
+                total_miss_ops = len(anon_backend.ops) + len(default_backend.ops)
+                self.assertLessEqual(
+                    total_miss_ops,
+                    3,
+                    f"anon={anon_backend.ops} default={default_backend.ops}",
+                )
+                miss_sql = [sql for sql in _app_queries(miss_queries) if "SAVEPOINT" not in sql]
+                self.assertLessEqual(len(miss_sql), 1, miss_sql)
+
+                # Warm ?page=2 hit: 1 page-cache get_many, 0 app SQL queries.
+                anon_hit = _CountingBackend(page_cache._backend())
+                default_hit = _CountingBackend(caches["default"])
+                with (
+                    mock.patch.object(page_cache, "_backend", lambda b=anon_hit: b),
+                    mock.patch.object(shared_public_cache, "_backend", lambda b=anon_hit: b),
+                    mock.patch.object(
+                        SharedTTLCache, "_backend", staticmethod(lambda b=default_hit: b)
+                    ),
+                    CaptureQueriesContext(connection) as hit_queries,
+                ):
+                    hit = self.client.get(url + "?page=2")
+                self.assertTrue(self._hit(hit))
+                self.assertEqual(hit.content, miss.content)
+                self.assertEqual(len(anon_hit.ops) + len(default_hit.ops), 1)
+                self.assertEqual(_app_queries(hit_queries), [])
+
+    def test_project_save_refreshes_cached_scope_and_title(self) -> None:
+        self._get()
+        self.assertTrue(self._hit(self._get()))
+
+        def rename_project() -> None:
+            self.project.title = "Renamed Project Title"
+            self.project.save(update_fields=["title"])
+
+        self._committed(rename_project)
+
+        after = self._get()
+        self.assertEqual(after.headers.get("X-Page-Cache"), "STALE")
+        self.assertEqual(refresh_stale_pending().refreshed, 1)
+        refreshed = self._get()
+        self.assertTrue(self._hit(refreshed))
+        self.assertContains(refreshed, "Renamed Project Title")

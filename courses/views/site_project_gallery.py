@@ -4,10 +4,12 @@ import json
 import logging
 import pickle
 import sys
+import threading
 import zlib
 from array import array
+from collections import OrderedDict
 from collections.abc import Callable
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 from urllib.parse import unquote, urlencode, urlsplit
 
 from community_base.coursework.project_criteria import max_points
@@ -19,7 +21,7 @@ from django.shortcuts import get_object_or_404, render
 from django.urls import NoReverseMatch, reverse
 from django.views.decorators.http import require_http_methods
 
-from core import shared_public_cache
+from core import shared_public_cache, ttl_cache
 from core.access_log_context import PAGE_CACHE_ENVIRON_KEY
 from core.breadcrumbs import trail
 from core.middleware import apply_private_no_store
@@ -32,6 +34,7 @@ from core.page_cache import (
 from core.request_cache import current_memo
 from core.request_phases import note_shared_value
 from core.shared_public_cache import prefetch_shared_public_many, shared_public_value
+from core.ttl_cache import SharedTTLCache
 from courses.models.cohort import Cohort, Course
 from courses.models.project import (
     UNAVAILABLE_REPO_STATUSES,
@@ -90,6 +93,153 @@ _MAX_SCORES_NAME = "project-max-scores"
 _PAGE_NAME = "project-gallery-page"
 _PKS_NAME = "project-gallery-pks"
 _SITE_ROWS_NAME = "project-gallery-site-rows"
+_PROJECT_LIST_SCOPE_CACHE: SharedTTLCache[tuple[str, str, str], tuple[Any, Any, Any]] = (
+    SharedTTLCache(
+        "courses.project_list_scope",
+        ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
+        invalidated_by_labels=frozenset({"courses.course", "courses.cohort", "courses.project"}),
+    )
+)
+_PROJECT_LIST_FACETS_CACHE: SharedTTLCache[str, list[dict[str, str]]] = SharedTTLCache(
+    "courses.project_list_facets",
+    ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
+    invalidated_by_labels=frozenset({"courses.course", "courses.cohort", "courses.project"}),
+)
+_PROJECT_LIST_MAX_SCORE_CACHE: SharedTTLCache[int, int | None] = SharedTTLCache(
+    "courses.project_list_max_score",
+    ttl_seconds=GALLERY_INDEX_TTL_SECONDS,
+    invalidated_by_labels=frozenset(
+        {
+            "courses.project",
+            "courses.projectcriteriaset",
+            "courses.projectcriteriaassignment",
+            "courses.reviewcriteria",
+        }
+    ),
+)
+_PROJECT_LIST_SCOPE_META_MAX = 512
+_PROJECT_LIST_SCOPE_META: OrderedDict[tuple[str, str, str], tuple[int, str, str]] = OrderedDict()
+_PROJECT_LIST_SCOPE_META_LOCK = threading.Lock()
+
+
+def _scope_meta_key(
+    course_slug: str | None, cohort_identifier: str | int | None, project_slug: str | None
+) -> tuple[str, str, str]:
+    return (
+        course_slug or "",
+        "" if cohort_identifier is None else str(cohort_identifier),
+        project_slug or "",
+    )
+
+
+def _remember_project_scope_meta(
+    course_slug: str | None,
+    cohort_identifier: str | int | None,
+    project_slug: str | None,
+    project_pk: int,
+    project_state: str,
+    family_slug: str,
+) -> None:
+    key = _scope_meta_key(course_slug, cohort_identifier, project_slug)
+    value = (project_pk, project_state, family_slug)
+    with _PROJECT_LIST_SCOPE_META_LOCK:
+        _PROJECT_LIST_SCOPE_META[key] = value
+        _PROJECT_LIST_SCOPE_META.move_to_end(key)
+        while len(_PROJECT_LIST_SCOPE_META) > _PROJECT_LIST_SCOPE_META_MAX:
+            _PROJECT_LIST_SCOPE_META.popitem(last=False)
+
+
+def _project_scope_meta_hint(
+    course_slug: str | None, cohort_identifier: str | int | None, project_slug: str | None
+) -> tuple[int, str, str] | None:
+    key = _scope_meta_key(course_slug, cohort_identifier, project_slug)
+    with _PROJECT_LIST_SCOPE_META_LOCK:
+        value = _PROJECT_LIST_SCOPE_META.get(key)
+        if value is not None:
+            _PROJECT_LIST_SCOPE_META.move_to_end(key)
+        return value
+
+
+def _prefetch_project_list(
+    request,
+    course_slug: str | None,
+    cohort_identifier: str | int | None,
+    project_slug: str | None,
+) -> None:
+    """Fetch an assignment list's shared values and (when hinted) row tuples in one ``get_many``."""
+
+    memo = current_memo()
+    if memo is None:
+        return
+    from courses.versioned_cache import _PREFETCH_VERSIONED_MEMO_KEY
+
+    hint = _project_scope_meta_hint(course_slug, cohort_identifier, project_slug)
+    facets_course = (
+        course_slug
+        if (cohort_identifier is not None and course_slug)
+        else (hint[2] if hint is not None else "")
+    )
+    entries: list[tuple[SharedTTLCache[Any, Any], Any]] = [
+        (_PROJECT_LIST_SCOPE_CACHE, _scope_meta_key(course_slug, cohort_identifier, project_slug)),
+    ]
+    if facets_course:
+        entries.append((_PROJECT_LIST_FACETS_CACHE, facets_course))
+    if hint is not None and hint[1] == ProjectState.COMPLETED.value:
+        entries.append((_PROJECT_LIST_MAX_SCORE_CACHE, hint[0]))
+
+    ordered_keys: list[str] = []
+    seen_keys: set[str] = set()
+    pairs: list[tuple[str, str]] = []
+    already_held = memo.get(ttl_cache._PREFETCH_MEMO_KEY)
+    held_pairs = already_held if isinstance(already_held, dict) else {}
+    for cache_obj, cache_key in entries:
+        gen_key = cache_obj._generation_key()
+        entry_key = cache_obj._entry_key(cache_key)
+        pair = (gen_key, entry_key)
+        if pair in held_pairs:
+            continue
+        pairs.append(pair)
+        for k in pair:
+            if k not in seen_keys:
+                seen_keys.add(k)
+                ordered_keys.append(k)
+
+    versioned_triple: tuple[str, str, str] | None = None
+    if not request.user.is_authenticated and hint is not None:
+        hint_pk, hint_state, _ = hint
+        gen_key = PROJECT_LIST_ROWS_CACHE._generation_key()
+        ver_key = PROJECT_LIST_ROWS_CACHE._version_key(hint_pk)
+        entry_key = PROJECT_LIST_ROWS_CACHE._entry_key((hint_pk, hint_state, "tuples"))
+        already_versioned = memo.get(_PREFETCH_VERSIONED_MEMO_KEY)
+        if not (
+            isinstance(already_versioned, dict)
+            and (gen_key, ver_key, entry_key) in already_versioned
+        ):
+            versioned_triple = (gen_key, ver_key, entry_key)
+            for v_key in versioned_triple:
+                if v_key not in seen_keys:
+                    seen_keys.add(v_key)
+                    ordered_keys.append(v_key)
+
+    if not ordered_keys:
+        return
+    try:
+        found = SharedTTLCache._backend().get_many(ordered_keys)
+    except Exception:
+        return
+
+    found_dict = found if isinstance(found, dict) else {}
+    if pairs:
+        held = memo.setdefault(ttl_cache._PREFETCH_MEMO_KEY, {})
+        for gen_key, entry_key in pairs:
+            held[(gen_key, entry_key)] = {
+                name: found_dict[name] for name in (gen_key, entry_key) if name in found_dict
+            }
+    if versioned_triple is not None:
+        held_versioned = memo.setdefault(_PREFETCH_VERSIONED_MEMO_KEY, {})
+        held_versioned[versioned_triple] = {
+            name: found_dict[name] for name in versioned_triple if name in found_dict
+        }
 
 
 class ProjectGalleryFilters(forms.Form):
@@ -622,7 +772,13 @@ def repo_unavailable(submission, enrichment: ProjectRepoEnrichment | None) -> bo
 
 
 def decorate_gallery_rows(
-    submissions, family=None, cohort=None, project=None, *, prefetch_max_scores: bool = True
+    submissions,
+    family=None,
+    cohort=None,
+    project=None,
+    *,
+    prefetch_max_scores: bool = True,
+    max_scores: dict[int, int | None] | None = None,
 ):
     slugs: dict[str, ProjectRepoEnrichment | None] = {}
     # One shared read for every row's score label, not one per assignment:
@@ -635,16 +791,20 @@ def decorate_gallery_rows(
         for submission in submissions
     )
     # The site gallery primes this value in the selection's explicit batch
-    # (``_prefetch_gallery_selection``); an assignment's own list and the
-    # family page's gallery band keep the manifest default.
-    max_scores: dict[int, int | None] = (
-        dict(assignment_max_scores(prefetch=prefetch_max_scores)) if wants_labels else {}
-    )
+    # (``_prefetch_gallery_selection``); an assignment's own list passes its
+    # project-scoped score when already prefetched; the family page keeps the
+    # manifest default.
+    if max_scores is None:
+        resolved_max_scores: dict[int, int | None] = (
+            dict(assignment_max_scores(prefetch=prefetch_max_scores)) if wants_labels else {}
+        )
+    else:
+        resolved_max_scores = max_scores
     for submission in submissions:
         submission.cohort = cohort or submission.project.course
         submission.family = family or submission.cohort.course
         submission.assignment = project or submission.project
-        submission.score_label = _score_label(submission, max_scores)
+        submission.score_label = _score_label(submission, resolved_max_scores)
         submission.repository_label, submission.repository_url = _repository_identity(
             submission.github_link
         )
@@ -1483,17 +1643,25 @@ def project_gallery_view(
 
     if request.method == "POST":
         family, cohort, project = _scope_objects(course_slug, cohort_identifier, project_slug)
-    else:
-        # Public rows; a 404 raises out of the builder and is never stored.
-        family, cohort, project = shared_public_value(
-            "project-list-scope",
-            lambda: _project_scope_objects(course_slug, cohort_identifier, project_slug),
-            parts=(course_slug or "", cohort_identifier or "", project_slug or ""),
-        )
-    if request.method == "POST":
         if project is None:
             raise ValueError("Only an assignment-scoped gallery accepts votes")
         return project_vote_response(request, cohort, project)
+
+    _prefetch_project_list(request, course_slug, cohort_identifier, project_slug)
+    # Public rows; a 404 raises out of the builder and is never stored.
+    family, cohort, project = _PROJECT_LIST_SCOPE_CACHE.get_or_compute(
+        _scope_meta_key(course_slug, cohort_identifier, project_slug),
+        lambda: _project_scope_objects(course_slug, cohort_identifier, project_slug),
+    )
+    if project is not None and family is not None:
+        _remember_project_scope_meta(
+            course_slug,
+            cohort_identifier,
+            project_slug,
+            project.pk,
+            project.state,
+            family.slug,
+        )
     if cohort is not None:
         request._resolved_cohort = cohort  # type: ignore[attr-defined]
     # A nearest-page variant is never stored (``_shared_cache_policy``).
@@ -1567,13 +1735,11 @@ def _render_gallery(
         ]
     else:
         facet_rows = list(
-            shared_public_value(
-                "project-gallery-facets",
+            _PROJECT_LIST_FACETS_CACHE.get_or_compute(
+                selected_course or "",
                 lambda: _choice_rows(
                     choice_submissions().filter(project__course__course__slug=selected_course)
                 ),
-                parts=("course", selected_course or ""),
-                ttl=GALLERY_INDEX_TTL_SECONDS,
             )
         )
     picked_family = index.family if index is not None else None
@@ -1668,7 +1834,25 @@ def _render_gallery(
     if project is not None:
         # Only the requested page's rows (25), never the whole assignment; the
         # non-assignment page's rows arrive decorated from the shared cache.
-        decorate_gallery_rows(submissions_page.object_list, family, cohort, project)
+        project_max: dict[int, int | None] | None = None
+        if project.results_final and any(
+            submission.project_score > 0 for submission in submissions_page.object_list
+        ):
+            project_max = {
+                project.pk: _PROJECT_LIST_MAX_SCORE_CACHE.get_or_compute(
+                    project.pk,
+                    lambda: _assignment_max_score(project),
+                )
+            }
+        else:
+            project_max = {}
+        decorate_gallery_rows(
+            submissions_page.object_list,
+            family,
+            cohort,
+            project,
+            max_scores=project_max,
+        )
     picked_values = filters.cleaned_data if filters.is_valid() else {}
     scope_path = reverse("all_projects")
     # A page link carries what the reader picked on this page.
