@@ -445,8 +445,8 @@
       border-radius: var(--radius-card);
       display: grid;
       gap: 0.15rem;
-      margin-bottom: var(--space-3);
-      padding: var(--space-3);
+      margin-bottom: var(--space-2);
+      padding: var(--space-2);
     }
 
     .gallery-table .gallery-submission-row:last-child {
@@ -459,7 +459,15 @@
       gap: var(--space-3);
       grid-template-columns: minmax(5.25rem, 0.35fr) minmax(0, 1fr);
       min-width: 0;
-      padding: var(--space-2) 0;
+      padding: var(--space-1) 0;
+    }
+
+    /* Phone cards pack tighter (Neon P2#5): the repo title keeps a 44px
+       tap target while the meta rows lose their air. */
+    .gallery-table a.repo-title {
+      align-items: center;
+      display: inline-flex;
+      min-height: 2.75rem;
     }
 
     .gallery-table .gallery-submission-row > td::before {

@@ -67,9 +67,13 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "academy/templates/academy/_styles.html": 8,
     "accounts/templates/account/_auth_card_styles.html": 1,
     "accounts/templates/account/_entrance_styles.html": 3,
-    "core/static/core/css/course-family.css": 5,
+    # Mobile audit ad47e827 (2026-12-14): the schedule title link takes the
+    # same 44px tap-target block the family edition-row title link wears.
+    "core/static/core/css/course-family.css": 6,
     "core/static/core/css/course-registration.css": 4,
-    "core/static/core/css/design-system.css": 35,
+    # Mobile audit ad47e827 (2026-12-14): section-footer links and the
+    # schedule title link join the shared 44px inline-flex tap-target block.
+    "core/static/core/css/design-system.css": 37,
     "core/static/core/css/embedded-homework.css": 4,
     "core/static/core/css/event-art.css": 1,
     "core/static/core/css/graph.css": 2,
@@ -85,7 +89,9 @@ DUPLICATE_BLOCKS: dict[str, int] = {
     "courses/templates/courses/_lesson_video_styles.html": 1,
     "courses/templates/courses/_module_rail_styles.html": 12,
     "courses/templates/courses/_submission_page.html": 3,
-    "courses/templates/courses/course.html": 3,
+    # Mobile audit ad47e827 (2026-12-14): course landing secondary links
+    # join the shared 44px inline-flex tap-target block.
+    "courses/templates/courses/course.html": 4,
     "courses/templates/courses/course_list.html": 2,
     "courses/templates/courses/dashboard.html": 8,
     "courses/templates/courses/enrollment.html": 3,
@@ -146,7 +152,9 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     "course-download.css": (640, 320),
     # The signup form rules moved to design-system.css (2026-12-09).
     # Tighten .registration-count + .registration-state hero spacing (2026-12-11).
-    "course-registration.css": (5600, 1440),
+    # Owner t4431u dc52b337 registered-state rules (budget not updated there;
+    # measured 5627 B / 1441 B gz).
+    "course-registration.css": (5650, 1450),
     # The cohort "Invite friends" page (intake 8c371ed0); its redesign with the
     # milestone track, grouped rewards and the separate invite leaderboard page
     # (2026-12-09: +1229 B minified, +235 B gzipped).
@@ -184,7 +192,15 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # moved here out of course.html, homework.html, projects/_base.html and
     # _submission_page.html so module, lesson and course landing schedules
     # share them too (intake a16729d4, #731: +530 B minified, +127 B gzipped).
-    "design-system.css": (86_600, 16_450),
+    # Mobile audit ad47e827 (Neon P1#2-P1#4, P2#5-P2#6, P3#9, 2026-12-14):
+    # consent banner below the nav drawer + drawer scrim, ghosted mobile
+    # navbar auth pill (one green primary per viewport), 44px brand /
+    # breadcrumb / schedule / footer / section-link targets, tighter phone
+    # schedule density, full-width phone hero CTAs, merged pagination-step
+    # rule covering the disabled marker.  Owner t4431u dc52b337 adds
+    # .cta-status + catalogue flex-facts above (+382 B); this change nets
+    # -25 B on top (measured 87757 B / 16542 B gz).
+    "design-system.css": (87_800, 16_600),
     # Module homework page and anchored lesson questions (embedded homework).
     # Inline subpart cards + review list (ed4a247d: 4287 B minified / 1131 B gz).
     "embedded-homework.css": (4400, 1200),

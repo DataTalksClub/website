@@ -337,10 +337,13 @@
 
       /* The separator rides the end of each fact, spaced on both sides
          (" · "), so a wrapped line never starts with a dot; its empty
-         alternative keeps it out of speech. */
+         alternative keeps it out of speech.  Facts are flex items with
+         column-gap, so the gap after the dot comes from the row (owner
+         t4431u dc52b337; the Neon P2#6 "·Next" finding is fixed there). */
       .catalog-card-facts span:not(:last-child)::after {
         content: "·" / "";
         margin-inline-start: 0.45em;
+      }
       }
 
       /* Phone: compact rows, the drawing beside the words. */

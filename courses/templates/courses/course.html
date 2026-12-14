@@ -234,6 +234,32 @@
         gap: var(--space-2);
       }
 
+      /* Course landing secondary links keep the 44px floor (Neon P1#4). */
+      .course-links a {
+        align-items: center;
+        display: inline-flex;
+        min-height: 2.75rem;
+      }
+
+      /* Other editions: 4+ year pills already fill a 360px row, and 5-6
+         cohorts wrap orphans onto a second row.  On a phone they flow into
+         as many balanced columns as fit, so every row stays full (Neon P2#7). */
+      @media (max-width: 47.99rem) {
+        .course-editions {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(4.5rem, 1fr));
+        }
+
+        .course-editions > li {
+          min-width: 0;
+        }
+
+        .course-editions .filter-pill {
+          justify-content: center;
+          width: 100%;
+        }
+      }
+
       .course-faq-line {
         color: var(--body-text);
         font-size: 0.94rem;
@@ -241,8 +267,11 @@
       }
 
       .course-faq-line .band-link {
+        align-items: center;
+        display: inline-flex;
         font-weight: 600;
         margin-left: var(--space-2);
+        min-height: 2.75rem;
       }
 
       .course-fineprint {
@@ -265,13 +294,23 @@
          more, where three wrapped rows of pills only buried the modules.  The
          gutter is paid in padding and taken back with the same negative margin,
          so the first pill rests on the content edge with room for its focus
-         ring, and scroll-padding keeps the snap there. */
+         ring, and scroll-padding keeps the snap there.  A soft fade on the
+         row's trailing edge marks it scrollable where a cut pill alone is
+         ambiguous (Neon P1#1): the mask rides a plain block wrapper, because
+         this Chromium build does not paint masks on the flex scroller itself
+         (verified with element screenshots), and the scroller keeps its own
+         padding and snap inside. */
       @media (max-width: 47.99rem) {
+        .cohort-tabs-cue {
+          margin-inline: calc(var(--space-2) * -1);
+          padding: var(--space-2);
+          -webkit-mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+          mask-image: linear-gradient(to right, #000 88%, transparent 100%);
+        }
+
         .cohort-tabs {
           flex-wrap: nowrap;
-          margin-inline: calc(var(--space-2) * -1);
           overflow-x: auto;
-          padding: var(--space-2);
           scroll-padding-inline: var(--space-2);
           scroll-snap-type: x proximity;
           scrollbar-width: none;
@@ -425,6 +464,7 @@
         never an empty one.
       {% endcomment %}
       {% if not is_self_paced_cohort or is_authenticated and has_enrollment or is_authenticated and has_registration or is_authenticated and certificate_url %}
+      <div class="cohort-tabs-cue">
       <nav class="cohort-tabs" aria-label="Cohort navigation">
         {% comment %}
           A self-paced edition has no cohort of its own: no leaderboard,
@@ -447,6 +487,7 @@
           <a class="filter-pill interactive-lift" href="{{ certificate_url|certificate_page }}">Your certificate</a>
         {% endif %}
       </nav>
+      </div>
       {% endif %}
       {% include "courses/_cohort_setup.html" %}
           {% comment %}
