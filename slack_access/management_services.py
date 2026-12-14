@@ -341,8 +341,16 @@ def review_application(payload, *, context: ServiceContext):
 
     @transaction.atomic
     def effect():
-        services._lock()
-        application = Application.objects.select_for_update().filter(public_id=identifier).first()
+        # The row lock below serializes concurrent reviews of this
+        # application, so the 404/409 fast path keeps its mapping. The graph
+        # lock is taken once, authoritatively, inside services.review before
+        # any write; taking it here too cost a primary round trip per review.
+        application = (
+            Application.objects.select_for_update()
+            .select_related("sponsor")
+            .filter(public_id=identifier)
+            .first()
+        )
         if application is None:
             raise SlackManagementError(404, "not_found", "The application was not found.")
         if application.state != Application.State.PENDING:
@@ -350,6 +358,9 @@ def review_application(payload, *, context: ServiceContext):
         reviewed = services.review(
             actor, application.pk, approve=action == "approve", reason=payload.get("reason", "")
         )
+        # services.review rereads the row without its sponsor; reuse the
+        # sponsor joined above (same lock-held row) so _summary skips a reload.
+        reviewed.sponsor = application.sponsor
         return {"application": _summary(reviewed)}
 
     return _command("slack.applications.review", payload, context, actor, effect)
