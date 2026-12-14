@@ -24,6 +24,16 @@ trip to the primary (intake 5ab8e48c: about half of the signed-in
 each).  The standby is usually caught up within a few ms.  A cookie value of
 ``"1"`` (no position known, or a non-PostgreSQL database) pins as before.
 
+Asking once still costs one standby round trip per page view in the burst
+after a write, and the burst usually re-shows the same position (intake
+61a4d1af: about half of signed-in ``/courses/<slug>`` renders arrive
+pinned).  So the first request that verifies a pin stores it in a second
+short-lived cookie (``_dtc_rwv``); a later request whose pin is at or below
+the stored mark skips the poll and reads from the standby at once.  Standby
+replay positions never move backwards on one host, so the verifying poll
+already proved the write visible; a newer write still polls once, and a
+poll that answers False leaves the mark alone (fail closed).
+
 A few ``POST`` routes (``DB_REPLICA_UNTIL_WRITE_URL_NAMES``) read from the
 standby until their first write, like a ``GET`` (intake df83d0ef): the
 homework step save reads the session, user, homework, submission and draft
@@ -65,6 +75,37 @@ _LSN_RE = re.compile(r"[0-9A-F]{1,8}/[0-9A-F]{1,8}")
 _COURSE_FAMILY_REPLAY_GRACE_SECONDS = 0.15
 #: Interval between replay checks inside the one waiting standby statement.
 _REPLAY_POLL_SECONDS = 0.005
+
+#: The highest WAL position this worker has already seen the standby replay
+#: (intake 61a4d1af).  A pinned safe GET polls the standby once per fresh
+#: LSN; every later request carrying the same (or an older) pin skips the
+#: poll instead of paying one standby round trip per page view -- about half
+#: of signed-in ``/courses/<slug>`` renders arrive pinned, almost all of them
+#: re-showing an LSN an earlier request on this worker already verified.
+#: Standby replay positions never move backwards on one host, so a skipped
+#: poll reads exactly what the verifying poll proved was there.  A poll that
+#: answers False simply does not advance the mark (fail closed); workers
+#: restart on every deploy, which bounds its life.  Tests reset it via
+#: :func:`reset_verified_replay_lsn`.
+_VERIFIED_REPLAY_LSN: int | None = None
+
+
+def _parse_lsn(value: str) -> int | None:
+    """The WAL position as one integer, or ``None`` when it is not an LSN."""
+
+    try:
+        high, low = value.upper().replace("-", "/").split("/")
+        return (int(high, 16) << 32) | int(low, 16)
+    except (ValueError, AttributeError):
+        return None
+
+
+def reset_verified_replay_lsn() -> None:
+    """Forget the worker's verified replay position (tests only)."""
+
+    global _VERIFIED_REPLAY_LSN
+    _VERIFIED_REPLAY_LSN = None
+
 
 logger = logging.getLogger(__name__)
 
@@ -275,13 +316,23 @@ def replica_has_replayed(lsn: str, *, wait_seconds: float = 0) -> bool:
     """Whether the standby has replayed the primary up to ``lsn``.
 
     One query on the local standby; with ``wait_seconds`` that one query
-    polls until replay catches up or the wait runs out.  Any doubt (bad
-    value, not a standby, error) answers ``False`` so the request stays on
-    the primary.
+    polls until replay catches up or the wait runs out.  A position this
+    worker already verified (``_VERIFIED_REPLAY_LSN``) answers at once with
+    no query: replay never moves backwards, so the earlier poll already
+    proved it.  Any doubt (bad value, not a standby, error) answers
+    ``False`` so the request stays on the primary.
     """
 
     if not _LSN_RE.fullmatch(lsn) or not _postgres("replica"):
         return False
+    global _VERIFIED_REPLAY_LSN
+    position = _parse_lsn(lsn)
+    if (
+        position is not None
+        and _VERIFIED_REPLAY_LSN is not None
+        and position <= _VERIFIED_REPLAY_LSN
+    ):
+        return True
     try:
         with connections["replica"].cursor() as cursor:
             if wait_seconds:
@@ -307,7 +358,14 @@ def replica_has_replayed(lsn: str, *, wait_seconds: float = 0) -> bool:
     except Exception:
         logger.warning("read-your-own-writes: standby replay position unavailable", exc_info=True)
         return False
-    return bool(row and row[0])
+    replayed = bool(row and row[0])
+    if (
+        replayed
+        and position is not None
+        and (_VERIFIED_REPLAY_LSN is None or position > _VERIFIED_REPLAY_LSN)
+    ):
+        _VERIFIED_REPLAY_LSN = position
+    return replayed
 
 
 #: How long a header write waits for the standby before giving up on it.
@@ -338,16 +396,64 @@ def _cookie_value(lsn: str | None) -> str:
     return lsn.replace("/", "-") if lsn else _PLAIN_PIN
 
 
+#: The browser's highest WAL position this browser already saw replayed.
+#: The pin cookie (``_dtc_rw``) lives 5 s; a burst of page views after one
+#: write carries the same pin, and without this every one of them would pay
+#: the standby replay poll.  The first request that verifies the pin stores
+#: it here for a minute, and every later request carrying a pin at or below
+#: it skips the poll: replay positions never move backwards on one standby,
+#: so the verifying poll already proved the write visible.  A newer write
+#: (a higher pin) still polls once, and a poll that answers False leaves
+#: this alone (fail closed).  Intake 61a4d1af: about half of signed-in
+#: ``/courses/<slug>`` renders arrive pinned, and the poll is the steady
+#: fourth standby statement on them.
+_VERIFIED_COOKIE = "_dtc_rwv"
+_VERIFIED_COOKIE_MAX_AGE_SECONDS = 60
+
+
+def _verified_lsn_from_request(request: HttpRequest) -> int | None:
+    """The browser's highest verified WAL position, or ``None``."""
+
+    raw = request.COOKIES.get(_VERIFIED_COOKIE)
+    if not raw:
+        return None
+    return _parse_lsn(raw)
+
+
+def _pin_lsn(request: HttpRequest) -> str | None:
+    """The request's read-your-writes position, or ``None`` when there is none."""
+
+    cookie = request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE)
+    if not cookie or cookie == _PLAIN_PIN:
+        return None
+    lsn = cookie.upper().replace("-", "/")
+    return lsn if _LSN_RE.fullmatch(lsn) else None
+
+
 def _pinned_to_primary(request: HttpRequest) -> bool:
     cookie = request.COOKIES.get(READ_YOUR_OWN_WRITES_COOKIE)
     if not cookie:
         return False
     if cookie == _PLAIN_PIN:
         return True
-    lsn = cookie.upper().replace("-", "/")
+    lsn = _pin_lsn(request)
+    if lsn is None:
+        # Not a position at all: the standby check would reject it and the
+        # request would stay on the primary, as before.
+        return not replica_has_replayed(cookie.upper().replace("-", "/"))
+    position = _parse_lsn(lsn)
+    verified = _verified_lsn_from_request(request)
     if (
-        _LSN_RE.fullmatch(lsn)
+        position is not None
+        and verified is not None
+        and position <= verified
         and request.method in _SAFE_METHODS
+        and settings.SESSION_COOKIE_NAME in request.COOKIES
+    ):
+        # This browser already saw the standby replay this far: no poll.
+        return False
+    if (
+        request.method in _SAFE_METHODS
         and settings.SESSION_COOKIE_NAME in request.COOKIES
         and request.path_info.startswith("/courses/")
     ):
@@ -376,6 +482,36 @@ def _reads_replica_until_write(request: HttpRequest) -> bool:
     # A namespaced entry (``onboarding:confirm``) matches only its own app's
     # route, so another app's ``confirm`` keeps reading the primary.
     return match.url_name in url_names or match.view_name in url_names
+
+
+def _remember_verified_replay(request: HttpRequest, response: HttpResponse) -> None:
+    """Store the pin this request verified as replayed, for the next ones.
+
+    Called when the request read from the standby despite carrying a pin:
+    either the standby poll just proved it replayed, or an earlier poll
+    (this browser's verified cookie) already had.  The next request with a
+    pin at or below it skips the poll.  Takes the higher of the pin and the
+    stored mark so a newer verification is never clobbered by an older one.
+    """
+
+    lsn = _pin_lsn(request)
+    if lsn is None:
+        return
+    position = _parse_lsn(lsn)
+    if position is None:
+        return
+    verified = _verified_lsn_from_request(request)
+    if verified is not None and verified > position:
+        position = verified
+    response.set_cookie(
+        _VERIFIED_COOKIE,
+        _cookie_value(f"{position >> 32:X}/{position & 0xFFFFFFFF:X}"),
+        max_age=_VERIFIED_COOKIE_MAX_AGE_SECONDS,
+        httponly=True,
+        samesite="Lax",
+        path="/",
+        secure=request.is_secure(),
+    )
 
 
 class ReadReplicaMiddleware:
@@ -424,4 +560,6 @@ class ReadReplicaMiddleware:
                 path="/",
                 secure=request.is_secure(),
             )
+        elif not pinned and replica_eligible:
+            _remember_verified_replay(request, response)
         return response

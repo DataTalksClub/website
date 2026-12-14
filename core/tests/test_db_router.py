@@ -50,6 +50,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
     def setUp(self) -> None:
         self.factory = RequestFactory()
         self.router = PrimaryReplicaRouter()
+        db_router.reset_verified_replay_lsn()
 
     def test_outside_request_defaults_to_primary(self) -> None:
         with override_settings(DATABASES=_databases_with_replica()):
@@ -529,12 +530,17 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
             cursor.fetchone.return_value = (True,)
             self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            # A verified position is answered without another standby round
+            # trip (intake 61a4d1af); use fresh positions below so each case
+            # below exercises the standby itself.
+            self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            self.assertEqual(cursor.execute.call_count, 1)
             cursor.fetchone.return_value = (None,)  # not a standby
-            self.assertFalse(db_router.replica_has_replayed("16/B374D848"))
+            self.assertFalse(db_router.replica_has_replayed("16/B374D849"))
             cursor.execute.side_effect = RuntimeError("standby down")
-            self.assertFalse(db_router.replica_has_replayed("16/B374D848"))
+            self.assertFalse(db_router.replica_has_replayed("16/B374D84A"))
         fake.__getitem__.assert_called_with("replica")
-        self.assertEqual(cursor.execute.call_args.args[1], ["16/B374D848"])
+        self.assertEqual(cursor.execute.call_args.args[1], ["16/B374D84A"])
 
     def test_waiting_replica_check_polls_in_one_standby_statement(self) -> None:
         # Production replay lag (intake 61a4d1af): p50 9 ms, p95 104 ms.  The
@@ -562,6 +568,217 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             ["16/B374D848", "16/B374D848", db_router._REPLAY_POLL_SECONDS, 30],
         )
         self.assertGreaterEqual(db_router._COURSE_FAMILY_REPLAY_GRACE_SECONDS, 0.105)
+
+    def test_verified_position_skips_the_repeat_standby_poll(self) -> None:
+        # Intake 61a4d1af: about half of signed-in course-family renders
+        # arrive pinned, almost all re-showing an LSN an earlier request on
+        # the worker already verified.  The repeat poll is pure overhead --
+        # replay never moves backwards -- so only the first request per fresh
+        # LSN pays the standby round trip.
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            self.assertTrue(
+                db_router.replica_has_replayed(
+                    "16/B374D848", wait_seconds=db_router._COURSE_FAMILY_REPLAY_GRACE_SECONDS
+                )
+            )
+            # An older pin is covered by the same verification.
+            self.assertTrue(db_router.replica_has_replayed("16/B374D840"))
+            self.assertEqual(cursor.execute.call_count, 1)
+            # A newer write still polls, and advances the mark.
+            cursor.fetchone.return_value = (True,)
+            self.assertTrue(db_router.replica_has_replayed("16/B374D849"))
+            self.assertEqual(cursor.execute.call_count, 2)
+            self.assertTrue(db_router.replica_has_replayed("16/B374D849"))
+            self.assertEqual(cursor.execute.call_count, 2)
+
+    def test_failed_poll_does_not_verify_the_position(self) -> None:
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (False,)  # standby still lagging
+            self.assertFalse(db_router.replica_has_replayed("16/B374D848"))
+            cursor.fetchone.return_value = (True,)
+            self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            # The False answer verified nothing, so the True answer polled.
+            self.assertEqual(cursor.execute.call_count, 2)
+
+    def test_reset_verified_replay_lsn_forgets_the_position(self) -> None:
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            db_router.reset_verified_replay_lsn()
+            self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            self.assertEqual(cursor.execute.call_count, 2)
+
+    def test_verified_position_unpins_the_next_request_without_a_query(self) -> None:
+        # Read-your-writes without the per-view poll: the first pinned
+        # request verifies the standby, the next one carrying the same pin
+        # goes straight to the replica.
+        from django.conf import settings as django_settings
+
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            self.assertTrue(db_router.replica_has_replayed("16/B374D848"))
+            request = self.factory.get(
+                "/courses/llm-zoomcamp",
+                HTTP_COOKIE=(
+                    f"{django_settings.SESSION_COOKIE_NAME}=abc;"
+                    f" {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848"
+                ),
+            )
+            executes = cursor.execute.call_count
+            self.assertFalse(db_router._pinned_to_primary(request))
+            self.assertEqual(cursor.execute.call_count, executes)
+
+    def test_verified_cookie_covers_the_pin_without_a_standby_query(self) -> None:
+        from django.conf import settings as django_settings
+
+        session_cookie = f"{django_settings.SESSION_COOKIE_NAME}=abc"
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            request = self.factory.get(
+                "/courses/llm-zoomcamp",
+                HTTP_COOKIE=(
+                    f"{session_cookie}; {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848;"
+                    f" {db_router._VERIFIED_COOKIE}=16-B374D848"
+                ),
+            )
+            self.assertFalse(db_router._pinned_to_primary(request))
+            cursor.execute.assert_not_called()
+            # An older pin is covered by the same mark.
+            request = self.factory.get(
+                "/courses/llm-zoomcamp",
+                HTTP_COOKIE=(
+                    f"{session_cookie}; {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D840;"
+                    f" {db_router._VERIFIED_COOKIE}=16-B374D848"
+                ),
+            )
+            self.assertFalse(db_router._pinned_to_primary(request))
+            cursor.execute.assert_not_called()
+
+    def test_verified_cookie_below_the_pin_still_polls(self) -> None:
+        from django.conf import settings as django_settings
+
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            request = self.factory.get(
+                "/courses/llm-zoomcamp",
+                HTTP_COOKIE=(
+                    f"{django_settings.SESSION_COOKIE_NAME}=abc;"
+                    f" {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D849;"
+                    f" {db_router._VERIFIED_COOKIE}=16-B374D848"
+                ),
+            )
+            self.assertFalse(db_router._pinned_to_primary(request))
+            self.assertEqual(cursor.execute.call_count, 1)
+            # ... and the newer verification is remembered.
+            self.assertEqual(db_router._VERIFIED_REPLAY_LSN, 0x16B374D849)
+
+    def test_malformed_verified_cookie_is_ignored(self) -> None:
+        from django.conf import settings as django_settings
+
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            request = self.factory.get(
+                "/courses/llm-zoomcamp",
+                HTTP_COOKIE=(
+                    f"{django_settings.SESSION_COOKIE_NAME}=abc;"
+                    f" {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848;"
+                    f" {db_router._VERIFIED_COOKIE}=not-an-lsn"
+                ),
+            )
+            self.assertFalse(db_router._pinned_to_primary(request))
+            self.assertEqual(cursor.execute.call_count, 1)
+
+    def test_middleware_records_the_verified_position_on_the_response(self) -> None:
+        from django.conf import settings as django_settings
+
+        def view(_request):
+            return HttpResponse("ok")
+
+        middleware = ReadReplicaMiddleware(view)
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+            override_settings(DATABASES=_databases_with_replica()),
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (True,)
+            request = self.factory.get(
+                "/",
+                HTTP_COOKIE=(
+                    f"{django_settings.SESSION_COOKIE_NAME}=abc;"
+                    f" {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848"
+                ),
+            )
+            response = middleware(request)
+            verified = response.cookies.get(db_router._VERIFIED_COOKIE)
+            self.assertIsNotNone(verified)
+            assert verified is not None
+            self.assertEqual(verified.value, "16-B374D848")
+            # The next request carrying the same pin skips the standby check.
+            calls = cursor.execute.call_count
+            again = self.factory.get(
+                "/",
+                HTTP_COOKIE=(
+                    f"{django_settings.SESSION_COOKIE_NAME}=abc;"
+                    f" {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848;"
+                    f" {db_router._VERIFIED_COOKIE}={verified.value}"
+                ),
+            )
+            middleware(again)
+            self.assertEqual(cursor.execute.call_count, calls)
+
+    def test_middleware_does_not_record_an_unverified_position(self) -> None:
+        from django.conf import settings as django_settings
+
+        def view(_request):
+            return HttpResponse("ok")
+
+        middleware = ReadReplicaMiddleware(view)
+        with (
+            mock.patch.object(db_router, "_postgres", return_value=True),
+            mock.patch.object(db_router, "connections") as fake,
+            override_settings(DATABASES=_databases_with_replica()),
+        ):
+            cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
+            cursor.fetchone.return_value = (False,)  # standby still lagging
+            request = self.factory.get(
+                "/",
+                HTTP_COOKIE=(
+                    f"{django_settings.SESSION_COOKIE_NAME}=abc;"
+                    f" {READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848"
+                ),
+            )
+            response = middleware(request)
+            self.assertNotIn(db_router._VERIFIED_COOKIE, response.cookies)
 
     def test_primary_position_is_read_only_outside_a_transaction(self) -> None:
         with (
