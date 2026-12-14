@@ -208,6 +208,7 @@ def request_item(join_id: int, *, client: ModeratorClient | None = None) -> str:
                 "orin@dtcdev.click",
                 {"request_id": join.moderator_id},
                 join.moderator_id,
+                sender=settings.OPS_ALERT_RELAY_SENDER_ID,
             )
     logger.info(
         "slack_join_flow_enqueued",
@@ -258,7 +259,9 @@ def verified_address(user) -> str:
     )
 
 
-def _mail(purpose: str, user, address: str, context: dict, *parts: str) -> None:
+def _mail(
+    purpose: str, user, address: str, context: dict, *parts: str, sender: str | None = None
+) -> None:
     from course_management.package_mail import mail_idempotency_key, send_package_mail
 
     send_package_mail(
@@ -268,6 +271,7 @@ def _mail(purpose: str, user, address: str, context: dict, *parts: str) -> None:
         idempotency_key=mail_idempotency_key(purpose, *parts),
         category="account",
         user=user,
+        sender=sender,
     )
 
 

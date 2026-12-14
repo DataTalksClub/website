@@ -15,6 +15,7 @@ from unittest import mock
 from allauth.account.models import EmailAddress
 from community_base.jobs.models import JobIntent
 from community_base.mail.models import EmailDelivery
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import TestCase, override_settings
@@ -296,6 +297,7 @@ class EnqueueTests(EnforcementBase):
         self.assertEqual(self.fake.count("POST", "/join-flow-bans"), 1)
         wake = EmailDelivery.objects.get(template_key=enforcement.PURPOSE_ORIN_BAN_REQUEST)
         self.assertEqual(wake.recipient_email, "orin@dtcdev.click")
+        self.assertEqual(wake.sender_id, settings.OPS_ALERT_RELAY_SENDER_ID)
         self.assertEqual(wake.context_data, {"request_id": join.moderator_id})
         self.assertIsNotNone(wake.job_id)
         self.assertLess(wake.created_at - join.received_at, timedelta(minutes=2))
