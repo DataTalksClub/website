@@ -173,6 +173,122 @@ def test_events_export_registrants_csv(tmp_path) -> None:
     assert json.loads(result.output)["exported"] == 1
 
 
+MESSAGE_ARGS = [
+    "events",
+    "message",
+    "479",
+    "--subject",
+    "New time",
+    "--body",
+    "We moved the event.",
+    "--audience",
+    "confirmed",
+]
+MESSAGE_PATH = "/api/v1/admin/events/479/message"
+MESSAGE_REQUEST = {"subject": "New time", "body": "We moved the event.", "audience": "confirmed"}
+# The same cutoff as the operator writes it (CET) and as the server echoes it (UTC).
+CUTOFF = "2026-12-10T15:32:05+01:00"
+CUTOFF_UTC = "2026-12-10T14:32:05+00:00"
+SCOPED_PREVIEW = {
+    "event_id": "11111111-1111-1111-1111-111111111111",
+    "dry_run": True,
+    "audience": "confirmed",
+    "registered_before": CUTOFF_UTC,
+    "recipient_count": 97,
+    "sent": 0,
+}
+
+
+def test_events_message_dry_run_shows_the_cutoff_date_and_the_scoped_count() -> None:
+    fake_client = MagicMock()
+    fake_client.post.return_value = SCOPED_PREVIEW
+
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        result = CliRunner().invoke(
+            cli, [*MESSAGE_ARGS, "--registered-before", CUTOFF, "--dry-run"]
+        )
+
+    assert result.exit_code == 0, result.output
+    fake_client.post.assert_called_once_with(
+        MESSAGE_PATH, json_body={**MESSAGE_REQUEST, "registered_before": CUTOFF, "dry_run": True}
+    )
+    assert json.loads(result.stdout) == SCOPED_PREVIEW
+    assert "@" not in result.output
+
+
+def test_events_message_without_a_cutoff_keeps_the_existing_requests() -> None:
+    fake_client = MagicMock()
+    fake_client.post.return_value = {**SCOPED_PREVIEW, "registered_before": None}
+
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        preview = CliRunner().invoke(cli, [*MESSAGE_ARGS, "--dry-run"])
+        sent = CliRunner().invoke(cli, MESSAGE_ARGS)
+
+    assert preview.exit_code == 0, preview.output
+    assert sent.exit_code == 0, sent.output
+    # One request each, neither carrying the cutoff: the existing workflow.
+    assert [call.kwargs["json_body"] for call in fake_client.post.call_args_list] == [
+        {**MESSAGE_REQUEST, "dry_run": True},
+        {**MESSAGE_REQUEST, "dry_run": False},
+    ]
+
+
+def test_events_message_checks_the_scoped_preview_before_it_sends() -> None:
+    receipt = {**SCOPED_PREVIEW, "dry_run": False, "sent": 97}
+    fake_client = MagicMock()
+    fake_client.post.side_effect = [SCOPED_PREVIEW, receipt]
+
+    with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+        result = CliRunner().invoke(cli, [*MESSAGE_ARGS, "--registered-before", CUTOFF])
+
+    assert result.exit_code == 0, result.output
+    # The preview is the same request with dry_run on; the receipt is the send's.
+    assert [call.kwargs["json_body"] for call in fake_client.post.call_args_list] == [
+        {**MESSAGE_REQUEST, "registered_before": CUTOFF, "dry_run": True},
+        {**MESSAGE_REQUEST, "registered_before": CUTOFF, "dry_run": False},
+    ]
+    assert json.loads(result.stdout) == receipt
+    assert f"Scoped preview: 97 recipient(s) registered before {CUTOFF_UTC}. Sending." in (
+        result.stderr
+    )
+
+
+def test_events_message_refuses_a_reply_that_does_not_confirm_the_cutoff() -> None:
+    whole_audience = {
+        "event_id": "11111111-1111-1111-1111-111111111111",
+        "dry_run": True,
+        "audience": "confirmed",
+        "recipient_count": 214,
+        "sent": 0,
+    }
+    other_instant = {**SCOPED_PREVIEW, "registered_before": "2026-12-09T14:32:05+00:00"}
+
+    for unconfirmed in (
+        whole_audience,
+        {**whole_audience, "registered_before": None},
+        other_instant,
+    ):
+        fake_client = MagicMock()
+        fake_client.post.return_value = unconfirmed
+        with patch("dtc_cli.commands.events.get_client", return_value=fake_client):
+            preview = CliRunner().invoke(
+                cli, [*MESSAGE_ARGS, "--registered-before", CUTOFF, "--dry-run"]
+            )
+            # A send stops at its preview: the request that can send is never made.
+            fake_client.post.reset_mock()
+            send = CliRunner().invoke(cli, [*MESSAGE_ARGS, "--registered-before", CUTOFF])
+
+        assert preview.exit_code == 1, preview.output
+        assert "did not confirm --registered-before" in preview.output
+        assert "Nothing was sent." in preview.output
+        assert "recipient_count" not in preview.output
+        assert send.exit_code == 1, send.output
+        assert "Nothing was sent." in send.output
+        assert [
+            call.kwargs["json_body"]["dry_run"] for call in fake_client.post.call_args_list
+        ] == [True]
+
+
 def _device_transport(seen: list[str], token_responses: list):
     import httpx
 
