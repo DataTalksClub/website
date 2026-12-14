@@ -9,10 +9,12 @@ queries. The shared fan-out is owned by the separate navigation intake; this
 module pins the landing page's observable behavior for the widest role so
 that fix (and any later landing change) cannot alter what staff see.
 
-The query ratchet below is deliberately loose: it records the pre-fix
-ceiling so the landing page cannot grow beyond today's worst case. The
-tight post-fix budget is owned by the navigation intake; do not raise this
-number, tighten it once that fix lands.
+The query ratchet below was the pre-fix ceiling (150); the shared
+navigation fix (t4439u memoization plus the t4450u deferred session touch,
+verdict and sidebar memos) brought one site-admin GET to 8 queries on
+sqlite. The ratchet now pins that post-fix shape: the landing view body
+itself issues no queries, so growth beyond this bound means the shared
+fan-out regressed or the landing started querying per render.
 """
 
 from __future__ import annotations
@@ -24,10 +26,11 @@ from django.urls import reverse
 
 from accounts.studio_test_support import authenticated_studio_client, make_studio_user
 
-#: Pre shared-navigation-fix ceiling for one site-admin GET of the landing
-#: page (measured 117 on sqlite). Not a target: the navigation intake owns
-#: bringing this down, this only forbids going above today's worst case.
-HOME_FIRST_OPEN_QUERY_RATCHET = 150
+#: Post shared-navigation-fix budget for one site-admin GET of the landing
+#: page (measured 8 on sqlite): request middleware, one user read, one
+#: permission-set read, one staff-session read, the deferred activity touch,
+#: and the shared navigation/menu reads. Do not raise this number.
+HOME_FIRST_OPEN_QUERY_RATCHET = 20
 
 
 class StudioHomeFirstOpenTests(TestCase):

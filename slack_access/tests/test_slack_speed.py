@@ -259,15 +259,24 @@ def _studio_staff(name="studio-staff"):
 def _after_studio_auth(routed):
     """Statements inside the Studio view and render, after @capability_required."""
 
-    seen_session_touch = False
+    # The auth bootstrap ends at the staff-session SELECT: capability_required
+    # resolves the user, the permission set, then the session, before the view
+    # runs. The activity touch is no longer a usable split marker -- Studio
+    # navigation-cost work defers it to an end-of-request callback so the
+    # render stays read-only, and the callback lands after the view's own
+    # statements. Skip it here like BEGIN/COMMIT: it is request lifecycle,
+    # not view work.
+    seen_session_select = False
     tail: list[tuple[str, str]] = []
     for alias, sql in routed.statements:
         upper = sql.strip().upper()
         if upper in {"BEGIN", "COMMIT"} or upper.startswith(("SAVEPOINT", "RELEASE")):
             continue
-        if not seen_session_touch:
-            if upper.startswith('UPDATE "CORE_STAFFSESSION"'):
-                seen_session_touch = True
+        if upper.startswith('UPDATE "CORE_STAFFSESSION"'):
+            continue
+        if not seen_session_select:
+            if upper.startswith('SELECT "CORE_STAFFSESSION"'):
+                seen_session_select = True
             continue
         if any(table in sql for table in ('"cb_config_setting"', '"core_operationalsetting"')):
             continue

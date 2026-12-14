@@ -44,6 +44,32 @@ def _invalidate_session_evidence_cache(user_id: Any = None) -> None:
         memo.pop(key, None)
 
 
+def _schedule_activity_touch(session_id: uuid.UUID, *, at: datetime) -> None:
+    """Defer one ``last_seen_at`` touch to the end of the request.
+
+    The evidence memo above already collapses ~20 resolves into one SELECT
+    plus one touch per render. Touching synchronously still marks the
+    request as written, which pins the rest of the render -- and the
+    visitor's next navigation via the read-your-own-writes cookie -- to the
+    remote primary. The idle timeout counts in minutes, so the touch lands
+    in an end-of-request callback instead: the render stays read-only while
+    the activity timestamp still advances once per request. Outside a
+    request ``on_request_end`` declines and the caller touches synchronously.
+    The update filters on ``revoked_at`` so a session revoked after the
+    resolve (expiry path, logout) is never re-touched.
+    """
+
+    from core.request_cache import on_request_end
+
+    key = ("accounts.studio_sessions", "touch", str(session_id))
+
+    def _touch() -> None:
+        StaffSession.objects.filter(id=session_id, revoked_at__isnull=True).update(last_seen_at=at)
+
+    if not on_request_end(key, _touch):
+        _touch()
+
+
 @dataclass(frozen=True, slots=True)
 class StaffSessionEvidence:
     session_id: uuid.UUID
@@ -91,7 +117,7 @@ class DatabaseStaffSessionAdapter:
                 at=max(now, session.authenticated_at),
             )
             return None
-        StaffSession.objects.filter(id=session.id, revoked_at__isnull=True).update(last_seen_at=now)
+        _schedule_activity_touch(session.id, at=now)
         return StaffSessionEvidence(
             session_id=session.id,
             user_id=session.user_id,

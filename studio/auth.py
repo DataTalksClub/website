@@ -45,8 +45,45 @@ _AUDITED_COMMAND_CAPABILITIES = frozenset(
 )
 
 
+#: Sentinel for "no cached verdict" in the per-request memo.
+_MISSING = object()
+
+
 def has_studio_capability(request: HttpRequest, key: str) -> bool:
     """Whether the request's Studio session holds the capability named ``key``."""
+
+    # The sidebar checks every navigable capability on every page; without a
+    # memo that repeats the full user + permission + session round trip per
+    # entry. Verdicts are memoized per request (user, session, capability);
+    # the memo is skipped once the request wrote, so a POST that changes
+    # grants re-checks live. The page's own authorization also settles its
+    # key without another round trip.
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    user_pk = getattr(getattr(request, "user", None), "pk", None)
+    if memo is not None and not request_has_written() and user_pk is not None:
+        principal = getattr(request, "studio_principal", None)
+        principal_key = getattr(getattr(principal, "capability", None), "key", None)
+        if principal_key is not None and principal_key == key:
+            return True
+        try:
+            reference = session_reference(request)
+        except Exception:
+            reference = None
+        memo_key = ("studio.auth.has_capability", user_pk, str(reference), key)
+        cached = memo.get(memo_key, _MISSING)
+        if cached is not _MISSING:
+            return bool(cached)
+        verdict = _check_studio_capability(request, key)
+        memo[memo_key] = verdict
+        return verdict
+    return _check_studio_capability(request, key)
+
+
+def _check_studio_capability(request: HttpRequest, key: str) -> bool:
+    """Run one live Studio authorization without consulting the request memo."""
 
     try:
         authorize_studio_request(

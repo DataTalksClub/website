@@ -142,6 +142,33 @@ def _is_navigation_capability(capability: Capability) -> bool:
 
 
 def _navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
+    """Sidebar sections for this request, memoized per request.
+
+    Every Studio page renders the sidebar; building it checks every
+    navigable capability. The per-capability verdicts are already memoized
+    (``studio.auth.has_studio_capability``), and the assembled tuple is
+    memoized here so repeated renders in one request (a POST that re-renders
+    its form) do not rebuild it. Skipped once the request wrote, so a POST
+    that changes grants rebuilds live.
+    """
+
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    user_pk = getattr(getattr(request, "user", None), "pk", None)
+    if memo is not None and not request_has_written() and user_pk is not None:
+        memo_key = ("studio.views.navigation", user_pk)
+        cached = memo.get(memo_key)
+        if isinstance(cached, tuple):
+            return cached
+        navigation = _build_navigation(request)
+        memo[memo_key] = navigation
+        return navigation
+    return _build_navigation(request)
+
+
+def _build_navigation(request: HttpRequest) -> tuple[dict[str, str], ...]:
     navigation: list[dict[str, str]] = []
     if can_access_course_studio(request.user):
         navigation.append(
