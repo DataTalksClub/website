@@ -42,6 +42,8 @@ SLASHLESS_LEGACY_COHORT_SLUGS: tuple[str, ...] = (
 #: Exact finite legacy CMP course-family slugs whose canonical Course.slug differs on this site.
 LEGACY_COURSE_SLUG_ALIASES: dict[str, str] = {
     "ai-dev-tools": "ai-dev-tools-zoomcamp",
+    # The repository's name, cited by answer engines as /courses/data-engineering-zoomcamp/.
+    "data-engineering-zoomcamp": "de-zoomcamp",
 }
 
 #: Exact finite (course_family_slug, legacy_homework_slug) -> repository homework_slug aliases.

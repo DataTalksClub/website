@@ -374,6 +374,30 @@ class AcademyPageTests(TestCase):
         self.assertEqual(pdf.status_code, 200)
         self.assertEqual(pdf["Content-Type"], "application/pdf")
 
+    def test_a_session_slides_address_moves_to_its_deck(self) -> None:
+        # Answer engines cite /academy/sessions/<slug>/slides/ (OpenAEO 2026-12-14).
+        for path in (
+            "/academy/sessions/recap/slides/",
+            "/academy/sessions/recap/slides",
+            "/academy/sessions/recap/slides.pdf",
+        ):
+            with self.subTest(path=path):
+                moved = self.client.get(path)
+                self.assertEqual(moved.status_code, 301)
+                self.assertEqual(moved["Location"], "/images/academy/slides/session-1.pdf")
+                self.assertEqual(moved["Cache-Control"], "public, max-age=300")
+        self.assertEqual(self.client.get("/academy/sessions/nothing-here/slides/").status_code, 404)
+        self.assertEqual(self.client.post("/academy/sessions/recap/slides/").status_code, 405)
+
+    def test_a_session_slides_address_without_a_deck_moves_to_the_page(self) -> None:
+        pages = fixture.pages_copy()
+        del pages["sessions-recap"][0]["slides"]
+        _clear_academy()
+        fixture.publish(fixture.academy_tree(pages=pages))
+        moved = self.client.get("/academy/sessions/recap/slides/")
+        self.assertEqual(moved.status_code, 301)
+        self.assertEqual(moved["Location"], "/academy/sessions/recap/")
+
     def test_a_recap_with_a_recording_draws_a_click_to_play_frame(self) -> None:
         pages = fixture.pages_copy()
         pages["sessions-recap"][0]["recording"] = "https://youtu.be/AbCdEfGhI_1?si=x"

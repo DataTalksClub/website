@@ -463,6 +463,13 @@ urlpatterns = [
         public_views.permanent_public_redirect,
         {"target": "/courses/de-zoomcamp"},
     ),
+    # The slashless repository name; the slashed spelling is the family alias in
+    # ``courses.views.course_aliases.LEGACY_COURSE_SLUG_ALIASES``.
+    path(
+        "courses/data-engineering-zoomcamp",
+        public_views.permanent_public_redirect,
+        {"target": "/courses/de-zoomcamp"},
+    ),
     # Site-wide project gallery: every learner project across every course
     # family. Registered ahead of the family catch-all below (the same
     # technique "courses" itself uses above), so "/courses/projects" is never

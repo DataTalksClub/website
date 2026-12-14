@@ -99,6 +99,24 @@ def page_slash_redirect(request: HttpRequest, path: str) -> HttpResponse:
     return permanent_public_redirect(request, target=target)
 
 
+def session_slides_redirect(request: HttpRequest, path: str) -> HttpResponse:
+    """Answer a session page's ``slides/`` address with one 301 to its deck.
+
+    Answer engines cite ``/academy/sessions/<slug>/slides/`` (and the slashless
+    or ``slides.pdf`` spellings) for a session that published its slides.  The
+    hop goes to the deck PDF the page itself links (``data.slides``), or to the
+    session page when it has no deck.  A path that names no published page is
+    a real 404.
+    """
+
+    record = catalogue.academy_page(f"{ACADEMY_ROOT}{path}")
+    if record is None:
+        raise Http404
+    slides = (record.get("data") or {}).get("slides")
+    target = f"/{slides.lstrip('/')}" if slides else record["public_path"]
+    return permanent_public_redirect(request, target=target)
+
+
 #: The overview PDFs drawn since the last sync, by (program, file).  The
 #: drawing is pure, so a file is rebuilt only when its program's row changes.
 #: The entry is kept in this worker (LRU) and in the shared cache, so a repeat

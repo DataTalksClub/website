@@ -339,6 +339,8 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "academy.views.legacy_image": PERMANENT_REDIRECT,
     # The slashless spelling of a published Academy page, one hop to its canonical.
     "academy.views.page_slash_redirect": PERMANENT_REDIRECT,
+    # A session's cited ``slides/`` address, one hop to its deck (or the page).
+    "academy.views.session_slides_redirect": PERMANENT_REDIRECT,
     "content.public_views.legacy_events_redirect": PERMANENT_REDIRECT,
     "content.public_views.event_series_slash_redirect": PERMANENT_REDIRECT,
     "content.public_views.permanent_public_redirect": PERMANENT_REDIRECT,

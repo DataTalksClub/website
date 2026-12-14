@@ -26,6 +26,12 @@ urlpatterns = [
         r"^(?P<name>(?:og|qr)/[a-z0-9-]+\.(?:png|svg))$", views.legacy_image, name="legacy_image"
     ),
     re_path(r"^sessions/(?P<name>[a-z0-9][a-z0-9-]*)\.ics$", views.calendar, name="calendar"),
+    # A session's slides address (cited by answer engines) moves to its deck.
+    re_path(
+        r"^(?P<path>sessions/[a-z0-9][a-z0-9-]*/)slides(?:/|\.pdf)?$",
+        views.session_slides_redirect,
+        name="session_slides_redirect",
+    ),
     # The public short overview; any other file under a program is no route.
     re_path(
         r"^(?P<name>[a-z0-9][a-z0-9-]*)/(?P<filename>overview(?:-de)?\.pdf)$",

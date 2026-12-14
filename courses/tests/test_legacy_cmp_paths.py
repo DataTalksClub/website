@@ -309,6 +309,17 @@ class LegacyCmpAliasParityTests(TestCase):
         r_missing = self.client.get("/llm-zoomcamp-2026/homework/nonexistent", follow=False)
         self.assertEqual(r_missing.status_code, 404)
 
+    def test_repository_name_family_alias_lands_on_de_zoomcamp_in_one_hop(self) -> None:
+        # Answer engines cite /courses/data-engineering-zoomcamp/ (OpenAEO 2026-12-14).
+        for alias in (
+            "/courses/data-engineering-zoomcamp/",
+            "/courses/data-engineering-zoomcamp",
+        ):
+            with self.subTest(alias=alias):
+                response = self.client.get(alias, follow=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.redirect_chain, [("/courses/de-zoomcamp", 301)])
+
     def test_de_zoomcamp_homework_leaderboard_projects_and_project_list_arrive_200(self) -> None:
         r_hw_lb = self.client.get("/de-zoomcamp-2024/homework/leaderboard", follow=True)
         self.assertEqual(r_hw_lb.status_code, 200)
