@@ -1255,6 +1255,7 @@ def admin_event_list(payload: Any = None) -> dict[str, Any]:
     from django.utils import timezone
     from django.utils.text import slugify
 
+    from content.catalogue import PEOPLE_KIND, PEOPLE_SOURCE_SLUG
     from core.models import Sponsor
     from core.runtime_config import get_str_setting
     from core.sponsors import SPONSOR_PLACEMENT_PUBLIC_DIRECTORY
@@ -1281,24 +1282,46 @@ def admin_event_list(payload: Any = None) -> dict[str, Any]:
     if str(params.get("past") or "").lower() in {"1", "true", "yes"}:
         qs = qs.filter(status_q(PAST, now))
     public_id_param = params.get("public_id")
-    if public_id_param is not None and str(public_id_param).strip():
-        qs = qs.filter(public_id=int(public_id_param))
+    public_id_filter = (
+        int(public_id_param)
+        if public_id_param is not None and str(public_id_param).strip()
+        else None
+    )
+    by_public_id = public_id_filter is not None
+    if by_public_id:
+        qs = qs.filter(public_id=public_id_filter).order_by()
     slug_param = str(params.get("slug") or "").strip()
     if slug_param:
         qs = qs.filter(slug=slug_param)
 
-    id_sql, id_params = qs.values("id")[: limit + 1].query.get_compiler(using=alias).as_sql()
+    id_page = qs.values("id")[: 1 if by_public_id else limit + 1]
+    id_sql, id_params = id_page.query.get_compiler(using=alias).as_sql()
     conn = connections[alias]
     is_pg = conn.vendor == "postgresql"
     order_clause = (
         "e.start_datetime ASC, e.id ASC" if upcoming else "e.start_datetime DESC, e.id ASC"
     )
+    # A non-null public ID is unique and the hydration joins are all to-one.
+    # Cap the outer estimate too: with stale join statistics PostgreSQL can
+    # otherwise cost the JSON subqueries for thousands of rows and trigger JIT.
+    page_tail = "LIMIT 1" if by_public_id else f"ORDER BY {order_clause}"
 
+    # Look up only the credited speaker's path in the same snapshot as the
+    # event. The source/kind/slug index avoids a stamp read and a catalogue
+    # cache lookup on an otherwise single-statement filtered request.
+    person_path_expr = (
+        "(SELECT pd.public_path FROM content_synceddocument pd "
+        "WHERE pd.source_id = (SELECT ps.id FROM cb_content_sync_contentsource ps "
+        "WHERE ps.slug = %s AND ps.is_enabled = TRUE) "
+        "AND pd.content_kind = %s AND pd.slug = NULLIF(h.external_ref, '') "
+        "AND pd.is_published = TRUE AND pd.public_path <> '' "
+        "ORDER BY pd.stable_key DESC LIMIT 1)"
+    )
     if is_pg:
         speakers_expr = (
             "COALESCE((SELECT json_agg(json_build_object("
             "'id', h.id, 'external_ref', h.external_ref, 'slug', h.slug, "
-            "'name', h.name, 'kind', h.kind"
+            f"'name', h.name, 'kind', h.kind, 'public_path', {person_path_expr}"
             ") ORDER BY eh.position, eh.id) "
             "FROM events_eventhost eh "
             "INNER JOIN events_host h ON h.id = eh.host_id "
@@ -1348,7 +1371,7 @@ def admin_event_list(payload: Any = None) -> dict[str, Any]:
             "COALESCE((SELECT json_group_array(json_object("
             "'pos', eh.position, 'link_id', eh.id, "
             "'id', h.id, 'external_ref', h.external_ref, 'slug', h.slug, "
-            "'name', h.name, 'kind', h.kind)) "
+            f"'name', h.name, 'kind', h.kind, 'public_path', {person_path_expr})) "
             "FROM events_eventhost eh "
             "INNER JOIN events_host h ON h.id = eh.host_id "
             "WHERE eh.event_id = e.id AND eh.role <> 'host'), '[]')"
@@ -1423,35 +1446,26 @@ def admin_event_list(payload: Any = None) -> dict[str, Any]:
         "LEFT JOIN courses_course_family cf ON cf.id = coh.course_id "
         "LEFT JOIN event_qna_eventqnasession oq ON oq.event_id = e.id "
         "LEFT JOIN event_qna_eventqnasession sq ON sq.series_id = e.event_series_id "
-        f"ORDER BY {order_clause}"
+        f"{page_tail}"
     )
 
     with conn.cursor() as cursor:
-        cursor.execute(sql, [*id_params, SPONSOR_PLACEMENT_PUBLIC_DIRECTORY])
+        cursor.execute(
+            sql, [*id_params, PEOPLE_SOURCE_SLUG, PEOPLE_KIND, SPONSOR_PLACEMENT_PUBLIC_DIRECTORY]
+        )
         rows = cursor.fetchall()
 
     has_more = len(rows) > limit
     rows = rows[:limit]
 
-    parsed_speakers: list[list[dict[str, Any]]] = []
-    needs_person_paths = False
-    for row in rows:
-        sp_list = _coerce_json(row[45], [])
-        if not is_pg and len(sp_list) > 1:
-            sp_list.sort(key=lambda item: (item["pos"], item["link_id"]))
-        parsed_speakers.append(sp_list)
-        if not needs_person_paths and any(sp.get("external_ref") for sp in sp_list):
-            needs_person_paths = True
-
     origin = get_str_setting("site.origin.canonical")
     origin_base = origin.rstrip("/")
-    person_paths = admin_services.person_paths_by_slug() if needs_person_paths else {}
     default_reminders = list(admin_services.DEFAULT_REMINDER_INTERVALS)
     open_rule = RegistrationRule.OPEN.value
     active_lifecycle = Sponsor.Lifecycle.ACTIVE
 
     items: list[dict[str, Any]] = []
-    for row, sp_list in zip(rows, parsed_speakers, strict=True):
+    for row in rows:
         (
             pk,
             content_id,
@@ -1498,7 +1512,7 @@ def admin_event_list(payload: Any = None) -> dict[str, Any]:
             sq_id,
             sq_state,
             sq_q_total,
-            _raw_speakers,
+            raw_speakers,
             raw_sponsors,
             raw_curated_series,
             raw_curated_cohort,
@@ -1519,15 +1533,16 @@ def admin_event_list(payload: Any = None) -> dict[str, Any]:
             and not tag.startswith(("dtc-type:", "dtc-season:", "dtc-episode:"))
         ]
 
+        sp_list = _coerce_json(raw_speakers, [])
+        if not is_pg and len(sp_list) > 1:
+            sp_list.sort(key=lambda item: (item["pos"], item["link_id"]))
         speakers = [
             {
                 "id": sp["id"],
                 "short": sp["external_ref"] or sp["slug"],
                 "name": sp["name"],
                 "role": sp["kind"],
-                "public_path": person_paths.get(sp["external_ref"], "")
-                if sp.get("external_ref")
-                else "",
+                "public_path": sp["public_path"] or "",
             }
             for sp in sp_list
         ]

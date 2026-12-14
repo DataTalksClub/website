@@ -190,11 +190,12 @@ class AdminEventListBudgetTests(TestCase):
             )
         )
 
-    def test_filtered_list_resolves_speaker_paths_once_with_no_warm_people_query(self) -> None:
+    def test_filtered_list_resolves_current_speaker_paths_in_the_page_query(self) -> None:
         event = make_event("Filtered Speaker Path Budget")
         profile = (
             SyncedDocument.objects.filter(
                 source__slug=catalogue.PEOPLE_SOURCE_SLUG,
+                source__is_enabled=True,
                 content_kind=catalogue.PEOPLE_KIND,
                 is_published=True,
             )
@@ -214,30 +215,44 @@ class AdminEventListBudgetTests(TestCase):
         EventHost.objects.create(event=event, host=guest, position=1, role="speaker")
 
         url = "/api/v1/admin/events"
-        params = {"public_id": event.public_id}
+        params = {"public_id": event.public_id, "limit": 200}
         self.assertEqual(self.client.get(url, params, headers=self.auth).status_code, 200)
 
         with (
             patch.object(
-                admin_services, "person_paths_by_slug", wraps=catalogue.person_paths_by_slug
+                admin_services,
+                "person_paths_by_slug",
+                side_effect=AssertionError("Event list must not resolve the people catalogue"),
             ) as paths,
-            patch.object(catalogue, "synced_stamp", wraps=catalogue.synced_stamp) as stamp,
             CaptureQueriesContext(connection) as queries,
         ):
             response = self.client.get(url, params, headers=self.auth)
 
         self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual((body["total_count"], body["limit"], body["has_more"]), (1, 200, False))
         self.assertEqual(
-            [speaker["public_path"] for speaker in response.json()["items"][0]["speakers"]],
+            [speaker["public_path"] for speaker in body["items"][0]["speakers"]],
             [profile.public_path, ""],
         )
-        paths.assert_called_once_with()
-        self.assertEqual(
-            [call.args for call in stamp.call_args_list].count((catalogue.PEOPLE_SOURCE_SLUG,)),
-            1,
-        )
+        paths.assert_not_called()
+        profile_reads = [
+            query["sql"] for query in queries if "content_synceddocument" in query["sql"]
+        ]
+        self.assertEqual(len(profile_reads), 1)
+        self.assertIn("WITH page AS", profile_reads[0])
+        self.assertTrue(profile_reads[0].endswith("LIMIT 1"))
         self.assertLessEqual(len(queries), 6)
-        self.assertFalse(any("content_synceddocument" in query["sql"] for query in queries))
+
+        # A publish-state change becomes visible with the event row, even when
+        # made without model save signals or a catalogue invalidation.
+        SyncedDocument.objects.filter(pk=profile.pk).update(is_published=False)
+        response = self.client.get(url, params, headers=self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [speaker["public_path"] for speaker in response.json()["items"][0]["speakers"]],
+            ["", ""],
+        )
 
     def test_detail_uses_fixed_statement_budget(self) -> None:
         event = make_event("Standalone Detail Budget Event", days=4)
