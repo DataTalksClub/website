@@ -193,6 +193,8 @@ BUNDLE_BUDGETS: dict[str, tuple[int, int]] = {
     # two-column sticky card layout, numbered "Inside the PDF" TOC, how-to steps,
     # and the 12-state "Get the PDF" card (3770 B minified / 1005 B gzipped).
     "community-badge.css": (1400, 600),
+    # A course certificate's public page and share panel (intake f814dfab).
+    "certificate-share.css": (1100, 500),
     "downloads.css": (3900, 1050),
     "event-art.css": (4800, 1050),
     # The event series page's rules, moved out of its page <style> (intake 4a32dad2).

@@ -80,6 +80,7 @@ FEATURE_STYLESHEETS: dict[str, str] = {
     "public-catalog": "core/css/public-catalog.css",
     "survey-claim": "core/css/survey-claim.css",
     "community-badge": "core/css/community-badge.css",
+    "certificate-share": "core/css/certificate-share.css",
 }
 
 

@@ -67,6 +67,10 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "courses/services/certificates.py",
     "courses/tests/test_certificate_template_admin.py",
     "courses/tests/test_certificates.py",
+    # Public certificate pages and the share panel (intake f814dfab).
+    "courses/certificate_pages.py",
+    "courses/views/certificate_page.py",
+    "courses/tests/test_certificate_page.py",
     # Scheduled coursework closeout and certificate delivery (issue 704).
     "courses/services/deadline_automation.py",
     "courses/services/deadline_availability.py",

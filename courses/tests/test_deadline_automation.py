@@ -179,7 +179,13 @@ class DeadlineAutomationTests(TestCase):
         self.assertEqual(batch.idempotency_key, f"deadline-certificates:{project.pk}")
         self.assertEqual(len(batch.members), 1)
         self.assertEqual(batch.members[0].delivery.recipient_email, new.student.email)
-        self.assertEqual(batch.members[0].context["certificate_url"], issue.certificate_url)
+        # The email opens the certificate's public page (PDF plus share panel).
+        from courses.certificate_pages import certificate_page_url
+
+        self.assertEqual(
+            batch.members[0].context["certificate_url"],
+            certificate_page_url(issue.certificate_url),
+        )
 
     def test_submissions_assign_at_grace_cutoff_and_dated_reviews_score_after_their_grace(
         self,

@@ -1,0 +1,14 @@
+/* A course certificate's public page and the recipient's share panel
+   (courses/templates/courses/certificate_page.html, _certificate_share.html). */
+.certificate-figure { margin: 0 0 var(--space-2); }
+.certificate-figure img { border: var(--border-soft); border-radius: var(--radius-card); display: block; height: auto; width: 100%; }
+.certificate-card { display: grid; gap: var(--space-2); padding: var(--space-6) var(--space-4); text-align: center; }
+.certificate-card p { line-height: 1.4; margin: 0; }
+.certificate-card-name { font-size: 1.6rem; font-weight: 700; }
+.certificate-meta { margin-top: var(--space-3); }
+.certificate-share { display: grid; gap: var(--space-5); margin-top: var(--space-6); }
+.certificate-share h2 { font-size: 1.25rem; margin: 0; }
+.certificate-share-actions { align-items: center; display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-5); justify-content: flex-start; }
+.certificate-share-copy { align-items: start; display: flex; gap: var(--space-2); }
+.certificate-share-copy .field-input { font-size: 0.85rem; min-width: 0; overflow-wrap: anywhere; resize: vertical; }
+.certificate-share-copy .cta { flex: none; }
