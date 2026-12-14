@@ -146,6 +146,100 @@ def _owned(request: HttpRequest, public_id: Any) -> PendingIntent:
     return intent
 
 
+#: The done page's columns: the template reads ``action`` (the handler),
+#: ``result_url``/``result_message`` and ``completed_at``; the view compares
+#: ``user_id``.  The large JSON blobs (``context``/``answers``/``entrance``)
+#: and the ``user`` join never render here, so the fetch defers them and
+#: skips the join (intake 9e9b2e97).
+_DONE_ONLY_FIELDS = (
+    "public_id",
+    "action",
+    "completed_at",
+    "result_url",
+    "result_message",
+    "user_id",
+)
+
+
+def _owned_done(request: HttpRequest, public_id: Any) -> PendingIntent:
+    """The done page's intent, slim: ownership first, then a narrow standby read.
+
+    Session ownership is checked before any SQL, so a foreign ``public_id``
+    404s with zero intent queries.  The fetch is ``.only()`` over the six
+    columns the page renders (no ``user`` join, no JSON blobs) with the same
+    standby-then-primary fallback as ``_owned`` for replica lag.
+    """
+
+    from django.db import DEFAULT_DB_ALIAS
+
+    if str(public_id) not in request.session.get(SESSION_INTENTS, []):
+        raise Http404("Unknown request.")
+    intent = PendingIntent.objects.filter(public_id=public_id).only(*_DONE_ONLY_FIELDS).first()
+    if intent is None and services._reads_standby():
+        intent = (
+            PendingIntent.objects.using(DEFAULT_DB_ALIAS)
+            .filter(public_id=public_id)
+            .only(*_DONE_ONLY_FIELDS)
+            .first()
+        )
+    if intent is None:
+        raise Http404("Unknown request.")
+    return intent
+
+
+def _warm_done_templates() -> None:
+    """Precompile the done page and its shell/includes at import (intake 9e9b2e97).
+
+    The first render after a rollout otherwise compiles ``onboarding/done.html``
+    plus ``public/text_page.html`` and the shell partials/buttons lazily
+    (measured 130-476 ms ``rnd`` on prod).  Compiling them here moves that
+    cost to worker boot/import, so warm renders stay template-cache hits.
+    Fail-open: a missing template backend never breaks the view.
+    """
+
+    try:
+        from django.template.base import Node, NodeList
+        from django.template.library import InclusionNode
+        from django.template.loader import get_template
+        from django.template.loader_tags import ExtendsNode, IncludeNode
+
+        queue = ["onboarding/done.html"]
+        seen: set[str] = set()
+        while queue:
+            name = queue.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            try:
+                loaded = get_template(name)
+            except Exception:
+                continue
+            inner = getattr(loaded, "template", loaded)
+            nodelists: list[NodeList] = []
+            root_nodelist = getattr(inner, "nodelist", None)
+            if isinstance(root_nodelist, NodeList):
+                nodelists.append(root_nodelist)
+            for nodelist in nodelists:
+                for node in nodelist.get_nodes_by_type(Node):
+                    target: object = None
+                    if isinstance(node, ExtendsNode):
+                        target = getattr(node.parent_name, "var", None)
+                    elif isinstance(node, IncludeNode):
+                        target = getattr(node.template, "var", None)
+                    elif isinstance(node, InclusionNode):
+                        target = getattr(node, "filename", None)
+                    if isinstance(target, str) and target and target not in seen:
+                        queue.append(target)
+    except Exception:
+        pass
+
+
+try:
+    _warm_done_templates()
+except Exception:
+    pass
+
+
 def _in_slack(user: Any) -> bool:
     """A current member of the community Slack, by the trusted roster (read-only)."""
 
@@ -475,7 +569,7 @@ def _confirm_page(
 @private
 @require_http_methods(["GET", "HEAD"])
 def done(request: HttpRequest, public_id: Any) -> HttpResponse:
-    intent = _owned(request, public_id)
+    intent = _owned_done(request, public_id)
     if intent.completed_at is None:
         return redirect("onboarding:sent", public_id=intent.public_id)
     user = _signed_in(request)

@@ -8,7 +8,14 @@
   page, which only opens the request flow and never approves anything.
 {% endcomment %}
 {% block document_title %}<title>Your email is confirmed · DataTalks.Club</title>{% endblock %}
-{% block robots %}<meta name="robots" content="noindex">{% endblock %}
+{% comment %}
+  Private result page (no-store, noindex): skip the public head's canonical,
+  description and social-image tags (intake 9e9b2e97).  Those pull the site
+  origin + default social card through the settings/config tables and cost
+  2-3 standby SQL plus render time on every hit, for tags a noindex page
+  never uses.  Robots is the whole head this page needs.
+{% endcomment %}
+{% block document_meta %}<meta name="robots" content="noindex">{% endblock %}
 {% block title %}Your email is confirmed{% endblock %}
 {% block content %}
 <p data-onboarding-result="{{ intent.action }}">{{ intent.result_message }}</p>
@@ -21,14 +28,14 @@
 {% block actions %}
 {% if handler.kind == "slack" %}
   {% if signed_in_owner %}
-    {% include "core/_button.html" with href=intent.result_url label="Open your Slack request" variant="primary" %}
+    {% button label="Open your Slack request" variant="primary" href=intent.result_url %}
   {% else %}
-    {% include "core/_button.html" with href=login_url label="Sign in to see your request" variant="primary" %}
+    {% button label="Sign in to see your request" variant="primary" href=login_url %}
   {% endif %}
 {% elif handler.result_label and intent.result_url %}
   {% button label=handler.result_label variant="primary" href=intent.result_url data_onboarding_result_link=True %}
-  {% include "core/_button.html" with href=slack_url label="Join DataTalks.Club Slack" variant="secondary" %}
+  {% button label="Join DataTalks.Club Slack" variant="secondary" href=slack_url %}
 {% else %}
-  {% include "core/_button.html" with href=slack_url label="Join DataTalks.Club Slack" variant="primary" %}
+  {% button label="Join DataTalks.Club Slack" variant="primary" href=slack_url %}
 {% endif %}
 {% endblock %}
