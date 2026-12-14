@@ -306,7 +306,7 @@ def send_certificate_ready_mail(enrollment):
         to=email,
         context={
             "course_title": enrollment.course.title,
-            "certificate_url": urls["certificate_url"],
+            "certificate_url": urls["certificate_page_url"],
         },
         idempotency_key=mail_idempotency_key(
             "certificate-available",

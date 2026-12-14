@@ -3,7 +3,7 @@
   total score when scored, the certificate link when present, and a
   "Register for the next edition" action when the family offers one.
 {% endcomment %}
-{% load design_system %}
+{% load custom_filters design_system %}
 {% if finished_cards %}
   <section class="member-home-section" aria-labelledby="finished-courses-heading">
     <div class="band-head">
@@ -25,7 +25,7 @@
           </div>
           <div class="finished-course-actions">
             {% if card.certificate_url %}
-              <a class="band-link" href="{{ card.certificate_url }}" target="_blank" rel="noopener noreferrer">Certificate →</a>
+              <a class="band-link" href="{{ card.certificate_url|certificate_page }}">Certificate →</a>
             {% endif %}
             {% if card.offers_self_paced %}
               <form method="post" action="{{ card.continue_self_paced_url }}">

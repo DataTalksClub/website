@@ -76,8 +76,12 @@ def certificate_availability_urls(enrollment):
     course_kwargs = cohort_route_kwargs(course)
     course_url = public_route_url("cohort", course_kwargs)
     profile_url = public_route_url("account_settings")
+    from courses.certificate_pages import certificate_page_url
+
     return {
         "course_url": course_url,
         "certificate_url": certificate_url,
+        # The public page with the PDF and the share panel (LinkedIn, README, embed).
+        "certificate_page_url": certificate_page_url(certificate_path) or certificate_url,
         "profile_url": profile_url,
     }

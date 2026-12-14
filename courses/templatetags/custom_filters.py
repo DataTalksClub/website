@@ -138,3 +138,14 @@ def link_label(url):
     if len(label) > LINK_LABEL_MAX_LENGTH:
         label = label[: LINK_LABEL_MAX_LENGTH - 1].rstrip() + "…"
     return label
+
+
+@register.filter
+def certificate_page(certificate_url: str) -> str:
+    """The public certificate page (with the share panel) for a certificate file URL.
+
+    Falls back to the file URL itself for a certificate URL of another shape.
+    """
+    from courses.certificate_pages import certificate_page_path
+
+    return certificate_page_path(certificate_url or "") or (certificate_url or "")

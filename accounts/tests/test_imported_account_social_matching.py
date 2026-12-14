@@ -371,7 +371,7 @@ class ImportedAccountMatchesOnVerifiedEmailTests(ImportedAccountSignInTestCase):
         self.assertContains(course_page, "Your work in this course")
         self.assertContains(course_page, "Total score")
         self.assertContains(course_page, "87")
-        self.assertContains(course_page, "Download Certificate")
+        self.assertContains(course_page, "Your certificate")
         self.assertContains(course_page, history["enrollment"].certificate_url)
 
         homework_page = client.get(

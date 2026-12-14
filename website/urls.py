@@ -22,6 +22,7 @@ from core import public_catalog
 from core import views as core_views
 from core.jobs_ingress import run_job
 from courses import urls as course_urls
+from courses.views import certificate_page as certificate_page_views
 from courses.views import course_aliases, course_list, site_project_gallery
 from courses.views import registration as registration_views
 from courses.views.module_homework import save_embedded_answer
@@ -158,6 +159,13 @@ urlpatterns = [
         name="section-sitemap",
     ),
     path("", core_views.home, name="home"),
+    # Public page of a course certificate; the path mirrors the certificate file's address
+    # (courses/certificate_pages.py), so every certificate ever issued has one.
+    path(
+        "certificates/<slug:course_slug>/<int:year>/<str:cert_id>/",
+        certificate_page_views.certificate_page,
+        name="course_certificate_page",
+    ),
     path("newsletter", core_views.newsletter, name="newsletter"),
     path("newsletter/status", core_views.newsletter_status, name="newsletter-status"),
     path(

@@ -22,7 +22,7 @@ def _record_notice(issue: AutomatedCertificateIssue, batch_key: str) -> EmailDel
         to=email,
         context={
             "course_title": enrollment.course.title,
-            "certificate_url": certificate_availability_urls(enrollment)["certificate_url"],
+            "certificate_url": certificate_availability_urls(enrollment)["certificate_page_url"],
         },
         idempotency_key=f"{batch_key}:{enrollment.pk}",
         category="email_course_updates",

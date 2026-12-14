@@ -170,7 +170,7 @@ class CourseFamilyNavigationTest(TestCase):
 
         self.assertNotContains(response, "Edit course profile")
         self.assertNotContains(response, enrollment_url)
-        self.assertNotContains(response, "Download Certificate")
+        self.assertNotContains(response, "Your certificate")
 
     def test_learner_only_navigation_is_visible_for_the_enrolled_learner(self):
         user = User.objects.create_user(
@@ -197,4 +197,4 @@ class CourseFamilyNavigationTest(TestCase):
         self.assertContains(response, f'href="{enrollment_url}"')
         self.assertContains(response, "Edit course profile")
         self.assertContains(response, enrollment.certificate_url)
-        self.assertContains(response, "Download Certificate")
+        self.assertContains(response, "Your certificate")

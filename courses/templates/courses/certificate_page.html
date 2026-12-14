@@ -1,0 +1,47 @@
+{% extends "public/text_page.html" %}
+{% load design_system %}
+{% comment %}
+  A DTC course certificate's public page (courses/certificate_pages.py): what every
+  shared link opens.  The picture is the course's own certificate design (the PNG the
+  certificate pipeline publishes beside the PDF).  One primary action: for the
+  recipient, add the certificate to the LinkedIn profile (in the share panel); for a
+  visitor, take the course.
+{% endcomment %}
+{% block document_title %}<title>{{ seo_title }}</title>{% endblock %}
+{% block page_styles %}
+  .certificate-figure { margin: 0; }
+  .certificate-figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius-card, 12px); }
+  .certificate-card { display: grid; gap: var(--space-2); text-align: center; padding: var(--space-6) var(--space-4); }
+  .certificate-card p { margin: 0; }
+  .certificate-card-name { font-size: 1.6rem; font-weight: 700; }
+  .certificate-meta { margin-top: var(--space-3); }
+  {% include "courses/_certificate_share_styles.html" %}
+{% endblock %}
+{% block title %}{{ page_title }}{% endblock %}
+{% block lede %}{{ cohort.title }} is a free course by DataTalks.Club. This certificate confirms {% if recipient_name %}{{ recipient_name }}{% else %}the learner{% endif %} completed it.{% endblock %}
+{% block content %}
+{% if share.image_url %}
+  <figure class="certificate-figure">
+    <a href="{{ certificate_pdf_url }}" target="_blank" rel="noopener"><img src="{{ share.image_url }}" alt="{{ share.title }} for {{ recipient_name|default:'the learner' }}" width="1200"></a>
+  </figure>
+{% else %}
+  <div class="card certificate-card">
+    <p class="mono-label">Certificate of completion</p>
+    {% if recipient_name %}<p class="certificate-card-name">{{ recipient_name }}</p>{% endif %}
+    <p>{{ cohort.title }} · DataTalks.Club</p>
+  </div>
+{% endif %}
+<p class="certificate-meta mono-note">
+  <span class="mono-label">Certificate ID</span> <code>{{ certificate_id }}</code>
+  {% if is_owner %} · <a href="{{ certificate_pdf_url }}" target="_blank" rel="noopener">Download PDF</a>{% endif %}
+</p>
+{% if is_owner %}
+  {% include "courses/_certificate_share.html" %}
+{% endif %}
+{% endblock %}
+{% block actions %}
+{% if not is_owner %}
+  {% button "Take the course" variant="primary" href=course_url %}
+  {% button "View PDF" variant="text" href=certificate_pdf_url target="_blank" rel="noopener" %}
+{% endif %}
+{% endblock %}

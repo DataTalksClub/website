@@ -443,7 +443,7 @@
           <a class="filter-pill interactive-lift" href="{{ cohort_enrollment_url }}">Edit course profile</a>
         {% endif %}
         {% if is_authenticated and certificate_url %}
-          <a class="filter-pill interactive-lift" href="{{ certificate_url }}" target="_blank" rel="noopener noreferrer">Download Certificate</a>
+          <a class="filter-pill interactive-lift" href="{{ certificate_url|certificate_page }}">Your certificate</a>
         {% endif %}
       </nav>
       {% endif %}

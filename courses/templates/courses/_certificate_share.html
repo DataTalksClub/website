@@ -1,0 +1,63 @@
+{% load design_system %}
+{% comment %}
+  The recipient's share panel for a course certificate.  Context: ``share``
+  (community_base.coursework.certificate_share.CertificateShare).  One primary
+  action, adding the certificate to the LinkedIn profile; posts are quiet text
+  links; the README, embed and personal-page snippets are read-only fields, each
+  with a Copy button once the script runs.
+{% endcomment %}
+<section class="card certificate-share" aria-labelledby="certificate-share-title" data-certificate-share>
+  <h2 id="certificate-share-title">Share your certificate</h2>
+  <p class="field-hint">Every link opens this page, so people see the course and can join it too.</p>
+  <div class="certificate-share-actions">
+    {% button "Add to LinkedIn profile" variant="primary" href=share.linkedin_add_url target="_blank" rel="noopener" %}
+    <a href="{{ share.linkedin_share_url }}" target="_blank" rel="noopener" data-share="linkedin-post">Post on LinkedIn</a>
+    <a href="{{ share.x_share_url }}" target="_blank" rel="noopener" data-share="x-post">Post on X</a>
+  </div>
+  <div class="field">
+    <label class="field-label" for="certificate-share-link">Link to this certificate</label>
+    <div class="certificate-share-copy">
+      <input class="field-input" id="certificate-share-link" type="text" readonly value="{{ share.page_url }}" data-copy-source>
+    </div>
+  </div>
+  <div class="field">
+    <label class="field-label" for="certificate-share-readme">GitHub profile README</label>
+    <div class="certificate-share-copy">
+      <textarea class="field-input" id="certificate-share-readme" rows="3" readonly data-copy-source>{{ share.readme_markdown }}</textarea>
+    </div>
+    <span class="field-hint">Markdown{% if share.image_url %} with the certificate picture{% endif %}, for your profile README or a project README.</span>
+  </div>
+  <div class="field">
+    <label class="field-label" for="certificate-share-embed">Your own site or blog</label>
+    <div class="certificate-share-copy">
+      <textarea class="field-input" id="certificate-share-embed" rows="3" readonly data-copy-source>{{ share.embed_html }}</textarea>
+    </div>
+    <span class="field-hint">HTML: {% if share.image_url %}the certificate picture{% else %}a link{% endif %} to this page.</span>
+  </div>
+  <div class="field">
+    <label class="field-label" for="certificate-share-personal">Personal page or portfolio</label>
+    <div class="certificate-share-copy">
+      <textarea class="field-input" id="certificate-share-personal" rows="2" readonly data-copy-source>{{ share.personal_markdown }}</textarea>
+    </div>
+    <span class="field-hint">A one-line Markdown entry for a list of courses and certificates.</span>
+  </div>
+</section>
+<script>
+  (function () {
+    if (!navigator.clipboard) { return; }
+    document.querySelectorAll("[data-certificate-share] [data-copy-source]").forEach(function (field) {
+      var button = document.createElement("button");
+      button.type = "button";
+      button.className = "cta cta-secondary cta-compact";
+      button.textContent = "Copy";
+      button.setAttribute("aria-label", "Copy " + document.querySelector("label[for='" + field.id + "']").textContent);
+      button.addEventListener("click", function () {
+        navigator.clipboard.writeText(field.value).then(function () {
+          button.textContent = "Copied";
+          setTimeout(function () { button.textContent = "Copy"; }, 2000);
+        });
+      });
+      field.insertAdjacentElement("afterend", button);
+    });
+  })();
+</script>

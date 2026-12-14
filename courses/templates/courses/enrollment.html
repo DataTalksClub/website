@@ -1,5 +1,5 @@
 {% extends "core/content_page.html" %}
-{% load accessibility breadcrumbs design_system seo static %}
+{% load accessibility breadcrumbs custom_filters design_system seo static %}
 
 {% block document_title %}
   Edit enrollment details — {{ course.title }} — DataTalks.Club
@@ -333,11 +333,7 @@
               <p class="mono-label">Certificate</p>
               {% if enrollment.certificate_url %}
                 <p>
-                  <a
-                    href="{{ enrollment.certificate_url }}"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >Download</a>
+                  <a href="{{ enrollment.certificate_url|certificate_page }}">View and share</a>
                 </p>
               {% else %}
                 <p class="enrollment-note">Not available</p>
