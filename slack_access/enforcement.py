@@ -558,7 +558,8 @@ def alert_overdue_bans(*, now: datetime | None = None) -> None:
     for join_id in overdue.values_list("pk", flat=True):
         try:
             with transaction.atomic():
-                join = overdue.select_for_update().filter(pk=join_id).first()
+                services._lock()  # Serialize the alert check with Moderator confirmation.
+                join = overdue.filter(pk=join_id).first()
                 if join is None or join.enforcement_requested_at is None:
                     continue
                 queued_at = join.enforcement_requested_at.isoformat()
