@@ -50,6 +50,7 @@ from .models import EventLivestream
 PREPARE_LEAD = timedelta(minutes=60)
 #: Attendees get the prepared link this long before the scheduled start.
 NOTICE_LEAD = timedelta(minutes=10)
+NOTICE_QUEUE_GRACE = timedelta(minutes=2)
 MAX_ATTEMPTS = 6
 #: A failed thumbnail upload is retried this often and alerted at most this often.
 THUMBNAIL_RETRY = timedelta(minutes=3)
@@ -607,6 +608,23 @@ def notice_sent(row: EventLivestream) -> bool:
     return bool(ref) and row.published_ref == ref
 
 
+def _warn_late_notice(row: EventLivestream, event: Event, now: datetime) -> None:
+    scheduled = notice_at(event)
+    delay = now - scheduled
+    if delay < NOTICE_QUEUE_GRACE:
+        return
+    logger.warning(
+        "livestream_notice_queued_late",
+        extra={
+            "event_ref": event_ref(event),
+            "notice_due_at": scheduled.isoformat(),
+            "prepared_at": _iso(row.prepared_at),
+            "previous_notice_failure": row.last_error_code == "notice_failed",
+            "delay_seconds": int(delay.total_seconds()),
+        },
+    )
+
+
 def _notice(row: EventLivestream, event: Event, now: datetime) -> bool:
     """From start − 10 min, publish the prepared link and queue its batch, once per link.
 
@@ -629,13 +647,17 @@ def _notice(row: EventLivestream, event: Event, now: datetime) -> bool:
             # The Join link and the batch land together or not at all.
             _publish_link(row, event, ref)
     except DapierError as error:
-        row.published_ref = ""
+        message = _safe_error_text(f"The stream link was not emailed yet: {error.message}")
+        if row.last_error_code != "notice_failed" or row.last_error_message != message:
+            logger.warning(
+                "livestream_notice_queue_failed",
+                extra={"event_ref": event_ref(event), "detail": message},
+            )
         row.last_error_code = "notice_failed"
-        row.last_error_message = _safe_error_text(
-            f"The stream link was not emailed yet: {error.message}"
-        )
+        row.last_error_message = message
         row.last_error_at = now
         return False
+    _warn_late_notice(row, event, now)
     if row.last_error_code == "notice_failed":
         _clear_error(row)
     return True
@@ -653,7 +675,10 @@ def _send(row: EventLivestream, event: Event, now: datetime) -> None:
         row.last_error_message = "A launch email was already sent from Studio; automation stopped."
         row.last_error_at = now
         return
+    already_queued = row.published_ref == ref
     _publish_link(row, event, ref)
+    if not already_queued:
+        _warn_late_notice(row, event, now)
     row.sent_at = now
     row.state = State.SENT
 

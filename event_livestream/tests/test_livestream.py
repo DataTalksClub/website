@@ -463,7 +463,10 @@ class LivestreamStateMachineTests(TestCase):
         row = self._tick(self.start - timedelta(minutes=9))
         self.assertEqual(self._batches(), 0)
         del self.fake.fail["prepare"]
-        row = self._tick(self.start - timedelta(minutes=3))
+        with self.assertLogs("event_livestream.services", level="WARNING") as logs:
+            row = self._tick(self.start - timedelta(minutes=3))
+        self.assertIn("livestream_notice_queued_late", logs.output[0])
+        self.assertEqual(logs.records[0].__dict__["delay_seconds"], 7 * 60)
         self.assertEqual(row.state, "prepared")
         self.assertEqual(self._batches(), 1)
         self.assertEqual(self._location(), WATCH)
