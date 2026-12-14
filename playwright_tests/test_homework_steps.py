@@ -30,7 +30,7 @@ from courses.views.homework_steps import assignment_key
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
 
-def _open_homework(page, live_server, *, require_url=False):
+def _open_homework(page, live_server, *, require_url=False, public_link_cap=0):
     family = Course.objects.create(
         slug="browser-homework-course", title="Browser Homework Course", embedded_homework=True
     )
@@ -64,7 +64,7 @@ def _open_homework(page, live_server, *, require_url=False):
         state=HomeworkState.OPEN.value,
         slug="browser-homework",
         homework_url_field=require_url,
-        learning_in_public_cap=0,
+        learning_in_public_cap=public_link_cap,
         time_spent_lectures_field=False,
         time_spent_homework_field=False,
         faq_contribution_field=False,
@@ -181,3 +181,39 @@ def test_required_homework_url_allows_draft_save_but_blocks_blank_submit(page: P
     expect(page.get_by_role("button", name="Update submission")).to_be_visible()
     submission = Submission.objects.get(student=member, homework=homework)
     assert submission.homework_link == "https://github.com/example/project"
+
+
+def test_invalid_public_link_keeps_homework_review_and_draft_visible(page: Page, live_server):
+    homework, member = _open_homework(page, live_server, public_link_cap=2)
+    review_link = page.get_by_test_id("homework-rail-steps").get_by_role(
+        "link", name="Review & submit"
+    )
+    review_link.click()
+    page.get_by_role("button", name="Submit homework").click()
+    expect(page.get_by_role("button", name="Update submission")).to_be_visible()
+    review_link.click()
+    review_url = page.url
+    links = page.get_by_role("textbox", name="Learning in public links")
+    draft_text = "https://example.com/post\n\nHere is what I learned today."
+    submission = Submission.objects.get(student=member, homework=homework)
+    submitted_at = submission.submitted_at
+
+    screenshot_dir = Path(settings.BASE_DIR) / ".tmp" / "screenshots"
+    screenshot_dir.mkdir(parents=True, exist_ok=True)
+    for width in (390, 1440, 1920):
+        page.set_viewport_size({"width": width, "height": 900})
+        expect(links).to_have_accessible_description(
+            "Paste one HTTP or HTTPS URL per line, up to 2. Paste only the links to your posts."
+        )
+        links.fill(draft_text)
+        page.get_by_role("button", name="Update submission").click()
+        expect(page).to_have_url(review_url)
+        error = page.get_by_role("alert").filter(has_text="Check line 3.")
+        expect(error).to_be_visible()
+        expect(links).to_have_value(draft_text)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.screenshot(path=screenshot_dir / f"homework-invalid-link-{width}.png", full_page=True)
+
+    submission.refresh_from_db()
+    assert submission.submitted_at == submitted_at
+    assert submission.learning_in_public_links == []

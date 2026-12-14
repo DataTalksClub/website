@@ -7,7 +7,7 @@ from courses.models.homework import Submission
 from courses.models.project import ProjectSubmission
 
 
-def _validate_learning_in_public_link(url_validator, link):
+def _validate_learning_in_public_link(url_validator, link, line_number):
     try:
         url_validator(link)
         # Learning links are user input.  Reject private/link-local/metadata
@@ -15,7 +15,7 @@ def _validate_learning_in_public_link(url_validator, link):
         validate_url(link, reject_private=True, resolve_private=False)
     except (ValidationError, UnsafeInputError):
         raise ValidationError(
-            "Learning in public links must be valid HTTP or HTTPS URLs."
+            f"Learning in public links must be valid HTTP or HTTPS URLs. Check line {line_number}."
         ) from None
 
 
@@ -31,14 +31,14 @@ def clean_learning_in_public_links(links: list[str], cap: int) -> list[str]:
     url_validator = URLValidator(schemes=["http", "https"])
     cleaned_links = []
 
-    for link in links:
+    for line_number, link in enumerate(links, start=1):
         link = link.strip()
         if _is_blank_or_duplicate_link(link, cleaned_links):
             continue
         if len(cleaned_links) >= cap:
             break
 
-        _validate_learning_in_public_link(url_validator, link)
+        _validate_learning_in_public_link(url_validator, link, line_number)
         cleaned_links.append(link)
 
     return cleaned_links

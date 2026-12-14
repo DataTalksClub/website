@@ -489,6 +489,51 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(saved.revision, 1)
         self.assertEqual(saved.answers, {self.key(self.choice): "2", self.key(self.free_form): ""})
 
+    def test_invalid_learning_in_public_update_shows_error_without_erasing_draft(self) -> None:
+        self.homework.learning_in_public_cap = 2
+        self.homework.save(update_fields=["learning_in_public_cap"])
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=Enrollment.objects.get(student=self.learner),
+            learning_in_public_links=[],
+        )
+        review = self.homework_step_page("review")
+        page = self.client.get(review)
+        self.assertContains(page, f'<form method="post" action="{review}"')
+        self.assertContains(page, "Paste one HTTP or HTTPS URL per line")
+        draft = page.context["embedded_draft"]
+        draft_text = "https://example.com/post\n\nI wrote a post about what I learned."
+        original_submitted_at = submission.submitted_at
+
+        for path in (review, self.homework_page()):
+            with self.subTest(path=path):
+                response = self.client.post(
+                    path,
+                    {
+                        "draft_token": str(draft.token),
+                        "intent": "submit",
+                        "learning-in-public": draft_text,
+                    },
+                    follow=True,
+                )
+                self.assertRedirects(response, path)
+                self.assertContains(
+                    response,
+                    '<div class="callout callout-attention" role="alert">'
+                    "<p>Learning in public links must be valid HTTP or HTTPS URLs. "
+                    "Check line 3.</p>"
+                    "</div>",
+                    html=True,
+                )
+
+        saved = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(saved.answers["learning-in-public"], draft_text)
+        self.assertEqual(self.client.get(review).context["learning_in_public"]["value"], draft_text)
+        submission.refresh_from_db()
+        self.assertEqual(submission.submitted_at, original_submitted_at)
+        self.assertEqual(submission.learning_in_public_links, [])
+
     def test_submitted_homework_page_computes_no_rail_state(self) -> None:
         """The homework page's own rail row carries no learner status.
 

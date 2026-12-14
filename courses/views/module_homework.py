@@ -2379,9 +2379,10 @@ def _handle_module_homework_post_postgresql(
     if not meta.placements:
         raise Http404("This module sets no homework.")
     page = module_homework_path(course, module)
+    failure_page = request.path
     if not request.user.is_authenticated:
         messages.error(request, "This homework is not open for submissions.", extra_tags="homework")
-        return redirect(page)
+        return redirect(failure_page)
 
     request.private_response_required = True  # type: ignore[attr-defined]
     intent = _post_intent(request)
@@ -2417,16 +2418,16 @@ def _handle_module_homework_post_postgresql(
             messages.error(
                 request, "This homework is not open for submissions.", extra_tags="homework"
             )
-            return redirect(page)
+            return redirect(failure_page)
         if intent == "submit" and state.mode != LIVE:
             messages.error(
                 request, "Practice answers are saved, never submitted.", extra_tags="homework"
             )
-            return redirect(page)
+            return redirect(failure_page)
 
         token = _posted_token(request)
         if token is None:
-            return _changed_elsewhere(request, page)
+            return _changed_elsewhere(request, failure_page)
 
         questions = list(meta.full_questions_by_hw.get(homework.pk, ()))
         if state.mode == PRACTICE:
@@ -2448,7 +2449,7 @@ def _handle_module_homework_post_postgresql(
                 if attempt == 0:
                     # Re-verify against primary in case standby draft lagged.
                     continue
-                return _changed_elsewhere(request, page)
+                return _changed_elsewhere(request, failure_page)
         else:
             draft = _unsaved_draft(request.user, assignment)
             draft.token = token
@@ -2475,7 +2476,7 @@ def _handle_module_homework_post_postgresql(
             except DraftConflict:
                 if attempt == 0 and had_existing_draft:
                     continue
-                return _changed_elsewhere(request, page)
+                return _changed_elsewhere(request, failure_page)
             except ValidationError as error:
                 if draft.revision != original_revision:
                     with contextlib.suppress(DraftConflict):
@@ -2493,7 +2494,7 @@ def _handle_module_homework_post_postgresql(
                         bump_user_stamp_fast(request.user.pk)
                 for message in error.messages:
                     messages.error(request, message, extra_tags="homework")
-                return redirect(page)
+                return redirect(failure_page)
 
             step_qs = assignment.questions
             if _assignment_has_public_links(assignment):
@@ -2564,7 +2565,7 @@ def _handle_module_homework_post_postgresql(
                 # Standby may not yet have replayed the user's own recent draft save.
                 continue
             bump_user_stamp_fast(request.user.pk)
-            return _changed_elsewhere(request, page)
+            return _changed_elsewhere(request, failure_page)
         except ValidationError as error:
             if draft.revision != original_revision:
                 try:
@@ -2581,11 +2582,11 @@ def _handle_module_homework_post_postgresql(
                     )
                 except (DraftConflict, IntegrityError):
                     bump_user_stamp_fast(request.user.pk)
-                    return _changed_elsewhere(request, page)
+                    return _changed_elsewhere(request, failure_page)
                 bump_user_stamp_fast(request.user.pk)
             for message in error.messages:
                 messages.error(request, message, extra_tags="homework")
-            return redirect(page)
+            return redirect(failure_page)
 
         record_event(
             "homework.submitted",
@@ -2607,7 +2608,7 @@ def _handle_module_homework_post_postgresql(
         )
         return redirect(page)
 
-    return _changed_elsewhere(request, page)
+    return _changed_elsewhere(request, failure_page)
 
 
 def _handle_module_homework_post(
@@ -2956,7 +2957,7 @@ def _submit_postgresql(request: HttpRequest, found: EmbeddedHomework) -> HttpRes
     page = module_homework_path(found.course, found.module)
     token = _posted_token(request)
     if token is None:
-        return _changed_elsewhere(request, page)
+        return _changed_elsewhere(request, request.path)
     questions = found.full_questions
     assert questions is not None
     for _ in range(2):
@@ -3018,18 +3019,18 @@ def _submit_postgresql(request: HttpRequest, found: EmbeddedHomework) -> HttpRes
             continue
         except DraftConflict:
             bump_learner_state(user_ids=[request.user.pk])
-            return _changed_elsewhere(request, page)
+            return _changed_elsewhere(request, request.path)
         except ValidationError as error:
             if draft is not None:
                 try:
                     _keep_failed_draft(draft, original_revision)
                 except (DraftConflict, IntegrityError):
                     bump_learner_state(user_ids=[request.user.pk])
-                    return _changed_elsewhere(request, page)
+                    return _changed_elsewhere(request, request.path)
                 bump_learner_state(user_ids=[request.user.pk])
             for message in error.messages:
                 messages.error(request, message, extra_tags="homework")
-            return redirect(page)
+            return redirect(request.path)
         record_event(
             "homework.submitted",
             request=request,
@@ -3049,7 +3050,7 @@ def _submit_postgresql(request: HttpRequest, found: EmbeddedHomework) -> HttpRes
             extra_tags="homework",
         )
         return redirect(page)
-    return _changed_elsewhere(request, page)
+    return _changed_elsewhere(request, request.path)
 
 
 def _submit(
@@ -3059,6 +3060,7 @@ def _submit(
     """Save the posted answers; with ``intent=submit``, then submit the draft once."""
 
     page = module_homework_path(found.course, found.module)
+    failure_page = request.path
     next_step = request.POST.get("next_step", "").strip()
     intent = _post_intent(request)
     if found.mode == BLOCKED:
@@ -3069,14 +3071,14 @@ def _submit(
         or found.assignment is None
     ):
         messages.error(request, "This homework is not open for submissions.", extra_tags="homework")
-        return redirect(page)
+        return redirect(failure_page)
     if intent == "submit" and found.mode != LIVE:
         messages.error(
             request, "Practice answers are saved, never submitted.", extra_tags="homework"
         )
-        return redirect(page)
+        return redirect(failure_page)
     if request.POST.get("draft_token", "") != str(found.draft.token):
-        return _changed_elsewhere(request, page)
+        return _changed_elsewhere(request, failure_page)
     original_revision = found.draft.revision
     original_token = found.draft.token
     try:
@@ -3118,7 +3120,7 @@ def _submit(
     except DraftConflict:
         if intent == "submit":
             bump_learner_for_user(request.user)
-        return _changed_elsewhere(request, page)
+        return _changed_elsewhere(request, failure_page)
     except ValidationError as error:
         if intent == "submit":
             if found.draft.revision != original_revision:
@@ -3137,7 +3139,7 @@ def _submit(
             bump_learner_for_user(request.user)
         for message in error.messages:
             messages.error(request, message, extra_tags="homework")
-        return redirect(page)
+        return redirect(failure_page)
     if isinstance(result, HttpResponse) and result.status_code not in (301, 302, 303):
         return result
     return redirect(page)

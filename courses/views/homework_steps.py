@@ -144,9 +144,10 @@ def _learning_in_public_question():
 
 
 def learning_in_public_links_from_answer(answer):
-    if not isinstance(answer, str):
+    if not isinstance(answer, str) or not answer.strip():
         return []
-    return [line.strip() for line in answer.splitlines() if line.strip()]
+    # Keep blank lines so validation can identify the line in the original text.
+    return answer.splitlines()
 
 
 def _final_fields(homework, course):

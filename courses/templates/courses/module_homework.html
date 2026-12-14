@@ -51,7 +51,11 @@
         <div class="module-layout shell-breakout">
           <div class="module-main eh-main">
             {% for message in messages %}
-              {% include "core/_callout.html" with tone="info" role="status" message=message %}
+              {% if message.level_tag == "error" %}
+                {% include "core/_callout.html" with tone="attention" role="alert" message=message %}
+              {% else %}
+                {% include "core/_callout.html" with tone="info" role="status" message=message %}
+              {% endif %}
             {% endfor %}
             {% if embedded_mode == "public" %}
               {% url 'login' as login_url %}
@@ -197,15 +201,16 @@
                 {% endif %}
 
                 {% if embedded_mode == "live" %}
-                  <form method="post" action="{{ embedded_homework_url }}" class="cmp-form eh-form eh-final" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
+                  <form method="post" action="{{ active_step.url }}" class="cmp-form eh-form eh-final" data-embedded-homework data-draft-token="{{ embedded_draft.token }}" data-revision="{{ embedded_draft.revision }}">
                     {% csrf_token %}
                     <input type="hidden" name="draft_token" value="{{ embedded_draft.token }}">
                     <input type="hidden" name="revision" value="{{ embedded_draft.revision }}">
                     <input type="hidden" name="next" value="{{ active_step.url }}">
                     {% if learning_in_public %}
                       <div class="eh-field" data-question-key="learning-in-public" data-question-kind="long_text" data-save-url="{{ learning_in_public.save_url }}">
-                        <label class="field-label" for="learning-in-public">Learning in public links (one per line, up to {{ learning_in_public.cap }})</label>
-                        <textarea class="field-input" id="learning-in-public" name="learning-in-public" rows="3" data-answer-input>{{ learning_in_public.value }}</textarea>
+                        <label class="field-label" for="learning-in-public">Learning in public links</label>
+                        <p class="field-hint" id="learning-in-public-hint">Paste one HTTP or HTTPS URL per line, up to {{ learning_in_public.cap }}. Paste only the links to your posts.</p>
+                        <textarea class="field-input" id="learning-in-public" name="learning-in-public" rows="3" aria-describedby="learning-in-public-hint" data-answer-input>{{ learning_in_public.value }}</textarea>
                       </div>
                     {% endif %}
                     {% for item in final_fields %}
