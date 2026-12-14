@@ -852,7 +852,22 @@ def invalidate_event_record_caches_on_commit() -> None:
             _PUBLISHED_RECORDS_STAMP_CACHE._shared._generation_key(): uuid.uuid4().hex,
             _UPCOMING_RECORDS_CACHE._shared._generation_key(): uuid.uuid4().hex,
         }
-        SharedTTLCache._backend().set_many(keys, _SHARED_GENERATION_TIMEOUT)
+        backend = SharedTTLCache._backend()
+        write = getattr(backend, "set_many_pickled", None)
+        if callable(write):
+            import pickle as _pickle
+
+            write(
+                {
+                    key: (
+                        _pickle.dumps(value, _pickle.HIGHEST_PROTOCOL),
+                        _SHARED_GENERATION_TIMEOUT,
+                    )
+                    for key, value in keys.items()
+                }
+            )
+        else:
+            backend.set_many(keys, _SHARED_GENERATION_TIMEOUT)
 
     transaction.on_commit(_bump_shared)
 

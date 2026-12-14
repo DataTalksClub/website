@@ -1685,7 +1685,7 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         defer_confirmed_mail=True,
     )
     registration = seat.registration
-    if account is None or not seat.confirmed:
+    if account is None:
         _remember_email_registration(request, registration)
     if seat.confirmed:
         if account is not None:

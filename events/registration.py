@@ -122,6 +122,35 @@ def _can_precheck_email_on_replica() -> bool:
     return router.db_for_read(EmailVerification) == "replica"
 
 
+def _claim_and_stamp_email_verification(email: str, now: datetime) -> bool:
+    """Lock the address on primary, stamp ``requested_at`` if unconfirmed, return confirmed."""
+
+    from django.db import connection
+
+    from courses.models.email_verification import EmailVerification
+    from courses.services.email_verification import normalized
+
+    email = normalized(email)
+    ops = connection.ops
+    table = ops.quote_name(EmailVerification._meta.db_table)
+    stamped = ops.adapt_datetimefield_value(now)
+    upsert = (
+        f"INSERT INTO {table} "
+        "(email_normalized, requested_at, confirmed_at, confirmed_by, created_at, updated_at) "
+        "VALUES (%s, %s, NULL, '', %s, %s) "
+        "ON CONFLICT (email_normalized) DO UPDATE SET "
+        f"requested_at = CASE WHEN {table}.confirmed_at IS NULL "
+        f"THEN excluded.requested_at ELSE {table}.requested_at END, "
+        f"updated_at = CASE WHEN {table}.confirmed_at IS NULL "
+        f"THEN excluded.updated_at ELSE {table}.updated_at END "
+        "RETURNING confirmed_at"
+    )
+    with connection.cursor() as cursor:
+        cursor.execute(upsert, [email, stamped, stamped, stamped])
+        (confirmed_at,) = cursor.fetchone()
+    return confirmed_at is not None
+
+
 def _insert_event_registration_once(registration: Any) -> bool:
     """Insert a new ``EventRegistration`` in one statement without a savepoint."""
 
@@ -177,7 +206,6 @@ def register_seat(
         record_signup_email_choice,
     )
     from core.page_cache import count_mark_deferred, note_model_write
-    from courses.services import email_verification
     from courses.services.registration_flow import batch_job_intents
     from event_registrants.models import EventOperatorConfig, EventRegistrationMeta
     from event_registrants.newsletter_contacts import queue_event_newsletter_consent
@@ -218,14 +246,11 @@ def register_seat(
     with ExitStack() as stack:
         if use_deferred_jobs:
             stack.enter_context(count_mark_deferred())
-            stack.enter_context(batch_job_intents())
         stack.enter_context(transaction.atomic())
+        if use_deferred_jobs:
+            stack.enter_context(batch_job_intents())
         if not address_confirmed:
-            _address, decision = email_verification.claim(normalized_email, now)
-            address_confirmed = decision == email_verification.CONFIRMED
-            if not address_confirmed and decision == email_verification.AWAITING:
-                # The seat's own link goes out: stamp it as the latest request.
-                email_verification.note_requested(_address, now)
+            address_confirmed = _claim_and_stamp_email_verification(normalized_email, now)
         consent: bool | None = True if consent_required else None
         consent_version = settings.EVENT_NEWSLETTER_CONSENT_VERSION if consent_required else ""
         initial_status = Status.CONFIRMED if address_confirmed else Status.PENDING_VERIFICATION

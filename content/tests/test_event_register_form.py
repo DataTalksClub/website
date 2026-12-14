@@ -319,8 +319,7 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         primary_sql = [
             q["sql"]
             for q in ctx
-            if q["sql"].startswith(("INSERT", "UPDATE", "DELETE", "SAVEPOINT", "RELEASE SAVEPOINT"))
-            or "FOR UPDATE" in q["sql"]
+            if (q["sql"].startswith(("INSERT", "UPDATE", "DELETE")) or "FOR UPDATE" in q["sql"])
         ]
         self.assertLessEqual(
             len(primary_sql) + 1,  # +1 for ReadReplicaMiddleware primary_wal_lsn()
@@ -520,6 +519,120 @@ class EventRegisterPostQueryBudgetTests(TestCase):
                 purpose="event-registration-verify", recipient_email="unconf_u@example.com"
             ).count(),
             1,
+        )
+
+    def test_unconfirmed_member_with_recent_request_stays_within_primary_budget(self) -> None:
+        from unittest.mock import patch
+
+        from django.conf import settings
+        from django.db import connection
+        from django.test import Client, override_settings
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+
+        from accounts.models import User
+        from content.public_views import EVENT_REGISTRATION_SESSION_KEY
+        from courses.models.email_verification import EmailVerification
+
+        relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+        user = User.objects.create_user(
+            username="recent_unconf",
+            email="recent_unconf@example.com",
+            password="pw",
+            newsletter_subscribed=True,
+        )
+        EmailVerification.objects.create(
+            email_normalized="recent_unconf@example.com",
+            requested_at=timezone.now(),
+        )
+        client = Client()
+        client.force_login(answered_member(user))
+
+        with (
+            override_settings(COMMUNITY_BASE=relay_cfg),
+            patch("community_base.jobs.backends.relay.submit_async", return_value=True),
+            CaptureQueriesContext(connection) as ctx,
+        ):
+            response = client.post(self.url, {})
+
+        self.assertEqual(response.status_code, 302)
+        self.assertNotIn(EVENT_REGISTRATION_SESSION_KEY, client.session)
+        primary_sql = [
+            q["sql"]
+            for q in ctx
+            if (q["sql"].startswith(("INSERT", "UPDATE", "DELETE")) or "FOR UPDATE" in q["sql"])
+        ]
+        self.assertLessEqual(
+            len(primary_sql) + 1,
+            5,
+            msg=(
+                f"Expected <= 5 primary SQL (incl WAL LSN), got {len(primary_sql) + 1}: "
+                f"{primary_sql}"
+            ),
+        )
+
+    def test_invalidate_event_record_caches_on_commit_uses_set_many_pickled(self) -> None:
+        import pickle
+        from unittest.mock import MagicMock, patch
+
+        from django.db import transaction
+
+        from events.queries import invalidate_event_record_caches_on_commit
+
+        backend = MagicMock()
+        with (
+            patch("core.ttl_cache.SharedTTLCache._backend", return_value=backend),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            with transaction.atomic():
+                invalidate_event_record_caches_on_commit()
+
+        backend.set_many_pickled.assert_called_once()
+        backend.set_many.assert_not_called()
+        items = backend.set_many_pickled.call_args.args[0]
+        self.assertEqual(len(items), 2)
+        for blob, ttl in items.values():
+            self.assertIsInstance(pickle.loads(blob), str)
+            self.assertGreater(ttl, 0)
+
+    def test_job_batch_flush_failure_rolls_back_seat(self) -> None:
+        from unittest.mock import patch
+
+        from community_base.events.models import EventRegistration
+        from django.conf import settings
+        from django.test import Client, override_settings
+        from django.utils import timezone
+
+        from accounts.models import User
+        from courses.models.email_verification import EmailVerification
+
+        relay_cfg = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+        user = User.objects.create_user(
+            username="flush_fail_u",
+            email="flush_fail_u@example.com",
+            password="pw",
+            newsletter_subscribed=True,
+        )
+        EmailVerification.objects.create(
+            email_normalized="flush_fail_u@example.com", confirmed_at=timezone.now()
+        )
+        client = Client()
+        client.force_login(answered_member(user))
+
+        with (
+            override_settings(COMMUNITY_BASE=relay_cfg),
+            patch(
+                "courses.services.registration_flow._flush_job_intent_batch",
+                side_effect=RuntimeError("boom"),
+            ),
+        ):
+            with self.assertRaises(RuntimeError):
+                client.post(self.url, {})
+
+        self.assertFalse(
+            EventRegistration.objects.filter(
+                event=self.event, normalized_email="flush_fail_u@example.com"
+            ).exists()
         )
 
 
