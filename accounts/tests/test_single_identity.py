@@ -49,7 +49,6 @@ from accounts_ext.models import (
     identity_state_row,
     set_identity_state,
 )
-from core.models import AuditEvent
 from courses.models.learner_profile import LearnerProfile
 from management_api.authentication import authenticate as authenticate_management
 from management_auth.constants import DIGEST_ALGORITHM, DIGEST_VERSION
@@ -389,8 +388,18 @@ class SocialLinkingTests(TestCase):
         self.assertEqual(connected_user.pk, user.pk)
         self.assertEqual(User.objects.count(), before_users)
         self.assertFalse(AccountIdentityQuarantine.objects.exists())
-        audit = AuditEvent.objects.get(action="accounts.identity.link_succeeded")
-        rendered = json.dumps(audit.metadata, sort_keys=True)
+        # The link-succeeded trail rides in the session-cycle write at the
+        # response instead of its own INSERT here: the fields stashed on the
+        # user are validated and redacted exactly like ``record_audit_event``
+        # (same action, outcome and metadata, no address or token material),
+        # and the session store inserts the identical row with ``id`` and
+        # ``created_at`` filled.
+        deferred = connected_user._dtc_deferred_audit
+        self.assertEqual(deferred["action"], "accounts.identity.link_succeeded")
+        self.assertEqual(deferred["target_type"], "accounts.identity")
+        self.assertEqual(deferred["outcome"], "succeeded")
+        self.assertEqual(deferred["actor_id"], user.pk)
+        rendered = json.dumps(deferred["metadata"], sort_keys=True)
         self.assertNotIn("returning@example.invalid", rendered)
         self.assertNotIn("not-logged", rendered)
 

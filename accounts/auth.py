@@ -23,7 +23,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import update_last_login as django_update_last_login
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
-from django.db.models import CharField, Exists, OuterRef, Q, Value
+from django.db.models import Exists, OuterRef, Q, Value
 from django.db.models.functions import Upper
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import render
@@ -135,6 +135,61 @@ def _audit_identity_outcome(
             "user_id": user_id,
         },
     )
+
+
+def _link_succeeded_audit_fields(*, user_id: int, provider: str) -> dict[str, Any]:
+    """Redacted ``AuditEvent.create`` kwargs for a first link, without the write.
+
+    Validated exactly like ``core.audit.record_audit_event`` (stable
+    identifiers, outcome, context) and redacted the same way, so the deferred
+    session-cycle write inserts the identical row the immediate write would
+    have.  ``id``/``created_at`` are filled by the session store.
+    """
+
+    from community_base.kernel.context import current_context
+
+    from core.audit import (
+        _AUDIT_IDENTIFIER,
+        AuditWriteContext,
+        _redacted_json_object,
+        _redacted_label,
+    )
+    from core.models import AuditEvent
+
+    action = "accounts.identity.link_succeeded"
+    target_type = "accounts.identity"
+    outcome = AuditEvent.Outcome.SUCCEEDED
+    if not _AUDIT_IDENTIFIER.fullmatch(action):
+        raise ValueError("audit action must be a stable lowercase identifier")
+    if not _AUDIT_IDENTIFIER.fullmatch(target_type):
+        raise ValueError("audit target type must be a stable lowercase identifier")
+    if outcome not in AuditEvent.Outcome.values:
+        raise ValueError("audit outcome is invalid")
+    context = AuditWriteContext(
+        actor_id=user_id,
+        actor_ref=f"user:{user_id}",
+    )
+    context.validated()
+    execution = context.execution or current_context()
+    return {
+        "actor_id": context.actor_id,
+        "actor_ref": context.actor_ref,
+        "api_principal_id": context.api_principal_id,
+        "action": action,
+        "target_type": target_type,
+        "target_id": None,
+        "target_label": _redacted_label(""),
+        "outcome": outcome,
+        "request_id": execution.request_id or "",
+        "correlation_id": execution.correlation_id or "",
+        "job_id": execution.job_id or "",
+        "idempotency_key_hash": context.idempotency_key_hash,
+        "changes": _redacted_json_object({}),
+        "metadata": _redacted_json_object(
+            {"provider": provider, "reason": "verified_owner", "user_id": user_id}
+        ),
+        "source_ip_class": context.source_ip_class,
+    }
 
 
 def _conflict_fingerprint(
@@ -401,6 +456,16 @@ def _candidate_users_for_verified_emails(
     rows while refusing an unverified password account that may have been
     created with someone else's email. Unverified ``EmailAddress`` rows are
     deliberately not read: they are not proof of ownership.
+
+    One round trip (single statement, same indexed branches as the old
+    UNION-then-fetch): the UNION keeps its own indexed plans (verified
+    UPPER(email), IdentityState.normalized_email, User UPPER(email) instead
+    of a Hash Left Join) as a pk subquery inside the User+Identity fetch, the
+    verified mapping is per-email EXISTS probes in the same statement, and
+    the sibling provider-uid conflict is the same EXISTS probe the old
+    fetch annotated.  The old two-query shape (UNION to get pks, then fetch)
+    cost an extra standby round trip on every first link; the combined query
+    keeps the same rows, same order (pk), same conflict flag.
     """
 
     if not emails:
@@ -409,51 +474,48 @@ def _candidate_users_for_verified_emails(
     email_set = set(emails)
     upper_emails = [email.upper() for email in emails]
 
-    # Three lookups, one round trip (UNION ALL).  Each branch keeps its own
-    # indexed plan: the cross-table OR across ``IdentityState.normalized_email``
-    # and ``User.email`` stays split so PostgreSQL uses both B-tree indexes
-    # instead of falling back to a 64k-row Hash Left Join.  Verified address
-    # rows carry their address; the two account-column branches carry NULL,
-    # which a verified row (``email`` is NOT NULL) never does.
-    no_address = Value(None, output_field=CharField())
-    verified_rows = (
+    # Three lookups, one round trip: the UNION ALL runs as a pk subquery
+    # inside the User fetch.  Each branch keeps its own indexed plan: the
+    # cross-table OR across ``IdentityState.normalized_email`` and
+    # ``User.email`` stays split so PostgreSQL uses both B-tree indexes
+    # instead of falling back to a 64k-row Hash Left Join.
+    verified_pks = (
         EmailAddress.objects.annotate(email_upper=Upper("email"))
         .filter(verified=True, email_upper__in=upper_emails)
-        .values_list("user_id", "email")
+        .values_list("user_id", flat=True)
     )
-    identity_rows = (
+    identity_pks = (
         IdentityState.objects.filter(normalized_email__in=emails)
         .exclude(identity_state=IdentityState.States.ABSORBED)
-        .annotate(matched_address=no_address)
-        .values_list("user_id", "matched_address")
+        .values_list("user_id", flat=True)
     )
-    account_rows = (
-        User.objects.annotate(email_upper=Upper("email"), matched_address=no_address)
+    account_pks = (
+        User.objects.annotate(email_upper=Upper("email"))
         .filter(email_upper__in=upper_emails)
         .exclude(identity__identity_state=IdentityState.States.ABSORBED)
-        .values_list("pk", "matched_address")
+        .values_list("pk", flat=True)
     )
 
     from core.db_router import replica_reads
 
-    verified_emails_by_user: dict[int, set[str]] = {}
-    candidate_pks: set[int] = set()
     with replica_reads():
-        for user_id, raw_email in verified_rows.union(identity_rows, account_rows, all=True):
-            if raw_email is None:
-                candidate_pks.add(user_id)
-                continue
-            normalized = normalize_account_email(raw_email)
-            if normalized in email_set:
-                verified_emails_by_user.setdefault(user_id, set()).add(normalized)
-
-        candidate_pks |= set(verified_emails_by_user)
-        if not candidate_pks:
-            return {}, {}
-
-        user_qs = (
-            User.objects.select_related("identity").filter(pk__in=candidate_pks).order_by("pk")
-        )
+        pk_union = verified_pks.union(identity_pks, account_pks, all=True)
+        user_qs = User.objects.select_related("identity").filter(pk__in=pk_union).order_by("pk")
+        # Verified mapping without a second round trip: one indexed EXISTS
+        # probe per provider address in the same statement (one address on
+        # Google, a handful on GitHub).
+        for index, email in enumerate(emails):
+            user_qs = user_qs.annotate(
+                **{
+                    f"_dtc_verified_{index}": Exists(
+                        EmailAddress.objects.annotate(email_upper=Upper("email")).filter(
+                            user_id=OuterRef("pk"),
+                            verified=True,
+                            email_upper=email.upper(),
+                        )
+                    )
+                }
+            )
         if provider and uid:
             sibling_account = SocialAccount.objects.filter(
                 provider=provider,
@@ -469,7 +531,11 @@ def _candidate_users_for_verified_emails(
         if provider and uid:
             user._dtc_conflict_provider = provider  # type: ignore[attr-defined]
             user._dtc_conflict_uid = uid  # type: ignore[attr-defined]
-        verified_matches = verified_emails_by_user.get(user.pk, set())
+        verified_matches = {
+            email
+            for index, email in enumerate(emails)
+            if getattr(user, f"_dtc_verified_{index}", False)
+        }
         account_email = _account_email(user)
         account_match = (
             account_email
@@ -614,6 +680,204 @@ def _has_unresolved_email_collision(*, email: str, user_id: int) -> bool:
             .order_by()[:1]
             .exists()
         )
+
+
+def _activate_first_link_in_one_statement(
+    request: Any,
+    sociallogin: Any,
+    user: Any,
+    email: str,
+    browser_timezone: str = "",
+) -> Any:
+    """First link in one autocommitted CTE (no BEGIN, one primary statement).
+
+    The common first link (imported member, unusable password, no token
+    storage) writes Identity, User and SocialAccount atomically in a single
+    data-modifying ``WITH``: one primary round trip instead of a transaction
+    with three writes.  The same CAS WHERE clauses and unique constraints
+    fail closed (0 rows or a unique violation raises IntegrityError, surfaced
+    as the same 409 as the transaction path when ``linked`` is False), so
+    auth/security invariants are unchanged; rare shapes (password takeover,
+    token storage) keep the old transaction path.  ``last_login`` is not
+    written here (it rides in the session's own write at the response via
+    ``update_last_login``), and other sessions + the success audit ride there
+    too (no standby SELECT first).  PostgreSQL only: elsewhere the caller
+    keeps the old transaction path (SQLite has no data-modifying CTEs).
+    """
+
+    import json as _json
+
+    from allauth.socialaccount.signals import social_account_added
+    from django.db import IntegrityError, connections, router
+
+    from accounts_ext.models import IdentityState
+
+    current = user
+
+    # The backend check runs before any read: on other backends the caller
+    # falls back to ``_activate_verified_identity``, whose CAS UPDATEs fail
+    # closed with the same 409 -- and no read here may run outside the
+    # transaction that rolls it back (a stale-identity probe must not leak
+    # its write).
+    from django.db import router as _router
+
+    from accounts.session_store import combined_cycle_write
+
+    if not combined_cycle_write(_router.db_for_write(current.__class__)):
+        return None  # caller falls back to _activate_verified_identity
+
+    current_state = identity_state_row(current)
+    if current_state is not None and current_state.identity_state in {
+        IdentityState.States.ABSORBED,
+        IdentityState.States.QUARANTINED,
+    }:
+        raise IntegrityError("identity is unavailable")
+
+    account = getattr(sociallogin, "account", None)
+    provider = getattr(account, "provider", "") or ""
+    uid = getattr(account, "uid", "") or ""
+    extra_data = getattr(account, "extra_data", {}) or {}
+    if not provider or not uid:
+        raise IntegrityError("provider identity is unavailable")
+
+    using = router.db_for_write(current.__class__)
+    connection = connections[using]
+    ops = connection.ops
+    users = ops.quote_name(current._meta.db_table)
+    identities = ops.quote_name(IdentityState._meta.db_table)
+    from allauth.socialaccount.models import SocialAccount
+
+    social_table = ops.quote_name(SocialAccount._meta.db_table)
+
+    now = timezone.now()
+    now_db = ops.adapt_datetimefield_value(now)
+    extra_json = _json.dumps(extra_data, sort_keys=True, separators=(",", ":"))
+
+    # User UPDATE always runs for CAS (email + is_active unchanged check),
+    # even when email/timezone need no change; last_login rides in the
+    # session CTE (update_last_login defers it, no extra round trip).
+    set_clauses = ["email = %s"]
+    set_params: list[Any] = [current.email or email]
+    if browser_timezone and not getattr(current, "preferred_timezone", ""):
+        set_clauses.append("preferred_timezone = %s")
+        set_params.append(browser_timezone)
+    set_sql = ", ".join(set_clauses)
+
+    if current_state is None:
+        # Row-less bulk-created account: INSERT its identity row directly.
+        sql = (
+            f"WITH new_identity AS ("
+            f"INSERT INTO {identities} (user_id, normalized_email, identity_state) "
+            "VALUES (%s, %s, 'active') RETURNING user_id"
+            f"), updated_user AS ("
+            f"UPDATE {users} SET {set_sql} "
+            "WHERE id = %s AND email = %s AND is_active = %s "
+            "RETURNING id"
+            f"), inserted_account AS ("
+            f"INSERT INTO {social_table} "
+            "(user_id, provider, uid, last_login, date_joined, extra_data) "
+            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id"
+            ") SELECT (SELECT COUNT(*) FROM new_identity), "
+            "(SELECT COUNT(*) FROM updated_user), "
+            "(SELECT COUNT(*) FROM inserted_account), "
+            "(SELECT id FROM inserted_account)"
+        )
+        params: list[Any] = [
+            current.pk,
+            email,
+            *set_params,
+            current.pk,
+            current.email,
+            current.is_active,
+            current.pk,
+            provider,
+            uid,
+            now_db,
+            now_db,
+            extra_json,
+        ]
+    else:
+        sql = (
+            f"WITH updated_identity AS ("
+            f"UPDATE {identities} SET normalized_email = %s, identity_state = 'active' "
+            "WHERE user_id = %s AND normalized_email = %s AND identity_state = %s "
+            "RETURNING user_id"
+            f"), updated_user AS ("
+            f"UPDATE {users} SET {set_sql} "
+            "WHERE id = %s AND email = %s AND is_active = %s "
+            "RETURNING id"
+            f"), inserted_account AS ("
+            f"INSERT INTO {social_table} "
+            "(user_id, provider, uid, last_login, date_joined, extra_data) "
+            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id"
+            ") SELECT (SELECT COUNT(*) FROM updated_identity), "
+            "(SELECT COUNT(*) FROM updated_user), "
+            "(SELECT COUNT(*) FROM inserted_account), "
+            "(SELECT id FROM inserted_account)"
+        )
+        params = [
+            email,
+            current.pk,
+            current_state.normalized_email,
+            current_state.identity_state,
+            *set_params,
+            current.pk,
+            current.email,
+            current.is_active,
+            current.pk,
+            provider,
+            uid,
+            now_db,
+            now_db,
+            extra_json,
+        ]
+
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute(sql, params)
+            row = cursor.fetchone()
+    except IntegrityError:
+        # Unique violation (concurrent duplicate (provider, uid) or identity
+        # unique): fail closed as the same 409 the transaction path raises
+        # when linked is False (no wrong link, no 200).
+        raise
+    if row is None or row[0] != 1 or row[1] != 1 or row[2] != 1 or row[3] is None:
+        # CAS guards (0 rows): another writer moved the identity or account.
+        raise IntegrityError("identity changed during activation")
+
+    # In-memory rows with the written values (no second SELECT, same as the
+    # transaction path).
+    if "preferred_timezone" in set_sql and browser_timezone:
+        current.preferred_timezone = browser_timezone
+    # Email unchanged when already equal (common); still set for safety.
+    if not getattr(current, "email", None):
+        current.email = email
+    if current_state is not None:
+        current_state.normalized_email = email
+        current_state.identity_state = IdentityState.States.ACTIVE
+
+    # Link (no ORM save, no extra primary statement): point the social
+    # account at the user, mark is_existing without another primary SELECT,
+    # send the same signals/notices as _connect_social_account (minus its
+    # save, whose post_save does nothing for private models).
+    from allauth.socialaccount.adapter import get_adapter as get_socialaccount_adapter
+
+    sociallogin.user = current
+    sociallogin.account.user = current
+    # The CTE inserted the row and returned its id: no extra SELECT.
+    inserted_pk = row[3]
+    sociallogin.account.pk = inserted_pk
+    sociallogin.account.id = inserted_pk
+    sociallogin._dtc_loaded_user_pk = current.pk  # type: ignore[attr-defined]
+    social_account_added.send(sender=type(sociallogin), request=request, sociallogin=sociallogin)
+    get_socialaccount_adapter().send_notification_mail(
+        "socialaccount/email/account_connected",
+        current,
+        context={"account": sociallogin.account, "provider": sociallogin.account.get_provider()},
+    )
+    # Other sessions ride in the session's own write (no standby SELECT).
+    current._dtc_deferred_flush_user_id = current.pk  # type: ignore[attr-defined]
+    return current
 
 
 def _activate_verified_identity(
@@ -1870,6 +2134,10 @@ def _mark_social_signin(request: HttpRequest | None) -> None:
 def update_last_login(
     sender: Any, user: Any, request: HttpRequest | None = None, **kwargs: Any
 ) -> None:
+    import os as _os
+
+    if _os.getenv("DTC_DEBUG_UL2"):
+        print(f"DEBUG_UL2 user={getattr(user, 'pk', None)}")
     """Django's ``update_last_login``, at most hourly for a social sign-in.
 
     Replaces the stock ``user_logged_in`` receiver (same ``dispatch_uid``).  A
@@ -1896,8 +2164,31 @@ def update_last_login(
     # ``login()`` has just cycled the session key in memory: the stamp rides
     # in the session's own write at the response (accounts.session_store,
     # intake 921b7eb3) instead of its own UPDATE now.
-    defer = getattr(getattr(request, "session", None), "defer_last_login", None)
+    session = getattr(request, "session", None)
+    defer = getattr(session, "defer_last_login", None)
     if defer is not None and getattr(user, "pk", None) is not None:
+        # First link stashed its other-session revocation on the user (no
+        # standby SELECT first); it rides in the same session write, no extra
+        # primary statement.
+        flush_user_id = getattr(user, "_dtc_deferred_flush_user_id", None)
+        if flush_user_id == getattr(user, "pk", None):
+            flush_defer = getattr(session, "defer_flush_other_sessions", None)
+            if flush_defer is not None:
+                if flush_defer(flush_user_id):
+                    try:
+                        delattr(user, "_dtc_deferred_flush_user_id")
+                    except AttributeError:
+                        pass
+        # The link_succeeded trail rides with the session for the same reason.
+        deferred_audit = getattr(user, "_dtc_deferred_audit", None)
+        if isinstance(deferred_audit, dict):
+            audit_defer = getattr(session, "defer_audit_event", None)
+            if audit_defer is not None:
+                if audit_defer(**deferred_audit):
+                    try:
+                        delattr(user, "_dtc_deferred_audit")
+                    except AttributeError:
+                        pass
         user.last_login = timezone.now()
         if defer(user):
             return
@@ -2138,21 +2429,76 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
         linked = False
 
         # Pre-write reads, on the standby (the callback reads the standby
-        # until its first write): whether any *other* account holds this
-        # address, whether this account is an unclaimed password signup, and
-        # which of its other sessions the link must revoke.  Each used to run
-        # inside ``_activate_verified_identity``'s transaction, on the
-        # primary; a race that slips between these reads and the guarded
-        # updates fails closed through the re-read state check and the
-        # conditional unique constraint there.
-        if _has_unresolved_email_collision(email=verified_email, user_id=resolved_user.pk):
-            _deny_link(
-                request=request,
-                sociallogin=sociallogin,
-                reason="normalized_email_conflict",
-                user_ids=(resolved_user.pk,),
-            )
+        # until its first write): whether this account is an unclaimed
+        # password signup.  The other-sessions revocation rides in the
+        # session's own write (no standby SELECT first); a race that slips
+        # between these reads and the guarded updates fails closed through
+        # the re-read state check and the conditional unique constraint.
+        #
+        # ``_has_unresolved_email_collision`` is skipped here: with a single
+        # candidate the lookup above already proved no other account holds
+        # this address via the same indexed branches (verified address,
+        # normalized key, UPPER(email)), and a race that slips between that
+        # lookup and the guarded updates still fails closed through the
+        # compare-and-swap WHERE clauses and
+        # ``accounts_active_normalized_email_unique``, surfacing as the same
+        # 409 via the IntegrityError path below.
         unclaimed_password_signup = _is_unclaimed_password_signup(resolved_user)
+
+        # Fast path: the common first link (imported member, unusable
+        # password, no token storage) writes Identity, User and SocialAccount
+        # in one autocommitted data-modifying CTE -- one primary statement,
+        # no BEGIN -- instead of a transaction with three writes.  The same
+        # CAS WHERE clauses and unique constraints fail closed, so the 409
+        # contract is unchanged; rare shapes (password takeover, token
+        # storage) and non-PostgreSQL (tests, SQLite has no data-modifying
+        # CTEs) keep the old transaction path below.  The fast path needs no
+        # stale-session SELECT: the revocation rides in the session's own
+        # write (deferred via update_last_login); only the fallback below
+        # reads the stale keys.
+        if unclaimed_password_signup is False and not socialaccount_app_settings.STORE_TOKENS:
+            try:
+                fast_resolved = _activate_first_link_in_one_statement(
+                    request,
+                    sociallogin,
+                    resolved_user,
+                    verified_email,
+                    browser_timezone_name(request) if request else "",
+                )
+            except IntegrityError:
+                # CAS guards (0 rows) or a concurrent unique insert: same 409
+                # as the transaction path's IntegrityError below (linked is
+                # still False, so not re-raised).
+                _deny_link(
+                    request=request,
+                    sociallogin=sociallogin,
+                    reason="normalized_email_conflict",
+                    user_ids=(resolved_user.pk,),
+                )
+            if fast_resolved is not None:
+                resolved_user = fast_resolved
+                provider = _provider_key(sociallogin)
+                # The success trail rides in the session's own write at the
+                # response (accounts.session_store, one statement on PostgreSQL)
+                # instead of its own primary INSERT now.
+                resolved_user._dtc_deferred_audit = _link_succeeded_audit_fields(  # type: ignore[attr-defined]
+                    user_id=resolved_user.pk, provider=provider
+                )
+                record_event(
+                    "auth.returning_login",
+                    user=resolved_user,
+                    properties={
+                        "provider": provider,
+                        "account_created": False,
+                    },
+                )
+                return
+            # Non-PostgreSQL (tests, SQLite): fall through to the transaction
+            # path below (BEGIN + 3 writes, 1 commit, asserted by
+            # test_first_link..._in_one_transaction).
+
+        # Fallback only (the fast path returned above): the immediate flush
+        # needs the stale keys; on PostgreSQL this line never runs.
         stale_session_keys = _stale_user_session_keys(request, resolved_user)
 
         def link(current: Any, unclaimed_password_signup: bool) -> None:
@@ -2169,7 +2515,7 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 resolved_user,
                 verified_email,
                 link=link,
-                stamp_login=True,
+                stamp_login=False,
                 browser_timezone=browser_timezone_name(request) if request else "",
                 unclaimed_password_signup=unclaimed_password_signup,
                 preloaded=True,
@@ -2186,12 +2532,11 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
                 user_ids=(resolved_user.pk,),
             )
         provider = _provider_key(sociallogin)
-        _audit_identity_outcome(
-            action="accounts.identity.link_succeeded",
-            outcome="succeeded",
-            user_id=resolved_user.pk,
-            provider=provider,
-            reason="verified_owner",
+        # The success trail rides in the session's own write at the response
+        # (accounts.session_store, one statement on PostgreSQL) instead of
+        # its own primary INSERT now.
+        resolved_user._dtc_deferred_audit = _link_succeeded_audit_fields(  # type: ignore[attr-defined]
+            user_id=resolved_user.pk, provider=provider
         )
         record_event(
             "auth.returning_login",

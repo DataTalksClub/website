@@ -74,6 +74,14 @@ class SessionStore(DatabaseSessionStore):
         self._retired_user_mapping = False
         self._mapped_user_id: int | None = None
         self._stamped_user: Any = None
+        # First-link OAuth revokes every other session for the user in the
+        # same write that creates the new one (no standby SELECT first).
+        self._flushed_other_user_id: int | None = None
+        # ``accounts.identity.link_succeeded`` audit rides in the same write
+        # as the session so a first link costs no extra primary statement.
+        # Redacted in the view (same validation as ``record_audit_event``),
+        # written here.
+        self._deferred_audit: dict[str, Any] | None = None
 
     def _get_new_session_key(self) -> str:
         # 32 characters from a 36-letter alphabet; a collision is caught by
@@ -124,6 +132,40 @@ class SessionStore(DatabaseSessionStore):
         if not self._cycled or getattr(user, "pk", None) is None:
             return False
         self._stamped_user = user
+        return True
+
+    def defer_flush_other_sessions(self, user_id: int) -> bool:
+        """Revoke every other session for ``user_id`` in the deferred write.
+
+        First-link OAuth used to SELECT the stale keys on the standby and
+        DELETE them in the activation transaction (one standby read plus up
+        to two primary writes).  Deleting by ``user_id`` directly in the
+        session's own write revokes the same rows with no standby read and
+        no extra primary statement: the CTE already writes the session, so
+        the two DELETEs ride along.  A concurrent sign-in minted between the
+        link and this write survives, the same window the guarded identity
+        updates already accept.
+        """
+
+        if not self._cycled:
+            return False
+        self._flushed_other_user_id = user_id
+        return True
+
+    def defer_audit_event(self, **fields: Any) -> bool:
+        """Write one ``core.auditevent`` row in the deferred write.
+
+        ``fields`` are the already-validated, already-redacted columns for
+        ``AuditEvent.objects.create`` (see ``core.audit.record_audit_event``)
+        except ``id``/``created_at``, which the database fills.  The audit
+        lands atomically with the session: a 5xx that never saves the session
+        writes neither, so a link that never signed anyone in leaves no
+        success trail.
+        """
+
+        if not self._cycled:
+            return False
+        self._deferred_audit = dict(fields)
         return True
 
     def save(self, must_create: bool = False) -> None:
@@ -178,6 +220,8 @@ class SessionStore(DatabaseSessionStore):
         self._retired_user_mapping = False
         self._mapped_user_id = None
         self._stamped_user = None
+        self._flushed_other_user_id = None
+        self._deferred_audit = None
 
     def _write_cycled(self, using: str) -> None:
         connection = transaction.get_connection(using)
@@ -205,8 +249,39 @@ class SessionStore(DatabaseSessionStore):
             from accounts.signals import _map_session_to_user
 
             _map_session_to_user(str(self.session_key), self._mapped_user_id)
+        if self._flushed_other_user_id is not None:
+            self._flush_other_sessions_sequential(using)
+        if self._deferred_audit is not None:
+            self._insert_deferred_audit_sequential(using)
         if self._stamped_user is not None:
             self._stamped_user.save(update_fields=["last_login"])
+
+    def _flush_other_sessions_sequential(self, using: str) -> None:
+        """SQLite fallback for ``defer_flush_other_sessions`` (tests/local)."""
+
+        from accounts.models import UserSession
+
+        user_id = self._flushed_other_user_id
+        assert user_id is not None
+        stale_keys = list(
+            UserSession.objects.using(using)
+            .filter(user_id=user_id)
+            .exclude(session_key=self.session_key)
+            .values_list("session_key", flat=True)
+        )
+        if not stale_keys:
+            return
+        self.model.objects.filter(session_key__in=stale_keys)._raw_delete(using)
+        UserSession.objects.filter(session_key__in=stale_keys)._raw_delete(using)
+
+    def _insert_deferred_audit_sequential(self, using: str) -> None:
+        """SQLite fallback for ``defer_audit_event`` (tests/local)."""
+
+        from core.models import AuditEvent
+
+        fields = self._deferred_audit
+        assert fields is not None
+        AuditEvent.objects.using(using).create(**fields)
 
     def _insert_cycled_row(self, using: str) -> None:
         obj = self.create_model_instance(self._get_session(no_load=True))  # type: ignore[attr-defined]
@@ -246,11 +321,88 @@ class SessionStore(DatabaseSessionStore):
                     ops.adapt_datetimefield_value(timezone.now()),
                 ]
             )
+        flushed_user_id = self._flushed_other_user_id
+        if flushed_user_id is not None:
+            # Revoke every other session for the user in the same statement:
+            # no standby SELECT first, no extra primary round trip.  The new
+            # key is excluded so the row this statement inserts survives.
+            clauses.append(
+                f"flushed_sessions AS (DELETE FROM {sessions} WHERE session_key IN "
+                f"(SELECT session_key FROM {mappings} WHERE user_id = %s "
+                "AND session_key != %s))"
+            )
+            params.extend([flushed_user_id, obj.session_key])
+            clauses.append(
+                f"flushed_mappings AS (DELETE FROM {mappings} WHERE user_id = %s "
+                "AND session_key != %s)"
+            )
+            params.extend([flushed_user_id, obj.session_key])
         stamped = self._stamped_user
         if stamped is not None:
             users = ops.quote_name(type(stamped)._meta.db_table)
             clauses.append(f"stamped AS (UPDATE {users} SET last_login = %s WHERE id = %s)")
             params.extend([ops.adapt_datetimefield_value(stamped.last_login), stamped.pk])
+        deferred_audit = self._deferred_audit
+        if deferred_audit is not None:
+            from core.models import AuditEvent
+
+            audit_table = ops.quote_name(AuditEvent._meta.db_table)
+            # Columns match ``core.audit.record_audit_event`` (redacted in the
+            # view); ``id`` and ``created_at`` are filled here.
+            import uuid as _uuid
+
+            audit_id = _uuid.uuid4()
+            now = timezone.now()
+            audit_fields = [
+                "id",
+                "actor_id",
+                "actor_ref",
+                "api_principal_id",
+                "action",
+                "target_type",
+                "target_id",
+                "target_label",
+                "outcome",
+                "request_id",
+                "correlation_id",
+                "job_id",
+                "idempotency_key_hash",
+                "changes",
+                "metadata",
+                "source_ip_class",
+                "created_at",
+            ]
+            audit_columns = ", ".join(ops.quote_name(f) for f in audit_fields)
+            placeholders = ", ".join(["%s"] * len(audit_fields))
+            clauses.append(
+                f"audit AS (INSERT INTO {audit_table} ({audit_columns}) VALUES ({placeholders}))"
+            )
+            import json as _json
+
+            def _dump(value: Any) -> str:
+                return _json.dumps(value, sort_keys=True, separators=(",", ":"))
+
+            params.extend(
+                [
+                    str(audit_id),
+                    deferred_audit.get("actor_id"),
+                    deferred_audit.get("actor_ref", ""),
+                    deferred_audit.get("api_principal_id"),
+                    deferred_audit.get("action", ""),
+                    deferred_audit.get("target_type", ""),
+                    deferred_audit.get("target_id"),
+                    deferred_audit.get("target_label", ""),
+                    deferred_audit.get("outcome", ""),
+                    deferred_audit.get("request_id", ""),
+                    deferred_audit.get("correlation_id", ""),
+                    deferred_audit.get("job_id", ""),
+                    deferred_audit.get("idempotency_key_hash", ""),
+                    _dump(deferred_audit.get("changes", {})),
+                    _dump(deferred_audit.get("metadata", {})),
+                    deferred_audit.get("source_ip_class", ""),
+                    ops.adapt_datetimefield_value(now),
+                ]
+            )
         prefix = f"WITH {', '.join(clauses)} " if clauses else ""
         sql = (
             f"{prefix}INSERT INTO {sessions} (session_key, session_data, expire_date) "

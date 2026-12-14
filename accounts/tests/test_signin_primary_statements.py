@@ -539,11 +539,18 @@ class FirstLinkTests(_SignInCase):
         state = IdentityState.objects.get(user=imported)
         self.assertEqual(state.normalized_email, "link-921b@example.invalid")
         self.assertEqual(state.identity_state, IdentityState.States.ACTIVE)
-        # No full save of the account, no last_login UPDATE of its own.
+        # No full save of the account; last_login rides in the session's own
+        # write (one statement on PostgreSQL, a separate UPDATE on SQLite's
+        # sequential fallback).
         self.assertFalse(
             [sql for sql in _primary(routed) if 'SET "password"' in sql], routed.describe()
         )
-        self.assertFalse(_last_login_updates(routed), routed.describe())
+        from accounts.session_store import combined_cycle_write as _combined
+
+        allowed_last_login_updates = 0 if _combined("default") else 1
+        self.assertLessEqual(
+            len(_last_login_updates(routed)), allowed_last_login_updates, routed.describe()
+        )
 
     def test_first_link_keeps_a_saved_timezone(self) -> None:
         imported = self._imported("keep-tz-921b@example.invalid", preferred_timezone="Asia/Tokyo")

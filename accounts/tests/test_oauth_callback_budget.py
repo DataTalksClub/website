@@ -19,6 +19,7 @@ server-side budget.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -40,6 +41,7 @@ from accounts.tests.test_imported_account_social_matching import (
     ImportedAccountSignInTestCase,
     _FakeProviderSession,
 )
+from test_support.cache_calls import count_cache_calls
 
 #: The callback's own work stays far below this.  Measured at 24 queries for
 #: a launch-day link of an imported member (session + app lookups, the
@@ -373,6 +375,136 @@ class OAuthCallbackBudgetTests(ImportedAccountSignInTestCase):
         low, high = PROVIDER_KEEPWARM_INTERVAL
         self.assertGreater(low, 0.0)
         self.assertLess(high, 60.0)
+
+
+class FirstLinkSlowBranchBudgetTests(OAuthCallbackBudgetTests):
+    """Slow branch (first link) budgets: prod <= 6 total SQL, <= 2-3 primary, <= 2 cache.
+
+    The slow branch is a first link of an imported (linkless) member.  On
+    PostgreSQL the activation is one autocommitted CTE (Identity + User +
+    SocialAccount) and the session cycle is one more (new session, old row,
+    UserSession mapping, ``last_login``, the link-succeeded audit and the
+    other-session revocation): two primary statements plus the WAL LSN read,
+    with the candidate lookup (one UNION-subquery statement), the social
+    miss and the session read on the standby -- six in all.  SQLite has no
+    data-modifying CTEs, so it runs the sequential fallbacks (a transaction
+    with three activation writes, then the insert/delete/mapping, the audit
+    and the ``last_login`` in turn); the bounds below are the prod targets
+    plus those known extras.  What holds on both databases, and is what
+    delivers the prod budget, is structural: one candidate query, no
+    collision probe (skipped for a single candidate; the race still fails
+    closed through the CAS WHERE clauses and the conditional unique
+    constraint), at most one stale-session read, and at most two cache ops.
+    """
+
+    #: SQLite-adjusted bounds (warm process caches, savepoints excluded).
+    #: Measured warm: 13 total, 1 cache op.  The same callback on
+    #: PostgreSQL is 6 total SQL (candidate, social miss and session reads
+    #: on the standby; one activation CTE and one session-cycle CTE on the
+    #: primary) with the same cache count; the headroom below covers small
+    #: bounded additions, while any re-added per-link query fan-out exceeds
+    #: it.
+    SLOW_BRANCH_TOTAL = 16
+    SLOW_BRANCH_CACHE = 2
+
+    def test_first_link_stays_within_the_slow_branch_budget(self) -> None:
+        # Warm the per-process caches (provider app, settings) the way any
+        # earlier request in the process would: the measured callback is the
+        # steady state, not a cold boot.
+        warm_user = self.imported_user(email="slow.warm@example.invalid")
+        warm_client, warm_response, _ = self._callback_with_capture(
+            provider="google",
+            routes=self.google_routes(
+                uid="google-uid-slow-warm", email="slow.warm@example.invalid"
+            ),
+        )
+        self.assertEqual(warm_response.status_code, 302)
+        self.assertEqual(int(warm_client.session["_auth_user_id"]), warm_user.pk)
+
+        user = self.imported_user(email="slow.branch@example.invalid")
+        client: Client = Client()
+        start = client.post("/accounts/google/login/")
+        self.assertEqual(start.status_code, 302)
+        state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
+        routes = self.google_routes(
+            uid="google-uid-slow-branch", email="slow.branch@example.invalid"
+        )
+
+        def fake_session(_self: object) -> _FakeProviderSession:
+            return _FakeProviderSession(routes)
+
+        def fake_access_token(
+            _self: object, code: object, pkce_code_verifier: object = None
+        ) -> dict[str, str]:
+            del code, pkce_code_verifier
+            return {"access_token": SYNTHETIC_ACCESS_TOKEN}
+
+        with (
+            patch.object(
+                ConsolidatingSocialAccountAdapter,
+                "get_requests_session",
+                fake_session,
+            ),
+            patch.object(OAuth2Client, "get_access_token", fake_access_token),
+            patch(
+                "accounts.auth._has_unresolved_email_collision",
+                side_effect=AssertionError("collision probe must stay skipped"),
+            ),
+            CaptureQueriesContext(connection) as captured,
+            count_cache_calls() as cache_calls,
+        ):
+            response = client.get(
+                "/accounts/google/login/callback/",
+                {"code": "synthetic-code", "state": state},
+                follow=False,
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(int(client.session["_auth_user_id"]), user.pk)
+        statements = [
+            q["sql"]
+            for q in captured
+            if not q["sql"].lstrip().upper().startswith(("SAVEPOINT", "RELEASE"))
+        ]
+        self.assertLessEqual(len(statements), self.SLOW_BRANCH_TOTAL, statements)
+        self.assertLessEqual(cache_calls.total, self.SLOW_BRANCH_CACHE, repr(cache_calls))
+        # One candidate statement (UNION as a pk subquery plus per-address
+        # and conflict EXISTS probes), not the old UNION-then-fetch pair.
+        # The only other accounts_user read is the social lookup miss that
+        # decides returning vs first link.
+        user_selects = [
+            sql
+            for sql in statements
+            if sql.lstrip().upper().startswith("SELECT") and '"accounts_user"' in sql
+        ]
+        self.assertEqual(len(user_selects), 2, statements)
+        self.assertEqual(sum(1 for sql in user_selects if "UNION ALL" in sql), 1, statements)
+        # At most one stale-session read (the SQLite fallback's; the
+        # PostgreSQL fast path revokes by user id in the session CTE with
+        # none).  The SQLite mapping check (`session_key =` for the new key,
+        # in the CTE on PostgreSQL) is the only other UserSession read.
+        stale_reads = [
+            sql
+            for sql in statements
+            if sql.lstrip().upper().startswith("SELECT")
+            and '("accounts_usersession"."user_id" =' in sql
+        ]
+        self.assertLessEqual(len(stale_reads), 1, statements)
+        # The link landed: active identity, social account, last login.
+        user.refresh_from_db()
+        self.assertIsNotNone(user.last_login)
+        self.assertEqual(
+            SocialAccount.objects.get(provider="google", uid="google-uid-slow-branch").user_id,
+            user.pk,
+        )
+        # The deferred link-succeeded trail landed in the same session-cycle
+        # write (its own INSERT on SQLite, a clause of the CTE on
+        # PostgreSQL), redacted like ``record_audit_event``.
+        from core.models import AuditEvent
+
+        audit = AuditEvent.objects.get(action="accounts.identity.link_succeeded", actor_id=user.pk)
+        self.assertEqual(audit.outcome, "succeeded")
+        rendered_audit = json.dumps(audit.metadata, sort_keys=True)
+        self.assertNotIn("slow.branch@example.invalid", rendered_audit)
 
 
 class UserSessionTrackingTests(TestCase):
