@@ -63,6 +63,29 @@ def combined_cycle_write(using: str) -> bool:
     return connection.vendor == "postgresql"
 
 
+def _should_return_autocommit_lsn(connection: Any) -> bool:
+    from core import db_router
+
+    return (
+        connection.alias == "default"
+        and not connection.in_atomic_block
+        and connection.vendor == "postgresql"
+        and "replica" in db_router.settings.DATABASES
+    )
+
+
+def _note_primary_autocommit_lsn(connection: Any, raw_lsn: Any) -> None:
+    """Cache the WAL insert LSN from an autocommitted primary write for ``_dtc_rw``."""
+
+    from core import db_router
+
+    if not _should_return_autocommit_lsn(connection):
+        return
+    value = str(raw_lsn or "").upper()
+    if db_router._LSN_RE.fullmatch(value):
+        db_router._committed_lsn.set(value)
+
+
 class SessionStore(DatabaseSessionStore):
     def __init__(self, session_key: str | None = None) -> None:
         super().__init__(session_key)
@@ -403,19 +426,26 @@ class SessionStore(DatabaseSessionStore):
                     ops.adapt_datetimefield_value(now),
                 ]
             )
+        return_lsn = _should_return_autocommit_lsn(connection)
         prefix = f"WITH {', '.join(clauses)} " if clauses else ""
+        returning = " RETURNING pg_current_wal_insert_lsn()::text" if return_lsn else ""
         sql = (
             f"{prefix}INSERT INTO {sessions} (session_key, session_data, expire_date) "
-            "VALUES (%s, %s, %s)"
+            f"VALUES (%s, %s, %s){returning}"
         )
         params.extend(
             [obj.session_key, obj.session_data, ops.adapt_datetimefield_value(obj.expire_date)]
         )
+        row = None
         try:
             with connection.cursor() as cursor:
                 cursor.execute(sql, params)
+                if return_lsn:
+                    row = cursor.fetchone()
         except IntegrityError as error:
             raise CreateError from error
+        if return_lsn and row and row[0]:
+            _note_primary_autocommit_lsn(connection, row[0])
 
     def delete(self, session_key: str | None = None) -> None:
         if session_key is None:

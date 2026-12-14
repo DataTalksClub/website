@@ -1,6 +1,7 @@
 from django.urls import path
 
 from accounts import github_oauth
+from accounts.auth import google_oauth2_callback
 from accounts.views.account_settings import account_settings
 from accounts.views.account_toggles import (
     toggle_dark_mode,
@@ -34,8 +35,15 @@ urlpatterns = [
     path("newsletter/confirm/", newsletter_confirm, name="newsletter_confirm"),
     path("home/dismiss/", dismiss_home_item, name="dismiss_home_item"),
     path("login/", social_login_view, name="login"),
-    # Shadows allauth's GitHub callback (same path and name) so the profile
-    # and address calls run concurrently; see accounts/github_oauth.py.
+    # Shadows allauth's Google and GitHub callbacks (same path and name) for
+    # direct-TLS ID-token validation, single-read standby preload, and skipped
+    # ``/user/emails`` on returning GitHub logins; see accounts/auth.py and
+    # accounts/github_oauth.py.
+    path(
+        "google/login/callback/",
+        google_oauth2_callback,
+        name="google_callback",
+    ),
     path(
         "github/login/callback/",
         github_oauth.oauth2_callback,

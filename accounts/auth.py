@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import logging
 import random
 import threading
-from collections.abc import Callable, Iterable
+import time
+from collections.abc import Callable, Container, Iterable
 from datetime import timedelta
 from functools import wraps
 from typing import Any, NoReturn
@@ -17,13 +21,18 @@ from allauth.core.exceptions import ImmediateHttpResponse
 from allauth.socialaccount import app_settings as socialaccount_app_settings
 from allauth.socialaccount import signals as socialaccount_signals
 from allauth.socialaccount.adapter import DefaultSocialAccountAdapter
+from allauth.socialaccount.internal import jwtkit
 from allauth.socialaccount.models import SocialAccount, SocialApp, SocialLogin
+from allauth.socialaccount.providers.google import views as google_views
+from allauth.socialaccount.providers.google.views import GoogleOAuth2Adapter
+from allauth.socialaccount.providers.oauth2.client import OAuth2Error
+from allauth.socialaccount.providers.oauth2.views import OAuth2CallbackView
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import update_last_login as django_update_last_login
 from django.contrib.sessions.models import Session
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q, Value
+from django.db.models import Exists, FilteredRelation, OuterRef, Q, Value
 from django.db.models.functions import Upper
 from django.db.models.signals import post_save
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
@@ -446,78 +455,290 @@ def _candidate_users_for_verified_emails(
     return candidates_by_id, matched_email_by_id
 
 
+_STANDBY_PLAN_LOCK = threading.Lock()
+_STANDBY_PLANS: dict[tuple[str, str, bool, bool], tuple[str, tuple[tuple[int, Any], ...], Any]] = {}
+_S_PROVIDER = "__dtc_provider_sentinel__"
+_S_UID = "__dtc_uid_sentinel__"
+_S_EMAIL = "__dtc_email_sentinel__"
+_S_UPPER = "__dtc_upper_sentinel__"
+
+
+def _single_email_standby_plan(
+    using: str,
+    *,
+    include_social: bool,
+    include_conflict: bool,
+) -> tuple[str, tuple[tuple[int, Any], ...], Any]:
+    """Compile and cache the single-email standby lookup SQL and row hydrator."""
+
+    from django.db import connections
+    from django.db.models import query as django_query
+
+    get_related_populators = django_query.get_related_populators  # type: ignore[attr-defined]
+
+    ops_module = type(connections[using].ops).__module__
+    cache_key = (using, ops_module, include_social, include_conflict)
+    with _STANDBY_PLAN_LOCK:
+        cached = _STANDBY_PLANS.get(cache_key)
+    if cached is not None:
+        return cached
+
+    identity_pks = (
+        IdentityState.objects.filter(normalized_email__in=[_S_EMAIL])
+        .exclude(identity_state=IdentityState.States.ABSORBED)
+        .values_list("user_id", flat=True)
+    )
+    claim_address_pks = (
+        EmailAddress.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper__in=[_S_UPPER])
+        .values_list("user_id", flat=True)
+    )
+    claim_column_pks = (
+        User.objects.annotate(email_upper=Upper("email"))
+        .filter(email_upper__in=[_S_UPPER])
+        .values_list("pk", flat=True)
+    )
+    if include_social:
+        social_pks = SocialAccount.objects.filter(
+            provider=_S_PROVIDER,
+            uid=_S_UID,
+        ).values_list("user_id", flat=True)
+        pk_union = social_pks.union(identity_pks, claim_address_pks, claim_column_pks, all=True)
+    else:
+        pk_union = identity_pks.union(claim_address_pks, claim_column_pks, all=True)
+
+    annotations: dict[str, Any] = {
+        "_dtc_verified_0": Exists(
+            EmailAddress.objects.annotate(email_upper=Upper("email")).filter(
+                user_id=OuterRef("pk"),
+                verified=True,
+                email_upper=_S_UPPER,
+            )
+        ),
+    }
+    related_fields = ["identity"]
+    if include_conflict:
+        annotations["_dtc_has_provider_uid_conflict"] = Exists(
+            SocialAccount.objects.filter(
+                provider=_S_PROVIDER,
+                user_id=OuterRef("pk"),
+            ).exclude(uid=_S_UID)
+        )
+    if include_social:
+        annotations["_dtc_matched_social"] = FilteredRelation(
+            "socialaccount",
+            condition=Q(socialaccount__provider=_S_PROVIDER, socialaccount__uid=_S_UID),
+        )
+        related_fields.append("_dtc_matched_social")
+
+    user_qs = (
+        User.objects.annotate(**annotations)
+        .select_related(*related_fields)
+        .filter(pk__in=pk_union)
+        .order_by("pk")
+    )
+    compiler = user_qs.query.get_compiler(using=using)
+    sql, raw_params = compiler.as_sql()
+    select = compiler.select
+    klass_info = compiler.klass_info
+    annotation_col_map = dict(compiler.annotation_col_map or {})
+    assert klass_info is not None
+    model_cls = klass_info["model"]
+    select_fields = klass_info["select_fields"]
+    model_start, model_end = select_fields[0], select_fields[-1] + 1
+    init_list = [f[0].target.attname for f in select[model_start:model_end]]
+    related_populators = get_related_populators(klass_info, select, using)
+
+    param_slots: list[tuple[int, Any]] = []
+    for item in raw_params:
+        if item == _S_PROVIDER:
+            param_slots.append((1, None))
+        elif item == _S_UID:
+            param_slots.append((2, None))
+        elif item == _S_EMAIL:
+            param_slots.append((3, None))
+        elif item == _S_UPPER:
+            param_slots.append((4, None))
+        else:
+            param_slots.append((0, item))
+
+    def hydrate(rows: list[tuple[Any, ...]]) -> list[Any]:
+        if not rows:
+            return []
+        hydrated: list[Any] = []
+        for row in compiler.results_iter([rows]):
+            obj = model_cls.from_db(using, init_list, row[model_start:model_end])
+            for rel_populator in related_populators:
+                rel_populator.populate(row, obj)
+            for attr_name, col_pos in annotation_col_map.items():
+                setattr(obj, attr_name, row[col_pos])
+            hydrated.append(obj)
+        return hydrated
+
+    plan = (sql, tuple(param_slots), hydrate)
+    with _STANDBY_PLAN_LOCK:
+        _STANDBY_PLANS[cache_key] = plan
+    return plan
+
+
+def _execute_single_email_standby_lookup(
+    email: str,
+    *,
+    provider: str,
+    uid: str,
+    include_social: bool,
+) -> list[Any]:
+    from django.db import connections
+    from django.db import router as django_router
+
+    from core.db_router import replica_reads
+
+    upper_email = email.upper()
+    include_conflict = bool(provider and uid)
+    with replica_reads():
+        using = django_router.db_for_read(User)
+        sql, param_slots, hydrate = _single_email_standby_plan(
+            using,
+            include_social=include_social and include_conflict,
+            include_conflict=include_conflict,
+        )
+        values = (None, provider, uid, email, upper_email)
+        params = [const if kind == 0 else values[kind] for kind, const in param_slots]
+        with connections[using].cursor() as cursor:
+            cursor.execute(sql, params)
+            rows = cursor.fetchall()
+    return hydrate(rows)
+
+
+def _classify_candidate_users(
+    users: list[Any],
+    emails: tuple[str, ...],
+    *,
+    provider: str,
+    uid: str,
+) -> tuple[dict[int, Any], dict[int, str], bool]:
+    email_set = set(emails)
+    candidates_by_id: dict[int, Any] = {}
+    matched_email_by_id: dict[int, str] = {}
+    absorbed = IdentityState.States.ABSORBED
+    for user in users:
+        if provider and uid:
+            user._dtc_conflict_provider = provider
+            user._dtc_conflict_uid = uid
+        verified_matches = {
+            email
+            for index, email in enumerate(emails)
+            if getattr(user, f"_dtc_verified_{index}", False)
+        }
+        account_email = _account_email(user)
+        # An absorbed account matches only through its verified address, as
+        # before (the claim branches can fetch it by column).
+        account_match = (
+            account_email
+            if account_email in email_set
+            and identity_state_of(user) != absorbed
+            and (not user.has_usable_password() or _is_unclaimed_password_signup(user))
+            else None
+        )
+        matched_for_user = [
+            email for email in emails if email in verified_matches or email == account_match
+        ]
+        if matched_for_user:
+            candidates_by_id[user.pk] = user
+            matched_email_by_id[user.pk] = matched_for_user[0]
+    return candidates_by_id, matched_email_by_id, bool(users)
+
+
+def preload_socialaccount_or_candidates(
+    sociallogin: Any,
+    *,
+    provider: str,
+    uid: str,
+    emails: tuple[str, ...],
+) -> None:
+    """Resolve ``(provider, uid)`` and verified-email candidates in one standby query."""
+
+    if not uid or not emails:
+        return
+    if len(emails) == 1:
+        users = _execute_single_email_standby_lookup(
+            emails[0],
+            provider=provider,
+            uid=uid,
+            include_social=True,
+        )
+        for user in users:
+            matched_social = getattr(user, "_dtc_matched_social", None)
+            if matched_social is not None and getattr(matched_social, "pk", None) is not None:
+                matched_social.user = user
+                matched_social._dtc_has_provider_uid_conflict = bool(
+                    getattr(user, "_dtc_has_provider_uid_conflict", False)
+                )
+                sociallogin._dtc_preloaded_socialaccount = matched_social
+                return
+        candidates_by_id, matched_email_by_id, any_claim = _classify_candidate_users(
+            users,
+            emails,
+            provider=provider,
+            uid=uid,
+        )
+        sociallogin._dtc_preloaded_socialaccount_miss = (provider, uid)
+        sociallogin._dtc_preloaded_candidates = (
+            emails,
+            provider,
+            uid,
+            candidates_by_id,
+            matched_email_by_id,
+            any_claim,
+        )
+        return
+
+    account = lookup_socialaccount_with_conflict(provider, uid)
+    if account is not None:
+        sociallogin._dtc_preloaded_socialaccount = account
+        return
+    sociallogin._dtc_preloaded_socialaccount_miss = (provider, uid)
+    candidates_by_id, matched_email_by_id, any_claim = _candidate_users_and_claim(
+        emails,
+        provider=provider,
+        uid=uid,
+    )
+    sociallogin._dtc_preloaded_candidates = (
+        emails,
+        provider,
+        uid,
+        candidates_by_id,
+        matched_email_by_id,
+        any_claim,
+    )
+
+
 def _candidate_users_and_claim(
     emails: tuple[str, ...],
     *,
     provider: str = "",
     uid: str = "",
 ) -> tuple[dict[int, Any], dict[int, str], bool]:
-    """Accounts that claim any address in ``emails``, however this site came to hold them.
-
-    Two kinds of evidence count, and they are both *claims*, never
-    verification — the provider's assertion, checked once in
-    ``verified_social_emails``, is the only thing that verifies anything.
-
-    A verified ``EmailAddress`` row is the first.  It is not sufficient on its
-    own for a bulk-imported account: the CMP export carries 20,005 rows for
-    20,009 accounts, so four accounts have no row at all and one has an
-    unverified row.  Matching only on that row would have locked those members
-    out of every enrollment, submission, score and certificate they own.
-
-    An account-column match is usable only when that account cannot authenticate
-    with a password. This preserves imported accounts without verified address
-    rows while refusing an unverified password account that may have been
-    created with someone else's email. Unverified ``EmailAddress`` rows are
-    deliberately not read: they are not proof of ownership.
-
-    One round trip (single statement, same indexed branches as the old
-    UNION-then-fetch): the UNION keeps its own indexed plans (verified
-    UPPER(email), IdentityState.normalized_email, User UPPER(email) instead
-    of a Hash Left Join) as a pk subquery inside the User+Identity fetch, the
-    verified mapping is per-email EXISTS probes in the same statement, and
-    the sibling provider-uid conflict is the same EXISTS probe the old
-    fetch annotated.  The old two-query shape (UNION to get pks, then fetch)
-    cost an extra standby round trip on every first link; the combined query
-    keeps the same rows, same order (pk), same conflict flag.
-
-    The third value answers "does *any* account claim any of these addresses,
-    verified or not" in that same statement (what
-    ``_any_address_claimed_by_any_account`` asked in a second round trip on
-    every brand-new sign-up): the pk subquery also carries every account
-    holding an address row of any kind or the address in its column.  Such
-    rows are only ever fetched; whether they are *candidates* is still
-    decided below from the verified flags and the usable-password rule, so
-    the candidate set is what it was.
-    """
+    """Accounts that claim any address in ``emails``, however this site came to hold them."""
 
     if not emails:
         return {}, {}, False
 
-    email_set = set(emails)
-    upper_emails = [email.upper() for email in emails]
+    if len(emails) == 1:
+        users = _execute_single_email_standby_lookup(
+            emails[0],
+            provider=provider,
+            uid=uid,
+            include_social=False,
+        )
+        return _classify_candidate_users(users, emails, provider=provider, uid=uid)
 
-    # Three lookups, one round trip: the UNION ALL runs as a pk subquery
-    # inside the User fetch.  Each branch keeps its own indexed plan: the
-    # cross-table OR across ``IdentityState.normalized_email`` and
-    # ``User.email`` stays split so PostgreSQL uses both B-tree indexes
-    # instead of falling back to a 64k-row Hash Left Join.
-    verified_pks = (
-        EmailAddress.objects.annotate(email_upper=Upper("email"))
-        .filter(verified=True, email_upper__in=upper_emails)
-        .values_list("user_id", flat=True)
-    )
+    upper_emails = [email.upper() for email in emails]
     identity_pks = (
         IdentityState.objects.filter(normalized_email__in=emails)
         .exclude(identity_state=IdentityState.States.ABSORBED)
         .values_list("user_id", flat=True)
     )
-    account_pks = (
-        User.objects.annotate(email_upper=Upper("email"))
-        .filter(email_upper__in=upper_emails)
-        .exclude(identity__identity_state=IdentityState.States.ABSORBED)
-        .values_list("pk", flat=True)
-    )
-
     claim_address_pks = (
         EmailAddress.objects.annotate(email_upper=Upper("email"))
         .filter(email_upper__in=upper_emails)
@@ -532,13 +753,8 @@ def _candidate_users_and_claim(
     from core.db_router import replica_reads
 
     with replica_reads():
-        pk_union = verified_pks.union(
-            identity_pks, account_pks, claim_address_pks, claim_column_pks, all=True
-        )
+        pk_union = identity_pks.union(claim_address_pks, claim_column_pks, all=True)
         user_qs = User.objects.select_related("identity").filter(pk__in=pk_union).order_by("pk")
-        # Verified mapping without a second round trip: one indexed EXISTS
-        # probe per provider address in the same statement (one address on
-        # Google, a handful on GitHub).
         for index, email in enumerate(emails):
             user_qs = user_qs.annotate(
                 **{
@@ -560,35 +776,7 @@ def _candidate_users_and_claim(
                 _dtc_has_provider_uid_conflict=Exists(sibling_account),
             )
         users = list(user_qs)
-    candidates_by_id: dict[int, Any] = {}
-    matched_email_by_id: dict[int, str] = {}
-    absorbed = IdentityState.States.ABSORBED
-    for user in users:
-        if provider and uid:
-            user._dtc_conflict_provider = provider  # type: ignore[attr-defined]
-            user._dtc_conflict_uid = uid  # type: ignore[attr-defined]
-        verified_matches = {
-            email
-            for index, email in enumerate(emails)
-            if getattr(user, f"_dtc_verified_{index}", False)
-        }
-        account_email = _account_email(user)
-        # An absorbed account matches only through its verified address, as
-        # before (the claim branches above can now fetch it by column).
-        account_match = (
-            account_email
-            if account_email in email_set
-            and identity_state_of(user) != absorbed
-            and (not user.has_usable_password() or _is_unclaimed_password_signup(user))
-            else None
-        )
-        matched_for_user = [
-            email for email in emails if email in verified_matches or email == account_match
-        ]
-        if matched_for_user:
-            candidates_by_id[user.pk] = user
-            matched_email_by_id[user.pk] = matched_for_user[0]
-    return candidates_by_id, matched_email_by_id, bool(users)
+    return _classify_candidate_users(users, emails, provider=provider, uid=uid)
 
 
 def _candidate_users_for_verified_email(email: str) -> tuple[Any, ...]:
@@ -609,10 +797,18 @@ def _is_unclaimed_password_signup(user: Any) -> bool:
 
     if not user.has_usable_password() or user.last_login is not None:
         return False
+    cached = getattr(user, "_dtc_unclaimed_password_signup", None)
+    if isinstance(cached, bool):
+        return cached
+    if getattr(user, "_dtc_verified_0", False):
+        user._dtc_unclaimed_password_signup = False
+        return False
     from core.db_router import replica_reads
 
     with replica_reads():
-        return not EmailAddress.objects.filter(user_id=user.pk, verified=True).exists()
+        result = not EmailAddress.objects.filter(user_id=user.pk, verified=True).exists()
+    user._dtc_unclaimed_password_signup = result
+    return result
 
 
 def _claim_unverified_password_signup(
@@ -815,7 +1011,8 @@ def _activate_first_link_in_one_statement(
             f"), inserted_account AS ("
             f"INSERT INTO {social_table} "
             "(user_id, provider, uid, last_login, date_joined, extra_data) "
-            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id"
+            "SELECT %s, %s, %s, %s, %s, %s FROM new_identity JOIN updated_user ON TRUE "
+            "RETURNING id"
             ") SELECT (SELECT COUNT(*) FROM new_identity), "
             "(SELECT COUNT(*) FROM updated_user), "
             "(SELECT COUNT(*) FROM inserted_account), "
@@ -839,7 +1036,8 @@ def _activate_first_link_in_one_statement(
         sql = (
             f"WITH updated_identity AS ("
             f"UPDATE {identities} SET normalized_email = %s, identity_state = 'active' "
-            "WHERE user_id = %s AND normalized_email = %s AND identity_state = %s "
+            "WHERE user_id = %s AND normalized_email IS NOT DISTINCT FROM %s "
+            "AND identity_state = %s "
             "RETURNING user_id"
             f"), updated_user AS ("
             f"UPDATE {users} SET {set_sql} "
@@ -848,7 +1046,8 @@ def _activate_first_link_in_one_statement(
             f"), inserted_account AS ("
             f"INSERT INTO {social_table} "
             "(user_id, provider, uid, last_login, date_joined, extra_data) "
-            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id"
+            "SELECT %s, %s, %s, %s, %s, %s FROM updated_identity JOIN updated_user ON TRUE "
+            "RETURNING id"
             ") SELECT (SELECT COUNT(*) FROM updated_identity), "
             "(SELECT COUNT(*) FROM updated_user), "
             "(SELECT COUNT(*) FROM inserted_account), "
@@ -1418,6 +1617,54 @@ def _send_account_package_mail(
     return delivery_id
 
 
+_INSERT_TEMPLATE_LOCK = threading.Lock()
+_INSERT_TEMPLATES: dict[tuple[Any, ...], tuple[str, tuple[Any, ...]]] = {}
+
+
+def _fast_compile_insert(
+    instance: Any,
+    *,
+    using: str,
+    references: dict[str, str] | None = None,
+    source: str | None = None,
+    returning: str = "",
+) -> tuple[str, list[Any]]:
+    """Compile a model ``INSERT`` caching the static SQL template per model shape."""
+
+    from django.db import connections
+
+    from onboarding.pg_writes import _compile_insert
+
+    connection = connections[using]
+    cls = type(instance)
+    refs = references or {}
+    key = (using, type(connection.ops), cls, tuple(refs.items()), source, returning)
+    with _INSERT_TEMPLATE_LOCK:
+        template = _INSERT_TEMPLATES.get(key)
+    if template is None:
+        stmt, _initial_params = _compile_insert(
+            instance,
+            using=using,
+            references=references,
+            source=source,
+            returning=returning,
+        )
+        value_fields = tuple(
+            field
+            for field in cls._meta.concrete_fields
+            if not field.primary_key and field.attname not in refs
+        )
+        template = (stmt, value_fields)
+        with _INSERT_TEMPLATE_LOCK:
+            _INSERT_TEMPLATES[key] = template
+    stmt, value_fields = template
+    params = [
+        field.get_db_prep_save(field.pre_save(instance, add=True), connection=connection)
+        for field in value_fields
+    ]
+    return stmt, params
+
+
 def _create_signup_in_one_statement(
     request: Any, sociallogin: Any, user: Any, addresses: list[Any]
 ) -> bool:
@@ -1444,7 +1691,6 @@ def _create_signup_in_one_statement(
     from accounts.session_store import combined_cycle_write
     from accounts_ext.models import IdentityState
     from courses.services.member_home_cache import note_user_created_in_request
-    from onboarding.pg_writes import _compile_insert
 
     using = router.db_for_write(user.__class__)
     if not combined_cycle_write(using):
@@ -1458,8 +1704,8 @@ def _create_signup_in_one_statement(
         if generated_username:
             user.username = get_random_string(8, "abcdefghijklmnopqrstuvwxyz0123456789")
         user.pk = None
-        user_sql, user_params = _compile_insert(user, using=using, returning="id")
-        ident_sql, ident_params = _compile_insert(
+        user_sql, user_params = _fast_compile_insert(user, using=using, returning="id")
+        ident_sql, ident_params = _fast_compile_insert(
             IdentityState(normalized_email=normalize_account_email(user.email)),
             using=using,
             references={"user_id": "id"},
@@ -1467,14 +1713,14 @@ def _create_signup_in_one_statement(
         )
         account.pk = None
         account.user_id = None
-        social_sql, social_params = _compile_insert(
+        social_sql, social_params = _fast_compile_insert(
             account, using=using, references={"user_id": "id"}, source="u_row", returning="id"
         )
         ctes = [f"u_row AS ({user_sql})", f"new_ident AS ({ident_sql})", f"s_row AS ({social_sql})"]
         params = [*user_params, *ident_params, *social_params]
         for index, address in enumerate(addresses):
             address.pk = None
-            address_sql, address_params = _compile_insert(
+            address_sql, address_params = _fast_compile_insert(
                 address,
                 using=using,
                 references={"user_id": "id"},
@@ -1518,18 +1764,18 @@ def _create_signup_in_one_statement(
         address._state.adding = False
         address._state.db = using
     note_user_created_in_request(user.pk)
-    # The ``post_save`` receivers still run (``auth.user_created``, the
-    # learner-state stamp, anything a deployment connects), flagged ``raw``
-    # because the rows they would otherwise insert -- the identity state --
-    # are already in the statement above.  The member-home drop is skipped
-    # for an account created in this request.
+    # The ``post_save`` receivers still run (``auth.user_created``, anything a
+    # deployment connects), flagged ``raw`` because ``IdentityState`` is already
+    # inserted above, and scoped to ``last_login`` so per-user cache invalidators
+    # do not push Redis stamp pipelines for a freshly minted pk that cannot hold
+    # cached learner or member-home state yet.
     post_save.send(
         sender=type(user),
         instance=user,
         created=True,
         raw=True,
         using=using,
-        update_fields=None,
+        update_fields=frozenset({"last_login"}),
     )
     return True
 
@@ -1846,6 +2092,53 @@ PROVIDER_TIMEOUT = (2.0, float(socialaccount_app_settings.REQUESTS_TIMEOUT))
 _provider_http_local = threading.local()
 _provider_adapter_lock = threading.Lock()
 _provider_adapter: HTTPAdapter | None = None
+_provider_ssl_context: Any = None
+
+
+def _shared_provider_ssl_context() -> Any:
+    """Process-wide verified ``SSLContext`` loaded once from the CA bundle.
+
+    ``requests.adapters.HTTPAdapter`` otherwise constructs a fresh
+    ``SSLContext`` and re-parses ``certifi/cacert.pem`` (~140 PEM certificates)
+    whenever a provider TLS socket opens or reconnects.
+    """
+
+    global _provider_ssl_context
+    if _provider_ssl_context is not None:
+        return _provider_ssl_context
+    import os as _os
+
+    from requests.adapters import DEFAULT_CA_BUNDLE_PATH
+    from urllib3.util.ssl_ import create_urllib3_context
+
+    ctx = create_urllib3_context()
+    if DEFAULT_CA_BUNDLE_PATH and _os.path.exists(DEFAULT_CA_BUNDLE_PATH):
+        if _os.path.isdir(DEFAULT_CA_BUNDLE_PATH):
+            ctx.load_verify_locations(capath=DEFAULT_CA_BUNDLE_PATH)
+        else:
+            ctx.load_verify_locations(cafile=DEFAULT_CA_BUNDLE_PATH)
+    else:
+        ctx.load_default_certs()
+    _provider_ssl_context = ctx
+    return ctx
+
+
+class _ProviderHTTPAdapter(HTTPAdapter):
+    """``HTTPAdapter`` that reuses a pre-loaded CA ``SSLContext`` across sockets."""
+
+    def init_poolmanager(
+        self, connections: int, maxsize: int, block: bool = False, **pool_kwargs: Any
+    ) -> None:
+        pool_kwargs.setdefault("ssl_context", _shared_provider_ssl_context())
+        super().init_poolmanager(connections, maxsize, block=block, **pool_kwargs)
+
+    def cert_verify(self, conn: Any, url: str, verify: Any, cert: Any) -> None:
+        if verify is True and not cert and url.lower().startswith("https"):
+            conn.cert_reqs = "CERT_REQUIRED"
+            conn.ca_certs = None
+            conn.ca_cert_dir = None
+            return
+        super().cert_verify(conn, url, verify, cert)
 
 
 def _shared_provider_adapter() -> HTTPAdapter:
@@ -1861,8 +2154,17 @@ def _shared_provider_adapter() -> HTTPAdapter:
     global _provider_adapter
     with _provider_adapter_lock:
         if _provider_adapter is None:
-            _provider_adapter = HTTPAdapter(pool_connections=8, pool_maxsize=16)
+            _provider_adapter = _ProviderHTTPAdapter(pool_connections=8, pool_maxsize=16)
         return _provider_adapter
+
+
+def warm_signin_runtime() -> None:
+    """Pre-compile lazy validators and TLS CA trust at app ready (pre-fork)."""
+
+    from django.core.validators import validate_email
+
+    validate_email("warmup@example.com")
+    _shared_provider_adapter()
 
 
 class _PooledProviderSession(requests.Session):
@@ -2003,7 +2305,14 @@ def start_provider_keepwarm() -> bool:
             target=_keepwarm_loop, name="provider-keepwarm", daemon=True
         )
         _keepwarm_thread.start()
-        return True
+    try:
+        from course_management.observability.events import event_schema_version
+
+        ConsolidatingSocialAccountAdapter()._db_apps_for_site(HttpRequest())
+        event_schema_version()
+    except Exception:
+        logger.debug("provider_keepwarm_cache_warm_failed", exc_info=True)
+    return True
 
 
 def stop_provider_keepwarm() -> None:
@@ -2018,13 +2327,14 @@ def stop_provider_keepwarm() -> None:
         thread.join(timeout=5)
 
 
-#: Per-process ``SocialApp`` lookups, keyed by (site, provider, client id).  An
-#: app changes only when an operator edits it; a save, delete or site change
-#: in this process clears the cache at once (``core.ttl_cache`` write hooks and
-#: ``invalidate_social_app_cache``), and other processes see the change
-#: within the TTL.
-_social_app_cache: MonotonicTTLCache[tuple[Any, ...], SocialApp] = MonotonicTTLCache(
-    ttl_seconds=300.0,
+#: Per-process ``SocialApp`` lookups, keyed by (site, provider, client id) and
+#: site-wide DB app tuples.  An app changes only when an operator edits it; a
+#: save, delete or site change in this process clears the cache at once
+#: (``core.ttl_cache`` write hooks and ``invalidate_social_app_cache``).  A 24 h
+#: TTL outlives low-frequency OAuth callbacks across multi-worker Gunicorn pools
+#: so callbacks do not re-query ``socialaccount_socialapp`` every 5 minutes.
+_social_app_cache: MonotonicTTLCache[tuple[Any, ...], Any] = MonotonicTTLCache(
+    ttl_seconds=86400.0,
     invalidated_by_labels=frozenset(
         {"socialaccount.socialapp", "socialaccount.socialapp_sites", "sites.site"}
     ),
@@ -2368,16 +2678,62 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
     def get_requests_session(self):
         return _get_pooled_provider_session()
 
+    def _db_apps_for_site(self, request) -> tuple[SocialApp, ...]:
+        from core.db_router import replica_reads
+
+        has_request = request is not None
+        site_id = getattr(settings, "SITE_ID", None) if has_request else None
+        cache_key = ("db_apps", has_request, site_id)
+        if has_request and site_id is None:
+            with replica_reads():
+                return tuple(SocialApp.objects.on_site(request))
+        if _social_app_cache.holds(cache_key):
+            return _social_app_cache.get_or_compute(cache_key, tuple)
+        with replica_reads():
+            qs = (
+                SocialApp.objects.filter(sites__id=site_id)
+                if has_request
+                else SocialApp.objects.all()
+            )
+            rows = tuple(qs)
+        if rows:
+            _social_app_cache.get_or_compute(cache_key, lambda: rows)
+        return rows
+
+    def list_apps(self, request, provider=None, client_id=None):
+        from allauth.socialaccount.adapter import _build_apps_from_settings
+
+        provider_to_apps: dict[str, list[SocialApp]] = {}
+        for app in self._db_apps_for_site(request):
+            if provider and app.provider != provider and app.provider_id != provider:
+                continue
+            if client_id and app.client_id != client_id:
+                continue
+            provider_to_apps.setdefault(app.provider, []).append(app)
+        settings_apps = _build_apps_from_settings(provider=provider, client_id=client_id)
+        for key, configured in settings_apps.items():
+            provider_to_apps.setdefault(key, []).extend(configured)
+        apps: list[SocialApp] = []
+        for provider_apps in provider_to_apps.values():
+            apps.extend(provider_apps)
+        return apps
+
     def get_app(self, request, provider, client_id=None):
         # allauth resolves the same app more than once per callback (the
         # provider lookup and the OAuth client each ask), and every sign-in
         # start and callback asks again.  The app is configuration, not
         # member data: cache it per process (``_social_app_cache``), cleared
-        # on any write to apps or sites.  A missing app is never cached.
-        site_id = settings.SITE_ID if request is not None else None
+        # on any write to apps or sites, and read on standby without a separate
+        # ``django_site`` lookup.  A missing app is never cached.
+        site_id = getattr(settings, "SITE_ID", None) if request is not None else None
+        if request is not None and site_id is None:
+            try:
+                return super().get_app(request, provider, client_id=client_id)
+            except SocialApp.DoesNotExist as exc:
+                raise Http404("Sign-in provider is unavailable") from exc
         try:
             return _social_app_cache.get_or_compute(
-                (site_id, provider, client_id),
+                (request is not None, site_id, provider, client_id),
                 lambda: super(ConsolidatingSocialAccountAdapter, self).get_app(
                     request, provider, client_id=client_id
                 ),
@@ -2504,11 +2860,21 @@ class ConsolidatingSocialAccountAdapter(DefaultSocialAccountAdapter):
             )
 
         account = getattr(sociallogin, "account", None)
-        candidates_by_id, matched_email_by_id, any_claim = _candidate_users_and_claim(
-            emails,
-            provider=getattr(account, "provider", "") or "",
-            uid=getattr(account, "uid", "") or "",
-        )
+        provider_name = getattr(account, "provider", "") or ""
+        uid_value = getattr(account, "uid", "") or ""
+        preloaded_candidates = getattr(sociallogin, "_dtc_preloaded_candidates", None)
+        if (
+            isinstance(preloaded_candidates, tuple)
+            and len(preloaded_candidates) == 6
+            and preloaded_candidates[:3] == (emails, provider_name, uid_value)
+        ):
+            candidates_by_id, matched_email_by_id, any_claim = preloaded_candidates[3:]
+        else:
+            candidates_by_id, matched_email_by_id, any_claim = _candidate_users_and_claim(
+                emails,
+                provider=provider_name,
+                uid=uid_value,
+            )
         candidate_ids = tuple(sorted(candidates_by_id))
         if not candidate_ids:
             # An address some account claims without proof (an unverified
@@ -2832,3 +3198,169 @@ def user_display(user) -> str:
     opaque generated username."""
 
     return getattr(user, "email", "") or "your account"
+
+
+def _b64url_decode_json_object(segment: str) -> dict[str, Any]:
+    if not segment:
+        raise OAuth2Error("Invalid id_token")
+    padding = "=" * ((-len(segment)) % 4)
+    try:
+        raw = base64.urlsafe_b64decode((segment + padding).encode("ascii"))
+        parsed = json.loads(raw)
+    except (UnicodeEncodeError, binascii.Error, ValueError, RecursionError) as exc:
+        raise OAuth2Error("Invalid id_token") from exc
+    if not isinstance(parsed, dict):
+        raise OAuth2Error("Invalid id_token")
+    return parsed
+
+
+def _parse_int_claim(payload: dict[str, Any], claim: str) -> int:
+    raw = payload[claim]
+    if isinstance(raw, bool):
+        raise OAuth2Error("Invalid id_token")
+    try:
+        return int(raw)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise OAuth2Error("Invalid id_token") from exc
+
+
+def _configured_google_issuer(default_issuer: str) -> str | Container[str]:
+    providers = getattr(settings, "SOCIALACCOUNT_PROVIDERS", None)
+    if isinstance(providers, dict):
+        google_cfg = providers.get("google")
+        if isinstance(google_cfg, dict) and "ID_TOKEN_ISSUER" in google_cfg:
+            return google_cfg["ID_TOKEN_ISSUER"]
+    return default_issuer
+
+
+def _decode_direct_tls_id_token(
+    app: Any,
+    credential: str | bytes,
+    *,
+    default_issuer: str = google_views.ID_TOKEN_ISSUER,
+) -> dict[str, Any]:
+    """Decode and validate an OIDC ``id_token`` received directly from Google over TLS.
+
+    Enforces the exact claim rules of ``jwtkit.verify_and_decode(...,
+    verify_signature=False)`` (``iss``, ``aud``, ``exp``, optional ``nbf`` /
+    ``iat`` / ``sub`` / ``jti``, plus ``jwtkit.verify_jti`` replay blacklisting)
+    per OIDC Core 1.0 §3.1.3.7 without PyJWT/cryptography call-graph overhead.
+    """
+
+    if isinstance(credential, bytes):
+        try:
+            token_str = credential.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise OAuth2Error("Invalid id_token") from exc
+    elif isinstance(credential, str):
+        token_str = credential
+    else:
+        raise OAuth2Error("Invalid id_token")
+
+    parts = token_str.split(".")
+    if len(parts) != 3:
+        raise OAuth2Error("Invalid id_token")
+    header_b64, payload_b64, _signature_b64 = parts
+    _b64url_decode_json_object(header_b64)
+    data = _b64url_decode_json_object(payload_b64)
+
+    now = time.time()
+
+    if "iat" in data and _parse_int_claim(data, "iat") > now:
+        raise OAuth2Error("Invalid id_token")
+
+    if "nbf" in data and _parse_int_claim(data, "nbf") > now:
+        raise OAuth2Error("Invalid id_token")
+
+    if "exp" not in data or _parse_int_claim(data, "exp") <= now:
+        raise OAuth2Error("Invalid id_token")
+
+    issuer = _configured_google_issuer(default_issuer)
+    if issuer is not None:
+        iss = data.get("iss")
+        if not isinstance(iss, str):
+            raise OAuth2Error("Invalid id_token")
+        if isinstance(issuer, str):
+            if iss != issuer:
+                raise OAuth2Error("Invalid id_token")
+        else:
+            try:
+                matched = iss in issuer
+            except TypeError as exc:
+                raise OAuth2Error("Invalid id_token") from exc
+            if not matched:
+                raise OAuth2Error("Invalid id_token")
+
+    expected_aud = getattr(app, "client_id", None)
+    aud_claim = data.get("aud")
+    if expected_aud is None:
+        if aud_claim:
+            raise OAuth2Error("Invalid id_token")
+    else:
+        if not aud_claim:
+            raise OAuth2Error("Invalid id_token")
+        if isinstance(aud_claim, str):
+            aud_values = [aud_claim]
+        elif isinstance(aud_claim, list) and all(isinstance(item, str) for item in aud_claim):
+            aud_values = aud_claim
+        else:
+            raise OAuth2Error("Invalid id_token")
+        if expected_aud not in aud_values:
+            raise OAuth2Error("Invalid id_token")
+
+    if "sub" in data and not isinstance(data["sub"], str):
+        raise OAuth2Error("Invalid id_token")
+
+    if "jti" in data and not isinstance(data["jti"], str):
+        raise OAuth2Error("Invalid id_token")
+
+    jwtkit.verify_jti(data)
+    return data
+
+
+class FastGoogleOAuth2Adapter(GoogleOAuth2Adapter):
+    """``GoogleOAuth2Adapter`` with stdlib direct-TLS JWT decode and 1-read standby preload."""
+
+    def _decode_id_token(self, app: Any, id_token: Any) -> dict[str, Any]:
+        if self.did_fetch_access_token:
+            return _decode_direct_tls_id_token(
+                app,
+                id_token,
+                default_issuer=self.id_token_issuer,
+            )
+        return google_views._verify_and_decode(app, id_token, verify_signature=True)
+
+    def complete_login(self, request: HttpRequest, app: Any, token: Any, **kwargs: Any) -> Any:
+        response = kwargs["response"]
+        id_token = response.get("id_token")
+        if id_token:
+            data = self._decode_id_token(app, id_token)
+            if self.fetch_userinfo and "picture" not in data:
+                info = self._fetch_user_info(token.token)
+                picture = info.get("picture")
+                if picture:
+                    data["picture"] = picture
+        else:
+            data = self._fetch_user_info(token.token)
+
+        login = self.get_provider().sociallogin_from_response(request, data)
+        uid = getattr(getattr(login, "account", None), "uid", "") or ""
+        if uid and hasattr(login, "__dict__"):
+            emails = verified_social_emails(getattr(login, "email_addresses", ()))
+            if emails:
+                preload_socialaccount_or_candidates(
+                    login,
+                    provider=self.provider_id,
+                    uid=uid,
+                    emails=emails,
+                )
+            else:
+                account = lookup_socialaccount_with_conflict(self.provider_id, uid)
+                if account is not None:
+                    login._dtc_preloaded_socialaccount = account
+                else:
+                    login._dtc_preloaded_socialaccount_miss = (self.provider_id, uid)
+        return login
+
+
+google_oauth2_callback = OAuth2CallbackView.adapter_view(FastGoogleOAuth2Adapter)

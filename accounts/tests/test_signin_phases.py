@@ -844,7 +844,8 @@ class ReturningCallbackStatementTests(TransactionTestCase):
                     reads = [sql for _alias, sql in routed.statements[:first_write]]
                     self.assertTrue(
                         any(
-                            "socialaccount_socialaccount" in sql and "INNER JOIN" in sql
+                            "socialaccount_socialaccount" in sql
+                            and ("INNER JOIN" in sql or '"accounts_user"' in sql)
                             for sql in reads
                         ),
                         routed.describe(),

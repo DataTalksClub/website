@@ -25,6 +25,7 @@ def _install_signin_shortcuts() -> None:
         install_social_login_lookup,
         invalidate_social_app_cache,
         update_last_login,
+        warm_signin_runtime,
     )
     from accounts.views.account_toggles import STANDBY_SAFE_UNTIL_WRITE_ROUTE_NAMES
 
@@ -52,3 +53,4 @@ def _install_signin_shortcuts() -> None:
         dispatch_uid="accounts.auth.invalidate_social_app_cache",
         weak=False,
     )
+    warm_signin_runtime()

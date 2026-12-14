@@ -29,7 +29,7 @@ from allauth.socialaccount.models import SocialAccount
 from allauth.socialaccount.providers.oauth2.client import OAuth2Client
 from django.contrib.sessions.models import Session
 from django.db import connection
-from django.test import Client, TestCase
+from django.test import Client, TestCase, TransactionTestCase
 from django.test.utils import CaptureQueriesContext
 
 from accounts.auth import (
@@ -411,7 +411,7 @@ class FirstLinkSlowBranchBudgetTests(OAuthCallbackBudgetTests):
     SLOW_BRANCH_CACHE = 2
     #: PostgreSQL prod budget (<= 6 total SQL incl. the LSN read; measured 5
     #: captured + 1, with exactly 2 primary write statements).
-    PG_TOTAL = 6
+    PG_TOTAL = 4
     PG_PRIMARY_WRITES = 2
 
     def test_first_link_stays_within_the_slow_branch_budget(self) -> None:
@@ -485,16 +485,15 @@ class FirstLinkSlowBranchBudgetTests(OAuthCallbackBudgetTests):
                 if not sql.lstrip("( ").upper().startswith(("SELECT", "BEGIN", "COMMIT"))
             ]
             self.assertLessEqual(len(writes), self.PG_PRIMARY_WRITES, writes)
-        # One candidate statement (UNION as a pk subquery plus per-address
-        # and conflict EXISTS probes), not the old UNION-then-fetch pair.
-        # The only other accounts_user read is the social lookup miss that
-        # decides returning vs first link.
+        # One combined standby statement (SocialAccount + candidate UNION as a
+        # pk subquery plus per-address and conflict EXISTS probes) instead of a
+        # separate SocialAccount miss followed by a candidate fetch.
         user_selects = [
             sql
             for sql in statements
             if sql.lstrip().upper().startswith("SELECT") and '"accounts_user"' in sql
         ]
-        self.assertEqual(len(user_selects), 2, statements)
+        self.assertEqual(len(user_selects), 1, statements)
         self.assertEqual(sum(1 for sql in user_selects if "UNION ALL" in sql), 1, statements)
         # At most one stale-session read (the SQLite fallback's; the
         # PostgreSQL fast path revokes by user id in the session CTE with
@@ -567,7 +566,7 @@ class NewUserSignupBudgetTests(ImportedAccountSignInTestCase):
     def _assert_budget(self, captured, cache_calls) -> None:
         statements = self._statements(captured)
         if combined_cycle_write("default"):
-            self.assertLessEqual(cache_calls.total, 1, repr(cache_calls))
+            self.assertEqual(cache_calls.total, 0, repr(cache_calls))
             self.assertLessEqual(len(statements), self.PG_TOTAL, statements)
             writes = [
                 sql
@@ -773,3 +772,399 @@ class UserSessionTrackingTests(TestCase):
         self.assertTrue(UserSession.objects.filter(session_key=current_key).exists())
         self.assertTrue(Session.objects.filter(session_key=other_key).exists())
         self.assertTrue(UserSession.objects.filter(session_key=other_key).exists())
+
+
+def _encode_jwt_segment(payload: object) -> str:
+    import base64
+
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _synthetic_google_id_token(claims: dict[str, object]) -> str:
+    header = _encode_jwt_segment({"alg": "RS256", "kid": "synthetic-kid", "typ": "JWT"})
+    body = _encode_jwt_segment(claims)
+    return f"{header}.{body}.synthetic-signature"
+
+
+class GoogleDirectTlsCallbackAndCacheBudgetTests(ImportedAccountSignInTestCase):
+    """Regression coverage for direct-TLS Google callbacks, SocialApp cache, and TLS reuse."""
+
+    def setUp(self) -> None:
+        from django.core.cache import cache
+
+        from course_management.observability.events import event_schema_version
+
+        super().setUp()
+        cache.clear()
+        event_schema_version()
+
+    def _base_claims(
+        self,
+        *,
+        uid: str,
+        email: str,
+        email_verified: bool = True,
+        now: int | None = None,
+    ) -> dict[str, object]:
+        import time
+
+        ts = int(time.time()) if now is None else now
+        return {
+            "iss": "https://accounts.google.com",
+            "aud": "synthetic-google-client-id",
+            "sub": uid,
+            "email": email,
+            "email_verified": email_verified,
+            "name": "Synthetic Member",
+            "given_name": "Synthetic",
+            "family_name": "Member",
+            "picture": "https://lh3.googleusercontent.com/a/synthetic",
+            "iat": ts - 5,
+            "exp": ts + 300,
+        }
+
+    def _run_direct_tls_google_callback(self, id_token: str):
+        client = Client()
+        start = client.post("/accounts/google/login/")
+        self.assertEqual(start.status_code, 302)
+        state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
+
+        def fake_no_http_session(_self: object) -> _FakeProviderSession:
+            # Empty route table: any accidental /oauth2/v2/userinfo or JWKS fetch fails 404.
+            return _FakeProviderSession({})
+
+        def fake_access_token(
+            _self: object, code: object, pkce_code_verifier: object = None
+        ) -> dict[str, str]:
+            del code, pkce_code_verifier
+            return {
+                "access_token": SYNTHETIC_ACCESS_TOKEN,
+                "token_type": "Bearer",
+                "id_token": id_token,
+            }
+
+        with (
+            patch.object(
+                ConsolidatingSocialAccountAdapter,
+                "get_requests_session",
+                fake_no_http_session,
+            ),
+            patch.object(OAuth2Client, "get_access_token", fake_access_token),
+        ):
+            response = client.get(
+                "/accounts/google/login/callback/",
+                {"code": "synthetic-code", "state": state},
+                follow=False,
+            )
+        return client, response
+
+    def test_direct_tls_id_token_rejects_invalid_claims_and_jti_replay(self) -> None:
+        import time
+
+        now = int(time.time())
+        valid = self._base_claims(
+            uid="direct-tls-invalid", email="direct.invalid@example.invalid", now=now
+        )
+        bad_tokens = [
+            ("wrong_iss", _synthetic_google_id_token({**valid, "iss": "https://evil.example"})),
+            ("wrong_aud", _synthetic_google_id_token({**valid, "aud": "wrong-client-id"})),
+            ("expired", _synthetic_google_id_token({**valid, "exp": now - 1})),
+            (
+                "missing_exp",
+                _synthetic_google_id_token({k: v for k, v in valid.items() if k != "exp"}),
+            ),
+            ("bool_exp", _synthetic_google_id_token({**valid, "exp": True})),
+            ("future_nbf", _synthetic_google_id_token({**valid, "nbf": now + 60})),
+            ("future_iat", _synthetic_google_id_token({**valid, "iat": now + 60})),
+            ("non_str_sub", _synthetic_google_id_token({**valid, "sub": 12345})),
+            ("malformed_segments", "not-a-jwt"),
+            ("bad_base64", "!!!.@@@.###"),
+        ]
+        for label, bad_token in bad_tokens:
+            with self.subTest(case=label):
+                client, response = self._run_direct_tls_google_callback(bad_token)
+                self.assertNotEqual(response.status_code, 302)
+                self.assertNotIn("_auth_user_id", client.session)
+                self.assertFalse(
+                    User.objects.filter(email="direct.invalid@example.invalid").exists()
+                )
+
+        # JTI replay enforcement: first use succeeds, second use of same jti is rejected.
+        jti_token = _synthetic_google_id_token(
+            {
+                **self._base_claims(
+                    uid="direct-tls-jti", email="direct.jti@example.invalid", now=now
+                ),
+                "jti": "unique-google-jti-1",
+            }
+        )
+        first_client, first_resp = self._run_direct_tls_google_callback(jti_token)
+        self.assertEqual(first_resp.status_code, 302)
+        self.assertIn("_auth_user_id", first_client.session)
+
+        replay_client, replay_resp = self._run_direct_tls_google_callback(jti_token)
+        self.assertNotEqual(replay_resp.status_code, 302)
+        self.assertNotIn("_auth_user_id", replay_client.session)
+
+    def test_non_direct_tls_google_adapter_still_verifies_jwt_signature(self) -> None:
+        from allauth.socialaccount.models import SocialApp
+        from django.http import HttpRequest
+
+        from accounts.auth import FastGoogleOAuth2Adapter
+
+        adapter = FastGoogleOAuth2Adapter(HttpRequest())
+        adapter.did_fetch_access_token = False
+        app = SocialApp.objects.get(provider="google")
+        token = _synthetic_google_id_token(
+            self._base_claims(uid="non-direct-uid", email="nondirect@example.invalid")
+        )
+        with patch(
+            "accounts.auth.google_views._verify_and_decode",
+            return_value={"sub": "non-direct-uid"},
+        ) as verify_mock:
+            decoded = adapter._decode_id_token(app, token)
+        self.assertEqual(decoded, {"sub": "non-direct-uid"})
+        verify_mock.assert_called_once_with(app, token, verify_signature=True)
+
+    def test_shared_provider_adapter_reuses_preloaded_ssl_context(self) -> None:
+        import ssl
+
+        from accounts.auth import (
+            _ProviderHTTPAdapter,
+            _shared_provider_adapter,
+            _shared_provider_ssl_context,
+        )
+
+        adapter = _shared_provider_adapter()
+        self.assertIsInstance(adapter, _ProviderHTTPAdapter)
+        ctx = _shared_provider_ssl_context()
+        self.assertIsInstance(ctx, ssl.SSLContext)
+        self.assertIs(adapter.poolmanager.connection_pool_kw.get("ssl_context"), ctx)
+
+        class _StubConn:
+            cert_reqs: object = None
+            ca_certs: object = "sentinel"
+            ca_cert_dir: object = "sentinel"
+
+        conn = _StubConn()
+        adapter.cert_verify(conn, "https://oauth2.googleapis.com/token", verify=True, cert=None)
+        self.assertEqual(conn.cert_reqs, "CERT_REQUIRED")
+        self.assertIsNone(conn.ca_certs)
+        self.assertIsNone(conn.ca_cert_dir)
+
+        insecure_conn = _StubConn()
+        adapter.cert_verify(
+            insecure_conn, "https://oauth2.googleapis.com/token", verify=False, cert=None
+        )
+        self.assertEqual(insecure_conn.cert_reqs, "CERT_NONE")
+
+
+class SocialAppStandbyCacheTests(TransactionTestCase):
+    """Autocommit routing tests: standby SocialApp cache and direct-TLS Google SQL/dbp budgets."""
+
+    def _base_claims(self, *, uid: str, email: str) -> dict[str, object]:
+        import time
+
+        ts = int(time.time())
+        return {
+            "iss": "https://accounts.google.com",
+            "aud": "synthetic-google-client-id",
+            "sub": uid,
+            "email": email,
+            "email_verified": True,
+            "name": "Synthetic Member",
+            "given_name": "Synthetic",
+            "family_name": "Member",
+            "picture": "https://lh3.googleusercontent.com/a/synthetic",
+            "iat": ts - 5,
+            "exp": ts + 300,
+        }
+
+    def _seed_google_app(self):
+        from allauth.socialaccount.models import SocialApp
+        from django.conf import settings
+        from django.contrib.sites.models import Site
+        from django.core.cache import cache
+
+        from course_management.observability.events import event_schema_version
+
+        cache.clear()
+        event_schema_version()
+        site, _ = Site.objects.get_or_create(
+            pk=settings.SITE_ID,
+            defaults={"domain": "testserver", "name": "testserver"},
+        )
+        created = SocialApp.objects.create(
+            provider="google",
+            name="Google",
+            client_id="synthetic-google-client-id",
+            secret="synthetic-not-a-secret",
+        )
+        created.sites.add(site)
+        return site, created
+
+    def _run_direct_tls_google_callback(self, id_token: str):
+        from contextlib import ExitStack
+
+        from accounts.tests.test_signin_phases import routed_statements
+
+        client = Client()
+        start = client.post("/accounts/google/login/")
+        self.assertEqual(start.status_code, 302)
+        state = parse_qs(urlsplit(start.headers["Location"]).query)["state"][0]
+
+        def fake_no_http_session(_self: object) -> _FakeProviderSession:
+            return _FakeProviderSession({})
+
+        def fake_access_token(
+            _self: object, code: object, pkce_code_verifier: object = None
+        ) -> dict[str, str]:
+            del code, pkce_code_verifier
+            return {
+                "access_token": SYNTHETIC_ACCESS_TOKEN,
+                "token_type": "Bearer",
+                "id_token": id_token,
+            }
+
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch.object(
+                    ConsolidatingSocialAccountAdapter,
+                    "get_requests_session",
+                    fake_no_http_session,
+                )
+            )
+            stack.enter_context(patch.object(OAuth2Client, "get_access_token", fake_access_token))
+            stack.enter_context(patch("core.db_router.replica_has_replayed", return_value=True))
+            if combined_cycle_write("default"):
+                stack.enter_context(
+                    patch(
+                        "core.db_router.primary_wal_lsn",
+                        side_effect=AssertionError(
+                            "Session CTE must return WAL LSN without primary_wal_lsn SELECT"
+                        ),
+                    )
+                )
+            routed = stack.enter_context(routed_statements())
+            cache_calls = stack.enter_context(count_cache_calls())
+            response = client.get(
+                "/accounts/google/login/callback/",
+                {"code": "synthetic-code", "state": state},
+                follow=False,
+            )
+        return client, response, routed, cache_calls
+
+    def test_direct_tls_google_signup_first_link_and_returning_meet_sql_and_dbp_budgets(
+        self,
+    ) -> None:
+        from django.http import HttpRequest
+        from django.utils import timezone
+
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+
+        self._seed_google_app()
+        ConsolidatingSocialAccountAdapter()._db_apps_for_site(HttpRequest())
+
+        # 1. Brand-new Google signup: <= 4 SQL, <= 2 dbp, 0 cache calls on PG.
+        signup_token = _synthetic_google_id_token(
+            self._base_claims(uid="direct-tls-signup", email="direct.signup@example.invalid")
+        )
+        s_client, s_resp, s_routed, s_cache = self._run_direct_tls_google_callback(signup_token)
+        self.assertEqual(s_resp.status_code, 302)
+        created_user = User.objects.get(email="direct.signup@example.invalid")
+        self.assertEqual(int(s_client.session["_auth_user_id"]), created_user.pk)
+        self.assertEqual(
+            [sql for _alias, sql in s_routed.statements if "socialaccount_socialapp" in sql],
+            [],
+            s_routed.describe(),
+        )
+        if combined_cycle_write("default"):
+            self.assertLessEqual(len(s_routed.statements), 4, s_routed.describe())
+            self.assertLessEqual(len(s_routed.primary), 2, s_routed.describe())
+            self.assertEqual(s_cache.total, 0, repr(s_cache))
+            self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, s_resp.cookies)
+            self.assertTrue(s_resp.cookies[READ_YOUR_OWN_WRITES_COOKIE].value)
+
+        # 2. First link of an imported member: <= 4 SQL, <= 2 dbp on PG.
+        imported = User.objects.create(
+            username="direct.firstlink",
+            email="direct.firstlink@example.invalid",
+            first_name="Imported",
+            last_name="Member",
+            date_joined=timezone.now(),
+        )
+        imported.set_unusable_password()
+        imported.save()
+        EmailAddress.objects.create(
+            user=imported,
+            email="direct.firstlink@example.invalid",
+            verified=True,
+            primary=True,
+        )
+        link_token = _synthetic_google_id_token(
+            self._base_claims(uid="direct-tls-link", email="direct.firstlink@example.invalid")
+        )
+        l_client, l_resp, l_routed, _l_cache = self._run_direct_tls_google_callback(link_token)
+        self.assertEqual(l_resp.status_code, 302)
+        self.assertEqual(int(l_client.session["_auth_user_id"]), imported.pk)
+        if combined_cycle_write("default"):
+            self.assertLessEqual(len(l_routed.statements), 4, l_routed.describe())
+            self.assertLessEqual(len(l_routed.primary), 2, l_routed.describe())
+            self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, l_resp.cookies)
+
+        # 3. Returning Google login: <= 3 SQL, <= 1 dbp, 0 cache calls on PG.
+        returning_token = _synthetic_google_id_token(
+            self._base_claims(uid="direct-tls-link", email="direct.firstlink@example.invalid")
+        )
+        r_client, r_resp, r_routed, r_cache = self._run_direct_tls_google_callback(returning_token)
+        self.assertEqual(r_resp.status_code, 302)
+        self.assertEqual(int(r_client.session["_auth_user_id"]), imported.pk)
+        if combined_cycle_write("default"):
+            self.assertLessEqual(len(r_routed.statements), 3, r_routed.describe())
+            self.assertLessEqual(len(r_routed.primary), 1, r_routed.describe())
+            self.assertEqual(r_cache.total, 0, repr(r_cache))
+            self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, r_resp.cookies)
+
+    def test_social_app_cache_uses_24h_ttl_routes_to_standby_without_site_query_and_invalidates(
+        self,
+    ) -> None:
+        from django.http import HttpRequest
+
+        from accounts.auth import _social_app_cache
+        from accounts.tests.test_signin_phases import routed_statements
+
+        site, _created = self._seed_google_app()
+
+        self.assertGreaterEqual(_social_app_cache.ttl_seconds, 86400.0)
+        _social_app_cache.clear()
+
+        adapter = ConsolidatingSocialAccountAdapter()
+        with routed_statements() as cold_routed:
+            app = adapter.get_app(HttpRequest(), provider="google")
+        self.assertEqual(app.client_id, "synthetic-google-client-id")
+        self.assertEqual(cold_routed.primary, [], cold_routed.describe())
+        cold_standby = [sql for alias, sql in cold_routed.statements if alias == "standby"]
+        self.assertEqual(len(cold_standby), 1, cold_routed.describe())
+        self.assertIn("socialaccount_socialapp", cold_standby[0])
+        self.assertEqual(
+            [sql for sql in cold_standby if 'FROM "django_site"' in sql],
+            [],
+            cold_routed.describe(),
+        )
+
+        with routed_statements() as warm_routed:
+            cached_app = adapter.get_app(HttpRequest(), provider="google")
+        self.assertEqual(cached_app.pk, app.pk)
+        self.assertEqual(warm_routed.statements, [], warm_routed.describe())
+
+        # Mutating SocialApp or SocialApp.sites immediately clears _social_app_cache.
+        app.name = "Google Updated"
+        app.save(update_fields=["name"])
+        refreshed = adapter.get_app(HttpRequest(), provider="google")
+        self.assertEqual(refreshed.name, "Google Updated")
+
+        app.sites.remove(site)
+        self.assertEqual(adapter.list_apps(HttpRequest(), provider="google"), [])
+        app.sites.add(site)
+        self.assertEqual(len(adapter.list_apps(HttpRequest(), provider="google")), 1)
