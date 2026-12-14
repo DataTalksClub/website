@@ -65,7 +65,30 @@
           <td data-label="Joined">{{ join.event_time|date:"j M Y, H:i e" }}{% if join.redeliveries %} ({{ join.redeliveries }} repeat{{ join.redeliveries|pluralize }}){% endif %}</td>
           <td data-label="Check result">{{ join.classification_label }} <span class="fineprint">({{ join.reason_label }})</span></td>
           <td data-label="Intended action">{{ join.intended_action_label }}</td>
-          <td data-label="Ban status">{{ join.enforcement_label }}{% if join.suspension_label %}<br><span class="fineprint">{{ join.suspension_label }}</span>{% endif %}{% if join.notice_label %}<br><span class="fineprint">{{ join.notice_label }}</span>{% endif %}{% if join.moderator_error %}<br><span class="fineprint">Moderator: {{ join.moderator_error }}</span>{% endif %}</td>
+          <td data-label="Ban status">
+            {{ join.enforcement_label }}
+            {% if join.queued_at %}
+              <br><span class="fineprint">Queued {{ join.queued_at|date:"j M Y, H:i:s e" }}</span>
+            {% endif %}
+            {% if join.deactivated_at %}
+              <br><span class="fineprint">Deactivation confirmed {{ join.deactivated_at|date:"j M Y, H:i:s e" }}
+              {% if join.ban_delay_seconds != None %}
+                ({{ join.ban_delay_seconds }} s after queueing)
+              {% endif %}
+              </span>
+            {% elif join.pending_ban_age_seconds != None %}
+              <br><span class="fineprint">Pending for {{ join.pending_ban_age_seconds }} s</span>
+            {% endif %}
+            {% if join.suspension_label %}
+              <br><span class="fineprint">{{ join.suspension_label }}</span>
+            {% endif %}
+            {% if join.notice_label %}
+              <br><span class="fineprint">{{ join.notice_label }}</span>
+            {% endif %}
+            {% if join.moderator_error %}
+              <br><span class="fineprint">Moderator: {{ join.moderator_error }}</span>
+            {% endif %}
+          </td>
           <td data-label="Actual outcome">
             <form method="post" action="{% url 'studio:slack-member-join-outcome' %}">
               {% csrf_token %}

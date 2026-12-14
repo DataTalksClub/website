@@ -1,4 +1,4 @@
-"""Staff HTML adapter for the reported-join observation report (same services as the API)."""
+"""Staff HTML adapter for the join report."""
 
 import uuid
 
@@ -77,7 +77,7 @@ def report(request):
     }
     joins = [
         {
-            **_dates(row, "event_time", "outcome_recorded_at"),
+            **_dates(row, "event_time", "outcome_recorded_at", "queued_at", "deactivated_at"),
             "classification_label": labels["classification"][row["classification"]],
             "intended_action_label": labels["intended_action"][row["intended_action"]],
             "enforcement_label": labels["enforcement"][row["ban_status"]],

@@ -203,10 +203,14 @@ uv run python manage.py slack_join_report --actor-id 123 \
 The management command runs on the website host as an active staff reviewer
 with the same explicit permission. Use API parameter `join_id` or CLI option
 `--join-id` for one decision. Filters constrain the list of joins. Totals and
-agreement figures cover the complete report history. Each decision includes the approval match, intended
-action, Moderator configuration, queue item, and Slack confirmation. A request
-timestamp confirms that the website saved a ban request. The Moderator item
-and Slack confirmation have their own fields. Reviewers can record an outcome
+agreement figures cover the complete report history. Each decision includes the
+approval match, intended action, Moderator configuration, and queue item.
+`queued_at` is when the website saved the durable ban request. `deactivated_at`
+is when the website first confirmed Slack deactivation through Moderator.
+`ban_delay_seconds` is elapsed whole seconds between those timestamps.
+`pending_ban_age_seconds` is elapsed whole seconds since queueing while Slack
+confirmation is still pending. Fields that do not apply are null. Studio shows
+the same timing in the Recent joins table. Reviewers can record an outcome
 via `POST /api/v1/admin/slack/member-joins/<id>/outcome` with scope
 `slack.member_joins.outcome`, an `Idempotency-Key` header and
 `{"outcome":"confirmed_legitimate"}` (or `confirmed_bypass` or `unknown`).
@@ -224,6 +228,8 @@ website client credential) on both web replicas and the worker. Store the
 token in deployment secrets. Moderator stores only its SHA-256 hash under
 the website client in `MOD_TOKEN_HASHES`.
 
+The policy requires banning anyone without approval in the Dapier DB right away.
+
 1. The callback immediately writes a durable ban request for a confirmed
    unapproved join. After commit the job submits it to Moderator with an
    opaque website reference and decision evidence. Duplicate deliveries
@@ -240,6 +246,12 @@ the website client in `MOD_TOKEN_HASHES`.
    only then records one `slack-join-suspended` email to the matched account's
    verified address. No DTC identity, no verified address, or an existing abuse
    ban sends nothing; `notice` records why.
+   After polling, the worker checks for ban requests older than 15 minutes
+   with no Slack deactivation confirmation, including when Moderator is
+   unavailable. Each overdue request queues one ops alert to the configured
+   ops mailbox (`dev@dtcdev.click`) and one to `alexey@datatalks.club`.
+   Repeated checks reuse those deliveries. The request clears from the
+   overdue check once deactivation is confirmed.
 3. The signed-in person appeals at `/community/slack/appeal/` with the same two
    routes as a request: a member vouch (suspended or deactivated members cannot
    vouch) or LinkedIn ownership evidence with the request's code. Without a

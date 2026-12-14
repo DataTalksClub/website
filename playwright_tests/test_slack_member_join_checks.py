@@ -1,6 +1,6 @@
-"""Studio Slack join checks: totals, agreement, outcome recording, unconfigured enforce."""
+"""Studio Slack join checks, ban timing and outcome recording."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,6 +10,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 from playwright.sync_api import expect
 
 from slack_access.models import MemberJoinEvent
@@ -73,6 +74,17 @@ def test_operator_records_join_outcomes(page, live_server, width):
         )
     )
     bypass = _join(f"UOUTSD{width}", "outside_flow", "no_dtc_identity", "moderator_ban")
+    pending = _join(f"UPENDG{width}", "outside_flow", "no_dtc_identity", "moderator_ban")
+    queued_at = timezone.now() - timedelta(minutes=21)
+    MemberJoinEvent.objects.filter(pk=pending.pk).update(
+        enforcement=MemberJoinEvent.Enforcement.ENQUEUED, enforcement_requested_at=queued_at
+    )
+    MemberJoinEvent.objects.filter(pk=bypass.pk).update(
+        enforcement=MemberJoinEvent.Enforcement.ENQUEUED,
+        enforcement_requested_at=queued_at,
+        deactivation_confirmed_at=queued_at + timedelta(minutes=12),
+        suspension=MemberJoinEvent.Suspension.SUSPENDED,
+    )
     _join(f"UAPPRV{width}", "website_approved", "approved_before_join", "none")
     _join(f"UREVIW{width}", "review", "missing_email", "review")
 
@@ -91,6 +103,8 @@ def test_operator_records_join_outcomes(page, live_server, width):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     expect(joins).to_contain_text(bypass.slack_user_id)
     expect(joins).to_contain_text("Outside the approval flow")
+    expect(joins).to_contain_text("Pending for")
+    expect(joins).to_contain_text("720 s after queueing")
     _shot(page, f"{width}-queue-unavailable")
 
     page.get_by_label(f"Actual outcome for {bypass.slack_user_id}").select_option(
