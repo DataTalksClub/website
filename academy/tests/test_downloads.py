@@ -382,7 +382,7 @@ class OverviewPdfViewTests(TestCase):
         self.assertEqual(session_pdf.status_code, 200)
         self.assertEqual(session_pdf["Cache-Control"], "private, no-store, max-age=0")
 
-        academy_views._overview_cache.clear()
+        academy_views._clear_overview_cache()
         client = Client(raise_request_exception=False)
         with mock.patch.object(documents, "overview", side_effect=RuntimeError("boom")):
             error = client.get(

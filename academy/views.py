@@ -20,6 +20,7 @@ public editorial page.
 from __future__ import annotations
 
 import hashlib
+from dataclasses import dataclass
 from functools import lru_cache
 from xml.sax.saxutils import escape
 
@@ -31,6 +32,7 @@ from content import catalogue
 from content.public_views import permanent_public_redirect
 from core.cache_policy import PUBLIC_SHORT_CACHE_CONTROL
 from core.middleware import mark_cookie_independent
+from core.ttl_cache import TieredTTLCache
 
 from . import documents, presentation
 from .calendars import calendar_for
@@ -97,11 +99,57 @@ def page_slash_redirect(request: HttpRequest, path: str) -> HttpResponse:
     return permanent_public_redirect(request, target=target)
 
 
-#: The overview PDFs drawn since the last sync, by (program, language).  The
-#: drawing is pure, so a file is rebuilt only when its program's row changes;
-#: the row's checksum says when.
-_overview_cache: dict[tuple[str, str], tuple[str, bytes]] = {}
+#: The overview PDFs drawn since the last sync, by (program, file).  The
+#: drawing is pure, so a file is rebuilt only when its program's row changes.
+#: The entry is kept in this worker (LRU) and in the shared cache, so a repeat
+#: anonymous hit on any worker serves the stored bytes with no database, disk,
+#: S3 or render work; a synced-document write replaces the shared generation
+#: at once and on commit, so the next hit rebuilds.  A miss (unknown program,
+#: non-program layout, empty academy) raises before anything is stored, so only
+#: the published files occupy the cache.
+@dataclass(frozen=True)
+class _OverviewEntry:
+    body: bytes
+    etag: str
+    checksum: str
+    public_path: str
+
+
+#: How long one built file serves every worker (at once when saved through
+#: Django: model writes clear both tiers).
+OVERVIEW_CACHE_TTL_SECONDS = 600.0
+_OVERVIEW_CACHE_LABELS = frozenset({"content.synceddocument", "cb_content_sync.contentsource"})
+_overview_cache: TieredTTLCache[tuple[str, str], _OverviewEntry] = TieredTTLCache(
+    "academy-overview-pdf",
+    ttl_seconds=OVERVIEW_CACHE_TTL_SECONDS,
+    shared_ttl_seconds=OVERVIEW_CACHE_TTL_SECONDS,
+    invalidated_by_labels=_OVERVIEW_CACHE_LABELS,
+)
+#: Retired process-local file store (kept for import compatibility).
 OVERVIEW_CACHE_SIZE = 16
+
+
+def _clear_overview_cache() -> None:
+    """Drop the overview PDFs from this worker and the shared cache (tests)."""
+
+    _overview_cache.clear()
+    _overview_cache._shared.clear()  # noqa: SLF001 - the tiers share one lifetime
+
+
+def _build_overview_entry(name: str, filename: str, lang: str) -> _OverviewEntry:
+    """Draw one overview file; raises ``Http404`` when no program publishes it."""
+
+    record = catalogue.academy_page(f"{ACADEMY_ROOT}{name}/")
+    if record is None or record.get("layout") != "program":
+        raise Http404
+    shared = _shared_or_404()
+    body = documents.overview(record, shared, lang)
+    return _OverviewEntry(
+        body=body,
+        etag=_etag(body),
+        checksum=str(record.get("checksum") or ""),
+        public_path=str(record.get("public_path") or f"{ACADEMY_ROOT}{name}/"),
+    )
 
 
 def _etag(body: bytes) -> str:
@@ -118,28 +166,19 @@ def overview_pdf(request: HttpRequest, name: str, filename: str) -> HttpResponse
     """
 
     lang = presentation.OVERVIEW_LANGS.get(filename)
-    record = catalogue.academy_page(f"{ACADEMY_ROOT}{name}/")
-    if lang is None or record is None or record.get("layout") != "program":
+    if lang is None:
         raise Http404
-    shared = _shared_or_404()
-    key = (record["public_path"], lang)
-    checksum = str(record.get("checksum") or "")
-    held = _overview_cache.get(key)
-    if held is None or held[0] != checksum:
-        held = (checksum, documents.overview(record, shared, lang))
-        if len(_overview_cache) >= OVERVIEW_CACHE_SIZE:
-            _overview_cache.clear()
-        _overview_cache[key] = held
-    body = held[1]
+    entry = _overview_cache.get_or_compute(
+        (name, filename), lambda: _build_overview_entry(name, filename, lang)
+    )
+    body = entry.body
     response = HttpResponse(body, content_type="application/pdf")
     response["Content-Disposition"] = f'inline; filename="{name}-{filename}"'
     response["Cache-Control"] = PUBLIC_SHORT_CACHE_CONTROL
-    response["ETag"] = _etag(body)
+    response["ETag"] = entry.etag
     response["X-Content-Type-Options"] = "nosniff"
     # A PDF has no <head>, so its canonical address travels in a Link header.
-    response["Link"] = (
-        f'<{presentation.absolute(record["public_path"])}{filename}>; rel="canonical"'
-    )
+    response["Link"] = f'<{presentation.absolute(entry.public_path)}{filename}>; rel="canonical"'
     if request.META.get("HTTP_IF_NONE_MATCH") == response["ETag"]:
         # Not modified: the body is dropped with the status.
         response.status_code = 304
