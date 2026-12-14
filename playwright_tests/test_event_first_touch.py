@@ -58,11 +58,11 @@ def test_unconfirmed_member_waits_on_the_email_link(
     )
     page.set_viewport_size({"width": width, "height": height})
     page.goto(f"{live_server.url}{path}")
-    # A signed-in member registers in one click, inside the registration modal.
-    page.get_by_test_id("event-register-open").click()
-    dialog = page.locator("dialog#event-register-dialog")
-    expect(dialog).to_be_visible()
-    one_click = dialog.locator("form.event-register-one-click")
+    # A signed-in member registers in one click: a single inline Register
+    # submit, no confirm modal (t4430u).
+    expect(page.locator("dialog#event-register-dialog")).to_have_count(0)
+    one_click = page.locator("form#event-register-one-click-form")
+    expect(one_click).to_be_visible()
     consent = one_click.locator('input[name="newsletter_consent"]')
     if consent.count():
         consent.first.check()
@@ -99,3 +99,70 @@ def test_unconfirmed_member_waits_on_the_email_link(
     assert seat.status == EventRegistration.Status.CONFIRMED
     page.get_by_text("You're registered for this event.").scroll_into_view_if_needed()
     page.screenshot(path=SCREENSHOTS / f"confirmed-{suffix}.png")
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "suffix"), [(1440, 900, "desktop"), (360, 800, "mobile")]
+)
+def test_confirmed_member_registers_in_one_click(
+    page: Page, live_server, width: int, height: int, suffix: str
+) -> None:
+    """A signed-in member with a verified address and no bio (t4430u).
+
+    One inline click registers them: no confirm modal, no profile form. The
+    page then says "You're registered" with the "Complete your profile"
+    nudge to account settings, where the bio and links live.
+    """
+
+    from courses.models.email_verification import EmailVerification
+
+    event = create_event_identity(
+        picture=TEST_EVENT_PICTURE,
+        description=TEST_EVENT_DESCRIPTION,
+        speakers=[("synthetic-speaker", "Synthetic Speaker")],
+        title="One click check",
+        starts_at=timezone.now() + timedelta(days=4),
+        source_repository="synthetic/event-first-touch",
+        source_revision="r1",
+        source_key=f"one-click-{suffix}",
+        event_type="webinar",
+        status="upcoming",
+    )
+    path = canonical_detail_path(event.content_id)
+    email = f"confirmed-{suffix}@example.invalid"
+    user = get_user_model().objects.create_user(username=email, email=email, password="pw")
+    EmailVerification.objects.create(email_normalized=email, confirmed_at=timezone.now())
+    client = Client()
+    client.force_login(user)
+    page.context.add_cookies(
+        [{"name": "sessionid", "value": client.cookies["sessionid"].value, "url": live_server.url}]
+    )
+    page.set_viewport_size({"width": width, "height": height})
+    page.goto(f"{live_server.url}{path}")
+    row = page.locator(".event-register")
+    expect(row).to_be_visible()
+    expect(page.locator("dialog#event-register-dialog")).to_have_count(0)
+    one_click = page.locator("form#event-register-one-click-form")
+    expect(one_click).to_be_visible()
+    row.scroll_into_view_if_needed()
+    SCREENSHOTS.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=SCREENSHOTS / f"one-click-{suffix}.png")
+    consent = one_click.locator('input[name="newsletter_consent"]')
+    if consent.count():
+        consent.first.check()
+    one_click.locator("button[type=submit]").click()
+    page.wait_for_load_state()
+
+    expect(page.get_by_text("You're registered for this event.")).to_be_visible()
+    nudge = page.get_by_role("link", name="Complete your profile")
+    expect(nudge).to_be_visible()
+    expect(nudge).to_have_attribute("href", "/accounts/settings/")
+    seat = EventRegistration.objects.get(normalized_email=email)
+    assert seat.status == EventRegistration.Status.CONFIRMED
+    confirmed = EmailDelivery.objects.filter(
+        purpose="event-registration-confirmed", recipient_email=email
+    )
+    assert confirmed.count() == 1
+    row.scroll_into_view_if_needed()
+    page.screenshot(path=SCREENSHOTS / f"registered-{suffix}.png")
+    assert_accessible_page(page, f"event one click registered {suffix}")
