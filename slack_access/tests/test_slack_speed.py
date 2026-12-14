@@ -321,6 +321,42 @@ class SlackStudioGetSpeedTests(TransactionTestCase):
             response = client.get(url, data=params or {})
         return response, routed
 
+    def test_review_get_rides_standby_after_list_audit(self):
+        """GET /studio/slack/applications/ renders from the standby (intake f253fea3).
+
+        The list audit writes one AuditEvent row that nothing below reads
+        back. The render must ride the standby anyway instead of waiting for
+        the standby to replay the fresh audit LSN (which with healthy lag
+        almost always reports unreplayed and pins the render to the remote
+        primary over WireGuard). The replay mock answers False here -- the
+        production steady state right after the audit commit -- so the old
+        caught-up render would stay on the primary while the fixed render
+        stays on the standby.
+        """
+
+        from accounts.tests.test_signin_phases import routed_statements
+
+        applicant = _person("review-standby")
+        Application.objects.create(user=applicant)
+        client = authenticated_studio_client(self.staff)
+        client.get(reverse("studio:slack-review"))  # Warm process caches.
+        client.cookies.pop("_dtc_rw", None)
+        with (
+            patch("core.db_router.primary_wal_lsn", return_value="16/B374D848"),
+            patch("core.db_router.replica_has_replayed", return_value=False),
+            routed_statements() as routed,
+        ):
+            response = client.get(reverse("studio:slack-review"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"Applicant #{applicant.pk}")
+        all_statements = _routed_orm_statements(routed)
+        post_auth = _after_studio_auth(routed)
+        primary = [sql for alias, sql in all_statements if alias == "primary"]
+        primary_reads = [sql for sql in primary if sql.lstrip().upper().startswith("SELECT")]
+        self.assertLessEqual(len(post_auth), 4, routed.describe())
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertEqual(primary_reads, [], routed.describe())
+
     def test_joins_report_get_rides_standby_within_query_and_dbp_budget(self):
         from django.utils import timezone
 
