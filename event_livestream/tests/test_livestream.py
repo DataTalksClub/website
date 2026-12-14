@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import uuid
 from datetime import timedelta
@@ -24,6 +26,7 @@ from event_livestream.services import (
     configure_livestream,
     reconcile_due,
     retry_livestream,
+    serialize,
 )
 from events.launch_mail import HANDLER
 from events.tests.cohort_fixtures import make_event
@@ -37,6 +40,7 @@ REAL_CALL = dapier.call
 ZOOM = "81234567890"
 WATCH = "https://www.youtube.com/watch?v=abcDeFG1234"
 STUDIO = "https://studio.youtube.com/video/abcDeFG1234/livestreaming"
+PNG = b"\x89PNG\r\n\x1a\n" + b"synthetic-poster"
 SETTINGS = {
     "EVENT_LIVESTREAM_DAPIER_URL": "https://dapier.example.invalid",
     "EVENT_LIVESTREAM_DAPIER_TOKEN": "x" * 40,
@@ -51,8 +55,14 @@ class FakeDapier:
         self.meeting_started = False
         self.youtube_live = False
         self.fail: dict[str, DapierError] = {}
+        self.thumbnails: list[dict[str, Any]] = []
 
     def __call__(self, op: str, payload: dict[str, Any], **_: Any) -> dict[str, Any]:
+        if op == "thumbnail":
+            self.thumbnails.append(payload)
+            if "thumbnail" in self.fail:
+                raise self.fail["thumbnail"]
+            return {"thumbnail_set": True}
         self.calls.append((op, payload))
         if op in self.fail:
             raise self.fail[op]
@@ -90,6 +100,10 @@ class LivestreamStateMachineTests(TestCase):
         patcher = patch.object(dapier, "call", self.fake)
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.poster = (PNG, hashlib.sha256(PNG).hexdigest())
+        poster = patch("event_livestream.services._poster", side_effect=lambda event: self.poster)
+        poster.start()
+        self.addCleanup(poster.stop)
 
     def _enable(self, **extra: Any) -> EventLivestream:
         configure_livestream(
@@ -211,6 +225,69 @@ class LivestreamStateMachineTests(TestCase):
         self._tick(self.start + timedelta(minutes=3))
         self.assertEqual(len(self.fake.calls), calls)
         self.assertEqual(JobIntent.objects.filter(handler=HANDLER).count(), 1)
+
+    def test_prepared_broadcast_gets_the_event_poster_once(self) -> None:
+        self._enable()
+        row = self._tick(self.start - timedelta(minutes=59))
+        self.assertEqual(len(self.fake.thumbnails), 1)
+        upload = self.fake.thumbnails[0]
+        self.assertEqual(upload["event_ref"], f"dtc-event-{self.event.content_id}")
+        self.assertEqual(upload["broadcast_id"], "abcDeFG1234")
+        self.assertEqual(upload["content_type"], "image/png")
+        self.assertEqual(base64.b64decode(upload["image_b64"]), PNG)
+        self.assertEqual(row.thumbnail_sha256, self.poster[1])
+        self.assertEqual(row.thumbnail_broadcast_id, "abcDeFG1234")
+        self.assertTrue(serialize(row)["thumbnail"]["set"])
+        # Later ticks do not upload it again.
+        self._tick(self.start - timedelta(minutes=30))
+        self.assertEqual(len(self.fake.thumbnails), 1)
+
+    def test_thumbnail_failure_is_loud_retried_and_never_blocks_the_stream(self) -> None:
+        self._enable()
+        self.fake.fail["thumbnail"] = DapierError(
+            "provider_error", "YouTube thumbnails.set returned HTTP 403."
+        )
+        with patch("accounts.services.newsletter_sync_health.send_ops_alert") as alert:
+            row = self._tick(self.start - timedelta(minutes=59))
+            self.assertEqual(row.state, "prepared")  # the stream itself still goes ahead
+            self.assertIn("provider_error", row.thumbnail_error)
+            self.assertFalse(serialize(row)["thumbnail"]["set"])
+            self.assertEqual(alert.call_count, 1)
+            self.assertIn("thumbnail", alert.call_args.args[0])
+            # Not retried inside the back-off, retried after it, alerted at most hourly.
+            self._tick(self.start - timedelta(minutes=58))
+            self.assertEqual(len(self.fake.thumbnails), 1)
+            row = self._tick(self.start - timedelta(minutes=55))
+            self.assertEqual(len(self.fake.thumbnails), 2)
+            self.assertEqual(alert.call_count, 1)
+            del self.fake.fail["thumbnail"]
+            row = self._tick(self.start - timedelta(minutes=50))
+            self.assertEqual(row.thumbnail_error, "")
+            self.assertTrue(serialize(row)["thumbnail"]["set"])
+
+    def test_unrenderable_poster_is_a_failure_not_a_silent_default(self) -> None:
+        self._enable()
+        with (
+            patch(
+                "event_livestream.services._poster",
+                side_effect=DapierError("thumbnail_unavailable", "no poster"),
+            ),
+            patch("accounts.services.newsletter_sync_health.send_ops_alert") as alert,
+        ):
+            row = self._tick(self.start - timedelta(minutes=59))
+        self.assertEqual(self.fake.thumbnails, [])
+        self.assertIn("thumbnail_unavailable", row.thumbnail_error)
+        self.assertEqual(alert.call_count, 1)
+
+    def test_changed_poster_is_uploaded_again_on_retry(self) -> None:
+        self._enable()
+        self._tick(self.start - timedelta(minutes=59))
+        new = PNG + b"-v2"
+        self.poster = (new, hashlib.sha256(new).hexdigest())
+        retry_livestream({}, event_id=self.event.content_id)
+        row = self._tick(self.start - timedelta(minutes=50))
+        self.assertEqual(len(self.fake.thumbnails), 2)
+        self.assertEqual(row.thumbnail_sha256, self.poster[1])
 
     def test_reschedule_reprepares_with_the_same_ids(self) -> None:
         self._enable()

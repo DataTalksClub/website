@@ -50,6 +50,15 @@ class EventLivestream(models.Model):
     #: The launch-batch reference of the link automation itself published, so
     #: its own earlier notice is never mistaken for a launch made from Studio.
     published_ref = models.CharField(max_length=24, blank=True, default="")
+    #: The event image uploaded as the broadcast thumbnail: which broadcast it
+    #: went to and the sha256 of the poster PNG, so a missing or stale
+    #: thumbnail is detectable and never silently left as the channel default.
+    thumbnail_broadcast_id = models.CharField(max_length=64, blank=True, default="")
+    thumbnail_sha256 = models.CharField(max_length=64, blank=True, default="")
+    thumbnail_set_at = models.DateTimeField(null=True, blank=True)
+    thumbnail_attempted_at = models.DateTimeField(null=True, blank=True)
+    thumbnail_alerted_at = models.DateTimeField(null=True, blank=True)
+    thumbnail_error = models.CharField(max_length=300, blank=True, default="")
     provider_ready = models.BooleanField(null=True, blank=True)
     #: The event start the current provider resources were prepared for.
     prepared_for_start = models.DateTimeField(null=True, blank=True)

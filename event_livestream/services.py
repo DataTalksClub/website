@@ -25,6 +25,9 @@ YouTube" plus the Studio paste-and-save form keep working unchanged.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import logging
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -48,6 +51,9 @@ PREPARE_LEAD = timedelta(minutes=60)
 #: Attendees get the prepared link this long before the scheduled start.
 NOTICE_LEAD = timedelta(minutes=10)
 MAX_ATTEMPTS = 6
+#: A failed thumbnail upload is retried this often and alerted at most this often.
+THUMBNAIL_RETRY = timedelta(minutes=3)
+THUMBNAIL_ALERT_EVERY = timedelta(hours=1)
 #: Look this far around now for rows the reconcile tick should advance.
 HORIZON_PAST = timedelta(hours=6)
 HORIZON_FUTURE = timedelta(days=30)
@@ -56,6 +62,8 @@ LIVE_GRACE = timedelta(minutes=10)
 _ZOOM_ID = re.compile(r"[0-9]{9,12}")
 _SOURCE_REF = re.compile(r"[a-z0-9:._-]{0,120}")
 _TITLE_UNSAFE = re.compile(r"[<>]")
+
+logger = logging.getLogger(__name__)
 
 State = EventLivestream.State
 Mode = EventLivestream.Mode
@@ -123,6 +131,16 @@ def serialize(row: EventLivestream) -> dict[str, Any]:
         "live_at": _iso(row.live_at),
         "sent_at": _iso(row.sent_at),
         "last_error": error,
+        "thumbnail": {
+            "set": bool(
+                row.broadcast_id
+                and row.thumbnail_broadcast_id == row.broadcast_id
+                and row.thumbnail_sha256
+            ),
+            "sha256": row.thumbnail_sha256 or None,
+            "set_at": _iso(row.thumbnail_set_at),
+            "error": row.thumbnail_error or None,
+        },
         "attempts": row.attempts,
         "studio_page_url": site_url()
         + reverse("studio:event-identity-detail", kwargs={"event_id": event.content_id}),
@@ -265,6 +283,9 @@ def retry_livestream(
     row.next_attempt_at = None
     row.last_error_code = row.last_error_message = ""
     row.last_error_at = None
+    # Also re-verify the thumbnail: the next tick renders and uploads it again.
+    row.thumbnail_sha256 = ""
+    row.thumbnail_attempted_at = None
     row.save()
     return {"livestream": serialize(row)}
 
@@ -353,6 +374,85 @@ def _prepare(row: EventLivestream, event: Event, now: datetime) -> None:
     row.prepared_for_start = event.start_datetime
     row.prepared_at = now
     row.state = State.PREPARED
+
+
+def _poster(event: Event) -> tuple[bytes, str]:
+    """The event's own 1280x720 YouTube poster (PNG) and its sha256."""
+
+    from events.admin_services import EventAdminError
+    from events.picture_services import download_event_picture
+
+    try:
+        result = download_event_picture({"format": "youtube"}, event_id=event.content_id)
+        picture = result["pictures"]["poster"]
+        image = base64.b64decode(picture["image_base64"])
+    except (EventAdminError, KeyError, ValueError) as error:
+        raise DapierError(
+            "thumbnail_unavailable", f"The event poster could not be rendered: {error}"
+        ) from None
+    return image, hashlib.sha256(image).hexdigest()
+
+
+def _alert_thumbnail(row: EventLivestream, event: Event, now: datetime, message: str) -> None:
+    """Page the ops mailbox about a thumbnail that is not on the broadcast; never raises."""
+
+    if row.thumbnail_alerted_at and now - row.thumbnail_alerted_at < THUMBNAIL_ALERT_EVERY:
+        return
+    try:
+        from accounts.services.newsletter_sync_health import send_ops_alert
+
+        send_ops_alert(
+            f"livestream thumbnail missing for event {event.public_id or event.slug}",
+            {"thumbnail_not_set": 1},
+            period=f"thumb-{event.content_id}-{now.strftime('%Y%m%d%H')}",
+        )
+        row.thumbnail_alerted_at = now
+    except Exception:  # an alert problem must never break the livestream tick
+        logger.exception("livestream_thumbnail_alert_failed")
+    logger.error(
+        "livestream_thumbnail_failed", extra={"event_ref": event_ref(event), "detail": message}
+    )
+
+
+def ensure_thumbnail(row: EventLivestream, event: Event, now: datetime) -> bool:
+    """Put the event's own poster on the broadcast; True when it is there.
+
+    Idempotent per broadcast and poster: nothing is uploaded again while the
+    recorded poster hash matches the current one.  A failure never blocks the
+    stream: it is kept on the row (visible in the Studio panel and the API),
+    retried every few minutes and emailed to the ops mailbox, so the channel
+    default is never left behind silently.
+    """
+
+    if not row.broadcast_id:
+        return False
+    done = row.thumbnail_broadcast_id == row.broadcast_id and bool(row.thumbnail_sha256)
+    if done and not row.thumbnail_error:
+        return True
+    if row.thumbnail_attempted_at and now - row.thumbnail_attempted_at < THUMBNAIL_RETRY:
+        return done
+    row.thumbnail_attempted_at = now
+    try:
+        image, digest = _poster(event)
+        if not (done and row.thumbnail_sha256 == digest):
+            dapier.call(
+                "thumbnail",
+                {
+                    "event_ref": event_ref(event),
+                    "broadcast_id": row.broadcast_id,
+                    "content_type": "image/png",
+                    "image_b64": base64.b64encode(image).decode("ascii"),
+                },
+            )
+        row.thumbnail_broadcast_id = row.broadcast_id
+        row.thumbnail_sha256 = digest
+        row.thumbnail_set_at = now
+        row.thumbnail_error = ""
+        return True
+    except DapierError as error:
+        row.thumbnail_error = _safe_error_text(f"{error.code}: {error.message}")
+        _alert_thumbnail(row, event, now, row.thumbnail_error)
+        return False
 
 
 def _start(row: EventLivestream, now: datetime) -> bool:
@@ -531,6 +631,12 @@ def _row_snapshot(row: EventLivestream) -> tuple[Any, ...]:
         row.studio_url,
         row.prepared_for_start,
         row.prepared_at,
+        row.thumbnail_broadcast_id,
+        row.thumbnail_sha256,
+        row.thumbnail_set_at,
+        row.thumbnail_attempted_at,
+        row.thumbnail_alerted_at,
+        row.thumbnail_error,
         row.started_at,
         row.live_at,
         row.sent_at,
@@ -585,6 +691,8 @@ def advance(row: EventLivestream, now: datetime) -> None:
         ):
             # Resumed from manual with resources still prepared for this start.
             row.state = State.PREPARED
+        if row.state in {State.PREPARED, State.STARTING, State.LIVE} and row.broadcast_id:
+            ensure_thumbnail(row, event, now)
         noticed = True
         if row.state == State.PREPARED and now >= notice_at(event):
             noticed = _notice(row, event, now)
