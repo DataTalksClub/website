@@ -324,10 +324,11 @@ def test_double_opt_in_confirmation(
 
 
 def test_the_qr_form_reaches_the_real_endpoint(page: Page, academy) -> None:
-    """No route: the page posts to the site, which stores the request."""
+    """The page posts to the signup endpoint, which stores the request."""
 
     from academy.models import AcademySignup
 
+    page.route("**/academy/api/pageview", lambda route: route.fulfill(json={"ok": True}))
     with page.expect_request_finished(
         lambda request: request.url.endswith("/academy/api/pageview")
     ):

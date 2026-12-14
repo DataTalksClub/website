@@ -109,6 +109,7 @@ def test_no_page_content_is_wider_than_the_home_shell(
     site,
     viewport: dict[str, int],
 ) -> None:
+    page.route("**/academy/api/pageview", lambda route: route.fulfill(json={"ok": True}))
     page.set_viewport_size(viewport)
     base = site.url
     assert _open(page, base + "/") == 200
