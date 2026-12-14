@@ -914,9 +914,13 @@ class SessionCookieVisitorTests(TestCase):
         member_client = self.client_class()
         member_client.force_login(member)
         unregistered = self._card(member_client)
-        self.assertContains(unregistered, "Welcome, Card!")
-        self.assertContains(unregistered, "card-member@example.invalid")
+        # t4430u: a signed-in visitor registers in one click with an inline
+        # submit, no confirm modal and no greeting; only the event's own
+        # answers stay, so the card names no address.
         self.assertContains(unregistered, "event-register-one-click")
+        self.assertContains(unregistered, 'id="event-register-one-click-form"')
+        self.assertNotContains(unregistered, "<dialog")
+        self.assertNotContains(unregistered, "Welcome, Card!")
         EventRegistration.objects.create(
             event=self.event,
             user=member,

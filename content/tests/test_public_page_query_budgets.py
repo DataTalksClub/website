@@ -122,6 +122,16 @@ def _drop_process_caches() -> None:
         cached.cache_clear()
     wiki_content._WIKI_DETAIL_CACHE.clear()
     book_content._BOOK_PAGE_CACHE.clear()
+    # The f657c048 process-local event/person bundles front the shared values:
+    # drop them too, so an edit followed by this helper reads live rows.
+    try:
+        from content.person_content import clear_person_view_local
+        from content.public_views import clear_event_bundle_local
+
+        clear_event_bundle_local()
+        clear_person_view_local()
+    except Exception:
+        pass
 
 
 def _key_pages() -> list[tuple[str, str]]:

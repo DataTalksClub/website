@@ -885,11 +885,39 @@ def _event_page_record(identity) -> tuple[dict, str]:
 #: as the catalogue Tiered locals): a warm render in this worker reuses the
 #: composed parts with no Redis round trip, so a warm signed-in render is
 #: identity + seat (``<=2`` app cache ops for stamps/chrome skipped) instead
-#: of stamps + generation + bundle.  Five seconds of staleness after a write
-#: is within the existing local bound.
+#: of stamps + generation + bundle.  Cleared on any events/content write in
+#: this worker (see ``core.page_cache.invalidate_anonymous_page_cache`` and
+#: the ``invalidated_by_apps`` below), so an edit is visible on the next
+#: request in the same worker; other workers hold it at most 5 s.
 _EVENT_BUNDLE_LOCAL_TTL_SECONDS = 5.0
 
 _EVENT_BUNDLE_LOCAL_CACHE: Any = None
+
+#: Apps whose writes change the event bundle (event rows, hosts, catalogue
+#: records, cohort chips, registrations).  The TTL hook clears this worker's
+#: copy on ``post_save``/``post_delete``; the page-cache invalidation clears
+#: it again on commit.
+_EVENT_BUNDLE_INVALIDATED_BY_APPS = frozenset(
+    {
+        "events",
+        "content",
+        "event_registrants",
+        "courses",
+        "cb_events",
+        "cb_content_sync",
+    }
+)
+
+
+def _shared_cache_enabled() -> bool:
+    """Whether the shared public cache (and its process-local front) is on."""
+
+    try:
+        from django.conf import settings
+
+        return bool(getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False))
+    except Exception:
+        return False
 
 
 def _event_bundle_local() -> Any:
@@ -900,9 +928,20 @@ def _event_bundle_local() -> Any:
     global _EVENT_BUNDLE_LOCAL_CACHE  # noqa: PLW0603
     if _EVENT_BUNDLE_LOCAL_CACHE is None:
         _EVENT_BUNDLE_LOCAL_CACHE = MonotonicTTLCache[str, Any](
-            ttl_seconds=_EVENT_BUNDLE_LOCAL_TTL_SECONDS
+            ttl_seconds=_EVENT_BUNDLE_LOCAL_TTL_SECONDS,
+            invalidated_by_apps=_EVENT_BUNDLE_INVALIDATED_BY_APPS,
         )
     return _EVENT_BUNDLE_LOCAL_CACHE
+
+
+def clear_event_bundle_local() -> None:
+    """Drop this worker's event-bundle copy (called on content writes)."""
+
+    try:
+        if _EVENT_BUNDLE_LOCAL_CACHE is not None:
+            _EVENT_BUNDLE_LOCAL_CACHE.clear()
+    except Exception:
+        pass
 
 
 def _event_bundle_key(identity: Any, event_id: str) -> str:
@@ -926,6 +965,8 @@ def _event_bundle_key(identity: Any, event_id: str) -> str:
 def _event_bundle_holds_locally(identity: Any, event_id: str) -> bool:
     """Whether this worker already holds the composed bundle (no Redis needed)."""
 
+    if not _shared_cache_enabled():
+        return False
     try:
         return _event_bundle_local().holds(_event_bundle_key(identity, event_id))
     except Exception:
@@ -935,6 +976,11 @@ def _event_bundle_holds_locally(identity: Any, event_id: str) -> bool:
 def _get_event_parts(identity: Any, event_id: str) -> dict[str, Any]:
     """Viewer-independent parts, from the process-local copy when warm."""
 
+    if not _shared_cache_enabled():
+        parts = ended_event_page(identity, event_id)
+        if parts is None:
+            parts = live_event_page(identity, event_id)
+        return parts
     try:
         local = _event_bundle_local()
         key = _event_bundle_key(identity, event_id)

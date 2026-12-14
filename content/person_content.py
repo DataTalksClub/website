@@ -615,11 +615,29 @@ class _PersonNotPublished(Exception):
 #: catalogue Tiered locals): a warm render in this worker serves the composed
 #: profile with no Redis round trip, so a page-cache miss with the shared view
 #: warm is lookup + store (``<=2`` total) instead of lookup + stamps + shared
-#: + store.  Five seconds of staleness after a write is within the existing
-#: local bound; the shared generation still refreshes Redis for other workers.
+#: + store.  Cleared on any events/content write in this worker (see
+#: ``core.page_cache.invalidate_anonymous_page_cache`` and the
+#: ``invalidated_by_apps`` below), so an edit is visible on the next request
+#: in the same worker; other workers hold it at most 5 s.
 _PERSON_VIEW_LOCAL_TTL_SECONDS = 5.0
 
 _PERSON_VIEW_LOCAL_CACHE: Any = None
+
+#: Apps whose writes change the person view (people records, event credits,
+#: wiki, courses).  The TTL hook clears this worker's copy on
+#: ``post_save``/``post_delete``; the page-cache invalidation clears it again
+#: on commit.
+_PERSON_VIEW_INVALIDATED_BY_APPS = frozenset(
+    {
+        "events",
+        "content",
+        "event_registrants",
+        "courses",
+        "cb_events",
+        "cb_content_sync",
+        "cb_knowledge_base",
+    }
+)
 
 
 def _person_view_local() -> Any:
@@ -630,14 +648,38 @@ def _person_view_local() -> Any:
     global _PERSON_VIEW_LOCAL_CACHE  # noqa: PLW0603
     if _PERSON_VIEW_LOCAL_CACHE is None:
         _PERSON_VIEW_LOCAL_CACHE = MonotonicTTLCache[str, Any](
-            ttl_seconds=_PERSON_VIEW_LOCAL_TTL_SECONDS
+            ttl_seconds=_PERSON_VIEW_LOCAL_TTL_SECONDS,
+            invalidated_by_apps=_PERSON_VIEW_INVALIDATED_BY_APPS,
         )
     return _PERSON_VIEW_LOCAL_CACHE
+
+
+def clear_person_view_local() -> None:
+    """Drop this worker's person-view copy (called on content writes)."""
+
+    try:
+        if _PERSON_VIEW_LOCAL_CACHE is not None:
+            _PERSON_VIEW_LOCAL_CACHE.clear()
+    except Exception:
+        pass
+
+
+def _person_cache_enabled() -> bool:
+    """Whether the shared public cache (and its process-local front) is on."""
+
+    try:
+        from django.conf import settings
+
+        return bool(getattr(settings, "ANONYMOUS_PAGE_CACHE_ENABLED", False))
+    except Exception:
+        return False
 
 
 def person_view_holds_locally(slug: str) -> bool:
     """Whether this worker already holds the composed profile (no Redis needed)."""
 
+    if not _person_cache_enabled():
+        return False
     try:
         return _person_view_local().holds(slug)
     except Exception:
@@ -650,14 +692,16 @@ def shared_person_view(slug: str) -> tuple[dict[str, Any], Person] | None:
     from core.page_cache import CONTENT_FAMILY, COURSE_CATALOGUE_FAMILY, EVENTS_FAMILY
     from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
 
-    try:
-        local = _person_view_local()
-        if local.holds(slug):
-            cached = local.get_or_compute(slug, lambda: None)  # type: ignore[arg-type]
-            if cached is not None:
-                return cached  # type: ignore[no-any-return]
-    except Exception:
-        local = None
+    local = None
+    if _person_cache_enabled():
+        try:
+            local = _person_view_local()
+            if local.holds(slug):
+                cached = local.get_or_compute(slug, lambda: None)  # type: ignore[arg-type]
+                if cached is not None:
+                    return cached  # type: ignore[no-any-return]
+        except Exception:
+            local = None
 
     people_stamp = catalogue.synced_stamp(catalogue.PEOPLE_SOURCE_SLUG)
     editorial_stamp = catalogue.synced_stamp(catalogue.EDITORIAL_SOURCE_SLUG)

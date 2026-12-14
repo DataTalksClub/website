@@ -904,6 +904,17 @@ def invalidate_anonymous_page_cache(*, reason: str = "", family: str | None = No
         _backend().set(key, _new_token(), _GENERATION_TTL_SECONDS)
         # The next read in this request sees the new token, not the memo.
         _forget_generation()
+        # Drop this worker's process-local event/person bundles: they front
+        # the shared values above, so without this the same worker would
+        # serve the pre-write composition for up to 5 s after the commit.
+        try:
+            from content.person_content import clear_person_view_local
+            from content.public_views import clear_event_bundle_local
+
+            clear_event_bundle_local()
+            clear_person_view_local()
+        except Exception:
+            pass
         if reason:
             logger.info(
                 "anonymous_page_cache_invalidated model=%s family=%s",
