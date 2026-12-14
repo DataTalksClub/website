@@ -24,14 +24,18 @@ workspace and Slack member ID at the Slack ``event_time``:
      ``banned_account``;
    - application approved (or joined) with ``approved_at <= event_time``:
      ``website_approved`` / ``approved_before_join``;
-   - approved only after the join: ``outside_flow`` / ``approved_after_join``;
+   - approved only after the join: ``review`` / ``approved_after_join``;
+   - approved or joined with no recorded approval date: ``review`` /
+     ``approval_date_missing``;
+   - a pending or declined renewal still has a previous approval:
+     ``review`` / ``previous_approval``;
    - anything else (none, pending, rejected): ``outside_flow`` /
      ``no_effective_approval``.
 
 Intended action: ``none`` for baseline and website-approved joins, ``review``
 for review, ``moderator_ban`` for outside-flow joins. A website-approved join
 goes through ``services.observe_join`` (marks the application joined, binds the
-membership, records the vouch edge). Nothing else changes in observe mode.
+membership, records the vouch edge).
 """
 
 from __future__ import annotations
@@ -50,7 +54,7 @@ from django.utils import timezone
 
 from accounts.identity_resolution import identity_state_eligible
 
-from . import enforcement, join_settings, services
+from . import enforcement, services
 from .models import Application, MemberJoinEvent, Membership, RosterMember
 
 MAX_BODY_BYTES = 4096
@@ -89,6 +93,8 @@ REASON_LABELS = {
     "banned_account": "Account's Slack access revoked",
     "approved_before_join": "Approved before joining",
     "approved_after_join": "Approved only after joining",
+    "approval_date_missing": "Approval date unavailable",
+    "previous_approval": "Previously approved",
     "no_effective_approval": "No approval when joining",
 }
 
@@ -207,9 +213,9 @@ def classify(report: JoinReport) -> Verdict:
 
     addresses = (
         list(
-            EmailAddress.objects.filter(email__iexact=report.email).values_list(
-                "user_id", "verified", "email"
-            )[:20]
+            EmailAddress.objects.filter(email__iexact=report.email)
+            .order_by("-verified", "pk")
+            .values_list("user_id", "verified", "email")[:20]
         )
         if report.email
         else []
@@ -246,11 +252,12 @@ def classify(report: JoinReport) -> Verdict:
         application is not None and application.state == Application.State.BANNED
     ):
         return Verdict(Classification.OUTSIDE_FLOW, "banned_account", user, application)
-    approved = application is not None and application.state in {
+    if application is not None and application.state in {
         Application.State.APPROVED,
         Application.State.JOINED,
-    }
-    if approved and application is not None and application.approved_at is not None:
+    }:
+        if application.approved_at is None:
+            return Verdict(Classification.REVIEW, "approval_date_missing", user, application)
         if application.approved_at <= report.event_time:
             return Verdict(
                 Classification.WEBSITE_APPROVED,
@@ -259,7 +266,9 @@ def classify(report: JoinReport) -> Verdict:
                 application,
                 match_email=match_email,
             )
-        return Verdict(Classification.OUTSIDE_FLOW, "approved_after_join", user, application)
+        return Verdict(Classification.REVIEW, "approved_after_join", user, application)
+    if application is not None and application.approved_at is not None:
+        return Verdict(Classification.REVIEW, "previous_approval", user, application)
     return Verdict(Classification.OUTSIDE_FLOW, "no_effective_approval", user, application)
 
 
@@ -276,11 +285,25 @@ def _existing(report: JoinReport) -> MemberJoinEvent | None:
     ).first()
 
 
-def _redelivered(join: MemberJoinEvent) -> MemberJoinEvent:
-    # Counted for coverage only. The stored classification and any action stand.
+def _redelivered(join: MemberJoinEvent, report: JoinReport) -> MemberJoinEvent:
     join.redeliveries += 1
     join.last_redelivered_at = timezone.now()
     join.save(update_fields=["redeliveries", "last_redelivered_at"])
+    if (
+        join.event_id == report.event_id
+        and join.workspace_id == report.workspace_id
+        and join.slack_user_id == report.slack_user_id
+        and join.event_time == report.event_time
+        and join.intended_action == Action.MODERATOR_BAN
+        and join.ban_status == Enforcement.NOT_REQUESTED
+        and join.outcome != MemberJoinEvent.Outcome.LEGITIMATE
+        and classify(report).classification == Classification.OUTSIDE_FLOW
+    ):
+        # A delivery to an older replica may have recorded the decision without a job.
+        join.enforcement = Enforcement.ENQUEUED
+        join.enforcement_requested_at = timezone.now()
+        join.save(update_fields=["enforcement", "enforcement_requested_at"])
+        enforcement.enqueue(join)
     return join
 
 
@@ -289,21 +312,11 @@ def _record(report: JoinReport) -> IngestResult:
     services._lock()
     existing = _existing(report)
     if existing is not None:
-        return IngestResult(_redelivered(existing), created=False)
+        return IngestResult(_redelivered(existing, report), created=False)
 
     verdict = classify(report)
     intended = INTENDED_ACTION[Classification(verdict.classification)]
-    mode = join_settings.current_mode()
-    # The effective mode: enforce acts only while Moderator is configured.
-    effective = mode.mode if enforcement.connected() else join_settings.OBSERVE
-    if effective == join_settings.OBSERVE:
-        state = Enforcement.OBSERVED
-    elif intended != Action.MODERATOR_BAN:
-        state = Enforcement.NOT_APPLICABLE
-    elif mode.enforced_since is not None and report.event_time >= mode.enforced_since:
-        state = Enforcement.ENQUEUED
-    else:
-        state = Enforcement.BEFORE_CUTOVER
+    state = Enforcement.ENQUEUED if intended == Action.MODERATOR_BAN else Enforcement.NOT_APPLICABLE
     join = MemberJoinEvent.objects.create(
         event_id=report.event_id,
         workspace_id=report.workspace_id,
@@ -312,7 +325,6 @@ def _record(report: JoinReport) -> IngestResult:
         classification=verdict.classification,
         reason=verdict.reason,
         intended_action=intended,
-        mode=effective,
         enforcement=state,
         enforcement_requested_at=timezone.now() if state == Enforcement.ENQUEUED else None,
         email_present=bool(report.email),
@@ -341,15 +353,11 @@ def ingest(report: JoinReport) -> IngestResult:
             existing = _existing(report)
             if existing is None:
                 raise
-            return IngestResult(_redelivered(existing), created=False)
+            return IngestResult(_redelivered(existing, report), created=False)
 
 
 def summary(result: IngestResult) -> dict[str, Any]:
-    """The callback response: classification only, no identity or email.
-
-    ``mode`` is the effective mode the join was handled in: ``observe`` while
-    Moderator is not configured, even if ``enforce`` is stored.
-    """
+    """Return the join decision without identity or email."""
 
     join = result.join
     return {
@@ -358,6 +366,5 @@ def summary(result: IngestResult) -> dict[str, Any]:
         "classification": join.classification,
         "reason": join.reason,
         "intended_action": join.intended_action,
-        "mode": join.mode,
-        "enforcement": join.enforcement,
+        "ban_status": join.ban_status,
     }

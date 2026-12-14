@@ -12,7 +12,6 @@ from django.test import Client
 from django.urls import reverse
 from playwright.sync_api import expect
 
-from slack_access import enforcement, join_settings
 from slack_access.models import MemberJoinEvent
 
 pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
@@ -55,13 +54,12 @@ def _join(slack_user_id, classification, reason, action):
         classification=classification,
         reason=reason,
         intended_action=action,
-        mode="observe",
-        enforcement="observed",
+        enforcement="not_requested",
     )
 
 
-@pytest.mark.parametrize("width", [1440, 390])
-def test_operator_records_outcomes_and_switches_mode(page, live_server, width):
+@pytest.mark.parametrize("width", [390, 1440, 1920])
+def test_operator_records_join_outcomes(page, live_server, width):
     staff = get_user_model().objects.create_user(
         username=f"slack-join-operator-{width}",
         email=f"dev+slack-join-operator-{width}@dtcdev.click",
@@ -71,7 +69,7 @@ def test_operator_records_outcomes_and_switches_mode(page, live_server, width):
     staff.user_permissions.add(
         *Permission.objects.filter(
             content_type__app_label="slack_access",
-            codename__in=["review_applications", "manage_join_enforcement"],
+            codename__in=["review_applications"],
         )
     )
     bypass = _join(f"UOUTSD{width}", "outside_flow", "no_dtc_identity", "moderator_ban")
@@ -83,11 +81,17 @@ def test_operator_records_outcomes_and_switches_mode(page, live_server, width):
     page.goto(live_server.url + reverse("studio:slack-member-joins"))
     _dismiss_consent(page)
     expect(page.get_by_role("heading", name="Slack join checks")).to_be_visible()
-    expect(page.get_by_text("Observe: the intended action is recorded")).to_be_visible()
+    expect(page.get_by_text("Unavailable. Ban requests are saved and retried.")).to_be_visible()
     joins = page.get_by_role("region", name="Recent joins")
+    totals = page.get_by_role("region", name="Joins by check result")
+    join_bounds, total_bounds = joins.bounding_box(), totals.bounding_box()
+    assert join_bounds and total_bounds
+    assert join_bounds["x"] == pytest.approx(total_bounds["x"], abs=1)
+    assert join_bounds["width"] == pytest.approx(total_bounds["width"], abs=1)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     expect(joins).to_contain_text(bypass.slack_user_id)
     expect(joins).to_contain_text("Outside the approval flow")
-    _shot(page, f"{width}-observe")
+    _shot(page, f"{width}-queue-unavailable")
 
     page.get_by_label(f"Actual outcome for {bypass.slack_user_id}").select_option(
         "confirmed_bypass"
@@ -102,10 +106,3 @@ def test_operator_records_outcomes_and_switches_mode(page, live_server, width):
     agreement = page.locator("dl").nth(1)
     expect(agreement).to_contain_text("Compared joins")
     _shot(page, f"{width}-outcome")
-
-    # Moderator is not configured here: no switch is offered, and the reason is shown.
-    expect(page.get_by_role("button", name="Switch to enforce")).to_have_count(0)
-    expect(page.get_by_text(enforcement.NOT_CONNECTED_MESSAGE)).to_be_visible()
-    expect(page.get_by_text("go to enforcement")).to_have_count(0)
-    assert join_settings.current_mode().mode == "observe"
-    _shot(page, f"{width}-enforce-unavailable")

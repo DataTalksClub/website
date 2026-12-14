@@ -359,8 +359,7 @@ class FlowTests(TestCase):
             classification=MemberJoinEvent.Classification.REVIEW,
             reason="synthetic",
             intended_action=MemberJoinEvent.IntendedAction.REVIEW,
-            mode="enforce",
-            enforcement=MemberJoinEvent.Enforcement.OBSERVED,
+            enforcement=MemberJoinEvent.Enforcement.NOT_REQUESTED,
         )
         JoinFlowAppeal.objects.create(join=join, application=application)
         Application.objects.filter(pk=application.pk).update(

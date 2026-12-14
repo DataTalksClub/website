@@ -16,7 +16,9 @@ MEMBER_JOIN_REPORT = _capability(
 MEMBER_JOIN_REPORT = replace(
     MEMBER_JOIN_REPORT,
     admin_api=replace(
-        MEMBER_JOIN_REPORT.admin_api, filter_fields=("classification", "outcome"), paginated=True
+        MEMBER_JOIN_REPORT.admin_api,
+        filter_fields=("classification", "outcome", "since", "join_id"),
+        paginated=True,
     ),
 )
 MEMBER_JOIN_OUTCOME = _capability(
@@ -29,18 +31,6 @@ MEMBER_JOIN_OUTCOME = _capability(
     command=True,
     request_schema="SlackMemberJoinOutcomeRequest",
     fields=("outcome",),
-)
-MEMBER_JOIN_MODE = _capability(
-    "slack.member_joins.mode",
-    "Switch Slack join checks between observe and enforce",
-    join_management.set_mode,
-    "studio:slack-member-join-mode",
-    "member-joins/mode",
-    "SlackMemberJoinMode",
-    command=True,
-    request_schema="SlackMemberJoinModeRequest",
-    fields=("mode", "expected_revision"),
-    permission=join_management.MODE_PERMISSION,
 )
 APPEAL_LIST = _capability(
     "slack.appeals.list",
@@ -68,7 +58,6 @@ APPEAL_DECIDE = _capability(
 MEMBER_JOIN_CAPABILITIES = (
     MEMBER_JOIN_REPORT,
     MEMBER_JOIN_OUTCOME,
-    MEMBER_JOIN_MODE,
     APPEAL_LIST,
     APPEAL_DECIDE,
 )

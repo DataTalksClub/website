@@ -165,7 +165,7 @@ database write fences. Throttles return 429 plus Retry-After, storage failure 50
 repeated vouch confirmation never appends another decision. Counter rows store
 only a hashed subject/current window and expire after one day of inactivity.
 
-## Dapier join callback (#670, observation first)
+## Dapier join callback (#670)
 
 `POST /api/slack/member-joined` (`slack_access/join_views.py`) receives Slack
 `team_join` from the Dapier workflow `website-slack-member-joined`:
@@ -179,37 +179,61 @@ classification returned, nothing repeated), `400` schema, `401`/`403` auth,
 (workspace, member). The email is used only for matching and never stored or
 logged. The policy and its reason codes are documented in `slack_access/joins.py`.
 
-Mode is the operational setting `slack_join_enforcement` (`observe` default,
-`enforce`), switched at `/studio/slack/joins/callback/` or
-`POST /api/v1/admin/slack/member-joins/mode` with explicit
-`slack_access.manage_join_enforcement`. Observe records the intended action
-(`none`/`review`/`moderator_ban`) and acts on nothing. `enforce` can be selected
-only while the Moderator client is configured (`MOD_API_URL`, https, and
-`MOD_API_TOKEN`, the `website` client token; otherwise 409
-`enforcement_not_connected`). The callback reports the effective `mode`: a
-stored `enforce` without Moderator configuration is handled, and reported, as
-`observe`. Studio always offers **Switch back to observe** while `enforce` is
-stored. The same page and `/api/v1/admin/slack/member-joins` show totals,
-recent joins with their enforcement progress, and agreement with the
-operator-recorded outcome (`POST .../member-joins/<id>/outcome`).
+Dapier forwards Slack events. The website callback checks the approval in the
+website database, where vouches and approved applications are recorded. It
+keeps approved and baseline members in Slack. An ambiguous identity or an
+unverified address requires staff review so an approved member does not lose
+access because of incomplete evidence.
 
-## Join-flow enforcement and appeals (#670 W4b)
+### Report and per-join decisions
 
-`slack_access.enforcement` owns the flow; Moderator is `slack_access.moderator`
-(timeouts, three attempts on 503 or connection failure, no redirects, fixed error
-codes, the token only in the request header).
+Use a bearer credential with scope `slack.member_joins.report` and explicit
+`slack_access.review_applications`. Pass `next_after` back as `after` until it
+is null. `since` is an inclusive Slack join timestamp with an offset.
 
-1. In enforce mode, an `outside_flow` join whose `event_time` is at or after the
-   enforcement start writes one durable job (`slack_access.join-flow-enqueue`,
-   key per workspace and member) inside the ingest transaction. After commit the
-   job `POST`s `/api/v1/join-flow-bans` with an opaque `website_ref`
-   (`dtc-join-<id>`) and flat evidence (IDs and classifications, never an email)
-   and records the item ID on `MemberJoinEvent.moderator_id`. Duplicate or
-   delayed events never enqueue again; a 503 retries through the job and then the
-   sync; a 422 (protected member) or other refusal is recorded and not retried.
-2. A Slack admin deactivates by hand. The `slack_access.join-enforcement-sync`
-   schedule (every 10 minutes, in the worker's `WORKER_LOCAL_SCHEDULES`; a no-op
-   while Moderator is unconfigured) reads open items back. Once `slack_status` is
+```bash
+curl -fsS -G https://datatalks.club/api/v1/admin/slack/member-joins \
+  -H "Authorization: Bearer ${DTC_TOKEN}" \
+  --data-urlencode 'since=2026-12-11T22:54:15+01:00' --data 'limit=100'
+
+uv run python manage.py slack_join_report --actor-id 123 \
+  --since '2026-12-11T22:54:15+01:00' --limit 100
+```
+
+The management command runs on the website host as an active staff reviewer
+with the same explicit permission. Use API parameter `join_id` or CLI option
+`--join-id` for one decision. Filters constrain the list of joins. Totals and
+agreement figures cover the complete report history. Each decision includes the approval match, intended
+action, Moderator configuration, queue item, and Slack confirmation. A request
+timestamp confirms that the website saved a ban request. The Moderator item
+and Slack confirmation have their own fields. Reviewers can record an outcome
+via `POST /api/v1/admin/slack/member-joins/<id>/outcome` with scope
+`slack.member_joins.outcome`, an `Idempotency-Key` header and
+`{"outcome":"confirmed_legitimate"}` (or `confirmed_bypass` or `unknown`).
+The CLI accepts the same outcomes, for example:
+
+```bash
+uv run python manage.py slack_join_report --actor-id 123 --join-id 42 \
+  --record-outcome confirmed_legitimate --idempotency-key join-42-review
+```
+
+### Ban queue and appeals
+
+Configure `MOD_API_URL` (HTTPS) and `MOD_API_TOKEN` (Moderator's scoped
+website client credential) on both web replicas and the worker. Store the
+token in deployment secrets. Moderator stores only its SHA-256 hash under
+the website client in `MOD_TOKEN_HASHES`.
+
+1. The callback immediately writes a durable ban request for a confirmed
+   unapproved join. After commit the job submits it to Moderator with an
+   opaque website reference and decision evidence. Duplicate deliveries
+   reuse the same request. The job checks for approval again before
+   submission. If Moderator is unavailable, the job and reconciliation
+   schedule retry. A protected member refusal is recorded on the join.
+2. A Slack admin checks for any newer approval before deactivating the account.
+   The `slack_access.join-enforcement-sync`
+   schedule (every 10 minutes in the worker's `WORKER_LOCAL_SCHEDULES`) reads
+   open items back when Moderator is configured. Once `slack_status` is
    `deactivated`, one transaction records the result on the join, suspends the
    website membership and Slack request with `suspension="join_flow"`, records the
    roster state `deactivated` (source `moderator`), opens a `JoinFlowAppeal`, and

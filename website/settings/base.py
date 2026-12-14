@@ -900,8 +900,7 @@ COMMUNITY_BASE: dict[str, Any] = {
 SLACK_INVITE_URL = os.getenv("SLACK_INVITE_URL", "")
 SLACK_MONITOR_TOKEN = os.getenv("SLACK_MONITOR_TOKEN", "")
 SLACK_WORKSPACE_ID = os.getenv("SLACK_WORKSPACE_ID", "")
-# Moderator (slack-mod-app) join-flow ban queue (#670 W4b). The ``website`` client
-# token lives only in the secret store; unset means join checks stay observe-only.
+# Moderator ban queue credentials for the website client.
 MOD_API_URL = os.getenv("MOD_API_URL", "").strip()
 MOD_API_TOKEN = os.getenv("MOD_API_TOKEN", "").strip()
 

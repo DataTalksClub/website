@@ -62,8 +62,7 @@ def _join(slack_id, **fields):
         "classification": "historical",
         "reason": "synthetic",
         "intended_action": "none",
-        "mode": "observe",
-        "enforcement": "none",
+        "enforcement": "not_requested",
     }
     defaults.update(fields)
     return MemberJoinEvent.objects.create(**defaults)

@@ -15,12 +15,11 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.studio_test_support import authenticated_studio_client
-from core.audit import AuditWriteContext
-from core.models import AuditEvent, OperationalSetting
+from core.models import AuditEvent
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.services import normalize_scopes
 from management_auth.tokens import encode_secret, generate_token
-from slack_access import join_settings, joins
+from slack_access import joins
 from slack_access.models import (
     Application,
     InvitationEdge,
@@ -272,14 +271,7 @@ class MemberJoinCallbackTests(TestCase):
 
     @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
     def test_delayed_older_event_returns_existing_and_never_repeats_actions(self):
-        with (
-            mock.patch("slack_access.enforcement.enqueue") as enqueue,
-            mock.patch.object(
-                join_settings,
-                "current_mode",
-                return_value=join_settings.JoinMode("enforce", NOW - timedelta(days=1), 2),
-            ),
-        ):
+        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
             first = self.post(self.payload(slack_user_id="UDELAY01", email="dev+x@dtcdev.click"))
             delayed = self.post(
                 self.payload(
@@ -290,7 +282,21 @@ class MemberJoinCallbackTests(TestCase):
             )
         self.assertEqual(first.status_code, 201)
         self.assertEqual(delayed.status_code, 200)
-        self.assertEqual(delayed.json()["enforcement"], "enqueued")
+        self.assertEqual(delayed.json()["ban_status"], "enqueued")
+        enqueue.assert_called_once()
+
+    def test_exact_redelivery_recovers_a_ban_request_missing_from_an_older_replica(self):
+        body = self.payload(email="join-fixture@example.test")
+        with mock.patch("slack_access.enforcement.enqueue"):
+            initial = self.post(body).json()
+        MemberJoinEvent.objects.filter(pk=initial["join_id"]).update(
+            enforcement=MemberJoinEvent.Enforcement.NOT_REQUESTED, enforcement_requested_at=None
+        )
+        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
+            response = self.post(body)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["ban_status"], "enqueued")
+            self.post(body)
         enqueue.assert_called_once()
 
     # --- classification ------------------------------------------------------
@@ -341,16 +347,39 @@ class MemberJoinCallbackTests(TestCase):
         body, _ = self.joined(slack_user_id="UBOUND01", email=None)
         self.assertEqual(body["classification"], "website_approved")
 
-    def test_approved_after_join_is_outside_flow(self):
+    def test_approved_after_join_goes_to_review(self):
         user = self.person("late")
         application = self.application(user, approved_at=NOW + timedelta(minutes=5))
         body, _ = self.joined(email=user.email)
         self.assertEqual(
             (body["classification"], body["reason"], body["intended_action"]),
-            ("outside_flow", "approved_after_join", "moderator_ban"),
+            ("review", "approved_after_join", "review"),
         )
         application.refresh_from_db()
         self.assertEqual(application.state, Application.State.APPROVED)
+
+    def test_confirmed_member_without_an_approval_date_is_reviewed(self):
+        user = self.person("manual-confirmation")
+        Application.objects.create(user=user, state=Application.State.JOINED)
+        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
+            body, _ = self.joined(email=user.email)
+        self.assertEqual(
+            (body["classification"], body["reason"]), ("review", "approval_date_missing")
+        )
+        enqueue.assert_not_called()
+
+    def test_previous_approval_is_reviewed_when_an_invite_renewal_is_pending(self):
+        user = self.person("pending-renewal")
+        Application.objects.create(
+            user=user,
+            state=Application.State.PENDING,
+            approval_source=Application.VOUCH_APPROVAL,
+            approved_at=NOW - timedelta(days=14),
+        )
+        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
+            body, _ = self.joined(email=user.email)
+        self.assertEqual((body["classification"], body["reason"]), ("review", "previous_approval"))
+        enqueue.assert_not_called()
 
     def test_pending_or_missing_application_is_outside_flow(self):
         pending = self.person("pending")
@@ -405,120 +434,6 @@ class MemberJoinCallbackTests(TestCase):
             (body["classification"], body["reason"]), ("outside_flow", "banned_member")
         )
 
-    # --- mode ----------------------------------------------------------------
-
-    def test_observe_mode_records_intent_and_takes_no_action(self):
-        user = self.person("observe")
-        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
-            body, join = self.joined(email=user.email)
-        self.assertEqual(body["mode"], "observe")
-        self.assertEqual(body["intended_action"], "moderator_ban")
-        self.assertEqual(join.enforcement, "observed")
-        enqueue.assert_not_called()
-        self.assertFalse(Membership.objects.filter(slack_user_id=join.slack_user_id).exists())
-        self.assertFalse(JoinObservation.objects.exists())
-
-    @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
-    def test_enforce_mode_is_prospective_and_calls_the_hook_once(self):
-        join_settings.set_mode(
-            "enforce", expected_revision=0, source="test", context=AuditWriteContext()
-        )
-        since = join_settings.current_mode().enforced_since
-        assert since is not None
-        self.baseline("UBASE009", captured_at=since - timedelta(days=1))
-        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
-            earlier, early = self.joined(
-                email="dev+early@dtcdev.click", event_time=_epoch(since - timedelta(minutes=1))
-            )
-            later, late = self.joined(
-                email="dev+late@dtcdev.click", event_time=_epoch(since + timedelta(seconds=1))
-            )
-            baseline, _ = self.joined(
-                slack_user_id="UBASE009", event_time=_epoch(since - timedelta(hours=2))
-            )
-            review, _ = self.joined(email=None, event_time=_epoch(since + timedelta(seconds=2)))
-            # A redelivery of the enforced join never calls the hook again.
-            self.post(self.payload(slack_user_id=late.slack_user_id, event_id=late.event_id))
-        self.assertEqual(earlier["enforcement"], "before_cutover")
-        self.assertEqual(later["enforcement"], "enqueued")
-        self.assertEqual(baseline["enforcement"], "not_applicable")
-        self.assertEqual(review["enforcement"], "not_applicable")
-        enqueue.assert_called_once()
-        self.assertEqual(enqueue.call_args.args[0].pk, late.pk)
-        self.assertIsNotNone(late.enforcement_requested_at)
-        self.assertIsNone(early.enforcement_requested_at)
-
-    @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
-    def test_enforce_start_survives_resave_and_resets_after_observe(self):
-        def save(mode):
-            return join_settings.set_mode(
-                mode,
-                expected_revision=join_settings.current_mode().revision,
-                source="test",
-                context=AuditWriteContext(),
-            )
-
-        first = save("enforce").enforced_since
-        assert first is not None
-        with mock.patch(
-            "django.utils.timezone.now", return_value=timezone.now() + timedelta(hours=3)
-        ):
-            resaved = save("enforce")
-        # Re-saving enforce keeps the original start: no silent gap.
-        self.assertEqual(resaved.mode, "enforce")
-        self.assertEqual(resaved.enforced_since, first)
-        # A join made after the first start but delivered late is still enforced.
-        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
-            body, _ = self.joined(
-                email="dev+delayed@dtcdev.click", event_time=_epoch(first + timedelta(minutes=1))
-            )
-        self.assertEqual(body["enforcement"], "enqueued")
-        enqueue.assert_called_once()
-        # Observe clears the start; the next enforce sets a new, later one.
-        self.assertIsNone(save("observe").enforced_since)
-        with mock.patch(
-            "django.utils.timezone.now", return_value=timezone.now() + timedelta(hours=5)
-        ):
-            again = save("enforce").enforced_since
-        assert again is not None
-        self.assertGreater(again, first + timedelta(hours=4))
-        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
-            body, _ = self.joined(
-                email="dev+between@dtcdev.click", event_time=_epoch(first + timedelta(minutes=30))
-            )
-        self.assertEqual(body["enforcement"], "before_cutover")
-        enqueue.assert_not_called()
-
-    def test_enforce_is_rejected_while_enforcement_is_not_connected(self):
-        from slack_access import enforcement
-
-        self.assertFalse(enforcement.connected())  # Moderator is not configured.
-        with self.assertRaises(enforcement.EnforcementNotConnected):
-            join_settings.set_mode(
-                "enforce", expected_revision=0, source="test", context=AuditWriteContext()
-            )
-        self.assertEqual(join_settings.current_mode().mode, "observe")
-        self.assertFalse(OperationalSetting.objects.filter(key=join_settings.KEY).exists())
-        # A stored enforce value (written outside the service) still acts on nothing.
-        OperationalSetting.objects.create(
-            key=join_settings.KEY, value_type="string", value="enforce", source="test", revision=1
-        )
-        with mock.patch("slack_access.enforcement.enqueue") as enqueue:
-            body, _ = self.joined(email="dev+unconnected@dtcdev.click")
-        self.assertEqual(body["enforcement"], "observed")
-        enqueue.assert_not_called()
-
-    def test_mode_setting_defaults_to_observe_and_rejects_other_values(self):
-        self.assertEqual(join_settings.current_mode().mode, "observe")
-        OperationalSetting.objects.create(
-            key=join_settings.KEY,
-            value_type="string",
-            value="sometimes",
-            source="test",
-            revision=1,
-        )
-        self.assertEqual(join_settings.current_mode().mode, "observe")
-
 
 @override_settings(SLACK_WORKSPACE_ID=WORKSPACE)
 class MemberJoinReportTests(TestCase):
@@ -536,9 +451,7 @@ class MemberJoinReportTests(TestCase):
             name="Synthetic join reviewer",
             identity_snapshot="service:synthetic-join-reviewer",
         )
-        self.principal.permissions.add(
-            _permission("review_applications"), _permission("manage_join_enforcement")
-        )
+        self.principal.permissions.add(_permission("review_applications"))
         token = generate_token()
         self.token = token.raw
         APICredential.objects.create(
@@ -551,7 +464,6 @@ class MemberJoinReportTests(TestCase):
             scopes=[
                 "slack.member_joins.report",
                 "slack.member_joins.outcome",
-                "slack.member_joins.mode",
             ],
             expires_at=timezone.now() + timedelta(hours=1),
         )
@@ -571,8 +483,7 @@ class MemberJoinReportTests(TestCase):
             classification=classification,
             reason="synthetic",
             intended_action=action,
-            mode="observe",
-            enforcement="observed",
+            enforcement="not_requested",
         )
 
     def api(self, method, path, payload=None, key="synthetic-key"):
@@ -591,8 +502,6 @@ class MemberJoinReportTests(TestCase):
         page = self.studio.get(reverse("studio:slack-member-joins"))
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, "UREPORT1")
-        self.assertContains(page, "Observe: the intended action is recorded")
-        self.assertNotContains(page, "Switch to enforce")  # No mode permission.
         self.assertIn("no-store", page["Cache-Control"])
         for join, outcome in (
             (self.joins[0], "confirmed_bypass"),
@@ -661,89 +570,35 @@ class MemberJoinReportTests(TestCase):
         ).json()
         self.assertEqual(len(older["joins"]), 2)
 
-    @override_settings(MOD_API_URL=MOD_URL, MOD_API_TOKEN=MOD_TOKEN)
-    def test_mode_switch_needs_its_own_permission_and_a_current_revision(self):
-        response = self.studio.post(
-            reverse("studio:slack-member-join-mode"),
-            {
-                "mode": "enforce",
-                "expected_revision": "0",
-                "confirmed": "true",
-                "idempotency_key": "m",
-            },
-        )
-        self.assertEqual(response.status_code, 403)
-        self.staff.user_permissions.add(_permission("manage_join_enforcement"))
-        unconfirmed = self.studio.post(
-            reverse("studio:slack-member-join-mode"),
-            {"mode": "enforce", "expected_revision": "0", "idempotency_key": "m0"},
-        )
-        self.assertEqual(unconfirmed.status_code, 400)
-        page = self.studio.get(reverse("studio:slack-member-joins"))
-        self.assertContains(page, "Switch to enforce")
-        response = self.studio.post(
-            reverse("studio:slack-member-join-mode"),
-            {
-                "mode": "enforce",
-                "expected_revision": "0",
-                "confirmed": "true",
-                "idempotency_key": "m1",
-            },
-        )
-        self.assertEqual(response.status_code, 302, response.content)
-        self.assertEqual(join_settings.current_mode().mode, "enforce")
-        self.assertTrue(
-            AuditEvent.objects.filter(
-                action="core.operational_setting.set", target_label=join_settings.KEY
-            ).exists()
-        )
-        stale = self.api(
-            "post",
-            "/api/v1/admin/slack/member-joins/mode",
-            {"mode": "observe", "expected_revision": 0},
-        )
-        self.assertEqual(stale.status_code, 409)
-        back = self.api(
-            "post",
-            "/api/v1/admin/slack/member-joins/mode",
-            {"mode": "observe", "expected_revision": 1},
-            key="mode-back",
-        )
-        self.assertEqual(back.status_code, 200, back.content)
-        self.assertEqual(back.json()["mode"], "observe")
-        self.assertEqual(join_settings.current_mode().mode, "observe")
+    def test_report_filters_join_and_timestamp_and_exports_the_same_decision(self):
+        target = self.joins[1]
+        url = "/api/v1/admin/slack/member-joins"
+        self.assertEqual(self.api("get", url, {"since": "2026-12-11"}).status_code, 400)
+        filters = {"join_id": target.pk, "since": NOW.isoformat()}
+        response = self.api("get", url, filters)
+        self.assertEqual(response.status_code, 200, response.content)
+        report = response.json()
+        self.assertEqual(report["status"], {"moderator_configured": False})
+        self.assertEqual([row["id"] for row in report["joins"]], [target.pk])
+        self.assertEqual(report["joins"][0]["classification"], "website_approved")
+        output = io.StringIO()
+        call_command("slack_join_report", actor_id=self.staff.pk, stdout=output, **filters)
+        self.assertEqual(json.loads(output.getvalue()), report)
 
-    def test_enforce_is_rejected_by_studio_and_api_while_not_connected(self):
-        from slack_access import enforcement
-
-        self.staff.user_permissions.add(_permission("manage_join_enforcement"))
-        page = self.studio.get(reverse("studio:slack-member-joins"))
-        self.assertContains(page, enforcement.NOT_CONNECTED_MESSAGE)
-        self.assertContains(page, "disabled")
-        self.assertNotContains(page, "go to enforcement")
-        self.assertNotContains(page, "I compared the checks")
-        html = self.studio.post(
-            reverse("studio:slack-member-join-mode"),
-            {
-                "mode": "enforce",
-                "expected_revision": "0",
-                "confirmed": "true",
-                "idempotency_key": "x",
-            },
-        )
-        self.assertEqual(html.status_code, 409)
-        api = self.api(
-            "post",
-            "/api/v1/admin/slack/member-joins/mode",
-            {"mode": "enforce", "expected_revision": 0},
-        )
-        self.assertEqual(api.status_code, 409)
-        self.assertEqual(api.json()["error"]["code"], "enforcement_not_connected")
-        self.assertEqual(api.json()["error"]["message"], enforcement.NOT_CONNECTED_MESSAGE)
-        report = self.api("get", "/api/v1/admin/slack/member-joins").json()
-        self.assertEqual(report["mode"]["mode"], "observe")
-        self.assertFalse(report["mode"]["enforcement_connected"])
-        self.assertEqual(join_settings.current_mode().mode, "observe")
+    def test_cli_records_an_idempotent_outcome_for_one_join(self):
+        target = self.joins[1]
+        options = {
+            "actor_id": self.staff.pk,
+            "join_id": target.pk,
+            "record_outcome": "confirmed_legitimate",
+            "idempotency_key": "test-outcome",
+        }
+        for expected in (False, True):
+            output = io.StringIO()
+            call_command("slack_join_report", stdout=output, **options)
+            self.assertEqual(json.loads(output.getvalue())["replayed"], expected)
+        target.refresh_from_db()
+        self.assertEqual(target.outcome, MemberJoinEvent.Outcome.LEGITIMATE)
 
     def test_report_requires_review_permission(self):
         other = get_user_model().objects.create_user(
@@ -810,7 +665,6 @@ class MemberJoinCapabilityTests(TestCase):
         for key, service in {
             "slack.member_joins.report": join_management.member_join_report,
             "slack.member_joins.outcome": join_management.record_outcome,
-            "slack.member_joins.mode": join_management.set_mode,
         }.items():
             capability = CAPABILITY_REGISTRY.require(key)
             self.assertIs(capability.service, service)
@@ -820,8 +674,4 @@ class MemberJoinCapabilityTests(TestCase):
             self.assertEqual(
                 document["paths"][route][capability.admin_api.method.lower()]["operationId"], key
             )
-        self.assertEqual(
-            CAPABILITY_REGISTRY.require("slack.member_joins.mode").django_permission,
-            "slack_access.manage_join_enforcement",
-        )
         self.assertFalse(parity_errors())

@@ -49,8 +49,7 @@ WORKER_LOCAL_SCHEDULES = tuple(
             # Unconfirmed onboarding intents past their resend window
             # (intake 3ce11420); a submit no longer purges them.
             "onboarding.purge-expired,"
-            # Join-flow enforcement read-back (#670 W4b): a no-op until
-            # MOD_API_URL and MOD_API_TOKEN are set.
+            # Retry queued bans and reconcile confirmed Slack deactivations.
             "slack_access.join-enforcement-sync,"
             "event_registrants.plan_host_reminders.every_minute,"
             # Attendee reminders through the shared community-base planner

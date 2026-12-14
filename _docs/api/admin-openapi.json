@@ -5416,6 +5416,21 @@
               "null"
             ]
           },
+          "ban_requested_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ban_status": {
+            "enum": [
+              "not_requested",
+              "not_applicable",
+              "enqueued"
+            ],
+            "type": "string"
+          },
           "classification": {
             "enum": [
               "baseline",
@@ -5425,17 +5440,15 @@
             ],
             "type": "string"
           },
+          "deactivation_confirmed_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "email_present": {
             "type": "boolean"
-          },
-          "enforcement": {
-            "enum": [
-              "observed",
-              "not_applicable",
-              "before_cutover",
-              "enqueued"
-            ],
-            "type": "string"
           },
           "event_id": {
             "maxLength": 128,
@@ -5467,19 +5480,15 @@
               "null"
             ]
           },
-          "mode": {
-            "enum": [
-              "observe",
-              "enforce"
-            ],
-            "type": "string"
-          },
           "moderator_error": {
             "maxLength": 32,
             "type": "string"
           },
           "moderator_item": {
-            "type": "boolean"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "notice": {
             "enum": [
@@ -5551,8 +5560,7 @@
           "classification",
           "reason",
           "intended_action",
-          "mode",
-          "enforcement",
+          "ban_status",
           "email_present",
           "identity_ambiguous",
           "matched_user_id",
@@ -5561,76 +5569,12 @@
           "outcome",
           "outcome_recorded_at",
           "moderator_item",
+          "ban_requested_at",
+          "deactivation_confirmed_at",
           "moderator_error",
           "suspension",
           "slack_status",
           "notice"
-        ],
-        "type": "object"
-      },
-      "SlackMemberJoinMode": {
-        "additionalProperties": false,
-        "properties": {
-          "effective_mode": {
-            "enum": [
-              "observe",
-              "enforce"
-            ],
-            "type": "string"
-          },
-          "enforced_since": {
-            "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "enforcement_connected": {
-            "type": "boolean"
-          },
-          "mode": {
-            "enum": [
-              "observe",
-              "enforce"
-            ],
-            "type": "string"
-          },
-          "replayed": {
-            "type": "boolean"
-          },
-          "revision": {
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "enforcement_connected",
-          "mode",
-          "effective_mode",
-          "enforced_since",
-          "revision",
-          "replayed"
-        ],
-        "type": "object"
-      },
-      "SlackMemberJoinModeRequest": {
-        "additionalProperties": false,
-        "properties": {
-          "expected_revision": {
-            "minimum": 0,
-            "type": "integer"
-          },
-          "mode": {
-            "enum": [
-              "observe",
-              "enforce"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "mode",
-          "expected_revision"
         ],
         "type": "object"
       },
@@ -5791,57 +5735,28 @@
             "maxItems": 100,
             "type": "array"
           },
-          "mode": {
-            "additionalProperties": false,
-            "properties": {
-              "effective_mode": {
-                "enum": [
-                  "observe",
-                  "enforce"
-                ],
-                "type": "string"
-              },
-              "enforced_since": {
-                "format": "date-time",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "enforcement_connected": {
-                "type": "boolean"
-              },
-              "mode": {
-                "enum": [
-                  "observe",
-                  "enforce"
-                ],
-                "type": "string"
-              },
-              "revision": {
-                "minimum": 0,
-                "type": "integer"
-              }
-            },
-            "required": [
-              "enforcement_connected",
-              "mode",
-              "effective_mode",
-              "enforced_since",
-              "revision"
-            ],
-            "type": "object"
-          },
           "next_after": {
             "minimum": 1,
             "type": [
               "integer",
               "null"
             ]
+          },
+          "status": {
+            "additionalProperties": false,
+            "properties": {
+              "moderator_configured": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "moderator_configured"
+            ],
+            "type": "object"
           }
         },
         "required": [
-          "mode",
+          "status",
           "counts",
           "agreement",
           "joins",
@@ -21346,6 +21261,22 @@
         "parameters": [
           {
             "in": "query",
+            "name": "join_id",
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
             "name": "after",
             "schema": {
               "minimum": 0,
@@ -21525,170 +21456,6 @@
         "x-idempotency": "none",
         "x-rate-class": "read",
         "x-rate-cost": 1
-      }
-    },
-    "/slack/member-joins/mode": {
-      "post": {
-        "operationId": "slack.member_joins.mode",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": true,
-            "schema": {
-              "maxLength": 128,
-              "minLength": 1,
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SlackMemberJoinModeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SlackMemberJoinMode"
-                }
-              }
-            },
-            "description": "Success"
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "405": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "413": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "415": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "428": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "429": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          },
-          "500": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/APIError"
-                }
-              }
-            },
-            "description": "Safe management API error"
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": [
-              "slack.member_joins.mode"
-            ]
-          }
-        ],
-        "summary": "Switch Slack join checks between observe and enforce",
-        "x-audit-action": "slack.member_joins.mode",
-        "x-capability-key": "slack.member_joins.mode",
-        "x-concurrency": "none",
-        "x-django-permission": "slack_access.manage_join_enforcement",
-        "x-idempotency": "required",
-        "x-rate-class": "write",
-        "x-rate-cost": 5
       }
     },
     "/slack/member-joins/{join_id}/outcome": {

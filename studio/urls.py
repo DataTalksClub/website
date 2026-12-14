@@ -48,7 +48,6 @@ urlpatterns = [
         slack_join_views.outcome,
         name="slack-member-join-outcome",
     ),
-    path("slack/joins/callback/mode/", slack_join_views.mode, name="slack-member-join-mode"),
     path("slack/appeals/", slack_appeal_views.appeals, name="slack-appeals"),
     path("slack/appeals/decide/", slack_appeal_views.decide, name="slack-appeal-decide"),
     path("slack/destination/", slack_views.destination, name="slack-destination"),

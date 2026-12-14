@@ -1,4 +1,4 @@
-"""OpenAPI schemas and parameters for the reported-join report, outcomes and mode."""
+"""OpenAPI schemas and parameters for the reported-join report, outcomes."""
 
 from .models import JoinFlowAppeal, MemberJoinEvent
 
@@ -22,13 +22,6 @@ def member_join_schemas():
     count = {"type": "integer", "minimum": 0}
     outcome = _enum(value for value in MemberJoinEvent.Outcome.values)
     recorded = _enum(value for value in MemberJoinEvent.Outcome.values if value)
-    mode = {
-        "enforcement_connected": {"type": "boolean"},
-        "mode": _enum(["observe", "enforce"]),
-        "effective_mode": _enum(["observe", "enforce"]),
-        "enforced_since": nullable_date,
-        "revision": count,
-    }
     return {
         "SlackMemberJoin": _object(
             {
@@ -40,8 +33,7 @@ def member_join_schemas():
                 "classification": _enum(MemberJoinEvent.Classification.values),
                 "reason": {"type": "string", "maxLength": 32},
                 "intended_action": _enum(MemberJoinEvent.IntendedAction.values),
-                "mode": _enum(["observe", "enforce"]),
-                "enforcement": _enum(MemberJoinEvent.Enforcement.values),
+                "ban_status": _enum(MemberJoinEvent.Enforcement.values),
                 "email_present": {"type": "boolean"},
                 "identity_ambiguous": {"type": "boolean"},
                 "matched_user_id": {"type": ["integer", "null"], "minimum": 1},
@@ -49,7 +41,9 @@ def member_join_schemas():
                 "redeliveries": count,
                 "outcome": outcome,
                 "outcome_recorded_at": nullable_date,
-                "moderator_item": {"type": "boolean"},
+                "moderator_item": {"type": ["string", "null"]},
+                "ban_requested_at": nullable_date,
+                "deactivation_confirmed_at": nullable_date,
                 "moderator_error": {"type": "string", "maxLength": 32},
                 "suspension": _enum(MemberJoinEvent.Suspension.values),
                 "slack_status": _enum(["", "active", "deactivated"]),
@@ -58,7 +52,7 @@ def member_join_schemas():
         ),
         "SlackMemberJoinReport": _object(
             {
-                "mode": _object(mode),
+                "status": _object({"moderator_configured": {"type": "boolean"}}),
                 "counts": _object(
                     {
                         "classification": {"type": "object", "additionalProperties": count},
@@ -100,10 +94,6 @@ def member_join_schemas():
                 "replayed": {"type": "boolean"},
             }
         ),
-        "SlackMemberJoinModeRequest": _object(
-            {"mode": _enum(["observe", "enforce"]), "expected_revision": count}
-        ),
-        "SlackMemberJoinMode": _object({**mode, "replayed": {"type": "boolean"}}),
         **_appeal_schemas(),
     }
 
@@ -217,6 +207,8 @@ def member_join_parameters(key, parameters):
     if key == "slack.member_joins.report":
         return [
             *parameters,
+            {"name": "join_id", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+            {"name": "since", "in": "query", "schema": {"type": "string", "format": "date-time"}},
             {"name": "after", "in": "query", "schema": {"type": "integer", "minimum": 0}},
             {
                 "name": "limit",

@@ -38,7 +38,6 @@ _AUDITED_COMMAND_CAPABILITIES = frozenset(
         "slack.reconciliation.apply",
         "slack.invite_recovery.apply",
         "slack.member_joins.outcome",
-        "slack.member_joins.mode",
         "slack.appeals.decide",
         "site.navigation.write",
         "studio.audit.export",

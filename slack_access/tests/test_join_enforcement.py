@@ -22,12 +22,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from accounts.studio_test_support import authenticated_studio_client
-from core.audit import AuditWriteContext
-from core.models import OperationalSetting
 from courses.models.learner_profile import LearnerProfile
 from management_auth.models import APICredential, APIPrincipal
 from management_auth.tokens import encode_secret, generate_token
-from slack_access import appeals, enforcement, join_settings, moderator, services
+from slack_access import appeals, enforcement, moderator, services
 from slack_access.models import (
     Application,
     InvitationEdge,
@@ -183,16 +181,6 @@ class EnforcementBase(TestCase):
         EmailAddress.objects.create(user=user, email=user.email, verified=verified, primary=True)
         return user
 
-    def enforce(self):
-        mode = join_settings.set_mode(
-            "enforce",
-            expected_revision=join_settings.current_mode().revision,
-            source="test",
-            context=AuditWriteContext(),
-        )
-        assert mode.enforced_since is not None
-        return mode.enforced_since
-
     def report(self, *, email=None, slack_user_id=None, event_id=None, at=None):
         self.counter += 1
         return {
@@ -230,7 +218,6 @@ class EnforcementBase(TestCase):
         user = self.person(name)
         if with_request:
             services.apply(user)
-        self.enforce()
         _, join = self.join(email=user.email)
         join.refresh_from_db()
         self.fake.deactivate(join.moderator_id)
@@ -300,9 +287,9 @@ class ModeratorClientTests(EnforcementBase):
 class EnqueueTests(EnforcementBase):
     def test_one_item_per_member_across_duplicate_and_delayed_events(self):
         user = self.person("w4b-dup")
-        since = self.enforce()
+        since = timezone.now()
         body, join = self.join(email=user.email, slack_user_id="UJOINW4B100", event_id="EvW4bA")
-        self.assertEqual((body["mode"], body["enforcement"]), ("enforce", "enqueued"))
+        self.assertEqual(body["ban_status"], "enqueued")
         join.refresh_from_db()
         self.assertEqual(join.moderator_id, moderator.item_id(WORKSPACE, "UJOINW4B100"))
         self.assertEqual(join.suspension, MemberJoinEvent.Suspension.REQUESTED)
@@ -325,7 +312,6 @@ class EnqueueTests(EnforcementBase):
 
     def test_unavailable_moderator_retries_through_the_job_and_the_sync(self):
         user = self.person("w4b-retry")
-        self.enforce()
         self.fake.forced = [503] * moderator.ATTEMPTS
         _, join = self.join(email=user.email)
         join.refresh_from_db()
@@ -346,7 +332,6 @@ class EnqueueTests(EnforcementBase):
 
     def test_protected_member_is_recorded_and_never_retried(self):
         user = self.person("w4b-protected")
-        self.enforce()
         self.fake.forced = [422]
         _, join = self.join(email=user.email)
         join.refresh_from_db()
@@ -358,51 +343,45 @@ class EnqueueTests(EnforcementBase):
         self.assertEqual(self.fake.count("POST", "/join-flow-bans"), 1)
         self.assertFalse(self.suspensions().exists())
 
-    def test_observe_mode_does_nothing(self):
-        user = self.person("w4b-observe")
-        body, join = self.join(email=user.email)
-        self.assertEqual((body["mode"], body["enforcement"]), ("observe", "observed"))
-        self.assertEqual(body["intended_action"], "moderator_ban")
-        self.sync()
-        self.assertEqual(self.fake.calls, [])
-        self.assertFalse(JobIntent.objects.filter(handler=enforcement.ENQUEUE_HANDLER).exists())
-        self.assertFalse(Membership.objects.filter(slack_user_id=join.slack_user_id).exists())
-
-    def test_prospective_guard_and_review_or_baseline_joins_are_never_enqueued(self):
-        since = self.enforce()
-        early, _ = self.join(email=self.person("w4b-early").email, at=since - timedelta(minutes=5))
-        review, _ = self.join(email=None)
-        self.assertEqual(early["enforcement"], "before_cutover")
-        self.assertEqual(review["enforcement"], "not_applicable")
-        self.assertEqual(self.fake.calls, [])
-
-    def test_not_configured_means_observe_no_enqueue_and_no_email(self):
-        user = self.person("w4b-unconfigured")
+    def test_missing_queue_configuration_preserves_the_request(self):
         with override_settings(MOD_API_URL="", MOD_API_TOKEN=""):
-            with self.assertRaises(enforcement.EnforcementNotConnected):
-                self.enforce()
-            # A stored enforce value (written outside the service) still acts on nothing.
-            OperationalSetting.objects.create(
-                key=join_settings.KEY, value_type="string", value="enforce", source="t", revision=1
-            )
-            body, join = self.join(email=user.email)
-            # The callback reports the effective mode.
-            self.assertEqual((body["mode"], body["enforcement"]), ("observe", "observed"))
-            self.assertEqual(join.mode, "observe")
-            self.assertEqual(
-                enforcement.sync(),
-                dict.fromkeys(("enqueued", "polled", "reinstated", "unavailable"), 0),
-            )
+            body, join = self.join(email=self.person("w4b-unconfigured").email)
+            join.refresh_from_db()
+            self.assertEqual(body["ban_status"], "enqueued")
+            self.assertEqual(join.moderator_error, "not_configured")
+            self.assertFalse(join.moderator_id)
+            self.assertTrue(JobIntent.objects.filter(handler=enforcement.ENQUEUE_HANDLER).exists())
         self.assertEqual(self.fake.calls, [])
-        self.assertFalse(JobIntent.objects.filter(handler=enforcement.ENQUEUE_HANDLER).exists())
-        self.assertFalse(self.suspensions().exists())
+
+    def test_approval_recorded_after_ingestion_stops_retry_before_submission(self):
+        user = self.person("w4b-approved-during-retry")
+        with override_settings(MOD_API_URL="", MOD_API_TOKEN=""):
+            _, join = self.join(email=user.email)
+        Application.objects.create(
+            user=user, state=Application.State.APPROVED, approved_at=timezone.now()
+        )
+        self.assertEqual(enforcement.request_item(join.pk), "approved_member")
+        join.refresh_from_db()
+        self.assertEqual(join.moderator_error, "approved_member")
+        self.assertEqual(self.fake.calls, [])
+
+    def test_approved_join_never_reaches_moderator(self):
+        user = self.person("w4b-approved")
+        Application.objects.create(
+            user=user,
+            state=Application.State.APPROVED,
+            approved_at=timezone.now() - timedelta(minutes=2),
+        )
+        body, _ = self.join(email=user.email)
+        self.assertEqual(body["classification"], "website_approved")
+        self.assertEqual(body["ban_status"], "not_applicable")
+        self.assertEqual(self.fake.calls, [])
 
 
 class ConfirmationTests(EnforcementBase):
     def test_no_email_before_confirmation_and_exactly_one_after(self):
         user = self.person("w4b-confirm")
         services.apply(user)
-        self.enforce()
         _, join = self.join(email=user.email)
         for _ in range(2):
             self.sync()
@@ -431,7 +410,6 @@ class ConfirmationTests(EnforcementBase):
 
     def test_the_email_is_recorded_only_after_the_result(self):
         user = self.person("w4b-order")
-        self.enforce()
         _, join = self.join(email=user.email)
         self.fake.deactivate()
         seen = []
@@ -451,7 +429,6 @@ class ConfirmationTests(EnforcementBase):
         self.assertGreaterEqual(self.suspensions().get().created_at, join.deactivation_confirmed_at)
 
     def test_no_dtc_identity_gets_no_email_and_records_why(self):
-        self.enforce()
         body, join = self.join(email="dev+unknown-w4b@dtcdev.click")
         self.assertEqual(body["reason"], "no_dtc_identity")
         self.fake.deactivate()
@@ -468,7 +445,6 @@ class ConfirmationTests(EnforcementBase):
     def test_no_pii_in_logs_or_moderator_evidence(self):
         user = self.person("w4b-pii")
         with self.assertLogs("slack_access", level=logging.INFO) as logs:
-            self.enforce()
             self.join(email=user.email)
             self.fake.deactivate()
             self.sync()
@@ -765,54 +741,6 @@ class AppealTests(EnforcementBase):
             )
         self.assertEqual(decided.status_code, 200, decided.content)
         self.assertEqual(decided.json()["state"], "declined")
-
-
-class StudioJoinChecksTests(EnforcementBase):
-    def setUp(self):
-        super().setUp()
-        self.staff.user_permissions.add(_permission("manage_join_enforcement"))
-        self.studio = authenticated_studio_client(self.staff)
-
-    def test_enforce_state_offers_switch_back_and_shows_enforcement_progress(self):
-        self.enforce()
-        _, join = self.join(email=self.person("w4b-studio").email)
-        page = self.studio.get(reverse("studio:slack-member-joins"))
-        self.assertContains(page, "Enforce: confirmed outside-flow joins")
-        self.assertContains(page, "Switch back to observe")
-        self.assertContains(page, "Moderator item recorded, awaiting Slack deactivation")
-        self.assertNotRegex(page.content.decode(), r"<button[^>]*disabled")
-        # The intro follows the mode, and reasons read as labels, not codes.
-        self.assertContains(page, "keep measuring how accurate enforcement is")
-        self.assertNotContains(page, "before enforcement starts")
-        self.assertContains(page, "(No approval when joining)")
-        self.assertNotContains(page, "(no_effective_approval)")
-
-    def test_observe_intro_still_talks_about_starting_enforcement(self):
-        page = self.studio.get(reverse("studio:slack-member-joins"))
-        self.assertContains(page, "before enforcement starts")
-        self.assertNotContains(page, "keep measuring how accurate enforcement is")
-
-    def test_unconfigured_enforce_still_offers_switch_back_without_a_disabled_button(self):
-        OperationalSetting.objects.create(
-            key=join_settings.KEY, value_type="string", value="enforce", source="t", revision=1
-        )
-        with override_settings(MOD_API_URL="", MOD_API_TOKEN=""):
-            page = self.studio.get(reverse("studio:slack-member-joins"))
-            self.assertContains(page, "Observe: the intended action is recorded")
-            self.assertContains(page, "joins are handled in observe mode until Moderator")
-            self.assertContains(page, enforcement.NOT_CONNECTED_MESSAGE)
-            self.assertContains(page, "Switch back to observe")
-            self.assertNotRegex(page.content.decode(), r"<button[^>]*disabled")
-            with self.captureOnCommitCallbacks(execute=True):
-                saved = self.studio.post(
-                    reverse("studio:slack-member-join-mode"),
-                    {"idempotency_key": "w4b-back", "mode": "observe", "expected_revision": "1"},
-                )
-            self.assertEqual(saved.status_code, 302)
-            self.assertEqual(join_settings.current_mode().mode, "observe")
-            page = self.studio.get(reverse("studio:slack-member-joins"))
-            self.assertNotContains(page, "Switch to enforce")
-            self.assertNotContains(page, "Switch back to observe")
 
 
 class EmailGreetingTests(TestCase):

@@ -449,11 +449,6 @@ urlpatterns = [
     path("slack/joins", slack_api.join_report, name="admin-slack-joins"),
     path("slack/member-joins", slack_join_api.member_join_report, name="admin-slack-member-joins"),
     path(
-        "slack/member-joins/mode",
-        slack_join_api.member_join_mode,
-        name="admin-slack-member-join-mode",
-    ),
-    path(
         "slack/member-joins/<int:join_id>/outcome",
         slack_join_api.member_join_outcome,
         name="admin-slack-member-join-outcome",

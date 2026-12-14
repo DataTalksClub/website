@@ -21,8 +21,7 @@ from django.utils import timezone
 from playwright.sync_api import expect
 
 from core import mail_templates
-from core.audit import AuditWriteContext
-from slack_access import enforcement, join_settings, joins, services
+from slack_access import enforcement, joins, services
 from slack_access.models import JoinFlowAppeal, LinkedInEvidence, MemberJoinEvent
 from slack_access.tests.test_join_enforcement import MOD_TOKEN, MOD_URL, FakeModerator
 
@@ -81,14 +80,8 @@ def _shot(page, name):
 
 
 def _suspend(fake, user, slack_user_id):
-    """Enforce, ingest an outside-flow join, confirm deactivation, run the read-back."""
+    """Ingest an outside-flow join, confirm deactivation, run the read-back."""
 
-    join_settings.set_mode(
-        "enforce",
-        expected_revision=join_settings.current_mode().revision,
-        source="test",
-        context=AuditWriteContext(),
-    )
     result = joins.ingest(
         joins.JoinReport(
             workspace_id=WORKSPACE,
@@ -172,21 +165,19 @@ def test_suspended_member_appeals_with_linkedin_and_staff_reinstate(page, live_s
     assert fake.count("POST", "/reinstate") == 1
 
 
-@pytest.mark.parametrize("width", [1440, 390])
-def test_join_checks_enforce_state_and_switch_back(page, live_server, fake, width):
+@pytest.mark.parametrize("width", [390, 1440, 1920])
+def test_join_checks_shows_confirmed_deactivation(page, live_server, fake, width):
     staff = _person(
         f"w4b-operator-{width}",
         staff=True,
-        permissions=["review_applications", "manage_join_enforcement"],
+        permissions=["review_applications"],
     )
     applicant = _person(f"w4b-joiner-{width}")
-    _suspend(fake, applicant, f"UENFORCE{width:04d}")
+    _suspend(fake, applicant, f"UJOINZ{width:04d}")
     page.set_viewport_size({"width": width, "height": 900})
     _sign_in(page, live_server, staff)
     page.goto(live_server.url + reverse("studio:slack-member-joins"))
-    expect(page.get_by_text("Enforce: confirmed outside-flow joins")).to_be_visible()
-    expect(page.get_by_text("keep measuring how accurate enforcement is")).to_be_visible()
-    expect(page.get_by_text("before enforcement starts")).to_have_count(0)
+    expect(page.get_by_text("Configured", exact=True)).to_be_visible()
     joins_table = page.get_by_role("region", name="Recent joins")
     expect(joins_table).to_contain_text("Slack deactivation confirmed, suspended")
     expect(joins_table).to_contain_text("Suspension email sent")
@@ -217,11 +208,7 @@ def test_join_checks_enforce_state_and_switch_back(page, live_server, fake, widt
         }"""
     )
     assert fits
-    _shot(page, f"{width}-join-checks-enforce")
-    page.get_by_role("button", name="Switch back to observe").click()
-    expect(page.get_by_role("status")).to_contain_text("The join check mode was saved")
-    expect(page.get_by_text("Observe: the intended action is recorded")).to_be_visible()
-    assert join_settings.current_mode().mode == "observe"
+    _shot(page, f"{width}-join-checks-deactivation")
 
 
 EMAIL_CONTEXT = {

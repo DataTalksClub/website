@@ -1,8 +1,7 @@
 """Enforcement of confirmed outside-flow Slack joins through Moderator (#670 W4b).
 
-``joins.ingest`` calls ``enqueue`` at most once per join, only in enforce mode,
-only for a confirmed outside-flow join whose Slack ``event_time`` is at or after
-the enforcement cutover, and never for a baseline member. From there:
+``joins.ingest`` immediately records one durable ban request for each confirmed
+outside-flow join. From there:
 
 1. ``enqueue`` writes one durable job inside the ingest transaction, keyed per
    (workspace, member); nothing touches the network before that transaction
@@ -21,9 +20,6 @@ the enforcement cutover, and never for a baseline member. From there:
    Moderator reports ``slack_status`` ``active`` (or the reinstatement as
    ``reactivated``) and then sends the appeal outcome email once.
 
-Without ``MOD_API_URL`` and ``MOD_API_TOKEN`` the site fails closed: enforce
-cannot be selected, ingestion stays observation-only, and nothing is enqueued
-or emailed. Logs carry row IDs and fixed codes only.
 """
 
 from __future__ import annotations
@@ -38,6 +34,7 @@ from community_base.jobs.registry import JobContext, JobPayload, register_handle
 from community_base.jobs.runner import RetryableJobError
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -60,14 +57,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: Real enforcement exists from W4b. It is effective only while the Moderator
-#: client is configured (``connected``).
-CONNECTED = True
-NOT_CONNECTED_MESSAGE = (
-    "Moderator is not configured (MOD_API_URL and MOD_API_TOKEN are not set), so "
-    "nothing can be sent to the ban queue. Join checks stay in observation mode."
-)
-
 ENQUEUE_HANDLER = "slack_access.join-flow-enqueue"
 REINSTATE_HANDLER = "slack_access.join-flow-reinstate"
 SYNC_HANDLER = "slack_access.join-enforcement-sync"
@@ -78,7 +67,15 @@ SYNC_BATCH = 50
 RETRY_AFTER = timedelta(minutes=10)
 #: Moderator refusals that a retry cannot fix.
 PERMANENT_ERRORS = frozenset(
-    {"protected_member", "rejected", "unauthorized", "not_found", "invalid_response", "dismissed"}
+    {
+        "protected_member",
+        "approved_member",
+        "rejected",
+        "unauthorized",
+        "not_found",
+        "invalid_response",
+        "dismissed",
+    }
 )
 
 PURPOSE_SUSPENDED = "slack-join-suspended"
@@ -90,14 +87,10 @@ JoinSuspension = MemberJoinEvent.Suspension
 Notice = MemberJoinEvent.Notice
 
 
-class EnforcementNotConnected(RuntimeError):
-    """``enforce`` was requested while Moderator is not configured."""
-
-
 def connected() -> bool:
-    """Enforcement can act: the code is connected and the Moderator client configured."""
+    """Return whether the Moderator client has a URL and credential."""
 
-    return CONNECTED and moderator.configured()
+    return moderator.configured()
 
 
 # --- 1. One Moderator item per (workspace, member) ---------------------------
@@ -106,8 +99,6 @@ def connected() -> bool:
 def enqueue(join: MemberJoinEvent) -> None:
     """Called inside the ingest transaction: one durable job, network after commit."""
 
-    if not connected():
-        return  # Fail closed: nothing is enqueued.
     dispatch_after_commit(
         ENQUEUE_HANDLER,
         key=f"slack-join-flow:{join.workspace_id}:{join.slack_user_id}",
@@ -118,15 +109,11 @@ def enqueue(join: MemberJoinEvent) -> None:
 def _evidence(join: MemberJoinEvent) -> dict[str, Any]:
     """Flat facts for the Moderator item: IDs and classifications, no PII."""
 
-    from . import join_settings
-
-    since = join_settings.current_mode().enforced_since
     return {
         "website_join_id": join.pk,
         "classification": join.classification,
         "reason": join.reason,
         "event_time": join.event_time.astimezone(UTC).isoformat(),
-        "enforced_since": since.astimezone(UTC).isoformat() if since else None,
         "dtc_account_matched": join.matched_user_id is not None,
     }
 
@@ -145,10 +132,26 @@ def _client(client: ModeratorClient | None) -> ModeratorClient | None:
         return None
 
 
+def _approval_recorded(join: MemberJoinEvent) -> bool:
+    if join.outcome == MemberJoinEvent.Outcome.LEGITIMATE:
+        return True
+    return (
+        Application.objects.using("default")
+        .filter(
+            Q(user_id=join.matched_user_id)
+            | Q(user__slack_membership__slack_user_id=join.slack_user_id),
+            Q(state__in=[Application.State.APPROVED, Application.State.JOINED])
+            | Q(approved_at__isnull=False),
+        )
+        .exclude(state=Application.State.BANNED)
+        .exists()
+    )
+
+
 def request_item(join_id: int, *, client: ModeratorClient | None = None) -> str:
     """Create (or find) the join's Moderator item and record its ID once."""
 
-    join = MemberJoinEvent.objects.filter(pk=join_id).first()
+    join = MemberJoinEvent.objects.using("default").filter(pk=join_id).first()
     if (
         join is None
         or join.enforcement != Enforcement.ENQUEUED
@@ -156,6 +159,10 @@ def request_item(join_id: int, *, client: ModeratorClient | None = None) -> str:
         or join.moderator_error in PERMANENT_ERRORS
     ):
         return "skipped"
+    # Approval can arrive after ingestion, while the job is queued or retrying.
+    if _approval_recorded(join):
+        _record_error(join_id, "approved_member")
+        return "approved_member"
     client = _client(client)
     if client is None:
         _record_error(join_id, "not_configured")

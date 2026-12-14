@@ -151,8 +151,7 @@ class ReconciliationTests(TestCase):
             classification="review",
             reason="x",
             intended_action="review",
-            mode="observe",
-            enforcement="observed",
+            enforcement="not_requested",
             identity_ambiguous=True,
         )
         Application.objects.create(user=self.person("stamp"), joined_at=timezone.now())

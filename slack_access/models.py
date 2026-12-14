@@ -405,10 +405,9 @@ class MemberJoinEvent(models.Model):
         MODERATOR_BAN = "moderator_ban", "Moderator ban queue"
 
     class Enforcement(models.TextChoices):
-        OBSERVED = "observed", "Observation only"
-        NOT_APPLICABLE = "not_applicable", "No enforcement needed"
-        BEFORE_CUTOVER = "before_cutover", "Joined before enforcement started"
-        ENQUEUED = "enqueued", "Handed to enforcement"
+        NOT_REQUESTED = "not_requested", "No ban requested"
+        NOT_APPLICABLE = "not_applicable", "No ban needed"
+        ENQUEUED = "enqueued", "Ban requested"
 
     class Suspension(models.TextChoices):
         """Progress of one enforced join through Moderator and the appeal (W4b)."""
@@ -440,7 +439,6 @@ class MemberJoinEvent(models.Model):
     classification = models.CharField(max_length=24, choices=Classification.choices)
     reason = models.CharField(max_length=32)
     intended_action = models.CharField(max_length=16, choices=IntendedAction.choices)
-    mode = models.CharField(max_length=8, choices=[("observe", "Observe"), ("enforce", "Enforce")])
     enforcement = models.CharField(max_length=16, choices=Enforcement.choices)
     enforcement_requested_at = models.DateTimeField(null=True, blank=True)
     email_present = models.BooleanField(default=False)
@@ -491,11 +489,16 @@ class MemberJoinEvent(models.Model):
         indexes = [models.Index(fields=["classification"], name="slack_member_join_class")]
         permissions = [
             ("ingest_member_joins", "Report Slack member joins through the join callback"),
-            ("manage_join_enforcement", "Switch Slack join checks between observe and enforce"),
         ]
 
     def __str__(self):
         return f"slack-member-join:{self.pk}"
+
+    @property
+    def ban_status(self) -> str:
+        if self.enforcement in self.Enforcement.values:
+            return self.enforcement
+        return self.Enforcement.NOT_REQUESTED
 
 
 class JoinFlowAppeal(models.Model):

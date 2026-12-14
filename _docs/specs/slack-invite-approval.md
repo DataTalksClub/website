@@ -198,6 +198,16 @@ live, and whether inviter attribution is available. No tokens or member emails
 appear in reports. Reserve a section for Orin's separate investigation of how
 banned accounts got in; do not invent her findings.
 
+## Slack join check
+
+Dapier forwards new workspace joins to the website callback. The callback
+matches the member to the website approval database and immediately creates
+one durable ban request for a confirmed unapproved join. Approved and roster
+baseline members keep their access. Incomplete identity evidence goes to
+staff review. The Moderator queue records the request, and the website records
+deactivation after Slack confirmation. Staff can inspect coverage, decisions,
+and confirmed outcomes in Studio, the authenticated API and the management CLI.
+
 ## Verification and delivery
 
 Focused tests cover approval and permission denial, that course enrollment and
