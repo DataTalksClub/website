@@ -20,6 +20,7 @@ signed-in reader sees is private.
 
 from __future__ import annotations
 
+import contextlib
 import posixpath
 import re
 import uuid
@@ -62,11 +63,13 @@ from courses.models import (
     Cohort,
     CohortSharedModule,
     Course,
+    CourseRegistration,
     DeliveryMode,
     Enrollment,
     SharedLesson,
     SharedModule,
 )
+from courses.models.cohort import User
 from courses.models.homework import Answer, Homework, HomeworkState, Question, Submission
 from courses.models.project import Project, ProjectState
 from courses.registration_wall import registration_wall_blocks_user
@@ -79,6 +82,7 @@ from courses.services.course_rail import (
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.enrollment_flags import learning_in_public_disabled
 from courses.services.learner_state import (
+    AnswerSnapshot,
     DraftSnapshot,
     EnrollmentSnapshot,
     SubmissionSnapshot,
@@ -100,6 +104,7 @@ from courses.services.module_homework import (
     PgArraySubquery,
     PublicQuestion,
     ReaderEnrollments,
+    _PgJsonArraySubquery,
     answer_mode,
     archive_placement,
     embedded_homework_enabled,
@@ -842,6 +847,13 @@ def draft_for_read(user: Any, assignment: Assignment) -> HomeworkDraft:
 
 
 def _existing_draft(user: Any, key: str) -> HomeworkDraft | None:
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is not None:
+        sentinel = ("courses.module_homework.prefetched_draft", user.pk, key)
+        if sentinel in memo:
+            return memo[sentinel]
     return HomeworkDraft.objects.filter(user=user, assignment_key=key).first()
 
 
@@ -870,9 +882,15 @@ def draft_for_first_write(
             defaults.update(answers=updated, revision=1)
     if assume_missing:
         try:
-            draft = HomeworkDraft.objects.create(
-                user=user, assignment_key=assignment.key, **defaults
+            savepoint = (
+                transaction.atomic()
+                if transaction.get_connection().in_atomic_block
+                else contextlib.nullcontext()
             )
+            with savepoint:
+                draft = HomeworkDraft.objects.create(
+                    user=user, assignment_key=assignment.key, **defaults
+                )
             created = True
         except IntegrityError:
             draft = HomeworkDraft.objects.get(user=user, assignment_key=assignment.key)
@@ -1669,9 +1687,13 @@ def _seed_live_draft(
     *,
     initial_answer: tuple[StepQuestion, str | list[str]] | None = None,
     assume_missing: bool = False,
+    submission: Any = None,
+    submission_loaded: bool = False,
+    answers: list[Any] | None = None,
 ) -> tuple[HomeworkDraft, bool]:
-    submission = Submission.objects.filter(homework=homework, student=user).first()
-    seed = _live_assignment(placement, homework, questions, submission, enrollment)
+    if not submission_loaded:
+        submission = Submission.objects.filter(homework=homework, student=user).first()
+    seed = _live_assignment(placement, homework, questions, submission, enrollment, answers=answers)
     return draft_for_first_write(
         user,
         seed,
@@ -2090,6 +2112,396 @@ def _submit(
     return redirect(page)
 
 
+@dataclass(frozen=True)
+class _DraftHomeworkMeta:
+    placement: CohortSharedModule
+    full_questions: list[Question]
+    public_questions: list[PublicQuestion]
+
+
+class _DraftHomeworkNotFound(Exception):
+    pass
+
+
+_DRAFT_HOMEWORK_CACHE: SharedTTLCache[tuple[int, tuple[str, ...]], _DraftHomeworkMeta] = (
+    SharedTTLCache(
+        "courses.homework_draft_meta",
+        ttl_seconds=300.0,
+        invalidated_by_labels=frozenset(
+            {
+                "courses.course",
+                "courses.cohort",
+                "courses.homework",
+                "courses.question",
+                "courses.cohortsharedmodule",
+                "courses.sharedmodule",
+                "courses.sharedcurriculum",
+            }
+        ),
+    )
+)
+
+
+def _draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta | None:
+    from courses.services.module_homework import serialize_public_question
+
+    cache_key = (homework_id, _savepoint_scope())
+
+    def compute() -> _DraftHomeworkMeta:
+        placement = (
+            CohortSharedModule.objects.filter(terminal_homework_id=homework_id)
+            .select_related(
+                "cohort",
+                "terminal_homework",
+                "shared_module",
+                "shared_module__curriculum__course",
+            )
+            .first()
+        )
+        if placement is None or placement.terminal_homework is None:
+            raise _DraftHomeworkNotFound
+        course = placement.shared_module.curriculum.course
+        if placement.cohort.course_id == course.pk:
+            placement.cohort.course = course
+        if placement.terminal_homework.course_id == placement.cohort_id:
+            placement.terminal_homework.course = placement.cohort
+        full = list(Question.objects.filter(homework_id=homework_id).order_by("id"))
+        public = [
+            serialize_public_question(question, number)
+            for number, question in enumerate(full, start=1)
+        ]
+        return _DraftHomeworkMeta(
+            placement=placement,
+            full_questions=full,
+            public_questions=public,
+        )
+
+    try:
+        return _DRAFT_HOMEWORK_CACHE.get_or_compute(cache_key, compute)
+    except _DraftHomeworkNotFound:
+        return None
+
+
+@dataclass(frozen=True)
+class _DraftAutosaveUserState:
+    mode: str
+    enrollment: EnrollmentSnapshot | None
+    draft: HomeworkDraft | None
+    submission: SubmissionSnapshot | None
+    submission_answers: list[AnswerSnapshot] | None
+
+
+def _decode_json_value(value: Any) -> Any:
+    if isinstance(value, str):
+        import json
+
+        return json.loads(value)
+    return value
+
+
+def _load_draft_autosave_user_state(
+    user: Any,
+    placement: CohortSharedModule,
+    homework: Homework,
+    *,
+    live_key: str,
+    practice_key: str,
+    need_submission: bool,
+) -> _DraftAutosaveUserState:
+    from django.db.models import Subquery
+    from django.db.models.functions import JSONObject
+    from django.utils.dateparse import parse_datetime
+
+    from course_management.mail_payloads import normalized_user_email
+
+    course = placement.shared_module.curriculum.course
+    cohort = placement.cohort
+    email = normalized_user_email(user)
+    accepting = homework_accepting_submissions(homework)
+    is_pg = _is_postgresql()
+
+    annotations: dict[str, Any] = {
+        "_enrollment": Subquery(
+            Enrollment.objects.filter(student_id=user.pk, course_id=cohort.pk)
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    disable_learning_in_public="disable_learning_in_public",
+                )
+            )
+            .values("payload")[:1]
+        ),
+        "_draft_live": Subquery(
+            HomeworkDraft.objects.filter(user_id=user.pk, assignment_key=live_key)
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    token="token",
+                    revision="revision",
+                    answers="answers",
+                    final_fields="final_fields",
+                )
+            )
+            .values("payload")[:1]
+        ),
+        "_draft_practice": Subquery(
+            HomeworkDraft.objects.filter(user_id=user.pk, assignment_key=practice_key)
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    token="token",
+                    revision="revision",
+                    answers="answers",
+                    final_fields="final_fields",
+                )
+            )
+            .values("payload")[:1]
+        ),
+    }
+    if not accepting:
+        annotations["_has_submission"] = Exists(
+            Submission.objects.filter(homework_id=homework.pk, student_id=user.pk)
+        )
+    elif cohort.delivery_mode == DeliveryMode.LIVE:
+        if not user.is_staff:
+            annotations["_has_self_paced"] = Exists(
+                Enrollment.objects.filter(
+                    student_id=user.pk,
+                    course__course_id=course.pk,
+                    course__delivery_mode=DeliveryMode.SELF_PACED,
+                )
+            )
+            reg_filter = (
+                Q(user_id=user.pk) | Q(email_normalized=email) if email else Q(user_id=user.pk)
+            )
+            annotations["_has_cohort_reg"] = Exists(
+                CourseRegistration.objects.filter(reg_filter, course_id=cohort.pk)
+            )
+            if cohort.requires_registration_approval and email:
+                annotations["_wall_approved"] = Exists(
+                    CourseRegistration.objects.filter(
+                        course_id=cohort.pk,
+                        email_normalized=email,
+                        status=CourseRegistration.Status.APPROVED,
+                    )
+                )
+        if need_submission:
+            annotations["_submission"] = Subquery(
+                Submission.objects.filter(homework_id=homework.pk, student_id=user.pk)
+                .order_by("pk")
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        homework_id="homework_id",
+                        student_id="student_id",
+                        submitted_at="submitted_at",
+                        total_score="total_score",
+                        questions_score="questions_score",
+                        faq_score="faq_score",
+                        learning_in_public_score="learning_in_public_score",
+                        homework_link="homework_link",
+                        time_spent_lectures="time_spent_lectures",
+                        time_spent_homework="time_spent_homework",
+                        problems_comments="problems_comments",
+                        faq_contribution_url="faq_contribution_url",
+                        learning_in_public_links="learning_in_public_links",
+                    )
+                )
+                .values("payload")[:1]
+            )
+            if is_pg:
+                annotations["_submission_answers"] = _PgJsonArraySubquery(
+                    Answer.objects.filter(
+                        submission_id=Subquery(
+                            Submission.objects.filter(homework_id=homework.pk, student_id=user.pk)
+                            .order_by("pk")
+                            .values("pk")[:1]
+                        )
+                    )
+                    .order_by("pk")
+                    .annotate(
+                        payload=JSONObject(
+                            question_id="question_id",
+                            answer_text="answer_text",
+                            is_correct="is_correct",
+                        )
+                    )
+                    .values("payload")
+                )
+
+    row = (
+        User.objects.filter(pk=user.pk).annotate(**annotations).values(*annotations.keys()).first()
+        or {}
+    )
+
+    enr_data = _decode_json_value(row.get("_enrollment"))
+    enrollment: EnrollmentSnapshot | None = None
+    if isinstance(enr_data, dict):
+        enrollment = EnrollmentSnapshot(
+            id=enr_data["id"],
+            course_id=cohort.pk,
+            family_id=course.pk,
+            delivery_mode=cohort.delivery_mode,
+            visible=cohort.visible,
+            year=cohort.year,
+            identifier=cohort.identifier,
+            start_date=cohort.start_date,
+            end_date=cohort.end_date,
+            finished=cohort.finished,
+            total_score=0,
+            certificate_url=None,
+            disable_learning_in_public=bool(enr_data.get("disable_learning_in_public")),
+            course_slug=cohort.slug,
+            family_slug=course.slug,
+        )
+
+    if not accepting:
+        mode = SUBMITTED if row.get("_has_submission") else PRACTICE
+    elif cohort.delivery_mode != DeliveryMode.LIVE:
+        mode = PRACTICE
+    elif (
+        not user.is_staff
+        and enrollment is None
+        and row.get("_has_self_paced")
+        and not row.get("_has_cohort_reg")
+    ):
+        mode = PRACTICE
+    elif (
+        cohort.requires_registration_approval
+        and not user.is_staff
+        and (not email or not row.get("_wall_approved"))
+    ):
+        mode = BLOCKED
+    else:
+        mode = LIVE
+
+    is_live_embedded = mode == LIVE and embedded_homework_enabled(course)
+    selected_key = live_key if is_live_embedded else practice_key
+    raw_draft = _decode_json_value(
+        row.get("_draft_live") if is_live_embedded else row.get("_draft_practice")
+    )
+    draft: HomeworkDraft | None = None
+    if isinstance(raw_draft, dict):
+        token_val = raw_draft.get("token")
+        draft = HomeworkDraft(
+            id=raw_draft["id"],
+            user_id=user.pk,
+            assignment_key=selected_key,
+            token=uuid.UUID(token_val) if isinstance(token_val, str) else token_val,
+            revision=raw_draft["revision"],
+            answers=_decode_json_value(raw_draft.get("answers")) or {},
+            final_fields=_decode_json_value(raw_draft.get("final_fields")) or {},
+        )
+        HomeworkDraft.user.field.set_cached_value(draft, user)
+
+    submission: SubmissionSnapshot | None = None
+    submission_answers: list[AnswerSnapshot] | None = None
+    if need_submission and is_live_embedded:
+        sub_data = _decode_json_value(row.get("_submission"))
+        if isinstance(sub_data, dict):
+            raw_sub_at = sub_data.get("submitted_at")
+            submission = SubmissionSnapshot(
+                id=sub_data["id"],
+                homework_id=sub_data["homework_id"],
+                student_id=sub_data["student_id"],
+                submitted_at=(
+                    parse_datetime(raw_sub_at) if isinstance(raw_sub_at, str) else raw_sub_at
+                ),
+                total_score=sub_data.get("total_score") or 0,
+                questions_score=sub_data.get("questions_score") or 0,
+                faq_score=sub_data.get("faq_score") or 0,
+                learning_in_public_score=sub_data.get("learning_in_public_score") or 0,
+                homework_link=sub_data.get("homework_link"),
+                time_spent_lectures=sub_data.get("time_spent_lectures"),
+                time_spent_homework=sub_data.get("time_spent_homework"),
+                problems_comments=sub_data.get("problems_comments") or "",
+                faq_contribution_url=sub_data.get("faq_contribution_url"),
+                learning_in_public_links=_decode_json_value(
+                    sub_data.get("learning_in_public_links")
+                ),
+            )
+            if is_pg:
+                raw_answers = _decode_json_value(row.get("_submission_answers")) or []
+                submission_answers = [
+                    AnswerSnapshot(
+                        question_id=item["question_id"],
+                        answer_text=item.get("answer_text"),
+                        is_correct=bool(item.get("is_correct")),
+                    )
+                    for item in raw_answers
+                ]
+            else:
+                submission_answers = [
+                    AnswerSnapshot(
+                        question_id=q_id,
+                        answer_text=a_text,
+                        is_correct=bool(is_corr),
+                    )
+                    for q_id, a_text, is_corr in Answer.objects.filter(submission_id=submission.id)
+                    .order_by("pk")
+                    .values_list("question_id", "answer_text", "is_correct")
+                ]
+
+    return _DraftAutosaveUserState(
+        mode=mode,
+        enrollment=enrollment,
+        draft=draft,
+        submission=submission,
+        submission_answers=submission_answers,
+    )
+
+
+def _pg_atomic_update_draft_answer(
+    user_id: int,
+    key: str,
+    *,
+    question_key: str,
+    answer: list[str] | str,
+    revision: int,
+    token: uuid.UUID,
+) -> int | None:
+    """Atomically patch one answer on PostgreSQL without a primary read-back."""
+
+    import json
+
+    from community_base.homework_steps.services import MAX_ANSWER_BYTES
+    from django.db import connections
+
+    primary = router.db_for_write(HomeworkDraft)
+    conn = connections[primary]
+    table = conn.ops.quote_name(HomeworkDraft._meta.db_table)
+    saved_at = timezone.now()
+    if answer in ("", []):
+        new_answers_expr = "answers - %s"
+        answer_params: list[Any] = [question_key]
+    else:
+        new_answers_expr = "answers || %s::jsonb"
+        answer_params = [json.dumps({question_key: answer}, ensure_ascii=False)]
+
+    sql = (
+        f"UPDATE {table} "
+        f"SET answers = {new_answers_expr}, revision = revision + 1, saved_at = %s "
+        "WHERE user_id = %s AND assignment_key = %s AND token = %s AND revision = %s "
+        f"AND octet_length(jsonb_build_object('answers', {new_answers_expr}, "
+        "'final_fields', final_fields)::text) <= %s "
+        "RETURNING revision"
+    )
+    params = [
+        *answer_params,
+        saved_at,
+        user_id,
+        key,
+        str(token),
+        revision,
+        *answer_params,
+        MAX_ANSWER_BYTES,
+    ]
+    with conn.cursor() as cursor:
+        cursor.execute(sql, params)
+        row = cursor.fetchone()
+    return int(row[0]) if row is not None else None
+
+
 def _autosave_draft(
     user: Any,
     assignment: Assignment,
@@ -2098,12 +2510,26 @@ def _autosave_draft(
     token: uuid.UUID,
     *,
     live_seed: tuple[CohortSharedModule, Homework, list[Question], Any] | None,
+    seed_submission: Any = None,
+    seed_submission_loaded: bool = False,
+    seed_answers: list[Any] | None = None,
 ) -> tuple[HomeworkDraft | None, bool]:
     draft = _existing_draft(user, assignment.key)
     if draft is None and revision == 0:
         if live_seed is not None:
-            return _seed_live_draft(user, *live_seed, token, initial_answer=initial_answer)
-        return draft_for_first_write(user, assignment, token, initial_answer=initial_answer)
+            return _seed_live_draft(
+                user,
+                *live_seed,
+                token,
+                initial_answer=initial_answer,
+                assume_missing=True,
+                submission=seed_submission,
+                submission_loaded=seed_submission_loaded,
+                answers=seed_answers,
+            )
+        return draft_for_first_write(
+            user, assignment, token, initial_answer=initial_answer, assume_missing=True
+        )
     primary = router.db_for_write(HomeworkDraft)
     if router.db_for_read(HomeworkDraft) != primary and (
         draft is None or draft.token != token or draft.revision != revision
@@ -2123,31 +2549,37 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
 
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Authentication required"}, status=401)
-    placement = (
-        CohortSharedModule.objects.filter(terminal_homework_id=homework_id)
-        .select_related(
-            "cohort",
-            "terminal_homework",
-            "shared_module",
-            "shared_module__curriculum__course",
-        )
-        .first()
-    )
-    if placement is None:
+    meta = _draft_homework_meta(homework_id)
+    if meta is None:
         return JsonResponse({"error": "Homework not found"}, status=404)
+    placement = meta.placement
     course = placement.shared_module.curriculum.course
     module = placement.shared_module
     homework = placement.terminal_homework
     assert homework is not None
-    enrollments: ReaderEnrollments = reader_enrollments(request.user, course)
-    mode = _write_answer_mode(request.user, placement, homework, enrollments)
-    enrollment = enrollments.by_cohort.get(placement.cohort_id)
+
+    from courses.views.homework_steps import assignment_key
+
+    raw_revision = request.POST.get("revision", "")
+    live_key = assignment_key(homework)
+    practice_key = f"practice-module:{module.pk}"
+    user = request.user
+    user_state = _load_draft_autosave_user_state(
+        user,
+        placement,
+        homework,
+        live_key=live_key,
+        practice_key=practice_key,
+        need_submission=(raw_revision == "0"),
+    )
+    mode = user_state.mode
+    enrollment = user_state.enrollment
     if mode == LIVE and embedded_homework_enabled(course):
-        full = _full_questions(homework)
+        full = meta.full_questions
         assignment = _live_assignment(placement, homework, full, None, enrollment)
     elif mode == PRACTICE:
         full = []
-        assignment = practice_assignment(module, public_questions(homework))
+        assignment = practice_assignment(module, meta.public_questions)
     else:
         return JsonResponse({"error": "This homework is not open for answers."}, status=403)
     question = next((item for item in assignment.questions if item.key == question_key), None)
@@ -2157,7 +2589,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     if token is None:
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     try:
-        revision = int(request.POST.get("revision", ""))
+        revision = int(raw_revision)
         if revision < 0:
             raise ValueError
     except ValueError:
@@ -2167,15 +2599,65 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         if question.type == "checkbox"
         else request.POST.get("answer", "")
     )
-    user = request.user
-    draft, saved_on_insert = _autosave_draft(
-        user,
-        assignment,
-        (question, answer),
-        revision,
-        token,
-        live_seed=(placement, homework, full, enrollment) if mode == LIVE else None,
-    )
+
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is not None:
+        memo[("courses.module_homework.prefetched_draft", user.pk, assignment.key)] = (
+            user_state.draft
+        )
+
+    if revision > 0 and _is_postgresql():
+        try:
+            validate_answer(question, answer)
+        except ValidationError as error:
+            return JsonResponse({"error": " ".join(error.messages)}, status=400)
+        draft = _existing_draft(user, assignment.key)
+        if draft is not None and draft.token == token and draft.revision == revision:
+            try:
+                draft = save_answer(
+                    user,
+                    assignment,
+                    question_key=question.key,
+                    answer=answer,
+                    revision=revision,
+                    token=token,
+                    draft=draft,
+                )
+            except DraftConflict:
+                return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
+            except ValidationError as error:
+                return JsonResponse({"error": " ".join(error.messages)}, status=400)
+            bump_learner_state(user_ids=[user.pk])
+            return JsonResponse({"revision": draft.revision, "saved": True})
+        updated_revision = _pg_atomic_update_draft_answer(
+            user.pk,
+            assignment.key,
+            question_key=question.key,
+            answer=answer,
+            revision=revision,
+            token=token,
+        )
+        if updated_revision is None:
+            return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
+        bump_learner_state(user_ids=[user.pk])
+        return JsonResponse({"revision": updated_revision, "saved": True})
+
+    try:
+        draft, saved_on_insert = _autosave_draft(
+            user,
+            assignment,
+            (question, answer),
+            revision,
+            token,
+            live_seed=(placement, homework, full, enrollment) if mode == LIVE else None,
+            seed_submission=user_state.submission,
+            seed_submission_loaded=(revision == 0 and mode == LIVE),
+            seed_answers=user_state.submission_answers,
+        )
+    except ValidationError as error:
+        return JsonResponse({"error": " ".join(error.messages)}, status=400)
     if saved_on_insert and draft is not None:
         return JsonResponse({"revision": draft.revision, "saved": True})
     if draft is None or draft.token != token:
@@ -2197,9 +2679,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         return JsonResponse({"error": "Draft changed. Reload and try again."}, status=409)
     except ValidationError as error:
         return JsonResponse({"error": " ".join(error.messages)}, status=400)
-    from courses.services.learner_state import bump_learner_for_user
-
-    bump_learner_for_user(request.user)
+    bump_learner_state(user_ids=[request.user.pk])
     return JsonResponse({"revision": draft.revision, "saved": True})
 
 

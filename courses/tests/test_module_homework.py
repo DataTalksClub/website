@@ -263,9 +263,9 @@ class LiveModuleHomeworkTests(EmbeddedHomeworkTestCase):
         self.assertEqual(first.status_code, 200, first.content)
         revision = first.json()["revision"]
 
-        with self.assertNumQueries(7):
-            # A reader enrolled in the live cohort answers without the
-            # self-paced practice lookup reading their registrations.
+        with self.assertNumQueries(4):
+            # Warm cached homework metadata + single user-state query + single draft UPDATE
+            # (plus session and auth user).
             saved = self.client.post(
                 url,
                 {"draft_token": str(draft.token), "revision": revision, "answer": "forty-three"},

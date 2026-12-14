@@ -175,7 +175,10 @@ def save_homework_submission_data(data):
     # The homework, student and enrollment rows were loaded or written in
     # this request, so full_clean's per-key existence queries (three primary
     # round trips) prove nothing; every field value is still validated.
-    submission.full_clean(exclude=["homework", "student", "enrollment"])
+    submission.full_clean(
+        exclude=["homework", "student", "enrollment"],
+        validate_unique=False,
+    )
     # The enclosing transaction commits the submission and its answer upserts
     # together, so the submission's post-commit stamp also covers the answers.
     submission.save()

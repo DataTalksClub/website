@@ -1109,3 +1109,111 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
         self.assertTrue(any("site-primary-navigation" in key for key in batched), batched)
         anon_get_many.assert_not_called()
         anon_get.assert_not_called()
+
+    def test_post_submit_cold_cohort_homework_get_stays_within_sql_and_cache_budgets(self) -> None:
+        """Post-submit GET with invalidated LearnerState uses 1 viewer query, <=2 cache ops."""
+        from courses.services.learner_state import bump_learner_state
+        from test_support.cache_calls import count_cache_calls
+
+        enrollment = Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        question = Question.objects.get(homework=self.homework)
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=enrollment,
+        )
+        Answer.objects.create(submission=submission, question=question, answer_text="post-submit")
+        self.client.force_login(self.learner)
+        # Warm viewer-independent HomeworkDetailObjects, then invalidate learner stamps
+        # just like a homework POST does before redirecting back to GET.
+        self.client.get(self.homework_url())
+        bump_learner_state(user_ids=[self.learner.pk])
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+
+        with (
+            primary_routing() as primary,
+            CaptureQueriesContext(connection) as captured,
+            count_cache_calls() as cache_calls,
+        ):
+            response = self.client.get(self.homework_url())
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "post-submit")
+        self.assertEqual(primary, [])
+        all_sql = [
+            sql
+            for sql in _app_queries(captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        # On PostgreSQL: session + user + 1 viewer-state query (<=4 SQL total, 1 viewer SQL).
+        # On SQLite: +1 answers query +1 read_lessons query (<=5 total).
+        from django.db import transaction
+
+        viewer_sql = [sql for sql in all_sql if '"courses_submission"' in sql]
+        sql_limit = 4 if transaction.get_connection().vendor == "postgresql" else 5
+        self.assertLessEqual(len(all_sql), sql_limit, all_sql)
+        self.assertEqual(len(viewer_sql), 1, all_sql)
+        default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
+        self.assertLessEqual(len(default_ops), 2, default_ops)
+
+    def test_cohort_homework_post_stays_within_sql_primary_and_cache_budgets(self) -> None:
+        """Classic cohort homework POST uses <=5 SQL (<=2 primary) and <=3 cache ops on PG."""
+        from community_base.homework_steps.models import HomeworkDraft
+        from community_base.jobs.models import JobIntent
+
+        from courses.views.homework_confirmation import HOMEWORK_CONFIRMATION_HANDLER
+        from courses.views.homework_steps import assignment_key
+        from test_support.cache_calls import count_cache_calls
+
+        self.learner.email = "hw-reader@example.invalid"
+        self.learner.save(update_fields=["email"])
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        question = Question.objects.get(homework=self.homework)
+        HomeworkDraft.objects.create(
+            user=self.learner,
+            assignment_key=assignment_key(self.homework),
+            answers={"q-1": "old"},
+        )
+        self.client.force_login(self.learner)
+        # Warm viewer-independent HomeworkDetailObjects.
+        self.client.get(self.homework_url())
+        _drop_local_ttl_caches()
+
+        with (
+            mock.patch("courses.services.module_homework._best_effort_submit"),
+            CaptureQueriesContext(connection) as captured,
+            count_cache_calls() as cache_calls,
+        ):
+            response = self.client.post(
+                self.homework_url(),
+                {f"answer_{question.pk}": "submitted-value"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        submission = Submission.objects.get(homework=self.homework, student=self.learner)
+        answer = Answer.objects.get(submission=submission, question=question)
+        self.assertEqual(answer.answer_text, "submitted-value")
+        self.assertFalse(HomeworkDraft.objects.filter(user=self.learner).exists())
+        self.assertEqual(
+            JobIntent.objects.filter(handler=HOMEWORK_CONFIRMATION_HANDLER).count(),
+            1,
+        )
+
+        all_sql = [
+            sql
+            for sql in _app_queries(captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        from django.db import transaction
+
+        default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
+        if transaction.get_connection().vendor == "postgresql":
+            app_sql = [
+                sql
+                for sql in all_sql
+                if 'FROM "accounts_user"' not in sql and 'FROM "django_session"' not in sql
+            ]
+            self.assertLessEqual(len(all_sql), 5, all_sql)
+            self.assertLessEqual(len(app_sql), 2, app_sql)
+            self.assertLessEqual(len(default_ops), 3, default_ops)

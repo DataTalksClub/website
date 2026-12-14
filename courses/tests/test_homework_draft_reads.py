@@ -236,3 +236,45 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         self.assertContains(reloaded, 'value="kept"')
         self.assertEqual(reloaded.context["embedded_draft"].token, unsaved.token)
         self.assertFalse(Submission.objects.exists())
+
+    def test_homework_draft_autosave_stays_within_sql_and_cache_budgets(self) -> None:
+        """POST /api/homework-drafts/<id>/questions/<key> runs <=4 SQL and <=2 cache ops."""
+        from test_support.cache_calls import count_cache_calls
+
+        unsaved = self._page_draft()
+        # First autosave (revision 0 -> 1) warms _DRAFT_HOMEWORK_CACHE and creates the draft.
+        with (
+            CaptureQueriesContext(connection) as first_captured,
+            count_cache_calls() as first_cache,
+        ):
+            first = self._autosave(unsaved, "forty-two")
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertEqual(first.json(), {"revision": 1, "saved": True})
+        first_all = [
+            sql
+            for sql in _app_queries(first_captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        # Warm metadata on subsequent save (revision 1 -> 2): <=4 SQL, 1 write, <=2 cache ops.
+        with (
+            CaptureQueriesContext(connection) as second_captured,
+            count_cache_calls() as second_cache,
+        ):
+            second = self._autosave(unsaved, "forty-three", revision=1)
+        self.assertEqual(second.status_code, 200, second.content)
+        self.assertEqual(second.json(), {"revision": 2, "saved": True})
+
+        all_sql = [
+            sql
+            for sql in _app_queries(second_captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        write_sql = _writes(second_captured)
+        default_ops = [op for op in second_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(all_sql), 4, all_sql)
+        self.assertEqual(len(write_sql), 1, write_sql)
+        self.assertLessEqual(len(default_ops), 2, default_ops)
+        # Even the cold first save stays compact.
+        self.assertLessEqual(len(first_all), 6, first_all)
+        first_default_ops = [op for op in first_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(first_default_ops), 3, first_default_ops)

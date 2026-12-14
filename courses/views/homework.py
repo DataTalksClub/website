@@ -4,12 +4,16 @@ from community_base.coursework.deadlines import effective_deadline
 from community_base.homework_steps.models import HomeworkDraft
 from community_base.homework_steps.services import clear_draft
 from community_base.homework_steps.views import handle_stepper
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.http import HttpRequest
 from django.shortcuts import redirect, render
 from django.utils import timezone
 
+from course_management.observability import record_event
 from courses.models.cohort import Cohort, DeliveryMode
 from courses.models.homework import (
+    Answer,
     Homework,
     HomeworkState,
     Question,
@@ -19,21 +23,36 @@ from courses.registration_wall import registration_wall_blocks_user, require_reg
 from courses.services.course_rail import course_rail
 from courses.services.deadline_availability import homework_accepting_submissions
 from courses.services.enrollment import enroll_learner
-from courses.services.module_homework import embedded_homework_enabled, module_homework_path
+from courses.services.learner_state import built_learner_state, coalesce_learner_invalidation
+from courses.services.module_homework import (
+    EnrollmentRace,
+    embedded_homework_enabled,
+    load_cohort_submission_inputs_for_update,
+    module_homework_path,
+    persist_cohort_submission,
+)
 from courses.services.self_paced import practice_notice
+from courses.views.homework_confirmation import build_homework_update_url
 from courses.views.homework_context import (
     _HOMEWORK_OBJECTS_CACHE,
+    CohortHomeworkViewerState,
     HomeworkDetailObjects,
     _savepoint_scope,
+    _store_cohort_homework_viewer_state,
     authenticated_homework_context,
     build_rail_from_modules,
     has_prefetched_shared_hit,
     homework_detail_build_context_not_authenticated,
     homework_detail_objects,
     homework_shared_module_placement,
+    load_cohort_homework_viewer_state,
+    prefetched_cohort_homework_viewer_state,
     prime_module_rail_attempts,
 )
+from courses.views.homework_post_context import homework_validation_context
+from courses.views.homework_post_fields import apply_module_submission_fields
 from courses.views.homework_post_preview import (
+    closed_homework_submission_response,
     handle_homework_post,
 )
 from courses.views.homework_states import learner_homework_state
@@ -45,6 +64,8 @@ from courses.views.homework_steps import (
 )
 from courses.views.homework_submission import (
     HomeworkPostData,
+    homework_answers_from_post,
+    homework_submission_success_response,
 )
 from courses.views.url_utils import cohort_url
 
@@ -65,6 +86,10 @@ class HomeworkRequestData:
     #: shared-curriculum placement (``None`` for a flat/legacy cohort), the
     #: module lessons and the solution publication.
     detail: HomeworkDetailObjects | None = None
+    #: Page-scoped learner rows loaded in one query on a cold/post-submit GET
+    #: when ``LearnerState`` missed in ``batch_homework_default_reads``.
+    viewer_state: CohortHomeworkViewerState | None = None
+    canonical_url: str = ""
 
 
 DISPATCHED_MODULE_HOMEWORK_VIEW = "courses.views.module_homework.module_homework_view"
@@ -75,6 +100,8 @@ def _homework_rail(
     course: Cohort,
     placement,
     detail: HomeworkDetailObjects | None = None,
+    *,
+    read_lessons: dict[int, int] | None = None,
 ):
     """The module rail for the homework template, built once in the view.
 
@@ -93,6 +120,7 @@ def _homework_rail(
             placement.shared_module,
             detail.rail_modules,
             course_slug=course.course.slug if getattr(course, "course_id", None) else None,
+            read_lessons=read_lessons,
         )
     return course_rail(request.user, placement.shared_module)
 
@@ -164,29 +192,48 @@ def _try_dispatched_module_step_page_cache(request: HttpRequest):
 def authenticated_homework_response(data: HomeworkRequestData):
     if data.request.method == "POST":
         return authenticated_homework_post_light(data)
-    authenticated_context = authenticated_homework_context(
-        user=data.request.user,
-        course=data.course,
-        homework=data.homework,
-        questions=data.questions,
-        submission=data.submission,
-        submission_loaded=data.submission_loaded,
-        detail=data.detail,
-    )
+    viewer_state = data.viewer_state
+    if viewer_state is not None:
+        authenticated_context = authenticated_homework_context(
+            user=data.request.user,
+            course=data.course,
+            homework=data.homework,
+            questions=data.questions,
+            submission=viewer_state.submission,
+            submission_loaded=True,
+            enrollment=viewer_state.enrollment,
+            enrollment_loaded=True,
+            answers=viewer_state.answers,
+            wall_context=viewer_state.wall_context,
+            detail=data.detail,
+        )
+        draft = viewer_state.draft
+        draft_loaded = True
+        read_lessons: dict[int, int] | None = viewer_state.read_lessons
+    else:
+        authenticated_context = authenticated_homework_context(
+            user=data.request.user,
+            course=data.course,
+            homework=data.homework,
+            questions=data.questions,
+            submission=data.submission,
+            submission_loaded=data.submission_loaded,
+            detail=data.detail,
+        )
+        # Everything the state needs was read above: one Submission, one
+        # Enrollment, one answers list, one draft and the cached questions.
+        draft = data.draft
+        draft_loaded = data.draft_loaded
+        if not draft_loaded:
+            from courses.services.learner_state import learner_value_active
 
-    # Everything the state needs was read above: one Submission, one
-    # Enrollment, one answers list, one draft and the cached questions.
-    draft = data.draft
-    draft_loaded = data.draft_loaded
-    if not draft_loaded:
-        from courses.services.learner_state import learner_value_active
+            if learner_value_active():
+                from courses.services.learner_state import learner_drafts
+                from courses.views.homework_steps import assignment_key
 
-        if learner_value_active():
-            from courses.services.learner_state import learner_drafts
-            from courses.views.homework_steps import assignment_key
-
-            draft = learner_drafts(data.request.user).get(assignment_key(data.homework))
-            draft_loaded = True
+                draft = learner_drafts(data.request.user).get(assignment_key(data.homework))
+                draft_loaded = True
+        read_lessons = None
     authenticated_context.context["homework_state"] = learner_homework_state(
         data.request.user,
         data.homework,
@@ -205,6 +252,7 @@ def authenticated_homework_response(data: HomeworkRequestData):
         data.course,
         data.detail.placement if data.detail else None,
         detail=data.detail,
+        read_lessons=read_lessons,
     )
     response = render(
         data.request,
@@ -212,6 +260,150 @@ def authenticated_homework_response(data: HomeworkRequestData):
         authenticated_context.context,
     )
     return response
+
+
+def _authenticated_homework_post_postgresql(data: HomeworkRequestData):
+    """Coalesced PostgreSQL submit for classic cohort homework POST (<=2 primary SQL)."""
+
+    if not homework_accepting_submissions(data.homework):
+        record_event(
+            "homework.submission_rejected",
+            request=data.request,
+            properties={
+                "course_slug": data.course.slug,
+                "homework_slug": data.homework.slug,
+                "homework_id": data.homework.id,
+                "reason": "closed",
+                "state": data.homework.state,
+            },
+        )
+        return closed_homework_submission_response(
+            data.request,
+            data.course,
+            data.homework,
+        )
+
+    user = data.request.user
+    raw_links = (
+        data.request.POST.getlist("learning_in_public_links[]")
+        if data.homework.learning_in_public_cap > 0
+        else None
+    )
+    has_non_blank_links = bool(raw_links and any(link.strip() for link in raw_links))
+    family_runs_self_paced = bool(data.detail and data.detail.family_runs_self_paced)
+    final_fields = {
+        "homework_url": data.request.POST.get("homework_url", ""),
+        "time_spent_lectures": data.request.POST.get("time_spent_lectures", ""),
+        "time_spent_homework": data.request.POST.get("time_spent_homework", ""),
+        "problems_comments": data.request.POST.get("problems_comments", ""),
+        "faq_contribution_url": data.request.POST.get("faq_contribution_url", ""),
+    }
+
+    last_inputs = None
+    for _ in range(2):
+        try:
+            with transaction.atomic():
+                locked_hw, inputs = load_cohort_submission_inputs_for_update(
+                    data.homework,
+                    user,
+                    family_runs_self_paced=family_runs_self_paced,
+                    check_used_links=has_non_blank_links,
+                )
+                last_inputs = inputs
+                if locked_hw is None or inputs is None:
+                    return closed_homework_submission_response(
+                        data.request, data.course, data.homework
+                    )
+                if not inputs.wall_clear:
+                    raise PermissionDenied("Registration approval is required before submitting.")
+                if inputs.is_self_paced_practice:
+                    return redirect(
+                        data.canonical_url
+                        or cohort_url(
+                            data.course, "cohort_homework", homework_slug=data.homework.slug
+                        )
+                    )
+                if not homework_accepting_submissions(locked_hw):
+                    return closed_homework_submission_response(
+                        data.request, data.course, data.homework
+                    )
+                submission = inputs.submission
+                apply_module_submission_fields(
+                    locked_hw,
+                    submission,
+                    final_fields,
+                    raw_links,
+                    inputs.used_links,
+                )
+                answers_dict = homework_answers_from_post(data.request)
+                answers = [
+                    Answer(
+                        submission=submission,
+                        question=question,
+                        answer_text=answers_dict.get(f"answer_{question.id}"),
+                    )
+                    for question in data.questions
+                ]
+                update_url = (
+                    build_homework_update_url(data.request, data.course, data.homework)
+                    if getattr(user, "email", "")
+                    else ""
+                )
+                persist_cohort_submission(
+                    inputs,
+                    answers,
+                    draft_key=assignment_key(locked_hw),
+                    update_url=update_url,
+                )
+        except EnrollmentRace:
+            continue
+        except ValidationError as error:
+            record_event(
+                "homework.validation_failed",
+                request=data.request,
+                properties={
+                    "course_slug": data.course.slug,
+                    "homework_slug": data.homework.slug,
+                    "homework_id": data.homework.id,
+                    "error_count": len(error.messages),
+                },
+            )
+            post_data = HomeworkPostData(
+                request=data.request,
+                course=data.course,
+                homework=data.homework,
+                questions=data.questions,
+                submission=last_inputs.submission
+                if last_inputs and last_inputs.is_update
+                else None,
+                enrollment=last_inputs.enrollment
+                if last_inputs and not last_inputs.new_enrollment
+                else None,
+            )
+            return render(
+                data.request,
+                "homework/homework.html",
+                homework_validation_context(data=post_data, error=error),
+            )
+        record_event(
+            "homework.submitted",
+            request=data.request,
+            properties={
+                "course_slug": data.course.slug,
+                "homework_slug": data.homework.slug,
+                "homework_id": data.homework.id,
+                "submission_id": submission.id,
+                "enrollment_id": submission.enrollment_id,
+                "is_update": inputs.is_update,
+                "question_count": len(data.questions),
+            },
+        )
+        return homework_submission_success_response(
+            data.request,
+            data.course,
+            data.homework,
+        )
+    return closed_homework_submission_response(data.request, data.course, data.homework)
 
 
 def authenticated_homework_post_light(data: HomeworkRequestData):
@@ -223,16 +415,19 @@ def authenticated_homework_post_light(data: HomeworkRequestData):
     submission under the homework lock and reuses it for validation errors.
     """
 
-    enrollment, _ = enroll_learner(data.request.user, data.course)
-    post_data = HomeworkPostData(
-        request=data.request,
-        course=data.course,
-        homework=data.homework,
-        questions=data.questions,
-        submission=None,
-        enrollment=enrollment,
-    )
-    return authenticated_homework_post_result(data, post_data)
+    if transaction.get_connection().vendor == "postgresql":
+        return _authenticated_homework_post_postgresql(data)
+    with coalesce_learner_invalidation():
+        enrollment, _ = enroll_learner(data.request.user, data.course)
+        post_data = HomeworkPostData(
+            request=data.request,
+            course=data.course,
+            homework=data.homework,
+            questions=data.questions,
+            submission=None,
+            enrollment=enrollment,
+        )
+        return authenticated_homework_post_result(data, post_data)
 
 
 def authenticated_homework_post_result(
@@ -375,6 +570,7 @@ def homework_view(
                 course_slug,
                 homework_slug,
                 cohort_identifier,
+                include_chrome=False,
             )
         elif may_dispatch_module_step:
             from courses.views.module_homework import (
@@ -462,7 +658,15 @@ def homework_view(
     if legacy_destination:
         return redirect(legacy_destination, permanent=True)
 
-    if request.method == "POST":
+    is_step_post = request.method == "POST" and "assignment_key" in request.POST
+    coalesced_pg_post = (
+        request.method == "POST"
+        and not is_step_post
+        and user.is_authenticated
+        and transaction.get_connection().vendor == "postgresql"
+    )
+
+    if request.method == "POST" and not coalesced_pg_post:
         require_registration_approval(course, user)
 
     if not user.is_authenticated:
@@ -477,7 +681,34 @@ def homework_view(
         response = render(request, "homework/homework.html", context)
         return response
 
-    notice = _homework_practice_notice(user, course, detail_objects)
+    viewer_state: CohortHomeworkViewerState | None = None
+    if coalesced_pg_post:
+        if course.delivery_mode == DeliveryMode.SELF_PACED and not user.is_staff:
+            return redirect(canonical_hw_url)
+        notice = ""
+    elif (
+        request.method == "GET"
+        and built_learner_state(user) is None
+        and not (course.delivery_mode == DeliveryMode.SELF_PACED and not user.is_staff)
+    ):
+        viewer_state = prefetched_cohort_homework_viewer_state(user)
+        if viewer_state is None:
+            viewer_state = load_cohort_homework_viewer_state(user, course, homework, detail_objects)
+            _store_cohort_homework_viewer_state(
+                user,
+                course_slug,
+                "" if cohort_identifier is None else str(cohort_identifier),
+                homework_slug,
+                viewer_state,
+            )
+        notice = (
+            _homework_practice_notice(user, course, detail_objects)
+            if viewer_state.is_self_paced_practice
+            else ""
+        )
+    else:
+        notice = _homework_practice_notice(user, course, detail_objects)
+
     if notice:
         # Self-paced: practice only, never a Submission or a leaderboard row
         # (owner decision 2026-12-09, courses.services.self_paced).
@@ -495,7 +726,6 @@ def homework_view(
 
     if request.method == "GET" and homework_step is not None:
         return redirect(canonical_hw_url)
-    is_step_post = request.method == "POST" and "assignment_key" in request.POST
     if course.legacy_workspace and not is_step_post:
         # A closed shared-curriculum cohort is a legacy workspace: the
         # classic one-page form only, never the stepper (a bookmarked step
@@ -507,6 +737,8 @@ def homework_view(
                 homework=homework,
                 questions=questions,
                 detail=detail_objects,
+                viewer_state=viewer_state,
+                canonical_url=canonical_hw_url,
             )
         )
     # The one-page form is the only homework page (owner, 2026-12-09: no step
@@ -528,6 +760,8 @@ def homework_view(
         draft=draft,
         draft_loaded=draft_loaded,
         detail=detail_objects,
+        viewer_state=viewer_state,
+        canonical_url=canonical_hw_url,
     )
     if use_stepper and not registration_wall_blocks_user(course, user):
         try:

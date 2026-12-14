@@ -63,7 +63,7 @@ from community_base.jobs.registry import get_handler, validate_payload
 from community_base.kernel.context import current_context
 from django.core.cache import cache
 from django.db import connections, transaction
-from django.db.models import BigIntegerField, Case, Exists, Field, Func, Subquery, Value, When
+from django.db.models import BigIntegerField, Case, Exists, Field, Func, Q, Subquery, Value, When
 from django.db.models.constants import OnConflict
 from django.db.models.functions import Coalesce, JSONObject
 from django.db.models.sql import InsertQuery
@@ -94,7 +94,6 @@ from courses.services.course_rail import rail_placement
 from courses.services.launch_validation import serialize_rows
 from courses.services.learner_state import _LEARNER_STAMP_TIMEOUT, _user_stamp_key
 from courses.services.member_home_cache import forget_member_home
-from courses.views.course_leaderboard_breakdown import invalidate_enrollment_breakdown_cache
 from courses.views.homework_confirmation import (
     HOMEWORK_CONFIRMATION_HANDLER,
     HOMEWORK_CONFIRMATION_MAX_ATTEMPTS,
@@ -1090,9 +1089,281 @@ def persist_module_submission(
         # These bulk writes bypass model signals. Invalidate once after
         # commit, so readers cannot refill the caches from pre-commit rows.
         try:
-            cache.set(_user_stamp_key(submission.student_id), uuid4().hex, _LEARNER_STAMP_TIMEOUT)
+            from courses.views.course_leaderboard_breakdown import _enrollment_version_key
+
+            stamp = uuid4().hex
+            stamps = {_user_stamp_key(submission.student_id): stamp}
+            if submission.enrollment_id:
+                stamps[_enrollment_version_key(submission.enrollment_id)] = stamp
+            cache.set_many(stamps, _LEARNER_STAMP_TIMEOUT)
             forget_member_home(submission.student_id)
-            invalidate_enrollment_breakdown_cache(submission.enrollment_id)
+        except Exception:
+            logger.warning("homework submission cache invalidation failed", exc_info=True)
+        for job_id in job_ids:
+            _best_effort_submit(job_id)
+
+    transaction.on_commit(after_commit, using=using, robust=True)
+
+
+@dataclass(frozen=True)
+class CohortSubmissionInputs:
+    submission: Submission
+    is_update: bool
+    enrollment: Enrollment
+    new_enrollment: bool
+    wall_clear: bool
+    is_self_paced_practice: bool
+    used_links: set[str]
+
+
+def load_cohort_submission_inputs_for_update(
+    homework: Homework,
+    user: Any,
+    *,
+    family_runs_self_paced: bool = False,
+    check_used_links: bool = False,
+) -> tuple[Homework | None, CohortSubmissionInputs | None]:
+    """Load fresh homework and all cohort-submit learner inputs in one primary query."""
+
+    submissions = Submission.objects.filter(homework_id=homework.pk, student=user).order_by("pk")
+    enrollments = Enrollment.objects.filter(course_id=homework.course_id, student=user).order_by(
+        "pk"
+    )
+    annotations: dict[str, Any] = {
+        "_submission": Subquery(
+            submissions.annotate(
+                payload=JSONObject(
+                    id="pk",
+                    enrollment_id="enrollment_id",
+                    **{name: name for name in _FORM_COLUMNS if name != "submitted_at"},
+                )
+            ).values("payload")[:1]
+        ),
+        "_submission_id": Coalesce(
+            Subquery(submissions.values("pk")[:1]),
+            _next_id(Submission),
+            output_field=BigIntegerField(),
+        ),
+        "_enrollment_id": Coalesce(
+            Subquery(enrollments.values("pk")[:1]),
+            _next_id(Enrollment),
+            output_field=BigIntegerField(),
+        ),
+        "_lip_disabled": Subquery(enrollments.values("disable_learning_in_public")[:1]),
+    }
+    email = normalized_user_email(user)
+    needs_approval = homework.course.requires_registration_approval and not user.is_staff
+    if needs_approval:
+        annotations["_approved"] = Exists(
+            CourseRegistration.objects.filter(
+                email_normalized=email,
+                course_id=homework.course_id,
+                status=CourseRegistration.Status.APPROVED,
+            ).exclude(email_normalized="")
+        )
+    check_self_paced = (
+        family_runs_self_paced
+        and homework.course.delivery_mode != DeliveryMode.SELF_PACED
+        and not user.is_staff
+    )
+    if check_self_paced:
+        reg_filter = Q(user=user) | Q(email_normalized=email) if email else Q(user=user)
+        annotations["_has_cohort_reg"] = Exists(
+            CourseRegistration.objects.filter(reg_filter, course_id=homework.course_id)
+        )
+        annotations["_has_self_paced_enr"] = Exists(
+            Enrollment.objects.filter(
+                student=user,
+                course__course_id=homework.course.course_id,
+                course__delivery_mode=DeliveryMode.SELF_PACED,
+            )
+        )
+    if check_used_links and homework.learning_in_public_cap:
+        other_homeworks = (
+            Submission.objects.filter(
+                student=user,
+                homework__course_id=homework.course_id,
+                learning_in_public_links__isnull=False,
+            )
+            .exclude(pk__in=submissions.values("pk")[:1])
+            .order_by()
+        )
+        other_projects = ProjectSubmission.objects.filter(
+            student=user,
+            project__course_id=homework.course_id,
+            volunteer_review_only=False,
+            learning_in_public_links__isnull=False,
+        ).order_by()
+        annotations["_used_links"] = _PgJsonArraySubquery(
+            other_homeworks.values("learning_in_public_links").union(
+                other_projects.values("learning_in_public_links"), all=True
+            )
+        )
+    locked = (
+        Homework.objects.select_related("course__course")
+        .only(
+            "slug",
+            "title",
+            "state",
+            "due_date",
+            "homework_url_field",
+            "time_spent_lectures_field",
+            "time_spent_homework_field",
+            "learning_in_public_cap",
+            "faq_contribution_field",
+            "course__slug",
+            "course__identifier",
+            "course__delivery_mode",
+            "course__requires_registration_approval",
+            "course__homework_problems_comments_field",
+            "course__course_id",
+            "course__course__slug",
+        )
+        .filter(pk=homework.pk)
+        .annotate(**annotations)
+        .first()
+    )
+    if locked is None:
+        return None, None
+    lip_disabled = getattr(locked, "_lip_disabled", None)
+    enrollment = Enrollment(
+        id=getattr(locked, "_enrollment_id", None),
+        student=user,
+        course=locked.course,
+        disable_learning_in_public=bool(lip_disabled),
+    )
+    previous = getattr(locked, "_submission", None)
+    submission = Submission(
+        student=user,
+        homework=locked,
+        **(
+            previous
+            if previous is not None
+            else {
+                "id": getattr(locked, "_submission_id", None),
+                "enrollment_id": enrollment.pk,
+            }
+        ),
+    )
+    submission.submitted_at = timezone.now()
+    used_links_raw = getattr(locked, "_used_links", None) or ()
+    is_self_paced_practice = bool(
+        check_self_paced
+        and lip_disabled is None
+        and not getattr(locked, "_has_cohort_reg", False)
+        and getattr(locked, "_has_self_paced_enr", False)
+    )
+    return locked, CohortSubmissionInputs(
+        submission=submission,
+        is_update=previous is not None,
+        enrollment=enrollment,
+        new_enrollment=previous is None and lip_disabled is None,
+        wall_clear=not needs_approval or bool(getattr(locked, "_approved", False)),
+        is_self_paced_practice=is_self_paced_practice,
+        used_links={link for links in used_links_raw for link in (links or ())},
+    )
+
+
+def persist_cohort_submission(
+    inputs: CohortSubmissionInputs,
+    answers: list[Answer],
+    *,
+    draft_key: str,
+    update_url: str,
+) -> None:
+    """Persist cohort homework submission, answers, draft clear, and mail intents in one CTE."""
+
+    submission = inputs.submission
+    connection = connections[submission._state.db or "default"]
+    using = connection.alias
+    hw = submission.homework
+    hw_table = connection.ops.quote_name(Homework._meta.db_table)
+    clauses: list[str] = [
+        f"locked AS (UPDATE {hw_table} SET id = id WHERE id = %s AND state = %s "
+        "AND due_date = %s RETURNING id)"
+    ]
+    params: list[Any] = [hw.pk, hw.state, hw.due_date]
+    checks = ["(SELECT id FROM saved)", "EXISTS (SELECT 1 FROM locked)"]
+    if inputs.new_enrollment:
+        sql, values = _insert(Enrollment, [inputs.enrollment], using, conflict=OnConflict.IGNORE)
+        clauses.append(f"enrolled AS ({sql} RETURNING id)")
+        params.extend(values)
+        checks.append("EXISTS (SELECT 1 FROM enrolled)")
+
+    sql, values = _insert(
+        Submission,
+        [submission],
+        using,
+        conflict=OnConflict.UPDATE,
+        update_fields=_FORM_COLUMNS,
+        unique_fields=("id",),
+    )
+    clauses.append(f"saved AS ({sql} RETURNING id)")
+    params.extend(values)
+    if answers:
+        sql, values = _insert(
+            Answer,
+            answers,
+            using,
+            conflict=OnConflict.UPDATE,
+            update_fields=("answer_text",),
+            unique_fields=("submission", "question"),
+        )
+        clauses.append(f"answered AS ({sql})")
+        params.extend(values)
+
+    draft_table = connection.ops.quote_name(HomeworkDraft._meta.db_table)
+    clauses.append(
+        f"cleared AS (DELETE FROM {draft_table} WHERE user_id = %s AND assignment_key = %s)"
+    )
+    params.extend([submission.student_id, draft_key])
+
+    if update_url:
+        split_url = urlsplit(update_url)
+        intents = [
+            _intent(
+                HOMEWORK_CONFIRMATION_HANDLER,
+                homework_confirmation_idempotency_key(submission),
+                {
+                    "submission_id": submission.pk,
+                    "update_scheme": split_url.scheme,
+                    "update_netloc": split_url.netloc,
+                    "update_path": split_url.path,
+                },
+            )
+        ]
+        if inputs.new_enrollment:
+            intents.append(
+                _intent(
+                    ENROLLMENT_CONFIRMATION_HANDLER,
+                    f"homework-enrollment:{inputs.enrollment.pk}",
+                    {"enrollment_id": inputs.enrollment.pk},
+                )
+            )
+        sql, values = _insert(JobIntent, intents, using, conflict=OnConflict.IGNORE)
+        clauses.append(f"queued AS ({sql} RETURNING id)")
+        params.extend(values)
+        checks.append("ARRAY(SELECT id FROM queued)")
+
+    with connection.cursor() as cursor:
+        cursor.execute(f"WITH {', '.join(clauses)} SELECT {', '.join(checks)}", params)
+        _, *results = cursor.fetchone()
+    if not results.pop(0):
+        raise EnrollmentRace
+    if inputs.new_enrollment and not results.pop(0):
+        raise EnrollmentRace
+    job_ids = results[0] if results else []
+
+    def after_commit() -> None:
+        try:
+            from courses.views.course_leaderboard_breakdown import _enrollment_version_key
+
+            stamp = uuid4().hex
+            stamps = {_user_stamp_key(submission.student_id): stamp}
+            if submission.enrollment_id:
+                stamps[_enrollment_version_key(submission.enrollment_id)] = stamp
+            cache.set_many(stamps, _LEARNER_STAMP_TIMEOUT)
+            forget_member_home(submission.student_id)
         except Exception:
             logger.warning("homework submission cache invalidation failed", exc_info=True)
         for job_id in job_ids:

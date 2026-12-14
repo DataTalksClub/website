@@ -2,18 +2,29 @@ from collections.abc import Callable, Hashable, Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
+from uuid import UUID
 
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ObjectDoesNotExist
-from django.db import connection
-from django.db.models import Count, Exists, OuterRef, Q, Subquery
+from django.db import connection, transaction
+from django.db.models import Exists, OuterRef, Q, Subquery
+from django.db.models.functions import JSONObject
 from django.http import HttpRequest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from core import ttl_cache
 from core.ttl_cache import SharedTTLCache
-from courses.models.cohort import Cohort, DeliveryMode, Enrollment, RegistrationCampaign, User
+from course_management.mail_payloads import normalized_user_email
+from courses.models.cohort import (
+    Cohort,
+    CourseRegistration,
+    DeliveryMode,
+    Enrollment,
+    RegistrationCampaign,
+    User,
+)
 from courses.models.homework import (
     Answer,
     AnswerTypes,
@@ -94,6 +105,24 @@ class AuthenticatedHomeworkContext:
     #: The submission's answers, read once and shared by the page render and
     #: the learner state (``None`` when there is no submission to read).
     answers: list[Answer] | None = None
+
+
+@dataclass(frozen=True)
+class CohortHomeworkViewerState:
+    """Page-scoped learner rows for a cold/post-submit cohort homework GET.
+
+    Loaded in one query when ``LearnerState`` missed in ``batch_homework_default_reads``
+    so a post-submit redirect never rebuilds the full 8-query ``LearnerState``
+    (all registrations, invite/Slack, all submissions, projects, units).
+    """
+
+    enrollment: Any
+    submission: Any
+    answers: list[Any] | None
+    draft: Any
+    wall_context: dict[str, Any]
+    is_self_paced_practice: bool
+    read_lessons: dict[int, int]
 
 
 def homework_deadline_passed(homework: Homework) -> bool:
@@ -200,6 +229,65 @@ def _solution_published(publication: tuple[bool, object] | None) -> bool:
     return bool(published) or (publish_at is not None and publish_at <= timezone.now())
 
 
+def _cohort_viewer_state_key(
+    user_id: int, course_slug: str, cohort_identifier: str, homework_slug: str
+) -> str:
+    return f"cohort-hw-viewer:v1:{user_id}:{course_slug}:{cohort_identifier}:{homework_slug}"
+
+
+_COHORT_VIEWER_MEMO_KEY = ("courses.homework_context", "viewer_state")
+_COHORT_VIEWER_STAMPS_MEMO_KEY = ("courses.homework_context", "viewer_stamps")
+
+
+def prefetched_cohort_homework_viewer_state(user: Any) -> CohortHomeworkViewerState | None:
+    from core.request_cache import current_memo
+
+    memo = current_memo()
+    if memo is None or not getattr(user, "is_authenticated", False):
+        return None
+    held = memo.get(_COHORT_VIEWER_MEMO_KEY)
+    if isinstance(held, tuple) and len(held) == 2 and held[0] == user.pk:
+        return held[1]
+    return None
+
+
+def _store_cohort_homework_viewer_state(
+    user: Any,
+    course_slug: str,
+    cohort_identifier: str,
+    homework_slug: str,
+    state: CohortHomeworkViewerState,
+) -> None:
+    from core.db_router import request_has_written
+    from core.request_cache import current_memo
+    from courses.services import learner_state as ls
+
+    if not ls.learner_value_active() or request_has_written():
+        return
+    memo = current_memo()
+    if memo is None:
+        return
+    memo[_COHORT_VIEWER_MEMO_KEY] = (user.pk, state)
+    stamps = memo.get(_COHORT_VIEWER_STAMPS_MEMO_KEY)
+    if not isinstance(stamps, tuple) or len(stamps) != 2:
+        return
+    user_stamp, email_stamp = stamps
+    v_key = _cohort_viewer_state_key(user.pk, course_slug, cohort_identifier, homework_slug)
+    try:
+        ls._backend().set(
+            v_key,
+            {
+                "user_id": user.pk,
+                "user_stamp": user_stamp,
+                "email_stamp": email_stamp,
+                "state": state,
+            },
+            ls.LEARNER_STATE_TTL_SECONDS,
+        )
+    except Exception:
+        pass
+
+
 def batch_homework_default_reads(
     entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]],
     *,
@@ -207,6 +295,7 @@ def batch_homework_default_reads(
     versioned_entries: Sequence[tuple[Any, int, Hashable]] = (),
     include_synced_stamps: bool = False,
     include_chrome: bool = True,
+    cohort_viewer_key: str | None = None,
 ) -> None:
     """Batch shared entries, ``LearnerState``, and lapsed chrome in one ``get_many``.
 
@@ -315,6 +404,8 @@ def batch_homework_default_reads(
                 _add_key(u_key)
                 _add_key(e_key)
                 _add_key(s_key)
+                if cohort_viewer_key:
+                    _add_key(cohort_viewer_key)
                 learner_keys = (u_key, e_key, s_key)
         except Exception:
             learner_keys = None
@@ -374,15 +465,28 @@ def batch_homework_default_reads(
             from courses.services import learner_state as ls
 
             u_key, e_key, s_key = learner_keys
+            u_stamp = found.get(u_key)
+            e_stamp = found.get(e_key)
+            memo[_COHORT_VIEWER_STAMPS_MEMO_KEY] = (u_stamp, e_stamp)
             raw_learner = found.get(s_key)
             if (
                 isinstance(raw_learner, dict)
                 and raw_learner.get("user_id") == user.pk
-                and raw_learner.get("user_stamp") == found.get(u_key)
-                and raw_learner.get("email_stamp") == found.get(e_key)
+                and raw_learner.get("user_stamp") == u_stamp
+                and raw_learner.get("email_stamp") == e_stamp
                 and isinstance(raw_learner.get("state"), ls.LearnerState)
             ):
                 memo[ls._MEMO_KEY] = raw_learner["state"]
+            elif cohort_viewer_key:
+                raw_viewer = found.get(cohort_viewer_key)
+                if (
+                    isinstance(raw_viewer, dict)
+                    and raw_viewer.get("user_id") == user.pk
+                    and raw_viewer.get("user_stamp") == u_stamp
+                    and raw_viewer.get("email_stamp") == e_stamp
+                    and isinstance(raw_viewer.get("state"), CohortHomeworkViewerState)
+                ):
+                    memo[_COHORT_VIEWER_MEMO_KEY] = (user.pk, raw_viewer["state"])
         except Exception:
             pass
 
@@ -419,6 +523,7 @@ def build_rail_from_modules(
     modules: Sequence[SharedModule],
     *,
     course_slug: str | None = None,
+    read_lessons: dict[int, int] | None = None,
 ) -> CourseRail:
     """Build ``CourseRail`` from already-cached ``modules`` without touching ``anonymous_pages``."""
 
@@ -429,27 +534,40 @@ def build_rail_from_modules(
     read_ids: frozenset[int] = frozenset()
     read_by_module: dict[int, int] = {}
     if signed_in:
-        from courses.services.learner_state import learner_read_lessons, learner_value_active
-
-        if learner_value_active():
+        if read_lessons is not None:
             module_ids = {item.pk for item in modules}
-            held = learner_read_lessons(user)
             pairs = [
-                (lesson_id, mod_id) for lesson_id, mod_id in held.items() if mod_id in module_ids
+                (lesson_id, mod_id)
+                for lesson_id, mod_id in read_lessons.items()
+                if mod_id in module_ids
             ]
             read_ids = frozenset(lesson_id for lesson_id, _ in pairs)
             for _, mod_id in pairs:
                 read_by_module[mod_id] = read_by_module.get(mod_id, 0) + 1
         else:
-            rows = SharedLessonReadState.objects.filter(
-                user=user,
-                shared_lesson__module__curriculum_id=module.curriculum_id,
-                shared_lesson__published=True,
-                shared_lesson__retired_at__isnull=True,
-            ).values_list("shared_lesson_id", "shared_lesson__module_id")
-            read_ids = frozenset(lesson_id for lesson_id, _ in rows)
-            for _, mod_id in rows:
-                read_by_module[mod_id] = read_by_module.get(mod_id, 0) + 1
+            from courses.services.learner_state import learner_read_lessons, learner_value_active
+
+            if learner_value_active():
+                module_ids = {item.pk for item in modules}
+                held = learner_read_lessons(user)
+                pairs = [
+                    (lesson_id, mod_id)
+                    for lesson_id, mod_id in held.items()
+                    if mod_id in module_ids
+                ]
+                read_ids = frozenset(lesson_id for lesson_id, _ in pairs)
+                for _, mod_id in pairs:
+                    read_by_module[mod_id] = read_by_module.get(mod_id, 0) + 1
+            else:
+                rows = SharedLessonReadState.objects.filter(
+                    user=user,
+                    shared_lesson__module__curriculum_id=module.curriculum_id,
+                    shared_lesson__published=True,
+                    shared_lesson__retired_at__isnull=True,
+                ).values_list("shared_lesson_id", "shared_lesson__module_id")
+                read_ids = frozenset(lesson_id for lesson_id, _ in rows)
+                for _, mod_id in rows:
+                    read_by_module[mod_id] = read_by_module.get(mod_id, 0) + 1
     items = [
         RailModule(
             module=item,
@@ -739,17 +857,28 @@ def homework_detail_objects(
     user: Any = None,
     extra_entries: Sequence[tuple[SharedTTLCache[Any, Any], Hashable]] = (),
     short_circuit_if_hit: Callable[[], bool] | None = None,
+    include_chrome: bool = True,
 ) -> HomeworkDetailObjects:
     scope = _savepoint_scope()
+    cohort_id_str = "" if cohort_identifier is None else str(cohort_identifier)
     cache_key = (
         course_slug,
-        "" if cohort_identifier is None else str(cohort_identifier),
+        cohort_id_str,
         homework_slug,
         scope,
+    )
+    viewer_key = (
+        _cohort_viewer_state_key(user.pk, course_slug, cohort_id_str, homework_slug)
+        if user is not None
+        and getattr(user, "is_authenticated", False)
+        and getattr(user, "pk", None) is not None
+        else None
     )
     batch_homework_default_reads(
         [(_HOMEWORK_OBJECTS_CACHE, cache_key), *extra_entries],
         user=user,
+        include_chrome=include_chrome,
+        cohort_viewer_key=viewer_key,
     )
     if short_circuit_if_hit is not None and short_circuit_if_hit():
         from django.http import Http404
@@ -902,6 +1031,288 @@ def homework_detail_objects(
     return _HOMEWORK_OBJECTS_CACHE.get_or_compute(cache_key, compute)
 
 
+def _decode_json_payload(value: Any) -> Any:
+    if isinstance(value, str):
+        import json
+
+        return json.loads(value)
+    return value
+
+
+def _parse_json_datetime(value: Any) -> Any:
+    if isinstance(value, str):
+        parsed = parse_datetime(value)
+        if parsed is not None:
+            return parsed
+    return value
+
+
+def load_cohort_homework_viewer_state(
+    user: User,
+    course: Cohort,
+    homework: Homework,
+    detail: HomeworkDetailObjects | None = None,
+) -> CohortHomeworkViewerState:
+    """Load only this cohort homework page's learner rows in one query (PG) or minimal queries."""
+
+    from community_base.homework_steps.models import HomeworkDraft
+
+    from courses.services.learner_state import (
+        AnswerSnapshot,
+        DraftSnapshot,
+        EnrollmentSnapshot,
+        SubmissionSnapshot,
+    )
+    from courses.services.module_homework import _PgJsonArraySubquery
+    from courses.views.homework_steps import assignment_key
+
+    email = normalized_user_email(user)
+    is_pg = transaction.get_connection().vendor == "postgresql"
+    placement = detail.placement if detail is not None else None
+    need_rail_reads = placement is not None and not getattr(course, "legacy_workspace", False)
+    need_wall_approval = bool(course.requires_registration_approval) and not getattr(
+        user, "is_staff", False
+    )
+    check_self_paced = (
+        course.delivery_mode != DeliveryMode.SELF_PACED
+        and bool(detail is not None and detail.family_runs_self_paced)
+        and not getattr(user, "is_staff", False)
+    )
+    key = assignment_key(homework)
+
+    annotations: dict[str, Any] = {
+        "_enrollment": Subquery(
+            Enrollment.objects.filter(student_id=user.pk, course_id=course.pk)
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    course_id="course_id",
+                    disable_learning_in_public="disable_learning_in_public",
+                )
+            )
+            .values("payload")[:1]
+        ),
+        "_submission": Subquery(
+            Submission.objects.filter(homework_id=homework.pk, student_id=user.pk)
+            .order_by("pk")
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    homework_id="homework_id",
+                    student_id="student_id",
+                    submitted_at="submitted_at",
+                    total_score="total_score",
+                    questions_score="questions_score",
+                    faq_score="faq_score",
+                    learning_in_public_score="learning_in_public_score",
+                    homework_link="homework_link",
+                    time_spent_lectures="time_spent_lectures",
+                    time_spent_homework="time_spent_homework",
+                    problems_comments="problems_comments",
+                    faq_contribution_url="faq_contribution_url",
+                    learning_in_public_links="learning_in_public_links",
+                )
+            )
+            .values("payload")[:1]
+        ),
+        "_draft": Subquery(
+            HomeworkDraft.objects.filter(user_id=user.pk, assignment_key=key)
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    assignment_key="assignment_key",
+                    answers="answers",
+                    final_fields="final_fields",
+                    revision="revision",
+                    token="token",
+                )
+            )
+            .values("payload")[:1]
+        ),
+    }
+    if email:
+        annotations["_wall_status"] = Subquery(
+            CourseRegistration.objects.filter(course_id=course.pk, email_normalized=email)
+            .order_by("-updated_at", "-pk")
+            .values("status")[:1]
+        )
+        if need_wall_approval:
+            annotations["_wall_approved"] = Exists(
+                CourseRegistration.objects.filter(
+                    course_id=course.pk,
+                    email_normalized=email,
+                    status=CourseRegistration.Status.APPROVED,
+                )
+            )
+    if check_self_paced:
+        reg_filter = Q(user_id=user.pk) | Q(email_normalized=email) if email else Q(user_id=user.pk)
+        annotations["_has_cohort_reg"] = Exists(
+            CourseRegistration.objects.filter(reg_filter, course_id=course.pk)
+        )
+        annotations["_has_self_paced_enr"] = Exists(
+            Enrollment.objects.filter(
+                student_id=user.pk,
+                course__course_id=course.course_id,
+                course__delivery_mode=DeliveryMode.SELF_PACED,
+            )
+        )
+    if is_pg:
+        annotations["_answers"] = _PgJsonArraySubquery(
+            Answer.objects.filter(
+                submission_id=Subquery(
+                    Submission.objects.filter(homework_id=homework.pk, student_id=user.pk)
+                    .order_by("pk")
+                    .values("pk")[:1]
+                )
+            )
+            .order_by("pk")
+            .annotate(
+                payload=JSONObject(
+                    question_id="question_id",
+                    answer_text="answer_text",
+                    is_correct="is_correct",
+                )
+            )
+            .values("payload")
+        )
+        if need_rail_reads and placement is not None:
+            annotations["_read_lessons"] = _PgJsonArraySubquery(
+                SharedLessonReadState.objects.filter(
+                    user_id=user.pk,
+                    shared_lesson__module__curriculum_id=placement.shared_module.curriculum_id,
+                    shared_lesson__published=True,
+                    shared_lesson__retired_at__isnull=True,
+                )
+                .annotate(
+                    payload=JSONObject(
+                        lesson_id="shared_lesson_id",
+                        module_id="shared_lesson__module_id",
+                    )
+                )
+                .values("payload")
+            )
+
+    row = (
+        User.objects.filter(pk=user.pk).annotate(**annotations).values(*annotations.keys()).first()
+        or {}
+    )
+
+    enr_data = _decode_json_payload(row.get("_enrollment"))
+    enrollment: EnrollmentSnapshot | None = None
+    if isinstance(enr_data, dict):
+        enrollment = EnrollmentSnapshot(
+            id=enr_data["id"],
+            course_id=enr_data["course_id"],
+            family_id=course.course_id,
+            delivery_mode=course.delivery_mode,
+            visible=course.visible,
+            year=course.year,
+            identifier=course.identifier,
+            start_date=course.start_date,
+            end_date=course.end_date,
+            finished=course.finished,
+            total_score=0,
+            certificate_url=None,
+            disable_learning_in_public=bool(enr_data.get("disable_learning_in_public")),
+            course_slug=course.slug,
+            family_slug=course.course.slug if course.course_id else "",
+        )
+
+    sub_data = _decode_json_payload(row.get("_submission"))
+    submission: SubmissionSnapshot | None = None
+    answers: list[AnswerSnapshot] | None = None
+    if isinstance(sub_data, dict):
+        submission = SubmissionSnapshot(
+            id=sub_data["id"],
+            homework_id=sub_data["homework_id"],
+            student_id=sub_data["student_id"],
+            submitted_at=_parse_json_datetime(sub_data.get("submitted_at")),
+            total_score=sub_data.get("total_score") or 0,
+            questions_score=sub_data.get("questions_score") or 0,
+            faq_score=sub_data.get("faq_score") or 0,
+            learning_in_public_score=sub_data.get("learning_in_public_score") or 0,
+            homework_link=sub_data.get("homework_link"),
+            time_spent_lectures=sub_data.get("time_spent_lectures"),
+            time_spent_homework=sub_data.get("time_spent_homework"),
+            problems_comments=sub_data.get("problems_comments") or "",
+            faq_contribution_url=sub_data.get("faq_contribution_url"),
+            learning_in_public_links=_decode_json_payload(sub_data.get("learning_in_public_links")),
+        )
+        if is_pg:
+            raw_answers = _decode_json_payload(row.get("_answers")) or []
+            answers = [
+                AnswerSnapshot(
+                    question_id=item["question_id"],
+                    answer_text=item.get("answer_text"),
+                    is_correct=bool(item.get("is_correct")),
+                )
+                for item in raw_answers
+            ]
+        else:
+            answers = [
+                AnswerSnapshot(
+                    question_id=q_id,
+                    answer_text=a_text,
+                    is_correct=bool(is_corr),
+                )
+                for q_id, a_text, is_corr in Answer.objects.filter(submission_id=submission.id)
+                .order_by("pk")
+                .values_list("question_id", "answer_text", "is_correct")
+            ]
+
+    draft_data = _decode_json_payload(row.get("_draft"))
+    draft: DraftSnapshot | None = None
+    if isinstance(draft_data, dict):
+        token_raw = draft_data.get("token")
+        draft = DraftSnapshot(
+            id=draft_data.get("id"),
+            assignment_key=draft_data["assignment_key"],
+            answers=_decode_json_payload(draft_data.get("answers")) or {},
+            final_fields=_decode_json_payload(draft_data.get("final_fields")) or {},
+            revision=draft_data.get("revision") or 0,
+            token=UUID(token_raw) if isinstance(token_raw, str) else token_raw,
+        )
+
+    wall_blocked = bool(need_wall_approval and (not email or not row.get("_wall_approved")))
+    wall_context = {
+        "registration_wall": bool(course.requires_registration_approval),
+        "registration_wall_blocked": wall_blocked,
+        "registration_wall_status": row.get("_wall_status") if email else None,
+    }
+    is_self_paced_practice = bool(
+        check_self_paced
+        and enrollment is None
+        and not row.get("_has_cohort_reg")
+        and row.get("_has_self_paced_enr")
+    )
+
+    read_lessons: dict[int, int] = {}
+    if need_rail_reads and placement is not None:
+        if is_pg:
+            raw_reads = _decode_json_payload(row.get("_read_lessons")) or []
+            read_lessons = {int(item["lesson_id"]): int(item["module_id"]) for item in raw_reads}
+        else:
+            read_lessons = dict(
+                SharedLessonReadState.objects.filter(
+                    user_id=user.pk,
+                    shared_lesson__module__curriculum_id=placement.shared_module.curriculum_id,
+                    shared_lesson__published=True,
+                    shared_lesson__retired_at__isnull=True,
+                ).values_list("shared_lesson_id", "shared_lesson__module_id")
+            )
+
+    state = CohortHomeworkViewerState(
+        enrollment=enrollment,
+        submission=submission,
+        answers=answers,
+        draft=draft,
+        wall_context=wall_context,
+        is_self_paced_practice=is_self_paced_practice,
+        read_lessons=read_lessons,
+    )
+    return state
+
+
 def authenticated_homework_context(
     user: User,
     course: Cohort,
@@ -911,7 +1322,10 @@ def authenticated_homework_context(
     create_enrollment: bool = False,
     submission: Submission | None = None,
     submission_loaded: bool = False,
+    enrollment: Any = None,
+    enrollment_loaded: bool = False,
     answers: list[Answer] | None = None,
+    wall_context: dict[str, Any] | None = None,
     detail: HomeworkDetailObjects | None = None,
 ):
     from courses.services.learner_state import learner_value_active
@@ -929,6 +1343,8 @@ def authenticated_homework_context(
             ).first()
     if create_enrollment:
         enrollment, _ = enroll_learner(user, course)
+    elif enrollment_loaded:
+        pass
     elif use_value:
         from courses.services.learner_state import learner_enrollments
 
@@ -962,7 +1378,9 @@ def authenticated_homework_context(
         answers=answers,
         detail=detail,
     )
-    context.update(registration_wall_context(course, user))
+    context.update(
+        wall_context if wall_context is not None else registration_wall_context(course, user)
+    )
     context["registration_campaign"] = (
         detail.registration_campaign if detail is not None else active_campaign_for_cohort(course)
     )
