@@ -369,6 +369,12 @@ arm of DataTalks.Club. Its layout blueprint is in `_docs/design/landing-pages.md
     opens the request page.
   `/community/slack/` sends a visitor or a member with no request yet to the
   Slack questionnaire; with a request it is the request page.
+- **Community badge (`/badge`, `templates/core/community_badge.html`):** Primary
+  goal = a member puts the "I'm learning at DataTalks.Club" badge on their own
+  site, README or profile. Primary CTA: `Copy HTML` (`.cta-primary`); `Copy
+  Markdown` is secondary and the SVG/PNG files are plain links. Wearing the
+  badge is voluntary: the snippets link `https://datatalks.club/` with no `rel`
+  attribute and nothing is asked in return (intake 68f81180).
 - **Community surveys (`/surveys/`, `surveys/directory.html`):** Primary goal =
   take the open community-survey edition. One row per published edition of the
   `community-survey` series, newest first, read from the survey database (drafts
