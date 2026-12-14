@@ -405,18 +405,28 @@ def _save_submit_first(request, survey, version, token, answers, user):
     newsletter = request.POST.get("newsletter") == "yes" and respondents.asks_newsletter(user)
     with transaction.atomic():
         response, created = services.submit_without_edit_link(
-            version, token, answers, newsletter_requested=newsletter
+            version, token, answers, newsletter_requested=newsletter, user=user
         )
         newsletter_confirmation_sent = bool(
             created and user is not None and respondents.after_submit(response, user)
         )
-    if created:
-        request.session[SUBMIT_FIRST_SESSION_KEY] = _submission_reference(response)
-        request.session[SUBMIT_FIRST_NEWSLETTER_SESSION_KEY] = newsletter_confirmation_sent
-    elif request.session.get(SUBMIT_FIRST_SESSION_KEY) != _submission_reference(response):
-        # A repeated token is not proof of ownership of the original response.
-        return _render_submit_first(request, survey, "saved")
-    return _private(redirect("surveys:thanks", slug=survey.slug))
+    if user is None:
+        if created:
+            request.session[SUBMIT_FIRST_SESSION_KEY] = _submission_reference(response)
+            request.session[SUBMIT_FIRST_NEWSLETTER_SESSION_KEY] = newsletter_confirmation_sent
+        elif request.session.get(SUBMIT_FIRST_SESSION_KEY) != _submission_reference(response):
+            # A repeated token is not proof of ownership of the original response.
+            return _render_submit_first(request, survey, "saved")
+        return _private(redirect("surveys:thanks", slug=survey.slug))
+    # Signed-in: the owner travels in the response INSERT itself, so the row --
+    # not the session -- proves ownership and no session write is needed.  Only
+    # a pending newsletter confirmation still rides the session to the thanks page.
+    if created or response.user_id == user.pk:
+        if newsletter_confirmation_sent:
+            request.session[SUBMIT_FIRST_SESSION_KEY] = _submission_reference(response)
+            request.session[SUBMIT_FIRST_NEWSLETTER_SESSION_KEY] = True
+        return _private(redirect("surveys:thanks", slug=survey.slug))
+    return _render_submit_first(request, survey, "saved")
 
 
 def _submission_reference(response):
@@ -677,6 +687,19 @@ def thanks(request, slug):
     if survey.account_after_submit:
         request.private_response_required = True
         response = _session_response(request, survey)
+        if response is None and request.user.is_authenticated:
+            # Signed-in submitters carry no session reference (the response
+            # row owns them), so resolve the latest owned response directly.
+            response = (
+                SurveyResponse.objects.select_related("version__survey")
+                .filter(
+                    version__survey=survey,
+                    user_id=request.user.pk,
+                    submitted_at__gte=timezone.now() - respondents.CERTIFICATE_CLAIM_MAX_AGE,
+                )
+                .order_by("-submitted_at")
+                .first()
+            )
         state = "saved"
         if response is not None and response.user_id is None:
             state = "member" if request.user.is_authenticated else "guest"

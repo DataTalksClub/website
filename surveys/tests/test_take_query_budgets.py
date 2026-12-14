@@ -233,3 +233,90 @@ class TakeQueryBudgetTests(TransactionTestCase):
         self.assertEqual(second.status_code, 200)
         self.assertEqual(SurveyResponse.objects.count(), 1)
         self.assertEqual(SurveyResponse.objects.get().answers, {"role": "ds"})
+
+    def _enable_submit_first(self) -> None:
+        survey = Survey.objects.get(slug="budget-survey")
+        survey.account_after_submit = True
+        survey.save(update_fields=["account_after_submit"])
+        # The Survey post_save signal retires the cached take payload, so
+        # the next GET serves the submit-first page from a fresh cache miss.
+
+    def test_user_post_submit_first_coalesces_to_one_insert(self) -> None:
+        """The live production path: community-survey-2026 is submit-first.
+
+        The owner travels in the response INSERT itself and the row -- not
+        the session -- proves ownership, so a signed-in POST is the session
+        read, the account read and one INSERT (no response UPDATE, no
+        session write).
+        """
+        self._enable_submit_first()
+        user = get_user_model().objects.create_user(username="budget-submit-first")
+        client = Client()
+        client.force_login(user)
+        self.assertEqual(client.get(self.url).status_code, 200)
+
+        response, routed = self._routed_post(
+            client, {"q_role": "ds", "submission_token": str(uuid.uuid4())}
+        )
+        self.assertEqual(response.status_code, 302)
+        measured = _measured(routed.statements)
+        surveys = _surveys(measured)
+        inserts = [sql for sql in surveys if sql.startswith("INSERT")]
+        self.assertEqual(len(inserts), 1, routed.describe())
+        self.assertEqual(
+            [sql for sql in surveys if sql.startswith(("SELECT", "UPDATE"))],
+            [],
+            routed.describe(),
+        )
+        self.assertLessEqual(len(measured), 3, routed.describe())
+        stored = SurveyResponse.objects.get()
+        self.assertEqual(stored.user_id, user.pk)
+        self.assertEqual(stored.answers, {"role": "ds"})
+        # No session reference was written, yet the thanks page still
+        # resolves the owned response for the signed-in submitter.
+        thanks = client.get(reverse("surveys:thanks", args=["budget-survey"]))
+        self.assertEqual(thanks.context["state"], "member")
+        self.assertEqual(thanks.context["response_id"], stored.pk)
+
+    def test_anon_post_submit_first_coalesces_to_insert_plus_session(self) -> None:
+        """Anonymous submit-first: the response INSERT plus the session write."""
+        self._enable_submit_first()
+        warm = Client()
+        self.assertEqual(warm.get(self.url).status_code, 200)
+
+        response, routed = self._routed_post(
+            Client(), {"q_role": "ds", "submission_token": str(uuid.uuid4())}
+        )
+        self.assertEqual(response.status_code, 302)
+        measured = _measured(routed.statements)
+        surveys = _surveys(measured)
+        inserts = [sql for sql in surveys if sql.startswith("INSERT")]
+        self.assertEqual(len(inserts), 1, routed.describe())
+        self.assertEqual(
+            [sql for sql in surveys if sql.startswith(("SELECT", "UPDATE"))],
+            [],
+            routed.describe(),
+        )
+        self.assertLessEqual(len(measured), 2, routed.describe())
+
+    def test_submit_first_signed_in_repeat_token_stays_owned(self) -> None:
+        """A repeated token from the owner replays to thanks; a stranger's does not."""
+        self._enable_submit_first()
+        user = get_user_model().objects.create_user(username="budget-repeat")
+        client = Client()
+        client.force_login(user)
+        token = str(uuid.uuid4())
+        first = client.post(self.url, {"q_role": "ds", "submission_token": token})
+        self.assertEqual(first.status_code, 302)
+        second = client.post(self.url, {"q_role": "other", "submission_token": token})
+        self.assertEqual(second.status_code, 302)
+        self.assertEqual(SurveyResponse.objects.count(), 1)
+        self.assertEqual(SurveyResponse.objects.get().answers, {"role": "ds"})
+
+        stranger = get_user_model().objects.create_user(username="budget-stranger")
+        intruder = Client()
+        intruder.force_login(stranger)
+        denied = intruder.post(self.url, {"q_role": "other", "submission_token": token})
+        self.assertEqual(denied.status_code, 200)
+        self.assertEqual(denied.context["state"], "saved")
+        self.assertEqual(SurveyResponse.objects.count(), 1)

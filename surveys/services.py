@@ -202,11 +202,12 @@ def submit_response(
     return response, edit_token
 
 
-def submit_without_edit_link(version, token, answers, *, newsletter_requested=False):
+def submit_without_edit_link(version, token, answers, *, newsletter_requested=False, user=None):
     """Record the response before account entry, without a bearer edit token.
 
     Optimistic like :func:`submit_response`: one INSERT in the common case, the
-    first row read back on a repeated submission token.
+    first row read back on a repeated submission token.  A signed-in
+    respondent travels in the INSERT itself, so linking needs no UPDATE.
     """
     try:
         with transaction.atomic():
@@ -216,6 +217,7 @@ def submit_without_edit_link(version, token, answers, *, newsletter_requested=Fa
                 answers=answers,
                 share_id=uuid.uuid4(),
                 newsletter_requested=newsletter_requested,
+                user=user,
             )
     except IntegrityError:
         existing = (
