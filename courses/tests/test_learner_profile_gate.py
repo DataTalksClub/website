@@ -332,6 +332,27 @@ class PostSignupOnboardingTests(TestCase):
             {"next": "/courses/register/gate-zoomcamp", "onboarding": "1"},
         )
 
+    def test_a_new_account_with_nothing_waiting_lands_on_welcome_after_the_profile_step(self):
+        user = User.objects.create_user(username="new-two", email="new-two@example.com")
+        request = self._request()
+        request.user = user
+
+        response = AccountAdapter(request).post_login(
+            request,
+            user,
+            email_verification="none",
+            signal_kwargs=None,
+            email=None,
+            signup=True,
+            redirect_url=None,
+        )
+
+        self.assertEqual(urlsplit(response["Location"]).path, reverse("account_welcome"))
+        self.assertEqual(
+            _query(response["Location"]),
+            {"next": reverse("welcome"), "onboarding": "1"},
+        )
+
     def test_an_ordinary_sign_in_is_not_redirected(self):
         user = User.objects.create_user(username="old-one", email="old@example.com")
         request = self._request()

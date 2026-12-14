@@ -23,6 +23,8 @@ reminder before the event.
 {% endif %}
 [Add to calendar]({{ calendar_url }}) · [Event page]({{ event_url }})
 
+New to DataTalks.Club? [Read the community rules]({{ site_url }}/welcome) and see how to show that you're a member.
+
 Talk to the community on Slack. Ask questions, find study partners and
 meet people who work in data and AI. Use the button to request Slack access separately.
 

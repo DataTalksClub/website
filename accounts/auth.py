@@ -1969,6 +1969,11 @@ class AccountAdapter(DefaultAccountAdapter):
             ):
                 redirect_url = target
             else:
+                if target == settings.LOGIN_REDIRECT_URL:
+                    # Nothing else is waiting for this new member: after the
+                    # profile step they land on /welcome, the community rules
+                    # and membership lines (intake 10fa7906).
+                    target = reverse("welcome")
                 redirect_url = (
                     f"{reverse('account_welcome')}?{urlencode({'next': target, 'onboarding': '1'})}"
                 )

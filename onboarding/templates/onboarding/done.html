@@ -16,6 +16,7 @@
 {% if handler.kind != "slack" %}
   <p>Want to talk to the community? You can request Slack access separately.</p>
 {% endif %}
+<p>New to DataTalks.Club? <a href="{% url 'welcome' %}">Read the community rules</a> and see how to show that you're a member.</p>
 {% endblock %}
 {% block actions %}
 {% if handler.kind == "slack" %}

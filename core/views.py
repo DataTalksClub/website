@@ -391,13 +391,18 @@ def community_badge(request: HttpRequest) -> HttpResponse:
     return render(
         request,
         "core/community_badge.html",
-        {
-            "canonical_url": "https://datatalks.club/badge",
-            "badge_svg_url": "https://datatalks.club/images/badges/dtc-community-member.svg",
-            "badge_png_url": "https://datatalks.club/images/badges/dtc-community-member.png",
-            "badge_home_url": "https://datatalks.club/",
-        },
+        {"canonical_url": "https://datatalks.club/badge", **community_badge_urls()},
     )
+
+
+def community_badge_urls() -> dict[str, str]:
+    """The badge files and link target, shared by /badge and /welcome."""
+
+    return {
+        "badge_svg_url": "https://datatalks.club/images/badges/dtc-community-member.svg",
+        "badge_png_url": "https://datatalks.club/images/badges/dtc-community-member.png",
+        "badge_home_url": "https://datatalks.club/",
+    }
 
 
 @require_safe

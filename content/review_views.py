@@ -16,6 +16,7 @@ from django.http import (
     JsonResponse,
 )
 from django.shortcuts import render
+from django.urls import reverse
 from django.utils.cache import patch_vary_headers
 from django.views.decorators.csrf import csrf_exempt, csrf_protect
 from django.views.decorators.http import require_safe
@@ -634,3 +635,33 @@ def slack(request: HttpRequest, join_form: Any = None) -> HttpResponse:
         response["X-Robots-Tag"] = "noindex, nofollow"
         patch_vary_headers(response, ("Cookie",))
     return response
+
+
+WELCOME_PUBLIC_PATH = "/welcome"
+WELCOME_TITLE = "Welcome to DataTalks.Club"
+WELCOME_DESCRIPTION = (
+    "You're part of the DataTalks.Club community. Read the rules every member "
+    "follows, then show that you're a member on your website, GitHub or LinkedIn."
+)
+
+
+@require_safe
+def welcome(request: HttpRequest) -> HttpResponse:
+    """``/welcome``: the community rules and membership lines for a new member.
+
+    Where the post-signup profile step lands when nothing else is waiting, and
+    what the signup follow-up emails link to (intake 10fa7906).  The rules are
+    the shared ``review/_community_rules.html`` that /slack draws; the page
+    holds no account data, so every visitor gets the same response.
+    """
+
+    from core.views import community_badge_urls
+
+    return _render(
+        request,
+        "review/welcome.html",
+        path=WELCOME_PUBLIC_PATH,
+        title=WELCOME_TITLE,
+        description=WELCOME_DESCRIPTION,
+        context={"slack_url": reverse("community-slack-entry"), **community_badge_urls()},
+    )

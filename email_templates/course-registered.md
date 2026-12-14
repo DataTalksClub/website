@@ -13,6 +13,8 @@ application and will email you once it is reviewed; submitting does not reserve 
 {% endif %}
 [Open the course]({{ course_url }})
 
+New to DataTalks.Club? [Read the community rules]({{ site_url }}/welcome) and see how to show that you're a member.
+
 Talk to the community on Slack. Ask questions, find study partners and
 meet people who work in data and AI. Use the button to request Slack access separately.
 

@@ -118,6 +118,7 @@ UNTRAILED = (
     "templates/review/docs_home.html",
     "templates/review/faq_home.html",
     "templates/review/slack.html",
+    "templates/review/welcome.html",
     "templates/studio/home.html",
     "courses/templates/courses/course_list.html",
     "academy/templates/academy/home.html",

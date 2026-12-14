@@ -270,6 +270,10 @@ ROUTE_CACHE_CLASSES: dict[str, str] = {
     "content.review_views.course_faq_slash_redirect": PERMANENT_REDIRECT,
     "content.review_views.faq_home": EDITORIAL_DETAIL,
     "content.review_views.slack": EDITORIAL_DETAIL,
+    "content.review_views.welcome": EDITORIAL_DETAIL,
+    "core.views.community_badge": EDITORIAL_DETAIL,
+    # never_cache, and the recipient sees an owner-only share panel (f814dfab).
+    "courses.views.certificate_page.certificate_page": PRIVATE_DYNAMIC,
     "core.views.newsletter": EDITORIAL_DETAIL,
     "core.views.sponsors": EDITORIAL_DETAIL,
     "core.views.tour": EDITORIAL_DETAIL,

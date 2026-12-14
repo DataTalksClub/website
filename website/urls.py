@@ -315,6 +315,13 @@ urlpatterns = [
     path("faq/<slug:course_slug>.html", review_views.faq_course, name="faq-course"),
     path("faq/<slug:course_slug>/", review_views.faq_course, name="faq-course-slash"),
     path("slack", review_views.slack, name="slack"),
+    path("welcome", review_views.welcome, name="welcome"),
+    path(
+        "welcome/",
+        public_views.permanent_public_redirect,
+        {"target": "/welcome"},
+        name="welcome-slash-redirect",
+    ),
     path("joinslack", public_views.permanent_public_redirect, {"target": "/slack"}),
     path("slack.html", public_views.permanent_public_redirect, {"target": "/slack"}),
     path("slack.html**", public_views.permanent_public_redirect, {"target": "/slack"}),

@@ -10,6 +10,8 @@ Thanks for confirming your email. {{ result_message }}
 {% if result_url %}
 [{{ result_label }}]({{ result_url }})
 {% endif %}
+New to DataTalks.Club? [Read the community rules]({{ site_url }}/welcome) and see how to show that you're a member.
+
 {% if slack_request %}Your Slack request. The button below opens your request page on our
 website. There you can see its status and ask a member who knows you to
 vouch for you or submit a LinkedIn post for review.

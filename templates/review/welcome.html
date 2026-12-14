@@ -1,0 +1,91 @@
+{% extends "core/content_page.html" %}
+{% comment %}
+  /welcome: where a newly confirmed member lands (the profile step after an
+  account's email confirmation sends them here when no other destination is
+  waiting) and what the signup follow-up emails link to (intake 10fa7906).
+
+  One goal: start as a member in good standing.  One primary action, Join
+  DataTalks.Club Slack (/community/slack/, which sends each person to the
+  right state: the join form, their request, or the workspace).  The rules
+  chapter is the shared review/_community_rules.html, the same cards /slack
+  draws, so no rule is written twice; the membership chapter gives copy-ready
+  lines for a website, a GitHub profile README and LinkedIn.  The page is the
+  same for every visitor: no account data, cacheable like /slack.
+{% endcomment %}
+
+{% block document_title %}
+  {{ seo_title }}
+{% endblock %}
+
+{% block metadata %}
+  {{ block.super }}
+  <meta name="description" content="{{ seo_description }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="DataTalks.Club">
+  <meta property="og:title" content="{{ seo_title }}">
+  <meta property="og:description" content="{{ seo_description }}">
+  <meta property="og:url" content="{{ canonical_url }}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:site" content="@DataTalksClub">
+{% endblock %}
+
+{% block page_header %}
+  <h1>Welcome to DataTalks.Club</h1>
+  <p class="landing-lede">{{ seo_description }}</p>
+  <div class="landing-hero-actions">
+    {% include "core/_button.html" with href=slack_url label="Join DataTalks.Club Slack" variant="primary" %}
+  </div>
+{% endblock %}
+
+{% block page_content %}
+  <section class="page-chapter" id="rules" aria-labelledby="welcome-rules-heading">
+    <div class="band-head">
+      <div>
+        <h2 id="welcome-rules-heading">Community rules</h2>
+        <p>The rules every member follows, in Slack and everywhere else we meet. They are the same rules as on <a href="{% url 'slack' %}#slack-rules-heading">our Slack page</a>.</p>
+      </div>
+    </div>
+    {% include "review/_community_rules.html" %}
+    <p class="band-more">
+      <a class="band-link" href="{% url 'docs-page' 'general/guidelines/' %}">Read the full community guidelines →</a>
+    </p>
+  </section>
+
+  <section class="page-chapter" id="member" aria-labelledby="welcome-member-heading">
+    <div class="band-head">
+      <div>
+        <h2 id="welcome-member-heading">Show that you're a member</h2>
+        <p>Put the community member badge on your own page or GitHub profile, and add a line to LinkedIn. It is entirely optional. Copy the snippet for the place you use.</p>
+      </div>
+    </div>
+    <div class="card-grid">
+      <article class="card" id="member-website">
+        <h3>Your website</h3>
+        <p>Paste this HTML where you list your communities. It shows the badge and links to DataTalks.Club.</p>
+        <p>
+          <img src="{{ badge_svg_url }}" width="280" height="80" alt="I'm learning at DataTalks.Club">
+        </p>
+        <div class="prose">
+          <pre><code class="language-html">&lt;a href="{{ badge_home_url }}"&gt;&lt;img src="{{ badge_svg_url }}" width="280" height="80" alt="I'm learning at DataTalks.Club"&gt;&lt;/a&gt;</code></pre>
+        </div>
+      </article>
+      <article class="card" id="member-github">
+        <h3>Your GitHub profile</h3>
+        <p>Paste this Markdown into your profile README, the repository named after your username.</p>
+        <div class="prose">
+          <pre><code class="language-markdown">[![I'm learning at DataTalks.Club]({{ badge_png_url }})]({{ badge_home_url }})</code></pre>
+        </div>
+      </article>
+      <article class="card" id="member-linkedin">
+        <h3>Your LinkedIn profile</h3>
+        <p>LinkedIn does not show images in your About section, so add this line there instead. Finished a course? Its certificate page adds the certificate to your LinkedIn profile.</p>
+        <div class="prose">
+          <pre><code class="language-plaintext">Member of the DataTalks.Club community: {{ badge_home_url }}</code></pre>
+        </div>
+      </article>
+    </div>
+    <p class="band-more">
+      <a class="band-link" href="{% url 'community-badge' %}">Badge files in SVG and PNG →</a>
+    </p>
+  </section>
+{% endblock %}

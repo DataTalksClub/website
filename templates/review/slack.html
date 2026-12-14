@@ -375,30 +375,7 @@
         <p>A few simple habits keep the workspace helpful and welcoming for everyone.</p>
       </div>
     </div>
-    <ul class="slack-benefits slack-rules">
-      <li class="card slack-benefit">
-        <h3>Be respectful and human</h3>
-        <p>We follow the Python Software Foundation Code of Conduct. No unsolicited cold DMs, spam, or AI bots posting on your behalf.</p>
-      </li>
-      <li class="card slack-benefit">
-        <h3>Ask in public channels</h3>
-        <p>Post your question once in the right channel so everyone benefits. Don't ask to ask, put code and errors in threads, and don't tag instructors.</p>
-      </li>
-      <li class="card slack-benefit">
-        <h3>Promote in the right place</h3>
-        <p>
-          Share relevant projects, articles and events in
-          <code class="mono-code">#shameless-promotion</code>,
-          <code class="mono-code">#shameless-social</code> or
-          <code class="mono-code">#events</code>, and post jobs in
-          <code class="mono-code">#jobs</code>.
-        </p>
-      </li>
-      <li class="card slack-benefit">
-        <h3>Protect the community</h3>
-        <p>Vouching is a trust signal: if a vouched-for member is confirmed to be a spammer, both accounts can be suspended.</p>
-      </li>
-    </ul>
+    {% include "review/_community_rules.html" %}
     <div class="slack-rules-links">
       <a class="band-link" href="{% url 'docs-page' 'general/guidelines/' %}">Read the full community guidelines →</a>
       <a class="band-link" href="{% url 'docs-page' 'general/guidelines/code-of-conduct/' %}">Code of conduct →</a>
