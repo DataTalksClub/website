@@ -1109,6 +1109,8 @@ _NON_PUBLIC_CACHE_MODELS = frozenset(
         # stream link writes events.event via launch_event, which invalidates
         # the events family on its own commit.
         "event_livestream.eventlivestream",
+        # Isolated rehearsal rows (no Event, no mail, no public listing).
+        "event_livestream.livestreamrehearsal",
     }
 )
 
