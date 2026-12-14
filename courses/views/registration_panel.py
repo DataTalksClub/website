@@ -776,11 +776,20 @@ def handle_registration_post(
         )
 
     if request.user.is_authenticated:
+        from accounts.services.newsletter_consent import STATE_OFF, newsletter_state
         from core.request_cache import current_memo
         from onboarding import entry as onboarding_entry
         from onboarding.services import member_state
 
-        state = member_state(request.user)
+        needs_newsletter_history = (
+            newsletter_state(request.user) == STATE_OFF
+            and request.user.newsletter_preference_changed_at is None
+        )
+        state = member_state(
+            request.user,
+            course_campaign=campaign.slug,
+            newsletter_offer=needs_newsletter_history,
+        )
         memo = current_memo()
         if (
             memo is not None
@@ -789,12 +798,17 @@ def handle_registration_post(
         ):
             email_norm = flow.normalized(request.user.email or "")
             memo.setdefault(f"courses.viewer_registrations:{request.user.pk}:{email_norm}", [])
-        if flow.existing_registration(campaign, user=request.user) is not None:
+        if (
+            state.has_campaign_registration
+            and flow.existing_registration(campaign, user=request.user) is not None
+        ):
             return _redirect(page_path)
         from accounts.signin_phases import timed
 
         with timed("form"):
-            fast_form = _fast_one_click_member_form(request.user, campaign)
+            fast_form = _fast_one_click_member_form(
+                request.user, campaign, request.POST, state=state
+            )
             member_form: CourseRegistrationForm | _FastOneClickMemberForm
             if fast_form is None:
                 member_form = _member_form(request, campaign, request.POST)
@@ -820,14 +834,18 @@ def handle_registration_post(
             # address) answers it once; one with both registers below.
             return _begin_onboarding(request, campaign, member_form, email=request.user.email)
 
+        referred_by = _pre_resolve_invite_referrer(request, campaign, request.user)
         flush_invalidations = _batch_learner_invalidation()
         with timed("save"):
             registration, created = flow.save_member_registration(
-                member_form, request=request, source=cross_sell.peek_link_source(request, campaign)
+                member_form,
+                request=request,
+                source=cross_sell.peek_link_source(request, campaign),
+                referred_by=referred_by,
             )
         response = _redirect(page_path)
         if created:
-            _apply_link_source(request, campaign, registration)
+            _apply_link_source(request, campaign, registration, invite_resolved=True)
             if registration.email_confirmed and not _registration_is_application(
                 campaign, registration
             ):
@@ -861,22 +879,45 @@ def handle_registration_post(
     return _redirect(page_path)
 
 
-class _FastOneClickMemberForm:
-    """Lightweight stand-in for a zero-input one-click ``CourseRegistrationForm``.
+_VALID_REGISTRATION_ROLES = frozenset(CourseRegistration.Role.values)
 
-    Skips building and deep-copying the 19-field Django ``ModelForm`` when a
-    signed-in member submits a one-click registration with no review fields,
-    no per-course questions, no next-cohort choice, and an existing newsletter
-    decision.
+
+def _checkbox_checked(data: Any, name: str) -> bool:
+    """Match ``django.forms.CheckboxInput.value_from_datadict``."""
+
+    value = data.get(name)
+    if isinstance(value, str):
+        value = value.lower()
+    return value not in ("false", "0", "", None, False)
+
+
+class _FastOneClickMemberForm:
+    """Lightweight stand-in for ``CourseRegistrationForm`` on common member POSTs.
+
+    Skips building and deep-copying the 19-field Django ``ModelForm`` (and its
+    redundant ``has_newsletter_decision`` / ``viewer_registrations`` reads) on
+    non-approval, non-question campaigns when the posted values are valid.
+    Invalid submissions fall back to ``CourseRegistrationForm`` so Django
+    renders the exact field errors.
     """
 
-    profile_review = False
-
-    def __init__(self, campaign: RegistrationCampaign, user: Any) -> None:
+    def __init__(
+        self,
+        campaign: RegistrationCampaign,
+        user: Any,
+        *,
+        profile_review: bool = False,
+        fields: dict[str, Any] | None = None,
+        cleaned_data: dict[str, Any] | None = None,
+    ) -> None:
         self.campaign = campaign
         self.user = user
-        self.fields: dict[str, Any] = {}
-        self.cleaned_data: dict[str, Any] = {"email": flow.normalized(user.email or "")}
+        self.profile_review = profile_review
+        self.fields: dict[str, Any] = dict(fields or {})
+        self.cleaned_data: dict[str, Any] = {
+            "email": flow.normalized(user.email or ""),
+            **(cleaned_data or {}),
+        }
         self.errors: dict[str, Any] = {}
         self.instance: CourseRegistration | None = None
 
@@ -892,6 +933,14 @@ class _FastOneClickMemberForm:
         registration.campaign = self.campaign
         registration.course = self.campaign.current_course
         apply_profile_to_registration(registration, self.user)
+        if self.profile_review:
+            for field_name in PROFILE_REVIEW_FIELDS:
+                if field_name in self.fields:
+                    setattr(registration, field_name, self.cleaned_data.get(field_name) or "")
+        if "accepted_newsletter" in self.fields:
+            registration.accepted_newsletter = bool(self.cleaned_data.get("accepted_newsletter"))
+        if "rollover" in self.fields:
+            registration.rollover = bool(self.cleaned_data.get("rollover"))
         registration.region = region_for_country(registration.country)
         registration.ukraine_region = ""
         registration.status = CourseRegistration.Status.APPROVED
@@ -901,32 +950,127 @@ class _FastOneClickMemberForm:
             if before_insert is not None:
                 before_insert(registration)
             registration.save()
-            save_registration_user_profile(self.user, registration, confirmed=False)
+            save_registration_user_profile(self.user, registration, confirmed=self.profile_review)
         return registration
 
 
 def _fast_one_click_member_form(
-    user: Any, campaign: RegistrationCampaign
+    user: Any,
+    campaign: RegistrationCampaign,
+    data: Any = None,
+    *,
+    state: Any = None,
 ) -> _FastOneClickMemberForm | None:
-    """Return a lightweight form when the member POST carries no editable fields."""
+    """Return a lightweight form when the member POST is valid without full ModelForm setup."""
 
-    from accounts.services.newsletter_consent import STATE_OFF, newsletter_state
+    from accounts.services.newsletter_consent import (
+        STATE_OFF,
+        UNDECIDED_REGISTRATION_CONSENT_REQUIRED,
+        newsletter_state,
+    )
+    from core.countries import region_for_country
     from courses.genmedia_policy import CAMPAIGN_SLUG
     from courses.registration_questions import campaign_registration_questions
+    from courses.services.self_paced import INTENTS
 
-    if campaign.current_course_id is None:
-        return None
     if campaign.slug == CAMPAIGN_SLUG or campaign_requires_approval(campaign):
         return None
     if not (user.email or "").strip():
         return None
-    if _member_profile_review(user):
-        return None
-    if newsletter_state(user) == STATE_OFF and user.newsletter_preference_changed_at is None:
+    if state is not None and state.has_campaign_registration:
+        # Stale-row reopen uses ``construct_instance`` on the full form.
         return None
     if campaign_registration_questions(campaign):
         return None
-    return _FastOneClickMemberForm(campaign, user)
+
+    fields: dict[str, Any] = {}
+    cleaned_data: dict[str, Any] = {}
+
+    if campaign.current_course_id is None:
+        if data is None:
+            return None
+        raw_intent = str(data.get("intent") or "").strip()
+        if raw_intent and raw_intent not in INTENTS:
+            return None
+        fields["rollover"] = True
+        fields["intent"] = True
+        cleaned_data["rollover"] = _checkbox_checked(data, "rollover")
+        cleaned_data["intent"] = raw_intent
+
+    if newsletter_state(user) == STATE_OFF and user.newsletter_preference_changed_at is None:
+        if state is None or state.asks_newsletter is None:
+            return None
+        if state.asks_newsletter:
+            if data is None:
+                return None
+            accepted = _checkbox_checked(data, "accepted_newsletter")
+            if UNDECIDED_REGISTRATION_CONSENT_REQUIRED and not accepted:
+                return None
+            fields["accepted_newsletter"] = True
+            cleaned_data["accepted_newsletter"] = accepted
+
+    profile_review = _member_profile_review(user)
+    if profile_review:
+        if data is None:
+            return None
+        name = str(data.get("name") or "").strip()
+        country = str(data.get("country") or "").strip()
+        role = str(data.get("role") or "").strip()
+        if not name or len(name) > 255:
+            return None
+        if not country or not region_for_country(country):
+            return None
+        if role not in _VALID_REGISTRATION_ROLES:
+            return None
+        for field_name, value in (("name", name), ("country", country), ("role", role)):
+            fields[field_name] = True
+            cleaned_data[field_name] = value
+
+    return _FastOneClickMemberForm(
+        campaign,
+        user,
+        profile_review=profile_review,
+        fields=fields,
+        cleaned_data=cleaned_data,
+    )
+
+
+def _pre_resolve_invite_referrer(
+    request: HttpRequest, campaign: RegistrationCampaign, user: Any
+) -> CourseRegistration | None:
+    """Resolve a remembered ``?ref=`` inviter before the first write (standby)."""
+
+    import time
+
+    from courses.services.invite_links import (
+        ATTRIBUTION_WINDOW,
+        _eligible_registrations,
+        remembered_invite,
+    )
+
+    entry = remembered_invite(request, campaign)
+    if not isinstance(entry, dict):
+        return None
+    try:
+        inviter_id = int(entry["registration"])
+        visited_at = int(entry["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if time.time() - visited_at > ATTRIBUTION_WINDOW.total_seconds():
+        return None
+    inviter = (
+        _eligible_registrations(campaign)
+        .filter(pk=inviter_id)
+        .only("pk", "user_id", "email_normalized")
+        .first()
+    )
+    if inviter is None:
+        return None
+    if inviter.user_id is not None and inviter.user_id == getattr(user, "pk", None):
+        return None
+    if inviter.email_normalized == flow.normalized(getattr(user, "email", "") or ""):
+        return None
+    return inviter
 
 
 def _batch_learner_invalidation():
@@ -979,11 +1123,23 @@ def _begin_onboarding(request, campaign, form, *, email: str) -> HttpResponse:
     )
 
 
-def _apply_link_source(request, campaign, registration) -> None:
+def _apply_link_source(request, campaign, registration, *, invite_resolved: bool = False) -> None:
     link_source = cross_sell.pop_link_source(request, campaign)
     if link_source and registration.source != link_source:
         registration.source = link_source
         registration.save(update_fields=["source"])
+    if invite_resolved:
+        # The inviter was already resolved before the registration INSERT; only
+        # consume the session entry here without re-querying the primary.
+        from courses.services.invite_links import SESSION_KEY as INVITE_SESSION_KEY
+
+        remembered = request.session.get(INVITE_SESSION_KEY)
+        key = str(campaign.pk)
+        if isinstance(remembered, dict) and key in remembered:
+            updated = dict(remembered)
+            updated.pop(key, None)
+            request.session[INVITE_SESSION_KEY] = updated
+        return
     # A personal invite link (?ref=) seen earlier in this session credits its
     # inviter (courses.services.invite_links).
     attribute_invite_referrer(request, registration)

@@ -545,6 +545,23 @@ class RegistrationGetPostCostTests(TransactionTestCase):
             slug="solo-cost", title="Solo Cost", is_active=True
         )
         self.solo_action = reverse("registration_campaign", args=[self.solo.slug])
+        other_family = Course.objects.create(
+            slug="other-cost-zoomcamp", title="Other Cost Zoomcamp"
+        )
+        self.other_cohort = Cohort.objects.create(
+            course=other_family,
+            slug="other-cost-zoomcamp-2026",
+            title="Other Cost Zoomcamp 2026",
+            description="x",
+            year=2026,
+            start_date=timezone.localdate() - timedelta(days=30),
+        )
+        self.other_campaign = RegistrationCampaign.objects.create(
+            slug="other-cost-zoomcamp",
+            title="Other Cost Zoomcamp",
+            current_course=self.other_cohort,
+            is_active=True,
+        )
 
     def _member(self, email: str) -> User:
         account = User.objects.create_user(
@@ -849,3 +866,274 @@ class RegistrationGetPostCostTests(TransactionTestCase):
         second, routed, _ = self._measure(lambda: client.get(url))
         self.assertEqual(second.status_code, 301)
         self.assertEqual(_real(routed.primary), [], routed.describe())
+
+    def _prior_other_registration(
+        self, account: User, *, accepted_newsletter: bool = False
+    ) -> CourseRegistration:
+        return CourseRegistration.objects.create(
+            campaign=self.other_campaign,
+            course=self.other_cohort,
+            user=account,
+            email=account.email,
+            email_normalized=account.email.lower(),
+            email_confirmed=True,
+            accepted_newsletter=accepted_newsletter,
+        )
+
+    def _confirm_email(self, email: str) -> None:
+        EmailVerification.objects.get_or_create(
+            email_normalized=email.lower(),
+            defaults={
+                "confirmed_at": timezone.now() - timedelta(days=1),
+                "confirmed_by": EmailVerification.Method.BACKFILL,
+            },
+        )
+
+    def test_confirmed_member_with_prior_registrations_stays_within_budget(self) -> None:
+        warm = Client()
+        warm_account = self._member("warm-prior-dbp@example.com")
+        self._confirm_email(warm_account.email)
+        warm.force_login(warm_account)
+        self._measure(lambda: warm.post(self.action, {"page": self.page}))
+        event_schema_version()
+
+        account = self._member("prior-dbp@example.com")
+        self._confirm_email(account.email)
+        self._prior_other_registration(account)
+        client = Client()
+        client.force_login(account)
+        response, routed, calls = self._measure(
+            lambda: client.post(self.action, {"page": self.page})
+        )
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        standby = self._standby(routed)
+        self.assertLessEqual(len(primary), 2, routed.describe())
+        self.assertLessEqual(len(primary) + len(standby), 5, routed.describe())
+        self.assertEqual(
+            calls.calls,
+            ["default.get_many", "default.delete_many", "default.set_many"],
+            calls,
+        )
+        all_sql = [*standby, *primary]
+        self.assertFalse(
+            [s for s in all_sql if s.startswith('SELECT "courses_courseregistration"')],
+            routed.describe(),
+        )
+        self.assertFalse(
+            [
+                s
+                for s in all_sql
+                if '"events_eventregistration"' in s and 'FROM "accounts_user"' not in s
+            ],
+            routed.describe(),
+        )
+        reg = CourseRegistration.objects.get(user=account, campaign__slug="cost-zoomcamp")
+        self.assertTrue(reg.email_confirmed)
+
+    def test_confirmed_member_self_paced_post_batches_enrollment_within_budget(self) -> None:
+        warm = Client()
+        warm_account = self._member("warm-sp-dbp@example.com")
+        self._confirm_email(warm_account.email)
+        warm.force_login(warm_account)
+        self._measure(
+            lambda: warm.post(
+                self.solo_action,
+                {"page": self.solo_action, "rollover": "on", "intent": "self_paced"},
+            )
+        )
+        event_schema_version()
+
+        account = self._member("sp-dbp@example.com")
+        self._confirm_email(account.email)
+        self._prior_other_registration(account)
+        client = Client()
+        client.force_login(account)
+        response, routed, calls = self._measure(
+            lambda: client.post(
+                self.solo_action,
+                {"page": self.solo_action, "rollover": "on", "intent": "self_paced"},
+            )
+        )
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        standby = self._standby(routed)
+        # PostgreSQL coalesces the self-paced Enrollment INSERT into the
+        # JobIntent WITH CTE (2 primary / 5 total); SQLite runs them separately.
+        expected_primary = 2 if connection.vendor == "postgresql" else 3
+        expected_total = 5 if connection.vendor == "postgresql" else 6
+        self.assertLessEqual(len(primary), expected_primary, routed.describe())
+        self.assertLessEqual(len(primary) + len(standby), expected_total, routed.describe())
+        self.assertEqual(
+            calls.calls,
+            ["default.get_many", "default.delete_many", "default.set_many"],
+            calls,
+        )
+        self.assertTrue(Enrollment.objects.filter(student=account, course=self.self_paced).exists())
+        reg = CourseRegistration.objects.get(user=account, campaign=self.solo)
+        self.assertIsNone(reg.course_id)
+        self.assertTrue(reg.rollover)
+        self.assertTrue(reg.email_confirmed)
+
+    def test_confirmed_member_undecided_newsletter_avoids_event_registration_query(self) -> None:
+        from allauth.socialaccount.models import SocialAccount
+        from community_base.mail.models import EmailDelivery
+
+        from accounts.services.newsletter_consent import CONFIRM_MAIL_HANDLER
+
+        warm = Client()
+        warm_account = self._member("warm-nl-dbp@example.com")
+        self._confirm_email(warm_account.email)
+        warm.force_login(warm_account)
+        self._measure(lambda: warm.post(self.action, {"page": self.page}))
+        event_schema_version()
+
+        # Member with newsletter_subscribed=False who already ticked it on a prior course.
+        decided = self._member("nl-decided-dbp@example.com")
+        decided.newsletter_subscribed = False
+        decided.save(update_fields=["newsletter_subscribed"])
+        self._confirm_email(decided.email)
+        self._prior_other_registration(decided, accepted_newsletter=True)
+        c1 = Client()
+        c1.force_login(decided)
+        resp1, routed1, calls1 = self._measure(lambda: c1.post(self.action, {"page": self.page}))
+        self.assertEqual(resp1.status_code, 302)
+        self.assertLessEqual(len(_real(routed1.primary)), 2, routed1.describe())
+        self.assertLessEqual(
+            len(_real(routed1.primary)) + len(self._standby(routed1)), 5, routed1.describe()
+        )
+        self.assertLessEqual(calls1.total, 3, calls1)
+        self.assertFalse(
+            [
+                s
+                for s in (*self._standby(routed1), *routed1.primary)
+                if '"events_eventregistration"' in s and 'FROM "accounts_user"' not in s
+            ],
+            routed1.describe(),
+        )
+
+        # Social confirmed member with no newsletter decision ticking the box:
+        # newsletter-confirm mail is deferred to a durable job (no inline EmailDelivery).
+        social_member = self._member("nl-social-dbp@example.com")
+        social_member.newsletter_subscribed = False
+        social_member.save(update_fields=["newsletter_subscribed"])
+        SocialAccount.objects.create(user=social_member, provider="google", uid="nl-social-dbp")
+        self._confirm_email(social_member.email)
+        self._prior_other_registration(social_member, accepted_newsletter=False)
+        c2 = Client()
+        c2.force_login(social_member)
+        resp2, routed2, calls2 = self._measure(
+            lambda: c2.post(self.action, {"page": self.page, "accepted_newsletter": "on"})
+        )
+        self.assertEqual(resp2.status_code, 302)
+        self.assertLessEqual(calls2.total, 3, calls2)
+        self.assertFalse(
+            [
+                s
+                for s in (*self._standby(routed2), *routed2.primary)
+                if '"cb_mail_emaildelivery"' in s
+            ],
+            routed2.describe(),
+        )
+        self.assertFalse(EmailDelivery.objects.exists())
+        self.assertTrue(
+            JobIntent.objects.filter(
+                handler=CONFIRM_MAIL_HANDLER, payload={"user_id": social_member.pk}
+            ).exists()
+        )
+
+    def test_confirmed_member_with_invite_referrer_stamps_referrer_in_insert(self) -> None:
+        import time
+
+        from courses.services import invite_links
+
+        inviter = self._member("inviter-dbp@example.com")
+        self._confirm_email(inviter.email)
+        inviter_client = Client()
+        inviter_client.force_login(inviter)
+        self._measure(lambda: inviter_client.post(self.action, {"page": self.page}))
+        event_schema_version()
+        inviter_reg = CourseRegistration.objects.get(user=inviter, campaign__slug="cost-zoomcamp")
+
+        invitee = self._member("invitee-dbp@example.com")
+        self._confirm_email(invitee.email)
+        self._prior_other_registration(invitee)
+        client = Client()
+        client.force_login(invitee)
+        campaign = RegistrationCampaign.objects.get(slug="cost-zoomcamp")
+        session = client.session
+        session[invite_links.SESSION_KEY] = {
+            str(campaign.pk): {"registration": inviter_reg.pk, "at": int(time.time())}
+        }
+        session.save()
+
+        response, routed, calls = self._measure(
+            lambda: client.post(self.action, {"page": self.page})
+        )
+        self.assertEqual(response.status_code, 302)
+        primary = _real(routed.primary)
+        self.assertFalse(
+            [s for s in primary if s.startswith('UPDATE "courses_courseregistration"')],
+            routed.describe(),
+        )
+        self.assertLessEqual(calls.total, 3, calls)
+        reg = CourseRegistration.objects.get(user=invitee, campaign=campaign)
+        self.assertEqual(reg.referred_by_id, inviter_reg.pk)
+        self.assertNotIn(str(campaign.pk), client.session.get(invite_links.SESSION_KEY, {}))
+
+    def test_redirect_to_onboarding_member_avoids_redundant_queries(self) -> None:
+        from onboarding.entry import SESSION_CARRY
+
+        warm = Client()
+        warm_account = self._member("warm-onb-dbp@example.com")
+        self._confirm_email(warm_account.email)
+        warm.force_login(warm_account)
+        self._measure(lambda: warm.post(self.action, {"page": self.page}))
+
+        account = User.objects.create_user(
+            username="onb-dbp@example.com",
+            email="onb-dbp@example.com",
+            password="pw",
+            newsletter_subscribed=False,
+        )
+        EmailAddress.objects.create(user=account, email=account.email, verified=True, primary=True)
+        LearnerProfile.objects.create(
+            user=account,
+            certificate_name="Onb Member",
+            country="Canada",
+            region="North America",
+            registration_role=CourseRegistration.Role.DATA_SCIENTIST,
+            profile_confirmed_at=timezone.now() - timedelta(days=1),
+            about_me="",
+        )
+        self._prior_other_registration(account, accepted_newsletter=False)
+        client = Client()
+        client.force_login(account)
+        response, routed, calls = self._measure(
+            lambda: client.post(self.action, {"page": self.page, "accepted_newsletter": "on"})
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/onboarding/course/")
+        primary = _real(routed.primary)
+        standby = self._standby(routed)
+        self.assertEqual(len(primary), 1, routed.describe())
+        self.assertLessEqual(len(primary) + len(standby), 4, routed.describe())
+        self.assertLessEqual(calls.total, 1, calls)
+        all_sql = [*standby, *primary]
+        self.assertFalse(
+            [s for s in all_sql if s.startswith('SELECT "courses_courseregistration"')],
+            routed.describe(),
+        )
+        self.assertFalse(
+            [
+                s
+                for s in all_sql
+                if '"events_eventregistration"' in s and 'FROM "accounts_user"' not in s
+            ],
+            routed.describe(),
+        )
+        carried = (client.session.get(SESSION_CARRY) or {}).get("course")
+        self.assertIsNotNone(carried)
+        assert carried is not None
+        self.assertEqual(carried["context"]["campaign"], "cost-zoomcamp")
+        self.assertIs(carried["newsletter"], True)

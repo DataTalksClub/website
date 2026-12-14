@@ -317,6 +317,9 @@ class _PendingJobIntent:
 _job_intent_batch: ContextVar[list[_PendingJobIntent] | None] = ContextVar(
     "courses.registration_flow.job_intent_batch", default=None
 )
+_batched_self_paced_enrollment: ContextVar[list[tuple[int, int]] | None] = ContextVar(
+    "courses.registration_flow.batched_self_paced_enrollment", default=None
+)
 
 
 @contextmanager
@@ -326,6 +329,8 @@ def batch_job_intents() -> Iterator[None]:
     Must wrap work inside an active ``transaction.atomic()`` block.  Nested
     calls share the outer batch so the single multi-row ``INSERT ... ON
     CONFLICT DO NOTHING RETURNING`` runs right before the outer block exits.
+    Any self-paced ``Enrollment`` queued via :func:`_queue_batched_enrollment`
+    rides in a ``WITH`` CTE on PostgreSQL so both land in one primary round trip.
     """
 
     existing = _job_intent_batch.get()
@@ -333,30 +338,92 @@ def batch_job_intents() -> Iterator[None]:
         yield
         return
     batch: list[_PendingJobIntent] = []
+    enrollments: list[tuple[int, int]] = []
     token = _job_intent_batch.set(batch)
+    enr_token = _batched_self_paced_enrollment.set(enrollments)
     try:
         yield
-        if batch:
-            _flush_job_intent_batch(batch)
+        if batch or enrollments:
+            _flush_job_intent_batch(batch, enrollments=enrollments)
     finally:
         _job_intent_batch.reset(token)
+        _batched_self_paced_enrollment.reset(enr_token)
 
 
-def _flush_job_intent_batch(batch: list[_PendingJobIntent], *, using: str = "default") -> None:
+def _queue_batched_enrollment(student_id: int, course_id: int) -> bool:
+    """Queue an idempotent ``Enrollment`` INSERT into the active ``batch_job_intents``."""
+
+    enrollments = _batched_self_paced_enrollment.get()
+    if enrollments is None:
+        return False
+    pair = (student_id, course_id)
+    if pair not in enrollments:
+        enrollments.append(pair)
+    return True
+
+
+def _enrollment_insert_sql(
+    enrollments: list[tuple[int, int]], *, using: str
+) -> tuple[str, tuple[Any, ...]]:
+    from django.db.models.constants import OnConflict
+    from django.db.models.sql import InsertQuery
+
+    from courses.models.cohort import Enrollment
+
+    now = timezone.now()
+    rows: list[Any] = [
+        Enrollment(student_id=student_id, course_id=course_id, enrollment_date=now)
+        for student_id, course_id in enrollments
+    ]
+    fields = [
+        field
+        for field in Enrollment._meta.concrete_fields
+        if not getattr(field, "generated", False) and field is not Enrollment._meta.pk
+    ]
+    query = InsertQuery(Enrollment, on_conflict=OnConflict.IGNORE)
+    query.insert_values(fields, rows)
+    ((sql, params),) = query.get_compiler(using=using).as_sql()
+    return sql, tuple(params)
+
+
+def _flush_job_intent_batch(
+    batch: list[_PendingJobIntent],
+    *,
+    using: str = "default",
+    enrollments: list[tuple[int, int]] | None = None,
+) -> None:
     from community_base.jobs.dispatch import DispatchConflict, _best_effort_submit
     from community_base.jobs.models import JobIntent
     from django.db import connections
     from django.db.models.constants import OnConflict
     from django.db.models.sql import InsertQuery
 
+    from accounts.session_store import combined_cycle_write
+
+    connection = connections[using]
+    enr_list = list(enrollments or ())
+    if not batch:
+        if enr_list:
+            enr_sql, enr_params = _enrollment_insert_sql(enr_list, using=using)
+            with connection.cursor() as cursor:
+                cursor.execute(enr_sql, enr_params)
+        return
+
     intents = [item.intent for item in batch]
     query = InsertQuery(JobIntent, on_conflict=OnConflict.IGNORE)
     query.insert_values(JobIntent._meta.concrete_fields, intents)
-    connection = connections[using]
     ((sql, params),) = query.get_compiler(using=using).as_sql()
     pk_col = connection.ops.quote_name(JobIntent._meta.pk.column)
     key_col = connection.ops.quote_name(JobIntent._meta.get_field("key_hash").column)
     sql = f"{sql} RETURNING {pk_col}, {key_col}"
+    if enr_list:
+        enr_sql, enr_params = _enrollment_insert_sql(enr_list, using=using)
+        if combined_cycle_write(using):
+            sql = f"WITH enrolled AS ({enr_sql}) {sql}"
+            params = (*enr_params, *params)
+        else:
+            with connection.cursor() as cursor:
+                cursor.execute(enr_sql, enr_params)
     with connection.cursor() as cursor:
         cursor.execute(sql, params)
         returned_keys = {row[1] for row in cursor.fetchall()}
@@ -558,6 +625,50 @@ _COHORT_SIGNUP_EVENTS_CACHE: MonotonicTTLCache[tuple[object, ...], bool] = Monot
     ttl_seconds=60.0,
     invalidated_by_labels=frozenset({"event_registrants.cohortsignupevents"}),
 )
+_SELF_PACED_COHORT_CACHE: MonotonicTTLCache[tuple[object, ...], int | None] = MonotonicTTLCache(
+    ttl_seconds=60.0,
+    invalidated_by_labels=frozenset(
+        {"courses.registrationcampaign", "courses.cohort", "courses.course"}
+    ),
+)
+
+
+def _warm_self_paced_cohort_id(campaign: RegistrationCampaign) -> int | None:
+    """Resolve the self-paced cohort id for a next-cohort campaign before writes."""
+
+    if campaign is None or campaign.current_course_id is not None:
+        return None
+    memo = current_memo()
+    memo_key = ("courses.self_paced_cohort_id", campaign.pk)
+    if memo is not None and memo_key in memo:
+        return memo[memo_key]  # type: ignore[no-any-return]
+
+    def _compute() -> int | None:
+        from courses.services import self_paced
+
+        cohort = self_paced.family_self_paced_cohort(self_paced.campaign_family(campaign))
+        return int(cohort.pk) if cohort is not None else None
+
+    cohort_id = _SELF_PACED_COHORT_CACHE.get_or_compute((campaign.pk, _savepoint_scope()), _compute)
+    if memo is not None:
+        memo[memo_key] = cohort_id
+    return cohort_id
+
+
+def _campaign_registration_known_absent(campaign: RegistrationCampaign, user: Any) -> bool:
+    """Whether a pre-write ``member_state`` already proved ``user`` has no row on ``campaign``."""
+
+    from core.db_router import request_has_written
+    from onboarding.services import _MEMBER_STATE_ATTR, MemberState
+
+    if user is None or not getattr(user, "is_authenticated", False) or request_has_written():
+        return False
+    state = getattr(user, _MEMBER_STATE_ATTR, None)
+    return (
+        isinstance(state, MemberState)
+        and state.course_campaign == campaign.slug
+        and not state.has_campaign_registration
+    )
 
 
 def _savepoint_scope() -> tuple[str, ...]:
@@ -590,7 +701,9 @@ def _warm_cohort_signup_events(cohort_id: Any) -> bool:
     return has_events
 
 
-def save_member_registration(form, request=None, *, source: str = ""):
+def save_member_registration(
+    form, request=None, *, source: str = "", referred_by: CourseRegistration | None = None
+):
     """Save a signed-in member's valid form; return ``(registration, created)``.
 
     A repeat submit (double click, back button) finds the registration the
@@ -598,14 +711,18 @@ def save_member_registration(form, request=None, *, source: str = ""):
     unconfirmed until a confirmation link for its address is clicked (t4344u)
     -- once: an address confirmed before registers confirmed at once, and one
     with a confirmation email already out waits on that email (intake
-    196ce58e).  ``source`` (a cross-sell link's) rides in the INSERT too
-    (intake 86f46b12).
+    196ce58e).  ``source`` (a cross-sell link's) and ``referred_by`` (a
+    remembered personal invite) ride in the INSERT too (intakes 86f46b12,
+    fdc1e170).
     """
 
     from courses.services import email_verification, self_paced
 
     user = form.user
-    previous = existing_registration(form.campaign, user=user, include_stale=True)
+    if _campaign_registration_known_absent(form.campaign, user):
+        previous = None
+    else:
+        previous = existing_registration(form.campaign, user=user, include_stale=True)
     stale = self_paced.is_stale_registration(previous, form.campaign)
     if previous is not None and not stale:
         return previous, False
@@ -616,6 +733,9 @@ def save_member_registration(form, request=None, *, source: str = ""):
         # miss) before entering the transaction so the confirmed-signup check
         # inside the transaction never hits the primary.
         _warm_cohort_signup_events(form.campaign.current_course_id)
+    self_paced_cohort_id: int | None = None
+    if form.campaign.current_course_id is None and intent == self_paced.INTENT_SELF_PACED:
+        self_paced_cohort_id = _warm_self_paced_cohort_id(form.campaign)
     try:
         with transaction.atomic():
             with batch_job_intents():
@@ -638,12 +758,26 @@ def save_member_registration(form, request=None, *, source: str = ""):
                 # than a separate UPDATE (intake 488a5ac3); a confirmed address
                 # rides along the same way instead of a follow-up UPDATE.
                 confirmed = decision == email_verification.CONFIRMED
-                registration = form.save(
-                    before_insert=partial(
-                        _before_member_insert, source=source, confirmed=confirmed, now=now
+                with count_mark_deferred():
+                    registration = form.save(
+                        before_insert=partial(
+                            _before_member_insert,
+                            source=source,
+                            referred_by=referred_by,
+                            confirmed=confirmed,
+                            now=now,
+                        )
                     )
-                )
-                self_paced.apply_intent(registration, intent)
+                if (
+                    registration.course_id is None
+                    and intent == self_paced.INTENT_SELF_PACED
+                    and self_paced_cohort_id is not None
+                    and user is not None
+                    and getattr(user, "pk", None) is not None
+                ):
+                    _queue_batched_enrollment(int(user.pk), self_paced_cohort_id)
+                else:
+                    self_paced.apply_intent(registration, intent)
                 if decision == email_verification.CONFIRMED:
                     after_registration_created(registration, confirmed=True, generation=generation)
                     confirm_at_once(registration, now)
@@ -699,7 +833,12 @@ def confirm_at_once(registration, now) -> None:
 
 
 def _before_member_insert(
-    registration, *, source: str = "", confirmed: bool = False, now=None
+    registration,
+    *,
+    source: str = "",
+    referred_by: CourseRegistration | None = None,
+    confirmed: bool = False,
+    now=None,
 ) -> None:
     from courses.registration_confirmation import issue_confirmation_token
 
@@ -714,6 +853,8 @@ def _before_member_insert(
         registration.email_confirmation_confirmed_at = now or timezone.now()
     if source:
         registration.source = source
+    if referred_by is not None and registration.referred_by_id is None:
+        registration.referred_by = referred_by
 
 
 def save_registration_form(form):
@@ -773,6 +914,7 @@ def _member_newsletter_opt_in(user) -> None:
         subscribe=True,
         source=COURSE_REGISTRATION_SOURCE,
         already_confirmed=_verified_address_prewrite(user),
+        defer_confirmation_mail=True,
     )
 
 
