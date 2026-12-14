@@ -1710,7 +1710,7 @@ catalogue-backed skeleton remains.
 | **Staging** | An operator-pulled export of the backend's session signups under `~/prod/dtc-data/academy-signups/` (outside the repository; never copied into a worktree): a JSON array or JSON Lines, or the full `aws dynamodb scan` of the table that §24a reads (typed values are flattened; only `sk = SOURCE#layoff_proof` items are read). Per row only `email`, `sessions`, the confirmation (`confirmed` / `status` / `confirmed_at`), `unsubscribed`, `is_test`, `name`, `created_at`, `consent_version` and `academy_optin` are read; an unconfirmed, unsubscribed or test row is skipped. The backend is the `academy-signup-api` Lambda over the DynamoDB table `academy-signups` (eu-west-1, AWS profile `main`); session signups are the items with `sk = SOURCE#layoff_proof`, and the script's docstring holds the read-only `aws dynamodb scan` that exports them. Pulled 2026-11-25: `academy-signups-2026-11-25.json` (109 items: 75 confirmed real signups exported; 27 unconfirmed, 6 test, 1 without a session choice left out) |
 | **Script** | `scripts/prod/import_academy_sessions.py` |
 | **Writes** | (1) Events: each session of the synced sessions page (`academy/sessions.md`) is matched to the one event linked to the series at its position, else the one event titled `"<series name> #<n>:…"` (none or several → `unresolved_sessions`, never guessed); the event joins the `EventSeries` whose slug is the page's `calendar_slug` at that position (what `/academy/sessions/` and `/academy/` link by), and through `events.admin_services.update_event` gets `platform="zoom"`, the session's Zoom meeting as `zoom_join_url` and its materials without the legacy "Event link" to `/academy/sessions/`. (2) With `--signups`: one confirmed native `community_base.events.EventRegistration` per confirmed signup and chosen **upcoming** session, linked to the account holding the address if any, with `privacy_notice_version` `academy:<consent version>`, the signup time, `newsletter_consent` empty and `acquisition_metadata` `{source: academy-sessions, academy_session, academy_optin, academy_consent_version}` |
-| **Does not read or write** | The backend's track, status, years, location, Bildungsgutschein interest, free text and campaign fields (they stay in the backend). It sends no mail: no confirmation, no verification, and the site's event reminders skip these seats (`acquisition_metadata.source` `academy-sessions` is in `event_registrants.registrant_mail.IMPORTED_SOURCES`), because the Academy Lambda's own EventBridge rule `academy-signup-api-session-reminders` (every 10 minutes) still sends their 24h and 1h reminders. An address already registered for the event is left as it is |
+| **Does not read or write** | The backend's track, status, years, location, Bildungsgutschein interest, free text and campaign fields are preserved in the restricted archive (§24a). The import sends no mail. The site's event reminders skip these seats (`acquisition_metadata.source` `academy-sessions` is in `event_registrants.registrant_mail.IMPORTED_SOURCES`), because the Academy Lambda's own EventBridge rule `academy-signup-api-session-reminders` (every 10 minutes) sends their 24h and 1h reminders. An address already registered for the event is left as it is |
 | **Idempotency** | Safe. Dry run by default (computed in a rolled-back transaction); `--apply` writes. A second `--apply` reports every event `unchanged` and every seat `already_present`. The report is counts, session ids and public event ids only |
 | **Bootstrap** | **No.** It reconciles against the synced Academy pages (step 4's editorial sync) and the events (step 5); it belongs to step 6 |
 
@@ -1732,12 +1732,12 @@ other step-6 importers.
 | | |
 | --- | --- |
 | **Upstream** | The same retired Academy signup backend (`academy-signup-api` Lambda over the DynamoDB table `academy-signups`, eu-west-1, AWS profile `main`). Until December 2026 the waitlist, "send me the syllabus" and QR recording forms posted there; they post to the site now (`academy.signups`, `_docs/runbooks/academy.md` "Forms") |
-| **Staging** | An operator-pulled scan of every `SIGNUP#` item under `~/prod/dtc-data/academy-signups/` (outside the repository): the raw `aws dynamodb scan` output (typed values are flattened by the script), a JSON array or JSON Lines. The script's docstring holds the read-only scan. Pull it **after** the release that moves the forms is live, so no backend signup is left behind. The 2026-11-25 export holds only the session registrations (§24) and moves nothing here |
-| **Script** | `scripts/prod/import_academy_signups.py` |
-| **Writes** | `academy.AcademySignup` rows (`origin = academy-backend`), confirmed, one per request: `TRACK#<program>` → waitlist (name, payment plan, answers, attribution, consent version), `SOURCE#syllabus-<program>` → syllabus (PDF language), `SOURCE#layoff_proof` → one recording row per session in `qr_sessions`. Its `sessions` are event seats and stay with §24 (counted only) |
-| **Does not read or write** | Unconfirmed, unsubscribed and test items; programs or sessions the synced Academy no longer publishes; page-view counters and the stored PDFs. It sends no mail. A request already present is left alone, except that an unconfirmed one is marked confirmed when the backend had confirmed it |
-| **Idempotency** | Safe. Dry run by default (rolled-back transaction); `--apply` writes; a second `--apply` creates nothing. The report is counts only |
-| **Bootstrap** | **No.** It reads the synced Academy pages (step 4); it belongs to step 6, after §24 |
+| **Staging** | An unfiltered operator scan under `~/prod/dtc-data/academy-signups/` (outside the repository). Pull it after the Django forms are live, using the command in the importer docstring. The archive requires the complete raw, typed scan with matching `Count`, `ScannedCount` and item length |
+| **Scripts** | `scripts/prod/academy_backend_export.py` and `scripts/prod/import_academy_signups.py` |
+| **Writes** | The operator-only `academy_cutover.dynamodb_archive` schema holds the exact typed source items, including old page-view counters, published PDF bytes and session lead details. Native `academy.AcademySignup` rows (`origin = academy-backend`) contain waitlist requests, syllabus requests and one recording request per QR session, including historical timestamps, attribution, answers and test flags. Session seats move with §24 |
+| **Mail eligibility** | The import sends no mail. Unconfirmed and unsubscribed rows are imported without a confirmation. Newly imported test requests retain the test flag. A present website request keeps its existing data and can gain a valid upstream confirmation for the same request |
+| **Idempotency** | Dry run by default (rolled-back transactions). `--apply` writes. An archive replay reconciles the entire key set and typed contents. A native replay creates no duplicates. Reports contain counts only |
+| **Bootstrap** | **No.** It belongs to the one-time production cutover after a fresh website dump, S3 copy and test restore |
 
 ```
 uv run --frozen python scripts/prod/import_academy_signups.py \
@@ -1751,6 +1751,25 @@ uv run --frozen python scripts/prod/import_academy_signups.py \
 On production run it through `deploy/oneoff.sh run --input <scan>` with
 `--deployment-target website-production --allow-production-write website-production`
 and `--signups /oneoff/input/<scan>.json`.
+
+Run the archival import with a database operator's `psql -X` command for the
+website primary that reads stdin. The archive is restricted to database
+operators. Its `pk`, `sk` and `item` columns store JSON text to preserve every
+DynamoDB string, including escaped characters PostgreSQL JSONB cannot store.
+
+```sh
+uv run --frozen python scripts/prod/academy_backend_export.py \
+    --scan ~/prod/dtc-data/academy-signups/<scan>.json \
+    --psql-command "$ACADEMY_OPERATOR_PSQL" [--apply]
+```
+
+The website's normal erasure CLI does not have archive access. For an approved
+erasure, the database operator must also delete archived items whose `pk`
+equals `to_json('SIGNUP#' || lower(btrim(<bound email parameter>)))::text`.
+Verify zero matches for that key and report only counts in the restricted
+case. Apply the same erasure case to the retained DynamoDB source and handle
+the scan and backups under the restricted backup retention process. Do not
+replay an archive scan after erasures have been performed on its contents.
 
 ### 25 — Podcast episode pictures
 

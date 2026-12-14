@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Move the retired Academy signup backend's confirmed requests into the site.
+"""Move the retired Academy signup backend's requests into the site.
 
 Until December 2026 the Academy forms posted to a separate backend: the
 ``academy-signup-api`` AWS Lambda with the DynamoDB table ``academy-signups``
@@ -15,9 +15,7 @@ attribute values, which are flattened here), a JSON array of plain objects, or
 JSON Lines.  The read-only pull::
 
     aws --profile main --region eu-west-1 dynamodb scan \\
-        --table-name academy-signups \\
-        --filter-expression "begins_with(pk, :p)" \\
-        --expression-attribute-values '{":p":{"S":"SIGNUP#"}}' \\
+        --table-name academy-signups --consistent-read --output json \\
         > ~/prod/dtc-data/academy-signups/academy-signups-full-<date>.json
 
 What each item becomes, by its sort key ``sk``:
@@ -34,14 +32,11 @@ What each item becomes, by its sort key ``sk``:
                                 so they are only counted here
 
 An item without ``sk`` (the earlier flattened sessions export) is read as a
-``layoff_proof`` item.  Only confirmed items move -- ``confirmed`` true and not
-``unsubscribed`` -- because nothing but a confirmation email may ever go to an
-unconfirmed address and an unconfirmed backend token cannot be confirmed here.
-Test items (``is_test``), programs or sessions the synced Academy no longer
-publishes, and invalid addresses are skipped and counted.  A request already
-present here is left as it is, except that an unconfirmed one is marked
-confirmed when the backend had confirmed the same address for the same request.
-Nothing here sends mail.
+``layoff_proof`` item. Historical requests can name retired programs or sessions.
+Test requests retain their flag. Pending and unsubscribed requests are kept
+ineligible for mail, and their old confirmation tokens are never imported.
+A request already created by the website retains its live data, except that a
+valid upstream confirmation can verify the same request. Nothing here sends mail.
 
 Dry run by default: everything is computed in a transaction that is rolled
 back, and the report says what ``--apply`` would write.  Replaying is safe.
@@ -70,8 +65,6 @@ from scripts.prod.academy_backend_export import BackendExportError, read_items  
 from scripts.prod.target import add_target_arguments, configure_target  # noqa: E402
 
 SYNC_MODEL = "one-time"
-# Reconciles: it reads the synced Academy (programs, sessions) and writes rows
-# only for requests those still name.
 BOOTSTRAPS_EMPTY_DATABASE = False
 
 ORIGIN = "academy-backend"
@@ -107,19 +100,15 @@ def _instant(value: object) -> datetime | None:
 
 
 def _text(value: object, limit: int) -> str:
-    return value.strip()[:limit] if isinstance(value, str) else ""
+    return value.replace("\0", "").strip()[:limit] if isinstance(value, str) else ""
 
 
 def _attribution(item: dict[str, Any]) -> dict[str, Any]:
-    first = item.get("first_utm")
-    if not isinstance(first, dict):
-        first = {key: item[key] for key in UTM_KEYS if _text(item.get(key), 200)}
-    last = item.get("last_utm")
-    if not isinstance(last, dict):
-        last = {key: item[f"last_{key}"] for key in UTM_KEYS if _text(item.get(f"last_{key}"), 200)}
+    first = _utm(item, "first_utm", "")
+    last = _utm(item, "last_utm", "last_")
     held: dict[str, Any] = {
-        "first_utm": {key: _text(value, 200) for key, value in first.items() if key in UTM_KEYS},
-        "last_utm": {key: _text(value, 200) for key, value in last.items() if key in UTM_KEYS},
+        "first_utm": first,
+        "last_utm": last,
     }
     for key in ("referrer", "page", "source_tag"):
         value = _text(item.get(key), 200)
@@ -128,26 +117,35 @@ def _attribution(item: dict[str, Any]) -> dict[str, Any]:
     return held
 
 
+def _utm(item: dict[str, Any], snapshot_key: str, prefix: str) -> dict[str, str]:
+    # Older answer-only posts could clear the snapshot while leaving the
+    # individual campaign fields in DynamoDB.
+    snapshot = item.get(snapshot_key)
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    return {
+        key: value
+        for key in UTM_KEYS
+        if (value := _text(snapshot.get(key) or item.get(f"{prefix}{key}"), 200))
+    }
+
+
 # --- the run -----------------------------------------------------------------------
 
 
-def _requests(
-    item: dict[str, Any], programs: set[str], sessions: set[str], report: Counter
-) -> list[dict[str, str]]:
+def _requests(item: dict[str, Any], report: Counter) -> list[dict[str, str]]:
     """The site requests one backend item stands for."""
 
     sort_key = str(item.get("sk") or "SOURCE#layoff_proof")
     if sort_key.startswith("TRACK#"):
         program = sort_key.removeprefix("TRACK#")
-        if program not in programs:
-            report["skipped_unknown_program"] += 1
-            return []
+        if not program or len(program) > 80:
+            raise AcademySignupsImportError("invalid_program_key")
         return [{"kind": "waitlist", "program": program, "session": ""}]
     if sort_key.startswith("SOURCE#syllabus-"):
         program = sort_key.removeprefix("SOURCE#syllabus-")
-        if program not in programs:
-            report["skipped_unknown_program"] += 1
-            return []
+        if not program or len(program) > 80:
+            raise AcademySignupsImportError("invalid_program_key")
         return [{"kind": "syllabus", "program": program, "session": ""}]
     if sort_key == "SOURCE#layoff_proof":
         chosen = item.get("sessions") or []
@@ -156,12 +154,13 @@ def _requests(
         qr = item.get("qr_sessions") or []
         if isinstance(qr, str):
             qr = [qr]
-        out = []
-        for session in sorted({str(value) for value in qr}):
-            if session in sessions:
-                out.append({"kind": "recording", "program": "", "session": session})
-            else:
-                report["skipped_unknown_session"] += 1
+        if not isinstance(qr, list) or not all(isinstance(value, str) for value in qr):
+            raise AcademySignupsImportError("invalid_session_keys")
+        out = [
+            {"kind": "recording", "program": "", "session": session} for session in sorted(set(qr))
+        ]
+        if any(not entry["session"] or len(entry["session"]) > 40 for entry in out):
+            raise AcademySignupsImportError("invalid_session_key")
         if not out and not chosen:
             report["skipped_without_request"] += 1
         return out
@@ -175,33 +174,19 @@ def run(*, signups: Path, apply: bool) -> dict[str, Any]:
     from django.db import transaction
     from django.utils import timezone
 
-    from academy import presentation
     from academy.models import AcademySignup
-    from content import catalogue
 
     try:
         items = read_items(signups)
     except BackendExportError as error:
         raise AcademySignupsImportError(str(error)) from error
-    pages = catalogue.academy_pages()
-    programs = {str(item["slug"]) for item in presentation.programs(pages)}
-    sessions_page = presentation.sessions_page_of(pages)
-    if not programs or sessions_page is None:
-        raise AcademySignupsImportError("academy_content_missing")
-    sessions = {str(item["id"]) for item in sessions_page["data"]["sessions"]}
     report: Counter = Counter()
     created: Counter = Counter()
     with transaction.atomic():
         for item in items:
             report["items"] += 1
-            if _flag(item.get("is_test")):
-                report["skipped_test"] += 1
-                continue
-            if not _flag(item.get("confirmed")):
-                report["skipped_unconfirmed"] += 1
-                continue
-            if _flag(item.get("unsubscribed")):
-                report["skipped_unsubscribed"] += 1
+            requests = _requests(item, report)
+            if not requests:
                 continue
             original = _text(item.get("email"), 254)
             normalized = original.lower()
@@ -210,39 +195,71 @@ def run(*, signups: Path, apply: bool) -> dict[str, Any]:
             except ValidationError:
                 report["skipped_invalid_email"] += 1
                 continue
-            confirmed_at = _instant(item.get("confirmed_at")) or _instant(item.get("created_at"))
-            for request in _requests(item, programs, sessions, report):
-                held = AcademySignup.objects.filter(normalized_email=normalized, **request).first()
-                if held is not None:
-                    if held.confirmed_at is None:
-                        held.confirmed_at = confirmed_at or timezone.now()
-                        held.save(update_fields=["confirmed_at", "updated_at"])
-                        report["already_present_now_confirmed"] += 1
-                    else:
-                        report["already_present"] += 1
-                    continue
-                raw_answers = item.get("answers")
-                answers: dict[str, Any] = raw_answers if isinstance(raw_answers, dict) else {}
-                lang = _text(item.get("lang"), 40)
-                AcademySignup.objects.create(
-                    **request,
-                    original_email=original,
+            was_confirmed = _flag(item.get("confirmed"))
+            unsubscribed = _flag(item.get("unsubscribed"))
+            is_test = _flag(item.get("is_test"))
+            report["test_items"] += is_test
+            report["unconfirmed_items"] += not was_confirmed
+            report["unsubscribed_items"] += unsubscribed
+            created_at = _instant(item.get("created_at")) or _instant(item.get("confirmed_at"))
+            updated_at = _instant(item.get("updated_at")) or created_at
+            confirmed_at = None
+            if was_confirmed and not unsubscribed:
+                confirmed_at = _instant(item.get("confirmed_at")) or created_at or timezone.now()
+            raw_answers = item.get("answers")
+            answers = (
+                {
+                    key.replace("\0", ""): value.replace("\0", "")
+                    for key, value in raw_answers.items()
+                    if isinstance(key, str) and isinstance(value, str)
+                }
+                if isinstance(raw_answers, dict)
+                else {}
+            )
+            lang = _text(item.get("lang"), 40)
+            for request in requests:
+                row, was_created = AcademySignup.objects.select_for_update().get_or_create(
                     normalized_email=normalized,
-                    name=_text(item.get("name"), 60),
-                    payment_plan=_text(item.get("payment_plan"), 60),
-                    status=_text(item.get("status"), 60),
-                    academy_optin=_flag(item.get("academy_optin")),
-                    pdf_lang=lang if request["kind"] == "syllabus" and lang in ("en", "de") else "",
-                    browser_lang="" if request["kind"] == "syllabus" else lang,
-                    answers={_text(k, 50): _text(v, 200) for k, v in answers.items()},
-                    attribution=_attribution(item),
-                    consent_version=_text(item.get("consent_version"), 40),
-                    submissions=max(1, int(item.get("submissions") or 1)),
-                    created_at=_instant(item.get("created_at")) or confirmed_at or timezone.now(),
-                    confirmed_at=confirmed_at or timezone.now(),
-                    origin=ORIGIN,
+                    **request,
+                    defaults={
+                        "original_email": original,
+                        "name": _text(item.get("name"), 60),
+                        "payment_plan": _text(item.get("payment_plan"), 60),
+                        "status": _text(item.get("status"), 60),
+                        "academy_optin": _flag(item.get("academy_optin")),
+                        "pdf_lang": lang
+                        if request["kind"] == "syllabus" and lang in ("en", "de")
+                        else "",
+                        "browser_lang": "" if request["kind"] == "syllabus" else lang,
+                        "answers": answers,
+                        "attribution": _attribution(item),
+                        "consent_version": _text(item.get("consent_version"), 40),
+                        "submissions": max(1, int(item.get("submissions") or 1)),
+                        "created_at": created_at or timezone.now(),
+                        "confirmed_at": confirmed_at,
+                        "is_test": is_test,
+                        "origin": ORIGIN,
+                    },
                 )
-                created[request["kind"]] += 1
+                if was_created:
+                    if updated_at is not None:
+                        AcademySignup.objects.filter(pk=row.pk).update(updated_at=updated_at)
+                    created[request["kind"]] += 1
+                elif (
+                    unsubscribed
+                    and row.origin == ORIGIN
+                    and row.confirmation_sent_at is None
+                    and row.confirmed_at is not None
+                ):
+                    row.confirmed_at = None
+                    row.save(update_fields=["confirmed_at"])
+                    report["already_present_now_unsubscribed"] += 1
+                elif row.confirmed_at is None and confirmed_at is not None and not is_test:
+                    row.confirmed_at = confirmed_at
+                    row.save(update_fields=["confirmed_at"])
+                    report["already_present_now_confirmed"] += 1
+                else:
+                    report["already_present"] += 1
         if not apply:
             transaction.set_rollback(True)
     return {

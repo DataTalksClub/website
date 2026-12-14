@@ -129,17 +129,16 @@ Measurement is the site's shared consent-gated Umami pageview only.  The
 confirmation route never loads the tracker, so a token never
 reaches analytics.  Browser tests route the endpoints for the request-contract
 checks and post to the real one once (`playwright_tests/test_academy.py`).  The
-rows are in Django admin (read-only).  The confirmed requests the retired
-backend held moved here with `scripts/prod/import_academy_signups.py`
-(data-ingest.md §24a).
+rows are in Django admin (read-only). The historical requests move here with
+`scripts/prod/import_academy_signups.py` (data-ingest.md §24a).
 
 ## Moving off the signup Lambda (December 2026)
 
-Until this release the forms posted to the `academy-signup-api` Lambda
+Before the Django cutover the forms posted to the `academy-signup-api` Lambda
 (aws-infra `main/academy/`, DynamoDB `academy-signups`, Relay client
-`dtc-courses`).  Production order; every write runs in its own container
-through `deploy/oneoff.sh` (data-ingest.md §1), dry run first, and every report
-is counts only:
+`dtc-courses`). Use `deploy/oneoff.sh` for the native imports
+(data-ingest.md §1) and the operator's `psql` connection for the archive.
+Run a dry run before each write and report counts only.
 
 1. **Sessions (§24), independent of this release and due before the
    15 December session.** Link the Hireable With AI events to their series, set
@@ -156,28 +155,44 @@ is counts only:
    sessions' `zoom_url`; the older parser refuses it, and §24 reads `zoom_url`).
    Its privacy-notice commit is a draft with owner placeholders: publish it only
    once those are filled in.
-3. **Pull the full table scan** (read-only, AWS profile `main`) into
-   `~/prod/dtc-data/academy-signups/`, after step 2 so nothing new lands in the
-   Lambda afterwards (the scan command is in `scripts/prod/import_academy_signups.py`).
-4. **Import it** with `import_academy_signups.py` (§24a), then replay
-   `import_academy_sessions.py` (§24) with the same scan to catch session
-   signups taken after 2026-11-25. Both are idempotent.
+3. **Back up and pull the full table scan.** Take a fresh custom-format
+   `pg_dump` of the production website database, upload it to the private
+   production backup bucket, compare the SHA-256 after downloading it, and
+   restore that copy into an isolated PostgreSQL instance. Check the restored
+   Academy table and migration counts. Pull an unfiltered, paginated,
+   consistent-read table scan (AWS profile `main`) into the private
+   `~/prod/dtc-data/academy-signups/` directory after freezing the legacy
+   function, as described below. Use `umask 077` for the private scan.
+4. **Import and reconcile** the same scan with `academy_backend_export.py`,
+   `import_academy_signups.py` (§24a), and `import_academy_sessions.py` (§24).
+   Run each dry and then apply. The archive verifies the entire key set and
+   every item's typed contents. Compare the native reports with the same scan
+   and check representative timestamps, opt-in and test flags, campaign fields
+   and answers privately. Record counts only.
 5. **15 December, after the session:** send the recording with
    `send_academy_recording` (dry run, `--only-test --apply`, then `--apply`).
-   Do not also run the Lambda's `{"task": "recording"}`.
+   First reconcile any legacy-origin seats and recording requests whose
+   owners unsubscribed in the final scan. Preserve seats independently
+   confirmed on the website. Send from the website only.
 
 The Lambda keeps sending the 24h and 1h reminders of the 15 December session to
 the seats §24 moved (the site's reminders skip imported seats,
-`event_registrants.registrant_mail.IMPORTED_SOURCES`), so it is decommissioned
-only after that session and once its last mailed syllabus links have expired
-(7 days after step 2).  Decommissioning is an aws-infra change with a MAIN grant
-(CI refuses deletes), in this order: a final scan and replay of steps 3–4;
-disable the EventBridge rule `academy-signup-api-session-reminders`; export the
-table to `~/prod` and archive it; `terraform destroy` of `main/academy` (turn off
-the table's deletion protection first; PITR keeps 35 days); revoke the Relay API
-key the Lambda used; drop the GitHub variable `ACADEMY_SIGNUP_API_URL` and the
-`academy-signup-api:syllabus-pdf` OIDC publisher role (`delivery_iam.tf`); remove
-`main/academy/` and the `academy-terraform`/`academy-tests` workflows.
+`event_registrants.registrant_mail.IMPORTED_SOURCES`). Confirm those reminders
+were delivered or handed off to the website and the last emailed syllabus
+links have expired before stopping the EventBridge rule
+`academy-signup-api-session-reminders`. Before the scan, set the legacy
+function's reserved concurrency to zero and wait for any active invocation
+to reach its configured timeout. A consistent-read scan can otherwise
+include a mixture of states while the legacy public URL still accepts
+requests. Import from this frozen scan and compare against any event seats
+imported earlier. Decommission with a MAIN grant and a reviewed, saved Terraform
+plan for `main/academy`. Review deletes for the Lambda, its URL, alarms,
+EventBridge schedule and delivery roles. The plan must keep the original
+DynamoDB resource and its read-only DataOps access in state, with deletion
+protection on. Apply the saved plan, verify the live resources, and land the
+Terraform and workflow removals. Table deletion requires Alexey's explicit
+approval. Revoke the Lambda's Relay API key if it was dedicated to the Lambda,
+and remove the obsolete `ACADEMY_SIGNUP_API_URL` variable where present.
 
 ## The PDFs: the public overview and the syllabus by email
 
