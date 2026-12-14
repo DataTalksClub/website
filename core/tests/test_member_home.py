@@ -1851,6 +1851,8 @@ class HomeSessionAuthCacheTests(TestCase):
             self.assertNotIn("Your courses", self.client.get(reverse("home")).content.decode())
 
     def test_rw_pin_cookie_bypasses_until_prewarm_vouches_for_exact_lsn(self):
+        from unittest.mock import patch
+
         from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
         from core.home_auth_cache import prewarm_home_for_redirect
 
@@ -1877,9 +1879,13 @@ class HomeSessionAuthCacheTests(TestCase):
                 rw_cookie="0-1234ABCD",
             )
             self.assertTrue(ok)
-            with self.assertNumQueries(0):
+            with (
+                self.assertNumQueries(0),
+                patch("core.context_processors.router.db_for_read") as choose_read_alias,
+            ):
                 warm_pinned = self.client.get(reverse("home"))
             self.assertEqual(warm_pinned.status_code, 200)
+            choose_read_alias.assert_not_called()
 
             # A newer LSN pin still bypasses the snapshot vouching for the older LSN.
             self.client.cookies[READ_YOUR_OWN_WRITES_COOKIE] = "0-9999FFFF"

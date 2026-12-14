@@ -58,6 +58,7 @@ from django.conf import settings
 from django.db import connections
 from django.http import HttpRequest, HttpResponse
 from django.urls import Resolver404, resolve
+from django.utils.functional import SimpleLazyObject
 
 READ_YOUR_OWN_WRITES_COOKIE = "_dtc_rw"
 READ_YOUR_OWN_WRITES_PIN_SECONDS = 5
@@ -109,7 +110,9 @@ def reset_verified_replay_lsn() -> None:
 
 logger = logging.getLogger(__name__)
 
-_use_replica: ContextVar[bool] = ContextVar("db_router_use_replica", default=False)
+_use_replica: ContextVar[bool | SimpleLazyObject] = ContextVar(
+    "db_router_use_replica", default=False
+)
 _wrote_in_request: ContextVar[bool] = ContextVar("db_router_wrote_in_request", default=False)
 # The primary's WAL position after this request's last write, when
 # ``caught_up_replica_reads`` already read it; the pin cookie reuses it.
@@ -158,9 +161,9 @@ class PrimaryReplicaRouter:
     def db_for_read(self, model: type[Any], **hints: Any) -> str:
         if (
             "replica" in settings.DATABASES
-            and _use_replica.get()
             and not _wrote_in_request.get()
             and not connections["default"].in_atomic_block
+            and _use_replica.get()
         ):
             return "replica"
         return "default"
@@ -528,8 +531,21 @@ class ReadReplicaMiddleware:
         # Other unsafe requests read the primary anyway; only a request that
         # may read the standby pays for the standby check.
         replica_eligible = is_safe or _reads_replica_until_write(request)
-        pinned = replica_eligible and _pinned_to_primary(request)
-        token_use = _use_replica.set(replica_eligible and not pinned)
+        pinned: bool | None = None
+
+        def route_to_replica() -> bool:
+            nonlocal pinned
+            pinned = replica_eligible and _pinned_to_primary(request)
+            return replica_eligible and not pinned
+
+        # A cached homepage can resolve the signed-in session and render
+        # without SQL. Defer the poll until a read actually needs routing.
+        use_replica = (
+            SimpleLazyObject(route_to_replica)
+            if is_safe and request.path_info == "/" and _pin_lsn(request) is not None
+            else route_to_replica()
+        )
+        token_use = _use_replica.set(use_replica)
         token_wrote = _wrote_in_request.set(False)
         token_lsn = _committed_lsn.set(None)
         try:
@@ -560,6 +576,6 @@ class ReadReplicaMiddleware:
                 path="/",
                 secure=request.is_secure(),
             )
-        elif not pinned and replica_eligible:
+        elif pinned is False and replica_eligible:
             _remember_verified_replay(request, response)
         return response

@@ -6,6 +6,7 @@ import logging
 import re
 import unicodedata
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -530,7 +531,10 @@ def navigation_shared_read(
 
 
 def public_primary_navigation(
-    *, using: str = "default", read_using: str | None = None, use_local: bool = True
+    *,
+    using: str = "default",
+    read_using: str | Callable[[], str] | None = None,
+    use_local: bool = True,
 ) -> tuple[JsonObject, ...]:
     """Return visible public masthead entries, or fail closed to the code-owned default.
 
@@ -538,12 +542,12 @@ def public_primary_navigation(
     same alias), as in ``core.site_settings.public_announcement``.
     """
 
-    load_alias = read_using or using
+    def from_database():
+        alias = read_using() if callable(read_using) else read_using or using
+        return _load_public_primary_navigation(using=alias)
 
     def load():
-        return _NAVIGATION_SHARED_CACHE.get_or_compute(
-            using, lambda: _load_public_primary_navigation(using=load_alias)
-        )
+        return _NAVIGATION_SHARED_CACHE.get_or_compute(using, from_database)
 
     try:
         public_entries = _NAVIGATION_CACHE.get_or_compute(using, load) if use_local else load()

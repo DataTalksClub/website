@@ -152,10 +152,13 @@ def _public_chrome(shows_announcement: bool, *, use_local: bool = True):
     ]
     if len(shared_reads) > 1:
         prefetch_shared_entries(shared_reads)
+
     # A cold header cache refills from the alias this request reads from: the
     # standby on a safe request that has not written, else the primary.  The
     # cache key stays the shared "default" entry every other caller fills.
-    read_using = router.db_for_read(SiteNavigationMenu)
+    def read_using() -> str:
+        return router.db_for_read(SiteNavigationMenu)
+
     if shows_announcement:
         try:
             announcement = public_announcement(read_using=read_using, use_local=use_local)

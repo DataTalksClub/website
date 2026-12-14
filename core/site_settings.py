@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unicodedata
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from community_base.kernel.services import ServiceContext
@@ -238,7 +239,10 @@ def announcement_shared_read(
 
 
 def public_announcement(
-    *, using: str = "default", read_using: str | None = None, use_local: bool = True
+    *,
+    using: str = "default",
+    read_using: str | Callable[[], str] | None = None,
+    use_local: bool = True,
 ) -> JsonObject | None:
     """Return the cached public banner model, or fail closed to no banner.
 
@@ -247,12 +251,12 @@ def public_announcement(
     sharing one entry with every other caller.
     """
 
-    load_alias = read_using or using
+    def from_database():
+        alias = read_using() if callable(read_using) else read_using or using
+        return _load_public_announcement(using=alias)
 
     def load():
-        return _ANNOUNCEMENT_SHARED_CACHE.get_or_compute(
-            using, lambda: _load_public_announcement(using=load_alias)
-        )
+        return _ANNOUNCEMENT_SHARED_CACHE.get_or_compute(using, from_database)
 
     return _ANNOUNCEMENT_CACHE.get_or_compute(using, load) if use_local else load()
 

@@ -247,6 +247,43 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         self.assertEqual(asked, ["16/B374D848"])
         self.assertEqual(observed, ["default"])
 
+    def test_pinned_homepage_without_a_db_read_does_not_poll_or_mark_replay(self) -> None:
+        for method in (self.factory.get, self.factory.head):
+            with (
+                self.subTest(method=method.__name__),
+                override_settings(DATABASES=_databases_with_replica()),
+                mock.patch.object(db_router, "replica_has_replayed") as replay,
+            ):
+                request = method("/", HTTP_COOKIE=f"{READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848")
+                response = ReadReplicaMiddleware(lambda _request: HttpResponse("ok"))(request)
+
+                replay.assert_not_called()
+                self.assertNotIn(db_router._VERIFIED_COOKIE, response.cookies)
+
+    def test_first_pinned_homepage_db_read_checks_replay_once(self) -> None:
+        for replayed, alias in ((False, "default"), (True, "replica")):
+            with (
+                self.subTest(replayed=replayed),
+                override_settings(DATABASES=_databases_with_replica()),
+                mock.patch.object(
+                    db_router, "replica_has_replayed", return_value=replayed
+                ) as replay,
+            ):
+
+                def view(_request, expected_alias=alias):
+                    replay.assert_not_called()
+                    self.assertEqual(self.router.db_for_read(object), expected_alias)
+                    self.assertEqual(self.router.db_for_read(object), expected_alias)
+                    return HttpResponse("ok")
+
+                request = self.factory.get(
+                    "/", HTTP_COOKIE=f"{READ_YOUR_OWN_WRITES_COOKIE}=16-B374D848"
+                )
+                response = ReadReplicaMiddleware(view)(request)
+
+                replay.assert_called_once_with("16/B374D848")
+                self.assertEqual(db_router._VERIFIED_COOKIE in response.cookies, replayed)
+
     def test_plain_pin_cookie_skips_the_replica_check(self) -> None:
         observed, asked = self._route_with_cookie("1", replayed=None)
 
@@ -721,6 +758,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         from django.conf import settings as django_settings
 
         def view(_request):
+            self.assertEqual(self.router.db_for_read(object), "replica")
             return HttpResponse("ok")
 
         middleware = ReadReplicaMiddleware(view)
@@ -729,6 +767,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             mock.patch.object(db_router, "connections") as fake,
             override_settings(DATABASES=_databases_with_replica()),
         ):
+            fake.__getitem__.return_value.in_atomic_block = False
             cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
             cursor.fetchone.return_value = (True,)
             request = self.factory.get(
@@ -760,6 +799,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
         from django.conf import settings as django_settings
 
         def view(_request):
+            self.assertEqual(self.router.db_for_read(object), "default")
             return HttpResponse("ok")
 
         middleware = ReadReplicaMiddleware(view)
@@ -768,6 +808,7 @@ class PrimaryReplicaRouterTests(SimpleTestCase):
             mock.patch.object(db_router, "connections") as fake,
             override_settings(DATABASES=_databases_with_replica()),
         ):
+            fake.__getitem__.return_value.in_atomic_block = False
             cursor = fake.__getitem__.return_value.cursor.return_value.__enter__.return_value
             cursor.fetchone.return_value = (False,)  # standby still lagging
             request = self.factory.get(
