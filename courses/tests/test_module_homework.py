@@ -647,6 +647,82 @@ class LessonAnchorTests(EmbeddedHomeworkTestCase):
             [query[:160] for query in queries],
         )
 
+    @override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=True)
+    def test_warm_signed_in_anchored_lesson_meets_sql_and_cache_budget(self) -> None:
+        """Warm signed-in lesson with anchored homework uses 0 app SQL and 1 default.get_many."""
+
+        from django.core.cache import caches
+
+        self.free_form.lesson = self.lesson
+        self.free_form.save()
+        self.cohort_2026.start_date = timezone.localdate() - timedelta(days=7)
+        self.cohort_2026.save()
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        self.client.force_login(self.learner)
+
+        default_cache = caches["default"]
+        anon_cache = caches["anonymous_pages"]
+
+        for mode_label, hw_state in (
+            ("live", HomeworkState.OPEN.value),
+            ("practice", HomeworkState.CLOSED.value),
+        ):
+            with self.subTest(mode=mode_label):
+                self.homework.state = hw_state
+                self.homework.save(update_fields=["state"])
+
+                for _ in range(3):
+                    warm = self.client.get(self.lesson_url())
+                    self.assertEqual(warm.status_code, 200)
+
+                def_ops: list[str] = []
+                pub_ops: list[str] = []
+                orig_def_get = default_cache.get
+                orig_def_get_many = default_cache.get_many
+                orig_def_set = default_cache.set
+                orig_pub_get = anon_cache.get
+                orig_pub_get_many = anon_cache.get_many
+
+                def _track_def_get(*a, _orig=orig_def_get, _ops=def_ops, **kw):
+                    _ops.append("get")
+                    return _orig(*a, **kw)
+
+                def _track_def_get_many(*a, _orig=orig_def_get_many, _ops=def_ops, **kw):
+                    _ops.append("get_many")
+                    return _orig(*a, **kw)
+
+                def _track_def_set(*a, _orig=orig_def_set, _ops=def_ops, **kw):
+                    _ops.append("set")
+                    return _orig(*a, **kw)
+
+                def _track_pub_get(*a, _orig=orig_pub_get, _ops=pub_ops, **kw):
+                    _ops.append("get")
+                    return _orig(*a, **kw)
+
+                def _track_pub_get_many(*a, _orig=orig_pub_get_many, _ops=pub_ops, **kw):
+                    _ops.append("get_many")
+                    return _orig(*a, **kw)
+
+                with (
+                    mock.patch.object(default_cache, "get", side_effect=_track_def_get),
+                    mock.patch.object(default_cache, "get_many", side_effect=_track_def_get_many),
+                    mock.patch.object(default_cache, "set", side_effect=_track_def_set),
+                    mock.patch.object(anon_cache, "get", side_effect=_track_pub_get),
+                    mock.patch.object(anon_cache, "get_many", side_effect=_track_pub_get_many),
+                    CaptureQueriesContext(connection) as captured,
+                ):
+                    response = self.client.get(self.lesson_url())
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "Type the magic value.")
+                queries = _app_queries(captured)
+                # 0 app SQL (only session + accounts_user).
+                self.assertLessEqual(len(queries), 2, queries)
+                self.assertEqual(_reads_of(queries, "courses_cohortsharedmodule"), 0, queries)
+                self.assertEqual(pub_ops, [], f"unexpected anonymous_pages ops: {pub_ops}")
+                self.assertLessEqual(def_ops.count("get_many"), 1, def_ops)
+                self.assertNotIn("set", def_ops)
+
 
 class ArchiveAnswerVisibilityTests(EmbeddedHomeworkTestCase):
     def test_scored_archive_page_hides_answers_from_anonymous(self) -> None:

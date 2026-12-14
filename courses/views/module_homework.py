@@ -1021,11 +1021,14 @@ def _answer_mode_from_bundle(
 def _embedded_homework_from_bundle(
     request: HttpRequest,
     bundle: ModuleHomeworkPublicBundle,
+    *,
+    enrollments: ReaderEnrollments | None = None,
 ) -> tuple[EmbeddedHomework, ModuleHomeworkItemBundle] | None:
     user = request.user
     course = bundle.course
     module = bundle.module
-    enrollments = reader_enrollments(user, course)
+    if enrollments is None:
+        enrollments = reader_enrollments(user, course)
     placement = _select_bundle_placement(bundle, enrollments)
     if placement is None or placement.terminal_homework is None:
         return None
@@ -2683,6 +2686,41 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     return JsonResponse({"revision": draft.revision, "saved": True})
 
 
+def _lesson_embedded_with_bundle(
+    request: HttpRequest,
+    course: Course,
+    module: SharedModule,
+    lesson: SharedLesson,
+    homework: Homework | None = None,
+    *,
+    enrollments: ReaderEnrollments | None = None,
+    questions: list[Question] | None = None,
+) -> tuple[EmbeddedHomework, ModuleHomeworkPublicBundle | None] | None:
+    """Resolve a lesson's anchored-question homework from the shared module bundle."""
+
+    if homework is None:
+        if enrollments is None:
+            enrollments = reader_enrollments(request.user, course)
+        placement = module_homework_placement(course, module, enrollments)
+        homework = placement.terminal_homework if placement is not None else None
+    if homework is None:
+        return None
+    hw_questions = questions if questions is not None else public_questions(homework)
+    if not any(question.lesson_id == lesson.pk for question in hw_questions):
+        return None
+    hw_bundle: ModuleHomeworkPublicBundle | None = None
+    try:
+        hw_bundle = _module_homework_bundle(course.slug, module.slug, user=request.user)
+    except Http404:
+        found = embedded_homework(request, course, module, enrollments=enrollments)
+    else:
+        resolved = _embedded_homework_from_bundle(request, hw_bundle, enrollments=enrollments)
+        found = resolved[0] if resolved is not None else None
+    if found is None or _answered_on_cohort_page(course, found):
+        return None
+    return found, hw_bundle
+
+
 def lesson_embedded(
     request: HttpRequest,
     course: Course,
@@ -2695,20 +2733,16 @@ def lesson_embedded(
 ) -> EmbeddedHomework | None:
     """The anchored-question homework of one lesson page, or ``None``."""
 
-    if homework is None:
-        if enrollments is None:
-            enrollments = reader_enrollments(request.user, course)
-        placement = module_homework_placement(course, module, enrollments)
-        homework = placement.terminal_homework if placement is not None else None
-    if homework is None:
-        return None
-    hw_questions = questions if questions is not None else public_questions(homework)
-    if not any(question.lesson_id == lesson.pk for question in hw_questions):
-        return None
-    found = embedded_homework(request, course, module, enrollments=enrollments)
-    if found is None or _answered_on_cohort_page(course, found):
-        return None
-    return found
+    resolved = _lesson_embedded_with_bundle(
+        request,
+        course,
+        module,
+        lesson,
+        homework,
+        enrollments=enrollments,
+        questions=questions,
+    )
+    return resolved[0] if resolved is not None else None
 
 
 def lesson_embedded_questions(
@@ -2722,13 +2756,16 @@ def lesson_embedded_questions(
 ) -> dict[str, object]:
     """The anchored-question block of one lesson page, or nothing."""
 
-    found = lesson_embedded(request, course, module, lesson, homework, enrollments=enrollments)
-    if found is None:
+    resolved = _lesson_embedded_with_bundle(
+        request, course, module, lesson, homework, enrollments=enrollments
+    )
+    if resolved is None:
         return {}
+    found, hw_bundle = resolved
     rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]
     if not rows:
         return {}
-    return embedded_questions_context(found, rows)
+    return embedded_questions_context(found, rows, bundle=hw_bundle)
 
 
 __all__ = (

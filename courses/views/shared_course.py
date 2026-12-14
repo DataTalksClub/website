@@ -803,8 +803,13 @@ def shared_lesson_view(
     module_slug: str,
     lesson_slug: str,
 ) -> HttpResponse:
+    from courses.views.module_homework import module_homework_bundle_cache_entry
+
     batch_homework_default_reads(
-        [_lesson_public_cache_entry(course_slug, module_slug, lesson_slug)],
+        [
+            _lesson_public_cache_entry(course_slug, module_slug, lesson_slug),
+            module_homework_bundle_cache_entry(course_slug, module_slug),
+        ],
         user=request.user,
     )
     bundle = _lesson_public_bundle(course_slug, module_slug, lesson_slug)
@@ -946,7 +951,10 @@ def _lesson_homework_context(
     if rail_homework is None:
         return {}, None
     from courses.services.module_homework import ReaderEnrollments
-    from courses.views.module_homework import embedded_questions_context, lesson_embedded
+    from courses.views.module_homework import (
+        _lesson_embedded_with_bundle,
+        embedded_questions_context,
+    )
 
     enrollments = None
     if context is not None:
@@ -954,7 +962,7 @@ def _lesson_homework_context(
         # this course: hand them to the embedded-homework lookup instead of
         # reading the same rows a second time via viewer_enrollments.
         enrollments = ReaderEnrollments(by_cohort=dict(context.enrollments))
-    found = lesson_embedded(
+    resolved = _lesson_embedded_with_bundle(
         request,
         course,
         module,
@@ -963,12 +971,13 @@ def _lesson_homework_context(
         enrollments=enrollments,
         questions=questions,
     )
-    if found is None:
+    if resolved is None:
         return {}, None
+    found, hw_bundle = resolved
     rows = [row for row in found.rows if row.question.lesson_id == lesson.pk]
     if not rows:
         return {}, found
-    return dict(embedded_questions_context(found, rows)), found
+    return dict(embedded_questions_context(found, rows, bundle=hw_bundle)), found
 
 
 def dispatch_two_segment_path(request: HttpRequest, course_slug: str, segment: str):
