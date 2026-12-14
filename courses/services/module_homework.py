@@ -44,8 +44,13 @@ import logging
 import pickle
 import posixpath
 import re
+from collections.abc import Callable, Hashable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
+from time import monotonic as _monotonic
+from time import time as _wall_clock
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
@@ -70,9 +75,10 @@ from django.db.models.functions import Coalesce, JSONObject
 from django.urls import reverse
 from django.utils import timezone
 
-from core import db_router
+from core import db_router, ttl_cache
 from core.db_router import _LSN_RE, _committed_lsn, _wrote_in_request, request_has_written
 from core.shared_public_cache import CONTENT_VALUE_TTL_SECONDS, shared_public_value
+from core.ttl_cache import TieredTTLCache
 from course_management.mail_payloads import normalized_user_email
 from course_management.package_mail import mail_idempotency_key
 from courses.models import (
@@ -96,9 +102,12 @@ from courses.models.project import Project, ProjectSubmission
 from courses.random_names import generate_random_name
 from courses.services.course_rail import rail_placement
 from courses.services.launch_validation import serialize_rows
-from courses.services.learner_state import _LEARNER_STAMP_TIMEOUT, _user_stamp_key
+from courses.services.learner_state import (
+    _LEARNER_STAMP_TIMEOUT,
+    LEARNER_STATE_TTL_SECONDS,
+    _user_stamp_key,
+)
 from courses.services.member_home_cache import (
-    forget_member_home,
     is_request_created_user,
     member_home_key,
 )
@@ -999,27 +1008,226 @@ def note_primary_autocommit_lsn(db_conn: Any, raw_lsn: Any) -> None:
         _committed_lsn.set(value)
 
 
-def bump_user_stamp_fast(user_id: int | None) -> None:
-    """Bump a single learner's ``LearnerState`` user stamp in one Redis ``SET`` (1c).
+_pending_shared_cache_writes: ContextVar[dict[str, tuple[Any, int]] | None] = ContextVar(
+    "homework_post_pending_shared_cache_writes", default=None
+)
 
-    ``bump_learner_state`` calls ``RedisCache.set_many``, which wraps even a
-    1-key write in a ``MULTI`` / ``MSET`` / ``EXPIRE`` / ``EXEC`` pipeline
-    (4 Redis responses in ``dtc.cache_n``).  A single ``backend.set`` is one
-    ``SET ... EX`` command (1 Redis response).
-    """
+
+def enqueue_shared_cache_write(entry_key: str, value: Any, ttl_seconds: float) -> None:
+    """Buffer a shared metadata fill so the POST's stamp/invalidation write flushes both in 1c."""
+
+    ttl = max(1, int(ttl_seconds))
+    pending = _pending_shared_cache_writes.get()
+    if pending is not None:
+        pending[entry_key] = (value, ttl)
+        return
+    try:
+        caches["default"].set(entry_key, value, ttl)
+    except Exception:
+        logger.warning("shared homework metadata cache write failed", exc_info=True)
+
+
+def _pop_pending_shared_cache_writes() -> dict[str, tuple[Any, int]]:
+    pending = _pending_shared_cache_writes.get()
+    if not pending:
+        return {}
+    items = dict(pending)
+    pending.clear()
+    return items
+
+
+def flush_pending_shared_cache_writes() -> None:
+    """Flush any buffered shared metadata writes not already folded into an invalidation write."""
+
+    pending = _pop_pending_shared_cache_writes()
+    if not pending:
+        return
+    try:
+        backend: Any = caches["default"]
+        if callable(write := getattr(backend, "set_many_pickled", None)):
+            write(
+                {
+                    k: (pickle.dumps(val, pickle.HIGHEST_PROTOCOL), ttl)
+                    for k, (val, ttl) in pending.items()
+                }
+            )
+            return
+        if len(pending) == 1:
+            only_key, (only_val, only_ttl) = next(iter(pending.items()))
+            backend.set(only_key, only_val, only_ttl)
+        else:
+            max_ttl = max(ttl for _, ttl in pending.values())
+            backend.set_many({k: val for k, (val, _) in pending.items()}, max_ttl)
+    except Exception:
+        logger.warning("deferred shared homework metadata flush failed", exc_info=True)
+
+
+@contextmanager
+def coalesce_post_shared_cache_writes() -> Iterator[None]:
+    """Coalesce cold shared-cache metadata fills into the POST's cache invalidation round trip."""
+
+    if _pending_shared_cache_writes.get() is not None:
+        yield
+        return
+    token = _pending_shared_cache_writes.set({})
+    try:
+        yield
+    finally:
+        try:
+            flush_pending_shared_cache_writes()
+        finally:
+            _pending_shared_cache_writes.reset(token)
+
+
+@contextmanager
+def coalesce_orm_draft_stamp_bump() -> Iterator[None]:
+    """Fold ``HomeworkDraft`` ORM signal invalidation into ``bump_user_stamp_fast``."""
+
+    from courses.services import learner_state as ls
+
+    if ls._IN_FLIGHT_INVALIDATION.get() is not None:
+        yield
+        return
+    bucket: tuple[set[int], set[str]] = (set(), set())
+    token = ls._IN_FLIGHT_INVALIDATION.set(bucket)
+    try:
+        yield
+    finally:
+        ls._IN_FLIGHT_INVALIDATION.reset(token)
+        ids, mails = bucket
+        if len(ids) == 1 and not mails:
+            bump_user_stamp_fast(next(iter(ids)))
+        elif ids or mails:
+            ls.bump_learner_state(user_ids=ids, emails=mails)
+
+
+def seed_tiered_cache_local[K: Hashable, V](
+    cache: TieredTTLCache[K, V],
+    key: K,
+    value: V,
+) -> None:
+    """Warm a ``TieredTTLCache``'s process-local tier in memory without touching Redis."""
+
+    with cache._lock:
+        cache._entries[key] = (_monotonic() + cache.ttl_seconds, value)
+
+
+def store_tiered_cache_value[K: Hashable, V](
+    cache: TieredTTLCache[K, V],
+    key: K,
+    value: V,
+    *,
+    generation: str,
+    entry_key: str,
+) -> None:
+    """Store ``value`` in ``cache``'s local tier immediately and buffer its shared write."""
+
+    computed_at = _wall_clock()
+    seed_tiered_cache_local(cache, key, value)
+    enqueue_shared_cache_write(
+        entry_key,
+        (generation, repr(key), (computed_at, value)),
+        cache.shared_ttl_seconds,
+    )
+
+
+def peek_tiered_cache[K: Hashable, V](
+    cache: TieredTTLCache[K, V],
+    key: K,
+) -> tuple[bool, Any, str, str]:
+    """Check local then shared tier without computing; returns ``(hit, val, gen, key)``."""
+
+    with cache._lock:
+        local_entry = cache._entries.get(key)
+    if local_entry is not None and _monotonic() < local_entry[0]:
+        return True, local_entry[1], "", ""
+
+    shared = cache._shared
+    gen_key = shared._generation_key()
+    entry_key = shared._entry_key(key)
+    found = ttl_cache._take_prefetched(gen_key, entry_key)
+    if found is None:
+        found = shared._backend().get_many([gen_key, entry_key])
+    generation = found.get(gen_key) or ""
+    raw_entry = found.get(entry_key)
+    if (
+        isinstance(raw_entry, tuple)
+        and len(raw_entry) == 3
+        and raw_entry[0] == generation
+        and raw_entry[1] == repr(key)
+        and isinstance(raw_entry[2], tuple)
+        and len(raw_entry[2]) == 2
+    ):
+        computed_at, value = raw_entry[2]
+        shared_left = cache.shared_ttl_seconds - max(0.0, _wall_clock() - float(computed_at))
+        keep = min(cache.ttl_seconds, shared_left)
+        if keep > 0:
+            with cache._lock:
+                cache._entries[key] = (_monotonic() + keep, value)
+        return True, value, generation, entry_key
+    return False, None, generation, entry_key
+
+
+def tiered_get_or_compute_deferred[K: Hashable, V](
+    cache: TieredTTLCache[K, V],
+    key: K,
+    compute: Callable[[], V],
+) -> V:
+    """Like ``TieredTTLCache.get_or_compute``, deferring cold shared writes inside a POST scope."""
+
+    from typing import cast
+
+    hit, held, generation, entry_key = peek_tiered_cache(cache, key)
+    if hit:
+        return cast(V, held)
+    value = compute()
+    store_tiered_cache_value(
+        cache,
+        key,
+        value,
+        generation=generation,
+        entry_key=entry_key,
+    )
+    return value
+
+
+def bump_user_stamp_fast(user_id: int | None) -> None:
+    """Bump a single learner's ``LearnerState`` user stamp in 1 Redis write (folding cold meta)."""
 
     if user_id is None:
         return
     uid = int(user_id)
     key = _user_stamp_key(uid)
 
-    def _write_once() -> None:
+    def _write_once(extra: dict[str, tuple[Any, int]] | None = None) -> None:
         try:
-            caches["default"].set(key, uuid4().hex, _LEARNER_STAMP_TIMEOUT)
+            backend: Any = caches["default"]
+            stamp = uuid4().hex
+            if extra:
+                if callable(write := getattr(backend, "set_many_pickled", None)):
+                    items: dict[str, tuple[bytes, int]] = {
+                        k: (pickle.dumps(val, pickle.HIGHEST_PROTOCOL), ttl)
+                        for k, (val, ttl) in extra.items()
+                    }
+                    items[key] = (
+                        pickle.dumps(stamp, pickle.HIGHEST_PROTOCOL),
+                        int(_LEARNER_STAMP_TIMEOUT),
+                    )
+                    write(items)
+                    return
+                merged = {k: val for k, (val, _) in extra.items()}
+                merged[key] = stamp
+                fallback_ttl = max(
+                    int(LEARNER_STATE_TTL_SECONDS),
+                    *(ttl for _, ttl in extra.values()),
+                )
+                backend.set_many(merged, fallback_ttl)
+                return
+            backend.set(key, stamp, _LEARNER_STAMP_TIMEOUT)
         except Exception:
             logger.warning("fast learner user stamp bump failed", exc_info=True)
 
-    _write_once()
+    _write_once(_pop_pending_shared_cache_writes())
     try:
         if transaction.get_connection().in_atomic_block:
             transaction.on_commit(_write_once, robust=True)
@@ -1042,11 +1250,14 @@ def invalidate_homework_submission_caches(
         stamp = uuid4().hex
         ttl = int(_LEARNER_STAMP_TIMEOUT)
         drop_home = not is_request_created_user(student_id)
+        pending = _pop_pending_shared_cache_writes()
         if callable(write := getattr(backend, "set_many_pickled", None)):
             stamp_blob = pickle.dumps(stamp, pickle.HIGHEST_PROTOCOL)
             items: dict[str, tuple[bytes, int]] = {
-                _user_stamp_key(student_id): (stamp_blob, ttl),
+                k: (pickle.dumps(val, pickle.HIGHEST_PROTOCOL), item_ttl)
+                for k, (val, item_ttl) in pending.items()
             }
+            items[_user_stamp_key(student_id)] = (stamp_blob, ttl)
             if enrollment_id:
                 items[_enrollment_version_key(enrollment_id)] = (stamp_blob, ttl)
             if drop_home:
@@ -1060,16 +1271,22 @@ def invalidate_homework_submission_caches(
             write(items)
             return
 
-        stamps = {_user_stamp_key(student_id): stamp}
+        stamps: dict[str, Any] = {k: val for k, (val, _) in pending.items()}
+        stamps[_user_stamp_key(student_id)] = stamp
         if enrollment_id:
             stamps[_enrollment_version_key(enrollment_id)] = stamp
+        if drop_home:
+            stamps[member_home_key(student_id)] = None
+        fallback_ttl = (
+            max(int(LEARNER_STATE_TTL_SECONDS), *(t for _, t in pending.values()))
+            if pending
+            else ttl
+        )
         if len(stamps) == 1:
             only_key, only_val = next(iter(stamps.items()))
-            backend.set(only_key, only_val, ttl)
+            backend.set(only_key, only_val, fallback_ttl)
         else:
-            backend.set_many(stamps, ttl)
-        if drop_home:
-            forget_member_home(student_id)
+            backend.set_many(stamps, fallback_ttl)
     except Exception:
         logger.warning("homework submission cache invalidation failed", exc_info=True)
 

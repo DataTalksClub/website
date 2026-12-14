@@ -1888,6 +1888,233 @@ class ModuleHomeworkPostAutocommitBudgetTests(TransactionTestCase):
         self.assertLessEqual(len(default_ops), 2, default_ops)
         self.assertEqual(HomeworkDraft.objects.get(user=self.learner).answers[k1], "2")
 
+    def test_fully_cold_module_homework_submit_and_step_save_meet_budgets(self) -> None:
+        """Fully cold (L1+L2 cleared, non-colliding PKs) module POSTs run <=5 SQL / 1 dbp / <=2c."""
+        if transaction.get_connection().vendor != "postgresql":
+            self.skipTest("PostgreSQL request budget")
+        import uuid
+
+        from django.core.cache import caches
+
+        from accounts.tests.test_signin_phases import routed_statements
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+        from core.ttl_cache import clear_all_ttl_caches
+        from course_management.observability.events import event_schema_version
+        from courses.services.module_homework import module_homework_step_path
+        from courses.views.url_utils import absolute_public_base_url
+        from test_support.cache_calls import count_cache_calls
+
+        # Ensure Question PKs do not coincide with SharedModule PK (regression for nested OuterRef).
+        other_hw = Homework.objects.create(
+            course=self.cohort,
+            slug="padding-hw",
+            title="Padding Homework",
+            due_date=timezone.now() + timedelta(days=7),
+        )
+        for idx in range(5):
+            Question.objects.create(
+                homework=other_hw,
+                text=f"Pad {idx}",
+                question_type="FF",
+                answer_type="ANY",
+            )
+        high_pk_q = Question.objects.create(
+            homework=self.homework,
+            text="High PK question",
+            question_type="FF",
+            answer_type="EXS",
+            correct_answer="high-pk-ok",
+        )
+        self.assertNotEqual(high_pk_q.pk, self.module.pk)
+
+        def flush_both_tiers() -> None:
+            _drop_process_caches()
+            _drop_local_ttl_caches()
+            clear_all_ttl_caches()
+            caches["default"].clear()
+            caches["anonymous_pages"].clear()
+            absolute_public_base_url("/")
+            event_schema_version()
+
+        def fail_if_wal_queried() -> str:
+            raise AssertionError("Expected note_primary_autocommit_lsn to avoid primary_wal_lsn()")
+
+        def primary_wal_lsn() -> str:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_current_wal_lsn()::text")
+                return cursor.fetchone()[0]
+
+        client = self.client_class()
+        client.force_login(self.learner)
+        tok = str(uuid.uuid4())
+        k1 = f"q-{self.choice.pk}"
+        k2 = f"q-{self.free_form.pk}"
+        k3 = f"q-{high_pk_q.pk}"
+        step_url = module_homework_step_path(self.course, self.module, k1)
+        draft_url = reverse(
+            "embedded_homework_answer",
+            kwargs={"homework_id": self.homework.pk, "question_key": k1},
+        )
+
+        # 0. Autocommit cold draft autosave (L1+L2 cleared): 3 SQL / 1 dbp / <=2c, 0 WAL SQL.
+        flush_both_tiers()
+        client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        with (
+            mock.patch("core.db_router.primary_wal_lsn", fail_if_wal_queried),
+            routed_statements() as draft_statements,
+            count_cache_calls() as draft_cache,
+        ):
+            draft_resp = client.post(
+                draft_url,
+                {"draft_token": tok, "revision": "0", "answer": "2"},
+            )
+        self.assertEqual(draft_resp.status_code, 200, draft_resp.content)
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, draft_resp.cookies)
+        draft_all_sql = [
+            sql
+            for _, sql in draft_statements.statements
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        draft_primary = [
+            sql
+            for sql in draft_statements.primary
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        draft_default_ops = [op for op in draft_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(draft_all_sql), 3, draft_all_sql)
+        self.assertEqual(len(draft_primary), 1, draft_primary)
+        self.assertLessEqual(len(draft_default_ops), 2, draft_default_ops)
+
+        # 1. Fully cold stepped save POST /courses/<slug>/<module>/homework/<step>
+        flush_both_tiers()
+        client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        with (
+            mock.patch("core.db_router.primary_wal_lsn", fail_if_wal_queried),
+            routed_statements() as step_statements,
+            count_cache_calls() as step_cache,
+        ):
+            step_resp = client.post(
+                step_url,
+                {
+                    "draft_token": tok,
+                    "intent": "save",
+                    "next_step": "review",
+                    f"present-{k2}": "1",
+                    f"answer-{k2}": FREE_FORM_KEY,
+                },
+            )
+        self.assertEqual(step_resp.status_code, 302)
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, step_resp.cookies)
+        step_all_sql = [
+            sql
+            for _, sql in step_statements.statements
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        step_primary = [
+            sql
+            for sql in step_statements.primary
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        step_default_ops = [op for op in step_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(step_all_sql), 5, step_all_sql)
+        self.assertEqual(len(step_primary), 1, step_primary)
+        self.assertLessEqual(len(step_default_ops), 2, step_default_ops)
+
+        # 2. Fully cold module submit POST /courses/<slug>/<module>/homework
+        flush_both_tiers()
+        client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        relay = {**settings.COMMUNITY_BASE, "JOBS_BACKEND": "relay", "RELAY_SUBMIT_ASYNC": True}
+        with (
+            override_settings(COMMUNITY_BASE=relay),
+            mock.patch("courses.services.module_homework._best_effort_submit"),
+            mock.patch("core.db_router.primary_wal_lsn", primary_wal_lsn),
+            routed_statements() as sub_statements,
+            count_cache_calls() as sub_cache,
+        ):
+            sub_resp = client.post(
+                self._page_url(),
+                {
+                    "draft_token": tok,
+                    "intent": "submit",
+                    f"present-{k1}": "1",
+                    f"answer-{k1}": "2",
+                    f"present-{k2}": "1",
+                    f"answer-{k2}": FREE_FORM_KEY,
+                    f"present-{k3}": "1",
+                    f"answer-{k3}": "high-pk-ok",
+                },
+            )
+        self.assertEqual(sub_resp.status_code, 302)
+        sub_all_sql = [
+            sql
+            for _, sql in sub_statements.statements
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        sub_primary = [
+            sql
+            for sql in sub_statements.primary
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        sub_default_ops = [op for op in sub_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(sub_all_sql), 6, sub_all_sql)
+        self.assertLessEqual(len(sub_primary), 2, sub_primary)
+        self.assertLessEqual(len(sub_default_ops), 2, sub_default_ops)
+        submission = Submission.objects.get(homework=self.homework, student=self.learner)
+        self.assertEqual(
+            dict(
+                Answer.objects.filter(submission=submission).values_list(
+                    "question_id", "answer_text"
+                )
+            ),
+            {
+                self.choice.pk: "2",
+                self.free_form.pk: FREE_FORM_KEY,
+                high_pk_q.pk: "high-pk-ok",
+            },
+        )
+
+        # 3. Autocommit fully cold classic cohort submit POST /courses/<slug>/<cohort>/homework/<hw>
+        self.course.embedded_homework = False
+        self.course.save(update_fields=["embedded_homework"])
+        Submission.objects.filter(homework=self.homework, student=self.learner).delete()
+        cohort_url = reverse(
+            "cohort_homework",
+            args=[self.course.slug, self.cohort.identifier, self.homework.slug],
+        )
+        flush_both_tiers()
+        client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        with (
+            override_settings(COMMUNITY_BASE=relay),
+            mock.patch("courses.services.module_homework._best_effort_submit"),
+            mock.patch("core.db_router.primary_wal_lsn", fail_if_wal_queried),
+            routed_statements() as cohort_statements,
+            count_cache_calls() as cohort_cache,
+        ):
+            cohort_resp = client.post(
+                cohort_url,
+                {
+                    f"answer_{self.choice.pk}": "2",
+                    f"answer_{self.free_form.pk}": FREE_FORM_KEY,
+                    f"answer_{high_pk_q.pk}": "high-pk-ok",
+                },
+            )
+        self.assertEqual(cohort_resp.status_code, 302)
+        self.assertIn(READ_YOUR_OWN_WRITES_COOKIE, cohort_resp.cookies)
+        cohort_all_sql = [
+            sql
+            for _, sql in cohort_statements.statements
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        cohort_primary = [
+            sql
+            for sql in cohort_statements.primary
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        cohort_default_ops = [op for op in cohort_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(cohort_all_sql), 5, cohort_all_sql)
+        self.assertEqual(len(cohort_primary), 1, cohort_primary)
+        self.assertLessEqual(len(cohort_default_ops), 2, cohort_default_ops)
+
     def test_duplicate_public_link_keeps_the_draft_without_a_submission(self) -> None:
         if transaction.get_connection().vendor != "postgresql":
             self.skipTest("PostgreSQL validation inputs")

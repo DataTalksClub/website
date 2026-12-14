@@ -69,6 +69,7 @@ from courses.models import (
     CourseRegistration,
     DeliveryMode,
     Enrollment,
+    SharedCurriculum,
     SharedLesson,
     SharedModule,
 )
@@ -113,6 +114,8 @@ from courses.services.module_homework import (
     answer_mode,
     archive_placement,
     bump_user_stamp_fast,
+    coalesce_orm_draft_stamp_bump,
+    coalesce_post_shared_cache_writes,
     embedded_homework_enabled,
     homework_github_url,
     homework_sections,
@@ -125,13 +128,17 @@ from courses.services.module_homework import (
     module_homework_write_placement,
     next_cohort_start,
     note_primary_autocommit_lsn,
+    peek_tiered_cache,
     persist_module_submission,
     practice_assignment,
     public_questions,
     reader_enrollments,
+    seed_tiered_cache_local,
     serialize_public_question,
     split_question_sections,
+    store_tiered_cache_value,
     strip_submit_results_section,
+    tiered_get_or_compute_deferred,
 )
 from courses.views.homework_confirmation import build_homework_update_url
 from courses.views.homework_context import (
@@ -473,6 +480,7 @@ def _module_homework_bundle(
             .annotate(lesson_count=Count("lessons", filter=published_lessons_q))
             .order_by("position", "id")
         )
+        module: SharedModule | None
         if _is_postgresql():
             family_cohorts = Cohort.objects.filter(course_id=OuterRef("curriculum__course_id"))
             live_dates = (
@@ -716,6 +724,13 @@ def _module_homework_bundle(
                 practice_assignments_by_hw=prac_by_hw_meta,
                 family_runs_self_paced=family_runs_self_paced,
             ),
+        )
+        _seed_draft_homework_meta_from_placements(
+            placements,
+            full_by_hw_meta=full_by_hw_meta,
+            pub_by_hw_meta=pub_by_hw_meta,
+            prac_by_hw_meta=prac_by_hw_meta,
+            family_runs_self_paced=family_runs_self_paced,
         )
 
         return ModuleHomeworkPublicBundle(
@@ -1053,6 +1068,7 @@ def _embedded_homework_from_bundle(
     enrollments: ReaderEnrollments | None = None,
 ) -> tuple[EmbeddedHomework, ModuleHomeworkItemBundle] | None:
     user = request.user
+    assert user.pk is not None
     course = bundle.course
     module = bundle.module
     if enrollments is None:
@@ -1199,6 +1215,7 @@ def _embedded_homework(
     enrollments: ReaderEnrollments | None = None,
 ) -> EmbeddedHomework | None:
     user = request.user
+    assert user.pk is not None
     if enrollments is None:
         enrollments = reader_enrollments(user, course)
     placement = module_homework_placement(course, module, enrollments)
@@ -1310,11 +1327,12 @@ def dispatch_module_homework_step(
     """Answer ``<family>/<segment>/homework/<step>`` when ``segment`` is a shared module."""
 
     if request.method == "POST":
-        write_meta = _module_homework_write_meta(course_slug, segment)
-        if write_meta is None:
-            return None
-        request.cache_view_override = "courses.views.module_homework.module_homework_view"  # type: ignore[attr-defined]
-        return _handle_module_homework_post(request, write_meta)
+        with coalesce_post_shared_cache_writes():
+            write_meta = _module_homework_write_meta(course_slug, segment)
+            if write_meta is None:
+                return None
+            request.cache_view_override = "courses.views.module_homework.module_homework_view"  # type: ignore[attr-defined]
+            return _handle_module_homework_post(request, write_meta)
 
     try:
         bundle = _module_homework_bundle(course_slug, segment, user=request.user)
@@ -1696,6 +1714,10 @@ def _seed_module_homework_write_meta(
 def _module_homework_write_meta(
     course_slug: str, module_slug: str
 ) -> _ModuleHomeworkWriteMeta | None:
+    from django.db.models import Subquery
+    from django.db.models.functions import JSONObject
+    from django.utils.dateparse import parse_date, parse_datetime
+
     cache_key = (course_slug, module_slug, _savepoint_scope())
 
     def compute() -> _ModuleHomeworkWriteMeta | None:
@@ -1703,46 +1725,221 @@ def _module_homework_write_meta(
             course_id=OuterRef("curriculum__course_id"),
             delivery_mode=DeliveryMode.SELF_PACED,
         )
-        module = (
-            SharedModule.objects.filter(
-                curriculum__course__slug=course_slug,
-                curriculum__course__visible=True,
-                slug=module_slug,
-                published=True,
+        module: SharedModule | None
+        if _is_postgresql():
+            placements_sub = (
+                CohortSharedModule.objects.filter(
+                    shared_module_id=OuterRef("pk"),
+                    cohort__visible=True,
+                    terminal_homework__isnull=False,
+                )
+                .order_by("-cohort__year", "-cohort__identifier", "position", "id")
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        cohort_id="cohort_id",
+                        shared_module_id="shared_module_id",
+                        position="position",
+                        terminal_homework_id="terminal_homework_id",
+                        co_slug="cohort__slug",
+                        co_title="cohort__title",
+                        co_identifier="cohort__identifier",
+                        co_year="cohort__year",
+                        co_delivery_mode="cohort__delivery_mode",
+                        co_curriculum_format="cohort__curriculum_format",
+                        co_visible="cohort__visible",
+                        co_finished="cohort__finished",
+                        co_start_date="cohort__start_date",
+                        co_end_date="cohort__end_date",
+                        co_requires_approval="cohort__requires_registration_approval",
+                        co_problems_comments="cohort__homework_problems_comments_field",
+                        hw_slug="terminal_homework__slug",
+                        hw_title="terminal_homework__title",
+                        hw_state="terminal_homework__state",
+                        hw_due_date="terminal_homework__due_date",
+                        hw_lip_cap="terminal_homework__learning_in_public_cap",
+                        hw_url_field="terminal_homework__homework_url_field",
+                        hw_lectures_field="terminal_homework__time_spent_lectures_field",
+                        hw_homework_field="terminal_homework__time_spent_homework_field",
+                        hw_faq_field="terminal_homework__faq_contribution_field",
+                    )
+                )
+                .values("payload")
             )
-            .select_related("curriculum__course")
-            .defer(*RAIL_MODULE_DEFERRED_FIELDS)
-            .annotate(_family_runs_self_paced=Exists(self_paced_qs))
-            .first()
-        )
-        if module is None:
-            return None
-        course = module.curriculum.course
-        family_runs_self_paced = bool(getattr(module, "_family_runs_self_paced", False))
-        placements = tuple(
-            CohortSharedModule.objects.filter(
-                shared_module_id=module.pk,
+            hw_ids_sub = CohortSharedModule.objects.filter(
+                shared_module_id=OuterRef(OuterRef("pk")),
                 cohort__visible=True,
                 terminal_homework__isnull=False,
+            ).values("terminal_homework_id")
+            questions_sub = (
+                Question.objects.filter(homework_id__in=Subquery(hw_ids_sub))
+                .order_by("id")
+                .annotate(
+                    payload=JSONObject(
+                        id="pk",
+                        homework_id="homework_id",
+                        text="text",
+                        question_type="question_type",
+                        answer_type="answer_type",
+                        possible_answers="possible_answers",
+                        source_question_id="source_question_id",
+                        source_option_ids="source_option_ids",
+                        scores_for_correct_answer="scores_for_correct_answer",
+                        lesson_id="lesson_id",
+                    )
+                )
+                .values("payload")
             )
-            .select_related("cohort", "terminal_homework")
-            .order_by("-cohort__year", "-cohort__identifier")
-        )
-        hw_ids: list[int] = []
-        for placement in placements:
-            placement.shared_module = module
-            if placement.cohort.course_id == course.pk:
-                placement.cohort.course = course
-            hw = placement.terminal_homework
-            if hw is not None:
-                if hw.course_id == placement.cohort_id:
-                    hw.course = placement.cohort
-                if hw.pk not in hw_ids:
-                    hw_ids.append(hw.pk)
-        full_by_hw: dict[int, list[Question]] = {hid: [] for hid in hw_ids}
-        if hw_ids:
-            for q in Question.objects.filter(homework_id__in=hw_ids).order_by("id"):
-                full_by_hw[q.homework_id].append(q)
+            module = (
+                SharedModule.objects.filter(
+                    curriculum__course__slug=course_slug,
+                    curriculum__course__visible=True,
+                    slug=module_slug,
+                    published=True,
+                )
+                .select_related("curriculum__course")
+                .defer(*RAIL_MODULE_DEFERRED_FIELDS)
+                .annotate(
+                    _family_runs_self_paced=Exists(self_paced_qs),
+                    _placements_json=_PgJsonArraySubquery(placements_sub),
+                    _questions_json=_PgJsonArraySubquery(questions_sub),
+                )
+                .first()
+            )
+            if module is None:
+                return None
+            course = module.curriculum.course
+            family_runs_self_paced = bool(getattr(module, "_family_runs_self_paced", False))
+            raw_placements = _decode_json_value(getattr(module, "_placements_json", None)) or []
+            raw_questions = _decode_json_value(getattr(module, "_questions_json", None)) or []
+            built_placements: list[CohortSharedModule] = []
+            hw_by_id: dict[int, Homework] = {}
+            for p_raw in raw_placements:
+                s_date = p_raw.get("co_start_date")
+                e_date = p_raw.get("co_end_date")
+                due_val = p_raw.get("hw_due_date")
+                cohort = Cohort(
+                    id=int(p_raw["cohort_id"]),
+                    course_id=course.pk,
+                    slug=p_raw["co_slug"],
+                    title=p_raw["co_title"],
+                    identifier=p_raw["co_identifier"],
+                    year=int(p_raw["co_year"]),
+                    delivery_mode=p_raw["co_delivery_mode"],
+                    curriculum_format=p_raw["co_curriculum_format"],
+                    visible=bool(p_raw["co_visible"]),
+                    finished=bool(p_raw["co_finished"]),
+                    start_date=parse_date(s_date) if isinstance(s_date, str) else s_date,
+                    end_date=parse_date(e_date) if isinstance(e_date, str) else e_date,
+                    requires_registration_approval=bool(p_raw["co_requires_approval"]),
+                    homework_problems_comments_field=bool(p_raw["co_problems_comments"]),
+                )
+                cohort._state.adding = False
+                cohort._state.db = "default"
+                Cohort.course.field.set_cached_value(cohort, course)
+
+                hw_id = int(p_raw["terminal_homework_id"])
+                parsed_due = (
+                    (parse_datetime(due_val) or timezone.now())
+                    if isinstance(due_val, str)
+                    else (due_val or timezone.now())
+                )
+                hw = Homework(
+                    id=hw_id,
+                    course_id=cohort.pk,
+                    slug=p_raw["hw_slug"],
+                    title=p_raw["hw_title"],
+                    state=p_raw["hw_state"],
+                    due_date=parsed_due,
+                    learning_in_public_cap=int(p_raw["hw_lip_cap"]),
+                    homework_url_field=bool(p_raw["hw_url_field"]),
+                    time_spent_lectures_field=bool(p_raw["hw_lectures_field"]),
+                    time_spent_homework_field=bool(p_raw["hw_homework_field"]),
+                    faq_contribution_field=bool(p_raw["hw_faq_field"]),
+                )
+                hw._state.adding = False
+                hw._state.db = "default"
+                Homework.course.field.set_cached_value(hw, cohort)
+                hw_by_id.setdefault(hw_id, hw)
+
+                placement = CohortSharedModule(
+                    id=int(p_raw["id"]),
+                    cohort_id=cohort.pk,
+                    shared_module_id=module.pk,
+                    position=int(p_raw["position"]),
+                    terminal_homework_id=hw_id,
+                )
+                placement._state.adding = False
+                placement._state.db = "default"
+                CohortSharedModule.cohort.field.set_cached_value(placement, cohort)
+                CohortSharedModule.shared_module.field.set_cached_value(placement, module)
+                CohortSharedModule.terminal_homework.field.set_cached_value(placement, hw)
+                built_placements.append(placement)
+
+            placements = tuple(built_placements)
+            full_by_hw: dict[int, list[Question]] = {hid: [] for hid in hw_by_id}
+            for q_raw in raw_questions:
+                q_hw_id = int(q_raw["homework_id"])
+                if q_hw_id not in full_by_hw:
+                    continue
+                q = Question(
+                    id=int(q_raw["id"]),
+                    homework_id=q_hw_id,
+                    text=q_raw.get("text") or "",
+                    question_type=q_raw["question_type"],
+                    answer_type=q_raw.get("answer_type"),
+                    possible_answers=q_raw.get("possible_answers"),
+                    source_question_id=q_raw.get("source_question_id"),
+                    source_option_ids=_decode_json_value(q_raw.get("source_option_ids")),
+                    scores_for_correct_answer=int(q_raw.get("scores_for_correct_answer") or 0),
+                    lesson_id=q_raw.get("lesson_id"),
+                )
+                q._state.adding = False
+                q._state.db = "default"
+                Question.homework.field.set_cached_value(q, hw_by_id[q_hw_id])
+                full_by_hw[q_hw_id].append(q)
+        else:
+            module = (
+                SharedModule.objects.filter(
+                    curriculum__course__slug=course_slug,
+                    curriculum__course__visible=True,
+                    slug=module_slug,
+                    published=True,
+                )
+                .select_related("curriculum__course")
+                .defer(*RAIL_MODULE_DEFERRED_FIELDS)
+                .annotate(_family_runs_self_paced=Exists(self_paced_qs))
+                .first()
+            )
+            if module is None:
+                return None
+            course = module.curriculum.course
+            family_runs_self_paced = bool(getattr(module, "_family_runs_self_paced", False))
+            placements = tuple(
+                CohortSharedModule.objects.filter(
+                    shared_module_id=module.pk,
+                    cohort__visible=True,
+                    terminal_homework__isnull=False,
+                )
+                .select_related("cohort", "terminal_homework")
+                .order_by("-cohort__year", "-cohort__identifier")
+            )
+            hw_ids: list[int] = []
+            for placement in placements:
+                placement.shared_module = module
+                if placement.cohort.course_id == course.pk:
+                    placement.cohort.course = course
+                term_hw = placement.terminal_homework
+                if term_hw is not None:
+                    if term_hw.course_id == placement.cohort_id:
+                        term_hw.course = placement.cohort
+                    if term_hw.pk not in hw_ids:
+                        hw_ids.append(term_hw.pk)
+            full_by_hw = {hid: [] for hid in hw_ids}
+            if hw_ids:
+                for q in Question.objects.filter(homework_id__in=hw_ids).order_by("id"):
+                    full_by_hw[q.homework_id].append(q)
+
         full_tuples = {hid: tuple(rows) for hid, rows in full_by_hw.items()}
         pub_tuples = {
             hid: tuple(serialize_public_question(q, idx) for idx, q in enumerate(rows, start=1))
@@ -1761,7 +1958,7 @@ def _module_homework_write_meta(
             family_runs_self_paced=family_runs_self_paced,
         )
 
-    return _MODULE_HOMEWORK_WRITE_META_CACHE.get_or_compute(cache_key, compute)
+    return tiered_get_or_compute_deferred(_MODULE_HOMEWORK_WRITE_META_CACHE, cache_key, compute)
 
 
 def _pg_upsert_module_draft(
@@ -2445,10 +2642,11 @@ def module_homework_view(
         bundle = _module_homework_bundle(course_slug, module_slug, user=request.user)
         return _render_module_homework_get(request, bundle, homework_step=homework_step)
 
-    write_meta = _module_homework_write_meta(course_slug, module_slug)
-    if write_meta is None:
-        raise Http404(f"No published module named {module_slug!r}.")
-    return _handle_module_homework_post(request, write_meta)
+    with coalesce_post_shared_cache_writes():
+        write_meta = _module_homework_write_meta(course_slug, module_slug)
+        if write_meta is None:
+            raise Http404(f"No published module named {module_slug!r}.")
+        return _handle_module_homework_post(request, write_meta)
 
 
 def _write_answer_mode(
@@ -2510,6 +2708,7 @@ def _module_homework_for_write(
     write_meta: _ModuleHomeworkWriteMeta | None = None,
 ) -> EmbeddedHomework | None:
     user = request.user
+    assert user.pk is not None
     enrollments = reader_enrollments(user, course)
     placement: CohortSharedModule | None
     if write_meta is not None:
@@ -2982,71 +3181,247 @@ _DRAFT_HOMEWORK_CACHE: TieredTTLCache[tuple[int, tuple[str, ...]], _DraftHomewor
 )
 
 
-def _draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta | None:
-    from courses.services.module_homework import serialize_public_question
+def _assemble_draft_homework_meta(
+    placement: CohortSharedModule,
+    full: list[Question],
+    *,
+    public: list[PublicQuestion] | None = None,
+    prac_assign: Assignment | None = None,
+    family_runs_self_paced: bool,
+) -> _DraftHomeworkMeta:
     from courses.views.homework_steps import (
         _learning_in_public_question,
         _step_question,
         assignment_key,
     )
 
-    cache_key = (homework_id, _savepoint_scope())
-
-    def compute() -> _DraftHomeworkMeta:
-        self_paced_qs = Cohort.objects.filter(
-            course_id=OuterRef("shared_module__curriculum__course_id"),
-            delivery_mode=DeliveryMode.SELF_PACED,
-        )
-        placement = (
-            CohortSharedModule.objects.filter(terminal_homework_id=homework_id)
-            .select_related(
-                "cohort",
-                "terminal_homework",
-                "shared_module",
-                "shared_module__curriculum__course",
-            )
-            .annotate(_family_runs_self_paced=Exists(self_paced_qs))
-            .first()
-        )
-        if placement is None or placement.terminal_homework is None:
-            raise _DraftHomeworkNotFound
-        course = placement.shared_module.curriculum.course
-        module = placement.shared_module
-        homework = placement.terminal_homework
-        if placement.cohort.course_id == course.pk:
-            placement.cohort.course = course
-        if homework.course_id == placement.cohort_id:
-            homework.course = placement.cohort
-        full = list(Question.objects.filter(homework_id=homework_id).order_by("id"))
-        public = [
+    module = placement.shared_module
+    homework = placement.terminal_homework
+    assert homework is not None
+    resolved_public = (
+        public
+        if public is not None
+        else [
             serialize_public_question(question, number)
             for number, question in enumerate(full, start=1)
         ]
-        live_no_lip = {q_step.key: q_step for q_step in (_step_question(q) for q in full)}
-        live_with_lip = dict(live_no_lip)
-        if homework.learning_in_public_cap > 0:
-            lip_q = _learning_in_public_question()
-            live_with_lip[lip_q.key] = lip_q
-        prac_assign = practice_assignment(module, public)
-        prac_qs = {q.key: q for q in prac_assign.questions}
-        family_sp = bool(getattr(placement, "_family_runs_self_paced", False))
-        return _DraftHomeworkMeta(
-            placement=placement,
-            full_questions=full,
-            public_questions=public,
-            live_key=assignment_key(homework),
-            practice_key=prac_assign.key,
-            family_runs_self_paced=family_sp,
-            live_step_questions_with_lip=live_with_lip,
-            live_step_questions_no_lip=live_no_lip,
-            practice_step_questions=prac_qs,
-            practice_assignment_cached=prac_assign,
-        )
+    )
+    live_no_lip = {q_step.key: q_step for q_step in (_step_question(q) for q in full)}
+    live_with_lip = dict(live_no_lip)
+    if homework.learning_in_public_cap > 0:
+        lip_q = _learning_in_public_question()
+        live_with_lip[lip_q.key] = lip_q
+    resolved_prac = (
+        prac_assign if prac_assign is not None else practice_assignment(module, resolved_public)
+    )
+    prac_qs = {q.key: q for q in resolved_prac.questions}
+    return _DraftHomeworkMeta(
+        placement=placement,
+        full_questions=full,
+        public_questions=resolved_public,
+        live_key=assignment_key(homework),
+        practice_key=resolved_prac.key,
+        family_runs_self_paced=family_runs_self_paced,
+        live_step_questions_with_lip=live_with_lip,
+        live_step_questions_no_lip=live_no_lip,
+        practice_step_questions=prac_qs,
+        practice_assignment_cached=resolved_prac,
+    )
 
+
+def _seed_draft_homework_meta_from_placements(
+    placements: tuple[CohortSharedModule, ...],
+    *,
+    full_by_hw_meta: dict[int, tuple[Question, ...]],
+    pub_by_hw_meta: dict[int, tuple[PublicQuestion, ...]],
+    prac_by_hw_meta: dict[int, Assignment],
+    family_runs_self_paced: bool,
+) -> None:
+    """Warm ``_DRAFT_HOMEWORK_CACHE`` L1 in-memory during module GET bundle build (0 Redis ops)."""
+
+    scope = _savepoint_scope()
+    seen_hw: set[int] = set()
+    for placement in sorted(placements, key=lambda p: (p.position, p.pk or 0)):
+        hw = placement.terminal_homework
+        if hw is None or hw.pk in seen_hw:
+            continue
+        seen_hw.add(hw.pk)
+        meta = _assemble_draft_homework_meta(
+            placement,
+            list(full_by_hw_meta.get(hw.pk, ())),
+            public=list(pub_by_hw_meta.get(hw.pk, ())),
+            prac_assign=prac_by_hw_meta.get(hw.pk),
+            family_runs_self_paced=family_runs_self_paced,
+        )
+        seed_tiered_cache_local(_DRAFT_HOMEWORK_CACHE, (hw.pk, scope), meta)
+
+
+def _compute_draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta:
+    self_paced_qs = Cohort.objects.filter(
+        course_id=OuterRef("shared_module__curriculum__course_id"),
+        delivery_mode=DeliveryMode.SELF_PACED,
+    )
+    placement = (
+        CohortSharedModule.objects.filter(terminal_homework_id=homework_id)
+        .select_related(
+            "cohort",
+            "terminal_homework",
+            "shared_module",
+            "shared_module__curriculum__course",
+        )
+        .annotate(_family_runs_self_paced=Exists(self_paced_qs))
+        .first()
+    )
+    if placement is None or placement.terminal_homework is None:
+        raise _DraftHomeworkNotFound
+    course = placement.shared_module.curriculum.course
+    homework = placement.terminal_homework
+    if placement.cohort.course_id == course.pk:
+        placement.cohort.course = course
+    if homework.course_id == placement.cohort_id:
+        homework.course = placement.cohort
+    full = list(Question.objects.filter(homework_id=homework_id).order_by("id"))
+    family_sp = bool(getattr(placement, "_family_runs_self_paced", False))
+    return _assemble_draft_homework_meta(
+        placement,
+        full,
+        family_runs_self_paced=family_sp,
+    )
+
+
+def _draft_homework_meta(homework_id: int) -> _DraftHomeworkMeta | None:
+    cache_key = (homework_id, _savepoint_scope())
     try:
-        return _DRAFT_HOMEWORK_CACHE.get_or_compute(cache_key, compute)
+        return tiered_get_or_compute_deferred(
+            _DRAFT_HOMEWORK_CACHE,
+            cache_key,
+            lambda: _compute_draft_homework_meta(homework_id),
+        )
     except _DraftHomeworkNotFound:
         return None
+
+
+def _draft_homework_meta_from_json(raw_value: Any) -> _DraftHomeworkMeta | None:
+    from django.utils.dateparse import parse_date, parse_datetime
+
+    raw = _decode_json_value(raw_value)
+    if not isinstance(raw, dict):
+        return None
+    course_uuid = uuid.UUID(str(raw["course_id"]))
+    course = Course(
+        id=course_uuid,
+        slug=raw["course_slug"],
+        title=raw["course_title"],
+        visible=bool(raw["course_visible"]),
+        embedded_homework=bool(raw["embedded_homework"]),
+    )
+    course._state.adding = False
+    course._state.db = "default"
+
+    curriculum = SharedCurriculum(
+        id=int(raw["curriculum_id"]),
+        course_id=course_uuid,
+    )
+    curriculum._state.adding = False
+    curriculum._state.db = "default"
+    SharedCurriculum.course.field.set_cached_value(curriculum, course)
+
+    retired_raw = raw.get("module_retired_at")
+    module = SharedModule(
+        id=int(raw["module_id"]),
+        curriculum_id=curriculum.pk,
+        slug=raw["module_slug"],
+        title=raw["module_title"],
+        position=int(raw["module_position"]),
+        published=bool(raw["module_published"]),
+        retired_at=parse_datetime(retired_raw) if isinstance(retired_raw, str) else retired_raw,
+    )
+    module._state.adding = False
+    module._state.db = "default"
+    SharedModule.curriculum.field.set_cached_value(module, curriculum)
+
+    s_date = raw.get("cohort_start_date")
+    e_date = raw.get("cohort_end_date")
+    cohort = Cohort(
+        id=int(raw["cohort_id"]),
+        course_id=course_uuid,
+        slug=raw["cohort_slug"],
+        title=raw["cohort_title"],
+        identifier=raw["cohort_identifier"],
+        year=int(raw["cohort_year"]),
+        delivery_mode=raw["delivery_mode"],
+        curriculum_format=raw["curriculum_format"],
+        visible=bool(raw["cohort_visible"]),
+        finished=bool(raw["cohort_finished"]),
+        start_date=parse_date(s_date) if isinstance(s_date, str) else s_date,
+        end_date=parse_date(e_date) if isinstance(e_date, str) else e_date,
+        requires_registration_approval=bool(raw["requires_approval"]),
+        homework_problems_comments_field=bool(raw["problems_comments_field"]),
+    )
+    cohort._state.adding = False
+    cohort._state.db = "default"
+    Cohort.course.field.set_cached_value(cohort, course)
+
+    due_raw = raw.get("hw_due_date")
+    parsed_hw_due = (
+        (parse_datetime(due_raw) or timezone.now())
+        if isinstance(due_raw, str)
+        else (due_raw or timezone.now())
+    )
+    homework = Homework(
+        id=int(raw["homework_id"]),
+        course_id=cohort.pk,
+        slug=raw["hw_slug"],
+        title=raw["hw_title"],
+        state=raw["hw_state"],
+        due_date=parsed_hw_due,
+        learning_in_public_cap=int(raw["lip_cap"]),
+        homework_url_field=bool(raw["hw_url_field"]),
+        time_spent_lectures_field=bool(raw["lectures_field"]),
+        time_spent_homework_field=bool(raw["homework_field"]),
+        faq_contribution_field=bool(raw["faq_field"]),
+    )
+    homework._state.adding = False
+    homework._state.db = "default"
+    Homework.course.field.set_cached_value(homework, cohort)
+
+    placement = CohortSharedModule(
+        id=int(raw["placement_id"]),
+        cohort_id=cohort.pk,
+        shared_module_id=module.pk,
+        position=int(raw["placement_position"]),
+        terminal_homework_id=homework.pk,
+    )
+    placement._state.adding = False
+    placement._state.db = "default"
+    CohortSharedModule.cohort.field.set_cached_value(placement, cohort)
+    CohortSharedModule.shared_module.field.set_cached_value(placement, module)
+    CohortSharedModule.terminal_homework.field.set_cached_value(placement, homework)
+
+    full: list[Question] = []
+    for q_raw in _decode_json_value(raw.get("questions_json")) or ():
+        q = Question(
+            id=int(q_raw["id"]),
+            homework_id=homework.pk,
+            text=q_raw.get("text") or "",
+            question_type=q_raw["question_type"],
+            answer_type=q_raw.get("answer_type"),
+            possible_answers=q_raw.get("possible_answers"),
+            source_question_id=q_raw.get("source_question_id"),
+            source_option_ids=_decode_json_value(q_raw.get("source_option_ids")),
+            scores_for_correct_answer=int(q_raw.get("scores_for_correct_answer") or 0),
+            lesson_id=q_raw.get("lesson_id"),
+        )
+        q._state.adding = False
+        q._state.db = "default"
+        Question.homework.field.set_cached_value(q, homework)
+        full.append(q)
+
+    return _assemble_draft_homework_meta(
+        placement,
+        full,
+        family_runs_self_paced=bool(raw.get("family_runs_self_paced")),
+    )
 
 
 @dataclass(frozen=True)
@@ -3436,6 +3811,7 @@ def _pg_try_single_statement_autosave(
     homework = placement.terminal_homework
     assert homework is not None
     user = request.user
+    assert user.pk is not None
     is_staff = bool(getattr(user, "is_staff", False))
     email = normalized_user_email(user)
     accepting = homework_accepting_submissions(homework)
@@ -3666,21 +4042,340 @@ def _pg_try_single_statement_autosave(
     return int(row[0])
 
 
+def _pg_try_cold_single_statement_autosave(
+    request: HttpRequest,
+    homework_id: int,
+    *,
+    question_key_str: str,
+    revision: int,
+    token: uuid.UUID,
+) -> tuple[int | None, _DraftHomeworkMeta | None, bool]:
+    """Cold-cache PostgreSQL autosave: resolve metadata, guard, and write draft in 1 primary CTE.
+
+    Returns ``(saved_revision, meta, found_homework)`` so a cold cache miss still
+    completes in 3 SQL total (session + user + 1 primary CTE) and populates
+    ``_DRAFT_HOMEWORK_CACHE`` without issuing separate metadata queries.
+    """
+
+    from community_base.coursework.deadline_policy import DEADLINE_GRACE, get_deadline_start_at
+    from community_base.homework_steps.services import MAX_ANSWER_BYTES, MAX_TEXT
+    from django.db import connections
+
+    from course_management.mail_payloads import normalized_user_email
+
+    user = request.user
+    assert user.pk is not None
+    is_staff = bool(getattr(user, "is_staff", False))
+    email = normalized_user_email(user)
+    deadline_start = get_deadline_start_at()
+    now = timezone.now()
+    due_cutoff = now - DEADLINE_GRACE
+
+    raw_scalar = request.POST.get("answer", "")
+    raw_list = request.POST.getlist("answer")
+    scalar_len_ok = len(raw_scalar) <= MAX_TEXT
+    cb_unique_ok = len(set(raw_list)) == len(raw_list)
+    scalar_patch_json = (
+        "{}" if raw_scalar == "" else json.dumps({question_key_str: raw_scalar}, ensure_ascii=False)
+    )
+    list_patch_json = (
+        "{}" if not raw_list else json.dumps({question_key_str: raw_list}, ensure_ascii=False)
+    )
+    is_lip_q = question_key_str == LEARNING_IN_PUBLIC_KEY
+
+    primary = router.db_for_write(HomeworkDraft)
+    conn = connections[primary]
+    quote = conn.ops.quote_name
+    draft_table = quote(HomeworkDraft._meta.db_table)
+    csm_table = quote(CohortSharedModule._meta.db_table)
+    cohort_table = quote(Cohort._meta.db_table)
+    hw_table = quote(Homework._meta.db_table)
+    sm_table = quote(SharedModule._meta.db_table)
+    sc_table = quote(SharedCurriculum._meta.db_table)
+    course_table = quote(Course._meta.db_table)
+    q_table = quote(Question._meta.db_table)
+    sub_table = quote(Submission._meta.db_table)
+    enr_table = quote(Enrollment._meta.db_table)
+    reg_table = quote(CourseRegistration._meta.db_table)
+
+    accepting_sql = (
+        "hm.hw_state = %(open_state)s"
+        if deadline_start is None
+        else (
+            "(hm.hw_state = %(open_state)s AND (hm.delivery_mode != %(live_delivery)s "
+            "OR NOT (hm.hw_due_date >= %(deadline_start)s AND hm.hw_due_date <= %(due_cutoff)s)))"
+        )
+    )
+    if is_staff:
+        sp_sql = "FALSE"
+        wall_sql = "TRUE"
+    else:
+        reg_cond = (
+            '("user_id" = %(user_id)s OR "email_normalized" = %(email)s)'
+            if email
+            else '"user_id" = %(user_id)s'
+        )
+        sp_sql = (
+            "(hm.family_runs_self_paced "
+            f"AND NOT EXISTS (SELECT 1 FROM {enr_table} "
+            'WHERE "student_id" = %(user_id)s AND "course_id" = hm.cohort_id) '
+            f"AND EXISTS (SELECT 1 FROM {enr_table} e "
+            f'INNER JOIN {cohort_table} c ON c."id" = e."course_id" '
+            'WHERE e."student_id" = %(user_id)s AND c."course_id" = hm.course_id '
+            'AND c."delivery_mode" = %(sp_delivery)s) '
+            f"AND NOT EXISTS (SELECT 1 FROM {reg_table} "
+            f'WHERE "course_id" = hm.cohort_id AND {reg_cond}))'
+        )
+        if email:
+            wall_sql = (
+                "(NOT hm.requires_approval "
+                f"OR EXISTS (SELECT 1 FROM {reg_table} "
+                'WHERE "course_id" = hm.cohort_id AND "email_normalized" = %(email)s '
+                'AND "status" = %(approved_status)s))'
+            )
+        else:
+            wall_sql = "(NOT hm.requires_approval)"
+
+    if is_lip_q:
+        question_cte_sql = "matched_q AS (SELECT NULL::varchar AS question_type WHERE FALSE)"
+        answer_valid_sql = (
+            "(m.is_live_embedded AND hm.lip_cap > 0 AND %(scalar_len_ok)s "
+            f"AND NOT EXISTS (SELECT 1 FROM {enr_table} "
+            'WHERE "student_id" = %(user_id)s AND "course_id" = hm.cohort_id '
+            'AND "disable_learning_in_public" = TRUE))'
+        )
+        is_empty_sql = "(%(raw_scalar)s = '')"
+        patch_json_sql = "%(scalar_patch_json)s::jsonb"
+    else:
+        allowed_opts_sql = (
+            "CASE "
+            "WHEN COALESCE(q.\"possible_answers\", '') = '' THEN ARRAY[]::text[] "
+            'WHEN q."source_option_ids" IS NOT NULL '
+            "AND jsonb_typeof(q.\"source_option_ids\") = 'array' THEN ARRAY("
+            'SELECT q."source_option_ids"->>(idx - 1) '
+            "FROM generate_series("
+            "1, cardinality(string_to_array(q.\"possible_answers\", E'\\n'))"
+            ") AS idx) "
+            "ELSE ARRAY("
+            "SELECT idx::text "
+            "FROM generate_series("
+            "1, cardinality(string_to_array(q.\"possible_answers\", E'\\n'))"
+            ") AS idx) "
+            "END"
+        )
+        question_cte_sql = (
+            "matched_q AS ("
+            f'SELECT q."question_type", {allowed_opts_sql} AS allowed_opts '
+            f'FROM hw_meta hm INNER JOIN {q_table} q ON q."homework_id" = hm.homework_id '
+            "WHERE COALESCE(NULLIF(q.\"source_question_id\", ''), 'q-' || q.\"id\"::text) "
+            '= %(q_key)s ORDER BY q."id" ASC LIMIT 1)'
+        )
+        answer_valid_sql = (
+            "COALESCE((SELECT CASE "
+            "WHEN mq.\"question_type\" IN ('FF', 'FL') THEN %(scalar_len_ok)s "
+            "WHEN mq.\"question_type\" = 'MC' THEN "
+            "(%(raw_scalar)s = '' OR %(raw_scalar)s = ANY(mq.allowed_opts)) "
+            "WHEN mq.\"question_type\" = 'CB' THEN "
+            "(%(cb_unique_ok)s AND %(raw_list)s::text[] <@ mq.allowed_opts) "
+            "ELSE FALSE END FROM matched_q mq), FALSE)"
+        )
+        is_empty_sql = (
+            "COALESCE((SELECT CASE WHEN mq.\"question_type\" = 'CB' "
+            "THEN %(list_is_empty)s ELSE (%(raw_scalar)s = '') END "
+            "FROM matched_q mq), TRUE)"
+        )
+        patch_json_sql = (
+            "COALESCE((SELECT CASE WHEN mq.\"question_type\" = 'CB' "
+            "THEN %(list_patch_json)s::jsonb ELSE %(scalar_patch_json)s::jsonb END "
+            "FROM matched_q mq), '{}'::jsonb)"
+        )
+
+    if revision == 0:
+        rev0_live_sub_guard = (
+            f"(NOT m.is_live_embedded OR NOT EXISTS (SELECT 1 FROM {sub_table} "
+            'WHERE "homework_id" = hm.homework_id AND "student_id" = %(user_id)s))'
+        )
+        conflict_expr = (
+            "CASE WHEN EXCLUDED.\"answers\" = '{}'::jsonb "
+            f'THEN {draft_table}."answers" - %(q_key)s '
+            f'ELSE {draft_table}."answers" || EXCLUDED."answers" END'
+        )
+        written_cte_sql = (
+            f"written AS (INSERT INTO {draft_table} "
+            '("user_id", "assignment_key", "answers", "final_fields", '
+            '"token", "revision", "saved_at") '
+            "SELECT %(user_id)s, g.target_key, "
+            "CASE WHEN g.is_empty_answer THEN '{}'::jsonb ELSE g.patch_json END, "
+            "'{}'::jsonb, %(token)s::uuid, 1, %(saved_at)s "
+            "FROM guarded g "
+            "WHERE g.can_write "
+            "AND octet_length(jsonb_build_object('answers', "
+            "CASE WHEN g.is_empty_answer THEN '{}'::jsonb ELSE g.patch_json END, "
+            "'final_fields', '{}'::jsonb)::text) <= %(max_bytes)s "
+            'ON CONFLICT ("user_id", "assignment_key") DO UPDATE SET '
+            f'"answers" = {conflict_expr}, '
+            '"revision" = 1, '
+            '"saved_at" = EXCLUDED."saved_at" '
+            f'WHERE {draft_table}."token" = EXCLUDED."token" AND {draft_table}."revision" = 0 '
+            f"AND octet_length(jsonb_build_object('answers', {conflict_expr}, "
+            f"'final_fields', {draft_table}.\"final_fields\")::text) <= %(max_bytes)s "
+            "RETURNING revision)"
+        )
+    else:
+        rev0_live_sub_guard = "TRUE"
+        next_answers_expr = (
+            'CASE WHEN g.is_empty_answer THEN d."answers" - %(q_key)s '
+            'ELSE d."answers" || g.patch_json END'
+        )
+        written_cte_sql = (
+            f"written AS (UPDATE {draft_table} AS d "
+            f'SET "answers" = {next_answers_expr}, '
+            '"revision" = d."revision" + 1, "saved_at" = %(saved_at)s '
+            "FROM guarded g "
+            'WHERE g.can_write AND d."user_id" = %(user_id)s '
+            'AND d."assignment_key" = g.target_key '
+            'AND d."token" = %(token)s::uuid AND d."revision" = %(revision)s '
+            f"AND octet_length(jsonb_build_object('answers', {next_answers_expr}, "
+            "'final_fields', d.\"final_fields\")::text) <= %(max_bytes)s "
+            'RETURNING d."revision")'
+        )
+
+    sql = (
+        "WITH hw_meta AS ("
+        'SELECT csm."id" AS placement_id, csm."cohort_id" AS cohort_id, '
+        'csm."shared_module_id" AS module_id, csm."position" AS placement_position, '
+        'csm."terminal_homework_id" AS homework_id, '
+        'co."course_id" AS course_id, co."slug" AS cohort_slug, co."title" AS cohort_title, '
+        'co."identifier" AS cohort_identifier, co."year" AS cohort_year, '
+        'co."delivery_mode" AS delivery_mode, co."curriculum_format" AS curriculum_format, '
+        'co."visible" AS cohort_visible, co."finished" AS cohort_finished, '
+        'co."start_date" AS cohort_start_date, co."end_date" AS cohort_end_date, '
+        'co."requires_registration_approval" AS requires_approval, '
+        'co."homework_problems_comments_field" AS problems_comments_field, '
+        'hw."slug" AS hw_slug, hw."title" AS hw_title, hw."state" AS hw_state, '
+        'hw."due_date" AS hw_due_date, hw."learning_in_public_cap" AS lip_cap, '
+        'hw."homework_url_field" AS hw_url_field, '
+        'hw."time_spent_lectures_field" AS lectures_field, '
+        'hw."time_spent_homework_field" AS homework_field, '
+        'hw."faq_contribution_field" AS faq_field, '
+        'sm."curriculum_id" AS curriculum_id, sm."slug" AS module_slug, '
+        'sm."title" AS module_title, sm."position" AS module_position, '
+        'sm."published" AS module_published, sm."retired_at" AS module_retired_at, '
+        'cf."slug" AS course_slug, cf."title" AS course_title, '
+        'cf."visible" AS course_visible, cf."embedded_homework" AS embedded_homework, '
+        f"EXISTS (SELECT 1 FROM {cohort_table} spc "
+        'WHERE spc."course_id" = sc."course_id" AND spc."delivery_mode" = %(sp_delivery)s) '
+        "AS family_runs_self_paced, "
+        "COALESCE((SELECT jsonb_agg(jsonb_build_object("
+        "'id', q.\"id\", 'homework_id', q.\"homework_id\", 'text', q.\"text\", "
+        "'question_type', q.\"question_type\", 'answer_type', q.\"answer_type\", "
+        "'possible_answers', q.\"possible_answers\", "
+        "'source_question_id', q.\"source_question_id\", "
+        "'source_option_ids', q.\"source_option_ids\", "
+        "'scores_for_correct_answer', q.\"scores_for_correct_answer\", "
+        "'lesson_id', q.\"lesson_id\""
+        f') ORDER BY q."id" ASC) FROM {q_table} q WHERE q."homework_id" = hw."id"), '
+        "'[]'::jsonb) AS questions_json "
+        f"FROM {csm_table} csm "
+        f'INNER JOIN {cohort_table} co ON co."id" = csm."cohort_id" '
+        f'INNER JOIN {hw_table} hw ON hw."id" = csm."terminal_homework_id" '
+        f'INNER JOIN {sm_table} sm ON sm."id" = csm."shared_module_id" '
+        f'INNER JOIN {sc_table} sc ON sc."id" = sm."curriculum_id" '
+        f'INNER JOIN {course_table} cf ON cf."id" = sc."course_id" '
+        'WHERE csm."terminal_homework_id" = %(homework_id)s '
+        'ORDER BY csm."position" ASC, csm."id" ASC LIMIT 1), '
+        "modes AS ("
+        "SELECT hm.homework_id, "
+        "('dtc:cohort:' || hm.cohort_id::text || ':homework:' || hm.homework_id::text) "
+        "AS live_key, "
+        "('dtc:practice:module:' || hm.module_id::text) AS practice_key, "
+        "CASE "
+        f"WHEN NOT ({accepting_sql}) THEN "
+        f"CASE WHEN EXISTS (SELECT 1 FROM {sub_table} "
+        'WHERE "homework_id" = hm.homework_id AND "student_id" = %(user_id)s) '
+        "THEN 'submitted' ELSE 'practice' END "
+        "WHEN hm.delivery_mode != %(live_delivery)s THEN 'practice' "
+        f"WHEN {sp_sql} THEN 'practice' "
+        f"WHEN NOT {wall_sql} THEN 'blocked' "
+        "ELSE 'live' END AS mode, "
+        "hm.embedded_homework "
+        "FROM hw_meta hm), "
+        "mode_flags AS ("
+        "SELECT m.*, (m.mode = 'live' AND m.embedded_homework) AS is_live_embedded "
+        "FROM modes m), "
+        f"{question_cte_sql}, "
+        "guarded AS ("
+        "SELECT "
+        "CASE WHEN m.is_live_embedded THEN m.live_key ELSE m.practice_key END AS target_key, "
+        "((m.is_live_embedded OR m.mode = 'practice') "
+        f"AND {answer_valid_sql} AND {rev0_live_sub_guard}) AS can_write, "
+        f"{is_empty_sql} AS is_empty_answer, "
+        f"{patch_json_sql} AS patch_json "
+        "FROM hw_meta hm CROSS JOIN mode_flags m), "
+        f"{written_cte_sql} "
+        "SELECT "
+        "(SELECT revision FROM written), "
+        "CASE WHEN EXISTS (SELECT 1 FROM written) "
+        "THEN pg_current_wal_insert_lsn()::text ELSE NULL END, "
+        "(SELECT to_jsonb(hm) FROM hw_meta hm)"
+    )
+
+    params: dict[str, Any] = {
+        "homework_id": homework_id,
+        "user_id": user.pk,
+        "email": email,
+        "open_state": HomeworkState.OPEN.value,
+        "live_delivery": DeliveryMode.LIVE,
+        "sp_delivery": DeliveryMode.SELF_PACED,
+        "approved_status": CourseRegistration.Status.APPROVED,
+        "deadline_start": deadline_start,
+        "due_cutoff": due_cutoff,
+        "q_key": question_key_str,
+        "raw_scalar": raw_scalar,
+        "raw_list": raw_list,
+        "scalar_len_ok": scalar_len_ok,
+        "cb_unique_ok": cb_unique_ok,
+        "list_is_empty": len(raw_list) == 0,
+        "scalar_patch_json": scalar_patch_json,
+        "list_patch_json": list_patch_json,
+        "token": str(token),
+        "revision": revision,
+        "saved_at": now,
+        "max_bytes": MAX_ANSWER_BYTES,
+    }
+
+    prior_wrote = request_has_written()
+    with conn.cursor() as cursor:
+        cursor.execute(sql, params)
+        row = cursor.fetchone()
+    if row is None or row[2] is None:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        return None, None, False
+    saved_rev, insert_lsn, raw_meta = row
+    meta = _draft_homework_meta_from_json(raw_meta)
+    if saved_rev is None:
+        if not prior_wrote:
+            _wrote_in_request.set(False)
+        return None, meta, True
+    note_primary_autocommit_lsn(conn, insert_lsn)
+    return int(saved_rev), meta, True
+
+
 @require_POST
 def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: str) -> JsonResponse:
     """Autosave exactly one answer at the caller's draft revision (AISL's endpoint)."""
 
     if not request.user.is_authenticated:
         return JsonResponse({"error": "Authentication required"}, status=401)
-    meta = _draft_homework_meta(homework_id)
-    if meta is None:
-        return JsonResponse({"error": "Homework not found"}, status=404)
-    placement = meta.placement
-    course = placement.shared_module.curriculum.course
-    module = placement.shared_module
-    homework = placement.terminal_homework
-    assert homework is not None
 
+    with coalesce_post_shared_cache_writes():
+        return _save_embedded_answer_impl(request, homework_id, question_key)
+
+
+def _save_embedded_answer_impl(
+    request: HttpRequest, homework_id: int, question_key: str
+) -> JsonResponse:
     from courses.views.homework_steps import assignment_key
 
     raw_revision = request.POST.get("revision", "")
@@ -3693,7 +4388,54 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     except ValueError:
         parsed_revision = None
 
-    if _is_postgresql() and token is not None and parsed_revision is not None:
+    cache_key = (homework_id, _savepoint_scope())
+    hit, cached_meta, generation, entry_key = peek_tiered_cache(_DRAFT_HOMEWORK_CACHE, cache_key)
+    meta: _DraftHomeworkMeta | None = cached_meta
+    tried_fast_pg = False
+    if not hit:
+        if _is_postgresql() and token is not None and parsed_revision is not None:
+            tried_fast_pg = True
+            cold_rev, meta, found_hw = _pg_try_cold_single_statement_autosave(
+                request,
+                homework_id,
+                question_key_str=question_key,
+                revision=parsed_revision,
+                token=token,
+            )
+            if not found_hw or meta is None:
+                return JsonResponse({"error": "Homework not found"}, status=404)
+            store_tiered_cache_value(
+                _DRAFT_HOMEWORK_CACHE,
+                cache_key,
+                meta,
+                generation=generation,
+                entry_key=entry_key,
+            )
+            if cold_rev is not None:
+                bump_user_stamp_fast(request.user.pk)
+                return JsonResponse({"revision": cold_rev, "saved": True})
+        else:
+            try:
+                meta = _compute_draft_homework_meta(homework_id)
+            except _DraftHomeworkNotFound:
+                return JsonResponse({"error": "Homework not found"}, status=404)
+            store_tiered_cache_value(
+                _DRAFT_HOMEWORK_CACHE,
+                cache_key,
+                meta,
+                generation=generation,
+                entry_key=entry_key,
+            )
+
+    if meta is None:
+        return JsonResponse({"error": "Homework not found"}, status=404)
+    placement = meta.placement
+    course = placement.shared_module.curriculum.course
+    module = placement.shared_module
+    homework = placement.terminal_homework
+    assert homework is not None
+
+    if not tried_fast_pg and _is_postgresql() and token is not None and parsed_revision is not None:
         fast_rev = _pg_try_single_statement_autosave(
             request,
             meta,
@@ -3708,6 +4450,7 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
     live_key = meta.live_key or assignment_key(homework)
     practice_key = meta.practice_key or f"dtc:practice:module:{module.pk}"
     user = request.user
+    assert user.pk is not None
     user_state = _load_draft_autosave_user_state(
         user,
         placement,
@@ -3787,17 +4530,18 @@ def save_embedded_answer(request: HttpRequest, homework_id: int, question_key: s
         return JsonResponse({"revision": updated_revision, "saved": True})
 
     try:
-        draft, saved_on_insert = _autosave_draft(
-            user,
-            assignment,
-            (question, answer),
-            revision,
-            token,
-            live_seed=(placement, homework, full, enrollment) if mode == LIVE else None,
-            seed_submission=user_state.submission,
-            seed_submission_loaded=(revision == 0 and mode == LIVE),
-            seed_answers=user_state.submission_answers,
-        )
+        with coalesce_orm_draft_stamp_bump():
+            draft, saved_on_insert = _autosave_draft(
+                user,
+                assignment,
+                (question, answer),
+                revision,
+                token,
+                live_seed=(placement, homework, full, enrollment) if mode == LIVE else None,
+                seed_submission=user_state.submission,
+                seed_submission_loaded=(revision == 0 and mode == LIVE),
+                seed_answers=user_state.submission_answers,
+            )
     except ValidationError as error:
         return JsonResponse({"error": " ".join(error.messages)}, status=400)
     if saved_on_insert and draft is not None:

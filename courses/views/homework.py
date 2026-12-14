@@ -27,6 +27,7 @@ from courses.services.enrollment import enroll_learner
 from courses.services.learner_state import built_learner_state, coalesce_learner_invalidation
 from courses.services.module_homework import (
     EnrollmentRace,
+    coalesce_post_shared_cache_writes,
     embedded_homework_enabled,
     load_cohort_submission_inputs,
     module_homework_path,
@@ -36,7 +37,6 @@ from courses.services.self_paced import practice_notice
 from courses.views.homework_confirmation import build_homework_update_url
 from courses.views.homework_context import (
     _HOMEWORK_OBJECTS_CACHE,
-    _HOMEWORK_POST_LOCAL_CACHE,
     CohortHomeworkViewerState,
     HomeworkDetailObjects,
     _savepoint_scope,
@@ -46,6 +46,7 @@ from courses.views.homework_context import (
     has_prefetched_shared_hit,
     homework_detail_build_context_not_authenticated,
     homework_detail_objects,
+    homework_post_detail_objects,
     homework_shared_module_placement,
     load_cohort_homework_viewer_state,
     prefetched_cohort_homework_viewer_state,
@@ -548,6 +549,31 @@ def homework_view(
     cohort_identifier: str | int | None = None,
     homework_step: str | None = None,
 ):
+    if request.method == "POST":
+        with coalesce_post_shared_cache_writes():
+            return _homework_view_impl(
+                request,
+                course_slug,
+                homework_slug,
+                cohort_identifier=cohort_identifier,
+                homework_step=homework_step,
+            )
+    return _homework_view_impl(
+        request,
+        course_slug,
+        homework_slug,
+        cohort_identifier=cohort_identifier,
+        homework_step=homework_step,
+    )
+
+
+def _homework_view_impl(
+    request: HttpRequest,
+    course_slug: str,
+    homework_slug: str,
+    cohort_identifier: str | int | None = None,
+    homework_step: str | None = None,
+):
     from django.http import Http404
 
     may_dispatch_module_step = cohort_identifier is not None and homework_step is None
@@ -575,12 +601,10 @@ def homework_view(
         if request.method == "POST":
             if may_dispatch_module_step and "assignment_key" not in request.POST:
                 segment = str(cohort_identifier)
-                detail_key = (course_slug, segment, homework_slug, _savepoint_scope())
                 if (
                     "draft_token" in request.POST
                     or "intent" in request.POST
                     or "next_step" in request.POST
-                    or (not segment.isdigit() and not _HOMEWORK_POST_LOCAL_CACHE.holds(detail_key))
                 ):
                     from courses.views.module_homework import dispatch_module_homework_step
 
@@ -590,12 +614,23 @@ def homework_view(
                     )
                     if dispatched_step is not None:
                         return dispatched_step
-            detail_objects = homework_detail_objects(
-                course_slug,
-                homework_slug,
-                cohort_identifier,
-                include_chrome=False,
-            )
+            if (
+                "assignment_key" not in request.POST
+                and request.user.is_authenticated
+                and transaction.get_connection().vendor == "postgresql"
+            ):
+                detail_objects = homework_post_detail_objects(
+                    course_slug,
+                    homework_slug,
+                    cohort_identifier,
+                )
+            else:
+                detail_objects = homework_detail_objects(
+                    course_slug,
+                    homework_slug,
+                    cohort_identifier,
+                    include_chrome=False,
+                )
         elif may_dispatch_module_step:
             from courses.views.module_homework import (
                 dispatch_module_homework_step,

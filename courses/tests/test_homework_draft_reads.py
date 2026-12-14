@@ -29,11 +29,12 @@ from courses.views import module_homework
 
 
 def _writes(captured: CaptureQueriesContext) -> list[str]:
+    from core import db_router
+
     return [
         sql
         for sql in _app_queries(captured)
-        if sql.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE"))
-        and "django_session" not in sql
+        if db_router._is_write_sql(sql) and "django_session" not in sql
     ]
 
 
@@ -277,10 +278,157 @@ class DraftWritePathTests(EmbeddedHomeworkTestCase):
         self.assertLessEqual(len(all_sql), 3 if is_pg else 4, all_sql)
         self.assertEqual(len(write_sql), 1, write_sql)
         self.assertLessEqual(len(default_ops), 1 if is_pg else 2, default_ops)
-        # Even the cold first save stays compact.
-        self.assertLessEqual(len(first_all), 5 if is_pg else 6, first_all)
+        # Even the first save stays within <=3 SQL / 1 write / <=2c on PostgreSQL.
+        self.assertLessEqual(len(first_all), 3 if is_pg else 6, first_all)
+        self.assertEqual(len(_writes(first_captured)), 1, _writes(first_captured))
         first_default_ops = [op for op in first_cache.calls if op.startswith("default.")]
-        self.assertLessEqual(len(first_default_ops), 3, first_default_ops)
+        self.assertLessEqual(len(first_default_ops), 2, first_default_ops)
+
+    def test_fully_cold_homework_draft_autosave_meets_sql_primary_and_cache_budgets(self) -> None:
+        """Fully cold (L1+L2 cleared, no prior GET) draft autosave runs <=3 SQL / 1 dbp / <=2c."""
+        import uuid
+
+        from django.core.cache import caches
+        from django.db import transaction
+        from django.urls import reverse
+
+        from core.ttl_cache import clear_all_ttl_caches
+        from course_management.observability.events import event_schema_version
+        from courses.services.learner_state import _user_stamp_key
+        from courses.tests.test_homework_project_page_reads import _drop_process_caches
+        from courses.views.url_utils import absolute_public_base_url
+        from test_support.cache_calls import count_cache_calls
+
+        is_pg = transaction.get_connection().vendor == "postgresql"
+        token = str(uuid.uuid4())
+        q_key = self.key(self.free_form)
+        choice_key = self.key(self.choice)
+
+        def flush_both_tiers() -> None:
+            _drop_process_caches()
+            clear_all_ttl_caches()
+            caches["default"].clear()
+            caches["anonymous_pages"].clear()
+            absolute_public_base_url("/")
+            event_schema_version()
+
+        # 1. Fully cold rev 0 -> 1 (both L1 and L2 cleared, no prior GET).
+        flush_both_tiers()
+        with (
+            CaptureQueriesContext(connection) as cold_create_captured,
+            count_cache_calls() as cold_create_cache,
+        ):
+            first = self.client.post(
+                self.save_url(q_key),
+                {"draft_token": token, "revision": "0", "answer": "cold-first"},
+            )
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertEqual(first.json(), {"revision": 1, "saved": True})
+        cold_create_sql = [
+            sql
+            for sql in _app_queries(cold_create_captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        cold_create_default = [op for op in cold_create_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(cold_create_sql), 3 if is_pg else 6, cold_create_sql)
+        self.assertEqual(len(_writes(cold_create_captured)), 1, _writes(cold_create_captured))
+        self.assertLessEqual(len(cold_create_default), 2, repr(cold_create_cache))
+
+        # 2. Fully cold rev 1 -> 2 on existing draft (L1+L2 cleared) + Redis EVAL spy.
+        flush_both_tiers()
+        backend = caches["default"]
+        pickled_batches: list[dict[str, tuple[bytes, int]]] = []
+
+        def spy_set_many_pickled(items: dict[str, tuple[bytes, int]]) -> None:
+            pickled_batches.append(dict(items))
+
+        with (
+            CaptureQueriesContext(connection) as cold_update_captured,
+            count_cache_calls() as cold_update_cache,
+            mock.patch.object(backend, "set_many_pickled", spy_set_many_pickled, create=True),
+        ):
+            second = self.client.post(
+                self.save_url(choice_key),
+                {"draft_token": token, "revision": "1", "answer": "2"},
+            )
+        self.assertEqual(second.status_code, 200, second.content)
+        self.assertEqual(second.json(), {"revision": 2, "saved": True})
+        cold_update_sql = [
+            sql
+            for sql in _app_queries(cold_update_captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        cold_update_default = [op for op in cold_update_cache.calls if op.startswith("default.")]
+        self.assertLessEqual(len(cold_update_sql), 3 if is_pg else 6, cold_update_sql)
+        self.assertEqual(len(_writes(cold_update_captured)), 1, _writes(cold_update_captured))
+        # 1 get_many miss + 1 set_many_pickled EVAL batch = 2 Redis round trips total!
+        self.assertEqual(cold_update_default, ["default.get_many"])
+        self.assertEqual(len(pickled_batches), 1, pickled_batches)
+        self.assertIn(_user_stamp_key(self.learner.pk), pickled_batches[0])
+        self.assertTrue(
+            any("homework_draft_meta" in k for k in pickled_batches[0]),
+            list(pickled_batches[0]),
+        )
+        draft_row = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(draft_row.answers, {q_key: "cold-first", choice_key: "2"})
+
+        # 3. Cold invalid choice option -> 400 without mutating draft; cold unknown homework -> 404.
+        flush_both_tiers()
+        bad_choice = self.client.post(
+            self.save_url(choice_key),
+            {"draft_token": token, "revision": "2", "answer": "999"},
+        )
+        self.assertEqual(bad_choice.status_code, 400)
+        draft_row.refresh_from_db()
+        self.assertEqual(draft_row.revision, 2)
+
+        from core.db_router import READ_YOUR_OWN_WRITES_COOKIE
+
+        flush_both_tiers()
+        self.client.cookies.pop(READ_YOUR_OWN_WRITES_COOKIE, None)
+        missing_url = reverse(
+            "embedded_homework_answer",
+            kwargs={"homework_id": self.homework.pk + 99999, "question_key": q_key},
+        )
+        with CaptureQueriesContext(connection) as missing_captured:
+            missing_resp = self.client.post(
+                missing_url,
+                {"draft_token": token, "revision": "0", "answer": "nope"},
+            )
+        self.assertEqual(missing_resp.status_code, 404)
+        self.assertEqual(HomeworkDraft.objects.filter(user=self.learner).count(), 1)
+        self.assertNotIn(READ_YOUR_OWN_WRITES_COOKIE, missing_resp.cookies)
+        if is_pg:
+            missing_sql = [
+                sql
+                for sql in _app_queries(missing_captured)
+                if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+            ]
+            self.assertLessEqual(len(missing_sql), 3, missing_sql)
+        else:
+            self.assertEqual(_writes(missing_captured), [])
+
+        # 4. Cold rev 0 when an accepted live Submission already exists seeds existing answers.
+        HomeworkDraft.objects.filter(user=self.learner).delete()
+        submission = Submission.objects.create(
+            homework=self.homework,
+            student=self.learner,
+            enrollment=Enrollment.objects.get(student=self.learner, course=self.cohort_2026),
+        )
+        Answer.objects.create(submission=submission, question=self.choice, answer_text="2")
+        seeded_tok = str(uuid.uuid4())
+        flush_both_tiers()
+        seeded_resp = self.client.post(
+            self.save_url(q_key),
+            {"draft_token": seeded_tok, "revision": "0", "answer": "updated-free-form"},
+        )
+        self.assertEqual(seeded_resp.status_code, 200, seeded_resp.content)
+        self.assertEqual(seeded_resp.json(), {"revision": 1, "saved": True})
+        seeded_draft = HomeworkDraft.objects.get(user=self.learner)
+        self.assertEqual(
+            seeded_draft.answers,
+            {choice_key: "2", q_key: "updated-free-form"},
+        )
 
     def test_practice_draft_autosave_updates_canonical_practice_key_within_budget(self) -> None:
         """Self-paced practice autosave writes dtc:practice:module:<id> and resumes on GET."""

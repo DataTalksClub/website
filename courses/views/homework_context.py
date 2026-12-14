@@ -15,7 +15,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from core import ttl_cache
-from core.ttl_cache import MonotonicTTLCache, SharedTTLCache
+from core.ttl_cache import MonotonicTTLCache, SharedTTLCache, TieredTTLCache
 from course_management.mail_payloads import normalized_user_email
 from courses.models.cohort import (
     Cohort,
@@ -220,6 +220,15 @@ _HOMEWORK_POST_LOCAL_CACHE: MonotonicTTLCache[
     tuple[str, str, str, tuple[str, ...]], "HomeworkDetailObjects"
 ] = MonotonicTTLCache(
     ttl_seconds=5.0,
+    invalidated_by_labels=_HOMEWORK_OBJECTS_INVALIDATED_BY,
+)
+
+_COHORT_HOMEWORK_POST_CACHE: TieredTTLCache[
+    tuple[str, str, str, tuple[str, ...]], "HomeworkDetailObjects"
+] = TieredTTLCache(
+    "courses.cohort_homework_post_meta",
+    ttl_seconds=5.0,
+    shared_ttl_seconds=_HOMEWORK_PAGE_TTL_SECONDS,
     invalidated_by_labels=_HOMEWORK_OBJECTS_INVALIDATED_BY,
 )
 
@@ -1048,11 +1057,116 @@ def homework_detail_objects(
 
     # A 404 raises out of ``compute`` and is never cached.
     if use_post_local:
-        return _HOMEWORK_POST_LOCAL_CACHE.get_or_compute(
+        result = _HOMEWORK_POST_LOCAL_CACHE.get_or_compute(
             cache_key,
             lambda: _HOMEWORK_OBJECTS_CACHE.get_or_compute(cache_key, compute),
         )
-    return _HOMEWORK_OBJECTS_CACHE.get_or_compute(cache_key, compute)
+    else:
+        result = _HOMEWORK_OBJECTS_CACHE.get_or_compute(cache_key, compute)
+    from courses.services.module_homework import seed_tiered_cache_local
+
+    seed_tiered_cache_local(_COHORT_HOMEWORK_POST_CACHE, cache_key, result)
+    return result
+
+
+def homework_post_detail_objects(
+    course_slug: str,
+    homework_slug: str,
+    cohort_identifier: str | int | None = None,
+) -> HomeworkDetailObjects:
+    """Load viewer-independent cohort homework objects for PG classic submit in 1 standby query."""
+
+    from courses.services.module_homework import (
+        _PgJsonArraySubquery,
+        tiered_get_or_compute_deferred,
+    )
+
+    scope = _savepoint_scope()
+    cohort_id_str = "" if cohort_identifier is None else str(cohort_identifier)
+    cache_key = (course_slug, cohort_id_str, homework_slug, scope)
+
+    with _HOMEWORK_POST_LOCAL_CACHE._lock:
+        local_entry = _HOMEWORK_POST_LOCAL_CACHE._entries.get(cache_key)
+    if local_entry is not None and ttl_cache._monotonic() < local_entry[0]:
+        return local_entry[1]
+
+    def compute() -> HomeworkDetailObjects:
+        lookup: dict[str, object] = {"slug": homework_slug}
+        if cohort_identifier is None:
+            lookup["course__slug"] = course_slug
+        else:
+            lookup["course__course__slug"] = course_slug
+            lookup["course__identifier"] = str(cohort_identifier)
+
+        self_paced_qs = Cohort.objects.filter(
+            course_id=OuterRef("course__course_id"),
+            delivery_mode=DeliveryMode.SELF_PACED,
+        )
+        questions_sub = (
+            Question.objects.filter(homework_id=OuterRef("pk"))
+            .order_by("id")
+            .annotate(
+                payload=JSONObject(
+                    id="pk",
+                    homework_id="homework_id",
+                    text="text",
+                    question_type="question_type",
+                    answer_type="answer_type",
+                    possible_answers="possible_answers",
+                    source_question_id="source_question_id",
+                    source_option_ids="source_option_ids",
+                    scores_for_correct_answer="scores_for_correct_answer",
+                    lesson_id="lesson_id",
+                )
+            )
+            .values("payload")
+        )
+        homework = get_object_or_404(
+            Homework.objects.select_related("course__course", "terminal_module").annotate(
+                _family_runs_self_paced=Exists(self_paced_qs),
+                _questions_json=_PgJsonArraySubquery(questions_sub),
+            ),
+            **lookup,
+        )
+        course = homework.course
+        raw_questions = _decode_json_payload(getattr(homework, "_questions_json", None)) or []
+        questions: list[Question] = []
+        for q_raw in raw_questions:
+            q = Question(
+                id=int(q_raw["id"]),
+                homework_id=homework.pk,
+                text=q_raw.get("text") or "",
+                question_type=q_raw["question_type"],
+                answer_type=q_raw.get("answer_type"),
+                possible_answers=q_raw.get("possible_answers"),
+                source_question_id=q_raw.get("source_question_id"),
+                source_option_ids=_decode_json_payload(q_raw.get("source_option_ids")),
+                scores_for_correct_answer=int(q_raw.get("scores_for_correct_answer") or 0),
+                lesson_id=q_raw.get("lesson_id"),
+            )
+            q._state.adding = False
+            q._state.db = "default"
+            Question.homework.field.set_cached_value(q, homework)
+            questions.append(q)
+
+        family_runs_self_paced = course.delivery_mode == DeliveryMode.SELF_PACED or (
+            bool(getattr(homework, "_family_runs_self_paced", False))
+            if course.course_id is not None
+            else False
+        )
+        return HomeworkDetailObjects(
+            course=course,
+            homework=homework,
+            questions=questions,
+            family_runs_self_paced=family_runs_self_paced,
+            instructions_url=homework_instructions_url(course, homework),
+            canonical_homework_url=cohort_url(
+                course, "cohort_homework", homework_slug=homework.slug
+            ),
+            terminal_module=homework_terminal_module(homework),
+        )
+
+    return tiered_get_or_compute_deferred(_COHORT_HOMEWORK_POST_CACHE, cache_key, compute)
 
 
 def _decode_json_payload(value: Any) -> Any:

@@ -1280,3 +1280,71 @@ class HomeworkPageReadBudgetTests(SharedWorldTestCase):
         batch = pickled_batches[0]
         self.assertIn(member_home_key(self.learner.pk), batch)
         self.assertIsNone(pickle.loads(batch[member_home_key(self.learner.pk)][0]))
+
+    def test_fully_cold_cohort_homework_post_meets_sql_primary_and_cache_budgets(self) -> None:
+        """Fully cold (L1+L2 cleared) classic cohort POST runs <=5 SQL / 1 dbp / <=2c on PG."""
+        from community_base.homework_steps.models import HomeworkDraft
+        from django.core.cache import caches
+        from django.db import transaction
+
+        from core import db_router
+        from core.ttl_cache import clear_all_ttl_caches
+        from course_management.observability.events import event_schema_version
+        from courses.views.homework_steps import assignment_key
+        from courses.views.url_utils import absolute_public_base_url
+        from test_support.cache_calls import count_cache_calls
+
+        if transaction.get_connection().vendor != "postgresql":
+            self.skipTest("PostgreSQL coalesced cohort POST path")
+
+        self.learner.email = "hw-cold-post@example.invalid"
+        self.learner.save(update_fields=["email"])
+        Enrollment.objects.create(student=self.learner, course=self.cohort_2026)
+        question = Question.objects.get(homework=self.homework)
+        HomeworkDraft.objects.create(
+            user=self.learner,
+            assignment_key=assignment_key(self.homework),
+            answers={f"q-{question.pk}": "draft-val"},
+        )
+        self.client.force_login(self.learner)
+
+        _drop_process_caches()
+        _drop_local_ttl_caches()
+        clear_all_ttl_caches()
+        caches["default"].clear()
+        caches["anonymous_pages"].clear()
+        absolute_public_base_url("/")
+        event_schema_version()
+
+        with (
+            mock.patch("courses.services.module_homework._best_effort_submit"),
+            CaptureQueriesContext(connection) as captured,
+            count_cache_calls() as cache_calls,
+        ):
+            response = self.client.post(
+                self.homework_url(),
+                {f"answer_{question.pk}": "cold-submitted-value"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+        submission = Submission.objects.get(homework=self.homework, student=self.learner)
+        self.assertEqual(
+            Answer.objects.get(submission=submission, question=question).answer_text,
+            "cold-submitted-value",
+        )
+        self.assertFalse(HomeworkDraft.objects.filter(user=self.learner).exists())
+
+        all_sql = [
+            sql
+            for sql in _app_queries(captured)
+            if not sql.strip().upper().startswith(("BEGIN", "SAVEPOINT", "RELEASE", "ROLLBACK"))
+        ]
+        write_sql = [
+            sql for sql in all_sql if db_router._is_write_sql(sql) and "django_session" not in sql
+        ]
+        default_ops = [op for op in cache_calls.calls if op.startswith("default.")]
+        anon_ops = [op for op in cache_calls.calls if op.startswith("anonymous_pages.")]
+        self.assertEqual(anon_ops, [])
+        self.assertLessEqual(len(all_sql), 5, all_sql)
+        self.assertEqual(len(write_sql), 1, write_sql)
+        self.assertLessEqual(len(default_ops), 2, default_ops)
