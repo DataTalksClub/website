@@ -32,6 +32,17 @@ Deploy migrations normally. Resolve these **secrets only at runtime**:
 - `SLACK_MONITOR_TOKEN`: existing token with `users:read` and `users:read.email`.
 - `SLACK_WORKSPACE_ID`: expected workspace identity, checked by `auth.test`.
 
+The roster poll alerts the developer and Alexey when it finds a new member
+and no `team_join` callback arrives within `SLACK_JOIN_FEED_SILENCE_MINUTES`
+(60 by default). It sends one alert per recipient until a callback arrives.
+The roster observation time is when the poll saw the account. Slack's
+`users.list` does not report when the member joined.
+
+An unapproved person (no approval in the Dapier DB) is banned right away.
+When Moderator accepts the request, the website immediately wakes Orin through
+the existing Slack moderation mailbox. Orin reads the current authorization in
+Moderator before using the Slack admin browser and confirms the result in Slack.
+
 A reviewer needs an active staff session, `core.access_studio`, and explicit
 `slack_access.review_applications`. Website bans additionally require explicit
 `slack_access.ban_members`. Superuser status alone grants neither permission.

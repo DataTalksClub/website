@@ -71,6 +71,7 @@ EXPECTED_KEYS = frozenset(
         "slack-application-decision",
         "slack-appeal-approved",
         "slack-appeal-declined",
+        "slack-join-ban-request",
         "slack-join-suspended",
         "slack-pending-reminder",
         "survey-tree",
@@ -95,8 +96,15 @@ ALEXEY_SIGNED = frozenset(
     }
 )
 #: No "Best," sign-off: the owner's literal pending-reminder copy (it ends
-#: "See you in Slack," plus the team) and the two operator-only mails.
-NO_SIGN_OFF = frozenset({"slack-pending-reminder", "ops-alert", "registration-digest-operator"})
+#: "See you in Slack," plus the team) and the operator-only mails.
+NO_SIGN_OFF = frozenset(
+    {
+        "slack-pending-reminder",
+        "ops-alert",
+        "registration-digest-operator",
+        "slack-join-ban-request",
+    }
+)
 #: The one inbox paragraph of every double opt-in mail: the same plain text,
 #: never a heading, a bold lead-in or a numbered list.
 INBOX_TIPS = (

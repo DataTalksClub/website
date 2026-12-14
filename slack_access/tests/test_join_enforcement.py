@@ -90,7 +90,7 @@ class FakeModerator:
                     "slack_user_id": json["slack_user_id"],
                     "website_ref": json["website_ref"],
                     "recorded_at": "2026-12-10T10:00:00+00:00",
-                    "state": "approved",
+                    "state": "pending",
                     "resolution": None,
                     "resolved_at": None,
                     "slack_status": None,
@@ -294,6 +294,11 @@ class EnqueueTests(EnforcementBase):
         self.assertEqual(join.moderator_id, moderator.item_id(WORKSPACE, "UJOINW4B100"))
         self.assertEqual(join.suspension, MemberJoinEvent.Suspension.REQUESTED)
         self.assertEqual(self.fake.count("POST", "/join-flow-bans"), 1)
+        wake = EmailDelivery.objects.get(template_key=enforcement.PURPOSE_ORIN_BAN_REQUEST)
+        self.assertEqual(wake.recipient_email, "orin@dtcdev.click")
+        self.assertEqual(wake.context_data, {"request_id": join.moderator_id})
+        self.assertIsNotNone(wake.job_id)
+        self.assertLess(wake.created_at - join.received_at, timedelta(minutes=2))
         # The same event, a different event for the same member, and a delayed one.
         for event_id, at in (
             ("EvW4bA", None),
@@ -309,6 +314,10 @@ class EnqueueTests(EnforcementBase):
         self.assertEqual(self.fake.count("POST", "/join-flow-bans"), 1)
         self.assertEqual(JobIntent.objects.filter(handler=enforcement.ENQUEUE_HANDLER).count(), 1)
         self.assertEqual(MemberJoinEvent.objects.count(), 1)
+        self.assertEqual(
+            EmailDelivery.objects.filter(template_key=enforcement.PURPOSE_ORIN_BAN_REQUEST).count(),
+            1,
+        )
 
     def test_unavailable_moderator_retries_through_the_job_and_the_sync(self):
         user = self.person("w4b-retry")
@@ -376,6 +385,9 @@ class EnqueueTests(EnforcementBase):
         self.assertEqual(body["classification"], "website_approved")
         self.assertEqual(body["ban_status"], "not_applicable")
         self.assertEqual(self.fake.calls, [])
+        self.assertFalse(
+            EmailDelivery.objects.filter(template_key=enforcement.PURPOSE_ORIN_BAN_REQUEST).exists()
+        )
 
 
 class ConfirmationTests(EnforcementBase):
@@ -436,7 +448,7 @@ class ConfirmationTests(EnforcementBase):
         join.refresh_from_db()
         self.assertEqual(join.suspension, MemberJoinEvent.Suspension.SUSPENDED)
         self.assertEqual(join.notice, MemberJoinEvent.Notice.NO_IDENTITY)
-        self.assertFalse(EmailDelivery.objects.exists())
+        self.assertFalse(self.suspensions().exists())
         self.assertFalse(JoinFlowAppeal.objects.exists())
         self.assertEqual(
             Membership.objects.get(slack_user_id=join.slack_user_id).suspension, "join_flow"

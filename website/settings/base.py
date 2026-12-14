@@ -917,6 +917,7 @@ COMMUNITY_BASE: dict[str, Any] = {
 SLACK_INVITE_URL = os.getenv("SLACK_INVITE_URL", "")
 SLACK_MONITOR_TOKEN = os.getenv("SLACK_MONITOR_TOKEN", "")
 SLACK_WORKSPACE_ID = os.getenv("SLACK_WORKSPACE_ID", "")
+SLACK_JOIN_FEED_SILENCE_MINUTES = max(1, int(os.getenv("SLACK_JOIN_FEED_SILENCE_MINUTES", "60")))
 # Moderator ban queue credentials for the website client.
 MOD_API_URL = os.getenv("MOD_API_URL", "").strip()
 MOD_API_TOKEN = os.getenv("MOD_API_TOKEN", "").strip()

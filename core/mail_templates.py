@@ -90,6 +90,7 @@ UNCONFIRMED_BANNER_EXEMPT_PURPOSES = frozenset(
         "academy-signup-confirm",
         "ops-alert",
         "registration-digest-operator",
+        "slack-join-ban-request",
     }
 )
 

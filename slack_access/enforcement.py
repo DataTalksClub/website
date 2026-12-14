@@ -7,9 +7,10 @@ outside-flow join. From there:
    (workspace, member); nothing touches the network before that transaction
    commits. The job creates the one Moderator join-flow item (Moderator itself
    is idempotent on the same key) and records its ID on the join row.
-2. A Slack admin deactivates the account by hand; Moderator confirms it with
-   ``users.info``. The ``slack_access.join-enforcement-sync`` schedule (every
-   ten minutes on the worker) reads each open item back. Once ``slack_status``
+2. The website immediately notifies Orin of that Moderator request. Orin
+   verifies the request and uses Slack admin to deactivate the account.
+   Moderator confirms it with ``users.info``. The worker reads open items every
+   ten minutes on the ``slack_access.join-enforcement-sync`` schedule. Once ``slack_status``
    is ``deactivated``, one transaction records the confirmed result on the join,
    suspends the website membership and Slack request with the ``join_flow``
    label (not the abuse cascade), opens the appeal, and only then records the
@@ -80,6 +81,7 @@ PERMANENT_ERRORS = frozenset(
 )
 
 PURPOSE_SUSPENDED = "slack-join-suspended"
+PURPOSE_ORIN_BAN_REQUEST = "slack-join-ban-request"
 PURPOSE_APPEAL_APPROVED = "slack-appeal-approved"
 PURPOSE_APPEAL_DECLINED = "slack-appeal-declined"
 
@@ -194,6 +196,19 @@ def request_item(join_id: int, *, client: ModeratorClient | None = None) -> str:
             update_fields=["moderator_id", "moderator_recorded_at", "moderator_error", "suspension"]
         )
         _apply(join, item)
+        if (
+            join.suspension == JoinSuspension.REQUESTED
+            and item.get("state") == "pending"
+            and not item.get("resolution")
+            and not _approval_recorded(join)
+        ):
+            _mail(
+                PURPOSE_ORIN_BAN_REQUEST,
+                None,
+                "orin@dtcdev.click",
+                {"request_id": join.moderator_id},
+                join.moderator_id,
+            )
     logger.info(
         "slack_join_flow_enqueued",
         extra={"join_id": join_id, "item_created": bool(item.get("created"))},
