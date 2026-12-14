@@ -141,8 +141,8 @@ def test_log_in_to_register_opens_a_dialog_and_signs_in_on_the_event(
     dialog.get_by_role("button", name="Sign in").click()
     expect(page.locator("dialog#event-sign-in")).to_have_count(0)
     one_click = page.locator(".event-register-one-click")
-    expect(one_click).to_be_visible()
-    expect(page.locator(".event-register-who-email")).to_have_text(email)
+    expect(one_click.get_by_role("button", name="Register", exact=True)).to_be_visible()
+    expect(one_click.locator('input[name="email"]')).to_have_count(0)
     assert urlsplit(page.url).path == event_path
     page.locator(".event-register").first.scroll_into_view_if_needed()
     page.screenshot(path=SCREENSHOTS / f"signed-in-{suffix}.png")
