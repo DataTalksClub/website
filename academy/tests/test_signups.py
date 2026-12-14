@@ -10,13 +10,18 @@ from urllib.parse import parse_qs, urlsplit
 
 from community_base.mail.models import EmailDelivery
 from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from academy import signups
 from academy.models import AcademySignup
 from academy.tests import content as fixture
+from content import catalogue
 from content.models import SyncedDocument
+from core.mail_templates import published_version
+from core.runtime_config import get_bool_setting
 
 ORIGIN = "http://testserver"
 READER = "Reader@Example.invalid"
@@ -341,3 +346,236 @@ class FormPagesTests(SignupTestCase):
         self.assertNotIn("lambda-url", body)
         self.assertNotIn("on.aws", response["Content-Security-Policy"])
         self.assertIn("connect-src 'self'", response["Content-Security-Policy"])
+
+
+def _statement_sqls(queries: list[dict[str, str]]) -> list[str]:
+    """Return non-transaction SQL statements from a CaptureQueriesContext."""
+
+    tx_prefixes = ("BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE SAVEPOINT")
+    return [
+        " ".join(q["sql"].split())
+        for q in queries
+        if not " ".join(q["sql"].split()).upper().startswith(tx_prefixes)
+    ]
+
+
+class QueryBudgetAndUpsertRegressionTests(SignupTestCase):
+    def _warm_caches(self) -> None:
+        catalogue.academy_pages()
+        catalogue.academy_shared()
+        published_version(signups.CONFIRM_PURPOSE)
+        published_version(signups.SYLLABUS_PURPOSE)
+        get_bool_setting("relay.transactional_dry_run")
+        # Warm the per-TTL synced-content signature check so steady-state budgets
+        # measure only signup/confirm SQL.
+        self.signup({"email": READER, "track": "unknown-track"})
+
+    def test_signup_and_confirm_query_budgets(self) -> None:
+        self._warm_caches()
+        is_pg = connection.vendor == "postgresql"
+
+        with mock.patch("community_base.jobs.dispatch._best_effort_submit"):
+            # 1. Invalid payment_plan fails validation before touching the DB.
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.signup(
+                    {
+                        "email": READER,
+                        "track": "ai-engineering",
+                        "payment_plan": "Crypto",
+                    }
+                )
+            self.assertEqual(res.status_code, 400)
+            self.assertEqual(
+                [s for s in _statement_sqls(list(ctx)) if "content_synceddocument" not in s],
+                [],
+            )
+
+            # 2. First waitlist signup: single upsert + single mail CTE on PG16.
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.signup(
+                    {
+                        "email": READER,
+                        "name": "Reader",
+                        "track": "ai-engineering",
+                        "payment_plan": "Self-funded",
+                    }
+                )
+            self.assertEqual(res.status_code, 200)
+            raw_sqls = [" ".join(q["sql"].split()) for q in ctx]
+            stmts = _statement_sqls(list(ctx))
+            self.assertFalse(any("FOR UPDATE" in s.upper() for s in stmts), stmts)
+            if is_pg:
+                self.assertLessEqual(len(stmts), 2, stmts)
+                savepoints = [s for s in raw_sqls if s.upper().startswith("SAVEPOINT")]
+                max_savepoints = 1 if connection.in_atomic_block else 0
+                self.assertLessEqual(len(savepoints), max_savepoints, raw_sqls)
+            else:
+                signup_writes = [
+                    s for s in stmts if "academy_academysignup" in s and s.startswith("UPDATE")
+                ]
+                self.assertEqual(signup_writes, [], stmts)
+
+            # 3. Repeat waitlist signup within cooldown (no mail): 1 SQL on PG16.
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.signup({"email": READER, "track": "ai-engineering", "name": "Updated"})
+            self.assertEqual(res.status_code, 200)
+            stmts = _statement_sqls(list(ctx))
+            self.assertFalse(any("FOR UPDATE" in s.upper() for s in stmts), stmts)
+            if is_pg:
+                self.assertEqual(len(stmts), 1, stmts)
+            else:
+                self.assertLessEqual(len(stmts), 2, stmts)
+
+            # 4. Answers-only post: 1 SQL on PG16, no FOR UPDATE.
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.signup(
+                    {
+                        "email": READER,
+                        "track": "ai-engineering",
+                        "answers": {"timing": "soon"},
+                    }
+                )
+            self.assertEqual(res.status_code, 200)
+            stmts = _statement_sqls(list(ctx))
+            self.assertFalse(any("FOR UPDATE" in s.upper() for s in stmts), stmts)
+            if is_pg:
+                self.assertEqual(len(stmts), 1, stmts)
+
+            # 5. @example.com test signup (no mail): 1 SQL on PG16.
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.signup({"email": "budget@example.com", "track": "ai-engineering"})
+            self.assertEqual(res.status_code, 200)
+            stmts = _statement_sqls(list(ctx))
+            if is_pg:
+                self.assertEqual(len(stmts), 1, stmts)
+
+            # 6. Waitlist confirm (first click, second click, invalid token): 1 SQL on PG16.
+            token = self.token_of(self.deliveries(signups.CONFIRM_PURPOSE).get())
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.confirm(token)
+            self.assertEqual(res.status_code, 200)
+            stmts = _statement_sqls(list(ctx))
+            self.assertFalse(any("FOR UPDATE" in s.upper() for s in stmts), stmts)
+            if is_pg:
+                self.assertEqual(len(stmts), 1, stmts)
+
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.confirm(token)
+            self.assertEqual(res.status_code, 200)
+            stmts = _statement_sqls(list(ctx))
+            self.assertFalse(any("FOR UPDATE" in s.upper() for s in stmts), stmts)
+            if is_pg:
+                self.assertEqual(len(stmts), 1, stmts)
+
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.confirm("unknown-token")
+            self.assertEqual(res.status_code, 400)
+            stmts = _statement_sqls(list(ctx))
+            self.assertFalse(any("FOR UPDATE" in s.upper() for s in stmts), stmts)
+            if is_pg:
+                self.assertEqual(len(stmts), 1, stmts)
+
+            # 7. Syllabus confirm (first click): confirm CTE + mail CTE = 2 SQL on PG16.
+            self.signup(
+                {
+                    "email": "SyllabusBudget@Example.invalid",
+                    "source": "syllabus-agentic-engineering",
+                    "lang": "de",
+                }
+            )
+            syl_delivery = (
+                self.deliveries(signups.CONFIRM_PURPOSE)
+                .filter(recipient_email="syllabusbudget@example.invalid")
+                .get()
+            )
+            syl_token = self.token_of(syl_delivery)
+            with CaptureQueriesContext(connection) as ctx:
+                res = self.confirm(syl_token)
+            self.assertEqual(res.status_code, 200)
+            stmts = _statement_sqls(list(ctx))
+            self.assertFalse(any("FOR UPDATE" in s.upper() for s in stmts), stmts)
+            if is_pg:
+                self.assertLessEqual(len(stmts), 2, stmts)
+
+    def test_repeat_upsert_preserves_first_touch_and_non_empty_fields(self) -> None:
+        self.signup(
+            {
+                "email": "First@Example.invalid",
+                "name": "Alice",
+                "track": "ai-engineering",
+                "payment_plan": "Self-funded",
+                "utm_source": "newsletter",
+                "referrer": "https://chatgpt.com/c/1",
+                "page": "/academy/ai-engineering/",
+                "lang": "en-US",
+                "consent_version": "v1",
+            }
+        )
+        self.signup(
+            {
+                "email": "FIRST@example.invalid",
+                "track": "ai-engineering",
+                "utm_source": "linkedin",
+            }
+        )
+        self.signup(
+            {
+                "email": "first@example.invalid",
+                "track": "ai-engineering",
+                "answers": {"q1": "a1"},
+            }
+        )
+        self.signup(
+            {
+                "email": "first@example.invalid",
+                "track": "ai-engineering",
+                "answers": {"q2": "a2"},
+            }
+        )
+        row = AcademySignup.objects.get(normalized_email="first@example.invalid")
+        self.assertEqual(row.submissions, 2)
+        self.assertEqual(row.original_email, "FIRST@example.invalid")
+        self.assertEqual(row.name, "Alice")
+        self.assertEqual(row.payment_plan, "Self-funded")
+        self.assertEqual(row.browser_lang, "en-US")
+        self.assertEqual(row.consent_version, "v1")
+        self.assertEqual(row.attribution["first_utm"], {"utm_source": "newsletter"})
+        self.assertEqual(row.attribution["last_utm"], {"utm_source": "linkedin"})
+        self.assertEqual(row.attribution["referrer"], "https://chatgpt.com/c/1")
+        self.assertEqual(row.attribution["page"], "/academy/ai-engineering/")
+        self.assertEqual(row.attribution["source_tag"], "ai")
+        self.assertEqual(row.answers, {"q1": "a1", "q2": "a2"})
+
+    def test_recording_repeat_preserves_optin_and_valid_status(self) -> None:
+        self.signup(
+            {
+                "source": "layoff_proof",
+                "form": "qr",
+                "session": "session-2",
+                "email": READER,
+                "status": "job_hunting",
+                "academy_optin": "yes",
+            }
+        )
+        self.signup(
+            {
+                "source": "layoff_proof",
+                "form": "qr",
+                "session": "session-2",
+                "email": READER,
+                "status": "not_a_real_status",
+            }
+        )
+        row = AcademySignup.objects.get(normalized_email="reader@example.invalid")
+        self.assertEqual(row.submissions, 2)
+        self.assertEqual(row.status, "job_hunting")
+        self.assertTrue(row.academy_optin)
+
+    def test_transactional_dry_run_records_suppressed_delivery(self) -> None:
+        with mock.patch("course_management.mail_preferences.get_bool_setting", return_value=True):
+            res = self.signup({"email": READER, "track": "ai-engineering"})
+        self.assertEqual(res.status_code, 200)
+        delivery = self.deliveries(signups.CONFIRM_PURPOSE).get()
+        self.assertEqual(delivery.state, EmailDelivery.State.SUPPRESSED)
+        self.assertEqual(delivery.reason_code, "transactional_dry_run")
+        self.assertIsNone(delivery.job_id)
