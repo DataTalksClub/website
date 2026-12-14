@@ -2102,8 +2102,9 @@ def podcast_hub(request: HttpRequest, season: str | None = None) -> HttpResponse
         return _no_store(HttpResponseNotAllowed(("GET", "HEAD")))
 
     description = (
-        "DataTalks.Club weekly podcast episodes with data science experts, ML "
-        "engineers, and AI researchers. Listen on Spotify, Apple Podcasts, YouTube."
+        # No cadence claim: the episode list has no fixed weekly rhythm.
+        "DataTalks.Club podcast hosted by Alexey Grigorev, with data engineers, ML "
+        "engineers, and AI practitioners. Listen on Spotify, Apple Podcasts, YouTube."
     )
     platform_links = _hub_platform_links()
     records = catalogue.podcasts()

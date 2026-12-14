@@ -230,6 +230,19 @@
       <section class="band band-cream podcast-hero" aria-labelledby="podcast-heading">
         <div class="shell shell-reading">
           <h1 class="page-title" id="podcast-heading">Podcast</h1>
+          {% comment %}
+            Answer-first block (Marketer loser audit 2026-12-14, section 5). Every
+            fact holds for the whole episode list: Alexey hosts each episode, every
+            episode is on all three platforms, and episodes come out in seasons with
+            no fixed weekly cadence, so the block states no cadence.
+          {% endcomment %}
+          <p class="podcast-lede podcast-answer">
+            The DataTalks.Club Podcast is a podcast about data engineering, machine learning
+            in production, MLOps and AI engineering, hosted by Alexey Grigorev. Guests are
+            practitioners who built real systems: data platforms, LLM applications, agents and
+            the infrastructure behind them. New episodes come out in seasons on Spotify, Apple
+            Podcasts and YouTube{% if episode_total and season_links %}, {{ episode_total }} episodes in {{ season_links|length }} seasons so far{% endif %}.
+          </p>
           <p class="podcast-lede">
             We invite people working in data and AI to talk about their projects, share their
             experiences, and answer questions from the community.

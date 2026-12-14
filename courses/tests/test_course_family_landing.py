@@ -1,3 +1,4 @@
+import importlib
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -1830,3 +1831,28 @@ class FamilyHeroSummaryTests(TestCase):
 
         other_response = self.client.get(reverse("course_family", args=["de-zoomcamp"]))
         self.assertNotContains(other_response, "course-hero-summary")
+
+
+class AiDevToolsHeroSummaryMigrationTests(TestCase):
+    """Migration 0085 seeds the AI Dev Tools summary only where none is curated."""
+
+    def test_seeds_only_the_ai_dev_tools_family_without_a_summary(self) -> None:
+        from django.apps import apps as django_apps
+
+        migration = importlib.import_module("courses.migrations.0085_ai_dev_tools_hero_summary")
+        aidev = Course.objects.create(slug="ai-dev-tools-zoomcamp", title="AI Dev Tools Zoomcamp")
+        make_cohort(aidev, 2026)
+        curated = Course.objects.create(
+            slug="llm-zoomcamp", title="LLM Zoomcamp", hero_summary="Curated."
+        )
+
+        migration.set_ai_dev_tools_summary(django_apps, None)
+
+        aidev.refresh_from_db()
+        curated.refresh_from_db()
+        self.assertEqual(aidev.hero_summary, migration.AI_DEV_TOOLS_SUMMARY)
+        self.assertEqual(curated.hero_summary, "Curated.")
+        body = self.client.get(
+            reverse("course_family", args=["ai-dev-tools-zoomcamp"])
+        ).content.decode()
+        self.assertIn(f'<p class="course-hero-summary">{migration.AI_DEV_TOOLS_SUMMARY}</p>', body)

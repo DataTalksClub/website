@@ -228,6 +228,28 @@ class PodcastSeasonRouteTests(TestCase):
                 self.assertEqual(self.client.get(path).status_code, 404)
 
 
+class PodcastAnswerBlockTests(TestCase):
+    """The hub opens with the answer-first block, counted from the catalogue."""
+
+    def test_answer_block_is_the_first_paragraph_and_counts_the_catalogue(self) -> None:
+        records = catalogue.podcasts()
+        seasons = {record["season"] for record in records}
+        body = self.client.get("/podcast").content.decode()
+        block_start = body.index('<p class="podcast-lede podcast-answer">')
+        self.assertLess(body.index('id="podcast-heading"'), block_start)
+        self.assertLess(block_start, body.index("We invite people working in data and AI"))
+        block = " ".join(body[block_start : body.index("</p>", block_start)].split())
+        self.assertIn(
+            "The DataTalks.Club Podcast is a podcast about data engineering, machine learning "
+            "in production, MLOps and AI engineering, hosted by Alexey Grigorev.",
+            block,
+        )
+        self.assertIn(f"{len(records)} episodes in {len(seasons)} seasons so far.", block)
+        # The episode list has no fixed weekly rhythm; neither the block nor the
+        # description claims one.
+        self.assertNotIn("weekly", body.lower())
+
+
 class PodcastSitemapTests(TestCase):
     def test_sitemap_lists_canonical_episode_paths(self) -> None:
         response = self.client.get("/sitemaps/podcast.xml")
