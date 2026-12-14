@@ -1,9 +1,11 @@
-/* The registration modal shared by the event page and the event series page
-   (`public/_event_register_dialog.html`): opening and closing the native
-   `<dialog>`, the lazy CSRF mint for the social provider buttons (so those
-   pages stay free of CSRF cookies in the anonymous page cache), and the
+/* The registration modal shared by the event series page and the signed-out
+   event page (`public/_event_register_dialog.html`): opening and closing the
+   native `<dialog>`, the lazy CSRF mint for the social provider buttons (so
+   those pages stay free of CSRF cookies in the anonymous page cache), and the
    register-button gate (Register stays disabled until the form can succeed;
-   without JS the button is enabled and the server validates).
+   without JS the button is enabled and the server validates).  A signed-in
+   visitor's event registration is an inline one-click submit (t4430u), not a
+   dialog; the gate still applies to it.
 
    Re-run `dtcEventRegisterDialog` after swapping in a fresh card: already
    bound triggers and dialogs are left alone. */
