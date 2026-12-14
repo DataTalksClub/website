@@ -175,6 +175,90 @@ def _queue_confirmation_mail(user, now) -> None:
     )
 
 
+def _save_pending_with_mail_job(user, now) -> bool:
+    """Persist the pending state and queue ``newsletter-confirm`` in one statement.
+
+    On PostgreSQL a data-modifying ``WITH`` updates ``accounts_user`` and
+    inserts the durable mail ``JobIntent`` together, so an autocommitted
+    request spends one primary statement instead of ``BEGIN``, the user
+    ``UPDATE``, the job ``INSERT`` and ``COMMIT``.  Returns ``False`` (nothing
+    written) when the one-statement shape does not apply -- another database,
+    or a loaded subscription flag that would need ``User.save``'s decision
+    stamp -- and the caller runs the transactional path.
+    """
+
+    from django.contrib.auth import get_user_model
+    from django.db import DEFAULT_DB_ALIAS, connections, transaction
+
+    from accounts.session_store import combined_cycle_write
+
+    using = DEFAULT_DB_ALIAS
+    if not combined_cycle_write(using):
+        return False
+    if getattr(user, "_loaded_newsletter_subscribed", None) not in (None, False):
+        return False
+
+    import json
+    import uuid
+
+    from community_base.jobs.dispatch import _best_effort_submit, hash_key, hash_payload
+    from community_base.jobs.models import JobIntent
+    from community_base.jobs.registry import get_handler, validate_payload
+    from community_base.kernel.context import current_context
+
+    key = f"newsletter-confirm-mail:{user.pk}:{int(now.timestamp() * 1_000_000)}"
+    get_handler(CONFIRM_MAIL_HANDLER)
+    payload = validate_payload({"user_id": user.pk})
+    intent_id = uuid.uuid4()
+    ops = connections[using].ops
+    # ``request.user`` is a lazy wrapper, so name the table from the model.
+    users_table = ops.quote_name(get_user_model()._meta.db_table)
+    jobs_table = ops.quote_name(JobIntent._meta.db_table)
+    now_db = ops.adapt_datetimefield_value(timezone.now())
+    sql = (
+        f"WITH updated_user AS ("
+        f"UPDATE {users_table} SET "
+        '"newsletter_subscribed" = FALSE, '
+        '"newsletter_confirmation_sent_at" = %s, '
+        '"newsletter_consent_version" = %s, '
+        '"newsletter_consent_source" = %s, '
+        '"newsletter_consented_at" = NULL '
+        'WHERE "id" = %s RETURNING "id"'
+        ") "
+        f"INSERT INTO {jobs_table} ("
+        '"id", "handler", "key_hash", "payload", "payload_hash", '
+        '"status", "attempts", "max_attempts", "available_at", '
+        '"lease_token", "lease_expires_at", "correlation_id", '
+        '"external_id", "last_error", "created_at", "updated_at"'
+        ") SELECT %s::uuid, %s, %s, %s::jsonb, %s, %s, 0, %s, %s, NULL, NULL, %s, '', '', %s, %s "
+        'WHERE EXISTS (SELECT 1 FROM updated_user) ON CONFLICT ("key_hash") DO NOTHING '
+        'RETURNING "id"'
+    )
+    params = [
+        ops.adapt_datetimefield_value(user.newsletter_confirmation_sent_at),
+        user.newsletter_consent_version,
+        user.newsletter_consent_source,
+        user.pk,
+        str(intent_id),
+        CONFIRM_MAIL_HANDLER,
+        hash_key(key),
+        json.dumps(payload, sort_keys=True, separators=(",", ":")),
+        hash_payload(payload),
+        JobIntent.Status.PENDING,
+        CONFIRM_MAIL_MAX_ATTEMPTS,
+        now_db,
+        current_context().correlation_id or "",
+        now_db,
+        now_db,
+    ]
+    with connections[using].cursor() as cursor:
+        cursor.execute(sql, params)
+        created = cursor.fetchone() is not None
+    if created:
+        transaction.on_commit(lambda: _best_effort_submit(intent_id), using=using, robust=True)
+    return True
+
+
 def send_pending_signup_confirmation(user_id: int) -> str:
     """Job handler body: send the pending ``newsletter-confirm`` email off-request."""
 
@@ -242,6 +326,8 @@ def record_signup_email_choice(
             if defer_confirmation_mail:
                 from django.db import transaction
 
+                if _save_pending_with_mail_job(user, now):
+                    return newsletter_state(user)
                 with transaction.atomic():
                     user.save(update_fields=list(_FIELDS))
                     _queue_confirmation_mail(user, now)
@@ -618,10 +704,44 @@ def _activate_and_enqueue_confirmation(user, *, moment, registration_ids: list[i
         _submit_created()
 
 
+def _user_with_confirmed_registrations(user_id, *, using: str | None = None):
+    """The account a link names, with its confirmed registration ids in the same read.
+
+    On PostgreSQL one ``SELECT`` carries the ids as an array subquery, so the
+    confirm click spends one read instead of two before its write.  Other
+    databases return the user alone (``_confirmed_registration_ids`` unset)
+    and the caller reads the ids separately.
+    """
+
+    from accounts.models import User
+    from accounts.session_store import combined_cycle_write
+
+    queryset = User.objects.all()
+    if using:
+        queryset = queryset.using(using)
+    if combined_cycle_write("default"):
+        from django.db.models import F, Func, JSONField, OuterRef, Subquery
+
+        from courses.models.cohort import CourseRegistration
+
+        queryset = queryset.annotate(
+            _confirmed_registration_ids=Subquery(
+                CourseRegistration.objects.filter(user_id=OuterRef("pk"), email_confirmed=True)
+                .order_by()
+                .values("user_id")
+                .annotate(
+                    ids=Func(F("pk"), function="jsonb_agg", output_field=JSONField()),
+                )
+                .values("ids"),
+                output_field=JSONField(),
+            )
+        )
+    return queryset.filter(pk=user_id).first()
+
+
 def confirm_from_token(token: str, now=None):
     """Activate the subscription a confirm link names; return the user."""
 
-    from accounts.models import User
     from core.db_router import replica_reads
 
     try:
@@ -632,27 +752,30 @@ def confirm_from_token(token: str, now=None):
         raise NewsletterConfirmError("invalid") from error
     user_id = payload.get("u")
     with replica_reads():
-        user = User.objects.filter(pk=user_id).first()
+        user = _user_with_confirmed_registrations(user_id)
     if user is None and user_id is not None:
         # Lagging standby fallback so a brand-new account's click never 400s.
-        user = User.objects.using("default").filter(pk=user_id).first()
+        user = _user_with_confirmed_registrations(user_id, using="default")
     if user is None or (user.email or "").lower() != payload.get("e"):
         raise NewsletterConfirmError("invalid")
     if not user.newsletter_subscribed:
-        from courses.models.cohort import CourseRegistration
+        if hasattr(user, "_confirmed_registration_ids"):
+            registration_ids = user._confirmed_registration_ids or []
+        else:
+            from courses.models.cohort import CourseRegistration
 
-        # Pure read before the first write: rides the local standby even if the
-        # browser carries an unrelated recent-write pin cookie.
-        with replica_reads():
-            registration_ids = list(
-                CourseRegistration.objects.filter(
-                    user_id=user.pk, email_confirmed=True
-                ).values_list("pk", flat=True)
-            )
+            # Pure read before the first write: rides the local standby even
+            # if the browser carries an unrelated recent-write pin cookie.
+            with replica_reads():
+                registration_ids = list(
+                    CourseRegistration.objects.filter(
+                        user_id=user.pk, email_confirmed=True
+                    ).values_list("pk", flat=True)
+                )
         _activate_and_enqueue_confirmation(
             user,
             moment=now or timezone.now(),
-            registration_ids=registration_ids,
+            registration_ids=list(registration_ids),
         )
     return user
 

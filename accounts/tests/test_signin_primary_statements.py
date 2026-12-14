@@ -1277,3 +1277,114 @@ class ReturningOAuthPrimaryBudgetTests(_SignInCase):
         self.assertEqual(_primary(routed), [], routed.describe())
         # Unprefetched merged.identity (1) + alias->survivor (1) + id->survivor (1).
         self.assertEqual(len(routed.statements), 3, routed.describe())
+
+
+class WelcomeLoginConfirmCutTests(TransactionTestCase):
+    """Intake 00087aae: welcome, login and newsletter-confirm statement and cache cuts."""
+
+    def setUp(self) -> None:
+        cache.clear()
+        caches["management_rate"].clear()
+        event_schema_version()
+
+    def test_pending_newsletter_choice_is_one_user_and_job_statement(self) -> None:
+        from community_base.jobs.models import JobIntent
+
+        from accounts.services.newsletter_consent import (
+            CONFIRM_MAIL_HANDLER,
+            STATE_PENDING,
+            record_signup_email_choice,
+        )
+
+        user = User.objects.create_user(
+            username="pending-cut", email="pending-cut@example.invalid", password=PASSWORD
+        )
+        with (
+            patch("community_base.jobs.dispatch._best_effort_submit", return_value=True),
+            _caught_up_routing() as routed,
+            count_round_trips() as trips,
+        ):
+            state = record_signup_email_choice(
+                user, subscribe=True, already_confirmed=False, defer_confirmation_mail=True
+            )
+        self.assertEqual(state, STATE_PENDING)
+        user.refresh_from_db()
+        self.assertIsNone(user.newsletter_preference_changed_at)
+        self.assertFalse(user.newsletter_subscribed)
+        self.assertIsNotNone(user.newsletter_confirmation_sent_at)
+        self.assertEqual(
+            JobIntent.objects.filter(
+                handler=CONFIRM_MAIL_HANDLER, payload__user_id=user.pk
+            ).count(),
+            1,
+        )
+        if combined_cycle_write("default"):
+            # Was BEGIN, user UPDATE, job INSERT and COMMIT.
+            self.assertEqual(len(_primary(routed)), 1, routed.describe())
+            self.assertEqual(trips.commits, 0, routed.describe())
+
+    def test_confirm_reads_the_user_and_registrations_in_one_statement(self) -> None:
+        from accounts.services.newsletter_consent import confirm_from_token, confirmation_token
+        from courses.models import CourseRegistration, RegistrationCampaign
+
+        user = User.objects.create_user(
+            username="confirm-cut", email="confirm-cut@example.invalid", newsletter_subscribed=False
+        )
+        campaign = RegistrationCampaign.objects.create(slug="confirm-cut", title="Confirm cut")
+        CourseRegistration.objects.create(
+            campaign=campaign, user=user, email=user.email, email_confirmed=True
+        )
+        with (
+            patch("community_base.jobs.dispatch._best_effort_submit", return_value=True),
+            _caught_up_routing() as routed,
+        ):
+            confirmed = confirm_from_token(confirmation_token(user))
+        self.assertEqual(confirmed.pk, user.pk)
+        if combined_cycle_write("default"):
+            # The registration ids ride the user read; the write is one CTE.
+            standalone_registration_reads = [
+                sql
+                for _alias, sql in routed.statements
+                if sql.startswith('SELECT "courses_courseregistration"')
+            ]
+            self.assertEqual(standalone_registration_reads, [], routed.describe())
+            self.assertEqual(len(routed.statements), 2, routed.describe())
+        user.refresh_from_db()
+        self.assertTrue(user.newsletter_subscribed)
+
+    def test_successful_login_does_not_write_the_failed_login_allowance(self) -> None:
+        user = User.objects.create_user(
+            username="login-cut", email="login-cut@example.invalid", password=PASSWORD
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        writes: list[str] = []
+        backend = type(caches["default"])
+        original_set = backend.set
+
+        def spy_set(self: Any, key: str, *args: Any, **kwargs: Any) -> Any:
+            writes.append(str(key))
+            return original_set(self, key, *args, **kwargs)
+
+        client = Client()
+        client.get("/accounts/login/")
+        with patch.object(backend, "set", spy_set):
+            response = client.post("/accounts/login/", {"login": user.email, "password": PASSWORD})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse([key for key in writes if "login_failed" in key], writes)
+
+    def test_failed_logins_still_exhaust_the_failed_login_allowance(self) -> None:
+        user = User.objects.create_user(
+            username="lockout-cut", email="lockout-cut@example.invalid", password=PASSWORD
+        )
+        EmailAddress.objects.create(user=user, email=user.email, verified=True, primary=True)
+        client = Client()
+        client.get("/accounts/login/")
+        for _ in range(5):
+            response = client.post(
+                "/accounts/login/", {"login": user.email, "password": "wrong-password"}
+            )
+            self.assertEqual(response.status_code, 200)
+        # The per-address allowance is spent: even the right password is refused.
+        refused = client.post("/accounts/login/", {"login": user.email, "password": PASSWORD})
+        self.assertEqual(refused.status_code, 200)
+        self.assertNotIn("_auth_user_id", client.session)

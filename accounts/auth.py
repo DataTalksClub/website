@@ -1870,6 +1870,32 @@ class AccountAdapter(DefaultAccountAdapter):
                     user.username = candidate
                     return
 
+    def pre_authenticate(self, request, **credentials):
+        """Check allauth's failed-login limits without spending cache writes.
+
+        allauth consumes the ``login_failed`` allowance (per IP and per
+        address: a cache read and write each) before authenticating, then
+        rolls it back (the same again) when the password was right, so every
+        successful sign-in cost eight process-cache operations.  Here the
+        sign-in only *reads* the allowance, which still refuses an exhausted
+        address or IP before the password is tried, and :meth:`authentication_failed`
+        spends it, so a failed attempt counts exactly as before and a
+        successful one touches the cache twice instead of ten times.
+        """
+
+        from allauth.core import ratelimit
+
+        self._login_failed_rl_usage = None
+        cache_key = self._get_login_attempts_cache_key(request, **credentials)
+        if not ratelimit.consume(request, action="login_failed", key=cache_key, dry_run=True):
+            raise self.validation_error("too_many_login_attempts")
+
+    def authentication_failed(self, request, **credentials):
+        from allauth.core import ratelimit
+
+        cache_key = self._get_login_attempts_cache_key(request, **credentials)
+        ratelimit.consume(request, action="login_failed", key=cache_key)
+
     def get_login_stages(self):
         stages = list(super().get_login_stages())
         return [
