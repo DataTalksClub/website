@@ -65,8 +65,12 @@ def _request_permission_set(user_id: Any) -> frozenset[str]:
         from django.contrib.auth.models import Permission
         from django.db.models import Q
 
+        # Order is irrelevant (callers test membership in a frozenset), so
+        # clear the model's default ordering: the DISTINCT + ORDER BY was
+        # pure sort cost on every Studio request.
         rows = (
             Permission.objects.filter(Q(user__pk=user_id) | Q(group__user__pk=user_id))
+            .order_by()
             .distinct()
             .values_list("content_type__app_label", "codename")
         )

@@ -230,6 +230,27 @@ def _studio_navigation_flags(user) -> tuple[bool, bool]:
         cached = memo.get(memo_key)
         if isinstance(cached, tuple) and len(cached) == 2:
             return cached
+        # Residual tail t4449u: the authorize path already loaded the full
+        # explicit permission set (one OR query) for this request. Reusing it
+        # for the STUDIO_ACCESS half of these flags avoids repeating its
+        # direct/group EXISTS JOINs here; only the course-group half still
+        # needs a row. When the set is not memoized (public pages that never
+        # authorize), fall through to the single annotated query below so
+        # non-Studio traffic pays no extra round trip.
+        permission_set = memo.get(("accounts.studio_authorization", "permissions", user_pk))
+        if isinstance(permission_set, frozenset):
+            if STUDIO_ACCESS not in permission_set:
+                flags = (False, False)
+                memo[memo_key] = flags
+                return flags
+            from django.contrib.auth.models import Group as _Group
+
+            has_course = _Group.objects.filter(
+                user__pk=user_pk, name__in=_COURSE_STUDIO_GROUP_NAMES
+            ).exists()
+            flags = (True, bool(has_course))
+            memo[memo_key] = flags
+            return flags
 
     from django.contrib.auth.models import Group, Permission
     from django.db.models import Exists, OuterRef

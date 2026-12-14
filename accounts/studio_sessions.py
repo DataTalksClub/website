@@ -10,7 +10,7 @@ from typing import Any, Protocol
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.signals import user_logged_in, user_logged_out
-from django.db import transaction
+from django.db import models, transaction
 from django.dispatch import receiver
 from django.http import HttpRequest
 from django.utils import timezone
@@ -19,6 +19,38 @@ from core.models import StaffSession
 from core.request_cache import current_memo, memoized
 
 SESSION_REFERENCE_KEY = "studio_staff_session_id"
+
+#: How often a busy StaffSession advances ``last_seen_at`` (seconds).
+#: The idle timeout counts in minutes (``STUDIO_SESSION_IDLE_SECONDS``,
+#: default 900 s), so a 60 s granularity delays idle expiry by at most 60 s
+#: while revocation and expiry stay immediate: every request still SELECTs
+#: the session row and checks ``revoked_at``/expiry, only the primary UPDATE
+#: is skipped when the stamp is fresh.  A fresh login (``last_seen_at`` None,
+#: ``authenticated_at`` now) skips too, so a cold open stays replica-only.
+#: Follows the management-credential ``last_used_at`` throttling precedent
+#: (``management_auth.constants.LAST_USED_WRITE_INTERVAL``), shortened for
+#: the 15-minute idle window.  Intake t4449u residual tail: the per-request
+#: UPDATE was the only primary write on Studio GETs, forcing a primary
+#: connection (115 ms median, up to ~370 ms) on threads that otherwise read
+#: only from the local standby.
+STAFF_TOUCH_THROTTLE_SECONDS = 60
+
+
+def staff_touch_throttle_seconds() -> int:
+    """Current touch throttle, scaled to the configured idle timeout.
+
+    Production (900 s idle) uses 60 s.  Tests override the idle window down
+    to a minute, where a fixed 60 s would never touch a live session, so the
+    throttle shrinks proportionally (at least 5 s) to keep the same
+    touch-on-stale contract.
+    """
+
+    try:
+        idle = int(settings.STUDIO_SESSION_IDLE_SECONDS)
+    except (TypeError, ValueError):
+        idle = 900
+    return min(60, max(5, idle // 15))
+
 
 #: Memo prefix for the per-request staff-session evidence cache.  Every
 #: Studio page authorizes once per navigation capability (intake t4439u),
@@ -45,26 +77,35 @@ def _invalidate_session_evidence_cache(user_id: Any = None) -> None:
 
 
 def _schedule_activity_touch(session_id: uuid.UUID, *, at: datetime) -> None:
-    """Defer one ``last_seen_at`` touch to the end of the request.
+    """Defer one throttled ``last_seen_at`` touch to the end of the request.
 
     The evidence memo above already collapses ~20 resolves into one SELECT
-    plus one touch per render. Touching synchronously still marks the
-    request as written, which pins the rest of the render -- and the
-    visitor's next navigation via the read-your-own-writes cookie -- to the
-    remote primary. The idle timeout counts in minutes, so the touch lands
-    in an end-of-request callback instead: the render stays read-only while
-    the activity timestamp still advances once per request. Outside a
-    request ``on_request_end`` declines and the caller touches synchronously.
-    The update filters on ``revoked_at`` so a session revoked after the
-    resolve (expiry path, logout) is never re-touched.
+    per render. Touching synchronously still marks the request as written,
+    which pins the rest of the render -- and the visitor's next navigation
+    via the read-your-own-writes cookie -- to the remote primary. The idle
+    timeout counts in minutes, so the touch lands in an end-of-request
+    callback instead: the render stays read-only while the activity
+    timestamp advances at most once per ``STAFF_TOUCH_THROTTLE_SECONDS``.
+    Outside a request ``on_request_end`` declines and the caller touches
+    synchronously.  The update filters on ``revoked_at`` so a session revoked
+    after the resolve (expiry path, logout) is never re-touched, and on a
+    stale ``last_seen_at`` so concurrent renders coalesce to one write.
     """
+
+    from datetime import timedelta
 
     from core.request_cache import on_request_end
 
     key = ("accounts.studio_sessions", "touch", str(session_id))
+    cutoff = at - timedelta(seconds=staff_touch_throttle_seconds())
 
     def _touch() -> None:
-        StaffSession.objects.filter(id=session_id, revoked_at__isnull=True).update(last_seen_at=at)
+        StaffSession.objects.filter(
+            id=session_id,
+            revoked_at__isnull=True,
+        ).filter(models.Q(last_seen_at__isnull=True) | models.Q(last_seen_at__lte=cutoff)).update(
+            last_seen_at=at
+        )
 
     if not on_request_end(key, _touch):
         _touch()
@@ -117,6 +158,17 @@ class DatabaseStaffSessionAdapter:
                 at=max(now, session.authenticated_at),
             )
             return None
+        # Throttle the write, not the check: revocation and expiry above run
+        # on every request, but a stamp fresher than the throttle window
+        # already proves recent activity for the minute-scale idle timeout.
+        # Skipping here keeps cold opens (fresh login, ``authenticated_at``
+        # now) and busy repeats replica-only with no primary connection.
+        if now - idle_reference <= timedelta(seconds=staff_touch_throttle_seconds()):
+            return StaffSessionEvidence(
+                session_id=session.id,
+                user_id=session.user_id,
+                authenticated_at=session.authenticated_at,
+            )
         _schedule_activity_touch(session.id, at=now)
         return StaffSessionEvidence(
             session_id=session.id,
@@ -239,6 +291,12 @@ def revoke_session_after_logout(
 
 
 def refresh_user(user_id: Any) -> Any | None:
-    """Return current database state without trusting request or permission caches."""
+    """Return current database state without trusting request or permission caches.
 
-    return get_user_model()._default_manager.filter(pk=user_id).first()
+    ``select_related("identity")`` keeps the eligibility check that follows
+    every refresh on the same row: the auth middleware already joins
+    identity/learner-profile, and a second bare user read plus a separate
+    identity read was two of the eight steady-state Studio queries.
+    """
+
+    return get_user_model()._default_manager.filter(pk=user_id).select_related("identity").first()

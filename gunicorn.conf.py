@@ -219,6 +219,15 @@ WARMUP_TEMPLATES = (
     # The landing page of every sign-up's confirmation email (intake 8fe34533):
     # its first render after a rollout compiled the page and its base.
     "courses/registration_confirm.html",
+    # Studio landing cold open t4449u: the first GET /studio/ in a fresh
+    # worker compiled home + base + section nav + shell head (~150 ms in the
+    # shell profile) while production p95 was measured across rolling
+    # workers. Warm them with the public set so a fresh worker serves Studio
+    # from compiled templates.
+    "studio/home.html",
+    "studio/base.html",
+    "studio/_section_nav.html",
+    "core/_site_shell_head.html",
     "public/podcast_hub.html",
     "public/podcast_detail.html",
     "public/podcast_transcript.html",

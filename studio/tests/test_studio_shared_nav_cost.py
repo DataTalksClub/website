@@ -1,4 +1,4 @@
-"""Shared Studio navigation/request cost budget (t4450u).
+"""Shared Studio navigation/request cost budget (t4450u, residual t4449u).
 
 Every Studio page authorizes its page capability and then re-checks every
 navigable capability to build the sidebar. That shared work used to repeat
@@ -6,7 +6,9 @@ the full user + permission + staff-session round trip per sidebar entry
 (100+ queries per page, one ``last_seen_at`` UPDATE per entry, and the first
 UPDATE pinned the rest of the render to the primary). The shared components
 are now memoized per request with the activity touch deferred to request
-end; these tests pin the budget so a future sidebar capability or
+end and throttled (t4449u residual): the render stays read-only and a busy
+session writes at most once per minute, so steady repeats are replica-only.
+These tests pin the budget so a future sidebar capability or
 context-processor addition cannot silently reintroduce per-entry round
 trips.
 """
@@ -51,10 +53,10 @@ class StudioSharedNavigationCostTests(TestCase):
             self.assertEqual(response.status_code, 200)
             counts[name] = len(ctx)
             updates = [q for q in ctx if q["sql"].lstrip().upper().startswith("UPDATE")]
-            # The only write on a Studio GET is the single deferred
-            # staff-session activity touch; the render itself stays read-only.
-            self.assertEqual(len(updates), 1, f"{name}: {len(ctx)} queries")
-            self.assertIn("core_staffsession", updates[0]["sql"])
+            # Throttled activity (t4449u residual): a fresh session's stamp
+            # is current, so steady repeats write nothing and stay
+            # replica-only; the render itself is read-only either way.
+            self.assertEqual(len(updates), 0, f"{name}: {len(ctx)} queries")
         for name, count in counts.items():
             self.assertLessEqual(count, 16, f"{name}: {count} queries")
 
