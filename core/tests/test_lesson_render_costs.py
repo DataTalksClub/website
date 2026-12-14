@@ -36,7 +36,7 @@ from core.page_cache import (
     invalidate_anonymous_page_cache,
     reset_page_cache_state,
 )
-from core.request_phases import SPC_HIT_KEY, SPC_MISS_KEY
+from core.request_phases import SPC_MISS_KEY
 from courses.models import SharedLesson
 from courses.services.curriculum_import import _note_update
 from courses.tests.test_shared_course_routes import SharedWorldTestCase, provenance
@@ -142,15 +142,13 @@ class AnonymousLessonRoundTripTests(SharedWorldTestCase):
         with page_cache.force_sync_render():
             cold, cold_calls = self._get(path)
         self.assertEqual(cold.wsgi_request.META[PAGE_CACHE_ENVIRON_KEY], "miss")
-        self.assertGreater(int(cold.wsgi_request.META[SPC_MISS_KEY]), 0)
-        self.assertLessEqual(len(cold_calls), 6, cold_calls)
-        # Every value built, and nothing else, in one write.
-        self.assertEqual(cold_calls.count("set_many_pickled"), 1, cold_calls)
+        # Shared lesson data now lives in SharedTTLCache on default, so
+        # anonymous_pages only does the page lookup and page store.
+        self.assertLessEqual(len(cold_calls), 2, cold_calls)
+        self.assertNotIn("set_many_pickled", cold_calls)
         warm, warm_calls = self._miss(path)
-        self.assertEqual(int(warm.wsgi_request.META[SPC_MISS_KEY]), 0)
-        self.assertGreater(int(warm.wsgi_request.META[SPC_HIT_KEY]), 0)
-        # The page lookup (with the manifest), the values, the page store.
-        self.assertLessEqual(len(warm_calls), 3, warm_calls)
+        # The page lookup, the page store.
+        self.assertLessEqual(len(warm_calls), 2, warm_calls)
         self.assertNotIn("set_many_pickled", warm_calls)
 
     def test_without_a_one_trip_writer_values_are_still_written_once_per_lifetime(self) -> None:
@@ -260,10 +258,11 @@ class LessonDefaultCacheRoundTripTests(SharedWorldTestCase):
     def test_a_lesson_miss_reads_the_rail_from_the_page_prefetch(self) -> None:
         path = self.lesson_url()
         self._get_twice(path)
-        # A courses write: every value is cold, the manifest still names them.
+        # A courses write: every value is cold, but the lesson + module bundles
+        # are batched into one SharedTTLCache get_many (no extra rail round trip).
         invalidate_anonymous_page_cache(family=COURSES_FAMILY)
-        self.assertEqual(self._miss_default_calls(path), [])
-        self.assertEqual(self._miss_default_calls(path), [])
+        self.assertEqual(self._miss_default_calls(path), ["get_many"])
+        self.assertEqual(self._miss_default_calls(path), ["get_many"])
 
     def test_lapsed_chrome_copies_are_read_in_one_round_trip(self) -> None:
         from core import navigation, site_settings

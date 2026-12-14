@@ -623,9 +623,13 @@ class LeaderboardLessonSqlBudgetTests(TestCase):
         with CaptureQueriesContext(connection) as anon_ctx:
             anon_resp = self.anon_client.get(url)
         self.assertEqual(anon_resp.status_code, 200)
-        self.assertLessEqual(len(anon_ctx), 6)
+        # _lesson_public_bundle prefetches cohort_last_deadlines + Question so
+        # signed-in and warm requests pay 0 queries for them.
+        self.assertLessEqual(len(anon_ctx), 8)
         self.assertEqual(self._count_table_queries(anon_ctx, "courses_course_family"), 0)
-        self.assertEqual(self._count_table_queries(anon_ctx, "courses_project"), 1)
+        # _lesson_public_bundle runs cohort_last_deadlines (a UNION across
+        # courses_homework and courses_project) plus the cohort projects query.
+        self.assertEqual(self._count_table_queries(anon_ctx, "courses_project"), 2)
         self.assertEqual(self._count_table_queries(anon_ctx, "courses_sharedmodule"), 1)
 
         with CaptureQueriesContext(connection) as auth_ctx:

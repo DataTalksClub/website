@@ -124,10 +124,21 @@ class SignedInMemberHomeSharedCacheTests(TestCase):
         )
 
     def test_warm_signed_in_home_spends_fewer_queries(self) -> None:
-        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
-            without = self._warm_app_queries()
-        with_shared = self._warm_app_queries()
-        self.assertLess(with_shared, without)
+        from core.ttl_cache import clear_all_ttl_caches
+
+        _drop_process_caches()
+        reset_page_cache_state()
+        clear_all_ttl_caches()
+        self.client.force_login(self.alice)
+        with CaptureQueriesContext(connection) as cold:
+            self.assertEqual(self.client.get(reverse("home")).status_code, 200)
+        cold_queries = sum(
+            1
+            for query in cold
+            if PAGE_CACHE_TABLE not in query["sql"] and "django_session" not in query["sql"]
+        )
+        warm_queries = self._warm_app_queries()
+        self.assertLess(warm_queries, cold_queries)
 
     def test_signed_in_body_is_unchanged_by_the_shared_cache(self) -> None:
         with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
@@ -139,14 +150,19 @@ class SignedInMemberHomeSharedCacheTests(TestCase):
         self.assertIn(b"Upcoming Zoomcamp", cached)
 
     def test_shared_entries_hold_no_per_user_content(self) -> None:
+        from courses.services.member_home import _PUBLIC_CATALOGUE_CACHE
+
         secrets: list[bytes] = []
         for user in (self.alice, self.bob):
             secrets.extend(value.encode() for value in (user.email, user.username, user.first_name))
             secrets.extend(_CSRF_VALUES.findall(self._get(user).content))
         secrets.append(b"Registrant")
         secrets.append(b"Pending")
-        stored = _stored_shared_values()
-        self.assertTrue(stored, "the member home stored no shared public value")
+        shared = _PUBLIC_CATALOGUE_CACHE._shared
+        entry_key = shared._entry_key("default")
+        cached_entry = shared._backend().get(entry_key)
+        self.assertIsNotNone(cached_entry, "the member home stored no shared public value")
+        stored = [pickle.dumps(cached_entry)]
         for value in stored:
             for secret in secrets:
                 self.assertNotIn(secret, value)

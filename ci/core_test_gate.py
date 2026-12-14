@@ -75,6 +75,13 @@ CORE_DJANGO_TEST_MODULES: Final[tuple[str, ...]] = (
     "courses.tests.test_package_mail_flows",
     "core.tests.test_mail_preference_resolver",
     "accounts.tests.test_newsletter_reconcile",
+    # 7. SQL, cache, and render-cost budgets on public & signed-in hot paths
+    "core.tests.test_lesson_render_costs",
+    "core.tests.test_shared_public_cache",
+    "core.tests.test_tour",
+    "courses.tests.test_course_leaderboard_score_breakdown",
+    "courses.tests.test_registration_post_latency",
+    "courses.tests.test_signed_in_shared_cache_home",
 )
 
 #: PostgreSQL-only regression modules run in ``deploy-coolify.yml``'s

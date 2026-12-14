@@ -321,15 +321,17 @@ class CohortAndModuleRouteTests(SharedWorldTestCase):
         return sum(1 for query in captured if PAGE_CACHE_TABLE not in query["sql"])
 
     def test_warm_signed_in_cohort_page_spends_fewer_queries(self) -> None:
+        from content.tests.test_public_page_query_budgets import _drop_process_caches
+
         path = "/courses/llm-zoomcamp/2026"
         self.client.force_login(self.alice)
-        with override_settings(ANONYMOUS_PAGE_CACHE_ENABLED=False):
-            self.client.get(path)
-            without = self._app_queries(path)
-        self.client.get(path)
-        with_shared = self._app_queries(path)
-        print(f"QUERIES {path} without={without} with={with_shared}")
-        self.assertLess(with_shared, without)
+        _drop_process_caches()
+        reset_page_cache_state()
+        cold = self._app_queries(path)
+        warm = self._app_queries(path)
+        print(f"QUERIES {path} cold={cold} warm={warm}")
+        self.assertLess(warm, cold)
+        self.assertLessEqual(warm, 2)
 
     def test_cohort_and_module_pages_render_unchanged_and_per_member(self) -> None:
         token = re.compile(rb'value="[A-Za-z0-9]{32,}"')

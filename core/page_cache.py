@@ -1503,6 +1503,9 @@ def note_model_write(model: Any) -> None:
     changed and a content model invalidates; private models do nothing.
     """
 
+    from core.ttl_cache import invalidate_ttl_caches_for_model
+
+    invalidate_ttl_caches_for_model(model)
     _handle_model_write(sender=model)
 
 

@@ -413,7 +413,7 @@ class HomepageAboutBandTests(PublishedTourPage):
         ):
             response = self.client.get(reverse("home"), follow=False)
         self.assertEqual(response.status_code, 200)
-        strict_read.assert_called_once_with()
+        strict_read.assert_not_called()
         body = response.content.decode()
         self.assertIn("Free courses and a community for learning data and AI", body)
         self.assertNotIn(self.page["hero_intro"], body)
