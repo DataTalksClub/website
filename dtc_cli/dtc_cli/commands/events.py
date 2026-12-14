@@ -1163,3 +1163,85 @@ def series_detach(series_ref: str, event_ref: str) -> None:
             json_body={"event_id": event_ref},
         )
     )
+
+
+@events.group("livestream")
+def livestream() -> None:
+    """Read and configure an event's livestream automation.
+
+    Read-only ``show`` (alias ``read``) uses the already-authorized
+    ``events.livestream.read`` scope; ``configure`` and ``retry`` use the
+    already-authorized ``events.livestream.write`` / ``retry`` scopes. The
+    Studio event-identity panel stays the fallback for the same rows.
+    """
+
+
+@livestream.command("show")
+@click.argument("event")
+def livestream_show(event: str) -> None:
+    """Read an event's livestream automation status by public_id, slug, or UUID."""
+    event_ref = _event_ref(event)
+    emit(get_client().get(f"{API}/events/{event_ref}/livestream"))
+
+
+@livestream.command("configure")
+@click.argument("event")
+@click.option(
+    "--mode",
+    type=click.Choice(["off", "auto", "manual"]),
+    default=None,
+    help="Automation mode (off, auto, or manual).",
+)
+@click.option(
+    "--zoom-meeting-id",
+    "zoom_meeting_id",
+    default=None,
+    help="Explicit 9-12 digit Zoom meeting id (spaces/dashes accepted).",
+)
+@click.option(
+    "--privacy",
+    type=click.Choice(["public", "unlisted"]),
+    default=None,
+    help="YouTube broadcast privacy.",
+)
+@click.option(
+    "--source-ref",
+    "source_ref",
+    default=None,
+    help="DataOps Card reference (e.g. dataops:card:<id>); omit to keep.",
+)
+def livestream_configure(
+    event: str,
+    mode: str | None,
+    zoom_meeting_id: str | None,
+    privacy: str | None,
+    source_ref: str | None,
+) -> None:
+    """Configure an event's livestream automation (only passed flags are sent)."""
+    body: dict[str, Any] = {}
+    if mode is not None:
+        body["mode"] = mode
+    if zoom_meeting_id is not None:
+        body["zoom_meeting_id"] = zoom_meeting_id
+    if privacy is not None:
+        body["privacy"] = privacy
+    if source_ref is not None:
+        body["source_ref"] = source_ref
+    if not body:
+        raise click.UsageError(
+            "Provide at least one of --mode, --zoom-meeting-id, --privacy, --source-ref."
+        )
+    event_ref = _event_ref(event)
+    emit(get_client().put(f"{API}/events/{event_ref}/livestream", json_body=body))
+
+
+@livestream.command("retry")
+@click.argument("event")
+def livestream_retry_cmd(event: str) -> None:
+    """Retry a failed livestream automation from its stored ids."""
+    event_ref = _event_ref(event)
+    emit(get_client().post(f"{API}/events/{event_ref}/livestream/retry"))
+
+
+# ``read`` is the acceptance-criteria verb for the read-only status call.
+livestream.add_command(livestream_show, "read")

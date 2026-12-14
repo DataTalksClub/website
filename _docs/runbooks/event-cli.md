@@ -148,6 +148,7 @@ This document answers all 10 open questions in `bots-management/agents/contracts
   - **Recordings:** `dtc events update <event> --recording-url https://www.youtube.com/watch?v=...` (works on past events). The old `_data/events.yaml` `youtube:` field maps to `recording_url`.
   - **Cancel:** `dtc events cancel <event> [--reason "..."]` (closes registration, bumps `ics_sequence`, queues cancellation email + cancelled ICS). A `past` event cannot be cancelled.
   - **Complete:** `dtc events complete <event> [--recording-url "https://youtube.com/..."]` (stores no status: refuses an event that has not ended yet, or a draft/cancelled/archived one, and only attaches the recording; the event reports `past` because its end has passed).
+  - **Livestream automation** (CLI 0.7.0 or later): `dtc events livestream show|read <event>`, `dtc events livestream configure <event> [--mode off|auto|manual] [--zoom-meeting-id ID] [--privacy public|unlisted] [--source-ref REF]`, `dtc events livestream retry <event>` (section 6d).
 
 ---
 
@@ -439,6 +440,37 @@ a link in a description.
 - The event registers people only through its own page: course signups never
   auto-register anyone for it, and the emailed link of a pending email
   registration does not confirm it.
+
+## 6d. Livestream automation (CLI 0.7.0 or later)
+
+- Safe read first: `dtc events livestream show <event>` (`read` is the same call).
+  `<event>` accepts a numeric `public_id` (e.g. `451`, `469`), a slug, or a UUID, like
+  every other `dtc events` command. Read-only; uses the already-authorized
+  `events.livestream.read` scope and changes nothing.
+- Configure only what you pass:
+  ```bash
+  dtc events livestream configure 451 --mode auto --zoom-meeting-id 81234567890
+  dtc events livestream configure 469 --privacy unlisted
+  ```
+  Uses the already-authorized `events.livestream.write` scope (`PUT
+  /api/v1/admin/events/<event>/livestream`). Only the flags you pass are sent;
+  omitted fields keep the stored row. The server keeps its gates: `auto` needs a
+  published event, `zoom_meeting_id` must be a 9-12 digit Zoom id, `privacy` is
+  `public|unlisted`. This never edits the event record, calendar invites, Join
+  link, sponsors, or registrants directly; the reconcile tick publishes the
+  prepared link and queues the one launch batch. Studio's event-identity panel
+  stays the fallback for the same rows.
+- Retry from stored ids: `dtc events livestream retry <event>` (`POST
+  .../livestream/retry`, scope `events.livestream.retry`). Only an `auto` row can
+  be retried; a missing or already-sent stream stays where it is. Do not use it
+  to republish, renotify, or force a live start: the host-gated start and the
+  launch batch stay idempotent per link.
+- Safe usage for 451 (Academy, no Card) and 469 (sponsored, DataOps-owned Card):
+  `show` is always safe; `configure` only sets the automation opt-in and the
+  Card-owned Zoom reference and never adopts a sponsored event, never touches
+  sponsor sharing or registration ownership, and never expands scopes. During
+  development do not run `configure`/`retry` against real 451/469 rows; use a
+  draft or synthetic event and confirm with `show`.
 
 ## 7. Newsletter consent sync to Relay
 
