@@ -390,6 +390,8 @@ module = [
     "accounts.services.cmp_learner_profile_import",
     "accounts.services.newsletter_consent",
     "accounts.newsletter_jobs",
+    "accounts.identity_monitoring",
+    "accounts.tests.test_identity_monitoring",
     "accounts.services.newsletter_reconcile",
     "accounts.services.newsletter_sync_health",
     "accounts.management.commands.newsletter_reconcile",

@@ -562,6 +562,8 @@ ADOPTION_INTEGRATION_PYTHON: Final = (
     "accounts/services/newsletter_consent.py",
     # Site -> Relay newsletter pushes (email-audience-merge.md, decision 4).
     "accounts/newsletter_jobs.py",
+    "accounts/identity_monitoring.py",
+    "accounts/tests/test_identity_monitoring.py",
     "accounts/services/course_interest.py",
     "accounts/services/newsletter_relay.py",
     "accounts/tests/relay_fixtures.py",

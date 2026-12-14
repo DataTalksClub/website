@@ -7,6 +7,7 @@ class AccountsConfig(AppConfig):
 
     def ready(self):
         import accounts.checks  # noqa: F401  (registers the sign-in provider check)
+        import accounts.identity_monitoring  # noqa: F401  (identity audit monitor)
         import accounts.newsletter_jobs  # noqa: F401  (Relay newsletter push handlers)
         import accounts.signals  # noqa: F401
 

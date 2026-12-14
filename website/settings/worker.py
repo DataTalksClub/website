@@ -28,6 +28,7 @@ WORKER_LOCAL_SCHEDULES = tuple(
         "WORKER_LOCAL_SCHEDULES",
         (
             "accounts.newsletter-reconcile,"
+            "accounts.monitor-google-link-conflicts,"
             "accounts.newsletter-sync-health,"
             "content.social-images-regenerate,"
             "content.media-variants-pregenerate,"

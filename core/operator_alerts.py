@@ -32,6 +32,7 @@ EVENTS = frozenset(
         "application_notification_queue_failed",
         "homework_answer_key_unavailable",
         "content_sync_failed",
+        "google_account_link_conflicts",
     }
 )
 IDENTIFIERS = frozenset(
@@ -45,6 +46,7 @@ IDENTIFIERS = frozenset(
         "question_id",
         "homework_id",
         "sync_log_id",
+        "audit_event_id",
     }
 )
 NOTICES_PER_EVENT_HOUR = 6
