@@ -347,10 +347,13 @@ class GatedDetailPageTests(ReferralGateBase):
         response = Client().post(
             self.register_url, {"email": "friend@example.com", "newsletter_consent": "on"}
         )
-        # An open event's email form goes on to the onboarding questionnaire
-        # (issue #670); the seat waits for that link.
-        self.assertEqual(response["Location"], "/onboarding/event/")
-        self.assertIsNone(self.seat("friend@example.com"))
+        # An open event's email form holds a pending seat at once (t4430u):
+        # no questionnaire, the seat's own verification email confirms it.
+        self.assertNotIn("registered=ok", response["Location"])
+        seat = self.seat("friend@example.com")
+        self.assertIsNotNone(seat)
+        assert seat is not None
+        self.assertEqual(seat.status, Seat.Status.PENDING_VERIFICATION)
 
 
 class OtherEntryPointTests(ReferralGateBase):

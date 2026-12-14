@@ -1,11 +1,11 @@
 """The ``event`` action: a seat at a DataTalks.Club event.
 
-The event page's form (``content.public_views.event_register``) applies the
-event's own gates first -- open for registration, the referral rule, a valid
-address, the required newsletter box -- and carries its answers here.  The
-seat itself is taken by the one seat service, ``events.registration.register_seat``,
-once the address is confirmed: the engine's click confirmed it, so the seat
-is confirmed at once and the event's own "you're registered" email (date,
+Only intents begun before the one-click registration (t4430u) still complete
+here: the event page no longer carries answers to the questionnaire, it seats
+the visitor directly through ``events.registration.register_seat``.  For an
+in-flight intent the seat itself is still taken by the one seat service once
+the address is confirmed: the engine's click confirmed it, so the seat is
+confirmed at once and the event's own "you're registered" email (date,
 calendar link, the private Zoom link, the Slack button) is the one follow-up.
 The rules are checked again here, because time passes between the form and
 the click: a closed event or a referral rule the account does not meet takes

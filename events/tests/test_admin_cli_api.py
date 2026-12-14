@@ -279,23 +279,19 @@ class EventAdminAPITests(TestCase):
             },
         )
         self.assertEqual(reg_resp.status_code, 302)
-        # The email form continues to the onboarding questionnaire (issue #670);
-        # the emailed onboarding link takes the seat.
-        self.assertEqual(reg_resp["Location"], "/onboarding/event/")
-        self.client.post(
-            "/onboarding/event/",
-            {"email": "dev+test@dtcdev.click", "about_me": "Tests"},
-        )
+        # The email form holds a pending seat at once (t4430u, no
+        # questionnaire); the seat's own verification email confirms it.
+        self.assertEqual(reg_resp["Location"], f"/events/{public_id}/{event_data['slug']}")
         import re
 
         from community_base.mail.models import EmailDelivery
 
-        confirm_url = EmailDelivery.objects.get(purpose="onboarding-verify").context_data[
-            "confirm_url"
+        verify_url = EmailDelivery.objects.get(purpose="event-registration-verify").context_data[
+            "verify_url"
         ]
-        match = re.search(r"/onboarding/confirm/[^/]+/", confirm_url)
+        match = re.search(r"/events/registration/verify\?token=.+", verify_url)
         assert match is not None
-        verify_resp = self.client.post(match.group(0))
+        verify_resp = self.client.get(verify_url[verify_url.index("/events/registration/verify") :])
         self.assertEqual(verify_resp.status_code, 302)
 
         # 5. Export registrants

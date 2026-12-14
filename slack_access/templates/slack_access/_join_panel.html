@@ -32,6 +32,7 @@
   {% else %}
     <header class="band-head">
       <h2 id="slack-join-heading">{{ panel.title }}</h2>
+      <p>If you want someone to vouch for you, finish your profile so it has more trust: add a short bio and your links below.</p>
     </header>
     <form method="post" action="{{ panel.action }}" class="cmp-form" novalidate data-onboarding-form="slack">
       {% csrf_token %}

@@ -1,10 +1,12 @@
-"""The entrance questionnaire: a profile-completion step, asked once for every signup.
+"""The entrance questionnaire: a profile-completion step, asked once for every signup but events.
 
-Every signup (a course, an event, a worksheet, the newsletter) completes the
-person's DataTalks.Club profile the way the Slack request does (intake
-2955fb98): a short bio and optional LinkedIn, X and personal website links,
-the same ``LearnerProfile`` fields Account settings edits. Name, work and
-study are never asked: the account's own form or profile already has them.
+Every signup but an event registration (a course, a worksheet, the newsletter)
+completes the person's DataTalks.Club profile the way the Slack request does
+(intake 2955fb98): a short bio and optional LinkedIn, X and personal website
+links, the same ``LearnerProfile`` fields Account settings edits. An event
+seat is taken with one click instead (t4430u): no bio, no links, no extra
+form. Name, work and study are never asked: the account's own form or profile
+already has them.
 
 Only the Slack request asks for consent to show profile details on its vouch page.
 """
@@ -71,12 +73,13 @@ class SlackEntranceForm(VouchLinksForm):
 
 
 class EntranceForm(_ProfileStep):
-    """Every other signup's questionnaire: a course, an event, a worksheet, the newsletter.
+    """Every other signup's questionnaire: a course, a worksheet, the newsletter.
 
     The same profile step as the Slack request (``SlackEntranceForm``): the
     address (visitors only), the profile's bio and links and the separate
-    newsletter box, which a newsletter signup requires. The entrance questions
-    (who, what, work) are never asked.
+    newsletter box, which a newsletter signup requires. Event seats are taken
+    with one click instead (t4430u) and never start this questionnaire. The
+    entrance questions (who, what, work) are never asked.
     """
 
     def __init__(

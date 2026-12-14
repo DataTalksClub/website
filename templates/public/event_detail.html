@@ -765,15 +765,17 @@
                 {% include "public/_event_registration_card.html" %}
                 <script src="{% static 'core/event_register_dialog.js' %}"></script>
                 <script>
-                  /* The registration card's in-place flows: the Register trigger
-                     opens the registration modal (social logins, the email
-                     form, or the one-click form once signed in), the Sign in
-                     link inside it opens the sign-in dialog (pop-up per
-                     provider, or the development owner's password form), and
-                     the one-click account after a confirmed email registration.
-                     Each swaps in the card (and, once signed in, the masthead)
-                     from a fresh copy of the page: no navigation, no lost
-                     scroll.  Without JS every form posts and returns here. */
+                  /* The registration card's in-place flows: a signed-in
+                     visitor's one-click Register submits inline (no modal);
+                     a signed-out visitor's Register trigger opens the
+                     registration modal (social logins, the email form), the
+                     Sign in link inside it opens the sign-in dialog (pop-up
+                     per provider, or the development owner's password form),
+                     and the one-click account after a confirmed email
+                     registration.  Each swaps in the card (and, once signed
+                     in, the masthead) from a fresh copy of the page: no
+                     navigation, no lost scroll.  Without JS every form posts
+                     and returns here. */
                   (function () {
                     var card = document.querySelector(".event-register");
                     if (!card) return;
@@ -817,6 +819,7 @@
                       if (fresh.dataset.signedIn === "true") swapMasthead(doc);
                       bind();
                       var next = fresh.querySelector("[data-register-dialog-open]")
+                        || fresh.querySelector("#event-register-one-click-form button[type=submit]")
                         || fresh.querySelector(".event-register-account-ready")
                         || fresh.querySelector(".event-register-notice");
                       if (next) next.focus({ preventScroll: true });
@@ -824,8 +827,9 @@
                     }
 
                     /* After a sign-in, swap this card for the signed-in one and
-                       continue into the registration dialog the visitor started
-                       from. */
+                       focus its one-click Register: the visitor reviews the
+                       event's own answers (if any) and takes the seat with one
+                       click, no confirm modal. */
                     function refreshCard(fromPopup) {
                       return freshPage()
                         .then(function (doc) {
@@ -836,8 +840,8 @@
                           }
                           waiting = false;
                           var swapped = swapCard(doc);
-                          var trigger = card.querySelector("[data-register-dialog-open]");
-                          if (swapped && trigger) trigger.click();
+                          var oneClick = card.querySelector("#event-register-one-click-form button[type=submit]");
+                          if (swapped && oneClick) oneClick.focus({ preventScroll: true });
                           return swapped;
                         })
                         .catch(function () {
@@ -865,11 +869,11 @@
                     });
 
                     function bind() {
-                      /* The registration modal (the Register trigger, its
-                         dialog, the social provider buttons' lazy CSRF) and
-                         the register-button gate live in the shared
-                         `core/event_register_dialog.js`, used by the event
-                         series page too; the sign-in dialog and the card
+                      /* The signed-out registration modal (the Register
+                         trigger, its dialog, the social provider buttons'
+                         lazy CSRF) and the register-button gate live in the
+                         shared `core/event_register_dialog.js`, used by the
+                         event series page too; the sign-in dialog and the card
                          swaps below stay this page's own. */
                       if (window.dtcEventRegisterDialog) window.dtcEventRegisterDialog(card);
                       if (window.dtcEventRegisterGate) window.dtcEventRegisterGate(card);

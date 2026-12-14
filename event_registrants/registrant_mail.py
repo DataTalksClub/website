@@ -265,11 +265,38 @@ def apply_live_event_links(
 # --- the confirmation -------------------------------------------------------------
 
 
+def calendar_alternative_for(registration: Any) -> dict[str, str] | None:
+    """The ICS invite for the confirmation email, or ``None`` when it cannot be built.
+
+    The invite never blocks the confirmation itself: a failure here is logged
+    and the email goes out with the Google Calendar link only.
+    """
+
+    try:
+        from events.calendar_invite import generate_ics
+
+        ics = generate_ics(registration.event, attendee_email=registration.normalized_email)
+    except Exception:
+        logger.warning(
+            "event_calendar_invite_failed",
+            extra={"event_registration_id": str(getattr(registration, "pk", ""))},
+            exc_info=True,
+        )
+        return None
+    return {
+        "content": ics.decode("utf-8"),
+        "method": "REQUEST",
+        "name": "event.ics",
+    }
+
+
 def send_registration_confirmed(registration: Any):
     """Queue "you're registered" for a seat that just became confirmed.
 
     Once per registration version: a replay returns the first delivery.  An
-    imported seat, or one that is not confirmed, gets nothing.
+    imported seat, or one that is not confirmed, gets nothing.  The email
+    carries the ICS calendar invite (``calendar_alternative``, AISL parity)
+    beside the Google Calendar link.
     """
 
     from community_base.events.models import EventRegistration
@@ -280,6 +307,11 @@ def send_registration_confirmed(registration: Any):
         return None
     from course_management.public_urls import slack_join_url
 
+    sender_kwargs = mail_sender_kwargs(registration.event)
+    extra = dict(sender_kwargs.get("extra") or {})
+    calendar = calendar_alternative_for(registration)
+    if calendar is not None:
+        extra["calendar_alternative"] = calendar
     return send_package_mail(
         purpose=CONFIRMED_PURPOSE,
         to=registration.normalized_email,
@@ -290,7 +322,7 @@ def send_registration_confirmed(registration: Any):
         ),
         category=MAIL_CATEGORY,
         user=registration.user,
-        **mail_sender_kwargs(registration.event),
+        **{**sender_kwargs, "extra": extra or None},
     )
 
 

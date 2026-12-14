@@ -122,6 +122,51 @@ class EventRegisterFormTests(TestCase):
         self.assertIn('aria-errormessage="id_reg_email-error"', form)
         self.assertIn('id="id_reg_email-error"', form)
 
+    def test_signed_in_row_renders_inline_one_click_without_a_dialog(self) -> None:
+        """A signed-in visitor gets one inline Register submit (t4430u).
+
+        No confirm modal: no second Register behind a greeting, no repeated
+        address, and no email or name fields (the account supplies them).
+        """
+
+        from django.contrib.auth import get_user_model
+
+        user = get_user_model().objects.create_user(
+            username="inline_u", email="inline_u@example.com", password="pw"
+        )
+        request = RequestFactory().get(PUBLIC_PATH)
+        request.user = user
+        body = render_to_string(
+            "public/event_detail.html",
+            {
+                "event": _event(),
+                "event_state": "upcoming",
+                "event_hero_class": "event-hero-grid event-hero-grid-plain",
+                "canonical_url": f"https://datatalks.club{PUBLIC_PATH}",
+                "seo_title": "Form check",
+                "seo_description": "Webinar.",
+                "DARK_MODE": False,
+            },
+            request=request,
+        )
+
+        form = re.search(r'<form\s[^>]*id="event-register-one-click-form".*?</form>', body, re.S)
+        self.assertIsNotNone(form)
+        assert form is not None
+        one_click = form.group(0)
+        self.assertIn(f'action="{PUBLIC_PATH}/register"', one_click)
+        self.assertNotIn('name="email"', one_click)
+        self.assertNotIn('name="display_name"', one_click)
+        self.assertIn(">Register</button>", one_click)
+        section = re.search(r'<section\s[^>]*class="event-register".*?</section>', body, re.S)
+        self.assertIsNotNone(section)
+        assert section is not None
+        card = section.group(0)
+        self.assertNotIn("<dialog", card)
+        self.assertNotIn("Welcome,", card)
+        self.assertNotIn("event-register-avatar", card)
+        self.assertNotIn("event-register-who-email", card)
+
     def test_registered_outcome_is_a_focused_alert_that_replaces_the_form(self) -> None:
         body = self.render(query="?registered=ok")
 
@@ -177,10 +222,10 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         self.url = f"/events/{self.event.public_id}/{self.event.slug}/register"
 
     def test_warm_anonymous_post_stays_within_query_budget_and_preserves_verification(self) -> None:
-        """A visitor's email form only hands the answers to the onboarding questionnaire.
+        """A visitor's email form holds a pending seat at once (t4430u).
 
-        Issue #670: no seat and no email until the onboarding link is clicked
-        (``onboarding/tests/test_actions.py``), so the POST stays cheap.
+        No questionnaire: the POST seats the address as pending and queues
+        only the seat's own verification email, sent by the deferred job.
         """
 
         from community_base.events.models import EventRegistration
@@ -188,6 +233,11 @@ class EventRegisterPostQueryBudgetTests(TestCase):
         from django.db import connection
         from django.test import Client
         from django.test.utils import CaptureQueriesContext
+
+        from content.public_views import (
+            EVENT_REGISTRATION_MARKER_COOKIE,
+            EVENT_REGISTRATION_SESSION_KEY,
+        )
 
         Client().post(
             self.url,
@@ -201,14 +251,22 @@ class EventRegisterPostQueryBudgetTests(TestCase):
             )
 
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response["Location"], "/onboarding/event/")
+        self.assertEqual(response["Location"], f"/events/{self.event.public_id}/{self.event.slug}")
         self.assertLessEqual(len(ctx), 20, msg=f"Expected <= 20 queries, got {len(ctx)}")
-        self.assertFalse(EventRegistration.objects.exists())
-        self.assertFalse(EmailDelivery.objects.exists())
-        carried = client.session["onboarding_carry"]["event"]
-        self.assertEqual(carried["context"], {"event": str(self.event.pk)})
-        self.assertEqual(carried["email"], "anon@example.com")
-        self.assertIs(carried["newsletter"], True)
+        seat = EventRegistration.objects.get(event=self.event, normalized_email="anon@example.com")
+        self.assertEqual(seat.status, EventRegistration.Status.PENDING_VERIFICATION)
+        self.assertIsNone(seat.user_id)
+        self.assertEqual(seat.display_name, "Anon")
+        self.assertTrue(seat.newsletter_consent)
+        remembered = client.session[EVENT_REGISTRATION_SESSION_KEY]
+        self.assertEqual(remembered[str(self.event.pk)]["email"], "anon@example.com")
+        self.assertEqual(response.cookies[EVENT_REGISTRATION_MARKER_COOKIE].value, "1")
+        intents = EmailDelivery.objects.filter(
+            purpose="event-registration-verify", recipient_email="anon@example.com"
+        )
+        # The seat's own verification email is the only mail until the link is
+        # clicked: no questionnaire, no confirmation yet.
+        self.assertEqual(intents.count(), 1)
 
     def test_warm_authenticated_post_stays_within_query_budget_and_is_idempotent(self) -> None:
         from unittest.mock import patch
@@ -736,6 +794,50 @@ class EventRegistrationCardAndSidebarGatingTests(TestCase):
             self.assertIn("youtube.com/datatalksclub", reg_body)
             self.assertIn('data-testid="event-qna-link"', reg_body)
             self.assertIn("Ask a question", reg_body)
+
+    def test_registered_member_without_bio_gets_the_profile_nudge(self) -> None:
+        from community_base.events.models import EventRegistration
+        from django.contrib.auth import get_user_model
+
+        member = get_user_model().objects.create_user(
+            username="nudge_member", email="nudge@example.invalid", password="pw"
+        )
+        EventRegistration.objects.create(
+            event=self.event,
+            user=member,
+            original_email=member.email,
+            normalized_email=member.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        self.client.force_login(member)
+        body = self.client.get(self.path).content.decode()
+        self.assertIn("You're registered for this event.", body)
+        self.assertIn("Complete your profile", body)
+        self.assertIn('href="/accounts/settings/"', body)
+
+    def test_registered_member_with_bio_gets_no_nudge(self) -> None:
+        from community_base.events.models import EventRegistration
+        from django.contrib.auth import get_user_model
+
+        from courses.models.learner_profile import ensure_learner_profile
+
+        member = get_user_model().objects.create_user(
+            username="nonudge_member", email="nonudge@example.invalid", password="pw"
+        )
+        profile = ensure_learner_profile(member)
+        profile.about_me = "A finished profile"
+        profile.save(update_fields=["about_me"])
+        EventRegistration.objects.create(
+            event=self.event,
+            user=member,
+            original_email=member.email,
+            normalized_email=member.email,
+            status=EventRegistration.Status.CONFIRMED,
+        )
+        self.client.force_login(member)
+        body = self.client.get(self.path).content.decode()
+        self.assertIn("You're registered for this event.", body)
+        self.assertNotIn("Complete your profile", body)
 
     def test_past_event_gates_youtube_recording_hides_qna_and_places_chips_below_about(
         self,

@@ -113,6 +113,39 @@ class ConfirmationTests(RegistrantMailTestCase):
         self.assertTrue(context["event_url"].endswith(self.path))
         self.assertTrue(context["calendar_url"].startswith("https://calendar.google.com/"))
 
+    def test_one_click_confirmation_carries_the_ics_calendar_invite(self) -> None:
+        """The confirmation is a real calendar invite (t4430u, AISL parity)."""
+
+        from icalendar import Calendar as ICalCalendar
+
+        member = get_user_model().objects.create_user(
+            username="ics_member",
+            email="ics_member@example.invalid",
+            password="pw",
+        )
+        member.newsletter_subscribed = True
+        member.save(update_fields=["newsletter_subscribed"])
+        answered_member(member)
+        from courses.models.email_verification import EmailVerification
+
+        EmailVerification.objects.create(
+            email_normalized="ics_member@example.invalid", confirmed_at=timezone.now()
+        )
+        self.client.force_login(member)
+
+        self.client.post(f"{self.path}/register")
+
+        delivery = self.confirmed_mail().get()
+        calendar = delivery.transport_options.get("calendar_alternative")
+        self.assertIsNotNone(calendar)
+        assert calendar is not None
+        self.assertEqual(calendar["method"], "REQUEST")
+        invite = ICalCalendar.from_ical(calendar["content"])
+        self.assertEqual(str(invite.get("method")), "REQUEST")
+        vevent = invite.walk("VEVENT")[0]
+        self.assertEqual(str(vevent.get("uid")), f"event-{self.event.public_id}@datatalks.club")
+        self.assertIn("ics_member@example.invalid", str(vevent.get("attendee")))
+
     def test_an_old_guest_link_gets_the_join_link_only_after_confirming(self) -> None:
         self.guest_link("guest@example.invalid")
         verify = EmailDelivery.objects.get(purpose="event-registration-verify")

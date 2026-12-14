@@ -161,6 +161,7 @@ class SlackEntryTests(TestCase):
         page = self.client.get(JOIN)
         self.assertContains(page, 'data-slack-join="form"')
         self.assertContains(page, "Complete your profile")
+        self.assertContains(page, "finish your profile so it has more trust")
         self.assertContains(page, "Short bio")
         for name in ("about_me", "linkedin_url", "x_url", "personal_website_url"):
             self.assertContains(page, f'name="{name}"')

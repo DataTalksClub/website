@@ -1296,6 +1296,18 @@ def _registration_card_context(
             event_login_providers = list(get_available_providers(event["public_path"]))
         except Exception:
             event_login_providers = []
+    # "Complete your profile" onboarding task (t4430u): a registered member
+    # whose profile has no bio yet is pointed at Account settings, where the
+    # bio and links live.  The event page itself never asks for them.
+    profile_nudge_url = ""
+    if event_state == "upcoming" and viewer_registered and personal:
+        from courses.models.learner_profile import learner_profile_for
+
+        profile = learner_profile_for(viewer)
+        if profile is None or not (profile.about_me or "").strip():
+            from django.urls import reverse
+
+            profile_nudge_url = reverse("account_settings")
     return {
         "viewer_registered": viewer_registered,
         "zoom_join_url": zoom_join_url,
@@ -1303,6 +1315,7 @@ def _registration_card_context(
         "registration_card_url": registration_card_url,
         "event_login_providers": event_login_providers,
         "email_registration": email_registration,
+        "profile_nudge_url": profile_nudge_url,
         "registration_rule": registration_rule,
         "account_ready": viewer.is_authenticated
         and request.session.get(QUICK_ACCOUNT_READY_SESSION_KEY) == str(identity.pk),
@@ -1770,28 +1783,12 @@ def event_register(request: HttpRequest, event_id: str, slug: str) -> HttpRespon
         else None
     )
 
-    # The shared onboarding entrance (issue #670): a visitor, or a member who
-    # has not answered the questionnaire yet, answers it once and confirms the
-    # address there; the seat is taken when that completes
-    # (``onboarding.handlers.event``).  A member with saved answers and a
-    # verified address keeps the one-click seat below.
-    from onboarding import entry as onboarding_entry
-
-    if onboarding_entry.needs_questionnaire(request.user):
-        return onboarding_entry.begin(
-            request,
-            "event",
-            context={"event": str(identity.pk)},
-            answers={
-                "display_name": display_name,
-                "company": company,
-                "sponsor_sharing_consent": sponsor_consent,
-            },
-            email=email,
-            newsletter=consent_required,
-        )
-
-    # First touch (intake 223bd9d8), the course registration's rule
+    # One click takes the seat (t4430u): a signed-in visitor registers with
+    # the account's address at once, a visitor's email form holds a pending
+    # seat whose own verification email confirms it.  No questionnaire: the
+    # profile step (bio and links) lives on as an onboarding task that points
+    # at Account settings, and the Slack join keeps its own extra-info step.
+    # The first-touch rule is the course registration's
     # (``courses.services.email_verification``): the address, not the account
     # or the form, decides (``events.registration.register_seat``).
     from events.registration import register_seat
@@ -1938,7 +1935,12 @@ def event_registration_verify(request: HttpRequest) -> HttpResponse:
         # confirmed only for an account that meets it (``events.registration_rules``).
         from events.registration_rules import may_register
 
+        # A seat pending since before the event closed, or before it took a
+        # referral rule, is confirmed only while the event still takes
+        # registrations and for an account that meets the rule.
         pending = registration.status == EventRegistration.Status.PENDING_VERIFICATION
+        if pending and not accepts_registrations(registration.event):
+            return redirect(f"{canonical_detail_path(registration.event)}?registered=closed")
         if pending and not may_register(registration.user, registration.event):
             return redirect(f"{canonical_detail_path(registration.event)}?registered=not_eligible")
         if pending:

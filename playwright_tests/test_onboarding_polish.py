@@ -30,7 +30,6 @@ from django.urls import reverse
 from django.utils import timezone
 from playwright.sync_api import Page, expect
 
-from onboarding import services as onboarding_services
 from onboarding.models import PendingIntent
 from slack_access import services
 from slack_access.schemas import LINKEDIN_AUTHOR_CHECK
@@ -39,7 +38,6 @@ pytestmark = [pytest.mark.core, pytest.mark.django_db(transaction=True)]
 
 SCREENSHOTS = Path(django_settings.BASE_DIR) / ".tmp" / "screenshots" / "w7-polish"
 POST = "https://www.linkedin.com/posts/synthetic-person_dtc-activity-7100000000000000000-abcd"
-CONFIRM_PATH = re.compile(r"(/onboarding/confirm/[^/]+/)")
 
 
 def _person(name, *, staff=False):
@@ -75,15 +73,6 @@ def _shot(page, name, width):
     SCREENSHOTS.mkdir(parents=True, exist_ok=True)
     page.evaluate("document.activeElement && document.activeElement.blur()")
     page.screenshot(path=str(SCREENSHOTS / f"{name}-{width}.png"), full_page=True)
-
-
-def _confirm_path(email):
-    delivery = EmailDelivery.objects.filter(
-        purpose=onboarding_services.VERIFY_PURPOSE, recipient_email=email
-    ).latest("pk")
-    match = CONFIRM_PATH.search(delivery.context_data["confirm_url"])
-    assert match is not None
-    return match.group(1)
 
 
 @pytest.mark.parametrize("width", [1440, 390])
@@ -207,10 +196,10 @@ def test_closed_event_landing_confirms_the_email(page: Page, live_server, width)
     form.locator("input[name=email]").fill(email)
     form.locator("input[name=newsletter_consent]").check()
     form.get_by_role("button", name="Register").click()
-    page.wait_for_url("**/onboarding/event/")
-    page.get_by_label("Short bio").fill("Synthetic work")
-    page.get_by_role("button", name="Register", exact=True).click()
-    expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
+    pending = page.get_by_role("status").filter(has_text="One last step")
+    expect(pending).to_be_visible()
+    seat = EventRegistration.objects.get(normalized_email=email)
+    assert seat.status == EventRegistration.Status.PENDING_VERIFICATION
 
     # The event ends before the visitor opens the emailed link.
     # Saved through the model, so the page's published-records snapshot follows.
@@ -218,12 +207,16 @@ def test_closed_event_landing_confirms_the_email(page: Page, live_server, width)
     event.start_datetime = timezone.now() - timedelta(days=2)
     event.end_datetime = event.start_datetime + timedelta(hours=1)
     event.save()
-    page.goto(live_server.url + _confirm_path(email))
-    page.get_by_role("button", name="Confirm my email", exact=True).click()
-    page.wait_for_url(re.compile(r"\?registered=closed&confirmed=email$"))
+    verify_url = (
+        EmailDelivery.objects.filter(purpose="event-registration-verify", recipient_email=email)
+        .latest("pk")
+        .context_data["verify_url"]
+    )
+    page.goto(f"{live_server.url}{verify_url[verify_url.index('/events/registration/verify') :]}")
+    page.wait_for_url(re.compile(r"\?registered=closed$"))
     notice = page.get_by_role("alert").filter(has_text="Registration for this event is closed.")
     expect(notice).to_be_visible()
-    expect(notice).to_contain_text("Your email address is confirmed.")
-    assert not EventRegistration.objects.exists()
+    seat = EventRegistration.objects.get(normalized_email=email)
+    assert seat.status == EventRegistration.Status.PENDING_VERIFICATION
     page.locator(".event-register").first.scroll_into_view_if_needed()
     _shot(page, "event-closed-confirmed", width)

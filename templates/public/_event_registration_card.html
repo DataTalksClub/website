@@ -7,8 +7,9 @@
   ``registered`` (the ``?registered=`` outcome) from the including template.
 
   Deliberately subtle: no card, no heading, just one content-width primary
-  Register action that opens the shared registration modal
-  (``public/_event_register_dialog.html``); every status (registered,
+  Register action: a signed-in visitor's one-click submit sits inline in the
+  row; a signed-out visitor's Register opens the shared registration modal
+  (``public/_event_register_dialog.html``).  Every status (registered,
   pending, closed, gated) stays inline in this row.
 {% endcomment %}
 <section
@@ -45,6 +46,12 @@
         <p class="event-register-account-ready" tabindex="-1">
           Your account is ready — you're signed in as
           <strong>{{ request.user.email }}</strong>.
+        </p>
+      {% endif %}
+      {% if profile_nudge_url %}
+        <p class="event-register-offer">
+          <a href="{{ profile_nudge_url }}">Complete your profile</a>: add a short bio
+          and your links in account settings.
         </p>
       {% endif %}
       {% if not request.user.is_authenticated %}
@@ -177,13 +184,13 @@
         {% comment %}The rule above carries this state's one action.{% endcomment %}
       {% elif request.user.is_authenticated and request.user.email %}
         {% comment %}
-          A signed-in visitor registers in one click, inside the shared
-          registration modal; the trigger below is the row's one action.
+          A signed-in visitor registers in one click: a single inline
+          Register submit, no confirm modal (t4430u).  Only the event's own
+          answers stay: the newsletter box for an undecided account, the
+          company and sponsor boxes when the event collects them.
         {% endcomment %}
         {% event_signup_form event as event_form %}
-        {% with viewer_name=request.user.get_full_name|default:request.user.email %}
-          {% include "public/_event_register_dialog.html" with register_dialog_id="event-register-dialog" register_title_id="event-register-dialog-title" register_trigger_label="Register" register_trigger_testid="event-register-open" register_dialog_title="Register for this event" register_kind="oneclick" register_viewer_first_name=request.user.first_name register_viewer_name=viewer_name register_viewer_email=request.user.email register_form=event_form register_action=event.public_path|add:"/register" register_csrf=True register_skip="email,display_name" register_submit_label="Register" register_form_id="event-register-one-click-form" register_form_class="event-register-form event-register-one-click" register_outcome=registered %}
-        {% endwith %}
+        {% include "forms/_signup_form.html" with form=event_form action=event.public_path|add:"/register" csrf=True skip="email,display_name" required_note="no" submit_label="Register" form_id="event-register-one-click-form" form_class="event-register-form event-register-one-click" form_attr="data-register-gate" %}
       {% else %}
         {% comment %}
           A signed-out visitor registers inside the same modal: the social

@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
@@ -285,8 +285,8 @@ wheels = [
 
 [[package]]
 name = "community-base"
-version = "0.5.57"
-source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.57#0e73be845bbc68cfca585670e3e929cb15c3da5d" }
+version = "0.5.58"
+source = { git = "https://github.com/DataTalksClub/community-base?rev=v0.5.58#03342c1603d86f0b19b27418e2334cc105f82452" }
 dependencies = [
     { name = "apispec" },
     { name = "cryptography" },
@@ -470,6 +470,7 @@ dependencies = [
     { name = "django-unfold" },
     { name = "dnspython" },
     { name = "gunicorn" },
+    { name = "icalendar" },
     { name = "mistune" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pyjwt" },
@@ -502,7 +503,7 @@ requires-dist = [
     { name = "argon2-cffi", specifier = ">=23.1,<26" },
     { name = "bleach", specifier = ">=6.2,<7" },
     { name = "boto3", specifier = ">=1.43.33,<2" },
-    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.57" },
+    { name = "community-base", git = "https://github.com/DataTalksClub/community-base?rev=v0.5.58" },
     { name = "cryptography", specifier = ">=50,<51" },
     { name = "dj-database-url", specifier = ">=3.0,<4" },
     { name = "django", specifier = ">=6.0,<6.1" },
@@ -511,6 +512,7 @@ requires-dist = [
     { name = "django-unfold", specifier = ">=0.62,<1" },
     { name = "dnspython", specifier = ">=2.9.0" },
     { name = "gunicorn", specifier = ">=23,<24" },
+    { name = "icalendar", specifier = ">=7.0.3" },
     { name = "mistune", specifier = ">=3.1.3,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pyjwt", specifier = ">=2.15,<3" },
@@ -605,6 +607,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/34/72/9614c465dc206155d93eff0ca20d42e1e35afc533971379482de953521a4/gunicorn-23.0.0.tar.gz", hash = "sha256:f014447a0101dc57e294f6c18ca6b40227a4c90e9bdb586042628030cba004ec", size = 375031, upload-time = "2024-08-10T20:25:27.378Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/cb/7d/6dac2a6e1eba33ee43f318edbed4ff29151a49b5d37f080aad1e6469bca4/gunicorn-23.0.0-py3-none-any.whl", hash = "sha256:ec400d38950de4dfd418cff8328b2c8faed0edb0d517d3394e457c317908ca4d", size = 85029, upload-time = "2024-08-10T20:25:24.996Z" },
+]
+
+[[package]]
+name = "icalendar"
+version = "7.3.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "python-dateutil" },
+    { name = "tzdata" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/3a/7a/470fdf5fd6e4b4aadc9e0aa9616562767855f02e454bd0d4e9b9ee2771be/icalendar-7.3.3.tar.gz", hash = "sha256:816a74360ad679c93d2c1db00a44d30cef490f4c3d8d62e4d0e40bd5d1cd5082", size = 527551, upload-time = "2026-12-08T08:37:19.06Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/22/11/0a96984f795b7050a365b5999296f736226230d9633bf9bc3dc3dc500341/icalendar-7.3.3-py3-none-any.whl", hash = "sha256:8bc797aab033668a20228951b8106f01cdc5f4ceb44f48df9f3a303c5ad4a278", size = 542336, upload-time = "2026-12-08T08:37:17.536Z" },
 ]
 
 [[package]]

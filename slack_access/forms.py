@@ -98,7 +98,8 @@ PROFILE_STEP_TITLE = "Complete your profile"
 PROFILE_STEP_LEDE = (
     "Add a short bio and any links you would like to share. We use these details to "
     "review your Slack request and give other members a way to get to know you if your "
-    "profile is public. You can edit them later in Account settings."
+    "profile is public. If you want someone to vouch for you, finish your profile so "
+    "it has more trust. You can edit them later in Account settings."
 )
 
 

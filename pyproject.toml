@@ -11,7 +11,7 @@ dependencies = [
     # `uv run python scripts/community_base_link.py link` for a local development link.
     # v0.5.10 includes the released homework-step URL, bookmark, draft-help,
     # and accepted-versus-pending submission behavior used by DTC's adapter.
-    "community-base @ git+https://github.com/DataTalksClub/community-base@v0.5.57",
+    "community-base @ git+https://github.com/DataTalksClub/community-base@v0.5.58",
     "cryptography>=50,<51",
     "django>=6.0,<6.1",
     "django-allauth>=65.10,<66",
@@ -19,6 +19,7 @@ dependencies = [
     "django-unfold>=0.62,<1",
     "dj-database-url>=3.0,<4",
     "dnspython>=2.9.0",
+    "icalendar>=7.0.3",
     "gunicorn>=23,<24",
     "mistune>=3.1.3,<4",
     "psycopg[binary]>=3.2,<4",

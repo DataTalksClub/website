@@ -1,8 +1,10 @@
 """Events, courses, worksheets and the newsletter on the onboarding engine (#670, W2b).
 
-Each flow: a new visitor goes through the questionnaire, the emailed link and
-the completion, and gets one registration and one email; a returning member
-keeps the one-click path; the flow's own rules still hold; a repeated
+An event seat is taken with one click by a signed-in visitor, or by a
+visitor through the seat's own verification email: no questionnaire (t4430u).
+Every other flow: a new visitor goes through the questionnaire, the emailed
+link and the completion, and gets one registration and one email; a returning
+member keeps the one-click path; the flow's own rules still hold; a repeated
 confirmation changes nothing; the flow's older emailed links still work; a
 partner code is carried; the newsletter is only ever an explicit tick.
 Synthetic people only, at ``dev+...@dtcdev.click`` or ``example.invalid``.
@@ -20,9 +22,7 @@ from unittest.mock import patch
 from allauth.account.models import EmailAddress
 from community_base.events.models import Event, EventRegistration
 from community_base.mail.models import EmailDelivery
-from django.db import connection
 from django.test import Client, TestCase, override_settings
-from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -39,7 +39,6 @@ from event_registrants.models import EventOperatorConfig, RegistrationRule
 from event_registrants.tests.test_registrant_mail import RegistrantMailTestCase
 from onboarding import services
 from onboarding.models import PendingIntent
-from partners.models import PartnerCode, PartnerRedemption
 
 #: Every questionnaire is the profile step (intake 2955fb98): a short bio and
 #: optional links, for the Slack request and every other signup alike.
@@ -118,15 +117,6 @@ def _ready_member_for(user: User) -> User:
     return answered_member(user)
 
 
-def _partner_code() -> PartnerCode:
-    return PartnerCode.objects.create(
-        partner_name="Synthetic Partner",
-        code="W2B-PARTNER",
-        destination="/events/",
-        expires_at=timezone.now() + timedelta(days=30),
-    )
-
-
 class EventOnEngineTests(RegistrantMailTestCase):
     def _register(self, client: Client, email: str, **extra) -> Any:
         return client.post(
@@ -139,77 +129,53 @@ class EventOnEngineTests(RegistrantMailTestCase):
             },
         )
 
-    def test_new_visitor_questionnaire_then_link_then_one_seat_and_one_email(self):
+    def test_new_visitor_registers_at_once_and_confirms_through_the_seat_link(self):
+        """A visitor's email form holds a pending seat at once (t4430u).
+
+        No questionnaire and no profile write: the seat's own verification
+        email confirms it, and the confirmation carries the ICS invite.
+        """
+
+        from icalendar import Calendar as ICalCalendar
+
         email = _address("event-new")
         response = self._register(self.client, email)
-        self.assertEqual(response["Location"], "/onboarding/event/")
-        self.assertFalse(EventRegistration.objects.exists())
-        page = self.client.get(response["Location"])
-        self.assertContains(page, "Register for A Zoom session")
-        self.assertContains(page, f'value="{email}"')
-        # The questionnaire is the profile step (intake 2955fb98): a short bio
-        # and optional links, never who / what / work.
-        self.assertContains(page, 'name="about_me"')
-        self.assertContains(page, 'name="linkedin_url"')
-        self.assertNotContains(page, 'name="who"')
-        self.assertNotContains(page, 'name="work"')
-        # The event form already asked the newsletter question: not twice.
-        self.assertNotContains(page, 'name="newsletter"')
-
-        with CaptureQueriesContext(connection) as submit_queries:
-            sent = self.client.post("/onboarding/event/", {"email": email, **PROFILE})
-        self.assertEqual(sent.status_code, 302)
-        event_table = connection.ops.quote_name(Event._meta.db_table)
-        event_reads = [
-            query
-            for query in submit_queries
-            if query["sql"].startswith("SELECT") and f"FROM {event_table} " in query["sql"]
-        ]
-        self.assertEqual(len(event_reads), 1)
-        self.assertEqual(_purposes(email), [services.VERIFY_PURPOSE])
-        delivery = EmailDelivery.objects.get(purpose=services.VERIFY_PURPOSE)
-        self.assertEqual(delivery.context_data["action_title"], "register for A Zoom session")
-        self.assertFalse(EventRegistration.objects.exists())
-
-        path = _confirm_path(email)
-        other_device = Client()
-        confirm_page = other_device.get(path)
-        self.assertEqual(confirm_page.status_code, 200)
-        # The page lists the profile details it will save, not the old questions.
-        self.assertContains(confirm_page, "The profile details you added:")
-        self.assertContains(confirm_page, "<strong>Short bio</strong>")
-        self.assertContains(confirm_page, "<strong>LinkedIn</strong>")
-        self.assertContains(confirm_page, PROFILE["linkedin_url"])
-        self.assertNotContains(confirm_page, "Who are you?")
-        self.assertNotContains(confirm_page, "These answers were sent with this request")
-        self.assertFalse(EventRegistration.objects.exists())
-        with self.captureOnCommitCallbacks(execute=True):
-            done = other_device.post(path)
-            again = other_device.post(path)
-
-        self.assertEqual(done["Location"], f"{self.path}?registered=ok")
-        self.assertEqual(again.status_code, 302)
+        self.assertEqual(response["Location"], self.path)
         seat = EventRegistration.objects.get()
-        account = User.objects.get(email=email)
-        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
-        self.assertEqual(seat.user_id, account.pk)
+        self.assertEqual(seat.status, EventRegistration.Status.PENDING_VERIFICATION)
+        self.assertIsNone(seat.user_id)
         self.assertEqual(seat.display_name, "Synthetic Guest")
         self.assertTrue(seat.newsletter_consent)
-        self.assertTrue(account.newsletter_subscribed)
-        # One email after the link: the event's own confirmation, with the
-        # Zoom link and the Join DataTalks.Club Slack button.
-        self.assertEqual(_purposes(email), sorted([services.VERIFY_PURPOSE, EVENT_CONFIRMED]))
+        # No questionnaire, no account, no profile: the form never asked.
+        self.assertFalse(PendingIntent.objects.exists())
+        self.assertFalse(User.objects.filter(email=email).exists())
+        self.assertEqual(_purposes(email), ["event-registration-verify"])
+
+        verify = EmailDelivery.objects.get(purpose="event-registration-verify")
+        verify_path = verify.context_data["verify_url"]
+        with self.captureOnCommitCallbacks(execute=True):
+            done = Client().get(verify_path[verify_path.index("/events/") :])
+        self.assertEqual(done["Location"], self.path)
+        seat.refresh_from_db()
+        self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
+
+        self.assertEqual(_purposes(email), sorted(["event-registration-verify", EVENT_CONFIRMED]))
         confirmed = EmailDelivery.objects.get(purpose=EVENT_CONFIRMED)
+        # The one follow-up: the Zoom link, the Slack button and the ICS invite.
         self.assertIn("join_url", confirmed.context_data)
         self.assertTrue(confirmed.context_data["slack_url"].endswith("/slack?join=1#join"))
-        # The click saved the questionnaire on the profile.
-        profile = LearnerProfile.objects.get(user=account)
-        self.assertEqual(profile.about_me, PROFILE["about_me"])
-        self.assertEqual(profile.linkedin_url, PROFILE["linkedin_url"])
-        self.assertEqual(
-            EmailVerification.objects.get(email_normalized=email).confirmed_by,
-            EmailVerification.Method.ONBOARDING_LINK,
-        )
+        calendar = confirmed.transport_options.get("calendar_alternative")
+        self.assertIsNotNone(calendar)
+        assert calendar is not None
+        self.assertEqual(calendar["method"], "REQUEST")
+        self.assertEqual(calendar["name"], "event.ics")
+        invite = ICalCalendar.from_ical(calendar["content"])
+        self.assertEqual(str(invite.get("method")), "REQUEST")
+        vevent = invite.walk("VEVENT")[0]
+        self.assertEqual(str(vevent.get("uid")), f"event-{self.event.public_id}@datatalks.club")
+        self.assertIn(email, str(vevent.get("attendee")))
+        # The profile step never ran: nothing was written to the profile.
+        self.assertFalse(LearnerProfile.objects.filter(user__email=email).exists())
 
     def test_returning_member_keeps_the_one_click_seat(self):
         email = _address("event-member")
@@ -220,30 +186,32 @@ class EventOnEngineTests(RegistrantMailTestCase):
         self.assertFalse(PendingIntent.objects.exists())
         self.assertEqual(_purposes(email), [EVENT_CONFIRMED])
 
-    def test_member_without_a_bio_answers_once_and_needs_no_link(self):
+    def test_member_without_a_bio_keeps_the_one_click_seat(self):
+        """A missing bio no longer blocks registration (t4430u).
+
+        The seat is taken at once; finishing the profile is an onboarding
+        task on the event page, not a gate in front of it.
+        """
+
         email = _address("event-unanswered")
         member = _ready_member(email, bio=False)
         self.client.force_login(member)
         response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
-        self.assertEqual(response["Location"], "/onboarding/event/")
-        # The questionnaire is the profile step, prefilled from the profile
-        # (empty here); no email field and no read-only block for a member.
-        page = self.client.get(response["Location"]).content.decode()
-        self.assertNotIn('name="email"', page)
-        self.assertNotIn("Is this still correct?", page)
-        done = self.client.post("/onboarding/event/", PROFILE)
-        self.assertEqual(done["Location"], f"{self.path}?registered=ok")
+        self.assertEqual(response["Location"], f"{self.path}?registered=ok")
         self.assertEqual(EventRegistration.objects.get().status, EventRegistration.Status.CONFIRMED)
+        self.assertFalse(PendingIntent.objects.exists())
         self.assertEqual(_purposes(email), [EVENT_CONFIRMED])
-        profile = LearnerProfile.objects.get(user=member)
-        self.assertEqual(profile.about_me, PROFILE["about_me"])
-        self.assertEqual(profile.linkedin_url, PROFILE["linkedin_url"])
+        self.assertFalse(LearnerProfile.objects.filter(user=member).exists())
 
-    def test_a_member_whose_profile_has_a_bio_sees_it_prefilled(self):
+    def test_unverified_member_confirms_through_the_seat_link(self):
+        """A member whose address is not verified yet holds a pending seat.
+
+        No questionnaire: the seat's own verification email confirms the
+        address, and the bio stays exactly as saved.
+        """
+
         email = _address("event-prefilled")
-        member = _ready_member(email, bio=False)
-        # The address is not verified yet, so the signup goes through the
-        # questionnaire even with a saved bio.
+        member = _ready_member(email, bio=False, confirmed=False)
         EmailAddress.objects.filter(user=member).update(verified=False)
         LearnerProfile.objects.create(
             user=member,
@@ -251,14 +219,12 @@ class EventOnEngineTests(RegistrantMailTestCase):
             linkedin_url="https://www.linkedin.com/in/saved/",
         )
         self.client.force_login(member)
-        response = self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
-        self.assertEqual(response["Location"], "/onboarding/event/")
-        page = self.client.get(response["Location"]).content.decode()
-        self.assertIn("first to confirm your email", page)
-        self.assertIn("A saved bio", page)
-        self.assertIn('value="https://www.linkedin.com/in/saved/"', page)
-        for gone in ('name="who"', 'name="what"', 'name="work"', 'name="not_working"'):
-            self.assertNotIn(gone, page)
+        self.client.post(f"{self.path}/register", {"newsletter_consent": "on"})
+        seat = EventRegistration.objects.get()
+        self.assertEqual(seat.status, EventRegistration.Status.PENDING_VERIFICATION)
+        self.assertEqual(_purposes(email), ["event-registration-verify"])
+        self.assertFalse(PendingIntent.objects.exists())
+        self.assertEqual(self.client.get("/onboarding/event/").status_code, 404)
 
     def test_a_member_with_a_saved_bio_keeps_the_one_click_seat(self):
         email = _address("event-bio")
@@ -313,28 +279,46 @@ class EventOnEngineTests(RegistrantMailTestCase):
         form_refusal = self.client.get(f"{self.path}?registered=not_eligible")
         self.assertNotContains(form_refusal, "Your email address is confirmed.")
 
-    def test_closed_event_refuses_the_form_and_a_late_completion(self):
+    def test_closed_event_refuses_the_form_and_a_late_link(self):
         email = _address("event-late")
         self._register(self.client, email)
-        self.client.post("/onboarding/event/", {"email": email, **PROFILE})
+        seat = EventRegistration.objects.get()
+        self.assertEqual(seat.status, EventRegistration.Status.PENDING_VERIFICATION)
+        # The event ends before the visitor opens the emailed link.
         Event.objects.filter(pk=self.event.pk).update(
             start_datetime=timezone.now() - timedelta(days=2),
             end_datetime=timezone.now() - timedelta(days=2) + timedelta(hours=1),
         )
-        done = Client().post(_confirm_path(email))
-        self.assertEqual(done.status_code, 302)
-        self.assertFalse(EventRegistration.objects.exists())
-        result_url = PendingIntent.objects.get().result_url
-        self.assertIn("registered=closed", result_url)
-        self.assertIn("registered=closed", self._register(self.client, email)["Location"])
-        # Back on the event page from the emailed link, the refusal also says
-        # the address is confirmed; the form's own refusal does not.
-        landing = self.client.get(result_url)
-        self.assertContains(landing, "Registration for this event is closed.")
-        self.assertContains(landing, "Your email address is confirmed.")
+        verify = EmailDelivery.objects.get(purpose="event-registration-verify")
+        verify_path = verify.context_data["verify_url"]
+        done = Client().get(verify_path[verify_path.index("/events/") :])
+        self.assertIn("registered=closed", done["Location"])
+        seat.refresh_from_db()
+        self.assertEqual(seat.status, EventRegistration.Status.PENDING_VERIFICATION)
+        self.assertNotIn(EVENT_CONFIRMED, _purposes(email))
+        self.assertIn(
+            "registered=closed", self._register(self.client, _address("event-later"))["Location"]
+        )
+        # A completion started earlier still takes no seat once closed.
+        user = _ready_member(_address("event-late-member"))
+        intent = PendingIntent.objects.create(
+            action="event",
+            context={"event": str(self.event.pk)},
+            email=user.email,
+            email_normalized=user.email,
+            user=user,
+            token_hash="x" * 64,
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+        services.complete_intent(intent, proven=False)
+        intent.refresh_from_db()
+        self.assertIn("registered=closed", intent.result_url)
+        self.assertEqual(
+            EventRegistration.objects.filter(status=EventRegistration.Status.CONFIRMED).count(),
+            0,
+        )
         form_refusal = self.client.get(f"{self.path}?registered=closed")
         self.assertContains(form_refusal, "Registration for this event is closed.")
-        self.assertNotContains(form_refusal, "Your email address is confirmed.")
 
     def test_an_old_event_confirmation_link_still_confirms_the_seat(self):
         email = "old-link@example.invalid"
@@ -348,27 +332,6 @@ class EventOnEngineTests(RegistrantMailTestCase):
         seat.refresh_from_db()
         self.assertEqual(seat.status, EventRegistration.Status.CONFIRMED)
         self.assertEqual(_purposes(email).count(EVENT_CONFIRMED), 1)
-
-    def test_partner_code_is_carried_from_the_event_form_and_redeemed_once(self):
-        code = _partner_code()
-        email = _address("event-partner")
-        self._register(self.client, email)
-        page = self.client.get("/onboarding/event/?partner=W2B-PARTNER")
-        self.assertContains(page, 'name="partner" value="W2B-PARTNER"')
-        self.client.post(
-            "/onboarding/event/?partner=W2B-PARTNER",
-            {"email": email, "partner": "W2B-PARTNER", **PROFILE},
-        )
-        intent = PendingIntent.objects.get()
-        self.assertEqual(
-            intent.context, {"event": str(self.event.pk), "partner_code": "W2B-PARTNER"}
-        )
-        path = _confirm_path(email)
-        with self.captureOnCommitCallbacks(execute=True):
-            Client().post(path)
-            Client().post(path)
-        self.assertEqual(PartnerRedemption.objects.filter(code=code).count(), 1)
-        self.assertEqual(EventRegistration.objects.count(), 1)
 
     def test_a_bare_event_questionnaire_without_its_form_is_a_404(self):
         self.assertEqual(self.client.get("/onboarding/event/").status_code, 404)
@@ -925,9 +888,12 @@ class RelayOptOutWinsTests(RegistrantMailTestCase):
         self._confirm(email)
 
     def _event(self, email: str) -> None:
+        # No questionnaire (t4430u): the seat's own verification email confirms it.
         self.client.post(f"{self.path}/register", {"email": email, "newsletter_consent": "on"})
-        self.client.post("/onboarding/event/", {"email": email, **PROFILE})
-        self._confirm(email)
+        verify = EmailDelivery.objects.get(purpose="event-registration-verify")
+        verify_path = verify.context_data["verify_url"]
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.get(verify_path[verify_path.index("/events/") :])
 
     def _course(self, email: str) -> None:
         self.client.post(

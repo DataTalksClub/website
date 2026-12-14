@@ -203,10 +203,11 @@ def _questionnaire(page: Page) -> None:
 
 
 @pytest.mark.parametrize("width", [1440, 390])
-def test_event_visitor_registers_through_onboarding(page: Page, live_server, width):
+def test_event_visitor_registers_without_a_questionnaire(page: Page, live_server, width):
     from community_base.events.models import Event, EventRegistration
 
     from events.identity import create_event_identity
+    from onboarding.models import PendingIntent
     from test_support.event_pictures import TEST_EVENT_PICTURE
 
     event = create_event_identity(
@@ -233,31 +234,29 @@ def test_event_visitor_registers_through_onboarding(page: Page, live_server, wid
     form.locator("input[name=newsletter_consent]").check()
     form.get_by_role("button", name="Register").click()
 
-    expect(page).to_have_url(re.compile(r"/onboarding/event/$"))
-    heading = page.get_by_role("heading", name=f"Register for {event.title}", level=1)
-    expect(heading).to_be_visible()
-    expect(page.locator("#id_email")).to_have_value(email)
-    _questionnaire(page)
-    assert_accessible_page(page, f"onboarding.start.event.{width}")
-    _shot(page, "questionnaire-event", width)
-    page.get_by_role("button", name="Register", exact=True).click()
-    expect(page.get_by_role("heading", name="Check your email", level=1)).to_be_visible()
-    assert not EventRegistration.objects.exists()
+    # No questionnaire: the pending seat is held at once and the page says
+    # to confirm the emailed link.
+    pending = page.get_by_role("status").filter(has_text="One last step")
+    expect(pending).to_be_visible()
+    seat = EventRegistration.objects.get()
+    assert seat.status == EventRegistration.Status.PENDING_VERIFICATION
+    assert not PendingIntent.objects.exists()
 
-    page.goto(live_server.url + _confirm_path(email))
-    expect(page.get_by_text(f"to register for {event.title}")).to_be_visible()
-    _shot(page, "confirm-event", width)
-    page.get_by_role("button", name="Confirm my email", exact=True).click()
-    expect(page).to_have_url(re.compile(re.escape(path) + r"\?registered=ok"))
+    verify_url = (
+        EmailDelivery.objects.filter(purpose="event-registration-verify", recipient_email=email)
+        .latest("pk")
+        .context_data["verify_url"]
+    )
+    page.goto(f"{live_server.url}{verify_url[verify_url.index('/events/registration/verify') :]}")
     expect(page.get_by_text("You're registered for this event.").first).to_be_visible()
     _shot(page, "event-registered", width)
-    seat = EventRegistration.objects.get()
+    seat.refresh_from_db()
     assert seat.status == EventRegistration.Status.CONFIRMED
     confirmed = EmailDelivery.objects.filter(
         purpose="event-registration-confirmed", recipient_email=email
     )
     assert confirmed.count() == 1
-    assert not EmailDelivery.objects.filter(purpose=services.FOLLOWUP_PURPOSE).exists()
+    assert confirmed.get().transport_options["calendar_alternative"]["method"] == "REQUEST"
     _email_shot(page, "event-registration-confirmed", email, "email-event-confirmed", width)
 
 

@@ -367,12 +367,14 @@ def register_seat(
             else:
                 send_seat_verification(registration, identity, canonical, already_counted=created)
         elif confirmed_before is not True and registration.status == Status.CONFIRMED:
-            if consent_required and member_newsletter_opt_in:
+            if consent_required and member_newsletter_opt_in and account is not None:
                 # An already confirmed member continues as before (owner rule
                 # 2026-12-06): a ticked box is an opt-in our confirmation
                 # click must confirm -- the account gets the newsletter-confirm
                 # email (an email + password account already clicked its
-                # verification link and is active at once).
+                # verification link and is active at once).  Without an account
+                # (the visitor's email form) the tick stays on the seat; the
+                # list signup below carries it.
                 record_signup_email_choice(
                     account,
                     subscribe=True,

@@ -342,9 +342,15 @@ class ReadersUseTheDerivedStatusTests(TestCase):
             data={"email": "dev+future@dtcdev.click", "newsletter_consent": "on"},
         )
         self.assertEqual(opened.status_code, 302)
-        # An open event's email form continues to the onboarding questionnaire
-        # (issue #670); the seat waits for its confirmation link.
-        self.assertEqual(opened["Location"], "/onboarding/event/")
+        # An open event's email form holds a pending seat at once (t4430u):
+        # no questionnaire, the seat's own verification email confirms it.
+        self.assertNotIn("registered=ok", opened["Location"])
+        from community_base.events.models import EventRegistration
+
+        seat = EventRegistration.objects.filter(
+            event=future, normalized_email="dev+future@dtcdev.click"
+        ).first()
+        self.assertIsNotNone(seat)
 
     def test_the_public_listing_splits_on_the_schedule_not_the_stored_status(self) -> None:
         stale = self._stale_past_event()
